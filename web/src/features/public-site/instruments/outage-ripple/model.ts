@@ -48,7 +48,8 @@ export type OutageRules = {
 
 export type OutageInput = {
     seller: Seller;
-    lostMw: number;
+    // null when the live loss has not been entered yet (sample always passes a concrete MW).
+    lostMw: number | null;
     // Minutes from 00:00 of rules.day; negative when started before the shown day.
     startMin: number;
     returnClockMin: number;
@@ -59,7 +60,7 @@ export type OutageInput = {
     isExample: boolean;
 };
 
-export const DEFAULT_INPUT: OutageInput = {
+export const DEFAULT_INPUT: OutageInput & { lostMw: number } = {
     seller: "aggregator",
     lostMw: 10,
     startMin: 10 * 60 + 5,
@@ -311,7 +312,7 @@ function tomorrowLineOf(
 function buildMessage(params: {
     day: string;
     seller: Seller;
-    lostMw: number;
+    lostMw: number | null;
     startDay: string;
     startMin: number;
     returnDay: string;
@@ -359,7 +360,11 @@ function buildMessage(params: {
     if (isExample) lines.push("ÖRNEK");
     lines.push(shareTitleOf(seller));
     lines.push("Santral: [adını yazın]");
-    lines.push(`Kayıp güç: ${decimal(lostMw)} MW`);
+    lines.push(
+        lostMw === null
+            ? "Kayıp güç: [MW yazın]"
+            : `Kayıp güç: ${decimal(lostMw)} MW`,
+    );
     lines.push(`Başlangıç: ${startDate} ${clock(startMin)}`);
     lines.push(`Beklenen dönüş: ${returnDate} ${clock(returnClockMin)}`);
     lines.push("Neden: [yazın]");
@@ -440,6 +445,7 @@ function dbpDeadlineLabel(
 
 function dbpDecisionCopy(params: {
     seller: Seller;
+    lossKnown: boolean;
     meetsPlantThreshold: boolean;
     dbpInForce: boolean;
     dbpPassed: boolean;
@@ -451,6 +457,7 @@ function dbpDecisionCopy(params: {
 }): { headline: string; dbpLine: string; notes: readonly string[] } {
     const {
         seller,
+        lossKnown,
         meetsPlantThreshold,
         dbpInForce,
         dbpPassed,
@@ -488,7 +495,9 @@ function dbpDecisionCopy(params: {
                 ? notInForceLine
                 : meetsPlantThreshold
                   ? `Dâhilî Bilgi Platformu (DBP) açıklamasını toplayıcı yapar; ${deadline}.`
-                  : `Portföydeki kayıp ${decimal(rules.dbpPortfolioMw)} MW'a ulaşırsa, santral yenilenebilir enerji kaynak garantisi (YEK-G) kapsamındaysa veya olay fiyatı etkileyebilecekse Dâhilî Bilgi Platformu'nda (DBP) toplayıcı açıklar; ${deadline}.`,
+                  : !lossKnown
+                    ? `Tesis kaybı ${decimal(rules.dbpPlantMw)} MW veya portföy kaybı ${decimal(rules.dbpPortfolioMw)} MW'a ulaşırsa, santral yenilenebilir enerji kaynak garantisi (YEK-G) kapsamındaysa veya olay fiyatı etkileyebilecekse Dâhilî Bilgi Platformu'nda (DBP) toplayıcı açıklar; ${deadline}.`
+                    : `Portföydeki kayıp ${decimal(rules.dbpPortfolioMw)} MW'a ulaşırsa, santral yenilenebilir enerji kaynak garantisi (YEK-G) kapsamındaysa veya olay fiyatı etkileyebilecekse Dâhilî Bilgi Platformu'nda (DBP) toplayıcı açıklar; ${deadline}.`,
             notes: [
                 "Santraliniz iletime bağlıysa zorunlu kaybı TEİAŞ'a siz bildirin; lisanssızsa üretim planını (KGÜP) ve kullanılabilir gücü (EAK) de siz verirsiniz.",
             ],
@@ -519,6 +528,13 @@ function dbpDecisionCopy(params: {
         : "Açıklama gerekiyorsa önce açıklayın, sonra işlem yapın; eksik üretim için elektrik almak da buna dâhil.";
     const notes = [tradeNote, gridNote, ...(marketNote ? [marketNote] : [])];
 
+    if (!lossKnown)
+        return {
+            headline:
+                "Kayıp gücü girin; DBP gerekip gerekmediğini kontrol edin.",
+            dbpLine: `Tesis kaybı ${decimal(rules.dbpPlantMw)} MW, portföy kaybı ${decimal(rules.dbpPortfolioMw)} MW ve üzeriyse, olay fiyatı önemli ölçüde etkileyebilecek dâhilî bilgiyse veya santral yenilenebilir enerji kaynak garantisi (YEK-G) kapsamındaysa açıklayın; ${deadline}.`,
+            notes,
+        };
     if (!meetsPlantThreshold)
         return {
             headline: "DBP gerekip gerekmediğini kontrol edin.",
@@ -587,7 +603,9 @@ export function evaluateOutage(
     );
     const dbpPassed =
         dbpInForce && !input.isExample && nowMin >= dbpDeadlineMin;
-    const meetsPlantThreshold = input.lostMw >= rules.dbpPlantMw;
+    const lossKnown = input.lostMw !== null;
+    const meetsPlantThreshold =
+        input.lostMw !== null && input.lostMw >= rules.dbpPlantMw;
 
     const sunny = sunHours(rules.day);
     const hours: SunnyHour[] = sunny.map((hour) => {
@@ -636,6 +654,7 @@ export function evaluateOutage(
     const reachesDbpStart = !dbpInForce && returnDay >= rules.dbpStartDay;
     const { headline, dbpLine, notes } = dbpDecisionCopy({
         seller: input.seller,
+        lossKnown,
         meetsPlantThreshold,
         dbpInForce,
         dbpPassed,

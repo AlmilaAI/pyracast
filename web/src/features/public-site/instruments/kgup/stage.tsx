@@ -116,10 +116,11 @@ function Board({
     opened,
 }: StageProps & { opened: State }) {
     const [state, setState] = useState(opened);
+    const clientEnabled = useClientEnabled();
     const now = useMinute(served);
     const { activeGates, status, retry } = useFreshGates(gates, now);
     const view = viewOf(activeGates, now, state);
-    const { day, hour } = view;
+    const { day, hour, stale } = view;
     const change = (part: Partial<State>) =>
         setState((before) => ({ ...before, ...part }));
     const pick = (chosen: number) =>
@@ -137,86 +138,101 @@ function Board({
                 retry={retry}
                 resume={() => change({ example: undefined })}
             />
-            <div className={styles.picture} id="saat">
-                <Day view={view} pick={pick} />
-                <Track
-                    view={view}
-                    move={(at) =>
-                        change({
-                            example: { day, at },
-                            pick: { day, hour },
-                        })
-                    }
-                />
-                <p className={styles.key} aria-hidden="true">
-                    <span>{view.sale ? "Satış ve plan" : "Plan"} açık</span>
-                    {view.sale && <span data-look="plan">Yalnız plan</span>}
-                    <span data-look="shut">Kapandı</span>
-                    <span data-look="now">Şimdi</span>
-                </p>
-                <div className={`${styles.controls} ${kit.controls}`}>
-                    <select
-                        id="kgup-plant"
-                        name="plant"
-                        aria-label="Santral türü"
-                        className={kit.inlineSelect}
-                        value={view.plant}
-                        onChange={(event) =>
-                            change({ plant: event.target.value as Plant })
-                        }
-                    >
-                        {Object.entries(plants).map(([id, { name }]) => (
-                            <option key={id} value={id}>
-                                {name}
-                            </option>
-                        ))}
-                    </select>
-                    <button
-                        type="button"
-                        aria-pressed={view.ordered}
-                        disabled={!useClientEnabled() || !view.canOrder}
-                        onClick={() =>
-                            change({
-                                pick: { day, hour },
-                                ordered: !view.ordered,
-                            })
-                        }
-                    >
-                        TEİAŞ talimatı geldi (planı kilitler)
-                    </button>
-                </div>
-                <p className={styles.advice} role="status">
-                    {adviceOf(view)}
-                </p>
-                {children}
-            </div>
-            <div>
-                <details className={`${kit.fold} ${kit.controls}`}>
-                    <summary>Gece saatleri</summary>
-                    <CaseChips
-                        label="Gece saatleri"
-                        className={styles.night}
-                        cases={deliveryHours
-                            .filter((id) => !view.sunny.includes(id))
-                            .map((id) => ({ id, label: clock(id * 60) }))}
-                        selected={hour}
-                        onSelect={pick}
-                    />
-                </details>
-                <Share
-                    title="KGÜP ve satış saatleri"
-                    fields={linkFields(view)}
-                    summary={summaryOf(view)}
-                />
-            </div>
-            <ResultStrip result="kalan" until="saat">
-                <span className={styles.brief}>
-                    <span>
-                        {clockOf(view)} · {leadOf(view)}
-                    </span>
-                    <strong>{answerText(view)}</strong>
-                </span>
-            </ResultStrip>
+            {!stale && (
+                <>
+                    <div className={styles.picture} id="saat">
+                        <Day view={view} pick={pick} />
+                        <Track
+                            view={view}
+                            move={(at) =>
+                                change({
+                                    example: { day, at },
+                                    pick: { day, hour },
+                                })
+                            }
+                        />
+                        <p className={styles.key} aria-hidden="true">
+                            <span>
+                                {view.sale ? "Satış ve plan" : "Plan"} açık
+                            </span>
+                            {view.sale && (
+                                <span data-look="plan">Yalnız plan</span>
+                            )}
+                            <span data-look="shut">Kapandı</span>
+                            <span data-look="now">Şimdi</span>
+                        </p>
+                        <div className={`${styles.controls} ${kit.controls}`}>
+                            <select
+                                id="kgup-plant"
+                                name="plant"
+                                aria-label="Santral türü"
+                                className={kit.inlineSelect}
+                                value={view.plant}
+                                onChange={(event) =>
+                                    change({
+                                        plant: event.target.value as Plant,
+                                    })
+                                }
+                            >
+                                {Object.entries(plants).map(
+                                    ([id, { name }]) => (
+                                        <option key={id} value={id}>
+                                            {name}
+                                        </option>
+                                    ),
+                                )}
+                            </select>
+                            <button
+                                type="button"
+                                aria-pressed={view.ordered}
+                                disabled={!clientEnabled || !view.canOrder}
+                                onClick={() =>
+                                    change({
+                                        pick: { day, hour },
+                                        ordered: !view.ordered,
+                                    })
+                                }
+                            >
+                                TEİAŞ talimatı geldi (planı kilitler)
+                            </button>
+                        </div>
+                        <p className={styles.advice} role="status">
+                            {adviceOf(view)}
+                        </p>
+                        {children}
+                    </div>
+                    <div>
+                        <details className={`${kit.fold} ${kit.controls}`}>
+                            <summary>Gece saatleri</summary>
+                            <CaseChips
+                                label="Gece saatleri"
+                                className={styles.night}
+                                cases={deliveryHours
+                                    .filter((id) => !view.sunny.includes(id))
+                                    .map((id) => ({
+                                        id,
+                                        label: clock(id * 60),
+                                    }))}
+                                selected={hour}
+                                onSelect={pick}
+                            />
+                        </details>
+                        <Share
+                            title="KGÜP ve satış saatleri"
+                            fields={linkFields(view)}
+                            summary={summaryOf(view)}
+                        />
+                    </div>
+                    <ResultStrip result="kalan" until="saat">
+                        <span className={styles.brief}>
+                            <span>
+                                {clockOf(view)} · {leadOf(view)}
+                            </span>
+                            <strong>{answerText(view)}</strong>
+                        </span>
+                    </ResultStrip>
+                </>
+            )}
         </form>
     );
 }
@@ -244,11 +260,13 @@ function Answer({
                         Şimdi&apos;ye dön
                     </button>
                 ) : (
-                    <span>
-                        {automatic
-                            ? `${tomorrow ? "Yarının ilk" : "Günün ilk"} açık saati:`
-                            : tomorrow && "Yarın"}
-                    </span>
+                    !stale && (
+                        <span>
+                            {automatic
+                                ? `${tomorrow ? "Yarının ilk" : "Günün ilk"} açık saati:`
+                                : tomorrow && "Yarın"}
+                        </span>
+                    )
                 )}
             </div>
             {uncertain && (
@@ -259,7 +277,7 @@ function Answer({
                 >
                     <span>
                         {refreshStatus === "failed"
-                            ? "Bu günün piyasa saatleri ve gün ışığı yenilenemedi. Gösterilen saatler güncel olmayabilir."
+                            ? "Bu günün piyasa saatleri ve gün ışığı yenilenemedi."
                             : "Güncel piyasa saatleri ve gün ışığı yükleniyor…"}
                     </span>
                     {refreshStatus === "failed" && (
@@ -270,14 +288,26 @@ function Answer({
                 </p>
             )}
             <p className={styles.answer} id="kalan">
-                <span>{hourSpan(hour)} için</span>{" "}
-                {answerOf(view).map(([before, figure, after], index) => (
-                    <span key={index}>
-                        {before}
-                        <strong>{figure}</strong>
-                        {after}{" "}
+                {stale ? (
+                    <span>
+                        {refreshStatus === "failed"
+                            ? "Güncel saatler alınamadığı için kalan süre gösterilmiyor."
+                            : "Güncel saatler yükleniyor…"}
                     </span>
-                ))}
+                ) : (
+                    <>
+                        <span>{hourSpan(hour)} için</span>{" "}
+                        {answerOf(view).map(
+                            ([before, figure, after], index) => (
+                                <span key={index}>
+                                    {before}
+                                    <strong>{figure}</strong>
+                                    {after}{" "}
+                                </span>
+                            ),
+                        )}
+                    </>
+                )}
             </p>
         </div>
     );

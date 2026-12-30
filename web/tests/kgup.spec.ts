@@ -693,19 +693,14 @@ test("KGÜP uses named Konya seasonal daylight without promising sunshine after 
     expect(s20).toBeLessThan(s12 * 0.35);
 });
 
-test("KGÜP refreshes expired gates and Konya daylight together on 25 Jan 2027 and shows uncertainty on failure", async ({
+test("KGÜP refreshes expired gates and Konya daylight together on 25 Jan 2027, withholds sharing on 503, and recovers after tab expiry", async ({
     page,
+    context,
 }) => {
-    // 25 Jan 2027 16:45 TRT: Konya sunset is ~18:02 -> 18:00–19:00 is still open (15 dk sale, 45 dk plan).
-    await page.clock.install({ time: new Date("2027-01-25T13:45:00Z") });
-    await page.goto(path);
-    const form = instrument(page);
-    await expect(form).toContainText("Bugün, 25 Ocak 2027 · Konya");
-    await expect(answer(page)).toContainText(
-        "18:00–19:00 için satış 15 dk, plan 45 dk açık.",
-    );
+    await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+    const readClip = () => page.evaluate(() => navigator.clipboard.readText());
 
-    // When refreshing expired gates fails, uncertainty stays visible and retrying recovers cleanly.
+    // 1. 25 Jan 2027 16:45 TRT with 503 failure: must NOT expose borrowed tomorrow 08:00 or allow sharing.
     let fail = true;
     await page.route("**/kgup-gates.json*", async (route) => {
         if (fail) {
@@ -714,12 +709,43 @@ test("KGÜP refreshes expired gates and Konya daylight together on 25 Jan 2027 a
             await route.continue();
         }
     });
-    await page.clock.setFixedTime(new Date("2027-02-05T13:45:00Z"));
+    await page.clock.install({ time: new Date("2027-01-25T13:45:00Z") });
     await page.goto(path);
+    const form = instrument(page);
     await expect(form.locator('[data-stale="true"]')).toBeVisible();
     await expect(form).toContainText("yenilenemedi");
+    await expect(answer(page)).not.toContainText("08:00–09:00");
+    await expect(answer(page)).not.toContainText("18:00–19:00");
+    await expect(form.getByText("Paylaş", { exact: true })).toHaveCount(0);
+    await expect(
+        form.getByRole("button", { name: "Özeti kopyala" }),
+    ).toHaveCount(0);
+
+    // Retry succeeds -> shows today 18:00–19:00 (sale 15 dk, plan 45 dk) and clipboard matches.
     fail = false;
     await form.getByRole("button", { name: "Tekrar dene" }).click();
     await expect(form.locator('[data-stale="true"]')).toHaveCount(0);
-    await expect(form).toContainText("Bugün, 5 Şubat 2027 · Konya");
+    await expect(form).toContainText("Bugün, 25 Ocak 2027 · Konya");
+    await expect(answer(page)).toContainText(
+        "18:00–19:00 için satış 15 dk, plan 45 dk açık.",
+    );
+    await form.getByText("Paylaş", { exact: true }).click();
+    await form.getByRole("button", { name: "Özeti kopyala" }).click();
+    await expect
+        .poll(readClip)
+        .toContain("18:00–19:00 için satış 15 dk, plan 45 dk açık.");
+
+    // 2. Tab left open across +4 days (expires outside the 2-day fetched window):
+    fail = true;
+    await page.clock.fastForward(96 * 3_600_000);
+    await expect(form.locator('[data-stale="true"]')).toBeVisible();
+    await expect(form).toContainText("yenilenemedi");
+    await expect(form.getByText("Paylaş", { exact: true })).toHaveCount(0);
+    await expect(answer(page)).not.toContainText("sonra açılır");
+
+    fail = false;
+    await form.getByRole("button", { name: "Tekrar dene" }).click();
+    await expect(form.locator('[data-stale="true"]')).toHaveCount(0);
+    await expect(form).toContainText("Bugün, 29 Ocak 2027 · Konya");
+    await expect(form.getByText("Paylaş", { exact: true })).toBeVisible();
 });

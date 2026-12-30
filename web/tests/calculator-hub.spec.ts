@@ -479,3 +479,39 @@ test("nav targets, calculator back bars, breadcrumbs, and /tr/rehber/#hesaplayic
         page.locator(`main nav a[href="${guideListPath}"]`).first(),
     ).toContainText("← Tüm rehberler");
 });
+
+test("hub /tr/hesapla/ KGÜP card matches /tr/rehber/kgup/ next open hour at winter dusk and in summer", async ({
+    page,
+}) => {
+    // 1. Model parity at winter dusk (30 Dec 2026 18:37 TRT -> tomorrow 08:00) and summer evening (21 Jun 2027 21:00 TRT -> tomorrow 05:00)
+    const winterHub = computeKgupHubAnswer(
+        hubKgupGates(rules, "2026-12-30"),
+        new Date("2026-12-30T15:37:00Z"),
+    );
+    expect(winterHub.available).toBe(true);
+    if (winterHub.available) {
+        expect(winterHub.tomorrow).toBe(true);
+        expect(winterHub.hour).toBe(8);
+        expect(winterHub.answer).toContain("Yarın 08:00–09:00:");
+    }
+
+    const summerHub = computeKgupHubAnswer(
+        hubKgupGates(rules, "2027-06-21"),
+        new Date("2027-06-21T18:00:00Z"), // 21:00 TRT -> tomorrow 05:00
+    );
+    expect(summerHub.available).toBe(true);
+    if (summerHub.available) {
+        expect(summerHub.tomorrow).toBe(true);
+        expect(summerHub.hour).toBe(5);
+        expect(summerHub.answer).toContain("Yarın 05:00–06:00:");
+    }
+
+    // 2. End-to-end browser parity across the /tr/hesapla/ -> /tr/rehber/kgup/ link at winter dusk (30 Dec 2026 18:37 TRT)
+    await page.clock.install({ time: new Date("2026-12-30T15:37:00Z") });
+    await page.goto(calculatorHubPath);
+    const kgupCard = page.locator(`main a[href="${kgupPath}"]`).first();
+    await expect(kgupCard).toContainText("Yarın 08:00–09:00");
+    await kgupCard.click();
+    await page.waitForURL(new RegExp(`${kgupPath}$`));
+    await expect(page.locator("#kalan")).toContainText("08:00–09:00 için");
+});

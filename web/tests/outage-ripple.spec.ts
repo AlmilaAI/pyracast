@@ -1355,7 +1355,7 @@ test.describe("phone 390x844 and 320px ergonomics, delayed share race guard, and
             page.getByRole("status", { name: "Kopyalama durumu" }),
         ).toHaveText("");
 
-        // Tapping "Mesajı gönder" invokes Web Share
+        // Tapping "Mesajı gönder" invokes Web Share with placeholder while loss MW is untouched
         await sendBtn.click();
         const shared = await page.evaluate(
             () =>
@@ -1363,7 +1363,8 @@ test.describe("phone 390x844 and 320px ergonomics, delayed share race guard, and
                     .__shared,
         );
         expect(shared).toHaveLength(1);
-        expect(shared[0]!.text).toContain("10 MW");
+        expect(shared[0]!.text).toContain("Kayıp güç: [MW yazın]");
+        expect(shared[0]!.text).not.toContain("Kayıp güç: 10 MW");
 
         // Delayed rejecting share: if reader edits before share fails, do NOT copy stale text; status stays idle
         await page.evaluate(() => {
@@ -1596,4 +1597,129 @@ test("first MW edit after midnight preserves opened window and post-midnight Ör
     await expect(
         page.getByRole("status", { name: "Bildirim kararı" }),
     ).toHaveText("DBP gerekip gerekmediğini kontrol edin.");
+});
+
+test("untouched live loss uses a placeholder across all sellers, avoids definite threshold verdict, and Örnek→Şimdi restores entered MW", async ({
+    page,
+}) => {
+    await page.clock.install({ time: new Date("2027-01-01T13:45:00Z") }); // 2027-01-01 16:45 TRT
+    await page.addInitScript(() => {
+        let copied = "";
+        const shared: { title: string; text: string }[] = [];
+        (window as unknown as { __copied: () => string }).__copied = () =>
+            copied;
+        (
+            window as unknown as { __shared: { title: string; text: string }[] }
+        ).__shared = shared;
+        Object.defineProperty(navigator, "clipboard", {
+            configurable: true,
+            value: {
+                writeText: (text: string) => {
+                    copied = text;
+                    return Promise.resolve();
+                },
+            },
+        });
+        Object.defineProperty(navigator, "share", {
+            configurable: true,
+            value: (payload: { title: string; text: string }) => {
+                shared.push(payload);
+                return Promise.resolve();
+            },
+        });
+        const realMatchMedia = window.matchMedia.bind(window);
+        window.matchMedia = (query: string) =>
+            query === "(pointer: coarse)"
+                ? { ...realMatchMedia(query), matches: true, media: query }
+                : realMatchMedia(query);
+    });
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto(outageRipplePath);
+
+    const mwInput = page.getByLabel("Kayıp güç");
+    const pre = page.locator("#ariza-etkisi details pre");
+    const headline = page.getByRole("status", { name: "Bildirim kararı" });
+    const actionBtn = page
+        .locator("#yanit")
+        .getByRole("button", { name: /Mesajı (gönder|kopyala)/ });
+
+    // Untouched live case across all 3 sellers: placeholder [MW yazın], never factual 10 MW
+    for (const sellerName of [
+        "Toplayıcı",
+        "Kendimiz",
+        "Görevli tedarik şirketi (lisanssız)",
+    ]) {
+        await page
+            .getByRole("button", { name: sellerName, exact: true })
+            .click();
+        await expect(pre).toContainText("Kayıp güç: [MW yazın]");
+        await expect(pre).not.toContainText("Kayıp güç: 10 MW");
+        if (sellerName === "Kendimiz") {
+            await expect(headline).toHaveText(
+                "Kayıp gücü girin; DBP gerekip gerekmediğini kontrol edin.",
+            );
+            await expect(page.locator("#yanit")).not.toContainText(
+                "eşiğinin altında",
+            );
+        }
+        await actionBtn.click();
+        const shared = await page.evaluate(
+            () =>
+                (
+                    window as unknown as {
+                        __shared: { title: string; text: string }[];
+                    }
+                ).__shared,
+        );
+        expect(shared.at(-1)!.text).toContain("Kayıp güç: [MW yazın]");
+        expect(shared.at(-1)!.text).not.toContain("Kayıp güç: 10 MW");
+    }
+
+    // Switch to clipboard (non-coarse) for explicit 10 MW, explicit 30 MW, and Örnek → Şimdi restore
+    await page.evaluate(() => {
+        Object.defineProperty(navigator, "share", {
+            configurable: true,
+            value: undefined,
+        });
+    });
+    await page.getByRole("button", { name: "Kendimiz", exact: true }).click();
+    await mwInput.fill("10");
+    await expect(pre).toContainText("Kayıp güç: 10 MW");
+    await expect(page.locator("#yanit")).toContainText(
+        "Tesis kaybı 30 MW eşiğinin altında.",
+    );
+    await actionBtn.click();
+    expect(
+        await page.evaluate(() =>
+            (window as unknown as { __copied: () => string }).__copied(),
+        ),
+    ).toContain("Kayıp güç: 10 MW");
+
+    await mwInput.fill("30");
+    await expect(pre).toContainText("Kayıp güç: 30 MW");
+    await expect(headline).toHaveText(
+        "Dâhilî Bilgi Platformu'na (DBP) girin, son 17:45.",
+    );
+
+    // Örnek loads sample 10 MW without erasing the user's 30 MW; Şimdi restores 30 MW and live clocks
+    await page.getByRole("button", { name: "Örnek", exact: true }).click();
+    await expect(mwInput).toHaveValue("10");
+    await expect(pre).toContainText("ÖRNEK");
+    await expect(pre).toContainText("Kayıp güç: 10 MW");
+
+    await page.getByRole("button", { name: "Şimdi", exact: true }).click();
+    await expect(mwInput).toHaveValue("30");
+    await expect(page.getByLabel("Başladı")).toHaveValue("16:45");
+    await expect(page.getByLabel("Dönecek")).toHaveValue("20:45");
+    await expect(headline).toHaveText(
+        "Dâhilî Bilgi Platformu'na (DBP) girin, son 17:45.",
+    );
+    await expect(pre).not.toContainText("ÖRNEK");
+    await expect(pre).toContainText("Kayıp güç: 30 MW");
+    await actionBtn.click();
+    const copiedAfterReturn = await page.evaluate(() =>
+        (window as unknown as { __copied: () => string }).__copied(),
+    );
+    expect(copiedAfterReturn).toContain("Kayıp güç: 30 MW");
+    expect(copiedAfterReturn).toContain("DBP girişi: son 17:45");
 });

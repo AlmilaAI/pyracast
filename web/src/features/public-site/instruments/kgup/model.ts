@@ -113,7 +113,12 @@ export function viewOf(dated: DatedGates, now: Date, state: State) {
         };
     };
     let shown = read(example?.day ?? today);
-    if (!example && shown.first === undefined && shown.picked === undefined)
+    if (
+        !example &&
+        !shown.stale &&
+        shown.first === undefined &&
+        shown.picked === undefined
+    )
         shown = read(tomorrow);
     const { day, gates, daylight, sunny, at, first, picked, stale } = shown;
     const hour = picked ?? first ?? sunny.at(-1)!;

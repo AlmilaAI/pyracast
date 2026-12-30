@@ -66,12 +66,12 @@ function useOpenedMinute(served: number): Date {
 
 function CaseHeader({
     evaluation,
-    mwEdited,
+    lossKnown,
     enabled,
     onLoadExample,
 }: {
     evaluation: ReturnType<typeof evaluateOutage>;
-    mwEdited: boolean;
+    lossKnown: boolean;
     enabled: boolean;
     onLoadExample: () => void;
 }) {
@@ -85,7 +85,7 @@ function CaseHeader({
                     <>
                         {" "}
                         · {clock(evaluation.askedAt)} itibarıyla
-                        {!mwEdited && " · 10 MW varsayılan"}
+                        {!lossKnown && " · kayıp MW girilmedi"}
                     </>
                 )}
             </p>
@@ -166,8 +166,8 @@ type CopyState =
 
 type StageDraft = {
     seller: Seller;
-    lostMw: number;
-    mwEdited: boolean;
+    // User's entered live MW (null while untouched); preserved across Örnek → Şimdi.
+    userLostMw: number | null;
     startClockMin: number;
     // Absolute YYYY-MM-DD once captured/edited; null while showing Örnek or before client capture.
     startDay: string | null;
@@ -182,15 +182,13 @@ function liveDraftOf(
     day: string,
     clockMin: number,
     seller: Seller = DEFAULT_INPUT.seller,
-    lostMw = DEFAULT_INPUT.lostMw,
-    mwEdited = false,
+    userLostMw: number | null = null,
     captured = false,
 ): StageDraft {
     const win = liveWindow(day, clockMin);
     return {
         seller,
-        lostMw,
-        mwEdited,
+        userLostMw,
         startClockMin: win.startClockMin,
         startDay: win.startDay,
         startDayChosen: false,
@@ -201,11 +199,10 @@ function liveDraftOf(
     };
 }
 
-function exampleDraftOf(seller: Seller): StageDraft {
+function exampleDraftOf(seller: Seller, userLostMw: number | null): StageDraft {
     return {
         seller,
-        lostMw: DEFAULT_INPUT.lostMw,
-        mwEdited: false,
+        userLostMw,
         startClockMin: DEFAULT_INPUT.startMin,
         startDay: null,
         startDayChosen: false,
@@ -396,9 +393,7 @@ export function OutageRippleStage({
     const [draft, setDraft] = useState<StageDraft>(() =>
         liveDraftOf(openedDay, openedClockMin),
     );
-    const [mwText, setMwText] = useState<string>(
-        formatInputNumber(DEFAULT_INPUT.lostMw),
-    );
+    const [userMwText, setUserMwText] = useState<string>("");
     const [mwProblem, setMwProblem] = useState<string>();
     const [startText, setStartText] = useState<string>("");
     const [startProblem, setStartProblem] = useState<string>();
@@ -411,10 +406,12 @@ export function OutageRippleStage({
               openedDay,
               openedClockMin,
               draft.seller,
-              draft.lostMw,
-              draft.mwEdited,
+              draft.userLostMw,
               false,
           );
+    const shownMwText = activeDraft.isExample
+        ? formatInputNumber(DEFAULT_INPUT.lostMw)
+        : userMwText;
     const shownStartText = draft.captured
         ? startText
         : clock(activeDraft.startClockMin);
@@ -451,12 +448,16 @@ export function OutageRippleStage({
         ? activeDraft.startClockMin
         : minuteOf(activeStartDay, activeDraft.startClockMin, shownDay);
 
+    const effectiveLostMw = activeDraft.isExample
+        ? DEFAULT_INPUT.lostMw
+        : activeDraft.userLostMw;
+
     const evaluation = useMemo(
         () =>
             evaluateOutage(
                 {
                     seller: activeDraft.seller,
-                    lostMw: activeDraft.lostMw,
+                    lostMw: effectiveLostMw,
                     startMin,
                     returnClockMin: activeDraft.returnClockMin,
                     nowMin: activeDraft.isExample ? startMin : nowClockMin,
@@ -467,10 +468,10 @@ export function OutageRippleStage({
             ),
         [
             activeDraft.isExample,
-            activeDraft.lostMw,
             activeDraft.returnClockMin,
             activeDraft.returnDay,
             activeDraft.seller,
+            effectiveLostMw,
             effectiveRules,
             nowClockMin,
             startMin,
@@ -519,23 +520,33 @@ export function OutageRippleStage({
 
     const handleMwChange = (raw: string) => {
         resetCopy();
-        setMwText(raw);
+        setUserMwText(raw);
+        if (!raw.trim()) {
+            setMwProblem(undefined);
+            edit({ userLostMw: null });
+            return;
+        }
         const parsed = readLossMw(raw);
         if ("problem" in parsed) {
+            if (activeDraft.isExample) edit({});
             setMwProblem(MW_PROBLEMS[parsed.problem]);
             return;
         }
         setMwProblem(undefined);
-        edit({ lostMw: parsed.value, mwEdited: true });
+        edit({ userLostMw: parsed.value });
     };
 
     const handleMwSettle = () => {
-        const parsed = readLossMw(mwText);
+        if (activeDraft.isExample || !userMwText.trim()) {
+            setMwProblem(undefined);
+            return;
+        }
+        const parsed = readLossMw(userMwText);
         if ("problem" in parsed) {
             setMwProblem(MW_PROBLEMS[parsed.problem]);
         } else {
             setMwProblem(undefined);
-            setMwText(formatInputNumber(parsed.value));
+            setUserMwText(formatInputNumber(parsed.value));
         }
     };
 
@@ -655,17 +666,16 @@ export function OutageRippleStage({
         const win = liveWindow(currentDay, parsed);
         setStartProblem(undefined);
         setReturnProblem(undefined);
+        setMwProblem(undefined);
         setStartText(clock(win.startClockMin));
         setReturnText(clock(win.returnClockMin));
+        setUserMwText(
+            activeDraft.userLostMw === null
+                ? ""
+                : formatInputNumber(activeDraft.userLostMw),
+        );
         setDraft((prev) =>
-            liveDraftOf(
-                currentDay,
-                parsed,
-                prev.seller,
-                prev.lostMw,
-                prev.mwEdited,
-                true,
-            ),
+            liveDraftOf(currentDay, parsed, prev.seller, prev.userLostMw, true),
         );
     };
 
@@ -674,10 +684,9 @@ export function OutageRippleStage({
         setMwProblem(undefined);
         setStartProblem(undefined);
         setReturnProblem(undefined);
-        setMwText(formatInputNumber(DEFAULT_INPUT.lostMw));
         setStartText(clock(DEFAULT_INPUT.startMin));
         setReturnText(clock(DEFAULT_INPUT.returnClockMin));
-        setDraft((prev) => exampleDraftOf(prev.seller));
+        setDraft((prev) => exampleDraftOf(prev.seller, prev.userLostMw));
     };
 
     const setSeller = (seller: Seller) => {
@@ -755,7 +764,7 @@ export function OutageRippleStage({
             <div className={shared.ask}>
                 <CaseHeader
                     evaluation={evaluation}
-                    mwEdited={activeDraft.mwEdited}
+                    lossKnown={effectiveLostMw !== null}
                     enabled={enabled}
                     onLoadExample={loadExample}
                 />
@@ -771,12 +780,15 @@ export function OutageRippleStage({
                                 type="text"
                                 inputMode="decimal"
                                 autoComplete="off"
+                                placeholder={formatInputNumber(
+                                    DEFAULT_INPUT.lostMw,
+                                )}
                                 aria-invalid={Boolean(mwProblem)}
                                 aria-describedby={
                                     mwProblem ? mwErrorId : undefined
                                 }
                                 readOnly={!enabled}
-                                value={mwText}
+                                value={shownMwText}
                                 onFocus={(event) => event.target.select()}
                                 onChange={(event) =>
                                     handleMwChange(event.target.value)
