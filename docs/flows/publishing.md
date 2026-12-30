@@ -26,7 +26,8 @@ corrections append decisions and never overwrite history.
 - The dispatcher writes `TR.json` after each decision; releases and restores write it before
   opening the site. The web server reads it without the API; content checks and the watcher
   read `https://pyracast.app/market-rules.json`. A missing or damaged file hides affected
-  outputs rather than showing stale numbers.
+  outputs rather than showing stale numbers. A rate the running web version cannot
+  read ends alone, from its first day, so a release can be rolled back after a new kind of rate.
 - Local previews need `PYRACAST_MARKET_RULES_DIR` set to the absolute path of
   `src/pyracast/market_rules/migrations` or a local export.
 

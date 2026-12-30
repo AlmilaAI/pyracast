@@ -15,6 +15,8 @@ export const isRate = (code: string) =>
         code,
     );
 
+const units = ["ratio", "count", "minutes", "TL/MWh"] as const;
+
 const day = z.string().refine(isIsoDay);
 const decision = z.object({
     firstDay: day,
@@ -26,13 +28,7 @@ const decision = z.object({
     }),
     article: z.string().min(1),
     isFinal: z.boolean(),
-    values: z.record(
-        z.string().refine(isRate),
-        z.tuple([
-            z.string().nullable(),
-            z.enum(["ratio", "count", "minutes", "TL/MWh", "choice"]),
-        ]),
-    ),
+    values: z.record(z.string(), z.tuple([z.string().nullable(), z.string()])),
 });
 const snapshot = z.object({
     revision: z.int().positive(),
@@ -40,11 +36,36 @@ const snapshot = z.object({
     decisions: z.array(decision).min(1),
 });
 
+type Meaning = Pick<MarketRule, "formula" | "unit" | "value">;
+
+function meaning(code: string, raw: string | null, unit: string) {
+    if (raw === null) return null;
+    if (code === "imbalance.formula")
+        return unit === "choice" && (raw === "plain" || raw === "stepped")
+            ? ({
+                  formula: raw,
+                  value: raw === "plain" ? 0 : 1,
+                  unit: "count",
+              } satisfies Meaning)
+            : null;
+    const known = units.find((name) => name === unit);
+    if (
+        !known ||
+        !/^\d{1,8}(?:\.\d{1,6})?$/.test(raw) ||
+        (known === "ratio" && Number(raw) > 1)
+    )
+        return null;
+    return { value: Number(raw), unit: known } satisfies Meaning;
+}
+
+// The file can come from a newer release. What this one cannot read ends that rate alone from its
+// first day: the other rates stay, and the older value is never used in its place.
 export function marketRates(input: unknown): MarketRuleBook {
     const { decisions, checksum } = snapshot.parse(input);
     if (
-        createHash("sha256").update(JSON.stringify(decisions)).digest("hex") !==
-        checksum
+        createHash("sha256")
+            .update(JSON.stringify((input as { decisions: unknown }).decisions))
+            .digest("hex") !== checksum
     )
         throw new Error("Damaged market register");
     const lines = new Map<string, Map<string, MarketRule | null>>();
@@ -57,40 +78,24 @@ export function marketRates(input: unknown): MarketRuleBook {
         values,
     } of decisions) {
         for (const [code, [raw, unit]] of Object.entries(values)) {
+            if (!isRate(code)) continue;
             const dates =
                 lines.get(code) ?? new Map<string, MarketRule | null>();
             lines.set(code, dates);
-            if (raw === null) {
-                dates.set(firstDay, null);
-                continue;
-            }
-            const citation = {
-                validFrom: firstDay,
-                market: "TR" as const,
-                sourceId,
-                source,
-                article,
-                isFinal,
-                appliesTo: code,
-            };
-            if (code === "imbalance.formula") {
-                if (unit !== "choice" || (raw !== "plain" && raw !== "stepped"))
-                    throw new Error("Unknown imbalance formula");
-                dates.set(firstDay, {
-                    ...citation,
-                    formula: raw,
-                    value: raw === "plain" ? 0 : 1,
-                    unit: "count",
-                });
-            } else {
-                if (
-                    unit === "choice" ||
-                    !/^\d{1,8}(?:\.\d{1,6})?$/.test(raw) ||
-                    (unit === "ratio" && Number(raw) > 1)
-                )
-                    throw new Error("Invalid rate");
-                dates.set(firstDay, { ...citation, value: Number(raw), unit });
-            }
+            const read = meaning(code, raw, unit);
+            dates.set(
+                firstDay,
+                read && {
+                    validFrom: firstDay,
+                    market: "TR" as const,
+                    sourceId,
+                    source,
+                    article,
+                    isFinal,
+                    appliesTo: code,
+                    ...read,
+                },
+            );
         }
     }
     const rules: MarketRuleBook = {};
