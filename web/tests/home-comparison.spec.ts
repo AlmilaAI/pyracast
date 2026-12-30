@@ -4,7 +4,7 @@ import { expect, test, type Page } from "./support/test";
 function readingRow(page: Page, label: string) {
     return page
         .locator("#comparison dl > div")
-        .filter({ has: page.locator("dt", { hasText: label }) })
+        .filter({ has: page.getByText(label, { exact: true }) })
         .locator("dd");
 }
 
@@ -94,7 +94,7 @@ test("cloudy default opens at 13:00 with 10 MW label, 15-hour step curves, MWh a
     ).toBeVisible();
     await expect(
         section.getByText(
-            "KGÜP’ünüzle karşılaştırırken yalnızca bir önceki gün 15:30’dan önce yayımlanmış hava tahminini kullanırız.",
+            "KGÜP tahmini, üretimden bir gün önce saat 15:30'dan önceki son tahmindir.",
             { exact: true },
         ),
     ).toBeVisible();
@@ -105,9 +105,9 @@ test("cloudy default opens at 13:00 with 10 MW label, 15-hour step curves, MWh a
     await expect(section.locator("section > div > strong")).toHaveText(
         "13:00–14:00",
     );
-    await expect(readingRow(page, "Tahmin")).toHaveText("6,9 MWh");
-    await expect(readingRow(page, "Gerçek üretim")).toHaveText("2,1 MWh");
-    await expect(readingRow(page, "İlk KGÜP")).toHaveText("7,4 MWh");
+    await expect(readingRow(page, "KGÜP tahmini")).toHaveText("6,9 MWh");
+    await expect(readingRow(page, "Üretim")).toHaveText("2,1 MWh");
+    await expect(readingRow(page, "KGÜP")).toHaveText("7,4 MWh");
     await expect(section.locator("figure u")).toHaveCount(1);
     await expect(
         section.locator("figure > p", {
@@ -175,7 +175,7 @@ test("cloudy default opens at 13:00 with 10 MW label, 15-hour step curves, MWh a
     await expect(slider).toHaveValue("8");
     await expect(slider).toHaveAttribute(
         "aria-valuetext",
-        "13:00–14:00, Tahmin 6,9 MWh, Gerçek üretim 2,1 MWh, İlk KGÜP 7,4 MWh",
+        "13:00–14:00, KGÜP tahmini 6,9 MWh, Üretim 2,1 MWh, KGÜP 7,4 MWh",
     );
     const sliderRect = (await slider.boundingBox())!;
     expect(sliderRect.height).toBeGreaterThanOrEqual(44);
@@ -211,9 +211,9 @@ test("cloudy default opens at 13:00 with 10 MW label, 15-hour step curves, MWh a
     expect(stacking.svgZ).toBeGreaterThanOrEqual(1);
     expect(stacking.bandZ).toBe("auto");
 
-    await expect(readingRow(page, "Tahmin")).toHaveText("6,9 MWh");
-    await expect(readingRow(page, "Gerçek üretim")).toHaveText("2,1 MWh");
-    await expect(readingRow(page, "İlk KGÜP")).toHaveText("7,4 MWh");
+    await expect(readingRow(page, "KGÜP tahmini")).toHaveText("6,9 MWh");
+    await expect(readingRow(page, "Üretim")).toHaveText("2,1 MWh");
+    await expect(readingRow(page, "KGÜP")).toHaveText("7,4 MWh");
     expect(
         Math.abs((await panel.boundingBox())!.height - initialPanelHeight),
     ).toBeLessThanOrEqual(2);
@@ -223,7 +223,7 @@ test("cloudy default opens at 13:00 with 10 MW label, 15-hour step curves, MWh a
     await expect(section.locator("section > div > strong")).toHaveText(
         "05:00–06:00",
     );
-    await expect(readingRow(page, "Tahmin")).toHaveText("0,0 MWh");
+    await expect(readingRow(page, "KGÜP tahmini")).toHaveText("0,0 MWh");
 
     await slider.press("End");
     await expect(slider).toHaveValue("14");
@@ -308,8 +308,8 @@ test("outage tab proves 14:10 entry market rules and draws non-overlapping befor
     await expect(readingRow(page, "Girişten önceki tahmin")).toHaveText(
         "8,0 MWh",
     );
-    await expect(readingRow(page, "Gerçek üretim")).toHaveText("0,0 MWh");
-    await expect(readingRow(page, "İlk KGÜP")).toHaveText("7,6 MWh");
+    await expect(readingRow(page, "Üretim")).toHaveText("0,0 MWh");
+    await expect(readingRow(page, "KGÜP")).toHaveText("7,6 MWh");
     await expect(
         section.locator("dl dt", { hasText: "Girişten sonraki tahmin" }),
     ).toHaveCount(0);
@@ -323,8 +323,8 @@ test("outage tab proves 14:10 entry market rules and draws non-overlapping befor
     await expect(readingRow(page, "Girişten önceki tahmin")).toHaveText(
         "7,0 MWh",
     );
-    await expect(readingRow(page, "Gerçek üretim")).toHaveText("0,0 MWh");
-    await expect(readingRow(page, "İlk KGÜP")).toHaveText("6,7 MWh");
+    await expect(readingRow(page, "Üretim")).toHaveText("0,0 MWh");
+    await expect(readingRow(page, "KGÜP")).toHaveText("6,7 MWh");
     await expect(
         section.locator("dl dt", { hasText: "Girişten sonraki tahmin" }),
     ).toHaveCount(0);
@@ -340,8 +340,8 @@ test("outage tab proves 14:10 entry market rules and draws non-overlapping befor
     await expect(readingRow(page, "Girişten sonraki tahmin")).toHaveText(
         "0,0 MWh",
     );
-    await expect(readingRow(page, "Gerçek üretim")).toHaveText("0,0 MWh");
-    await expect(readingRow(page, "İlk KGÜP")).toHaveText("5,0 MWh");
+    await expect(readingRow(page, "Üretim")).toHaveText("0,0 MWh");
+    await expect(readingRow(page, "KGÜP")).toHaveText("5,0 MWh");
 });
 
 test("English comparison renders cutoff rule, methodology link, genuine pointer drag, and settle-wash", async ({
@@ -357,7 +357,7 @@ test("English comparison renders cutoff rule, methodology link, genuine pointer 
     ).toBeVisible();
     await expect(
         section.getByText(
-            "When we compare with your schedule, we use only weather forecasts published before 15:30 the day before.",
+            "The KGÜP forecast is the last forecast available before 15:30 Istanbul time on the day before production.",
             { exact: true },
         ),
     ).toBeVisible();
@@ -403,13 +403,13 @@ test("English comparison renders cutoff rule, methodology link, genuine pointer 
     // Genuine multi-step pointer drag from 13:00 (index 8) to 10:00 (index 5)
     await page.mouse.move(box.x + hourX(8), midY);
     await page.mouse.down();
-    await expect(readingRow(page, "Forecast")).toHaveText("6.9 MWh");
+    await expect(readingRow(page, "KGÜP forecast")).toHaveText("6.9 MWh");
     await page.mouse.move(box.x + hourX(5), midY, { steps: 6 });
-    await expect(readingRow(page, "Forecast")).toHaveText("2.4 MWh");
+    await expect(readingRow(page, "KGÜP forecast")).toHaveText("2.4 MWh");
     await page.mouse.up();
     await expect(slider).toHaveAttribute(
         "aria-valuetext",
-        "10:00–11:00, Forecast 2.4 MWh, Actual output 2.2 MWh, First schedule 3.4 MWh",
+        "10:00–11:00, KGÜP forecast 2.4 MWh, Output 2.2 MWh, KGÜP (production plan) 3.4 MWh",
     );
     await expect
         .poll(() =>
@@ -471,9 +471,9 @@ test("scripting disabled hides interactive tabs, slider, and drag hint while kee
         await expect(section.locator("section > div > strong")).toHaveText(
             "13:00–14:00",
         );
-        await expect(readingRow(page, "Tahmin")).toHaveText("6,9 MWh");
-        await expect(readingRow(page, "Gerçek üretim")).toHaveText("2,1 MWh");
-        await expect(readingRow(page, "İlk KGÜP")).toHaveText("7,4 MWh");
+        await expect(readingRow(page, "KGÜP tahmini")).toHaveText("6,9 MWh");
+        await expect(readingRow(page, "Üretim")).toHaveText("2,1 MWh");
+        await expect(readingRow(page, "KGÜP")).toHaveText("7,4 MWh");
     } finally {
         await context.close();
     }
@@ -516,8 +516,8 @@ test.describe("touch", () => {
         await expect(section.locator("section > div > strong")).toHaveText(
             "13:00–14:00",
         );
-        await expect(readingRow(page, "Tahmin")).toHaveText("6,9 MWh");
-        await expect(readingRow(page, "Gerçek üretim")).toHaveText("2,1 MWh");
+        await expect(readingRow(page, "KGÜP tahmini")).toHaveText("6,9 MWh");
+        await expect(readingRow(page, "Üretim")).toHaveText("2,1 MWh");
     });
 });
 
