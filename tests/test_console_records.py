@@ -623,6 +623,12 @@ VISIT_ACTIVITY = (
     ),
     ("POST", "regions/plants/outages", "Outage added", "Kesinti eklendi"),
     ("PUT", "regions/plants/outages", "Outage updated", "Kesinti güncellendi"),
+    (
+        "PUT",
+        "regions/plants/outages/price-stops",
+        "Stops at low prices switched",
+        "Dü\u015fük fiyatta duru\u015f ayar\u0131 de\u011fi\u015ftirildi",
+    ),
     ("POST", "regions/plants/outages/cancel", "Outage cancelled", "Kesinti iptal edildi"),
     ("POST", "regions/plants/outages/resolve", "Outage ended", "Kesinti sona erdi"),
     (

@@ -525,6 +525,7 @@ FOREIGN_WRITES: dict[tuple[str, str], tuple[int, str | None]] = {
     (PLANT + "outage-candidates/<int:candidate_id>/reject/", "POST"): INVALID,
     (PLANT + "outage-candidates/<int:candidate_id>/take-back/", "POST"): INVALID,
     (PLANT + "outages/", "POST"): NOT_FOUND,
+    (PLANT + "outages/price-stops/", "PUT"): NOT_FOUND,
     (PLANT + "outages/<int:incident_id>/", "PUT"): NOT_FOUND,
     (PLANT + "outages/<int:incident_id>/acknowledge/", "POST"): INVALID,
     (PLANT + "outages/<int:incident_id>/cancel/", "POST"): NOT_FOUND,

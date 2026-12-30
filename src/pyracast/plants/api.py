@@ -60,6 +60,7 @@ from pyracast.method_forecasts.other_figure import (
     safe_return_hours_available,
 )
 from pyracast.method_forecasts.outlook_readings import outlook_readings
+from pyracast.method_forecasts.price_stop_runtime import price_awaited
 from pyracast.method_forecasts.readiness import plants_notices, with_readiness
 from pyracast.method_forecasts.refresh_status import day_refresh_state
 from pyracast.method_forecasts.retrospective_reconcile import failed_replacements
@@ -509,6 +510,9 @@ class PlantForecastView(ScopedView[Plant]):
         result["last_mail"] = _last_mail(
             cast(int, result["region_id"]), cast(str, result["timezone"])
         )
+        result["price_awaited"] = price_awaited(
+            cast(int, result["plant_id"]), values["date"], timezone.now()
+        )
         response = Response(PlantForecastOutput(result).data)
         update = cast(dict[str, Any], result["forecast_update"])
         if retry_at := update.get("retry_at"):
@@ -619,7 +623,9 @@ def _export_outages(
     end_utc: datetime | None,
     now: datetime,
 ) -> tuple[ExportOutage, ...]:
-    rows = PlantIncident.objects.filter(plant_id=plant_id)
+    rows = PlantIncident.objects.filter(plant_id=plant_id).exclude(
+        automatic=True, cancelled_at__isnull=False
+    )
     if start_utc is not None and end_utc is not None:
         rows = rows.filter(starts_at__lt=end_utc).filter(
             Q(ends_at__isnull=True) | Q(ends_at__gt=start_utc)

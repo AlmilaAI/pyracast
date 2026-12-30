@@ -390,7 +390,7 @@ def test_outage_list_reports_in_service_power_only_on_first_page(
         page2 = site.client.get(f"{site.plant_url}outages/?page=2").json()
     assert "in_service_dc_mw" not in page2
     assert "other_in_service_dc_mw" not in page2
-    assert "zero_price_hours" not in page2
+    assert "price_stops" not in page2
     sql = " ".join(q["sql"] for q in page2_queries)
     assert "plants_plantcapacity" not in sql
     assert "plants_plantregime" not in sql

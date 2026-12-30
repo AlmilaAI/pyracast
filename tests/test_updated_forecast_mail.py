@@ -1,3 +1,4 @@
+import re
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
@@ -1057,6 +1058,8 @@ def test_replacement_identifies_the_prior_mail_and_preserves_the_lead_when_a_pro
     sheet = attached_sheet(msg)
     assert sheet["C7"].value == api["result"]["energy_mwh"] == 90
     content = f"{msg.subject} {msg.body} {html} {list(sheet.values)}".casefold()
+    # A signed link holds random letters, any short word among them.
+    content = re.sub(r'https://testserver[^\s"<]*', "", content)
     for word in (
         "private breaker",
         "private notes",

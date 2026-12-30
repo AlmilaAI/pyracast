@@ -31,7 +31,6 @@ from pyracast.notifications.models import NotificationDeliveryStatus, ReminderSc
 from pyracast.notifications.preparation import FigureChangedError, ProductionDays
 from pyracast.notifications.scheduler import enqueue_due
 from pyracast.notifications.update_delivery import assess_delivery
-from pyracast.notifications.zero_price_schedule import ask_about_zero_prices
 from pyracast.orchestration import restore_hold
 from pyracast.orchestration.delivery_health import Window, delivery_health
 from pyracast.orchestration.fault_observation import observation
@@ -51,8 +50,8 @@ from tests.support.method_email import TOMORROW, issue
 from tests.support.method_email import local_mail as local_mail
 from tests.support.method_issues import LIVE_SLOT
 from tests.support.notification_transmission import OpeningBackend, replying
-from tests.support.notifications import SLOT
-from tests.support.outbox import deliver_mail
+from tests.support.notifications import SLOT, attached_sheet
+from tests.support.priced_day import at, call_stop, plan_stop, publish_forecast
 from tests.support.replay_mail import seed_replay_mail_plant
 from tests.support.updated_forecast_mail import (
     BOB,
@@ -67,7 +66,6 @@ from tests.support.updated_forecast_mail import (
     on_record_days,
 )
 from tests.support.updated_forecast_mail import morning as morning
-from tests.support.zero_price import LUNCH_PAID, at, plan_stop, publish_forecast, publish_prices
 
 pytestmark = pytest.mark.django_db(transaction=True, databases=["default", "auth_cache"])
 ISTANBUL = ZoneInfo("Europe/Istanbul")
@@ -118,21 +116,27 @@ def end(m: Morning, stop: PlantIncident, clock: str) -> None:
     )
 
 
-def test_the_answer_to_a_question_an_update_carried_reaches_the_mailbox(morning: Morning) -> None:
+def test_the_systems_stop_at_low_prices_follows_the_regular_email_in_one_update(
+    morning: Morning,
+) -> None:
     m = morning
     publish_forecast(m, SLOT - HOUR)
-    assert day(m, "09:00", "09:00") == ["09:00"]
-    publish_forecast(m, at("14:00"), 60)
-    publish_prices(LUNCH_PAID)
-    assert day(m, "14:02", "14:17") == ["14:17"]
-    assert "stop-hours" in str(mail.outbox[-1].body)
-    plan_stop(m, "14:25", (9, 12), (13, 18))
+    assert day(m, "09:00", "14:00") == ["09:00"]
+    assert "550.00 MWh" in str(mail.outbox[-1].body)
+    assert "low prices" not in str(mail.outbox[-1].body)
+    call_stop(m, "14:05", (9, 12), (13, 18))
 
-    assert day(m, "14:25", "15:29") == ["14:40"]
+    assert day(m, "14:05", "15:29") == ["14:20"]
 
-    assert "180.00 MWh" in str(mail.outbox[-1].body)
-    ask_about_zero_prices(at("14:41"))
-    assert deliver_mail(at("14:41")) == 0
+    body = str(mail.outbox[-1].body)
+    assert "150.00 MWh" in body
+    assert "Includes the stop at low prices.\nWithout an outage: 550.00 MWh" in body
+    assert "planned full outage" not in body
+    notes = [row[0].value for row in attached_sheet(mail.outbox[-1]).iter_rows()]
+    assert "The Forecast column includes the stop at low prices." in notes
+    call_stop(m, "14:30")
+    assert day(m, "14:30", "15:29") == ["14:45"]
+    assert "low prices" not in str(mail.outbox[-1].body)
 
 
 def test_a_stop_after_a_small_update_reaches_the_plant_before_the_same_gate(

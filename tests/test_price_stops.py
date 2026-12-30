@@ -20,50 +20,16 @@ from pyracast.plants.capacity import Values
 from pyracast.plants.models import Plant
 from pyracast.plants.operations import create_plant
 from pyracast.plants.parameters import PlantParameters
-from pyracast.plants.production_changes import ObservationInput
 from pyracast.plants.regime import InitialRegime
 from tests.support.domain import System, make_system
-from tests.support.metering import connect
+from tests.support.price_stops import DAY, HOUR, MONDAY, meter, prices, site
+from tests.support.price_stops import market_fixture as market_fixture
 from tests.support.production_history import upload
 from tests.support.series_reads import SeriesReads
 from tests.support.series_reads import series_reads_fixture as series_reads_fixture
 
 pytestmark = pytest.mark.django_db(transaction=True)
-DAY = timedelta(days=1)
-HOUR = timedelta(hours=1)
-MONDAY = datetime(2026, 12, 14, tzinfo=TIMEZONE)
 ARRIVAL = datetime(2026, 12, 22, 13, 8, tzinfo=TIMEZONE)
-
-
-@pytest.fixture
-def market(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(timezone, "now", lambda: MONDAY - 10 * DAY)
-    decision = MarketDecision(
-        first_day=date(2026, 1, 1),
-        is_final=True,
-        read_on=MONDAY.date(),
-        recorded_at=MONDAY - 20 * DAY,
-        title="Price bounds",
-    )
-    assert record(
-        Entry(decision, {"market.priceFloor": Decimal(0), "market.priceCeiling": Decimal(4500)}),
-        revision(),
-    )
-
-
-def site(label: str, scheme: str = "market") -> tuple[System, Plant]:
-    system = make_system(approved=True, label=label)
-    plant = create_plant(
-        Member(system.member),
-        system.tenant.pk,
-        system.region.pk,
-        PlantParameters(name="Site", production_start=date(2026, 10, 1)),
-        Values(8, 12, inverter_capacity_mw=10),
-        regime=InitialRegime("licensed", "self", scheme=scheme),
-    )
-    connect(plant, system.admin)
-    plant.refresh_from_db()
-    return system, plant
 
 
 def delivery(plant: Plant, offset: int, quarters: bool = False) -> Delivery:
@@ -75,29 +41,6 @@ def delivery(plant: Plant, offset: int, quarters: bool = False) -> Delivery:
         42,
         None,
         (Interval(0.25),) * 96 if quarters else (Interval(1),) * 24,
-    )
-
-
-def meter(offset: int, value: str = "0", hour: int = 12) -> ObservationInput:
-    start = MONDAY + offset * DAY + hour * HOUR
-    return ObservationInput(start, start + HOUR, Decimal(value))
-
-
-def prices(offset: int, seen: datetime, publication: int = 1, **values: str) -> None:
-    entries = (
-        {int(k): v for k, v in values.items()}
-        if values
-        else {h: "0" if h == 12 else "500" for h in range(24)}
-    )
-    MarketPrice.objects.bulk_create(
-        MarketPrice(
-            series=PriceSeries.DAY_AHEAD,
-            starts_at=MONDAY + offset * DAY + h * HOUR,
-            publication=publication,
-            price=Decimal(v),
-            first_seen_at=seen,
-        )
-        for h, v in entries.items()
     )
 
 
@@ -364,7 +307,9 @@ def test_meter_change_disconnect_and_public_conflict(
     assert price_stop_forecasts(plant, [day], as_of=now, mode=mode)[0].changes
 
 
-def test_missing_ac_and_stale_location(market: None, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_a_battery_behind_the_meter_and_a_stale_location(
+    market: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
     from pyracast.plants.capacity import plant_capacity
     from tests.support.plant_operations import replace_capacity_rows
 
@@ -375,12 +320,20 @@ def test_missing_ac_and_stale_location(market: None, monkeypatch: pytest.MonkeyP
     (first,) = plant_capacity(plant)[1]
     replace_capacity_rows(
         plant,
-        (first, replace(first, entry=2, first_day=MONDAY.date() + DAY, inverter_capacity_mw=None)),
+        (
+            first,
+            replace(
+                first,
+                entry=2,
+                first_day=MONDAY.date() + DAY,
+                storage=replace(first.storage, present=True),
+            ),
+        ),
     )
     prices(5, now)
     day = delivery(plant, 5)
     (preview,) = price_stop_forecasts(plant, [day], as_of=now, mode=Limit(Decimal(0)))
-    assert preview.decision.reason == "no panel-only inverter capacity"
+    assert preview.decision.reason == "no panel-only capacity"
     assert preview.evidence.last_output == MONDAY.date()
     plant.region_id += 1
     with pytest.raises(ValueError, match="Stale plant location"):

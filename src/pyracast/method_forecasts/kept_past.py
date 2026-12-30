@@ -21,7 +21,7 @@ from pyracast.accounts.fairness import advance_discovery_cursor, read_discovery_
 from pyracast.accounts.models import ServiceCursor
 from pyracast.background.deadlines import LEASE
 from pyracast.forecast_method.contract import DatedFacts, DayForecast, Member
-from pyracast.forecast_method.levels import METER_LAG_DAYS, MIN_METER_DAYS
+from pyracast.forecast_method.levels import MIN_METER_DAYS
 from pyracast.local_time import local_day_bounds
 from pyracast.plants.models import Plant
 from pyracast.plants.morning_work import issuable_plant
@@ -103,8 +103,10 @@ def storage() -> Iterator[None]:
 _CENTRE_MODELS = tuple(cast(Member, model) for model in CentreModel)
 
 
-def members_key(members: DayMembers) -> bytes:
-    return sha256(repr(members).encode()).digest()
+def members_key(members: DayMembers, read_through: date | None = None) -> bytes:
+    """A past that knows yesterday is kept beside the ordinary one of its day."""
+    kept = members if read_through is None else (members, read_through)
+    return sha256(repr(kept).encode()).digest()
 
 
 def candidate_members_keys(prepared: PreparedCall, day: date) -> tuple[bytes, ...]:
@@ -125,7 +127,8 @@ def candidate_members_keys(prepared: PreparedCall, day: date) -> tuple[bytes, ..
                 if MET_OFFICE in centres
                 else ordinary
             )
-            keys.append(members_key(DayMembers(ordinary, (*kept_ordinary, *centres))))
+            members = DayMembers(ordinary, (*kept_ordinary, *centres))
+            keys.append(members_key(members, prepared.read_through))
     return tuple(keys)
 
 
@@ -142,7 +145,7 @@ def kept_weather_for(prepared: Prepared, day: date) -> KeptWeather:
     full_key = selection.digest(zone)
     full_sha = cast(str, prepared.manifest["history_sha256"])
     digests: list[tuple[str, str]] = [(full_key, full_sha)]
-    last = day - timedelta(days=METER_LAG_DAYS)
+    last = prepared.learnt_until(day)
     learnt_key = selection.digest(zone, up_to=last)
     if learnt_key != full_key:
         learnt_sha = history_digest(
@@ -199,7 +202,7 @@ def _selection(prepared: PreparedCall, day: date) -> bytes:
     selection = cast(WeatherSelection, prepared.weather_selection)
     plant, inverter_ac = prepared.plant_for(day)
     panel_dc = prepared.panel_dc_for(day)
-    last = day - timedelta(days=METER_LAG_DAYS)
+    last = prepared.learnt_until(day)
     _, end = local_day_bounds(last, plant.timezone)
     weather = selection.digest(plant.timezone, up_to=last)
     meter = prepared.meter_digest_before(end)
@@ -436,12 +439,16 @@ class Candidate:
     ) -> dict[date, Candidate]:
         if not days:
             return {}
+        # A call that knows yesterday has one target day.
+        read_through = days[0][1].read_through
         with storage():
             tenant = site.facts.plant.region.tenant_id
             selections = {day: _selection(prepared, day) for day, prepared in days}
-            by_day = fingerprints(site, tuple(selections), known, cutoff)
+            by_day = fingerprints(site, tuple(selections), known, cutoff, read_through=read_through)
         return {
-            day: cls(PastInputs(site, day, known, cutoff), by_day[day], selection, tenant)
+            day: cls(
+                PastInputs(site, day, known, cutoff, read_through), by_day[day], selection, tenant
+            )
             for day, selection in selections.items()
         }
 
@@ -460,7 +467,7 @@ class Candidate:
         row = KeptPast(
             plant_id=self.plant,
             target_date=past.day,
-            members=members_key(past.members),
+            members=members_key(past.members, self.source.read_through),
             prepared_at=timezone.now(),
             last_read=last,
             build=BUILD,
@@ -540,7 +547,7 @@ class Candidate:
         else:
             first = issue.SERVED[0]
             old = at_age(row.last_read, issue.last_readable(prepared, day))
-            calculation = replace(first, old_readings=old)
+            calculation = replace(first, old_readings=old, read_through=prepared.read_through)
         if (
             past.day != day
             or past.fit != calculation.fit_on(day)
@@ -588,13 +595,14 @@ class Candidate:
 
 def _verify_candidates(candidates: Sequence[Candidate]) -> bool:
     used: list[tuple[Candidate, KeptPast]] = []
-    groups: dict[tuple[int, datetime, datetime], list[Candidate]] = {}
+    groups: dict[tuple[int, datetime, datetime, date | None], list[Candidate]] = {}
     for candidate in candidates:
         if candidate.used is None:
             candidate.reason = "not_approved"
             return False
         used.append((candidate, candidate.used))
-        key = (id(candidate.source.site), candidate.source.known, candidate.source.cutoff)
+        source = candidate.source
+        key = (id(source.site), source.known, source.cutoff, source.read_through)
         groups.setdefault(key, []).append(candidate)
     with storage():
         for group in groups.values():
@@ -604,6 +612,7 @@ def _verify_candidates(candidates: Sequence[Candidate]) -> bool:
                 tuple(candidate.source.day for candidate in group),
                 first.known,
                 first.cutoff,
+                read_through=first.read_through,
             )
             for candidate in group:
                 if candidate.fingerprint != fresh[candidate.source.day]:
@@ -755,13 +764,22 @@ class Trial:
         work = prepared.days
         if not isinstance(prepared, Prepared) or not work or not self.candidates:
             return
+        if prepared.read_through and prepared.filed is None:
+            # A round takes a kept past that knows yesterday without judging yesterday again, and
+            # an issue that follows its record never judged it.
+            return
         for day, past in work.made.items():
             candidate = self.candidates.get(day)
             if candidate is None or past.fit != issue.SERVED[0].fit_on(day):
                 continue
             with suppress(Exception):
                 selected = for_target(prepared, day)
-                last = last_reading(selected.record_for(day), day, selected.unlearnt_hours)
+                last = last_reading(
+                    selected.record_for(day),
+                    day,
+                    selected.unlearnt_hours,
+                    lag=(day - selected.learnt_until(day)).days,
+                )
                 candidate.keep(past, last, kept_weather_for(selected, day))
 
     def verify(self) -> None:

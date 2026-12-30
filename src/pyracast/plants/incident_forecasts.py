@@ -26,6 +26,7 @@ from pyracast.incidents.evidence import (
     select_incidents,
     select_pinned_incidents_from_revisions,
 )
+from pyracast.incidents.models import IncidentKind, OutageEffect
 from pyracast.plants.capacity import Row
 from pyracast.plants.forecasting import (
     stored_figure,
@@ -189,6 +190,12 @@ def _scenario_envelope(
         "incidents": [{**asdict(row), "id": row.incident_id} for row in incidents],
         "result": result,
     }
+
+
+def stands_for_price(scenario: Mapping[str, Any]) -> bool:
+    """Whether a low price is the only reason of the scenario's full stops."""
+    stops = [row for row in scenario["incidents"] if row["effect"] == OutageEffect.PLANT_STOPPED]
+    return {row["kind"] for row in stops} == {IncidentKind.PRICE}
 
 
 def _counted_ids(source: MethodIssue | MethodIssueVersion) -> list[int]:

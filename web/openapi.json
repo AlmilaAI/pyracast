@@ -7574,6 +7574,125 @@
                 }
             }
         },
+        "/api/tenants/{tenant_id}/regions/{region_id}/plants/{plant_id}/outages/price-stops/": {
+            "put": {
+                "operationId": "tenants_regions_plants_outages_price_stops_update",
+                "parameters": [
+                    {
+                        "in": "path",
+                        "name": "plant_id",
+                        "schema": {
+                            "type": "integer"
+                        },
+                        "required": true
+                    },
+                    {
+                        "in": "path",
+                        "name": "region_id",
+                        "schema": {
+                            "type": "integer"
+                        },
+                        "required": true
+                    },
+                    {
+                        "in": "path",
+                        "name": "tenant_id",
+                        "schema": {
+                            "type": "integer"
+                        },
+                        "required": true
+                    }
+                ],
+                "tags": ["tenants"],
+                "requestBody": {
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "$ref": "#/components/schemas/PriceStopsInput"
+                            }
+                        }
+                    },
+                    "required": true
+                },
+                "security": [
+                    {
+                        "cookieAuth": []
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/PriceStopsOutput"
+                                }
+                            }
+                        },
+                        "description": ""
+                    },
+                    "400": {
+                        "description": "The request input was refused.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Sign-in is required.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Access was refused.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "The addressed item or page does not exist.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "415": {
+                        "description": "Use the content type specified for this request.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "default": {
+                        "description": "API failure.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
         "/api/tenants/{tenant_id}/regions/{region_id}/plants/{plant_id}/panel-care/": {
             "get": {
                 "operationId": "tenants_regions_plants_panel_care_retrieve",
@@ -12232,6 +12351,9 @@
                     "grid_limit_mw": {
                         "type": "number",
                         "format": "double"
+                    },
+                    "low_price": {
+                        "type": "boolean"
                     }
                 },
                 "required": [
@@ -14525,6 +14647,15 @@
                         ],
                         "nullable": true,
                         "readOnly": true
+                    },
+                    "price_call": {
+                        "allOf": [
+                            {
+                                "$ref": "#/components/schemas/PriceCallOutput"
+                            }
+                        ],
+                        "nullable": true,
+                        "readOnly": true
                     }
                 },
                 "required": [
@@ -14550,6 +14681,7 @@
                     "pending_request_id",
                     "pending_return_request_id",
                     "planned",
+                    "price_call",
                     "revision",
                     "starts_at",
                     "stations_out",
@@ -14738,8 +14870,8 @@
                             "nullable": true
                         }
                     },
-                    "zero_price_hours": {
-                        "$ref": "#/components/schemas/ZeroPriceHoursOutput"
+                    "price_stops": {
+                        "$ref": "#/components/schemas/PriceStopsOutput"
                     },
                     "results": {
                         "type": "array",
@@ -17618,6 +17750,11 @@
                             "$ref": "#/components/schemas/DayOutageOutput"
                         }
                     },
+                    "price_awaited": {
+                        "type": "boolean",
+                        "default": false,
+                        "description": "Final prices may still zero hours in which the plant is known to stand."
+                    },
                     "retrospective": {
                         "allOf": [
                             {
@@ -18117,6 +18254,41 @@
                 "enum": ["current", "saved_complete", "unavailable"],
                 "type": "string",
                 "description": "* `current` - Current forecast\n* `saved_complete` - Saved complete forecast\n* `unavailable` - Unavailable"
+            },
+            "PriceCallOutput": {
+                "type": "object",
+                "description": "Final prices of the hours of a stop that the system entered, in TL/MWh.",
+                "properties": {
+                    "lowest_price": {
+                        "type": "number",
+                        "format": "double",
+                        "readOnly": true
+                    },
+                    "highest_price": {
+                        "type": "number",
+                        "format": "double",
+                        "readOnly": true
+                    }
+                },
+                "required": ["highest_price", "lowest_price"]
+            },
+            "PriceStopsInput": {
+                "type": "object",
+                "properties": {
+                    "automatic": {
+                        "type": "boolean"
+                    }
+                },
+                "required": ["automatic"]
+            },
+            "PriceStopsOutput": {
+                "type": "object",
+                "properties": {
+                    "automatic": {
+                        "type": "boolean"
+                    }
+                },
+                "required": ["automatic"]
             },
             "ProductionBasisEnum": {
                 "enum": ["settled", "provisional", "none"],
@@ -21927,6 +22099,15 @@
                         "nullable": true,
                         "readOnly": true
                     },
+                    "price_call": {
+                        "allOf": [
+                            {
+                                "$ref": "#/components/schemas/PriceCallOutput"
+                            }
+                        ],
+                        "nullable": true,
+                        "readOnly": true
+                    },
                     "forecast_update": {
                         "allOf": [
                             {
@@ -21978,6 +22159,7 @@
                     "pending_request_id",
                     "pending_return_request_id",
                     "planned",
+                    "price_call",
                     "revision",
                     "starts_at",
                     "stations_out",
@@ -22273,22 +22455,6 @@
                 "enum": ["no", "yes", "not_sure"],
                 "type": "string",
                 "description": "* `no` - No\n* `yes` - Yes, nothing goes to the grid\n* `not_sure` - Not sure"
-            },
-            "ZeroPriceHoursOutput": {
-                "type": "object",
-                "properties": {
-                    "periods": {
-                        "type": "array",
-                        "items": {
-                            "$ref": "#/components/schemas/PeriodInput"
-                        }
-                    },
-                    "energy_mwh": {
-                        "type": "number",
-                        "format": "double"
-                    }
-                },
-                "required": ["energy_mwh", "periods"]
             }
         },
         "securitySchemes": {

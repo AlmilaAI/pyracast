@@ -91,10 +91,14 @@ class PlantIncident(models.Model):
     revision = models.PositiveIntegerField(default=1)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
+    # Null here, on a revision and on an answer means that the system acted.
     created_by = models.ForeignKey(
-        settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="+"
+        settings.AUTH_USER_MODEL, null=True, on_delete=models.PROTECT, related_name="+"
     )
-    # Null here, on a revision and on an answer means the system acted on the production data.
+    # Entered by the system and not changed by a person since.
+    automatic = models.BooleanField(default=False, db_default=False)
+    # The learning reads the hours of a stop that the system entered and would not enter today.
+    read_by_learning = models.BooleanField(default=False, db_default=False)
     updated_by = models.ForeignKey(
         settings.AUTH_USER_MODEL, null=True, on_delete=models.PROTECT, related_name="+"
     )
@@ -132,7 +136,32 @@ class PlantIncident(models.Model):
                 | Q(ends_at__isnull=False, effect=OutageEffect.PLANT_STOPPED),
                 name="%(class)s_ended_from_production_chk",
             ),
+            models.CheckConstraint(
+                condition=Q(automatic=False)
+                | Q(
+                    created_by__isnull=True,
+                    ends_at__isnull=False,
+                    kind=IncidentKind.PRICE,
+                    effect=OutageEffect.PLANT_STOPPED,
+                ),
+                name="%(class)s_automatic_chk",
+            ),
+            models.CheckConstraint(
+                condition=Q(read_by_learning=False) | Q(automatic=True),
+                name="%(class)s_read_by_learning_chk",
+            ),
         )
+
+
+class PriceStopSetting(models.Model):
+    """Whether the system enters a plant's stops at low prices; it does without a row."""
+
+    plant = models.OneToOneField("plants.Plant", primary_key=True, on_delete=models.PROTECT)
+    automatic = models.BooleanField()
+    changed_at = models.DateTimeField()
+    changed_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="+"
+    )
 
 
 class IncidentRevision(models.Model):

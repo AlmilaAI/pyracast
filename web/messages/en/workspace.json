@@ -601,7 +601,6 @@
         "recordedOutages": "Recorded outages",
         "cancelledOutages": "{count, plural, one {# cancelled} other {# cancelled}}",
         "addPeriod": "Add another time",
-        "proposeSeparately": "A request holds one period. Send these hours separately: {hours}.",
         "removePeriod": "Remove",
         "plannedFullOutage": "Planned full outage",
         "cancelPlan": "Cancel planned outage",
@@ -628,6 +627,14 @@
         "wholeDay": "Whole day",
         "repeatedHour": "Repeated hour",
         "addTitleOrNotes": "Add a title or notes"
+    },
+    "PriceStops": {
+        "title": "Stops at low prices{hours, plural, =0 {} one { · # hour} other { · # hours}}",
+        "stop": "Stop at low prices",
+        "price": "PTF {prices} TL/MWh",
+        "nextDay": "Stops for the next day",
+        "automatic": "Automatic",
+        "off": "Off"
     },
     "OutageCandidates": {
         "heading": "Possible outages",

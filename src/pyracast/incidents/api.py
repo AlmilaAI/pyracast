@@ -1,7 +1,7 @@
 import logging
 from collections.abc import Callable, Mapping, Sequence
 from contextlib import AbstractContextManager
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from typing import Any, cast
 
 from django.db.models import Q, QuerySet
@@ -22,7 +22,6 @@ from pyracast.change_requests.queries import (
     outages_proposed_at,
     own_pending_outages,
 )
-from pyracast.change_requests.zero_price_hours import zero_price_hours
 from pyracast.errors import UNEXPECTED, ConflictError, DomainError, ErrorCode
 from pyracast.incidents import operations
 from pyracast.incidents.acknowledgements import (
@@ -47,6 +46,7 @@ from pyracast.incidents.open_losses import (
     open_loss_states_for_incidents,
     return_is_awaited,
 )
+from pyracast.incidents.price_calls import PriceCall, enters_price_stops, price_calls_of
 from pyracast.method_forecasts.capacity_save import StatedStations, with_stated_stations
 from pyracast.method_forecasts.forecast_update_impact import (
     LARGE_UPDATE_CONFIRMATION_THRESHOLD,
@@ -61,6 +61,8 @@ from pyracast.notifications.change_follow_up import NextEmail, change_follow_up
 from pyracast.plants.api import ScopedView
 from pyracast.plants.capacity import Row, in_force, local_day, plant_capacity
 from pyracast.plants.models import MOST_INVERTER_STATIONS, Plant
+from pyracast.plants.production import plant_today
+from pyracast.plants.regime import paid_market_price, plant_regime
 from pyracast.plants.serializers import AwareDateTime
 
 # A day holds at most twelve separate spells of whole hours.
@@ -345,11 +347,27 @@ class IncidentListAcknowledgementOutput(serializers.Serializer[dict[str, Any]]):
     is_revision_author = serializers.BooleanField()
 
 
+class PriceCallOutput(serializers.Serializer[PriceCall]):
+    """Final prices of the hours of a stop that the system entered, in TL/MWh."""
+
+    lowest_price = serializers.SerializerMethodField()
+    highest_price = serializers.SerializerMethodField()
+
+    @extend_schema_field(serializers.FloatField())
+    def get_lowest_price(self, call: PriceCall) -> float:
+        return float(min(price for _, price in call.prices))
+
+    @extend_schema_field(serializers.FloatField())
+    def get_highest_price(self, call: PriceCall) -> float:
+        return float(max(price for _, price in call.prices))
+
+
 class IncidentListOutput(IncidentOutput):
     dbp_notice = _OptionalDbpNoticeField(required=False, allow_null=True)
     open_loss_contradiction = _OptionalContradictionField(required=False, allow_null=True)
     acknowledgement_status = serializers.SerializerMethodField()
     acknowledgement = serializers.SerializerMethodField()
+    price_call = serializers.SerializerMethodField()
     pending_request_id = serializers.SerializerMethodField()
     pending_return_request_id = serializers.SerializerMethodField()
     open_loss_question = serializers.SerializerMethodField()
@@ -390,6 +408,11 @@ class IncidentListOutput(IncidentOutput):
             }
         ).data
 
+    @extend_schema_field(PriceCallOutput(allow_null=True))
+    def get_price_call(self, obj: PlantIncident) -> dict[str, Any] | None:
+        calls: Mapping[int, PriceCall] = self.context["price_calls"]
+        return PriceCallOutput(calls[obj.pk]).data if obj.pk in calls else None
+
     def _pending(self, obj: PlantIncident) -> OwnPendingOutage:
         pending: dict[int, OwnPendingOutage] = self.context["pending"]
         return pending.get(obj.pk, OwnPendingOutage())
@@ -427,7 +450,9 @@ class IncidentListOutput(IncidentOutput):
 
     @extend_schema_field(serializers.CharField(allow_null=True))
     def get_open_loss_recorded_by(self, obj: PlantIncident) -> str | None:
-        return None if self._open_loss(obj) is None else shown_actor(obj.created_by)
+        if self._open_loss(obj) is None or obj.created_by is None:
+            return None
+        return shown_actor(obj.created_by)
 
     @extend_schema_field(serializers.DateField(allow_null=True))
     def get_open_loss_confirmed_on(self, obj: PlantIncident) -> str | None:
@@ -464,6 +489,7 @@ class IncidentListOutput(IncidentOutput):
             "dbp_notice",
             "acknowledgement_status",
             "acknowledgement",
+            "price_call",
         )
         read_only_fields = tuple(
             f for f in fields if f not in ("dbp_notice", "open_loss_contradiction")
@@ -552,6 +578,7 @@ def outage_rows(
             "plant_timezone": plant.region.timezone,
             "dbp_notices": dbp_notices,
             "acknowledgements": acknowledgements,
+            "price_calls": price_calls_of(rows),
             **(receipts or {}),
         },
     )
@@ -576,9 +603,12 @@ class IncidentListQuery(InputSerializer):
     scope = serializers.ChoiceField(choices=("all", "open_loss"), default="all")
 
 
-class ZeroPriceHoursOutput(serializers.Serializer[dict[str, Any]]):
-    periods = PeriodInput(many=True)
-    energy_mwh = serializers.FloatField()
+class PriceStopsInput(InputSerializer):
+    automatic = serializers.BooleanField()
+
+
+class PriceStopsOutput(serializers.Serializer[dict[str, Any]]):
+    automatic = serializers.BooleanField()
 
 
 class IncidentPage(serializers.Serializer[dict[str, Any]]):
@@ -591,8 +621,25 @@ class IncidentPage(serializers.Serializer[dict[str, Any]]):
     other_in_service_dc_mw = serializers.DictField(
         child=serializers.FloatField(allow_null=True), required=False
     )
-    zero_price_hours = ZeroPriceHoursOutput(required=False)
+    # Only of a plant that the market pays.
+    price_stops = PriceStopsOutput(required=False)
     results = IncidentListOutput(many=True)
+
+
+def _is_paid_market_price_tomorrow(plant: Plant, now: datetime) -> bool:
+    regime = plant_regime(plant)
+    tomorrow = plant_today(plant, now) + timedelta(days=1)
+    return regime is not None and paid_market_price(regime[1], tomorrow) is True
+
+
+class PriceStopsView(ScopedView[PlantIncident]):
+    @extend_schema(request=PriceStopsInput, responses=PriceStopsOutput)
+    def put(self, request: Request, **_kwargs: Any) -> Response:
+        scope = self.scope()
+        data = PriceStopsInput(data=request.data)
+        data.is_valid(raise_exception=True)
+        operations.set_price_stops(*scope, automatic=data.validated_data["automatic"])
+        return Response({"automatic": data.validated_data["automatic"]})
 
 
 class IncidentsView(ScopedView[PlantIncident]):
@@ -611,6 +658,8 @@ class IncidentsView(ScopedView[PlantIncident]):
         now = timezone.now()
         rows = (
             PlantIncident.objects.filter(plant=plant)
+            # What the system took back itself was nobody's outage.
+            .exclude(automatic=True, cancelled_at__isnull=False)
             .select_related("created_by", "declared_configuration")
             .order_by("-starts_at", "-id")
         )
@@ -629,14 +678,13 @@ class IncidentsView(ScopedView[PlantIncident]):
             )
         )
         response.data.update(outage_proposal(authority, plant))
-        if query.validated_data.get("page", 1) == 1:
-            if query.validated_data["scope"] == "all":
-                in_service_dc_mw, other_in_service = _active_in_service(plant, now)
-                response.data["in_service_dc_mw"] = in_service_dc_mw
-                if other_in_service:
-                    response.data["other_in_service_dc_mw"] = other_in_service
-            if question := zero_price_hours(plant, now):
-                response.data["zero_price_hours"] = ZeroPriceHoursOutput(question.as_dict()).data
+        if query.validated_data.get("page", 1) == 1 and query.validated_data["scope"] == "all":
+            in_service_dc_mw, other_in_service = _active_in_service(plant, now)
+            response.data["in_service_dc_mw"] = in_service_dc_mw
+            if other_in_service:
+                response.data["other_in_service_dc_mw"] = other_in_service
+            if _is_paid_market_price_tomorrow(plant, now):
+                response.data["price_stops"] = {"automatic": enters_price_stops(plant.pk)}
         return response
 
     @extend_schema(
