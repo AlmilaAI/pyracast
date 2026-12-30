@@ -120,16 +120,22 @@ test("a plant address keeps only a valid date and a view of its section", () => 
     expect(plantView("settings", {})).toBe("reminders");
 });
 
-test("forecast choices belong to Forecast and accept Best or a positive id", () => {
-    for (const forecast of ["best", 42] as const) {
-        const query = new URLSearchParams({ forecast: String(forecast) });
-        expect(plantAddress("forecast", query)).toEqual({ forecast });
-        expect(plantAddress("production", query)).toEqual({});
-        expect(routes.plant(5, 11, "forecast", { forecast })).toBe(
-            `/app/w/5/plants/11/forecast/?forecast=${forecast}`,
-        );
-    }
-    for (const forecast of ["", "0", "-1", "01", "1.5", "9007199254740992"]) {
+test("forecast choices belong to Forecast and accept a positive id", () => {
+    const chosen = new URLSearchParams({ forecast: "42" });
+    expect(plantAddress("forecast", chosen)).toEqual({ forecast: 42 });
+    expect(plantAddress("production", chosen)).toEqual({});
+    expect(routes.plant(5, 11, "forecast", { forecast: 42 })).toBe(
+        "/app/w/5/plants/11/forecast/?forecast=42",
+    );
+    for (const forecast of [
+        "",
+        "best",
+        "0",
+        "-1",
+        "01",
+        "1.5",
+        "9007199254740992",
+    ]) {
         expect(
             plantAddress("forecast", new URLSearchParams({ forecast })),
         ).toEqual({});
@@ -139,30 +145,45 @@ test("forecast choices belong to Forecast and accept Best or a positive id", () 
     );
 });
 
-test("Comparison keeps a time only with an ordered pair of valid dates", () => {
+test("Comparison keeps its market choice over every period and ignores an update time", () => {
     const view = "comparison";
-    const time = "08:50";
-    const address = { view, start: "2026-11-10", end: "2026-11-11", time };
-    const parse = (query: Record<string, string>) =>
-        plantAddress("production", new URLSearchParams(query));
-    expect(parse(address)).toEqual(address);
-    expect(parse({ ...address, view: "actuals" })).toEqual({ view: "actuals" });
-    expect(routes.plant(5, 11, "production", address)).toMatch(
-        /\?view=comparison&start=2026-11-10&end=2026-11-11&time=08%3A50$/,
-    );
-    const invalidRanges: Record<string, string>[] = [
-        { end: address.end },
-        { start: address.start },
-        { start: address.end, end: address.start },
-        { start: "2026-11-31", end: "2026-12-01" },
-    ];
-    for (const range of invalidRanges) {
-        const invalid = { ...range, view, time };
-        expect(parse(invalid)).toEqual({ view });
-        expect(routes.plant(5, 11, "production", invalid)).toMatch(
-            /\?view=comparison$/,
+    const parse = (query: Record<string, string | undefined>) =>
+        plantAddress(
+            "production",
+            new URLSearchParams(JSON.parse(JSON.stringify(query))),
         );
+    for (const gate of ["sale", "intraday"] as const) {
+        const address = {
+            view,
+            start: "2026-11-10",
+            end: "2026-11-11",
+            gate,
+        };
+        expect(parse(address)).toEqual(address);
+        expect(parse({ ...address, view: "actuals" })).toEqual({
+            view: "actuals",
+        });
+        expect(routes.plant(5, 11, "production", address)).toMatch(
+            new RegExp(
+                `\\?view=comparison&start=2026-11-10&end=2026-11-11&gate=${gate}$`,
+            ),
+        );
+        for (const range of [
+            {},
+            { end: address.end },
+            { start: address.end, end: address.start },
+            { start: "2026-11-31", end: "2026-12-01" },
+        ]) {
+            expect(parse({ ...range, view, gate })).toEqual({ view, gate });
+            expect(
+                routes.plant(5, 11, "production", { ...range, view, gate }),
+            ).toMatch(new RegExp(`\\?view=comparison&gate=${gate}$`));
+        }
     }
+    for (const old of [{ time: "08:50" }, { gate: "plan" }, { gate: "best" }])
+        expect(parse({ view, ...old })).toEqual({
+            view,
+        });
 });
 
 test("Comparison keeps the choice of the whole record with its dates", () => {
@@ -192,11 +213,11 @@ test("only Comparison keeps a valid hourly day in its address", () => {
     const day = "2026-11-18";
     const start = "2026-11-16";
     const end = "2026-11-20";
-    const time = "08:50";
-    const address = { view: "comparison", start, end, time, day };
+    const gate = "sale";
+    const address = { view: "comparison", start, end, gate, day } as const;
     const href = routes.plant(5, 11, "production", address);
     expect(href).toBe(
-        "/app/w/5/plants/11/production/?view=comparison&start=2026-11-16&end=2026-11-20&time=08%3A50&day=2026-11-18",
+        "/app/w/5/plants/11/production/?view=comparison&start=2026-11-16&end=2026-11-20&gate=sale&day=2026-11-18",
     );
     expect(
         plantAddress(

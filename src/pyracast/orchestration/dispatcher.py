@@ -26,6 +26,7 @@ from pyracast.background.failures import (
 )
 from pyracast.incidents.stop_decisions import settle_unseen_stop_questions
 from pyracast.log_context import scoped_context
+from pyracast.market_rules.months import MonthRefresh
 from pyracast.market_rules.publication import publish as publish_market_rules
 from pyracast.metering.directory_reconcile import (
     reconcile_market_directory,
@@ -100,6 +101,7 @@ logger = logging.getLogger(__name__)
 structured_logger = structlog.stdlib.get_logger(__name__)
 # Mail waits for a code in an open browser, so it is published between the regular cycles too.
 MAIL_TICK_SECONDS = 2.0
+_month_refresh = MonthRefresh()
 Phase = tuple[str, Callable[[], PhaseOutcome]]
 
 
@@ -169,6 +171,7 @@ def _schedule_market(now: datetime, sweep_turn: int | None = None) -> None:
         partial(reconcile_market_directory, now),
         partial(watch_market_prices, now),
         reconcile_production,
+        partial(_month_refresh.run, now),
     ):
         try:
             schedule()

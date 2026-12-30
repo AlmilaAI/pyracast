@@ -40,9 +40,17 @@ class TextCell:
 
 
 @dataclass(frozen=True, slots=True)
+class InternalLink(TextCell):
+    sheet: str
+    row: int
+    column: int
+
+
+@dataclass(frozen=True, slots=True)
 class NumberCell:
     value: float
     decimals: int = 0
+    signed: bool = False
 
     def __post_init__(self) -> None:
         if not 0 <= self.decimals <= 5:
@@ -145,14 +153,16 @@ def text(value: str | None) -> TextCell | EmptyCell:
     return TextCell(value)
 
 
-def number(value: int | float | Decimal | None, *, decimals: int = 0) -> NumberCell | EmptyCell:
+def number(
+    value: int | float | Decimal | None, *, decimals: int = 0, signed: bool = False
+) -> NumberCell | EmptyCell:
     if value is None or isinstance(value, bool):
         return EMPTY
     numeric = float(value)
     if not isfinite(numeric):
         return EMPTY
     # Adding zero turns -0.0 into 0.0; Excel would show a minus sign.
-    return NumberCell(numeric + 0.0, decimals)
+    return NumberCell(numeric + 0.0, decimals, signed)
 
 
 def integer(value: int | None) -> NumberCell | EmptyCell:

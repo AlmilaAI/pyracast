@@ -17,7 +17,6 @@ import {
 const labels = {
     en: {
         closest: "Closest to actual of recent forecasts",
-        best: "Closest to actual of all forecasts",
         time: "Forecast time",
         data: /^Prepared /,
         download: "Download Excel",
@@ -26,7 +25,6 @@ const labels = {
     },
     tr: {
         closest: "Son tahminlerden gerçeğe en yakın",
-        best: "Tüm tahminlerden gerçeğe en yakın",
         time: "Tahmin saati",
         data: /^Hazırlandı /,
         download: "Excel indir",
@@ -86,19 +84,12 @@ for (const language of ["en", "tr"] as const) {
         }) => {
             await openWorkspace(page, language, "viewer");
             await page.route("**/plants/21/forecast/**", (route) => {
-                const best =
-                    new URL(route.request().url()).searchParams.get(
-                        "selection_mode",
-                    ) === "best";
                 return route.fulfill({
                     json: {
                         ...publishedForecast(60),
                         selection: {
-                            mode: best ? "best" : "auto",
-                            rule:
-                                best || compared
-                                    ? "closest_to_production"
-                                    : "latest",
+                            mode: "auto",
+                            rule: compared ? "before_deadline" : "latest",
                             forecast_id: 1,
                             options: slots.map((slot, index) => ({
                                 forecast_id: index + 1,
@@ -127,11 +118,6 @@ for (const language of ["en", "tr"] as const) {
                     await expect(entries).toHaveCount(2);
                     const [first, second] = await entries.allTextContents();
                     expect(first).not.toBe(second);
-                    await select.selectOption("best");
-                    await expect(select).toHaveValue("best");
-                    await expect(
-                        panel.getByText(words.best, { exact: true }),
-                    ).toHaveCount(0);
                 }
             }
             await assertNoOverflow(page);
@@ -140,7 +126,7 @@ for (const language of ["en", "tr"] as const) {
         });
     }
     for (const role of ["admin", "viewer"] as const) {
-        for (const mode of ["auto", "best", "manual", "past-latest"] as const) {
+        for (const mode of ["auto", "manual", "past-latest"] as const) {
             test(`the data line shows the ${mode} forecast time for a ${role} in ${language}`, async ({
                 page,
             }) => {
@@ -150,9 +136,7 @@ for (const language of ["en", "tr"] as const) {
                     const date = query.get("date") ?? methodDate;
                     const selectionMode = query.has("forecast_id")
                         ? "manual"
-                        : query.get("selection_mode") === "best"
-                          ? "best"
-                          : "auto";
+                        : "auto";
                     return route.fulfill({
                         json: {
                             ...publishedForecast(60),
@@ -164,7 +148,7 @@ for (const language of ["en", "tr"] as const) {
                                         ? null
                                         : mode === "past-latest"
                                           ? "latest"
-                                          : "closest_to_production",
+                                          : "before_deadline",
                                 forecast_id: 1,
                                 options: [
                                     {
@@ -195,25 +179,18 @@ for (const language of ["en", "tr"] as const) {
                 await page.goto(`${plantPath}/forecast/?date=${methodDate}`);
                 const panel = page.locator("section.panel");
                 const select = page.getByLabel(words.time, { exact: true });
-                if (mode === "manual" || mode === "best") {
-                    const token =
-                        mode === "manual"
-                            ? "forecast_id=1"
-                            : "selection_mode=best";
+                if (mode === "manual") {
                     const response = page.waitForResponse((answer) =>
-                        answer.url().includes(token),
+                        answer.url().includes("forecast_id=1"),
                     );
-                    await select.selectOption(mode === "manual" ? "1" : "best");
+                    await select.selectOption("1");
                     expect((await response).ok()).toBe(true);
                 }
                 await expect(panel.getByText(words.data)).toBeVisible();
                 await expect(
                     panel.getByText(words.closest, { exact: true }),
                 ).toHaveCount(0);
-                await expect(
-                    panel.getByText(words.best, { exact: true }),
-                ).toHaveCount(0);
-                if (mode === "auto" || mode === "best") {
+                if (mode === "auto") {
                     const file = page.waitForEvent("download");
                     await panel
                         .getByRole("button", { name: words.download })
@@ -222,9 +199,7 @@ for (const language of ["en", "tr"] as const) {
                         `pyracast-w1-sunfield-energy-p11-east-array-${methodDate}-20261110T0900-${words.file}`,
                     );
                     expect(exportQueries).toEqual([
-                        mode === "best"
-                            ? `?date=${methodDate}&resolution_minutes=60&selection_mode=best`
-                            : `?date=${methodDate}&resolution_minutes=60`,
+                        `?date=${methodDate}&resolution_minutes=60`,
                     ]);
                 }
                 await assertNoOverflow(page);

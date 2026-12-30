@@ -18,11 +18,17 @@ from pyracast.plants.models import Plant, PlantConfiguration
 from pyracast.plants.plan_source import OfficialPlanRead, compatible_plan_hours_by_day
 
 type ComparisonSide = Literal["forecast", "plan"]
-type PlanComparisonState = Literal["none", "paired", "missing", "late"]
+type PlanComparisonState = Literal["none", "paired", "missing"]
 type PlanMatchKind = Literal["compared", "other"]
 COMPARISON_SIDES: tuple[str, ...] = get_args(ComparisonSide.__value__)
 PLAN_COMPARISON_STATES: tuple[str, ...] = get_args(PlanComparisonState.__value__)
 PLAN_MATCH_KINDS: tuple[str, ...] = get_args(PlanMatchKind.__value__)
+# What a forecast is called: by the market decision it stood for, or by how it was made.
+type ForecastName = Literal["sale", "plan", "intraday", "model", "forecast"]
+FORECAST_NAMES: tuple[str, ...] = get_args(ForecastName.__value__)
+# What the second column holds: the plan as filed, or our own forecast that stood when it was due.
+type Beside = Literal["plan", "plan_forecast"]
+BESIDE: tuple[str, ...] = get_args(Beside.__value__)
 
 MIN_POSITIVE_PLAN_HOURS = 4
 MAX_PLAN_DECIMALS = 3
@@ -114,9 +120,9 @@ def rounded_decimal(value: Decimal, *, quantum: Decimal) -> Decimal:
     return rounded if rounded else Decimal(0).quantize(quantum)
 
 
-def shown_difference(value: Decimal, actual: Decimal, *, quantum: Decimal) -> Decimal:
+def shown_difference(*, actual: Decimal, expected: Decimal, quantum: Decimal) -> Decimal:
     """The difference of the two rounded figures, so that a row adds up as it is read."""
-    return rounded_decimal(value, quantum=quantum) - rounded_decimal(actual, quantum=quantum)
+    return rounded_decimal(actual, quantum=quantum) - rounded_decimal(expected, quantum=quantum)
 
 
 def lower_error_hour(

@@ -117,7 +117,6 @@ def test_today_uses_the_latest_successful_update_and_past_days_use_pre_cutoff_va
     assert offline_day["freshness"] == "archived"
     assert offline_day["issue"] == past["issue"]
     assert read.compare(0, 0)[0]["forecast_slot_at"] == past["issue"]["slot_at"]
-    assert read.forecast(0, selection_mode="best")["issue"] == past["issue"]
     for issue in (prior_late, prior_early):
         manual = read.forecast(0, forecast_id=issue.pk)
         assert manual["selection"]["forecast_id"] == issue.pk
