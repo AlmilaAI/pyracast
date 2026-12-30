@@ -221,4 +221,4 @@ Temmuz–aralık bildirimlerini ocak sonuna, ocak–haziran bildirimlerini temmu
 
 2027 uygulaması için son kontrol tarihi: 30 Aralık 2026. Resmî yükümlülük ve uyuşmazlıklarda güncel mevzuat metinlerini esas alın.
 
-[Pyracast, güneş santralleri için saatlik üretim tahmini hazırlar ve her sabah gün öncesi tekliflerinden önce e-postayla gönderir.](/tr/)
+[Pyracast, güneş santralleri için saatlik üretim tahmini hazırlar ve seçtiğiniz saatte e-postayla gönderir.](/tr/)
