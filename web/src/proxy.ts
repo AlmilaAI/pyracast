@@ -22,6 +22,7 @@ import {
     methodologyPath,
     turkishMethodologyPath,
 } from "@/lib/methodology-metadata";
+import { proofRequestPath } from "@/lib/proof-request-metadata";
 import { timestampAlignmentPath } from "@/lib/timestamp-alignment-metadata";
 import { publicPath, publicRoute } from "@/lib/public-metadata";
 import { legacyTurkishContactPath } from "@/lib/public-paths";
@@ -73,6 +74,8 @@ type ResolvedPublic = {
     language: Language;
     canonical: string;
     isHome: boolean;
+    noindex?: boolean;
+    noReferrer?: boolean;
     targetFor: (choice: Language) => string;
 };
 
@@ -104,6 +107,21 @@ function resolvePublicPath(
     }
 
     const withSlash = pathname.endsWith("/") ? pathname : `${pathname}/`;
+    if (
+        withSlash === proofRequestPath("en") ||
+        withSlash === proofRequestPath("tr")
+    ) {
+        const language: Language =
+            withSlash === proofRequestPath("tr") ? "tr" : "en";
+        return {
+            language,
+            canonical: proofRequestPath(language),
+            isHome: false,
+            noindex: true,
+            noReferrer: true,
+            targetFor: (choice) => proofRequestPath(choice),
+        };
+    }
     if (withSlash === clippingLabPath || withSlash === forecastFilePath) {
         return {
             language: "tr",
@@ -153,6 +171,73 @@ function resolvePublicPath(
     };
 }
 
+function setPrivacyHeaders(
+    response: NextResponse,
+    options: { noindex?: boolean; noReferrer?: boolean; noStore?: boolean },
+) {
+    if (options.noStore)
+        response.headers.set("Cache-Control", "private, no-store");
+    if (options.noReferrer)
+        response.headers.set("Referrer-Policy", "no-referrer");
+    if (options.noindex)
+        response.headers.set("X-Robots-Tag", "noindex, nofollow");
+    return response;
+}
+
+function slashRedirect(
+    request: NextRequest,
+    destination: string,
+    options: {
+        policy?: string;
+        noindex?: boolean;
+        noReferrer?: boolean;
+        noStore?: boolean;
+    } = {},
+) {
+    const response = NextResponse.redirect(
+        new URL(destination, request.url),
+        308,
+    );
+    if (options.policy)
+        response.headers.set("Content-Security-Policy", options.policy);
+    return setPrivacyHeaders(response, options);
+}
+
+function contentAvailabilityResponse(
+    pathname: string,
+    withSlash: string,
+    bundle: ReturnType<typeof tryReadBundle>,
+): NextResponse | undefined {
+    if (!isContentBackedPath(pathname)) return undefined;
+    if (!bundle) {
+        return new NextResponse("Content unavailable", {
+            status: 503,
+            headers: {
+                "Content-Type": "text/plain; charset=utf-8",
+                "Retry-After": "60",
+                "Cache-Control": "no-store",
+                "X-Robots-Tag": "noindex, nofollow",
+            },
+        });
+    }
+    const guideMatch = /^\/tr\/rehber\/([a-z0-9-]+)\/?$/.exec(pathname);
+    const slug =
+        withSlash === kupstPath
+            ? instrumentSlugs["kupst-instrument"]
+            : guideMatch?.[1];
+    if (slug && bundle.withdrawn?.includes(slug)) {
+        return new NextResponse("Withdrawn", {
+            status: 410,
+            headers: {
+                "Content-Type": "text/plain; charset=utf-8",
+                "Cache-Control": "private, no-store",
+                "X-Robots-Tag": "noindex, nofollow",
+            },
+        });
+    }
+    return undefined;
+}
+
 export function proxy(request: NextRequest) {
     const nonce = Buffer.from(crypto.randomUUID()).toString("base64");
     const development = process.env.NODE_ENV === "development";
@@ -167,48 +252,37 @@ export function proxy(request: NextRequest) {
         );
 
     const bundle = tryReadBundle();
-    if (isContentBackedPath(pathname)) {
-        if (!bundle) {
-            return new NextResponse("Content unavailable", {
-                status: 503,
-                headers: {
-                    "Content-Type": "text/plain; charset=utf-8",
-                    "Retry-After": "60",
-                    "Cache-Control": "no-store",
-                    "X-Robots-Tag": "noindex, nofollow",
-                },
-            });
-        }
-        const guideMatch = /^\/tr\/rehber\/([a-z0-9-]+)\/?$/.exec(pathname);
-        const slug =
-            withSlash === kupstPath
-                ? instrumentSlugs["kupst-instrument"]
-                : guideMatch?.[1];
-        if (slug && bundle.withdrawn?.includes(slug)) {
-            return new NextResponse("Withdrawn", {
-                status: 410,
-                headers: {
-                    "Content-Type": "text/plain; charset=utf-8",
-                    "Cache-Control": "private, no-store",
-                    "X-Robots-Tag": "noindex, nofollow",
-                },
-            });
-        }
-    }
+    const unavailable = contentAvailabilityResponse(
+        pathname,
+        withSlash,
+        bundle,
+    );
+    if (unavailable) return unavailable;
     const route = resolvePublicPath(pathname, bundle);
     // Read the slash from the raw URL: nextUrl may normalize it under trailingSlash.
     const requested = new URL(request.url);
+    if (requested.pathname === "/app/proof")
+        return slashRedirect(request, `/app/proof/${requested.search}`, {
+            policy,
+            noStore: true,
+            noReferrer: true,
+            noindex: true,
+        });
     if (route && !requested.pathname.endsWith("/"))
-        return NextResponse.redirect(
-            new URL(`${route.canonical}${requested.search}`, request.url),
-            308,
-        );
+        return slashRedirect(request, `${route.canonical}${requested.search}`, {
+            noStore: route.noReferrer,
+            noReferrer: route.noReferrer,
+            noindex: route.noindex,
+        });
     const choice = requested.searchParams.get("language");
     if (route && isLanguage(choice)) {
-        const response = languageRedirect(
-            request,
-            route.targetFor(choice),
-            withoutChoice(requested.search),
+        const response = setPrivacyHeaders(
+            languageRedirect(
+                request,
+                route.targetFor(choice),
+                withoutChoice(requested.search),
+            ),
+            route,
         );
         response.cookies.set(
             languageCookie,
@@ -260,9 +334,11 @@ export function proxy(request: NextRequest) {
               })
             : NextResponse.next({ request: { headers } });
     response.headers.set("Content-Security-Policy", policy);
-    response.headers.set("Cache-Control", "private, no-store");
-    if (!route) response.headers.set("X-Robots-Tag", "noindex, nofollow");
-    return response;
+    return setPrivacyHeaders(response, {
+        noStore: true,
+        noindex: !route || route.noindex,
+        noReferrer: route?.noReferrer || withSlash === "/app/proof/",
+    });
 }
 
 export const config = {

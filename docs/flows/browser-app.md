@@ -22,8 +22,10 @@ Client-side session handover, service worker, offline saved figures and browser 
    confirmed signed-out read) records session end on the device or deletes the store without
    blocking.
 3. `web/public/app/sw.js` passes every `/app/` navigation to the server and answers only
-   failed loads with saved figures or a connection notice; it reads no session and sends no
-   API calls.
+   failed loads with saved figures or a connection notice; it reads no session, sends no
+   API calls and excludes `/app/proof` and `/app/proof/` (`web/src/app/app/proof/route.ts`,
+   served outside `AppRoot`) from navigation and saved-display fallbacks. Deploy this worker
+   before sharing `/app/proof/` links so existing devices update off the older fallback.
 4. Every release serves `/app/sw.js` uncached. Open windows never auto-reload; once a newer
    build is seen, the next in-app navigation loads a full document after the leave guard checks
    unsaved input.

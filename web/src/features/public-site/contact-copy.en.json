@@ -6,45 +6,45 @@
         {
             "id": "talk",
             "intent": "Talk",
-            "description": "Product, technical questions, or how we work.",
-            "action": "Open talk draft",
+            "description": "Product and technical questions.",
+            "action": "Ask a question",
             "subject": "Pyracast — Talk",
             "body": "Company:\nTopic:"
         },
         {
             "id": "offer",
             "intent": "Offer",
-            "description": "Paid service and a written offer for a single plant.",
-            "action": "Open offer draft",
+            "description": "A written offer for a single plant.",
+            "action": "Request an offer",
             "subject": "Pyracast — Offer",
             "body": "Company:\nPlant or province:\nLicensing status:"
         },
         {
             "id": "portfolio",
             "intent": "Portfolio",
-            "description": "Aggregators and portfolios managing multiple plants.",
-            "action": "Open portfolio draft",
+            "description": "Aggregators and firms with several plants.",
+            "action": "Tell us about your portfolio",
             "subject": "Pyracast — Portfolio",
             "body": "Company or aggregator:\nNumber of plants:\nProvinces or regions:"
         }
     ],
-    "practicesTitle": "Operating practices",
+    "practicesTitle": "Security and data",
     "practices": [
         {
             "label": "Support access",
-            "detail": "In-app workspace support visits are time-limited; each visit, the first successful read per resource and plant during a visit, and changes are recorded."
+            "detail": "For support we enter your workspace in a time-limited visit. The visit, the sections opened and the changes made are recorded."
         },
         {
             "label": "Two-step sign-in",
-            "detail": "Optional two-step sign-in with an authenticator app, passkey, and recovery codes is available, alongside direct passkey sign-in."
+            "detail": "Turn it on with an authenticator app or a passkey. You can also sign in with a passkey and no password."
         },
         {
             "label": "Separate workspaces",
-            "detail": "Each company works in its own workspace; memberships, roles, and plant records are scoped to that workspace."
+            "detail": "Each company's members, permissions and plants stay in its own workspace."
         },
         {
             "label": "Hosting",
-            "detail": "The application and primary database are hosted on Google Cloud in Belgium."
+            "detail": "The application and primary database run on Google Cloud in Belgium."
         }
     ]
 }

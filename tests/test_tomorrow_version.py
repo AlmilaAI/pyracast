@@ -827,6 +827,40 @@ def test_a_plant_outside_what_was_learnt_has_the_base_for_good(
     assert not _rings(plant)
 
 
+def test_pinned_base_rechecks_only_dcac_on_each_target_day(
+    owner: User, plant: Plant, monkeypatch: pytest.MonkeyPatch, damage_nets: Callable[..., None]
+) -> None:
+    _keep_tomorrow(ensemble_run, evening_run, cloud_run)
+    (held,) = capacity_rows(capacity_of(plant))
+    low = replace(held, dc_capacity_mw=84.8)
+    enrol_capacity(plant, owner, REFERENCE - HOUR, (low,))
+    run_morning_schedule(plant, monkeypatch)
+    rows = _days_ahead()
+    dcac = "outside_what_was_learnt:dcac"
+    for row in rows:
+        assert row.diagnostics["correction_withheld"] == dcac
+        row.diagnostics["correction_withheld"] = dcac + "+sun"
+
+    def reasons(first: float, second: float) -> dict[date, object]:
+        dated = (
+            replace(low, dc_capacity_mw=first),
+            replace(low, first_day=AFTER, entry=low.entry + 1, dc_capacity_mw=second),
+        )
+        revised = enrol_capacity(plant, owner, REFERENCE + HOUR, dated)
+        answers = updated(rows, revised)
+        return {r.target_date: answers[r.pk].diagnostics["correction_withheld"] for r in rows}
+
+    eligible = "no_correction_served"
+    assert reasons(86.4, 100.0) == {TOMORROW: dcac, AFTER: eligible}
+    # Just beyond the decimal limits, but exactly at both endpoints in fit precision.
+    assert reasons(90.3999999, 144.0000001) == {TOMORROW: eligible, AFTER: eligible}
+    with monkeypatch.context() as unavailable:
+        unavailable.setattr(issue, "SERVED", (issue.SERVED[-1],))
+        assert reasons(86.4, 145.0) == {TOMORROW: eligible, AFTER: eligible}
+    damage_nets(BEFORE)
+    assert reasons(86.4, 145.0) == {TOMORROW: eligible, AFTER: eligible}
+
+
 def test_the_days_ahead_share_the_values_of_the_runs_they_share(
     plant: Plant, monkeypatch: pytest.MonkeyPatch
 ) -> None:

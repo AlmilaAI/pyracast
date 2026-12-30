@@ -89,6 +89,18 @@
 .contactDraftAction a {
     font-weight: 600;
 }
+.proofRequest {
+    margin-bottom: var(--space-3);
+}
+.proofRequest a {
+    display: inline-flex;
+    align-items: center;
+    min-height: 44px;
+    font-weight: 550;
+    color: var(--article-link);
+    text-decoration: underline;
+    text-underline-offset: 3px;
+}
 .legalFacts {
     margin: var(--space-4) 0 0;
     border-top: 1px solid var(--rule);
