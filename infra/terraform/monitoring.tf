@@ -543,6 +543,7 @@ resource "google_monitoring_alert_policy" "security" {
     csrf_refusals          = { signal = "csrf_refused", threshold = 10, description = "Signed-in requests failed the CSRF check more than 10 times within ten minutes. Inspect the pyracast.security lines and the client addresses involved." }
     invitation_limits      = { signal = "invitation_limited", threshold = 10, description = "Invitation budgets refused more than 10 invitations within ten minutes. Inspect the pyracast.security lines for the senders and workspaces involved." }
     mail_budgets           = { signal = "mail_budget_reached", threshold = 0, description = "A shared hourly or daily mail budget (sign-up codes or invitations from workspaces without an approved plant) was reached. Inspect the pyracast.security lines for scope, reason and workspace." }
+    proof_intake           = { signal = "proof_intake_full", threshold = 0, description = "The shared daily limit for plant comparison requests was reached. Check pyracast.security for submission and refusal counts by client address." }
     proxy_headers          = { signal = "invalid_proxy_headers", threshold = 0, description = "A request reached the API with proxy headers it does not trust. Inspect the gateway configuration and the peer address in the pyracast.security line." }
     admin_factor           = { signal = "admin_mfa_provisioned", threshold = 0, description = "An operator provisioned a platform administrator's second factor. Confirm the change was planned." }
   }

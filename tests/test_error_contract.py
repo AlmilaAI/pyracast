@@ -894,6 +894,30 @@ CASES: dict[str, Case] = {
         "Veri ak\u0131ş\u0131 anahtar\u0131 geçersiz veya iptal edilmiş.",
         domain("DomainError", "feed_auth_invalid", status=401),
     ),
+    "proof_unavailable": Case(
+        404,
+        "This proof link is invalid or has expired.",
+        "Karşılaştırma bağlantısı geçersiz veya süresi dolmuş.",  # noqa: RUF001 -- Turkish copy.
+        domain("DomainError", "proof_unavailable", status=404),
+    ),
+    "proof_preview_stale": Case(
+        409,
+        "The figures changed. Review the updated preview and try again.",
+        "Veriler değişti. Yeni önizlemeyi kontrol edip tekrar deneyin.",
+        domain("ConflictError", "proof_preview_stale"),
+    ),
+    "proof_not_ready": Case(
+        409,
+        "This comparison is not ready to share.",
+        "Bu karşılaştırma henüz paylaşıma hazır değil.",  # noqa: RUF001 -- Turkish copy.
+        domain("ConflictError", "proof_not_ready"),
+    ),
+    "proof_request_changed": Case(
+        409,
+        "This request changed. Reload the page and try again.",
+        "Talep değişti. Sayfayı yenileyip tekrar deneyin.",  # noqa: RUF001 -- Turkish copy.
+        domain("ConflictError", "proof_request_changed"),
+    ),
     "feed_token_in_url": Case(
         401,
         "Feed tokens are not accepted in URLs.",
@@ -1456,6 +1480,9 @@ def test_error_vocabulary_and_body_are_exported_to_openapi() -> None:
         ErrorCode.INVALID_EPIAS_PLANT,
         ErrorCode.EPIAS_PLANT_IDENTITY_MISMATCH,
         ErrorCode.MARKET_EVIDENCE_STALE,
+        ErrorCode.PROOF_PREVIEW_STALE,
+        ErrorCode.PROOF_NOT_READY,
+        ErrorCode.PROOF_REQUEST_CHANGED,
     }
     assert components["ErrorCode"]["enum"] == [
         code.value for code in ErrorCode if code not in console_only

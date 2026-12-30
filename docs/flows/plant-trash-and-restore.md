@@ -25,6 +25,7 @@ Trashing, restoring, permanently purging plants and emptying approved internal t
 3. **Purge:** starts at the instant restore refuses, deleting children before parents via
    `_delete_plant_records` without Django cascades (including `IncidentAcknowledgement` before
    `IncidentRevision`). Each cycle's work is bounded and resumes first next cycle.
+   Purge detaches [private comparisons](platform-console.md) without disabling released links.
 4. **Empty test plant (`plant_reset.py`):** deletes production, outages, forecasts and
    forecast emails in one transaction using `_delete_plant_records`, while preserving the
    plant, facts, EIC connection, users, history and shared weather.

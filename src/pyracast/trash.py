@@ -93,7 +93,7 @@ from pyracast.notifications.models import (
 from pyracast.notifications.outbox import cancel_plant_notices, notice_cancellation
 from pyracast.notifications.transmitting import try_lock_delivery_sender
 from pyracast.orchestration.models import HealthFault
-from pyracast.outreach.models import Comparison, LastMailDay, Offer
+from pyracast.outreach.models import Comparison, LastMailDay, Offer, ProofRequest
 from pyracast.plants.events import DisconnectCause
 from pyracast.plants.models import (
     FiledPlanConfirmation,
@@ -531,6 +531,12 @@ def _purge_plant(plant: Plant, budget: _Budget) -> None:
     _delete(PlantConfiguration.objects.filter(plant=plant), budget)
     # A sent offer outlives its plant; it names the plant itself.
     _detach(Offer.objects.filter(plant=plant), budget, plant=None)
+    # An operator may move a request to another plant meanwhile; the lock rereads the filter.
+    _detach(
+        ProofRequest.objects.select_for_update().filter(plant=plant).order_by("pk"),
+        budget,
+        plant=None,
+    )
     _delete(Plant.objects.filter(pk=plant.pk), budget)
 
 

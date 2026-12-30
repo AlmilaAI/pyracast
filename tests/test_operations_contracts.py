@@ -526,6 +526,7 @@ SECURITY_POLICY_SIGNALS = {
     "csrf_refusals": "csrf_refused",
     "invitation_limits": "invitation_limited",
     "mail_budgets": "mail_budget_reached",
+    "proof_intake": "proof_intake_full",
     "proxy_headers": "invalid_proxy_headers",
     "admin_factor": "admin_mfa_provisioned",
 }
@@ -633,7 +634,7 @@ def test_every_container_log_metric_and_policy_is_covered_by_the_contract_matrix
     assert set(metrics) == CONTAINER_LOG_METRICS
     assert sinks == {"security"}
     assert policies == CONTAINER_LOG_POLICIES
-    assert len(policies) == 11
+    assert len(policies) == 12
 
     for name, block in (
         ("unhandled_errors", unhandled),

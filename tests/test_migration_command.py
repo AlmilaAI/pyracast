@@ -525,6 +525,6 @@ def test_filed_plan_migration_round_trip() -> None:
         assert tables.isdisjoint(remaining)
         assert {"plants_plantproductionplan", "plants_methodissue", "plants_plant"} <= remaining
     finally:
-        call_command("migrate", "plants", "0005", interactive=False, verbosity=0)
+        call_command("migrate", interactive=False, verbosity=0)
     assert tables <= set(connection.introspection.table_names())
     assert read_catalog(connection) == before

@@ -9,6 +9,7 @@ export default [
             "src/pyracast/regions/static/pyracast/admin-plant-leads.js",
             "src/pyracast/regions/static/pyracast/admin-retrospective.js",
             "src/pyracast/regions/static/pyracast/admin-workspace.js",
+            "src/pyracast/regions/static/pyracast/proof-copy.js",
         ],
         languageOptions: {
             sourceType: "script",
