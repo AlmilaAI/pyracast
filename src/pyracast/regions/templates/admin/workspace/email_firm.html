@@ -4,7 +4,7 @@
 {% block heading %}{{ title }}{% endblock %}
 {% block backlink %}<a class="back-link" href="{% if plant %}{% url 'admin:workspace_email_plants' %}">{% translate "Which company first?" %}{% else %}{% url 'admin:workspace_emails' %}">{% translate "Emails" %}{% endif %}</a>{% endblock %}
 {% block content %}
-  {% if plant %}<section class="panel" aria-labelledby="plant-title"><div class="panel-head"><h2 id="plant-title">{{ plant.name }}: {% translate "our error beside the first KGÜP" %}</h2></div>
+  {% if plant %}<section class="panel" aria-labelledby="plant-title"><div class="panel-head"><h2 id="plant-title">{{ plant.name }}: {% translate "forecast error and KGÜP (production plan) error" %}</h2></div>
     {% if notice %}<p class="callout callout--warn">{{ notice }}</p>{% endif %}
     <ul class="rows">{% for row in rows %}<li class="row"><div class="row-main"><p class="row-title-plain">{{ row.label }}{% if row.result %}: {{ row.result }}{% endif %}</p>
       <p class="row-meta">{{ row.span }}{% if row.mean_errors %} · {{ row.mean_errors }}{% endif %}{% if row.reason %}. {{ row.reason }}{% endif %}</p></div></li>{% endfor %}</ul></section>{% endif %}

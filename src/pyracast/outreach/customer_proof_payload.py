@@ -14,14 +14,12 @@ from pyracast.outreach.pack_copy import (
     COST_UNAVAILABLE_NOTE,
     CUSTOMER_PROOF_SUMMARY,
     CUSTOMER_PROOF_TITLE,
-    CUTOFF_CAVEAT,
-    CUTOFF_LOCAL,
     ERROR_COST_CAVEAT,
     EVIDENCE_VERDICT_TEXTS,
     FIRST_KGUP_PLAN_SOURCE,
     FIXED_SUPPORT_COST_NOTE,
+    FORECAST_NOTE,
     INSUFFICIENT_HISTORY_MESSAGE,
-    KGUP_DEADLINE_LOCAL,
     LEFT_OUT_LABELS,
     METER_STATUS_LABELS,
     PROOF_REFUSED_MESSAGE,
@@ -148,9 +146,8 @@ class CustomerProofSourceBasisPayload(TypedDict):
     meter_status_label: str
     meter_last_read_at: str
     meter_source: str
+    forecast_label: str
     plan_source: str
-    cutoff_local: str
-    kgup_deadline_local: str
     live_on_time_days: int
     live_late_days: int
     recalculated_days: int
@@ -944,9 +941,8 @@ def customer_pack_payload(
             "meter_status_label": METER_STATUS_LABELS[prov.meter_status],
             "meter_last_read_at": prov.meter_last_read_at.isoformat(),
             "meter_source": SETTLEMENT_METER_SOURCE,
+            "forecast_label": "KGÜP tahmini",
             "plan_source": FIRST_KGUP_PLAN_SOURCE,
-            "cutoff_local": CUTOFF_LOCAL,
-            "kgup_deadline_local": KGUP_DEADLINE_LOCAL,
             "live_on_time_days": prov.live_on_time_days,
             "live_late_days": prov.live_late_days,
             "recalculated_days": prov.recalculated_days,
@@ -977,7 +973,7 @@ def customer_pack_payload(
         "costs": costs_payload,
         "settlement": settlement_calendar_dict(result.settlement),
         "disclaimers": {
-            "cutoff_caveat": CUTOFF_CAVEAT,
+            "cutoff_caveat": FORECAST_NOTE,
             "settlement_calendar_note": SETTLEMENT_CALENDAR_NOTE,
             "meter_notes": verified_meter_notes(prov.meter_status),
             "forecast_notes": forecast_origin_notes(

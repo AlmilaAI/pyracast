@@ -28,26 +28,26 @@ type TimelineStep = {
 const TIMELINE_STEPS: readonly TimelineStep[] = [
     {
         step: 0,
-        shortLabel: "D-1 09:00",
-        fullLabel: "D-1 09:00 · Overnight 18Z (D-2) published run",
+        shortLabel: "D-1 forecast",
+        fullLabel: "D-1 · Current forecast before the offer",
         phase: "pre-cutoff",
-        runLabel: "18Z (D-2) run",
+        runLabel: "before the offer",
         completedCount: 0,
     },
     {
         step: 1,
-        shortLabel: "D-1 11:00",
-        fullLabel: "D-1 11:00 · Early 00Z (D-1) published update",
+        shortLabel: "Update",
+        fullLabel: "D-1 · New weather updates the forecast",
         phase: "pre-cutoff",
-        runLabel: "Early 00Z (D-1) run",
+        runLabel: "new weather",
         completedCount: 0,
     },
     {
         step: 2,
-        shortLabel: "Gate Lock",
-        fullLabel: "D-1 12:00 CET / 15:30 TR · Pre-gate 00Z snapshot locked",
+        shortLabel: "KGÜP forecast",
+        fullLabel: "D-1 15:30 Istanbul · KGÜP forecast fixed for comparison",
         phase: "gate-lock",
-        runLabel: "00Z pre-gate locked",
+        runLabel: "KGÜP forecast",
         completedCount: 0,
     },
     ...DAYLIGHT_START_HOURS.map((startHour, index) => {
@@ -59,15 +59,16 @@ const TIMELINE_STEPS: readonly TimelineStep[] = [
             shortLabel: `D ${hh}:00`,
             fullLabel: `Delivery day D ${hh}:00 · 06:00–${hh}:00 metered (${count} h)`,
             phase: "delivery" as const,
-            runLabel: "00Z pre-gate locked",
+            runLabel: "KGÜP forecast",
             completedCount: count,
         };
     }),
 ];
 
 export const QUICK_JUMP_CHIPS = [
-    { step: 0, label: "D-1 09:00" },
-    { step: GATE_LOCK_STEP, label: "Gate Lock" },
+    { step: 0, label: "D-1 forecast" },
+    { step: 1, label: "Update" },
+    { step: GATE_LOCK_STEP, label: "KGÜP forecast" },
     { step: NOON_STEP, label: "D 12:00" },
     { step: MAX_STEP, label: "D 20:00" },
 ] as const;
@@ -151,7 +152,7 @@ export const SCENARIOS: Record<ScenarioId, ScenarioSpec> = {
         id: "fog",
         label: "Sudden-fog day",
         summary:
-            "Unexpected valley fog suppresses output from 07:00 to 12:00. The cutoff-locked forecast keeps its pre-gate curve and absorbs the miss openly instead of rewriting history.",
+            "Unexpected valley fog suppresses output from 07:00 to 12:00. The KGÜP forecast stays fixed, so the error includes the missed fog.",
         run18z: [4, 21, 44, 66, 82, 92, 96, 94, 86, 74, 58, 38, 19, 5],
         run00zEarly: [4, 20, 41, 63, 79, 90, 95, 93, 85, 73, 57, 37, 18, 5],
         runLocked: [4, 19, 39, 60, 77, 89, 94, 92, 84, 72, 56, 36, 18, 5],
@@ -163,7 +164,7 @@ export const SCENARIOS: Record<ScenarioId, ScenarioSpec> = {
         id: "clear",
         label: "Clear day",
         summary:
-            "High pressure holds across the site. Published pre-cutoff weather runs converge before gate closure and metered generation tracks the frozen curve closely across all 14 daylight hours.",
+            "High pressure holds across the site. Weather forecasts converge before filing and output tracks the KGÜP forecast closely across all 14 daylight hours.",
         run18z: [5, 22, 46, 68, 84, 94, 98, 96, 88, 75, 59, 39, 19, 5],
         run00zEarly: [5, 23, 47, 69, 85, 95, 98, 96, 88, 76, 60, 40, 20, 6],
         runLocked: [5, 24, 48, 70, 86, 95, 98, 96, 88, 76, 60, 40, 20, 6],

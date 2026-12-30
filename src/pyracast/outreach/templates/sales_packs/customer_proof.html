@@ -97,8 +97,8 @@
     <section>
       <h2>Saatlik ortalama mutlak hata</h2>
       <dl class="facts">
-        <div><dt>Pyracast tahmini</dt><dd>{{ proof.metrics.forecast_mae_mwh|floatformat:"3g" }} MWh</dd></div>
-        <div><dt>İlk üretim planı (KGÜP)</dt><dd>{{ proof.metrics.kgup_mae_mwh|floatformat:"3g" }} MWh</dd></div>
+        <div><dt>{{ proof.source_basis.forecast_label|default:"Pyracast tahmini" }}</dt><dd>{{ proof.metrics.forecast_mae_mwh|floatformat:"3g" }} MWh</dd></div>
+        <div><dt>KGÜP</dt><dd>{{ proof.metrics.kgup_mae_mwh|floatformat:"3g" }} MWh</dd></div>
       </dl>
       <p>Dönemde beklenen {{ proof.coverage.expected_hours }} gündüz saatinin {{ proof.coverage.paired_hours }} saatini karşılaştırdık (%{{ proof.coverage.coverage_percent|floatformat:"1" }}). Günlük karşılaştırma için {{ proof.coverage.period_days }} günün {{ proof.coverage.paired_days }} gününde yeterli veri vardı.</p>
       {% if proof.coverage.left_out_reasons %}
@@ -112,14 +112,14 @@
         <p>{{ proof.costs.basis }}</p>
         {% if proof.costs.partial_note %}<p><strong>{{ proof.costs.partial_note }}</strong></p>{% endif %}
         <table>
-          <thead><tr><th scope="col">Bedel (TL)</th><th scope="col">Pyracast tahmini</th><th scope="col">İlk KGÜP</th></tr></thead>
+          <thead><tr><th scope="col">Bedel (TL)</th><th scope="col">{{ proof.source_basis.forecast_label|default:"Pyracast tahmini" }}</th><th scope="col">KGÜP</th></tr></thead>
           <tbody>
             <tr><th scope="row">Dengesizlik</th><td>{{ proof.costs.forecast.imbalance_tl|floatformat:"2g" }}</td><td>{{ proof.costs.plan.imbalance_tl|floatformat:"2g" }}</td></tr>
             <tr><th scope="row">Sapma (KÜPST)</th><td>{{ proof.costs.forecast.kupst_tl|floatformat:"2g" }}</td><td>{{ proof.costs.plan.kupst_tl|floatformat:"2g" }}</td></tr>
             <tr class="total"><th scope="row">{% if proof.costs.is_partial %}Ara toplam{% else %}Toplam{% endif %}</th><td>{{ proof.costs.forecast.total_tl|floatformat:"2g" }}</td><td>{{ proof.costs.plan.total_tl|floatformat:"2g" }}</td></tr>
           </tbody>
         </table>
-        <p>Tahmini maliyet farkı (Pyracast − ilk KGÜP) <strong>{{ cost_delta_sign }}{{ proof.costs.forecast_minus_plan_tl|floatformat:"2g" }} TL</strong>.</p>
+        <p>Tahmini maliyet farkı ({{ proof.source_basis.forecast_label|default:"Pyracast tahmini" }} − KGÜP) <strong>{{ cost_delta_sign }}{{ proof.costs.forecast_minus_plan_tl|floatformat:"2g" }} TL</strong>.</p>
         <p>{{ proof.costs.caveat }}</p>
       {% else %}
         <p>{{ proof.costs.unavailable_note }}</p>
@@ -136,7 +136,7 @@
         <h2>Farkın öne çıktığı gün ve saatler</h2>
         <div class="rankings">
           {% if strongest_days %}<div>
-            <h3>İlk plana göre en büyük fark</h3>
+            <h3>KGÜP'e göre en büyük fark</h3>
             <p>Günlük toplam mutlak hatadaki azalma</p>
             <ul>{% for day, value in strongest_days %}<li>{{ day }} · <span class="measure">{{ value|floatformat:"3g" }} MWh</span></li>{% endfor %}</ul>
           </div>{% endif %}
@@ -157,7 +157,7 @@
       <h2>Veriler ve karşılaştırma yöntemi</h2>
       <div class="method-notes">
         <p><strong>Ölçüm</strong> · {{ proof.source_basis.meter_source }}. {{ proof.source_basis.meter_status_label }}.</p>
-        <p><strong>İlk plan</strong> · {{ proof.source_basis.plan_source }}.</p>
+        <p><strong>KGÜP</strong> · {{ proof.source_basis.plan_source }}.</p>
         <p>{{ proof.disclaimers.cutoff_caveat }}</p>
         {% for note in proof.disclaimers.forecast_notes %}<p>{{ note }}</p>{% endfor %}
         {% for note in proof.disclaimers.meter_notes %}<p>{{ note }}</p>{% endfor %}

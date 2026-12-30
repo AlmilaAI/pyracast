@@ -12,9 +12,9 @@ from pyracast.outreach.pack_copy import (
     ANNUAL_ENERGY_UNKNOWN_NOTE,
     COST_BASIS_TEXT,
     COST_UNAVAILABLE_NOTE,
-    CUTOFF_CAVEAT,
     ERROR_COST_CAVEAT,
     EVIDENCE_TITLE,
+    FORECAST_NOTE,
     METER_STATUS_DESCRIPTIONS,
     METER_STATUS_LABELS,
     NO_DECLARED_STOPS_NOTE,
@@ -161,7 +161,7 @@ def render_evidence_html(pack: EvidencePack) -> str:
             }
             for row in pack.worst_hours
         ],
-        "cutoff_caveat": CUTOFF_CAVEAT,
+        "cutoff_caveat": FORECAST_NOTE,
         "forecast_notes": forecast_origin_notes(
             live_late_days=pack.provenance.live_late_days,
             recalculated_days=pack.provenance.recalculated_days,
@@ -282,7 +282,7 @@ def render_trial_html(pack: TrialPack) -> str:
         ),
         "settlement_calendar_note": SETTLEMENT_CALENDAR_NOTE,
         "settlement_review_sentence": settlement_review_sentence(pack.settlement.review_on),
-        "cutoff_caveat": CUTOFF_CAVEAT,
+        "cutoff_caveat": FORECAST_NOTE,
         "forecast_notes": forecast_origin_notes(
             live_late_days=pack.provenance.live_late_days,
             recalculated_days=pack.provenance.recalculated_days,

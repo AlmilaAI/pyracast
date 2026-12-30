@@ -13,9 +13,9 @@
     "how": "How it works",
     "title": "Your solar plant’s output tomorrow,",
     "accent": "hour by hour.",
-    "intro": "Hourly or 15-minute forecasts for your bid and schedule.",
+    "intro": "Hourly or 15-minute forecasts for your bid and schedule. The forecast updates as inputs change. You choose when to receive it by email.",
     "comparison": "Check our forecast against your plant’s history.",
-    "basis": "We reconstruct past forecasts using the weather forecast issued the day before. You can see the days we got wrong, too.",
+    "basis": "Days when your plan was closer stay visible. We show estimates calculated later from day-ahead weather forecasts separately from the KGÜP forecast.",
     "process": "From bid to review in Türkiye",
     "steps": [
         [
@@ -39,7 +39,7 @@
     "plants": [
         [
             "Licensed, selling directly in Türkiye",
-            "Plant name or EIC code. We get output and the first schedule from EPİAŞ when we can match the records."
+            "Plant name or EIC code. We get output and the KGÜP (production plan) from EPİAŞ when we can match the records."
         ],
         ["Licensed, with an aggregator in Türkiye", "Plant name or EIC code."],
         [
