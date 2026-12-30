@@ -17,6 +17,7 @@ sources:
     - imbalanceCoefficientsDecision
     - imbalanceThresholdDecision
     - priceLimitsDecision
+    - priceLimits2027Decision
     - groupLimit2026Decision
     - groupLimit2027Decision
     - deviationDecision
@@ -75,7 +76,7 @@ Kasım–Aralık 2026'da iki fiyat da {rule:imbalance.lowPriceThreshold@2026-12-
 {% source doc="amendmentDecember2025" article="madde 17" /%}
 {% source rule="imbalance.k.deficit" /%}
 {% source doc="imbalanceThresholdDecision" article="karar metni" /%}
-{% source rule="market.priceCeiling" /%}
+{% source doc="priceLimitsDecision" article="madde 1 (geçici madde 1/5)" /%}
 
 ## Eksik mi pahalı, fazla mı? {% #eksik-fazla %}
 
@@ -115,14 +116,16 @@ Düşük fiyatlı saatlerde KÜPST {rule:kupst.priceFloor} tabanından hesapland
 | Kural               | Kasım–Aralık 2026                             | 2027                                   |
 | ------------------- | --------------------------------------------- | -------------------------------------- |
 | Genel DSG sınırı    | {rule:imbalance.groupLimit@2026-12-31}        | {rule:imbalance.groupLimit@2027-01-01} |
+| Fiyat tavanı        | {rule:market.priceCeiling@2026-12-31}         | Gün öncesinde 7.500 TL, dengeleme güç piyasasında 6.000 TL |
 | Eksik üretim tabanı | {rule:imbalance.lowPriceThreshold@2026-12-31} | İki metin ayrışıyor                    |
 | Ucuz saatte fazlaya | Borç                                          | İki metin ayrışıyor                    |
 | Tavanda ek artış    | {rule:imbalance.ceilingStep@2026-12-31}       | İki metin ayrışıyor                    |
 
-DSG sınırı kesinleşti. 1 Ocak 2027 için yayımlanan formülde {rule:imbalance.lowPriceThreshold@2026-12-31} tabanı ve tavandaki {rule:imbalance.ceilingStep@2026-12-31} artışı yok. Ucuz saatteki fazla üretim borcu da yok. Üçü de 29 Aralık 2025'te yayımlanan değişiklikte var. **Ocakta bu üç kademenin uygulanıp uygulanmayacağı kesinleşmedi.** Hesaplayıcı şimdilik 2026'daki kademeleri kullanıyor. Şubatta yayımlanacak ocak ayı nihai uzlaştırma bildiriminde düşük ve tavan fiyatlı saatlerin borç ve alacaklarını kontrol edin. Toplayıcıyla çalışıyorsanız dökümü ondan isteyin. [Diğer 2027 değişiklikleri](/tr/rehber/ges-2027-degisiklikleri/#dengesizlik-formulu)
+DSG sınırı ve fiyat tavanları kesinleşti. 1 Ocak 2027 için yayımlanan formülde {rule:imbalance.lowPriceThreshold@2026-12-31} tabanı ve tavandaki {rule:imbalance.ceilingStep@2026-12-31} artışı yok. Ucuz saatteki fazla üretim borcu da yok. Üçü de 29 Aralık 2025'te yayımlanan değişiklikte var. **Ocakta bu üç kademenin uygulanıp uygulanmayacağı kesinleşmedi.** Artışın [iki tavandan](/tr/rehber/ges-2027-degisiklikleri/#fiyat-tavani) hangisinde başlayacağı da açık değil. Hesaplayıcı şimdilik 2026'daki kademeleri kullanıyor. Şubatta yayımlanacak ocak ayı nihai uzlaştırma bildiriminde düşük ve tavan fiyatlı saatlerin borç ve alacaklarını kontrol edin. Toplayıcıyla çalışıyorsanız dökümü ondan isteyin. [Diğer 2027 değişiklikleri](/tr/rehber/ges-2027-degisiklikleri/#dengesizlik-formulu)
 
 {% source doc="groupLimit2026Decision" article="13869 sayılı karar" /%}
 {% source doc="groupLimit2027Decision" article="15046 sayılı karar" /%}
+{% source doc="priceLimits2027Decision" article="15201 sayılı karar" /%}
 {% source doc="consolidatedDuy" article="madde 110/1–2, dipnot 22 ve madde 132/A" /%}
 {% source doc="amendment2025" article="madde 13 ve 20/b (Yönetmelik 110/1–2)" /%}
 {% source doc="amendmentDecember2025" article="madde 17" /%}
