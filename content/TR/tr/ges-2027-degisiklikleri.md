@@ -84,7 +84,7 @@ Tesisiniz bir toplayıcıdaysa arızayı ona hemen bildirin. Portföyü adına a
 
 Örnek: 50 MW'lık lisanslı santralinizde saat 10:15'te 35 MW devreden çıktı. En geç 11:15'te açıklamanız gerekir. Meşru menfaatiniz gerektiriyorsa ve tüm şartları sağlıyorsanız açıklamayı geciktirebilirsiniz. Bilgiyi gizli tutar, ona göre işlem yapmaz, kamuyu yanıltmaz ve bilgiyi gerekçesiyle hemen EPİAŞ'a bildirirsiniz. EPİAŞ bunları EPDK'ya iletir. Geciktirme sebebi kalkınca dâhilî bilgiyi, geciktirme kararını ve gerekçesini kamuya açıklayın. Olay gerçekleşmezse açıklama yapmayabilirsiniz. Geçerli gerekçe yoksa EPİAŞ ihlali EPDK'ya raporlar ve ceza {rule:dbp.fine.disclosure@2027-01-01} tutarına kadar uygulanır.
 
-Daha ağır olanı, açıklanmamış arıza bilgisini kullanıp gün içi piyasasında açığınızı kapatmaktır. Bu, dâhilî bilgi suistimalidir; şirkete {rule:dbp.fine.abuseCompany@2027-01-01} tutarına kadar ceza uygulanır. İşlem kararına katılan gerçek kişiler de, işlemi bizzat girmeseler bile, {rule:dbp.fine.disclosure@2027-01-01} tutarına kadar ceza alabilir. İhlalle kazanç sağlanmış veya zarar doğmuşsa ceza, bu tutarları aşsa bile iki katından az olamaz.
+Daha ağır olanı, açıklanmamış arıza bilgisini kullanıp gün içi piyasasında açığınızı kapatmaktır. Bu, dâhilî bilgi suistimalidir; şirkete {rule:dbp.fine.abuseCompany@2027-01-01} tutarına kadar ceza uygulanır. İşlem kararına katılan gerçek kişiler de, işlemi bizzat girmeseler bile, {rule:dbp.fine.disclosure@2027-01-01} tutarına kadar ceza alabilir. İhlalle kazanç sağlanmış veya zarar doğmuşsa ceza, bu tutarları aşsa bile bunun iki katından az olamaz.
 
 {% source rule="dbp.reportWindow" /%}
 {% source rule="dbp.plantThreshold" /%}

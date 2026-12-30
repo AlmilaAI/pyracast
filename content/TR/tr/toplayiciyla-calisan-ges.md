@@ -232,7 +232,7 @@ Santraliniz küçük olsa da açıklama gerekebilir. Aynı portföydeki iki sant
 
 Arıza bilgisi dâhilî bilgiyse açıklanmadan önce kullanılamaz. Bu bilgiyle işlem yapmak, teklif vermek, teklifi değiştirmek veya iptal etmek suistimaldir.
 
-2027'de açıklama ihlalinde ve gerçek kişi suistimalinde **{rule:dbp.fine.disclosure@2027-01-01}** tutarına kadar ceza uygulanabilir. Şirket suistimalinde ceza **{rule:dbp.fine.abuseCompany@2027-01-01}** tutarına kadar çıkar. İhlalle kazanç veya zarar doğmuşsa ceza, bu tutarları aşsa bile iki katından az olamaz.
+2027'de açıklama ihlalinde ve gerçek kişi suistimalinde **{rule:dbp.fine.disclosure@2027-01-01}** tutarına kadar ceza uygulanabilir. Şirket suistimalinde ceza **{rule:dbp.fine.abuseCompany@2027-01-01}** tutarına kadar çıkar. İhlalle kazanç veya zarar doğmuşsa ceza, bu tutarları aşsa bile bunun iki katından az olamaz.
 
 EPDK idari para cezasını toplayıcıya kesse bile sözleşmede rücu maddesi, yani cezayı geri isteme hakkı bulunabilir. Bu maddenin sınırlarını imzadan önce okuyun. Bildirim akışını [KGÜP rehberindeki](/tr/rehber/kgup/#dbp) takvimle kurun. Arıza anında hangi saatlerin açık kaldığını ve DBP bildirim sınırını [arıza etkisi simülatöründe](/tr/hesapla/ariza/) görebilirsiniz.
 
