@@ -5,13 +5,14 @@ from datetime import date, datetime, timedelta
 from decimal import Decimal
 from threading import Barrier
 from typing import Any
+from unittest.mock import MagicMock
 
 import pytest
 from django.db import connections
 from django.utils import timezone
 
 from pyracast.accounts.authorization import Member
-from pyracast.background.failures import BACK_OFF, Deferrals
+from pyracast.background.failures import BACK_OFF, Deferrals, ItemsFailedError
 from pyracast.incidents.evidence import PRICE_CALL, select_incidents
 from pyracast.incidents.models import (
     IncidentRevision,
@@ -413,6 +414,29 @@ def test_stops_no_longer_called_are_not_kept_from_the_learning_either(
         pays(plant, system, "yekdem", later + 3 * HOUR, 4)
         step(clock, later + 3 * HOUR)
         assert learned(plant, TOMORROW, later + 3 * HOUR) == []
+
+
+def test_a_plant_whose_earlier_stops_fail_does_not_hold_up_the_stops_of_tomorrow(
+    clock: Clock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    system, switched_off = habit(clock)
+    past_prices()
+    prices(6, PRICED, 1, **day_prices(h11="0", h12="0"))
+    step(clock, PRICED)
+    _, other = habit(clock, "other")
+    clock(TOMORROW)
+    set_price_stops(
+        Member(system.member),
+        system.tenant.pk,
+        system.region.pk,
+        switched_off.pk,
+        automatic=False,
+    )
+    clock(PRICED + HOUR)
+    monkeypatch.setattr(price_stop_runtime, "hide_price_calls", MagicMock(side_effect=OSError))
+    with pytest.raises(ItemsFailedError):
+        enter_price_stops(PRICED + HOUR)
+    assert stops(other) == [(11, 13)]
 
 
 @pytest.mark.parametrize(
