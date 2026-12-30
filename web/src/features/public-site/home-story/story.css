@@ -463,8 +463,9 @@
     }
 }
 
-@media screen and (prefers-reduced-motion: no-preference) and (max-height: 1500px) and (((min-height: 40em) and (min-width: 60em)) or ((min-height: 47em) and (min-width: 23em))) {
-    .day-story[data-ready] {
+@media screen and (scripting: enabled) and (prefers-reduced-motion: no-preference) and (max-height: 1500px) and (((min-height: 40em) and (min-width: 60em)) or ((min-height: 47em) and (min-width: 23em))) {
+    /* Sticky from the first paint, so nothing below moves when the script arrives. */
+    .day-story {
         height: min(245svh, 2050px);
         position: relative;
         .day-track {
@@ -477,6 +478,10 @@
             position: sticky;
             top: 0;
             height: 100svh;
+            /* Without its script the stage scrolls through the chapters itself. */
+            overflow: auto;
+        }
+        &[data-ready] .day-stage {
             overflow: clip;
         }
         .day-pages {
@@ -491,6 +496,13 @@
             &[data-page="3"] {
                 transform: translateY(-300%);
             }
+            /* Parked pages: contrast checkers ignore the stage's clip. */
+            &[data-page="0"] > :not(:nth-child(1)),
+            &[data-page="1"] > :not(:nth-child(2)),
+            &[data-page="2"] > :not(:nth-child(3)),
+            &[data-page="3"] > :not(:nth-child(4)) {
+                opacity: 0;
+            }
         }
         .day-chapter,
         .day-bill {
@@ -503,6 +515,9 @@
                 var(--field) center bottom / 100% calc(var(--soil) / 0.7)
                     no-repeat,
                 var(--sky);
+            --field: none;
+        }
+        &[data-near] .day-chapter {
             --field: url("/solar/story-wide.webp");
             @media (max-width: 740px) {
                 --field: url("/solar/story-phone.webp");
@@ -525,6 +540,8 @@
             height: 100%;
             aspect-ratio: 1;
             left: 50%;
+        }
+        &[data-near] [data-chapter="weather"] .day-sky:before {
             background: url("/solar/story-sun.webp") center / contain no-repeat;
         }
         [data-chapter="weather"]:after {

@@ -2,18 +2,16 @@
 
 import { useState } from "react";
 import { SettleWash, useSettleWash } from "../settle-wash";
-import {
-    Chart,
-    figures,
-    span,
-    roundedCost,
-    type Scenario,
-    type StoryProps,
-} from "./chart";
+import { Chart, figures, span, type Scenario, type StoryProps } from "./chart";
 
+// Focus scrolls to where the sticky strip stands now, not to where it moves next.
 function revealBill(bill: HTMLElement) {
-    if (bill.getBoundingClientRect().top >= window.innerHeight)
-        bill.closest("section")?.scrollIntoView({ block: "end" });
+    const strip = bill.parentElement!;
+    if (
+        strip.dataset.page !== "3" &&
+        getComputedStyle(strip.parentElement!).position === "sticky"
+    )
+        bill.closest("section")!.scrollIntoView({ block: "end" });
 }
 
 export function Bill({ day, language, href, copy }: StoryProps) {
@@ -27,10 +25,9 @@ export function Bill({ day, language, href, copy }: StoryProps) {
     const difference = rows.reduce((sum, row) => sum + row.change, 0);
     const loss = rows.reduce((sum, row) => sum + row.loss, 0);
     const charge = rows.reduce((sum, row) => sum + row.charge, 0);
-    const total = roundedCost(loss, charge);
-    const initial = roundedCost(
-        day.columns.reduce((sum, c) => sum + c.costs.fault.loss, 0),
-        day.columns.reduce((sum, c) => sum + c.costs.fault.charge, 0),
+    const initialCharge = day.columns.reduce(
+        (sum, c) => sum + c.costs.fault.charge,
+        0,
     );
     const selected = day.columns[index]!;
     const cost = selected.costs[scenario];
@@ -59,17 +56,17 @@ export function Bill({ day, language, href, copy }: StoryProps) {
                     <strong>
                         {number(Math.abs(difference))} MWh{" "}
                         {difference < 0 ? copy.short : copy.extra} ·{" "}
-                        {amount(total.sum)} TL
+                        {amount(loss + charge)} TL
                     </strong>
                     <span>
-                        {copy.imbalance} {amount(total.loss)} TL
+                        {copy.imbalance} {amount(loss)} TL
                     </span>
                     <span className="solar-figure-wrap">
                         <SettleWash wash={wash} onClear={clear} />
                         KÜPST{" "}
                         {scenario === "revised" &&
-                            amount(initial.charge) + " → "}
-                        {amount(total.charge)} TL
+                            amount(initialCharge) + " → "}
+                        {amount(charge)} TL
                     </span>
                 </div>
             </div>
@@ -85,7 +82,7 @@ export function Bill({ day, language, href, copy }: StoryProps) {
                 <div className="day-reading">
                     <strong>
                         {span(selected.hour)} ·{" "}
-                        {amount(roundedCost(cost.loss, cost.charge).sum)} TL
+                        {amount(cost.loss + cost.charge)} TL
                     </strong>
                     <span>
                         PTF {number(selected.dayAheadPrice)} · SMF{" "}

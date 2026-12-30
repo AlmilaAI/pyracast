@@ -11,13 +11,6 @@ const cloud = [0, 0, 0, -0.5, -2, -1.5, -0.5, 0];
 const fault = [0, 0, -1, -0.96, -0.98, 0, 0, 0];
 const lira = new Intl.NumberFormat("tr-TR", { maximumFractionDigits: 0 });
 
-function parts(loss: number, charge: number) {
-    const total = Math.round(loss + charge);
-    // Check the nearest integer pair constrained to sum to the bill.
-    const imbalance = Math.round((total + loss - charge) / 2);
-    return [imbalance, total - imbalance, total].map((n) => lira.format(n));
-}
-
 async function checkBill(page: Page, changes: number[], revised = false) {
     const { rules } = readBundle().ruleData;
     const bill = page.locator("#hour-cost");
@@ -37,7 +30,9 @@ async function checkBill(page: Page, changes: number[], revised = false) {
             { ...row, planMwh, producedMwh },
             kupstRules(rules, "licensed", false, date)!,
         );
-        const [imbalance, kupst, sum] = parts(netLoss, amount);
+        const [imbalance, kupst, sum] = [netLoss, amount, netLoss + amount].map(
+            (n) => lira.format(n),
+        );
         await expect(
             bill.locator(".day-column button").nth(i),
         ).toHaveAccessibleName(
@@ -57,7 +52,7 @@ async function checkBill(page: Page, changes: number[], revised = false) {
     await expect(summary).toContainText(
         "· " + lira.format(charge + loss) + " TL",
     );
-    const [imbalance, kupst] = parts(loss, charge);
+    const [imbalance, kupst] = [loss, charge].map((n) => lira.format(n));
     await expect(summary).toContainText("Dengesizlik " + imbalance + " TL");
     await expect(summary).toContainText(
         (revised ? "→ " : "KÜPST ") + kupst + " TL",
@@ -201,7 +196,7 @@ test("English uses the same day and gives a direct path to the finder", async ({
         "4.5 MWh short · 2,975 TL",
     );
     await expect(bill.locator("[aria-live]")).toContainText(
-        "Imbalance 2,426 TL",
+        "Imbalance 2,427 TL",
     );
     await bill.getByRole("button", { name: "Station outage" }).click();
     await bill.getByRole("button", { name: "Lower KGÜP" }).click();
@@ -495,9 +490,13 @@ test("failed script delivery leaves both fragments and all chapters readable", a
             true,
         );
         await staticBill(page);
+        for (const heading of await sections.all()) {
+            await heading.scrollIntoViewIfNeeded();
+            await expect(heading).toBeInViewport({ ratio: 1 });
+        }
     }
 });
-test("the field is static and the sticky scene only starts after hydration", async ({
+test("the field stays a still picture behind the sticky chapters", async ({
     page,
 }) => {
     await page.goto("/tr/");
@@ -604,3 +603,92 @@ test("tall windows stack all chapters and keep the bill reachable across resizes
         await expect(bill.getByRole("heading")).toBeInViewport({ ratio: 1 });
     }
 });
+
+for (const [width, height] of [
+    [390, 844],
+    [1440, 900],
+] as const) {
+    test.describe(`around the story at ${width}`, () => {
+        test.use({ viewport: { width, height } });
+
+        test("links below the story land on their heading", async ({
+            page,
+        }) => {
+            for (const path of ["/tr/", "/"])
+                for (const id of ["how", "comparison"]) {
+                    await page.goto("about:blank");
+                    await page.goto(path + "#" + id);
+                    await expect(
+                        page.locator("#home-story[data-ready]"),
+                    ).toBeAttached();
+                    const target = page.locator("#" + id);
+                    await expect(
+                        target.getByRole("heading").first(),
+                    ).toBeInViewport({ ratio: 1 });
+                    expect(
+                        (await target.boundingBox())!.y,
+                        path + id,
+                    ).toBeGreaterThanOrEqual(-1);
+                }
+        });
+
+        test("Tab from an earlier chapter brings the bill with it", async ({
+            page,
+        }) => {
+            for (const path of ["/tr/", "/"])
+                for (const step of [0.3, 0.6]) {
+                    await page.goto(path);
+                    const story = page.locator("#home-story[data-ready]");
+                    await story.evaluate((node: HTMLElement, step) => {
+                        const { top, height } = node.getBoundingClientRect();
+                        window.scrollBy(
+                            0,
+                            top + (height - window.innerHeight) * step,
+                        );
+                        node.tabIndex = -1;
+                        node.focus({ preventScroll: true });
+                    }, step);
+                    await expect(story.locator(".day-pages")).toHaveAttribute(
+                        "data-page",
+                        step === 0.3 ? "1" : "2",
+                    );
+                    await page.keyboard.press("Tab");
+                    const bill = page.locator("#hour-cost");
+                    const first = bill.getByRole("button").first();
+                    await expect(first).toBeFocused();
+                    await expect(story.locator(".day-pages")).toHaveAttribute(
+                        "data-page",
+                        "3",
+                    );
+                    await expect(bill.getByRole("heading")).toBeInViewport({
+                        ratio: 1,
+                    });
+                }
+        });
+
+        test("the story pictures wait for a visitor who scrolls there", async ({
+            page,
+        }) => {
+            const pictures: string[] = [];
+            page.on("request", (request) => {
+                const name = new URL(request.url()).pathname;
+                if (name.startsWith("/solar/story-")) pictures.push(name);
+            });
+            const field = `/solar/story-${width === 390 ? "phone" : "wide"}.webp`;
+            for (const path of ["/tr/", "/"]) {
+                pictures.length = 0;
+                await page.goto(path, { waitUntil: "networkidle" });
+                await expect(
+                    page.locator("#home-story[data-ready]"),
+                ).toBeAttached();
+                expect(pictures, path).toEqual([]);
+                await page
+                    .locator("#home-story")
+                    .evaluate((el) => el.scrollIntoView());
+                await expect
+                    .poll(() => [...pictures].sort())
+                    .toEqual([field, "/solar/story-sun.webp"].sort());
+            }
+        });
+    });
+}

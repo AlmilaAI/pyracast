@@ -45,6 +45,16 @@ export function Stage({
             { threshold: 0.5 },
         );
         reader.observe(document.getElementById("hour-cost")!);
+        // The first window already shows the story's top, so wait for a scroll towards it.
+        const near = new IntersectionObserver(
+            (entries) => {
+                if (!entries.at(-1)!.isIntersecting) return;
+                section.dataset.near = "";
+                near.disconnect();
+            },
+            { rootMargin: `0px 0px ${-window.innerHeight / 4}px` },
+        );
+        near.observe(section);
         section.dataset.ready = "";
         let sticky = travel.offsetHeight > 0;
         // Only a switch between stacked and sticky loses the reader's place.
@@ -61,6 +71,7 @@ export function Stage({
             window.removeEventListener("hashchange", followFragment);
             window.removeEventListener("resize", keepBill);
             reader.disconnect();
+            near.disconnect();
             observer.disconnect();
             delete section.dataset.ready;
         };

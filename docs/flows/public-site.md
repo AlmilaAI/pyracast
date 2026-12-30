@@ -37,7 +37,7 @@ the language link).
    `web/src/lib/chosen-plant.ts` and `?plant=<eic>` to `web/src/features/auth/auth.tsx`.
    `web/src/features/public-site/hour-cost.ts` requires the example
    day's [settlement rules](../MARKET.md#what-an-error-costs).
-   Allocate rounded hourly and daily totals by largest remainder.
+   The home story rounds each figure by itself, as its calculator does; a sum may differ by 1 TL.
 4. `.github/workflows/market-rules-watch.yml` runs `scripts/watch_market_rules.py` twice daily
    to scan Resmî Gazete indexes and Mükerrer editions, opening `market-rules` issues for
    matches and warning ahead of expiring `validUntil` rows or `balancing.quarterHour`.

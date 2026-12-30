@@ -24,16 +24,6 @@ export function figures(language: PublicLanguage) {
     };
 }
 
-// Allocate the rounded total by largest remainder, with ties going to imbalance.
-export function roundedCost(loss: number, charge: number) {
-    const sum = Math.round(loss + charge);
-    const left = sum - Math.floor(loss) - Math.floor(charge);
-    const imbalance =
-        Math.floor(loss) +
-        Number(left === 2 || (left === 1 && loss % 1 >= charge % 1));
-    return { sum, loss: imbalance, charge: sum - imbalance };
-}
-
 export function span(hour: number) {
     return String(hour).padStart(2, "0") + ":00–" + (hour + 1) + ":00";
 }
@@ -90,7 +80,6 @@ export function Chart(props: ChartProps) {
                         index,
                     ) => {
                         const { change, loss, charge } = costs[scenario];
-                        const rounded = roundedCost(loss, charge);
                         const delta = produced ? change : 0;
                         const output = soldMwh + delta;
                         const revised =
@@ -194,7 +183,7 @@ export function Chart(props: ChartProps) {
                                                     ),
                                                 }}
                                             />
-                                            <b>{amount(rounded.sum)}</b>
+                                            <b>{amount(loss + charge)}</b>
                                         </div>
                                         <span
                                             className="day-description"
@@ -206,9 +195,9 @@ export function Chart(props: ChartProps) {
                                                 `KGÜP ${energy(revised ? output : soldMwh)} MWh`,
                                                 `${copy.output} ${energy(output)} MWh`,
                                                 `${copy.difference} ${signed(delta)} MWh`,
-                                                `${copy.imbalance} ${amount(rounded.loss)} TL`,
-                                                `KÜPST ${amount(rounded.charge)} TL`,
-                                                `${amount(rounded.sum)} TL`,
+                                                `${copy.imbalance} ${amount(loss)} TL`,
+                                                `KÜPST ${amount(charge)} TL`,
+                                                `${amount(loss + charge)} TL`,
                                                 `PTF ${number(dayAheadPrice)}`,
                                                 `SMF ${number(systemMarginalPrice)} TL/MWh`,
                                             ].join(", ")}
