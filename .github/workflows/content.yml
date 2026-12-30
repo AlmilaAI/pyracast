@@ -73,7 +73,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: incoming
-          fetch-depth: ${{ github.event_name == 'pull_request' && 0 || 1 }}
+          fetch-depth: ${{ github.event_name == 'pull_request' && '0' || '1' }}
           persist-credentials: false
       - name: Refuse changes outside content/ or hand-committed bundle.json
         env:
@@ -86,9 +86,19 @@ jobs:
             exit 1
           fi
           if [[ $EVENT_NAME == pull_request ]]; then
-            bad=$(git -C incoming diff --name-only "$BASE_SHA"...HEAD | grep -v '^content/' || true)
+            allowed=(':(top,exclude,glob)content/**')
+            workflow=.github/workflows/content.yml
+            deployed=$(git ls-tree HEAD -- "$workflow")
+            incoming=$(git -C incoming ls-tree HEAD -- "$workflow")
+            if [[ -n $deployed && $incoming == "$deployed" ]]; then
+              allowed+=(":(top,exclude,literal)$workflow")
+            fi
+            bad=$(git -C incoming -c core.quotePath=false diff --name-only --no-renames \
+              "${BASE_SHA:?Missing pull request base SHA}...HEAD" -- "${allowed[@]}")
             if [[ -n $bad ]]; then
-              echo "::error::Pull requests to content may only change files under content/: $bad"
+              bad=${bad//%/%25}
+              bad=${bad//$'\n'/%0A}
+              printf '::error::Pull requests to content may only change files under content/: %s\n' "$bad"
               exit 1
             fi
           fi
