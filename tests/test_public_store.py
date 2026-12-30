@@ -609,6 +609,28 @@ def test_one_reader_gives_each_of_many_runs_its_own_answer(
     assert len(terrain) == len(set(terrain))
 
 
+def test_sixteen_runs_share_a_small_pool() -> None:
+    store, release = recorded_store(), Event()
+    before, most = threading.active_count(), 0
+
+    def hold(request: httpx.Request) -> httpx.Response:
+        nonlocal most
+        if not request.url.path.endswith("/meta.json"):
+            most = max(most, threading.active_count() - before)
+            if most >= child.RUNS_SIDE_BY_SIDE + named_run.MANY_RUNS_STREAMS:
+                release.set()
+            release.wait(2)
+        return store(request)
+
+    order = named_run.RunOrder(Model.ICON_GLOBAL, (POINT,), ICON_RUN, 73)
+    with _client(hold) as client:
+        answers = named_run.read_orders(client, [order] * child.RUNS_SIDE_BY_SIDE)
+
+    recorded = next(row for row in RECORDED["answers"] if row["model"] == Model.ICON_GLOBAL)
+    assert answers == [[recorded["payload"]]] * child.RUNS_SIDE_BY_SIDE
+    assert most == child.RUNS_SIDE_BY_SIDE + named_run.MANY_RUNS_STREAMS == 40
+
+
 def test_damaged_file_ends_only_the_process_that_reads_it(
     reader: Callable[..., dict[str, object]], pyracast_logs: pytest.LogCaptureFixture
 ) -> None:

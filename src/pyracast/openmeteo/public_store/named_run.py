@@ -30,6 +30,9 @@ from .sun import Floats, Seconds, diffuse_from_global, direct_normal
 LAPSE_PER_METRE = np.float32(0.0065)
 SIDE_BY_SIDE = 10
 BATCH_STREAMS = 64
+# The reader of many runs of one point has the reader of live runs beside it in one container. More
+# streams for its runs together made it no faster and took twice the processor time.
+MANY_RUNS_STREAMS = 24
 _BATCH_LIMITS = Limits(
     requests=10_000,
     bytes=64 * 1024 * 1024,
@@ -220,7 +223,7 @@ def read_orders(
         ]
     objects = SharedObjects(client, _BATCH_LIMITS)
     # A run waits for its parts and no part waits for a run, so the two need separate threads.
-    parts = ThreadPoolExecutor(BATCH_STREAMS)
+    parts = ThreadPoolExecutor(MANY_RUNS_STREAMS)
     runs = ThreadPoolExecutor(len(orders))
     try:
         return list(

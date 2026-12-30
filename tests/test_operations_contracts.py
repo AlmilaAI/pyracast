@@ -52,9 +52,12 @@ from pyracast.accounts.audit import logger as security_logger
 from pyracast.accounts.authentication import login_identity
 from pyracast.accounts.management.commands import check_release
 from pyracast.accounts.models import Membership, Tenant
+from pyracast.hosted_weather.capacity import FREE_HISTORY_AT_ONCE
 from pyracast.mail import gmail
 from pyracast.method_forecasts import background_admission
 from pyracast.method_forecasts.stop_judgement_runtime import deliver_stop_judgement
+from pyracast.openmeteo.public_store.child import RUNS_SIDE_BY_SIDE
+from pyracast.openmeteo.public_store.named_run import BATCH_STREAMS, MANY_RUNS_STREAMS
 from pyracast.orchestration import kinds
 from pyracast.orchestration.kinds import register_actors
 from pyracast.orchestration.management.commands.worker import Command as WorkerCommand
@@ -222,6 +225,21 @@ def test_live_work_and_mail_run_one_thread_and_background_work_one_for_each_plac
 
     assert consuming_mail == ["notifications"]
     assert tuple(consuming_mail) == watchdog.MAIL_SERVICES
+
+
+def test_the_background_container_has_threads_for_live_and_past_weather_at_once() -> None:
+    service = compose_services()["background"]
+    command = service["command"]
+    # Its threads, two for the queue, one for time limits and the main one.
+    worker = int(command[command.index("--threads") + 1]) + 4
+    # The numeric library has one for each processor; init and a health check run beside.
+    others = 16 + 2
+    lanes = background_admission.WEATHER_POINTS * (FREE_HISTORY_AT_ONCE + 1)
+    # The points at work share the places of the store, yet each may have a reader of its own.
+    past = background_admission.WEATHER_POINTS * (MANY_RUNS_STREAMS + RUNS_SIDE_BY_SIDE + 1)
+    live = BATCH_STREAMS + 1
+
+    assert worker + others + lanes + past + live <= service["pids_limit"]
 
 
 def test_the_containers_fit_a_host_of_eight_gibibytes() -> None:

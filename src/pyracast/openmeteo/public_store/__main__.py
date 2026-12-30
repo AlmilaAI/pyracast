@@ -7,7 +7,7 @@ from pyracast.background.child import limit_child
 from pyracast.openmeteo.client import OpenMeteoError
 from pyracast.openmeteo.public_store.child import CHILD_SECONDS
 from pyracast.openmeteo.public_store.named_run import (
-    BATCH_STREAMS,
+    MANY_RUNS_STREAMS,
     PointAnswer,
     RunOrder,
     read_orders,
@@ -52,5 +52,5 @@ runs = [
     )
     for run in order["runs"]
 ]
-with store_client(connections=BATCH_STREAMS) as client:
+with store_client(connections=MANY_RUNS_STREAMS) as client:
     json.dump({"runs": [_points(answer) for answer in read_orders(client, runs)]}, sys.stdout)

@@ -14,7 +14,7 @@ from ..series import Model, Point
 # Loading the program and decoding after the last byte come on top of the reader's own limit.
 CHILD_SECONDS = HTTP_BODY_SECONDS + 10
 MAX_BATCH_POINTS = 200
-# Runs that one reader works on at a time; they share its connections, its memory and its limits.
+# Runs that one reader is given at a time; they share its connections, its memory and its limits.
 RUNS_SIDE_BY_SIDE = 16
 # The service may hold a run that its store lacks, so this is no evidence of absence.
 NOT_READY = "provider_run_not_ready"
