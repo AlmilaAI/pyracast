@@ -11,6 +11,7 @@ from uuid import uuid4
 import httpx
 import pytest
 from django.db import connections, transaction
+from django.utils import timezone
 
 from pyracast.accounts.models import ServiceCursor, Tenant
 from pyracast.epias import (
@@ -21,7 +22,7 @@ from pyracast.epias import (
     EpiasClient,
     EpiasError,
 )
-from pyracast.metering import official_schedules, period_store
+from pyracast.metering import market_prices, official_schedules, period_store
 from pyracast.metering.balancing_history import window
 from pyracast.metering.directory_models import DirectoryRefresh
 from pyracast.metering.market_admission import grant, reserve
@@ -1419,6 +1420,31 @@ def test_revoked_extension_preserves_hourly_repair_wakeup(monkeypatch: pytest.Mo
     assert market.visit(at("10:25", today))
     assert len(smf_values(date(2025, 3, 7))) == 24
     assert market.marginal_asked.count(JANUARY) == 1
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.usefixtures("plant_connected")
+def test_caught_up_balancing_delivery_fixes_the_boundary_without_a_request(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    seed_balancing_history(MARCH - timedelta(days=1))
+    market = Market(published_through=MARCH)
+    assert market.visit(at("09:21", MARCH))
+    moment = at("09:22", MARCH)
+    feed = MarketPriceFeed.objects.get(series=PriceSeries.SYSTEM_MARGINAL)
+    assert reserve(moment) == (PRICE, feed.pk)
+    monkeypatch.setattr(timezone, "now", lambda: moment)
+    monkeypatch.setattr(market_prices, "get_epias_client", market.client)
+
+    market_prices.deliver_market_price(feed.pk)
+
+    feed.refresh_from_db()
+    assert feed.available_at == at("09:00", MARCH + timedelta(days=1))
+    assert feed.answered_at is None
+    assert market.marginal_asked == market.direction_asked == []
+    for name in ("operational", "before"):
+        cursor = ServiceCursor.objects.get(workspace_id=0, scope=f"smf:{feed.pk}:{name}")
+        assert date.fromordinal(cursor.last_item_id) == JANUARY[0]
 
 
 @pytest.mark.django_db(transaction=True)

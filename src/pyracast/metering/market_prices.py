@@ -249,7 +249,8 @@ def _next_publication(series: str, now: datetime) -> datetime:
 
 def _month_to_settle(feed: MarketPriceFeed, now: datetime) -> date | None:
     """The oldest held month due for a post-notification re-read."""
-    if feed.settled_month is None:
+    eligible_through = newest_settled_month(now.astimezone(TIMEZONE).date())
+    if feed.settled_month is None or feed.settled_month >= eligible_through:
         return None
     settled_through = kgup_day_bounds(calendar_month(feed.settled_month)[1])[1]
     # Called once the newest days are held, so a later price always exists.
@@ -257,7 +258,6 @@ def _month_to_settle(feed: MarketPriceFeed, now: datetime) -> date | None:
         series=feed.series, starts_at__gte=settled_through
     ).earliest("starts_at")
     month = oldest.starts_at.astimezone(TIMEZONE).date().replace(day=1)
-    eligible_through = newest_settled_month(now.astimezone(TIMEZONE).date())
     return month if month <= eligible_through else None
 
 
@@ -352,6 +352,14 @@ def _next_check(
     return min(now + SLOW_RETRY, _next_publication(feed.series, now))
 
 
+def _save_progress(
+    feed: MarketPriceFeed, history: BalancingHistory | None, now: datetime, *extra_fields: str
+) -> None:
+    if history is not None:
+        history.save(now)
+    feed.save(update_fields=("available_at", *extra_fields))
+
+
 def _claim(
     feed_id: int,
     now: datetime,
@@ -379,10 +387,8 @@ def _claim(
         wanted = _wanted_days(feed, now, history)
         if wanted is None:
             if not price_hours_open(now) or history is not None:
-                if history is not None:
-                    history.save(now)
                 feed.available_at = _idle_until(feed.series, now, history)
-                feed.save(update_fields=("available_at",))
+                _save_progress(feed, history, now)
                 return None
             wanted = Wanted(newest - DAY, newest)
         token = uuid4()
@@ -478,10 +484,8 @@ def _finish(claim: Claim, clock: Clock, result: PriceBatch | Exception) -> _Fini
                 default=feed.settled_month,
             )
     feed.available_at = _next_check(claim, feed, now, error)
-    if history is not None:
-        history.save(now)
     feed.answered_at = now if error is None else None
-    feed.save(update_fields=("available_at", "answered_at", "settled_month"))
+    _save_progress(feed, history, now, "answered_at", "settled_month")
     return _FinishResult(error is None, deferred=error is not None)
 
 
