@@ -15,7 +15,6 @@ from pyracast.incidents.evidence import (
 )
 from pyracast.incidents.models import IncidentRevision
 from pyracast.local_time import local_day_bounds
-from pyracast.method_forecasts.as_issued_reads import publication_times
 from pyracast.method_forecasts.other_figure import current_outage_figure
 from pyracast.plants.comparison_figure import comparison_figure, parse_figure_intervals
 from pyracast.plants.forecast_selection import ForecastOption
@@ -64,23 +63,15 @@ class _Round:
     late: bool = False
 
 
-def _rounds(
-    issues: Sequence[MethodIssue], shown: Mapping[int, datetime], now: datetime
-) -> dict[date, list[_Round]]:
+def _rounds(issues: Sequence[MethodIssue]) -> dict[date, list[_Round]]:
     eligible: defaultdict[date, list[_Round]] = defaultdict(list)
     late: dict[date, list[_Round]] = {}
     for issue in issues:
-        day = issue.target_date
-        published = shown.get(issue.pk)
-        if published is None:
-            continue
-        ready = max(issue.reference_at, issue.slot_at, published)
-        if ready > now:
-            continue
-        if ready < plan_submission_deadline(day):
-            eligible[day].append(_Round(issue.pk, ready))
-        elif ready.astimezone(MARKET_ZONE).date() < day:
-            late.setdefault(day, [_Round(issue.pk, ready, late=True)])
+        day, shown = issue.target_date, issue.issued_at
+        if shown < plan_submission_deadline(day):
+            eligible[day].append(_Round(issue.pk, shown))
+        elif shown.astimezone(MARKET_ZONE).date() < day:
+            late.setdefault(day, [_Round(issue.pk, shown, late=True)])
     # Only classify a late round when the desk had no pre-filing publication.
     return late | dict(eligible)
 
@@ -241,15 +232,13 @@ def kgup_forecast_days(
     issues = [
         row
         for row in live_issue_rounds(plant.pk, first, last, known_by=now)
-        .filter(~of_another_version(), ~reserve(), reference_at__lte=now, slot_at__lte=now)
+        .filter(~of_another_version(), ~reserve())
         .only("target_date", "reference_at", "slot_at", "issued_at")
         if row.reference_at.astimezone(MARKET_ZONE).date()
         == row.slot_at.astimezone(MARKET_ZONE).date()
         == row.target_date - timedelta(days=1)
     ]
-    shown = publication_times(plant.pk, issues, require_evidence=True)
-    rounds = _rounds(issues, shown, now)
-    standing = _standing(plant.pk, rounds, now, check_copies)
+    standing = _standing(plant.pk, _rounds(issues), now, check_copies)
     recalculated = set(
         MethodIssue.objects.filter(
             plant=plant,
