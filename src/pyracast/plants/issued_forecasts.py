@@ -620,6 +620,7 @@ def issue_options(  # noqa: C901
     today: date,
     include_retrospective: bool = False,
     retrospective_only: bool = False,
+    without_estimates: bool = False,
     include_quarter_intervals: bool = False,
     whole_versions: bool = False,
     include_empty_evidence: bool = False,
@@ -629,7 +630,8 @@ def issue_options(  # noqa: C901
     | Callable[[], Collection[tuple[datetime, datetime, str]]] = (),
 ) -> IssueOptions:
     """`plan_deadline` names the deadline of a past plan day and is asked only of days that have a
-    forecast. `whole_versions` also gives the versions in full and what they replaced."""
+    forecast. `whole_versions` also gives the versions in full and what they replaced.
+    `without_estimates` reads the past as if none were stored."""
     if not target_dates:
         return IssueOptions()
     if retrospective_only:
@@ -639,7 +641,10 @@ def issue_options(  # noqa: C901
     else:
         candidates = _eligible_issues(plant_id, known_by).filter(
             (Q(target_date__gte=today) & issue_at_current_location())
-            | (_issued_before_past_daylight(today) & _live_is_shown(plant_id, known_by)),
+            | (
+                _issued_before_past_daylight(today)
+                & _live_is_shown(plant_id, known_by, without_estimates=without_estimates)
+            ),
         )
         if include_retrospective:
             candidates |= _retrospective_issues(
@@ -1069,14 +1074,15 @@ def _held(plant_id: int, known_by: datetime) -> Exists:
     return Exists(issues.filter(target_date=OuterRef("target_date")))
 
 
-def _live_is_shown(plant_id: int, known_by: datetime) -> Q:
+def _live_is_shown(plant_id: int, known_by: datetime, *, without_estimates: bool = False) -> Q:
     """A held day offers no reserve and no other version beside the forecast that holds it. On
     any other day the calculated forecast stands before an older live one."""
     calculated = _paid_issues(plant_id, known_by).filter(
         origin=MethodIssueOrigin.RETROSPECTIVE, target_date=OuterRef("target_date")
     )
     held = Q(_held(plant_id, known_by))
-    return (held & ~of_another_version() & ~reserve()) | (~held & ~Q(Exists(calculated)))
+    beside_none = ~held if without_estimates else ~held & ~Q(Exists(calculated))
+    return (held & ~of_another_version() & ~reserve()) | beside_none
 
 
 def days_shown_live(plant_id: int, days: Collection[date], known_by: datetime) -> frozenset[date]:
