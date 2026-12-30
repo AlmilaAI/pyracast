@@ -188,6 +188,16 @@ test("hub /tr/hesapla/ serves 200, redirects slash-less preserving query, appear
             marketPages.calculatorHub.description,
         );
 
+        await expect(
+            page.getByText(
+                "Örnek: 10 Aralık 2026, 12:00–13:00. 10 MWh satıldı ve planlandı, 8 MWh üretildi.",
+                { exact: true },
+            ),
+        ).toBeVisible();
+        await expect(page.locator("main header p")).toHaveText(
+            "Üyelik gerekmez.",
+        );
+
         // SSR answers without JavaScript
         await expect(page.getByTestId("hub-cost-total")).toHaveText("2.076 TL");
         await expect(page.getByTestId("hub-imbalance-amount")).toHaveText(

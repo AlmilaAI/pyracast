@@ -76,12 +76,7 @@ export function GuidePage({
         ...titledSections.map(({ id, title }) => ({ id, title })),
     ];
     const dates = (
-        <GuideDates
-            published={meta.published}
-            updated={meta.updated}
-            day={day}
-            rules={ruleData.rules}
-        />
+        <GuideDates published={meta.published} updated={meta.updated} />
     );
     const reviews = articleReviews(article, ruleData);
     const coverStem = meta.cover

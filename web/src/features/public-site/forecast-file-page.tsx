@@ -42,8 +42,8 @@ export function ForecastFilePage() {
             currentPath={forecastFilePath}
             structuredData={forecastFileStructuredGraph()}
             toc={tocItems}
-            title="Tahmin dosyası"
-            titleAccent="Excel'inize uyuyor mu?"
+            title="Excel'de 24 saatlik tahmin"
+            titleAccent="sütununu deneyin"
             meta={
                 <span>
                     Güncellendi:{" "}

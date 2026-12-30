@@ -535,6 +535,70 @@ test("route serves valid redirects, sitemap, static .xlsx (200), SEO metadata an
     }
 });
 
+test("the Excel sample reports one match count and labels local time at the table", async ({
+    page,
+}) => {
+    await page.goto(forecastFilePath);
+    await page.getByRole("button", { name: "Doğru örnek" }).click();
+    const verdict = page.getByTestId("paste-verdict");
+    await expect(verdict).toHaveAttribute("data-status", "exact");
+    expect.soft((await verdict.innerText()).match(/24\/24/g)).toHaveLength(1);
+    await expect(page.locator("#sample-table-caption")).toContainText(
+        "Türkiye saati",
+    );
+    expect
+        .soft((await page.locator("main").innerText()).match(/Türkiye saati/g))
+        .toHaveLength(1);
+    await expect(page.locator("main h1")).toHaveText(
+        "Excel'de 24 saatlik tahmin sütununu deneyin",
+    );
+});
+
+test("copy feedback is available from the start and stays beside the refused link button", async ({
+    page,
+}) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto(forecastFilePath);
+    for (const name of ["Sütun kopyalama durumu", "Bağlantı paylaşım durumu"]) {
+        await expect.soft(page.getByRole("status", { name })).toHaveCount(1);
+    }
+    await page.evaluate(() =>
+        Object.defineProperty(navigator, "clipboard", { value: undefined }),
+    );
+    const button = page.getByRole("button", { name: "Bağlantıyı kopyala" });
+    await button.click();
+    const status = page.getByRole("status", {
+        name: "Bağlantı paylaşım durumu",
+    });
+    await expect(status).toContainText("Bağlantı kopyalanamadı.");
+    const box = (await button.boundingBox())!;
+    expect
+        .soft(Math.abs((await status.boundingBox())!.y - box.y))
+        .toBeLessThanOrEqual(box.height + 12);
+    await expect(status).toHaveText(
+        "Bağlantı kopyalanamadı. Adres çubuğundan kopyalayın.",
+    );
+    await expect(status).toBeInViewport({ ratio: 1 });
+});
+
+test("the plan hours link follows the verdict on the first screen", async ({
+    page,
+}) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto(forecastFilePath);
+    const link = page.locator(
+        '#tahmin-dosyasi-testi a[href="/tr/rehber/kgup/"]',
+    );
+    const verdict = (await page.getByTestId("paste-verdict").boundingBox())!;
+    const gap = (await link.boundingBox())!.y - verdict.y - verdict.height;
+    expect(gap).toBeGreaterThanOrEqual(0);
+    expect(gap).toBeLessThanOrEqual(16);
+    await expect(link).toHaveAccessibleName(
+        /Üretim planı saatlerini kontrol edin/,
+    );
+    await expect(link).toBeInViewport({ ratio: 1 });
+});
+
 test("interactive desktop flow validates copy, fallback, clean share URL, all paste cases with zero network requests, zero CSP/axe issues", async ({
     page,
 }) => {

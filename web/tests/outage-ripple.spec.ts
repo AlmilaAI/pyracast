@@ -965,6 +965,128 @@ test.describe("fixed-clock regression: gates judged at askedAt, yesterday start 
         await expect(message).toContainText("Başlangıç: 30 Aralık 2026 23:00");
     });
 
+    for (const field of ["Başladı", "Dönecek"]) {
+        test(`partial ${field} keeps the previous message stale until completion, Enter or blur`, async ({
+            page,
+        }) => {
+            await page.clock.setFixedTime(new Date("2026-12-31T06:00:00Z"));
+            await page.goto(outageRipplePath);
+            const input = page.getByLabel(field);
+            const answer = page.locator("#yanit");
+            const message = page.locator("#ariza-etkisi details pre");
+            const copy = page.getByRole("button", { name: "Mesajı kopyala" });
+            await expect(input).toBeEditable();
+            const before = await message.innerText();
+            await input.selectText();
+            for (const digit of "123") {
+                await input.pressSequentially(digit);
+                await expect(answer).toHaveAttribute("data-stale", "true");
+                await expect(message.locator("..")).toHaveAttribute(
+                    "data-stale",
+                    "true",
+                );
+                await expect(message).toHaveText(before);
+                await expect(copy).toBeDisabled();
+            }
+            await expect(input).toHaveValue("123");
+            await input.pressSequentially("4");
+            await expect(message).toContainText("12:34");
+            await expect(copy).toBeEnabled();
+            for (const [raw, key, value] of [
+                ["9", "Enter", "09:00"],
+                ["14", "Tab", "14:00"],
+                ["930", "Enter", "09:30"],
+                ["9.35", "Tab", "09:35"],
+            ] as const) {
+                await input.selectText();
+                await input.pressSequentially(raw);
+                await expect(input).toHaveValue(raw);
+                await expect(copy).toBeDisabled();
+                await input.press(key);
+                await expect(input).toHaveValue(value);
+                await expect(message).toContainText(value);
+                await expect(copy).toBeEnabled();
+            }
+            for (const raw of ["9:12", "10.23", "11:34"]) {
+                await input.selectText();
+                await input.pressSequentially(raw);
+                await expect(message).toContainText(
+                    raw.replace(".", ":").padStart(5, "0"),
+                );
+                await expect(copy).toBeEnabled();
+            }
+            await input.selectText();
+            await input.pressSequentially("14");
+            await copy.click({ force: true });
+            await expect(input).toHaveValue("14:00");
+            await expect(
+                page.getByRole("status", { name: "Kopyalama durumu" }),
+            ).toHaveAttribute("data-copy-state", "idle");
+        });
+    }
+
+    for (const repair of [
+        "equal",
+        "Enter",
+        "blur",
+        "same digit",
+        "later clock",
+    ] as const) {
+        test(`retained return must be later than start: ${repair}`, async ({
+            page,
+        }) => {
+            await page.clock.install({
+                time: new Date("2026-12-30T05:30:00Z"),
+            });
+            await page.goto(outageRipplePath);
+            const start = page.getByLabel("Başladı");
+            const end = page.getByLabel("Dönecek");
+            const message = page.locator("#ariza-etkisi details pre");
+            const copy = page.getByRole("button", { name: "Mesajı kopyala" });
+            await start.fill("08:00");
+            await end.fill("09:00");
+            await expect(message).toContainText(
+                "Beklenen dönüş: 30 Aralık 2026 09:00",
+            );
+            await page.clock.fastForward("24:00:00");
+            await start.selectText();
+            await start.pressSequentially(
+                repair === "equal" ? "09:00" : "10:00",
+            );
+            await expect(end).toHaveAccessibleDescription(
+                "Dönüş, başlangıçtan önce. Saatlerden birini düzeltin.",
+            );
+            await expect(copy).toBeDisabled();
+            await expect(message.locator("..")).toHaveAttribute(
+                "data-stale",
+                "true",
+            );
+            await end.selectText();
+            if (repair === "later clock") {
+                await end.pressSequentially("10:30");
+                await expect(message).toContainText(
+                    "Beklenen dönüş: 30 Aralık 2026 10:30",
+                );
+            } else if (repair === "same digit") {
+                await end.press("End");
+                await end.press("Shift+ArrowLeft");
+                await end.pressSequentially("0");
+                await end.press("Tab");
+            } else if (repair === "blur") {
+                await end.pressSequentially("900");
+                await end.blur();
+            } else {
+                await end.press("Enter");
+            }
+            if (repair !== "later clock")
+                await expect(message).toContainText(
+                    "Beklenen dönüş: 31 Aralık 2026 09:00",
+                );
+            await expect(end).toHaveAttribute("aria-invalid", "false");
+            await expect(copy).toBeEnabled();
+        });
+    }
+
     test("a retained return before the corrected start blocks sharing until repaired", async ({
         page,
     }) => {
@@ -1173,6 +1295,16 @@ test.describe("phone 390x844 and 320px ergonomics, delayed share race guard, and
                 `${label} above 844px fold`,
             ).toBeLessThanOrEqual(844);
         }
+
+        const start = page.getByLabel("Başladı");
+        await start.selectText();
+        await start.pressSequentially("23");
+        await expect(sendBtn).toBeDisabled();
+        await sendBtn.tap({ force: true });
+        await expect(start).toHaveValue("23:00");
+        await expect(
+            page.getByRole("status", { name: "Kopyalama durumu" }),
+        ).toHaveText("");
 
         // Tapping "Mesajı gönder" invokes Web Share
         await sendBtn.click();

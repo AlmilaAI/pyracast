@@ -108,7 +108,7 @@ export function hubCostAnswer(rules: MarketRuleBook | null): CostHubAnswer {
             imbalanceLoss !== null ? formatHubTl(imbalanceLoss) : "—",
         kupstText: kupstAmount !== null ? formatHubTl(kupstAmount) : "—",
         totalText: totalAmount !== null ? formatHubTl(totalAmount) : "—",
-        caseLine: `Örnek: ${dateLabel}, ${span}`,
+        caseLine: `Örnek: ${dateLabel}, ${span}. ${decimal(COST_PLAN_MWH)} MWh satıldı ve planlandı, ${decimal(COST_PRODUCED_MWH)} MWh üretildi.`,
         priceLine: `Gün öncesi fiyatı (PTF) ${decimal(market.dayAheadPrice)}, sistem fiyatı (SMF) ${decimal(market.systemMarginalPrice)} TL/MWh · Kaynak: ${marketSample.source.title}`,
     };
 }

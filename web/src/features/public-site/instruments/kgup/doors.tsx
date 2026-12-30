@@ -35,13 +35,13 @@ export function Doors({
         {
             id: "gip-acilis",
             at: gates.intradayOpen,
-            name: "Gün içi piyasa (GİP) açılır",
+            name: "GİP açılır",
             side: "sale",
         },
         {
             id: "bytm",
             at: gates.withoutAccess,
-            name: "Sistem erişimi yoksa (BYTM)",
+            name: "BYTM",
             side: "plan",
         },
         {
@@ -86,6 +86,12 @@ export function Doors({
     );
     return (
         <div className={styles.doors}>
+            <p>
+                Sisteme erişemiyorsanız yarının üretim planını (KGÜP) ve
+                kullanılabilir gücünü (EAK){" "}
+                {clock(gates.withoutAccess).replace(":", ".")}&apos;a kadar
+                Bölgesel Yük Tevzi Merkezine (BYTM) bildirin.
+            </p>
             {delay && (
                 <label className={kit.controls}>
                     <input
@@ -107,13 +113,14 @@ export function Doors({
                 </label>
             )}
             <div className={styles.heads}>
-                <b>Satış · EPİAŞ</b>
+                <b>
+                    Satış · EPİAŞ
+                    <br />
+                    Gün içi piyasa (GİP)
+                </b>
                 <b>Plan · TEİAŞ</b>
             </div>
-            <div
-                className={styles.axis}
-                style={{ height: (end - start) * pixels + 28 }}
-            >
+            <div className={styles.axis}>
                 {list("sale")}
                 <div
                     className={kit.walk}

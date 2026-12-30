@@ -6,7 +6,7 @@ import {
     useRef,
     useState,
     useSyncExternalStore,
-    type KeyboardEvent,
+    type ComponentProps,
 } from "react";
 import { guidePath, instrumentSlugs } from "@/lib/content/paths";
 import { formatClock, formatDay, plantDay, shiftDay } from "@/lib/format/time";
@@ -49,6 +49,12 @@ function subscribeDesktop(onChange: () => void) {
 
 function stepMinute(minute: number, delta: number): number {
     return (((minute + delta) % DAY_MINUTES) + DAY_MINUTES) % DAY_MINUTES;
+}
+
+function completeClock(raw: string): number | null {
+    return /^(?:\d{1,2}:\d{2}|\d{2}\.\d{2}|\d{4})$/.test(raw.trim())
+        ? parseClock(raw)
+        : null;
 }
 
 type CopyState =
@@ -324,82 +330,74 @@ export function OutageRippleStage({
         edit({ startDay: day, startDayChosen: true });
     };
 
-    const handleStartText = (raw: string) => {
-        resetCopy();
-        setStartText(raw);
-        const parsed = parseClock(raw);
-        // Two digits can be the hour or the prefix of a compact clock.
-        if (parsed === null || raw.trim().length === 2) return;
-        setStartProblem(undefined);
-        edit({ startClockMin: parsed });
-    };
-
-    const handleStartSettle = () => {
-        const parsed = parseClock(startText);
-        if (parsed === null) {
-            setStartProblem(TIME_PROBLEM);
+    const blocked = evaluation.endMin <= evaluation.startMin;
+    const handleClock = (
+        field: "startClockMin" | "returnClockMin",
+        raw: string,
+        action: "input" | "blur" | "enter",
+    ) => {
+        const start = field === "startClockMin";
+        const setValue = start ? setStartText : setReturnText;
+        const setProblem = start ? setStartProblem : setReturnProblem;
+        const typing = action === "input";
+        const complete = completeClock(raw);
+        const minute = typing ? complete : parseClock(raw);
+        setProblem(minute === null && !typing ? TIME_PROBLEM : undefined);
+        setValue(typing || minute === null ? raw : clock(minute));
+        if (minute === null) {
+            resetCopy();
             return;
         }
-        setStartProblem(undefined);
-        setStartText(clock(parsed));
-        if (parsed !== draft.startClockMin) edit({ startClockMin: parsed });
-    };
-
-    const handleReturnText = (raw: string) => {
-        resetCopy();
-        setReturnText(raw);
-        const parsed = parseClock(raw);
-        if (parsed === null) return;
-        setReturnProblem(undefined);
-        edit({ returnClockMin: parsed });
-    };
-
-    const handleReturnSettle = () => {
-        const parsed = parseClock(returnText);
-        if (parsed === null) {
-            setReturnProblem(TIME_PROBLEM);
+        const repair = !start && blocked;
+        if (!typing && complete !== null && !(repair && action === "enter"))
             return;
-        }
-        setReturnProblem(undefined);
-        setReturnText(clock(parsed));
-        if (parsed !== draft.returnClockMin) edit({ returnClockMin: parsed });
-    };
-
-    const handleStartKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
-        if (!enabled) return;
-        if (event.key === "ArrowUp" || event.key === "ArrowDown") {
-            event.preventDefault();
-            const base = parseClock(startText) ?? draft.startClockMin;
-            const next = stepMinute(
-                base,
-                event.key === "ArrowUp" ? DRAG_STEP_MIN : -DRAG_STEP_MIN,
-            );
-            resetCopy();
-            setStartProblem(undefined);
-            setStartText(clock(next));
-            edit({ startClockMin: next });
-        } else if (event.key === "Enter" && !event.nativeEvent.isComposing) {
-            handleStartSettle();
+        if (repair) {
+            edit({
+                returnClockMin: minute,
+                returnDay:
+                    minute > draft.startClockMin
+                        ? activeStartDay
+                        : shiftDay(activeStartDay, 1),
+            });
+        } else {
+            edit({ [field]: minute });
         }
     };
 
-    const handleReturnKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
-        if (!enabled) return;
-        if (event.key === "ArrowUp" || event.key === "ArrowDown") {
-            event.preventDefault();
-            const base = parseClock(returnText) ?? draft.returnClockMin;
-            const next = stepMinute(
-                base,
-                event.key === "ArrowUp" ? DRAG_STEP_MIN : -DRAG_STEP_MIN,
-            );
-            resetCopy();
-            setReturnProblem(undefined);
-            setReturnText(clock(next));
-            edit({ returnClockMin: next });
-        } else if (event.key === "Enter" && !event.nativeEvent.isComposing) {
-            handleReturnSettle();
-        }
-    };
+    const fieldOf = (input: HTMLInputElement) =>
+        input.id === startId ? "startClockMin" : "returnClockMin";
+    const clockProps = {
+        className: `${kit.inlineField} ${styles.timeInput}`,
+        type: "text",
+        inputMode: "numeric",
+        autoComplete: "off",
+        spellCheck: false,
+        readOnly: !enabled,
+        onFocus: ({ currentTarget }) => currentTarget.select(),
+        // Replacing a blocked return with identical text still fires input.
+        onInput: ({ currentTarget: input }) =>
+            handleClock(fieldOf(input), input.value, "input"),
+        onBlur: ({ currentTarget: input }) =>
+            handleClock(fieldOf(input), input.value, "blur"),
+        onKeyDown: (event) => {
+            if (!enabled) return;
+            const field = fieldOf(event.currentTarget);
+            const raw = event.currentTarget.value;
+            if (event.key === "ArrowUp" || event.key === "ArrowDown") {
+                event.preventDefault();
+                const next = stepMinute(
+                    parseClock(raw) ?? draft[field],
+                    event.key === "ArrowUp" ? DRAG_STEP_MIN : -DRAG_STEP_MIN,
+                );
+                handleClock(field, clock(next), "input");
+            } else if (
+                event.key === "Enter" &&
+                !event.nativeEvent.isComposing
+            ) {
+                handleClock(field, raw, "enter");
+            }
+        },
+    } satisfies ComponentProps<"input">;
 
     const handleStartDrag = (minute: number) => {
         resetCopy();
@@ -463,19 +461,16 @@ export function OutageRippleStage({
 
     const returnFieldProblem =
         returnProblem ??
-        (evaluation.endMin < evaluation.startMin
+        (blocked
             ? "Dönüş, başlangıçtan önce. Saatlerden birini düzeltin."
             : undefined);
-    const stale = Boolean(mwProblem || startProblem || returnFieldProblem);
+    const stale =
+        Boolean(mwProblem || returnFieldProblem) ||
+        completeClock(startText) === null ||
+        completeClock(returnText) === null;
 
     const handleMessageAction = async () => {
-        if (
-            stale ||
-            parseClock(startText) === null ||
-            parseClock(returnText) === null
-        ) {
-            return;
-        }
+        if (stale) return;
         const seq = ++copySeqRef.current;
         const text = evaluation.messageText;
         if (canShare && typeof navigator.share === "function") {
@@ -602,23 +597,12 @@ export function OutageRippleStage({
                             <input
                                 id={startId}
                                 name="startTime"
-                                className={`${kit.inlineField} ${styles.timeInput}`}
-                                type="text"
-                                inputMode="numeric"
-                                autoComplete="off"
-                                spellCheck={false}
+                                {...clockProps}
+                                value={startText}
                                 aria-invalid={Boolean(startProblem)}
                                 aria-describedby={
                                     startProblem ? startErrorId : undefined
                                 }
-                                readOnly={!enabled}
-                                value={startText}
-                                onFocus={(event) => event.target.select()}
-                                onChange={(event) =>
-                                    handleStartText(event.target.value)
-                                }
-                                onBlur={handleStartSettle}
-                                onKeyDown={handleStartKeyDown}
                             />{" "}
                             <button
                                 type="button"
@@ -634,25 +618,14 @@ export function OutageRippleStage({
                             <input
                                 id={returnId}
                                 name="returnTime"
-                                className={`${kit.inlineField} ${styles.timeInput}`}
-                                type="text"
-                                inputMode="numeric"
-                                autoComplete="off"
-                                spellCheck={false}
+                                {...clockProps}
+                                value={returnText}
                                 aria-invalid={Boolean(returnFieldProblem)}
                                 aria-describedby={
                                     returnFieldProblem
                                         ? returnErrorId
                                         : undefined
                                 }
-                                readOnly={!enabled}
-                                value={returnText}
-                                onFocus={(event) => event.target.select()}
-                                onChange={(event) =>
-                                    handleReturnText(event.target.value)
-                                }
-                                onBlur={handleReturnSettle}
-                                onKeyDown={handleReturnKeyDown}
                             />
                             {evaluation.returnLabel && (
                                 <span className={styles.nextDay}>

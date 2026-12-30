@@ -23,7 +23,6 @@ import {
     formatKwTr,
     formatKwhTr,
     formatNumberTr,
-    formatTieNoteTr,
     formatWindow,
     parseDurationHours,
     parseLoadKw,
@@ -693,10 +692,6 @@ export function SelfConsumptionStage() {
             ? `${draggedWindow} en düşük şebeke çekişli aralık.`
             : `${draggedWindow} arasında da şebekeden aynı miktar çekilir.`;
 
-    const tieLine = allStartsEqualReason
-        ? null
-        : formatTieNoteTr(optimal.bestStartHour, optimal.tiedStartHours);
-
     return (
         <form
             id="oz-tuketim-araci"
@@ -747,7 +742,6 @@ export function SelfConsumptionStage() {
                     {compareLine && (
                         <p data-testid="drag-comparison">{compareLine}</p>
                     )}
-                    {tieLine && <p data-testid="tie-note">{tieLine}</p>}
                 </div>
 
                 <details

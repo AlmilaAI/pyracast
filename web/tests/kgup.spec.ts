@@ -419,6 +419,9 @@ test("a delay moves the offers and the price past the plan, which stands still",
 }) => {
     await open(page);
     const section = page.locator("#yarin");
+    await expect(section).toContainText(
+        "Sisteme erişemiyorsanız yarının üretim planını (KGÜP) ve kullanılabilir gücünü (EAK) 14.30'a kadar Bölgesel Yük Tevzi Merkezine (BYTM) bildirin.",
+    );
     const door = (id: string) => section.locator("#" + id);
     const place = (id: string) =>
         door(id).evaluate((item) =>
@@ -450,6 +453,26 @@ test("a delay moves the offers and the price past the plan, which stands still",
     await expect(row("Planı kilitleyen talimat")).toContainText("71/3");
     await expect(row("En uzun GÖP gecikmesi")).toContainText("105 dk");
 });
+
+for (const width of [320, 390]) {
+    test(`the 18:00 opening clears the chart explanation at ${width} px`, async ({
+        page,
+    }) => {
+        await page.setViewportSize({ width, height: 844 });
+        await open(page, "", "17:55:00");
+        const chart = page.locator("#yarin");
+        const opening = chart.locator("#gip-acilis");
+        const note = chart.getByText(/Kesin fiyattan plan sınırına/);
+        const box = (await opening.boundingBox())!;
+        expect
+            .soft(box.y + box.height)
+            .toBeLessThanOrEqual((await note.boundingBox())!.y);
+        await expect(opening).toContainText("18:00 GİP açılır");
+        await expect(chart.getByText(/Satış · EPİAŞ/)).toContainText(
+            "Gün içi piyasa (GİP)",
+        );
+    });
+}
 
 test("after the last door of the day nothing is counted down", async ({
     page,

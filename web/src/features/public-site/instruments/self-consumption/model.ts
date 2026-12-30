@@ -399,20 +399,6 @@ export function formatKwTr(value: number): string {
     return `${formatNumberTr(value)} kW`;
 }
 
-export function formatTieNoteTr(
-    bestStartHour: number,
-    tiedStartHours: readonly number[],
-): string | null {
-    const others = tiedStartHours.filter((h) => h !== bestStartHour);
-    if (others.length === 0) return null;
-    if (others.length === 1) {
-        return `${formatHour(others[0]!)} başlangıcı da aynı sonucu verir.`;
-    }
-    const labels = others.map(formatHour);
-    const joined = `${labels.slice(0, -1).join(", ")} ve ${labels[labels.length - 1]!}`;
-    return `${joined} başlangıçları da aynı sonucu verir.`;
-}
-
 export function equalStartsHeadline(reason: AllStartsEqualReason): string {
     switch (reason) {
         case "no-solar":

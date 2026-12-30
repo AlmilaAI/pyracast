@@ -189,8 +189,9 @@
 }
 
 .messageButton:disabled {
+    /* Blurring a partial clock can enable the button during the same press. */
+    pointer-events: none;
     opacity: 0.55;
-    cursor: default;
 }
 
 .copyStatus {

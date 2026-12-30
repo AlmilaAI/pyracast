@@ -8,7 +8,6 @@ import {
 } from "../src/lib/content/figures";
 import { latestGuideUpdate, readBundle } from "../src/lib/content/store";
 import { formatDay, plantDay } from "../src/lib/format/time";
-import { checkedOnDay } from "../src/lib/market-rules";
 import { languages } from "../src/i18n/language";
 import { clippingLabPath } from "../src/lib/clipping-lab-metadata";
 import { eu15Path } from "../src/lib/eu15-metadata";
@@ -532,11 +531,9 @@ test("the guide answers in its first paragraph, within 700 words, with figures o
     expect(schema).not.toContain("FAQPage");
 });
 
-test("every guide shows its structured-data date once beside the register comparison date", async ({
+test("every guide shows its structured-data date once without the register comparison date", async ({
     page,
 }) => {
-    const readOn = checkedOnDay(today, marketRules);
-    const readOnLabel = `Metinlerle son karşılaştırma: ${formatDay("tr", readOn)}`;
     const articleSchema = async () => {
         const raw = await page
             .locator('script[type="application/ld+json"]')
@@ -569,14 +566,14 @@ test("every guide shows its structured-data date once beside the register compar
                 page.locator('meta[property="article:modified_time"]'),
             ).toHaveAttribute("content", schema.dateModified!);
 
-            const times = page.locator("main time");
-            await expect(times, `${item.path} at ${width}`).toHaveCount(2);
-            const headerTimes = page.locator("main header time");
-            await expect(headerTimes, `${item.path} at ${width}`).toHaveCount(
-                2,
+            const textDate = page.locator("main header time");
+            await expect(
+                page.locator("main time"),
+                `${item.path} at ${width}`,
+            ).toHaveCount(1);
+            await expect(page.locator("main header")).not.toContainText(
+                "Metinlerle son karşılaştırma",
             );
-
-            const textDate = headerTimes.nth(0);
             const expectedLabel =
                 item.updated > item.published ? "Güncellendi" : "Yayımlandı";
             await expect(textDate, `${item.path} at ${width}`).toHaveAttribute(
@@ -593,28 +590,7 @@ test("every guide shows its structured-data date once beside the register compar
                 `${expectedLabel}: ${formatDay("tr", schema.dateModified!)}`,
             );
 
-            const comparisonDate = headerTimes.nth(1);
-            await expect(
-                comparisonDate,
-                `${item.path} at ${width}`,
-            ).toHaveAttribute("datetime", readOn);
-            await expect(
-                comparisonDate.locator(".."),
-                `${item.path} at ${width}`,
-            ).toHaveText(readOnLabel);
-
-            const firstBox = (await textDate.boundingBox())!;
-            const secondBox = (await comparisonDate.boundingBox())!;
-            expect(
-                secondBox.y + secondBox.height,
-                `above fold ${item.path} at ${width}`,
-            ).toBeLessThan(844);
-            if (width >= 540) {
-                expect(
-                    Math.abs(firstBox.y - secondBox.y),
-                    `one line ${item.path} at ${width}`,
-                ).toBeLessThan(4);
-            }
+            await expect(textDate).toBeInViewport({ ratio: 1 });
 
             expect(
                 await page.evaluate(

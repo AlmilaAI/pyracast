@@ -10,7 +10,6 @@ import {
     evaluateSelfConsumption,
     formatKwhTr,
     formatNumberTr,
-    formatTieNoteTr,
     parseDurationHours,
     parseLoadKw,
     parseSiteKw,
@@ -98,17 +97,6 @@ test("self-consumption model satisfies conservation laws, peak scaling, ties, eq
     expect(def.optimal.incrementalGridKwh).toBe(0);
     expect(def.avoidableGridKwh).toBe(480);
     expect(def.allStartsEqualReason).toBeNull();
-    expect(formatTieNoteTr(12, [11, 12])).toBe(
-        "11:00 başlangıcı da aynı sonucu verir.",
-    );
-    expect(formatTieNoteTr(12, [11, 12, 13])).toBe(
-        "11:00 ve 13:00 başlangıçları da aynı sonucu verir.",
-    );
-    expect(formatTieNoteTr(12, [10, 11, 12, 13])).toBe(
-        "10:00, 11:00 ve 13:00 başlangıçları da aynı sonucu verir.",
-    );
-    expect(formatTieNoteTr(12, [12])).toBeNull();
-
     // Conservation laws across hours
     const midday = evaluateSelfConsumption({ ...DEFAULT_STATE, startHour: 12 });
     expect(def.current.totalDemandKwh).toBe(midday.current.totalDemandKwh);
@@ -293,7 +281,7 @@ test("route has valid redirects, sitemap, SEO metadata, HTML budget and SSR answ
         await expect(page.getByTestId("drag-comparison")).toHaveText(
             "08:00–11:00 arasında çalışırsa şebekeden 480 kWh daha çekilir.",
         );
-        await expect(page.getByTestId("tie-note")).toHaveText(
+        await expect(page.locator("#oz-tuketim-araci")).not.toContainText(
             "11:00 başlangıcı da aynı sonucu verir.",
         );
         await expect(page.getByTestId("meter-scope-note")).toContainText(
@@ -373,6 +361,9 @@ test("desktop 1440x900 computes inline edits, assumptions scaling, equal-starts 
     await durationInput.fill("3");
     await loadInput.fill("200");
     await expect(durationInput).toHaveAttribute("aria-invalid", "false");
+    await expect(page.locator("#oz-tuketim-araci")).not.toContainText(
+        "11:00 başlangıcı da aynı sonucu verir.",
+    );
 
     // Open assumptions bar and edit site solar peak and base load
     await page.locator("details summary", { hasText: "Örnek tesis" }).click();

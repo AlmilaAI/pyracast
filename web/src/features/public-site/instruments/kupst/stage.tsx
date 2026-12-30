@@ -442,7 +442,8 @@ function Settings({ days: ranges, directions, source, period }: StageProps) {
                                 })
                             }
                         />
-                        Bu ay en az {decimal(threshold.value)} arıza kaydı var
+                        Bu ay bu üretim biriminde en az{" "}
+                        {decimal(threshold.value)} arıza kaydı var
                         {highFaultRate
                             ? ` (katsayı ${percent(highFaultRate.value)} olur)`
                             : ""}

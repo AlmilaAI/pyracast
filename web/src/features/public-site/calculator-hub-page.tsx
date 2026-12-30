@@ -145,10 +145,7 @@ export function CalculatorHubPage() {
                         <h1>
                             Güneş santrali <em>hesaplayıcıları</em>
                         </h1>
-                        <p>
-                            EPİAŞ fiyatları ve güncel yönetmelikle. Üyelik
-                            gerekmez.
-                        </p>
+                        <p>Üyelik gerekmez.</p>
                     </header>
 
                     <section

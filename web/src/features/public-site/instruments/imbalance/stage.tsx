@@ -56,6 +56,22 @@ export type StageProps = {
     kgupPath?: string;
 };
 
+function yearComparison({ yearDelta, is2027, settlement }: View) {
+    if (!yearDelta)
+        return is2027
+            ? "2026 ile aynı tutar"
+            : "2027'de de aynı tutar (kesinleşmedi)";
+    const amount = lira(Math.abs(yearDelta));
+    if (settlement.inGroup) {
+        const change = yearDelta > 0 ? "artar" : "azalır";
+        return `${is2027 ? "" : "2027 (kesinleşmedi) · "}Grup dışında hesaplanan maliyet ${amount} ${change}. Payınızı sözleşmeniz belirler.`;
+    }
+    const difference = `${amount} daha ${yearDelta > 0 ? "fazla" : "az"} ödersiniz`;
+    return is2027
+        ? `2026'ya göre ${difference}`
+        : `2027'de ${difference} (kesinleşmedi)`;
+}
+
 export function Stage(props: StageProps) {
     const { view, act, opened } = useCase();
     return (
@@ -107,17 +123,7 @@ export function Stage(props: StageProps) {
                             ))}
                         </div>
                         <span data-diff={view.yearDelta ? "" : undefined}>
-                            {!view.yearDelta
-                                ? view.is2027
-                                    ? "2026 ile aynı tutar"
-                                    : "2027'de de aynı tutar (kesinleşmedi)"
-                                : view.is2027
-                                  ? view.yearDelta > 0
-                                      ? `2026'ya göre ${lira(view.yearDelta)} daha fazla ödersiniz`
-                                      : `2026'ya göre ${lira(Math.abs(view.yearDelta))} daha az ödersiniz`
-                                  : view.yearDelta > 0
-                                    ? `2027'de ${lira(view.yearDelta)} daha fazla ödersiniz (kesinleşmedi)`
-                                    : `2027'de ${lira(Math.abs(view.yearDelta))} daha az ödersiniz (kesinleşmedi)`}
+                            {yearComparison(view)}
                         </span>
                     </div>
                 )}
@@ -521,7 +527,8 @@ function Settings({ days, source, period }: StageProps) {
                                 setPlant({ faults: event.target.checked })
                             }
                         />
-                        Bu ay en az {decimal(threshold.value)} arıza kaydı var
+                        Bu ay bu üretim biriminde en az{" "}
+                        {decimal(threshold.value)} arıza kaydı var
                         {highFaultRate
                             ? ` (KÜPST katsayısı ${percent(highFaultRate.value)} olur)`
                             : ""}

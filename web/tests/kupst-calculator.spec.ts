@@ -201,7 +201,7 @@ test("the five plants pay their own amount for the same miss", async ({
     await expect(kind).toHaveValue("storage");
     await kind.selectOption("licensed");
     await instrument(page)
-        .getByLabel(/en az 30 arıza/)
+        .getByLabel(/Bu ay bu üretim biriminde en az 30 arıza kaydı var/)
         .check();
     await expect(plants.nth(1)).toHaveAttribute("aria-pressed", "true");
     await expect(result(page)).toHaveText(/^307,20\sTL$/);
@@ -1133,7 +1133,14 @@ test("assumptions bar wraps within two lines at 390 and Kim öder follows plant 
             parseFloat(getComputedStyle(el).paddingBottom);
         return Math.round((el.getBoundingClientRect().height - pb) / lh);
     });
-    expect(lineCount).toBeLessThanOrEqual(3);
+    expect.soft(lineCount).toBeLessThanOrEqual(2);
+    await expect(page.locator("#tutar")).toBeInViewport({ ratio: 1 });
+    await expect(
+        page.locator("form p").filter({ hasText: "Kim öder?" }),
+    ).toBeInViewport({ ratio: 1 });
+    await expect(
+        form.getByRole("link", { name: /Bu saatin dengesizliğini hesapla/ }),
+    ).toBeInViewport({ ratio: 1 });
     await expect(form).toContainText(
         "Kim öder? Kendiniz satıyorsanız siz. Toplayıcıyla çalışıyorsanız payınızı sözleşmeniz belirler.",
     );

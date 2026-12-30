@@ -44,7 +44,7 @@ type ShareState =
 
 const STATUS_BADGE: Record<ValidationStatus, string> = {
     empty: "Hazır",
-    exact: "✓ Örnek sütun 24/24",
+    exact: "✓ Eşleşti",
     rounding: "~ Yuvarlama farkı",
     ambiguous: "? Yerel ayar onayı",
     mismatch: "✕ Uyumsuzluk",
@@ -156,24 +156,6 @@ export function ForecastFileStage() {
                         >
                             24 saati kopyala
                         </button>
-                        <a
-                            className={styles.secondaryLink}
-                            href={SAMPLE_XLSX_PATH}
-                            download={SAMPLE_XLSX_FILENAME}
-                        >
-                            Örnek Excel&apos;i indir
-                        </a>
-                    </div>
-
-                    <div
-                        className={styles.statusRow}
-                        data-empty={
-                            copyState.kind === "idle" &&
-                            shareState.kind === "idle"
-                                ? "true"
-                                : undefined
-                        }
-                    >
                         <span
                             className={styles.copyStatus}
                             role="status"
@@ -186,18 +168,13 @@ export function ForecastFileStage() {
                                   ? "Kopyalanamadı. Aşağıdaki 24 satırı seçip kopyalayın."
                                   : ""}
                         </span>
-                        <span
-                            className={styles.copyStatus}
-                            role="status"
-                            aria-label="Bağlantı paylaşım durumu"
-                            data-state={shareState.kind}
+                        <a
+                            className={styles.secondaryLink}
+                            href={SAMPLE_XLSX_PATH}
+                            download={SAMPLE_XLSX_FILENAME}
                         >
-                            {shareState.kind === "copied"
-                                ? `Sayfa bağlantısı kopyalandı (yalnız örnek sayfa).${shareState.seq % 2 === 0 ? "\u00a0" : ""}`
-                                : shareState.kind === "failed"
-                                  ? "Bağlantı kopyalanamadı. Adres çubuğundan paylaşabilirsiniz."
-                                  : ""}
-                        </span>
+                            Örnek Excel&apos;i indir
+                        </a>
                     </div>
 
                     {copyState.kind === "failed" && (
@@ -273,6 +250,10 @@ export function ForecastFileStage() {
                                     </p>
                                 )}
                         </div>
+
+                        <a className={styles.nextStep} href={kgupGuidePath}>
+                            Üretim planı saatlerini kontrol edin →
+                        </a>
 
                         <div
                             className={styles.presetRow}
@@ -416,9 +397,6 @@ export function ForecastFileStage() {
                     </div>
 
                     <div className={styles.cardFooter}>
-                        <a className={styles.nextStep} href={kgupGuidePath}>
-                            Üretim planı (KGÜP) saatleri açık mı? →
-                        </a>
                         <button
                             type="button"
                             className={styles.shareButton}
@@ -429,6 +407,18 @@ export function ForecastFileStage() {
                         >
                             Bağlantıyı kopyala
                         </button>
+                        <span
+                            className={styles.copyStatus}
+                            role="status"
+                            aria-label="Bağlantı paylaşım durumu"
+                            data-state={shareState.kind}
+                        >
+                            {shareState.kind === "copied"
+                                ? `Sayfa bağlantısı kopyalandı (yalnız örnek sayfa).${shareState.seq % 2 === 0 ? "\u00a0" : ""}`
+                                : shareState.kind === "failed"
+                                  ? "Bağlantı kopyalanamadı. Adres çubuğundan kopyalayın."
+                                  : ""}
+                        </span>
                     </div>
                 </div>
             </div>
@@ -449,8 +439,7 @@ export function ForecastFileStage() {
                         </h2>
                         <span className={styles.metaPill}>
                             {SAMPLE_PLANT.capacityDcMw} MWp panel /{" "}
-                            {SAMPLE_PLANT.capacityAcMw} MW AC · Türkiye saati ·
-                            MWh
+                            {SAMPLE_PLANT.capacityAcMw} MW AC
                         </span>
                     </div>
 

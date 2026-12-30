@@ -303,7 +303,7 @@ test("the plant and its plan change the KÜPST and a plant that cannot sell sees
     await expect(plan).toHaveValue("10");
     await sale(page).fill("10");
     await form(page)
-        .getByLabel(/Bu ay en az/)
+        .getByLabel(/Bu ay bu üretim biriminde en az 30 arıza kaydı var/)
         .check();
     await expect(cost(page)).toHaveText(lira("307,20"));
     await kind.selectOption("storage");
@@ -731,18 +731,17 @@ test("2026 | 2027 toggle compares rules in place, shows live TL delta and keeps 
     await btn2027.click();
     await expect(btn2027).toHaveAttribute("aria-pressed", "true");
     await expect(btn2026).toHaveAttribute("aria-pressed", "false");
-    await expect(toggle.locator("..")).toContainText(
-        /2026'ya göre .* daha (?:fazla|az) ödersiniz/,
-    );
+    const delta =
+        "Grup dışında hesaplanan maliyet 9,42 TL artar. Payınızı sözleşmeniz belirler.";
+    await expect(toggle.locator("..")).toContainText(delta);
     await expect(
         page.getByText("Dengesizlik hesabı kesinleşmedi.", { exact: true }),
     ).toBeVisible();
 
     await btn2026.click();
     await expect(btn2026).toHaveAttribute("aria-pressed", "true");
-    await expect(toggle.locator("..")).toContainText(
-        /2027'de .* daha (?:fazla|az) ödersiniz \(kesinleşmedi\)/,
-    );
+    await expect(toggle.locator("..")).toContainText(delta);
+    await expect(toggle.locator("..")).toContainText("kesinleşmedi");
 
     // Switching 2026 -> 2027 -> 2026 preserves recorded hourly prices when changing hour to 13.
     await page.getByLabel(/Dengeden sorumlu grupta \(DSG\)/).uncheck();
@@ -924,7 +923,14 @@ test("assumptions bar wraps within two lines at 390 and Kim öder covers plant k
             parseFloat(getComputedStyle(el).paddingBottom);
         return Math.round((el.getBoundingClientRect().height - pb) / lh);
     });
-    expect(lineCount).toBeLessThanOrEqual(3);
+    expect.soft(lineCount).toBeLessThanOrEqual(2);
+    await expect(page.locator("#tutar")).toBeInViewport({ ratio: 1 });
+    await expect(
+        page.locator("form p").filter({ hasText: "Kim öder?" }),
+    ).toBeInViewport({ ratio: 1 });
+    await expect(
+        page.getByRole("link", { name: /Hangi saat hâlâ düzeltilebilir/ }),
+    ).toBeInViewport({ ratio: 1 });
     await expect(form(page)).not.toContainText("YEKDEM");
 
     await made(page).fill("12");
