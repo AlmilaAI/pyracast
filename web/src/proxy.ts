@@ -19,6 +19,11 @@ import { clippingLabPath } from "@/lib/clipping-lab-metadata";
 import { forecastFilePath } from "@/lib/forecast-file-metadata";
 import { eu15Path } from "@/lib/eu15-metadata";
 import {
+    isKgupAccuracyPath,
+    kgupAccuracyOpen,
+    kgupAccuracyPath,
+} from "@/lib/kgup-accuracy-metadata";
+import {
     hasTurkishMethodologyGuide,
     methodologyPath,
     turkishMethodologyPath,
@@ -130,6 +135,14 @@ function resolvePublicPath(
             noindex: true,
             noReferrer: true,
             targetFor: (choice) => proofRequestPath(choice),
+        };
+    }
+    if (isKgupAccuracyPath(withSlash) && kgupAccuracyOpen()) {
+        return {
+            language: isTurkishPath(withSlash) ? "tr" : "en",
+            canonical: withSlash,
+            isHome: false,
+            targetFor: kgupAccuracyPath,
         };
     }
     if (withSlash === clippingLabPath || withSlash === forecastFilePath) {
@@ -335,13 +348,18 @@ export function proxy(request: NextRequest) {
     if (bundle) headers.set(contentVersionHeader, bundle.version);
     headers.set("Content-Security-Policy", policy);
     headers.set("x-nonce", nonce);
-    // Missing content-backed paths match dynamic [slug] routes whose in-render notFound()
-    // falls back to client hydration; rewriting to an unmatched Turkish path renders full SSR 404 HTML.
+    // Missing content-backed paths and the closed accuracy page match routes whose in-render notFound()
+    // falls back to client hydration; rewriting to an unmatched path renders full SSR 404 HTML.
     const response =
-        !route && isContentBackedPath(pathname)
-            ? NextResponse.rewrite(new URL("/tr/__not-found__", request.url), {
-                  request: { headers },
-              })
+        !route &&
+        (isContentBackedPath(pathname) || isKgupAccuracyPath(withSlash))
+            ? NextResponse.rewrite(
+                  new URL(
+                      turkishPath ? "/tr/__not-found__" : "/__not-found__",
+                      request.url,
+                  ),
+                  { request: { headers } },
+              )
             : NextResponse.next({ request: { headers } });
     response.headers.set("Content-Security-Policy", policy);
     return setPrivacyHeaders(response, {
