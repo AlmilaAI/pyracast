@@ -68,4 +68,5 @@ ahead; later refreshes incorporate newer weather, readings, capacity or outage e
 
 `forecast_method_status` inspects slot state read-only.
 `bash deploy/one-off.sh pyracast replay_forecast_method` replays recorded inputs and fails on
-drift.
+drift; `compare_yesterday` calculates rounds of the day itself with and without yesterday's
+readings.

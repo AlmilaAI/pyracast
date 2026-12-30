@@ -1,12 +1,17 @@
 """Rounds of today that learn from the readings of yesterday, on whole days of readings only."""
 
+import json
 from collections.abc import Callable
 from dataclasses import replace
 from datetime import UTC, date, datetime, time, timedelta
+from io import StringIO
+from typing import Any
 
 import pytest
 from django.conf import LazySettings
 from django.contrib.auth.models import User
+from django.core.management import call_command
+from django.core.management.base import CommandError
 from django.utils import timezone
 from dramatiq.brokers.stub import StubBroker
 
@@ -51,6 +56,7 @@ from tests.support.clouded_morning import (
     clouded_plant,
     share_of_light,
 )
+from tests.support.invariants import stored_again
 from tests.support.meter_periods import meter_source
 from tests.support.method_issues import capacity_of
 from tests.support.morning_history import (
@@ -460,3 +466,45 @@ def test_a_refused_yesterday_is_not_kept_and_stops_no_other_past(
     days = KeptPast.objects.filter(prepared_at__isnull=False).values_list("target_date", flat=True)
     assert set(days) == {TODAY, TOMORROW, TOMORROW + DAY}
     assert _kept(plant, FIRST_ROUND - MINUTE, monkeypatch) == ordinary
+
+
+def test_the_comparison_gives_stored_rounds_again_beside_the_other_forecast(
+    plant: Plant, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    operator = User.objects.get(is_superuser=True)
+    first = _first_round(plant, monkeypatch)
+    monkeypatch.setattr(timezone, "now", lambda: FIRST_ROUND + MINUTE)
+    _file(plant, share=0.6)
+    second = _round(plant, monkeypatch, bid_run(TODAY), FIRST_ROUND + HOUR)
+    _file(plant, TODAY)
+    monkeypatch.setattr(timezone, "now", lambda: FIRST_ROUND + DAY)
+    monkeypatch.setattr(present_version, "TODAY_KNOWS_YESTERDAY", False)
+
+    def compared() -> tuple[list[dict[str, Any]], str]:
+        out, summary = StringIO(), StringIO()
+        call_command(
+            "compare_yesterday",
+            f"--username={operator.username}",
+            f"--from={TODAY}",
+            f"--to={TODAY}",
+            stdout=out,
+            stderr=summary,
+        )
+        return [json.loads(line) for line in out.getvalue().splitlines()], summary.getvalue()
+
+    (refused, knowing), summary = compared()
+
+    assert [line["issue_id"] for line in (refused, knowing)] == [first.pk, second.pk]
+    assert refused["why_refused"] == "missing"
+    assert {hour["knowing_mw"] for hour in refused["hours"]} == {None}
+    assert knowing["knew_yesterday"] is True
+    assert [hour["knowing_mw"] for hour in knowing["hours"]] == _powers(second)
+    assert sum(hour["ordinary_mw"] for hour in knowing["hours"]) > sum(_powers(second))
+    assert all(line["reproduced"] and line["inputs_match"] for line in (refused, knowing))
+    assert "yesterday: {'missing': 1, 'used': 1}" in summary
+
+    assert second.steps
+    steps = [step | {"power_mw": step["power_mw"] / 2} for step in second.steps]
+    stored_again(second, steps=steps)
+    with pytest.raises(CommandError, match="Not every stored round"):
+        compared()
