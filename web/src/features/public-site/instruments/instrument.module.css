@@ -296,6 +296,13 @@
     width: 4.5rem;
     text-align: center;
 }
+@supports (field-sizing: content) {
+    .inlineField {
+        width: auto;
+        min-width: 4.5rem;
+        field-sizing: content;
+    }
+}
 .inlineField[aria-invalid="true"] {
     border-color: var(--red-616);
 }

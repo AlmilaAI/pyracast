@@ -135,6 +135,7 @@ test("the admin console scripts refuse code generated from strings", async () =>
         "admin-plant-leads.js",
         "admin-retrospective.js",
         "admin-workspace.js",
+        "proof-copy.js",
     ])
         expect(await ruleIds(script), script).toEqual([
             "no-eval",

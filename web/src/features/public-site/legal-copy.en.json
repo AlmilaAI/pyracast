@@ -108,10 +108,10 @@
     "privacy": {
         "title": "Privacy notice",
         "intro": "What personal data we hold, why and for how long, which providers receive them and how to exercise your rights. This page is our notice under Turkish Law 6698 (KVKK) Art. 10.",
-        "updated": "2026-12-29",
+        "updated": "2026-12-30",
         "summaryTitle": "In short",
         "summary": [
-            "We act as data controller for account security, offers, billing and support, and as data processor for members, files and recipient lists in your workspace.",
+            "We act as data controller for account security, plant comparison requests, offers, billing and support, and as data processor for members, files and recipient lists in your workspace.",
             "We use no advertising or analytics cookies.",
             "Write to {email} for requests regarding your personal data."
         ],
@@ -120,7 +120,7 @@
                 "id": "roles",
                 "title": "Data controller and roles",
                 "paragraphs": [
-                    "For the home page, account creation, sign-in security, security logs, support visits, offers, billing and first contact with companies, the data controller is {name} ({address}, {country}, contact: {email}).",
+                    "For the home page, account creation, sign-in security, security logs, support visits, plant comparison requests, offers, billing and first contact with companies, the data controller is {name} ({address}, {country}, contact: {email}).",
                     "Your company decides who joins its workspace, who receives forecast emails and which files are uploaded. We process those data on your company's instructions as a processor."
                 ],
                 "links": [
@@ -192,6 +192,12 @@
                             "Work address from public company pages, public registers or your own inquiry, plus source and refusal record",
                             "Legitimate interest in B2B outreach (KVKK Art. 5(2)(f), Law 6563 Art. 6 · GDPR Art. 6(1)(f)). Stop via the link in the message.",
                             "Sent messages 10 years. Refusal record for as long as needed not to write again."
+                        ],
+                        [
+                            "Plant comparison request",
+                            "Your work email, role, optional company name, plant name and any market code, province or capacity you provide. We record your preferred language, the version of this notice you saw and the time you acknowledged it. An authorized Pyracast employee checks your authority to represent the plant and records the method, time and a short note. We record the first and last times the link was viewed and the number of views.",
+                            "Our legitimate interest in answering your request and checking your authority before sharing the comparison (KVKK Art. 5(2)(f) · GDPR Art. 6(1)(f)).",
+                            "Each link is valid for up to 30 days. We delete the comparison content 30 days after the link expires or is revoked. We remove personal details 90 days after the request is declined or the link expires or is revoked. For requests still pending, we remove personal details 180 days after submission."
                         ]
                     ]
                 }
@@ -318,7 +324,8 @@
                 "title": "Backups and account erasure",
                 "paragraphs": [
                     "Records deleted from the live system may stay in backups until the backups cycle out.",
-                    "To delete your account, write to {email}. If you are the sole workspace administrator, a new administrator is assigned first. When the account is deleted, your personal details are removed. Shared plant records and audit trails remain tied only to an anonymized account ID. Sent offers and correspondence, communication refusal records, support access and security logs are not deleted by this action."
+                    "To delete your account, write to {email}. If you are the sole workspace administrator, a new administrator is assigned first. When the account is deleted, your personal details are removed. Shared plant records and audit trails remain tied only to an anonymized account ID. Sent offers and correspondence, communication refusal records, support access and security logs are not deleted by this action.",
+                    "We also remove personal details and comparison content from comparison requests associated with your account and disable their links."
                 ]
             },
             {

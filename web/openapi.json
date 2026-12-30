@@ -681,6 +681,267 @@
                 }
             }
         },
+        "/api/proof-requests/": {
+            "post": {
+                "operationId": "proof_requests_create",
+                "tags": ["proof-requests"],
+                "requestBody": {
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "$ref": "#/components/schemas/ProofRequestCreateInput"
+                            }
+                        }
+                    },
+                    "required": true
+                },
+                "responses": {
+                    "202": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ProofRequestCreatedOutput"
+                                }
+                            }
+                        },
+                        "description": ""
+                    },
+                    "400": {
+                        "description": "The request input was refused.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Access was refused.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "415": {
+                        "description": "Use the content type specified for this request.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "429": {
+                        "description": "Too many requests; Retry-After gives the seconds to wait.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "default": {
+                        "description": "API failure.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/api/proofs/export/": {
+            "post": {
+                "operationId": "proofs_export_create",
+                "tags": ["proofs"],
+                "requestBody": {
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "$ref": "#/components/schemas/ProofExportInput"
+                            }
+                        }
+                    },
+                    "required": true
+                },
+                "responses": {
+                    "200": {
+                        "content": {
+                            "text/html": {
+                                "schema": {
+                                    "type": "string",
+                                    "format": "binary"
+                                }
+                            },
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "additionalProperties": {}
+                                }
+                            }
+                        },
+                        "description": ""
+                    },
+                    "404": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        },
+                        "description": ""
+                    },
+                    "400": {
+                        "description": "The request input was refused.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Access was refused.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "415": {
+                        "description": "Use the content type specified for this request.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "429": {
+                        "description": "Too many requests; Retry-After gives the seconds to wait.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "default": {
+                        "description": "API failure.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/api/proofs/view/": {
+            "post": {
+                "operationId": "proofs_view_create",
+                "tags": ["proofs"],
+                "requestBody": {
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "$ref": "#/components/schemas/ProofTokenInput"
+                            }
+                        }
+                    },
+                    "required": true
+                },
+                "responses": {
+                    "200": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ProofOutput"
+                                }
+                            }
+                        },
+                        "description": ""
+                    },
+                    "404": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        },
+                        "description": ""
+                    },
+                    "400": {
+                        "description": "The request input was refused.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Access was refused.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "415": {
+                        "description": "Use the content type specified for this request.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "429": {
+                        "description": "Too many requests; Retry-After gives the seconds to wait.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "default": {
+                        "description": "API failure.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
         "/api/session/": {
             "get": {
                 "operationId": "session_retrieve",
@@ -12480,10 +12741,11 @@
                     "feed_token_revoked",
                     "feed_token_changed",
                     "feed_auth_invalid",
-                    "feed_token_in_url"
+                    "feed_token_in_url",
+                    "proof_unavailable"
                 ],
                 "type": "string",
-                "description": "* `invalid_request` - Invalid Request\n* `bad_request` - Bad Request\n* `session_ended` - Session Ended\n* `session_changed` - Session Changed\n* `not_authenticated` - Not Authenticated\n* `csrf_failed` - Csrf Failed\n* `permission_denied` - Permission Denied\n* `invalid_proxy_headers` - Invalid Proxy Headers\n* `membership_required` - Membership Required\n* `support_ended` - Support Ended\n* `support_read_only` - Support Read Only\n* `passkey_required` - Passkey Required\n* `workspace_admin_required` - Workspace Admin Required\n* `admin_edits_directly` - Admin Edits Directly\n* `platform_admin_required` - Platform Admin Required\n* `invitation_email_unverified` - Invitation Email Unverified\n* `not_found` - Not Found\n* `method_not_allowed` - Method Not Allowed\n* `not_acceptable` - Not Acceptable\n* `unsupported_media_type` - Unsupported Media Type\n* `conflict` - Conflict\n* `throttled` - Throttled\n* `session_busy` - Session Busy\n* `invitation_rate_limited` - Invitation Rate Limited\n* `server_error` - Server Error\n* `busy` - Busy\n* `database_conflict` - Database Conflict\n* `request_timeout` - Request Timeout\n* `maintenance` - Maintenance\n* `request_too_large` - Request Too Large\n* `configuration_unavailable` - Configuration Unavailable\n* `location_already_has_plant` - Location Already Has Plant\n* `plant_submission_required` - Plant Submission Required\n* `location_unchanged` - Location Unchanged\n* `location_already_exists` - Location Already Exists\n* `calculation_out_of_range` - Calculation Out Of Range\n* `trash_retention_expired` - Trash Retention Expired\n* `date_out_of_range` - Date Out Of Range\n* `incident_closed` - Incident Closed\n* `incident_overlap` - Incident Overlap\n* `incident_starts_in_future` - Incident Starts In Future\n* `incident_ends_before_start` - Incident Ends Before Start\n* `incident_ends_in_future` - Incident Ends In Future\n* `incident_capacity_exceeded` - Incident Capacity Exceeded\n* `production_import_in_progress` - Production Import In Progress\n* `production_import_stale_review` - Production Import Stale Review\n* `production_import_waiting_limit` - Production Import Waiting Limit\n* `unsupported_import_format` - Unsupported Import Format\n* `import_file_too_large` - Import File Too Large\n* `production_implausible` - Production Implausible\n* `production_partial_hour_coverage` - Production Partial Hour Coverage\n* `invitation_unavailable` - Invitation Unavailable\n* `platform_account_cannot_join` - Platform Account Cannot Join\n* `invitation_member_exists` - Invitation Member Exists\n* `workspace_admin_not_removable` - Workspace Admin Not Removable\n* `member_unavailable` - Member Unavailable\n* `region_revision_changed` - Region Revision Changed\n* `location_change_already_pending` - Location Change Already Pending\n* `location_change_already_reviewed` - Location Change Already Reviewed\n* `incident_revision_changed` - Incident Revision Changed\n* `outage_candidate_changed` - Outage Candidate Changed\n* `outage_candidate_unrelated` - Outage Candidate Unrelated\n* `idempotency_key_reused` - Idempotency Key Reused\n* `pending_request_limit` - Pending Request Limit\n* `production_revision_changed` - Production Revision Changed\n* `filed_plan_conflict` - Filed Plan Conflict\n* `production_plan_conflict` - Production Plan Conflict\n* `request_already_closed` - Request Already Closed\n* `request_conflict` - Request Conflict\n* `review_context_changed` - Review Context Changed\n* `workspace_admin_changed` - Workspace Admin Changed\n* `recipient_required` - Recipient Required\n* `duplicate_recipients` - Duplicate Recipients\n* `recipient_limit_exceeded` - Recipient Limit Exceeded\n* `reminder_schedule_changed` - Reminder Schedule Changed\n* `reminder_disclosure_changed` - Reminder Disclosure Changed\n* `plant_not_approved` - Plant Not Approved\n* `configuration_changed` - Configuration Changed\n* `review_reason_required` - Review Reason Required\n* `plant_parameters_changed` - Plant Parameters Changed\n* `plant_code_changed` - Plant Code Changed\n* `capacity_entry_changed` - Capacity Entry Changed\n* `regime_entry_changed` - Regime Entry Changed\n* `plant_edit_blocked` - Plant Edit Blocked\n* `unapproved_workspace_limit` - Unapproved Workspace Limit\n* `outage_update_confirmation_required` - Outage Update Confirmation Required\n* `feed_token_limit_reached` - Feed Token Limit Reached\n* `feed_token_revoked` - Feed Token Revoked\n* `feed_token_changed` - Feed Token Changed\n* `feed_auth_invalid` - Feed Auth Invalid\n* `feed_token_in_url` - Feed Token In Url"
+                "description": "* `invalid_request` - Invalid Request\n* `bad_request` - Bad Request\n* `session_ended` - Session Ended\n* `session_changed` - Session Changed\n* `not_authenticated` - Not Authenticated\n* `csrf_failed` - Csrf Failed\n* `permission_denied` - Permission Denied\n* `invalid_proxy_headers` - Invalid Proxy Headers\n* `membership_required` - Membership Required\n* `support_ended` - Support Ended\n* `support_read_only` - Support Read Only\n* `passkey_required` - Passkey Required\n* `workspace_admin_required` - Workspace Admin Required\n* `admin_edits_directly` - Admin Edits Directly\n* `platform_admin_required` - Platform Admin Required\n* `invitation_email_unverified` - Invitation Email Unverified\n* `not_found` - Not Found\n* `method_not_allowed` - Method Not Allowed\n* `not_acceptable` - Not Acceptable\n* `unsupported_media_type` - Unsupported Media Type\n* `conflict` - Conflict\n* `throttled` - Throttled\n* `session_busy` - Session Busy\n* `invitation_rate_limited` - Invitation Rate Limited\n* `server_error` - Server Error\n* `busy` - Busy\n* `database_conflict` - Database Conflict\n* `request_timeout` - Request Timeout\n* `maintenance` - Maintenance\n* `request_too_large` - Request Too Large\n* `configuration_unavailable` - Configuration Unavailable\n* `location_already_has_plant` - Location Already Has Plant\n* `plant_submission_required` - Plant Submission Required\n* `location_unchanged` - Location Unchanged\n* `location_already_exists` - Location Already Exists\n* `calculation_out_of_range` - Calculation Out Of Range\n* `trash_retention_expired` - Trash Retention Expired\n* `date_out_of_range` - Date Out Of Range\n* `incident_closed` - Incident Closed\n* `incident_overlap` - Incident Overlap\n* `incident_starts_in_future` - Incident Starts In Future\n* `incident_ends_before_start` - Incident Ends Before Start\n* `incident_ends_in_future` - Incident Ends In Future\n* `incident_capacity_exceeded` - Incident Capacity Exceeded\n* `production_import_in_progress` - Production Import In Progress\n* `production_import_stale_review` - Production Import Stale Review\n* `production_import_waiting_limit` - Production Import Waiting Limit\n* `unsupported_import_format` - Unsupported Import Format\n* `import_file_too_large` - Import File Too Large\n* `production_implausible` - Production Implausible\n* `production_partial_hour_coverage` - Production Partial Hour Coverage\n* `invitation_unavailable` - Invitation Unavailable\n* `platform_account_cannot_join` - Platform Account Cannot Join\n* `invitation_member_exists` - Invitation Member Exists\n* `workspace_admin_not_removable` - Workspace Admin Not Removable\n* `member_unavailable` - Member Unavailable\n* `region_revision_changed` - Region Revision Changed\n* `location_change_already_pending` - Location Change Already Pending\n* `location_change_already_reviewed` - Location Change Already Reviewed\n* `incident_revision_changed` - Incident Revision Changed\n* `outage_candidate_changed` - Outage Candidate Changed\n* `outage_candidate_unrelated` - Outage Candidate Unrelated\n* `idempotency_key_reused` - Idempotency Key Reused\n* `pending_request_limit` - Pending Request Limit\n* `production_revision_changed` - Production Revision Changed\n* `filed_plan_conflict` - Filed Plan Conflict\n* `production_plan_conflict` - Production Plan Conflict\n* `request_already_closed` - Request Already Closed\n* `request_conflict` - Request Conflict\n* `review_context_changed` - Review Context Changed\n* `workspace_admin_changed` - Workspace Admin Changed\n* `recipient_required` - Recipient Required\n* `duplicate_recipients` - Duplicate Recipients\n* `recipient_limit_exceeded` - Recipient Limit Exceeded\n* `reminder_schedule_changed` - Reminder Schedule Changed\n* `reminder_disclosure_changed` - Reminder Disclosure Changed\n* `plant_not_approved` - Plant Not Approved\n* `configuration_changed` - Configuration Changed\n* `review_reason_required` - Review Reason Required\n* `plant_parameters_changed` - Plant Parameters Changed\n* `plant_code_changed` - Plant Code Changed\n* `capacity_entry_changed` - Capacity Entry Changed\n* `regime_entry_changed` - Regime Entry Changed\n* `plant_edit_blocked` - Plant Edit Blocked\n* `unapproved_workspace_limit` - Unapproved Workspace Limit\n* `outage_update_confirmation_required` - Outage Update Confirmation Required\n* `feed_token_limit_reached` - Feed Token Limit Reached\n* `feed_token_revoked` - Feed Token Revoked\n* `feed_token_changed` - Feed Token Changed\n* `feed_auth_invalid` - Feed Auth Invalid\n* `feed_token_in_url` - Feed Token In Url\n* `proof_unavailable` - Proof Unavailable"
             },
             "ErrorCostOutput": {
                 "type": "object",
@@ -13608,6 +13870,11 @@
                 ],
                 "type": "string",
                 "description": "* `missing_inverter_capacity` - Missing Inverter Capacity\n* `export_limit_not_known` - Export Limit Not Known\n* `undeclared_array_direction` - Undeclared Array Direction\n* `unsupported_mounting` - Unsupported Mounting\n* `export_limit_zero` - Export Limit Zero\n* `export_limit_below_inverter_capacity` - Export Limit Below Inverter Capacity\n* `unsupported_site_equipment` - Unsupported Site Equipment\n* `no_production_data` - No Production Data\n* `in_review` - In Review\n* `waiting_for_weather_data` - Waiting For Weather Data\n* `gathering_history` - Gathering History\n* `production_above_power` - Production Above Power"
+            },
+            "FormatEnum": {
+                "enum": ["html", "json"],
+                "type": "string",
+                "description": "* `html` - html\n* `json` - json"
             },
             "FoundPlantCodeProposalOutput": {
                 "type": "object",
@@ -19426,6 +19693,115 @@
                 "type": "string",
                 "description": "* `measured` - Measured\n* `preliminary` - Preliminary"
             },
+            "ProofExportInput": {
+                "type": "object",
+                "properties": {
+                    "token": {
+                        "type": "string",
+                        "maxLength": 128
+                    },
+                    "format": {
+                        "$ref": "#/components/schemas/FormatEnum"
+                    }
+                },
+                "required": ["format", "token"]
+            },
+            "ProofOutput": {
+                "type": "object",
+                "properties": {
+                    "expires_at": {
+                        "type": "string",
+                        "format": "date-time"
+                    },
+                    "proof": {
+                        "type": "object",
+                        "additionalProperties": {}
+                    }
+                },
+                "required": ["expires_at", "proof"]
+            },
+            "ProofRequestCreateInput": {
+                "type": "object",
+                "properties": {
+                    "plant_name": {
+                        "type": "string",
+                        "maxLength": 200,
+                        "minLength": 2
+                    },
+                    "plant_eic": {
+                        "type": "string",
+                        "default": ""
+                    },
+                    "province": {
+                        "type": "string",
+                        "default": "",
+                        "maxLength": 80
+                    },
+                    "capacity_mw": {
+                        "type": "string",
+                        "format": "decimal",
+                        "pattern": "^-?\\d{0,4}(?:\\.\\d{0,3})?$",
+                        "nullable": true
+                    },
+                    "email": {
+                        "type": "string",
+                        "format": "email",
+                        "maxLength": 254
+                    },
+                    "role": {
+                        "$ref": "#/components/schemas/RequesterRoleEnum"
+                    },
+                    "company_name": {
+                        "type": "string",
+                        "default": "",
+                        "maxLength": 120
+                    },
+                    "kvkk_acknowledged": {
+                        "type": "boolean"
+                    },
+                    "kvkk_notice_version": {
+                        "type": "string",
+                        "format": "date"
+                    },
+                    "language": {
+                        "$ref": "#/components/schemas/LanguageEnum"
+                    },
+                    "website": {
+                        "type": "string",
+                        "default": "",
+                        "maxLength": 200
+                    }
+                },
+                "required": [
+                    "email",
+                    "kvkk_acknowledged",
+                    "kvkk_notice_version",
+                    "plant_name",
+                    "role"
+                ]
+            },
+            "ProofRequestCreatedOutput": {
+                "type": "object",
+                "properties": {
+                    "status": {
+                        "type": "string"
+                    },
+                    "message": {
+                        "type": "string"
+                    }
+                },
+                "required": ["message", "status"]
+            },
+            "ProofTokenInput": {
+                "type": "object",
+                "properties": {
+                    "token": {
+                        "type": "string",
+                        "maxLength": 128
+                    }
+                },
+                "required": ["token"]
+            },
             "ProviderIntervalOutput": {
                 "type": "object",
                 "properties": {
@@ -20460,6 +20836,17 @@
                     }
                 },
                 "required": ["last_delivery", "state"]
+            },
+            "RequesterRoleEnum": {
+                "enum": [
+                    "plant_owner",
+                    "operations_engineer",
+                    "trading_desk",
+                    "aggregator",
+                    "authorized_representative"
+                ],
+                "type": "string",
+                "description": "* `plant_owner` - Plant owner\n* `operations_engineer` - Operations engineer\n* `trading_desk` - Trading desk\n* `aggregator` - Aggregator\n* `authorized_representative` - Authorized representative"
             },
             "ResolutionMinutesEnum": {
                 "enum": [15, 30, 60],

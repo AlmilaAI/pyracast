@@ -6,9 +6,11 @@ from django.contrib.postgres.fields import DateRangeField, RangeBoundary, RangeO
 from django.db import models
 from django.db.models import Case, F, Q, Value, When
 from django.db.models.functions import Coalesce, Lower
+from django.utils.translation import gettext_lazy as _
 
-from pyracast.accounts.models import Tenant
+from pyracast.accounts.models import Language, Tenant
 from pyracast.db import choices_check, lease_check
+from pyracast.eic import EIC_PATTERN
 from pyracast.plants.models import Plant
 from pyracast.regions.models import NAME_MAX_LENGTH
 
@@ -683,3 +685,303 @@ class WorkspaceCallRecord(models.Model):
 
     def __str__(self) -> str:
         return f"Call record {self.tenant_id}"
+
+
+class ProofRequestStatus(models.TextChoices):
+    SUBMITTED = "submitted", _("Submitted")
+    VERIFIED = "verified", _("Verified")
+    RELEASED = "released", _("Released")
+    INSUFFICIENT_HISTORY = "insufficient_history", _("Waiting for settlement")
+    DECLINED = "declined", _("Declined")
+    EXPIRED = "expired", _("Expired")
+
+
+class RequesterRole(models.TextChoices):
+    PLANT_OWNER = "plant_owner", _("Plant owner")
+    OPERATIONS_ENGINEER = "operations_engineer", _("Operations engineer")
+    TRADING_DESK = "trading_desk", _("Trading desk")
+    AGGREGATOR = "aggregator", _("Aggregator")
+    AUTHORIZED_REPRESENTATIVE = "authorized_representative", _("Authorized representative")
+
+
+class AuthorityVerificationMethod(models.TextChoices):
+    DOMAIN_MATCH = "domain_match", _("Company email domain")
+    EMAIL_CONFIRMATION = "email_confirmation", _("Email confirmation")
+    PHONE_CALLBACK = "phone_callback", _("Phone call")
+    EXISTING_WORKSPACE = "existing_workspace", _("Workspace membership")
+
+
+class ProofDeclineReason(models.TextChoices):
+    AUTHORITY_UNVERIFIED = "authority_unverified", _("Authority not confirmed")
+    DATA_QUALITY_REFUSED = "data_quality_refused", _("Insufficient data quality")
+    UNSUPPORTED_PLANT = "unsupported_plant", _("Unsupported plant")
+    DUPLICATE_OR_SPAM = "duplicate_or_spam", _("Duplicate or spam")
+    REQUESTER_WITHDREW = "requester_withdrew", _("Withdrawn by requester")
+
+
+OPEN_PROOF_STATUSES = (
+    ProofRequestStatus.SUBMITTED,
+    ProofRequestStatus.VERIFIED,
+    ProofRequestStatus.INSUFFICIENT_HISTORY,
+)
+_HEX_DIGEST = r"^[0-9a-f]{64}$"
+
+
+class ProofRequest(models.Model):
+    status = models.CharField(
+        max_length=20, choices=ProofRequestStatus, default=ProofRequestStatus.SUBMITTED
+    )
+    revision = models.PositiveIntegerField(default=1)
+    requested_plant_name = models.CharField(max_length=200, blank=True, default="")
+    requested_eic = models.CharField(max_length=16, blank=True, default="")
+    requested_province = models.CharField(max_length=80, blank=True, default="")
+    requested_capacity_mw = models.DecimalField(max_digits=7, decimal_places=3, null=True)
+    requester_email = models.EmailField(blank=True, default="")
+    requester_email_digest = models.CharField(max_length=64, blank=True, default="")
+    requester_role = models.CharField(max_length=25, choices=RequesterRole)
+    requester_company = models.CharField(max_length=120, blank=True, default="")
+    language = models.CharField(max_length=2, choices=Language, default=Language.TR)
+    kvkk_notice_version = models.CharField(max_length=16)
+    kvkk_acknowledged_at = models.DateTimeField()
+    dedup_key = models.CharField(max_length=64, blank=True, default="")
+    submitted_at = models.DateTimeField()
+    verification_method = models.CharField(
+        max_length=24, choices=AuthorityVerificationMethod, blank=True, default=""
+    )
+    verification_note = models.CharField(max_length=300, blank=True, default="")
+    verified_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.PROTECT, null=True, related_name="+"
+    )
+    verified_at = models.DateTimeField(null=True)
+    plant = models.ForeignKey(Plant, on_delete=models.SET_NULL, null=True, related_name="+")
+    display_plant_name = models.CharField(max_length=200, blank=True, default="")
+    period_first_day = models.DateField(null=True)
+    period_last_day = models.DateField(null=True)
+    released_payload = models.JSONField(null=True)
+    token_hash = models.CharField(max_length=64, null=True, unique=True)
+    first_released_at = models.DateTimeField(null=True)
+    released_at = models.DateTimeField(null=True)
+    released_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.PROTECT, null=True, related_name="+"
+    )
+    expires_at = models.DateTimeField(null=True)
+    revoked_at = models.DateTimeField(null=True)
+    revoked_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.PROTECT, null=True, related_name="+"
+    )
+    decline_reason = models.CharField(
+        max_length=24, choices=ProofDeclineReason, blank=True, default=""
+    )
+    declined_at = models.DateTimeField(null=True)
+    declined_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.PROTECT, null=True, related_name="+"
+    )
+    first_viewed_at = models.DateTimeField(null=True)
+    last_viewed_at = models.DateTimeField(null=True)
+    view_count = models.PositiveIntegerField(default=0)
+    erased_at = models.DateTimeField(null=True)
+
+    class Meta:
+        indexes = (
+            models.Index(fields=("status", "-submitted_at"), name="proofrequest_queue_idx"),
+            models.Index(
+                fields=("expires_at",),
+                condition=Q(token_hash__isnull=False),
+                name="proofrequest_active_exp_idx",
+            ),
+            models.Index(
+                fields=("requester_email_digest",),
+                condition=Q(erased_at__isnull=True),
+                name="proofrequest_email_digest_idx",
+            ),
+            models.Index(
+                fields=("submitted_at",),
+                condition=Q(erased_at__isnull=True),
+                name="proofrequest_retention_idx",
+            ),
+        )
+        constraints = (
+            models.UniqueConstraint(
+                fields=("dedup_key",),
+                condition=Q(status__in=OPEN_PROOF_STATUSES),
+                name="proofrequest_open_dedup_uniq",
+            ),
+            choices_check("status", ProofRequestStatus),
+            choices_check("requester_role", RequesterRole, name="proofrequest_role_chk"),
+            choices_check("language", Language),
+            choices_check(
+                "verification_method",
+                AuthorityVerificationMethod,
+                blank=True,
+                name="proofrequest_method_chk",
+            ),
+            choices_check(
+                "decline_reason", ProofDeclineReason, blank=True, name="proofrequest_reason_chk"
+            ),
+            models.CheckConstraint(
+                name="proofrequest_bounds_chk",
+                condition=Q(revision__gte=1, kvkk_notice_version__regex=r"^\d{4}-\d{2}-\d{2}$")
+                & (Q(requested_eic="") | Q(requested_eic__regex=rf"^{EIC_PATTERN}$"))
+                & (
+                    Q(requested_capacity_mw__isnull=True)
+                    | Q(requested_capacity_mw__gt=0, requested_capacity_mw__lte=5000)
+                )
+                & (
+                    Q(period_first_day=None, period_last_day=None)
+                    | Q(
+                        period_first_day__isnull=False,
+                        period_last_day__isnull=False,
+                        period_first_day__lte=F("period_last_day"),
+                    )
+                ),
+            ),
+            models.CheckConstraint(
+                name="proofrequest_verified_chk",
+                condition=(
+                    Q(
+                        verified_at=None,
+                        verified_by=None,
+                        verification_method="",
+                        verification_note="",
+                        first_released_at=None,
+                    )
+                    & ~Q(
+                        status__in=(
+                            ProofRequestStatus.VERIFIED,
+                            ProofRequestStatus.INSUFFICIENT_HISTORY,
+                            ProofRequestStatus.RELEASED,
+                        )
+                    )
+                )
+                | (
+                    Q(
+                        verified_at__isnull=False,
+                        verified_by__isnull=False,
+                        verified_at__gte=F("submitted_at"),
+                    )
+                    & ~Q(verification_method="")
+                    & ~Q(status=ProofRequestStatus.SUBMITTED)
+                    & (Q(erased_at__isnull=False) | Q(verification_note__regex=r"\S"))
+                ),
+            ),
+            models.CheckConstraint(
+                name="proofrequest_token_chk",
+                condition=Q(
+                    status=ProofRequestStatus.RELEASED,
+                    token_hash__isnull=False,
+                    token_hash__regex=_HEX_DIGEST,
+                    released_payload__isnull=False,
+                    released_at__isnull=False,
+                    erased_at=None,
+                    revoked_at=None,
+                )
+                | (~Q(status=ProofRequestStatus.RELEASED) & Q(token_hash=None)),
+            ),
+            models.CheckConstraint(
+                name="proofrequest_release_chk",
+                condition=(
+                    Q(
+                        first_released_at=None,
+                        released_at=None,
+                        released_by=None,
+                        expires_at=None,
+                        released_payload__isnull=True,
+                    )
+                    & (~Q(status=ProofRequestStatus.EXPIRED) | Q(erased_at__isnull=False))
+                )
+                | (
+                    Q(
+                        status__in=(ProofRequestStatus.RELEASED, ProofRequestStatus.EXPIRED),
+                        first_released_at__isnull=False,
+                        first_released_at__gte=F("submitted_at"),
+                        released_at__isnull=False,
+                        released_by__isnull=False,
+                        released_at__gte=F("first_released_at"),
+                        expires_at__isnull=False,
+                        expires_at__gt=F("released_at"),
+                        expires_at__lte=F("released_at") + timedelta(days=30),
+                    )
+                    & Q(released_at__gte=F("verified_at"))
+                    & (
+                        Q(erased_at__isnull=False)
+                        | Q(period_first_day__isnull=False, display_plant_name__regex=r"\S")
+                    )
+                    & (
+                        Q(released_payload__isnull=True)
+                        | Q(released_payload__contains={"kind": "evidence", "status": "ready"})
+                    )
+                ),
+            ),
+            models.CheckConstraint(
+                name="proofrequest_decline_chk",
+                condition=(
+                    Q(
+                        status=ProofRequestStatus.DECLINED,
+                        declined_at__isnull=False,
+                        declined_by__isnull=False,
+                        declined_at__gte=F("submitted_at"),
+                    )
+                    & ~Q(decline_reason="")
+                )
+                | (
+                    ~Q(status=ProofRequestStatus.DECLINED)
+                    & Q(declined_at=None, declined_by=None, decline_reason="")
+                ),
+            ),
+            models.CheckConstraint(
+                name="proofrequest_revoke_chk",
+                condition=Q(revoked_at=None, revoked_by=None)
+                | Q(
+                    status=ProofRequestStatus.EXPIRED,
+                    revoked_at__isnull=False,
+                    revoked_by__isnull=False,
+                    released_at__isnull=False,
+                    revoked_at__gte=F("released_at"),
+                    revoked_at__lt=F("expires_at"),
+                ),
+            ),
+            models.CheckConstraint(
+                name="proofrequest_views_chk",
+                condition=Q(view_count=0, first_viewed_at=None, last_viewed_at=None)
+                | Q(
+                    view_count__gte=1,
+                    first_viewed_at__isnull=False,
+                    last_viewed_at__isnull=False,
+                    first_released_at__isnull=False,
+                    first_viewed_at__gte=F("first_released_at"),
+                    last_viewed_at__gte=F("first_viewed_at"),
+                ),
+            ),
+            models.CheckConstraint(
+                name="proofrequest_erasure_chk",
+                condition=(
+                    Q(
+                        erased_at=None,
+                        requester_email_digest__regex=_HEX_DIGEST,
+                        dedup_key__regex=_HEX_DIGEST,
+                        requested_plant_name__regex=r"\S",
+                        requester_email__regex=r"\S",
+                    )
+                    & (~Q(requested_eic="") | Q(requested_province__regex=r"\S"))
+                )
+                | Q(
+                    erased_at__isnull=False,
+                    erased_at__gte=F("submitted_at"),
+                    status__in=(ProofRequestStatus.DECLINED, ProofRequestStatus.EXPIRED),
+                    requested_plant_name="",
+                    requested_eic="",
+                    requested_province="",
+                    requested_capacity_mw=None,
+                    requester_email="",
+                    requester_email_digest="",
+                    requester_company="",
+                    verification_note="",
+                    display_plant_name="",
+                    dedup_key="",
+                    released_payload__isnull=True,
+                    plant=None,
+                    period_first_day=None,
+                    period_last_day=None,
+                ),
+            ),
+        )

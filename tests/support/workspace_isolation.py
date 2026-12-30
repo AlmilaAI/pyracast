@@ -1357,6 +1357,19 @@ CASES: Mapping[tuple[str, str], IsolationCase] = {
         every(NOT_FOUND),
         body(lambda _pair, _values: {"token": "unknown-refusal"}),
     ),
+    ("api/proof-requests/", "POST"): unscoped(
+        "Intake accepts only visitor-provided details.", every(INVALID), empty_body
+    ),
+    ("api/proofs/view/", "POST"): unscoped(
+        "The bearer can read only the released comparison.",
+        every(Outcome(404, "proof_unavailable")),
+        body(lambda _pair, _values: {"token": "unknown-proof"}),
+    ),
+    ("api/proofs/export/", "POST"): unscoped(
+        "The bearer can download only the released comparison.",
+        every(Outcome(404, "proof_unavailable")),
+        body(lambda _pair, _values: {"token": "unknown-proof", "format": "html"}),
+    ),
     ("api/feeds/<int:tenant_id>/portfolio.csv", "GET"): read(
         TENANT_SLOTS,
         Outcome(401, "feed_auth_invalid"),
@@ -2080,6 +2093,7 @@ STATION = "A station number within the path's plant's own station count."
 FILE = "The name and digest of the caller's own file."
 CAPABILITY = "The token is a capability for its bearer: tests/test_invitation_{}.py."
 REFUSAL_CAPABILITY = "The token is a capability for its bearer: tests/test_outreach.py."
+PROOF_CAPABILITY = "The token covers one released comparison. See tests/test_proof_requests.py."
 INCIDENT_VALUES = (
     "/title",
     "/notes",
@@ -2185,6 +2199,24 @@ NOT_REFERENCES: Mapping[tuple[str, str, str], str] = {
         "body:/address",
     ): "matches only recipients of the token's own mail and answers alike whether it stood there",
     ("api/email-refusals/preview/", "POST", "body:/token"): REFUSAL_CAPABILITY,
+    **_noted(
+        "api/proof-requests/",
+        "POST",
+        _body(
+            {
+                "/capacity_mw": AMOUNT,
+                "/company_name": TEXT,
+                "/email": "A contact address. Intake looks up no accounts or memberships.",
+                "/kvkk_notice_version": TIME,
+                "/plant_eic": MARKET_CODE,
+                "/plant_name": TEXT,
+                "/province": TEXT,
+                "/website": "A honeypot. Any value drops the submission.",
+            }
+        ),
+    ),
+    ("api/proofs/view/", "POST", "body:/token"): PROOF_CAPABILITY,
+    ("api/proofs/export/", "POST", "body:/token"): PROOF_CAPABILITY,
     (CHANGE_REQUESTS + "<int:request_id>/approve/", "POST", "body:/review_fingerprint"): VERSION,
     (CHANGE_REQUESTS + "<int:request_id>/reject/", "POST", "body:/reason"): TEXT,
     (INVITATIONS, "POST", "body:/email"): INVITEE,

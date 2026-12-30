@@ -52,4 +52,5 @@ HISTORY: tuple[tuple[str, str], ...] = (
     ("accounts", "0004_portfolio_feed_token"),
     ("weather_centres", "0007_centrerun_layout_sha256"),
     ("plants", "0005_filed_plan_confirmation"),
+    ("outreach", "0004_proof_request"),
 )

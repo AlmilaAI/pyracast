@@ -203,19 +203,3 @@ export function ruleOnOrAfter(
         rules[id]?.find(({ validFrom }) => validFrom > day)
     );
 }
-
-// Earliest primary-text comparison date across active or upcoming versions of the register.
-export function checkedOnDay(day: string, rules: MarketRuleBook): string {
-    const dates = Object.values(rules).flatMap((versions) => {
-        const current = versions.filter(
-            ({ validUntil }) => !validUntil || validUntil >= day,
-        );
-        const last = versions[versions.length - 1];
-        const relevant = current.length > 0 ? current : last ? [last] : [];
-        return relevant.map(({ source }) => source.readOn);
-    });
-    return dates.reduce(
-        (earliest, current) => (current < earliest ? current : earliest),
-        day,
-    );
-}

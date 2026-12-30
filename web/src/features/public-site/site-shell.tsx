@@ -1,7 +1,8 @@
 import { eu15Path } from "@/lib/eu15-metadata";
 import { methodologyPath } from "@/lib/methodology-metadata";
 import {
-    marketPages,
+    calculatorHubPath,
+    guideListPath,
     publicPath,
     type PublicPage,
 } from "@/lib/public-metadata";
@@ -55,6 +56,12 @@ export async function SiteShell({
         (page !== "guide" ? publicPath(language, page) : undefined);
     const currentFor = (href: string) =>
         activePath === href ? ("page" as const) : undefined;
+    const calculatorCurrent =
+        activePath === calculatorHubPath
+            ? ("page" as const)
+            : activePath?.startsWith(calculatorHubPath)
+              ? ("true" as const)
+              : undefined;
     const contactHref = publicPath(language, "contact");
     const signInHref = routes.signIn(language);
     const trialHref = signUpPath(language);
@@ -68,12 +75,15 @@ export async function SiteShell({
             <a href={home + "#how"}>{copy.how}</a>
             {language === "tr" ? (
                 <>
-                    <a href={`${marketPages.guideIndex.path}#hesaplayicilar`}>
+                    <a
+                        href={calculatorHubPath}
+                        aria-current={calculatorCurrent}
+                    >
                         Hesaplayıcılar
                     </a>
                     <a
-                        href={marketPages.guideIndex.path}
-                        aria-current={currentFor(marketPages.guideIndex.path)}
+                        href={guideListPath}
+                        aria-current={currentFor(guideListPath)}
                     >
                         Rehberler
                     </a>
@@ -215,14 +225,20 @@ export async function SiteShell({
                     </div>
                     <nav aria-label={language === "en" ? "Footer" : "Alt menü"}>
                         {language === "tr" ? (
-                            <a
-                                href={marketPages.guideIndex.path}
-                                aria-current={currentFor(
-                                    marketPages.guideIndex.path,
-                                )}
-                            >
-                                {marketPages.guideIndex.title}
-                            </a>
+                            <>
+                                <a
+                                    href={calculatorHubPath}
+                                    aria-current={currentFor(calculatorHubPath)}
+                                >
+                                    Hesaplayıcılar
+                                </a>
+                                <a
+                                    href={guideListPath}
+                                    aria-current={currentFor(guideListPath)}
+                                >
+                                    Rehberler
+                                </a>
+                            </>
                         ) : (
                             <>
                                 <a

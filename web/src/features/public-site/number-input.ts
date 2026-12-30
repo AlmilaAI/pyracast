@@ -25,3 +25,6 @@ export function readNumber(text: string): NumberRead {
 
 export const formatInputNumber = (value: number) =>
     String(value).replace(".", ",");
+
+export const dotUnclearText =
+    "Nokta binlik mi ondalık mı belli değil. Binlik ayırıcı koymadan, ondalığı virgülle yazın.";

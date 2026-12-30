@@ -186,6 +186,9 @@ msgstr "Tedarikçi"
 msgid "Terms of use"
 msgstr "Kullanım koşulları"
 
+msgid "The figures changed. Review the updated preview and try again."
+msgstr "Veriler değişti. Yeni önizlemeyi kontrol edip tekrar deneyin."
+
 msgid "The forecast email can be turned on once Pyracast approves the plant."
 msgstr "Tahmin e-postası, Pyracast santrali onayladıktan sonra açılabilir."
 
@@ -238,6 +241,9 @@ msgstr[1] "Bu kod %(minutes)s dakika içinde sona erer. Kodu paylaşmayın."
 msgid "This code expires in less than a minute. Do not share it."
 msgstr "Bu kod bir dakikadan kısa sürede sona erer. Kodu paylaşmayın."
 
+msgid "This comparison is not ready to share."
+msgstr "Bu karşılaştırma henüz paylaşıma hazır değil."
+
 msgid "This feed token has already been revoked."
 msgstr "Bu veri akışı anahtarı zaten iptal edilmiş."
 
@@ -256,6 +262,12 @@ msgstr ""
 
 msgid "This invitation was already accepted. Reload the list."
 msgstr "Bu davet zaten kabul edildi. Listeyi yenileyin."
+
+msgid "This proof link is invalid or has expired."
+msgstr "Karşılaştırma bağlantısı geçersiz veya süresi dolmuş."
+
+msgid "This request changed. Reload the page and try again."
+msgstr "Talep değişti. Sayfayı yenileyip tekrar deneyin."
 
 msgid "Time"
 msgstr "Zaman"

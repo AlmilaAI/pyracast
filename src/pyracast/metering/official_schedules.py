@@ -1183,7 +1183,7 @@ def official_schedule_spans(
     return tuple(known_mappings(plant, known_by).values_list("mapping__starts_on", "ends_before"))
 
 
-def _production_plant_code(plant: str = "") -> Coalesce:
+def production_plant_code_expression(plant: str = "") -> Coalesce:
     # A configuration's code is the code its readings and entries were measured under because a new
     # code run makes a new configuration.
     path = f"{plant}__" if plant else ""
@@ -1193,13 +1193,15 @@ def _production_plant_code(plant: str = "") -> Coalesce:
 
 def production_plant_code(plant_id: int) -> str | None:
     code: str | None = (
-        Plant.objects.filter(pk=plant_id).values_list(_production_plant_code(), flat=True).get()
+        Plant.objects.filter(pk=plant_id)
+        .values_list(production_plant_code_expression(), flat=True)
+        .get()
     )
     return code
 
 
 def plan_matches_meter(plant_path: str, checked_code: BaseExpression | Combinable) -> Q:
-    meter = _production_plant_code(plant_path)
+    meter = production_plant_code_expression(plant_path)
     return Q(IsNull(checked_code, False), IsNull(meter, False), Exact(checked_code, meter))
 
 

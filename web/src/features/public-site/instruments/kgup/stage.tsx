@@ -79,12 +79,13 @@ function Board({
                     <span>{view.sale ? "Satış ve plan" : "Plan"} açık</span>
                     {view.sale && <span data-look="plan">Yalnız plan</span>}
                     <span data-look="shut">Kapandı</span>
+                    <span data-look="now">Şimdi</span>
                 </p>
                 <div className={`${styles.controls} ${kit.controls}`}>
                     <select
                         id="kgup-plant"
                         name="plant"
-                        aria-label="Santralim"
+                        aria-label="Santral türü"
                         className={kit.inlineSelect}
                         value={view.plant}
                         onChange={(event) =>
@@ -108,7 +109,7 @@ function Board({
                             })
                         }
                     >
-                        TEİAŞ talimatı geldi
+                        TEİAŞ talimatı geldi (planı kilitler)
                     </button>
                 </div>
                 <p className={styles.advice} role="status">

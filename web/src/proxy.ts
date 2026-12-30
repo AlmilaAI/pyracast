@@ -18,7 +18,7 @@ import { forecastFilePath } from "@/lib/forecast-file-metadata";
 import { eu15Path } from "@/lib/eu15-metadata";
 import { methodologyPath } from "@/lib/methodology-metadata";
 import { timestampAlignmentPath } from "@/lib/timestamp-alignment-metadata";
-import { guideListPath, publicPath, publicRoute } from "@/lib/public-metadata";
+import { publicPath, publicRoute } from "@/lib/public-metadata";
 
 const languageInputs = "Accept-Language, Cookie";
 
@@ -134,14 +134,6 @@ export function proxy(request: NextRequest) {
     if (withSlash === legacyKupstPath)
         return NextResponse.redirect(
             new URL(kupstPath + request.nextUrl.search, request.url),
-            308,
-        );
-    if (withSlash === "/tr/hesapla/")
-        return NextResponse.redirect(
-            new URL(
-                `${guideListPath}${request.nextUrl.search}#hesaplayicilar`,
-                request.url,
-            ),
             308,
         );
     if (withSlash === "/en/")

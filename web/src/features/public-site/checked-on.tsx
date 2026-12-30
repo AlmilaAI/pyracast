@@ -4,33 +4,20 @@ import {
     type ActiveRuleReview,
 } from "@/lib/content/impact";
 import { formatDay } from "@/lib/format/time";
-import { checkedOnDay, type MarketRuleBook } from "@/lib/market-rules";
 import styles from "./market-page.module.css";
 
 export function GuideDates({
     published,
     updated,
-    day,
-    rules,
 }: {
     published: string;
     updated: string;
-    day: string;
-    rules: MarketRuleBook;
 }) {
-    const readOn = checkedOnDay(day, rules);
     const label = updated > published ? "Güncellendi" : "Yayımlandı";
     return (
-        <>
-            <span>
-                {label}:{" "}
-                <time dateTime={updated}>{formatDay("tr", updated)}</time>
-            </span>
-            <span>
-                Metinlerle son karşılaştırma:{" "}
-                <time dateTime={readOn}>{formatDay("tr", readOn)}</time>
-            </span>
-        </>
+        <span>
+            {label}: <time dateTime={updated}>{formatDay("tr", updated)}</time>
+        </span>
     );
 }
 

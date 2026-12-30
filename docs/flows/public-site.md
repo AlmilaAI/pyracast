@@ -24,8 +24,8 @@ the language link).
 ## How it works
 
 1. `web/src/proxy.ts` issues 308 redirects for `/en/` -> `/`, `legacyKupstPath` -> `kupstPath`,
-   `/tr/hesapla/` -> `/tr/rehber/#hesaplayicilar`, and missing trailing slashes, then resolves
-   static pages, the standalone app routes, and content-backed routes (`/tr/rehber/*` and
+   and missing trailing slashes, then resolves static pages (including `/tr/hesapla/` in
+   `marketPages`), the standalone app routes, and content-backed routes (`/tr/rehber/*` and
    `/tr/hesapla/kupst/`).
 2. Content-backed guides (`content/TR/tr/<slug>.md`, `content/rules/TR/rules.json`,
    `content/media/`, compiled by `npm --prefix web run content:build`) load `bundle.json`

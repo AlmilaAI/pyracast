@@ -2,7 +2,11 @@ import type { Metadata } from "next";
 import { NotFoundLink } from "@/features/public-site/not-found-link";
 import { SiteShell } from "@/features/public-site/site-shell";
 import styles from "@/features/public-site/public-site.module.css";
-import { marketPages, publicPath } from "@/lib/public-metadata";
+import {
+    calculatorHubPath,
+    guideListPath,
+    publicPath,
+} from "@/lib/public-metadata";
 import { routes } from "@/lib/routes";
 
 export const metadata: Metadata = {
@@ -49,10 +53,16 @@ export default function NotFound() {
                                 href: routes.entry(),
                                 label: "Uygulamaya git",
                             }}
-                            secondary={{
-                                href: marketPages.guideIndex.path,
-                                label: marketPages.guideIndex.title,
-                            }}
+                            secondary={[
+                                {
+                                    href: calculatorHubPath,
+                                    label: "Hesaplayıcılar",
+                                },
+                                {
+                                    href: guideListPath,
+                                    label: "Rehberler",
+                                },
+                            ]}
                         />
                     </p>
                 </section>

@@ -259,6 +259,8 @@ REST_FRAMEWORK = {
         "plant_search": "60/min",
         "invitation": "60/hour",
         "feed_read": "60/min",
+        "proof_request": "60/hour",
+        "proof_view": "120/min",
     },
     "DEFAULT_SCHEMA_CLASS": "pyracast.api.schema.AutoSchema",
     "DEFAULT_PAGINATION_CLASS": "rest_framework.pagination.PageNumberPagination",
@@ -279,6 +281,7 @@ SPECTACULAR_SETTINGS = {
     "ENUM_NAME_OVERRIDES": {
         "ErrorCode": "pyracast.errors.ErrorCode",
         "LanguageEnum": "pyracast.accounts.models.Language",
+        "RequesterRoleEnum": "pyracast.outreach.models.RequesterRole",
         "WorkspaceRoleEnum": "pyracast.accounts.models.WorkspaceRole",
         "InvitationDeliveryStatusEnum": "pyracast.accounts.models.InvitationDeliveryStatus",
         "InvitationStateEnum": "pyracast.accounts.models.InvitationState",

@@ -2,8 +2,8 @@
     display: flex;
     flex-wrap: wrap;
     align-items: end;
-    gap: var(--space-1) var(--space-5);
-    margin-top: var(--space-4);
+    gap: var(--space-1) var(--space-4);
+    margin-top: var(--space-2-5);
     font-variant-numeric: tabular-nums;
 }
 .bill[data-stale="true"] {
@@ -16,13 +16,22 @@
 .bill > div + div::before {
     content: "+";
     position: absolute;
-    left: calc(-0.5 * var(--space-5));
+    left: calc(-0.5 * var(--space-4));
     bottom: 0.2em;
     translate: -50%;
-    font-size: 1.2rem;
+    font-size: 1.15rem;
 }
-.bill > div + div[data-look="total"]::before {
+.bill > div[data-look="total"] {
+    flex-basis: 100%;
+    display: flex;
+    align-items: baseline;
+    gap: var(--space-1-5);
+}
+.bill > div[data-look="total"]::before {
     content: "=";
+    position: static;
+    translate: none;
+    font-size: 1.15rem;
 }
 .bill output {
     display: block;
@@ -72,6 +81,57 @@
     background: var(--amber);
 }
 .key[data-look="cost"]::before {
+    border: 2px solid var(--forest);
+    background: var(--white);
+}
+.key[data-look="even"]::before {
+    background: var(--green-286);
+}
+.heroNext {
+    display: inline-flex;
+    align-items: center;
+    min-height: 44px;
+    color: var(--article-link);
+    font-weight: 600;
+    text-decoration: underline;
+    text-underline-offset: 3px;
+}
+.sceneKey.sceneKey {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-1) var(--space-3-5);
+    margin-top: var(--space-2-5);
+    font-size: 0.82rem;
+    color: var(--ink);
+}
+.sceneKey span::before {
+    content: "";
+    display: inline-block;
+    width: 14px;
+    height: 12px;
+    margin-right: var(--space-1-5);
+    vertical-align: -1px;
+    background: var(--amber);
+}
+.sceneKey [data-look="sale"]::before {
+    height: 0;
+    vertical-align: 4px;
+    border-top: 3px solid var(--forest);
+    background: none;
+}
+.sceneKey [data-look="plan"]::before {
+    height: 0;
+    vertical-align: 4px;
+    border-top: 3px dashed var(--forest);
+    background: none;
+}
+.sceneKey [data-look="free"]::before {
+    background: var(--green-286);
+}
+.sceneKey [data-look="charged"]::before {
+    background: var(--hatch);
+}
+.sceneKey [data-look="cost"]::before {
     border: 2px solid var(--forest);
     background: var(--white);
 }

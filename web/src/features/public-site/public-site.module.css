@@ -122,7 +122,7 @@
 .nav a {
     white-space: nowrap;
 }
-.bar a:is(:hover, [aria-current="page"]),
+.bar a:is(:hover, [aria-current]),
 .ftr a:is(:hover, [aria-current="page"]) {
     text-decoration: underline;
     text-underline-offset: 5px;
