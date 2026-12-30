@@ -285,6 +285,38 @@ def row_locked_elsewhere(model: type[Model], pk: int) -> Iterator[None]:
             holder.result(timeout=10)
 
 
+@contextmanager
+def locks_until_waited_for(model: type[Model]) -> Iterator[Callable[[int], None]]:
+    """Gives a function that has another connection lock a row, which lets go once this one waits
+    for it or the block ends."""
+    waiter, held, ended = _backend_pid(), Event(), Event()
+
+    def hold(pk: int) -> None:
+        try:
+            with transaction.atomic():
+                model._default_manager.select_for_update().get(pk=pk)
+                holder = _backend_pid()
+                held.set()
+                while not _waits_for(holder, waiter) and not ended.wait(0.02):
+                    pass
+        finally:
+            connection.close()
+
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        holding: list[Future[None]] = []
+
+        def lock(pk: int) -> None:
+            holding.append(pool.submit(hold, pk))
+            assert held.wait(timeout=10)
+
+        try:
+            yield lock
+        finally:
+            ended.set()
+            for holder in holding:
+                holder.result(timeout=10)
+
+
 class FirstRead:
     """An outside read whose first call waits until released; every call is counted."""
 
