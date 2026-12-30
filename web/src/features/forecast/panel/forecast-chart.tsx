@@ -7,6 +7,8 @@ import { usePlantUnits } from "@/ui/plant-units";
 import { chartScale } from "./model";
 
 export function ForecastChart({
+    missing,
+    trial,
     rows,
     outlined,
     quarter,
@@ -15,6 +17,8 @@ export function ForecastChart({
     timezone,
 }: {
     rows: Interval[];
+    missing?: ReadonlySet<number>;
+    trial?: boolean;
     outlined?: boolean;
     quarter?: boolean;
     otherName: string | null;
@@ -47,6 +51,12 @@ export function ForecastChart({
         <>
             <div className="chart-title">
                 <strong>{title}</strong>
+                {!!missing?.size && (
+                    <span className="fine gap-key">
+                        <i aria-hidden="true" />
+                        {t(trial ? "missingTrial" : "missingForecast")}
+                    </span>
+                )}
             </div>
             {otherName && (
                 <div className="chart-legend">
@@ -87,7 +97,7 @@ export function ForecastChart({
                 >
                     {rows.map((row, index) => (
                         <div
-                            className={`chart-column ${row.energy_mwh == null ? "missing" : ""}`}
+                            className={`chart-column ${row.energy_mwh == null || (trial && row.other_energy_mwh == null) ? "missing" : ""}`}
                             key={index}
                             style={{
                                 flexGrow:

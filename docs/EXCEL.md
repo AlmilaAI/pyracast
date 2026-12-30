@@ -15,6 +15,8 @@ Every spreadsheet must open cleanly in Excel (desktop and mobile), LibreOffice a
 
 ## File invariants
 
+- On the browser all-plants forecast, repeat the [unfiltered coverage](flows/frontend-data-layer.md) at A2 on both sheets as a wrapped literal spanning leading columns. Freeze row 1 and repeat it on print. Use the contributing plants’ local dates in the filename and About. If their zones differ, use UTC for the hourly clock and label each plant with its local day and zone.
+
 - Outage rows keep temporary AC maximums separate from panel MWp. Forecast files show the limit period and distinguish zero export from blank; lifting one limit in a return trial leaves other limits and scheduled losses intact.
 - Only daylight hours appear in forecast tables, lists and files — except the 24 hourly values copied for the market plan form (`Copy plan` / `Planı kopyala`) and the standalone 30-day comparison template (`src/pyracast/xlsx/blind_trial.py`), which uses a fixed 04:00–20:00 Türkiye possible-daylight grid (510 rows) because a start date alone has no plant coordinates.
 - The public deviation check includes nights, hourly inputs and both charges. Summary facts total unrounded hours independently and identify partial coverage.

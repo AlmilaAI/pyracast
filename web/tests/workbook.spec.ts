@@ -224,7 +224,9 @@ for (const language of ["tr", "en"] as const) {
             ],
             language === "tr" ? "tum-santraller" : "all-plants",
         );
+        file.notice = language === "tr" ? "3/3 santral" : "3/3 plants";
         const rows = await expectSample(file, language, "all-plants");
+        expect(rows[1]?.[0]).toBe(file.notice);
         expect(rows[0]).toEqual(
             language === "tr"
                 ? [
@@ -251,6 +253,7 @@ for (const language of ["tr", "en"] as const) {
             language === "tr"
                 ? [
                       "Bilgi",
+                      file.notice,
                       "Çalışma alanı",
                       "Tarih",
                       "Saat dilimi",
@@ -261,6 +264,7 @@ for (const language of ["tr", "en"] as const) {
                   ]
                 : [
                       "Detail",
+                      file.notice,
                       "Workspace",
                       "Date",
                       "Time zone",

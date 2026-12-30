@@ -6,6 +6,12 @@ function overflows(element: HTMLElement) {
     return element.clientWidth > 0 && element.scrollWidth > element.clientWidth;
 }
 
+export function focusTableCell(id: string) {
+    const cell = document.getElementById(id);
+    cell?.focus({ preventScroll: true });
+    cell?.scrollIntoView({ block: "center", inline: "nearest" });
+}
+
 export function ScrollRegion({
     label,
     children,

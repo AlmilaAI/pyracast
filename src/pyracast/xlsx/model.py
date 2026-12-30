@@ -272,6 +272,7 @@ class DocumentSection:
     heading: str
     blocks: tuple[DocumentBlock, ...]
     notes: tuple[str, ...] = ()
+    leading_note: str = ""
 
 
 @dataclass(frozen=True, slots=True)

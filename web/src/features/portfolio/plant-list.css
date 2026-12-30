@@ -53,3 +53,16 @@
     font-size: 13px;
     overflow-wrap: anywhere;
 }
+.tomorrow-jump {
+    padding: 0;
+    border: 0;
+    background: transparent;
+    font: inherit;
+    text-decoration: underline;
+    text-underline-offset: 3px;
+    cursor: pointer;
+}
+.plant-list li:focus {
+    outline: 2px solid var(--ink);
+    outline-offset: 2px;
+}

@@ -709,6 +709,7 @@ def _render_report_bodies(
             )
         )
     stale, stale_time = stale_notice(report)
+    preview = _preheader(tomorrow_shown, str(days[0]["value"]), report.unit)
     label = report.mail_plant()
     resolved_loss_prompt = (
         _loss_prompt(
@@ -736,7 +737,7 @@ def _render_report_bodies(
             if warning
         ],
         "subject": resolved_subject,
-        "preheader": _preheader(tomorrow_shown, str(days[0]["value"]), report.unit),
+        "preheader": " ".join(filter(None, (stale, stale_time, preview))),
         "heading": text_heading(label),
         "workspace": workspace_line(report),
         "kind": _("Generation forecast"),
