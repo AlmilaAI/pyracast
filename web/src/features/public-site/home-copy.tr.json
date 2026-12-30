@@ -13,7 +13,7 @@
     "how": "Nasıl çalışır",
     "title": "Güneş santralinizin yarınki üretimi,",
     "accent": "saat saat.",
-    "intro": "Teklif ve KGÜP için saatlik veya 15 dakikalık tahmin. Veriler değiştikçe tahmin güncellenir. E-posta saatini siz seçersiniz.",
+    "intro": "Teklif ve KGÜP için saatlik tahmin. Gün boyu yenilenir.",
     "comparison": "Tahminimizi kendi santralinizin geçmişinde görün.",
     "basis": "KGÜP’ünüzün üretime daha yakın olduğu günleri de gösteririz. Bir gün önceki hava tahminiyle sonradan hesaplanan değerleri KGÜP tahmininden ayrı tutarız.",
     "process": "Tekliften üretim sonrasına",
@@ -48,6 +48,22 @@
             "Lisanssız",
             "Saatlik üretimi Excel veya CSV olarak yükleyin: ilk tahmin için en az son üç hafta, geçmiş günleri karşılaştırmak için üç ay ve üzeri.",
             "Dağıtıma bağlıysanız sapma görevli tedarik şirketinin veya toplayıcının portföyünde hesaplanır. İletime bağlıysanız üretim planını siz bildirirsiniz."
+        ]
+    ],
+    "deliveryTitle": "Tahmin nasıl ulaşır?",
+    "delivery": [
+        ["Kapsam", "Hazır olduğunda bugün, yarın ve ertesi gün."],
+        [
+            "Yenileme",
+            "Yeni hava verileri ve girilen duruşlarla gün boyu yenilenir."
+        ],
+        [
+            "Teslimat",
+            "Ekranda saatlik tablo ve seçili gün için Excel indirme. Seçtiğiniz saatte e-posta: önce yarın, eklendiyse bugün; yarının verisi hazırsa Excel eklenir."
+        ],
+        [
+            "Alıcılar",
+            "Çalışma alanı üyeleri ve eklediğiniz e-posta adresleri (hesabı olmayanlar dâhil)."
         ]
     ],
     "portfolioContact": "Toplayıcı veya portföy",
