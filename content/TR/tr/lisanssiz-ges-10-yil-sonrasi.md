@@ -196,7 +196,7 @@ Tablodaki PTF 3.200 TL/MWh örneğine bakın. Dağıtım bedeliyle satış tavan
 
 Fiyat beklentinize göre teklifinizi ve üretim programınızı hazırlayabilirsiniz. Üretimi kısıp kısamayacağınız satış taahhütlerinize, teknik koşullara ve sistem işletmecisinin talimatlarına bağlı.
 
-Gün Öncesi Piyasası'nda (GÖP) işlem yapıyorsanız teklifinizi bir gün önce en geç saat {rule:market.dayAheadOfferClose}'da verin. Saat {rule:plan.firstNotice} olmadan [KGÜP ve EAK](/tr/rehber/kgup/) bildirimlerinizi yapın. KGÜP saatlik üretim planınızı, EAK ise kullanabileceğiniz gücü gösterir.
+Gün Öncesi Piyasası'nda (GÖP) olağan teklif kapanışı teslimden bir gün önce saat {rule:market.dayAheadOfferClose}'dadır. TEİAŞ kaynaklı erteleme varsa PYS'de duyurulan saat geçerlidir. Saat {rule:plan.firstNotice} olmadan [KGÜP ve EAK](/tr/rehber/kgup/) bildirimlerinizi yapın; bu süre değişmez. KGÜP saatlik üretim planınızı, EAK ise kullanabileceğiniz gücü gösterir.
 
 Sattığınız miktarla ürettiğiniz miktar farklıysa [enerji dengesizliği](/tr/rehber/enerji-dengesizligi/) oluşur. Üretiminiz plandan saparsa yalnızca toleransı aşan kısım için [KÜPST](/tr/hesapla/kupst/) ödersiniz. Depolamasız lisanslı GES'te tolerans {rule:kupst.tolerance.licensed}. KÜPST hesabında taban fiyat {rule:kupst.priceFloor}.
 
@@ -220,7 +220,7 @@ Bu rakamı şimdilik örnek hesapta kullanıyoruz. EPDK geçiş bedelini hesapla
 
 Yıllık lisans bedeli ayrı. İlk kısmi veya tam kabulden itibaren sekiz yıl bu bedeli ödemezsiniz. On yılı doldurduysanız muafiyet süreniz de büyük olasılıkla dolmuştur.
 
-15174 sayılı karara göre 2027'nin yıllık lisans bedelini **2026'daki brüt üretiminiz** üzerinden hesaplarsınız. Birim bedel kWh başına 0,015 kuruş ({example:annualLicFee}). Lisanslı ilk döneminizde ne kadar ödeyeceğinizi ve hangi bildirimleri yapacağınızı EPDK'dan teyit edin.
+15174 sayılı Karara göre 2026'da lisanslı üretim yapan ve muafiyeti bulunmayan tesisler 2027'de yıllık lisans bedeli öder. Birim bedel iç tüketim dâhil brüt üretim üzerinden kWh başına 0,015 kuruştur ({example:annualLicFee}). Lisansa 2027'de geçiyorsanız ilk yıllık bedelin hangi üretim dönemine göre hesaplanacağını EPDK'dan teyit edin.
 
 Santralinizin elektriksel gücü 1 MWe, mekanik gücü 1 MWm olsun. Her iki seçenekte de yılda 1.500 MWh satış için dağıtım bedeli ödediğinizi varsayalım. Birim bedelleri yuvarlamadan hesaplarsak lisanslıyken yılda **{example:annualDistSave}** daha az dağıtım bedeli ödersiniz.
 

@@ -135,7 +135,7 @@ Yeni santralde üç eşik vardır:
 - Geçmiş 14 günden azsa tahmini geçici diye işaretleriz.
 - Eksik geçmiş günlerin otomatik hesabı, 60 kullanılabilir üretim gününden sonra başlar.
 
-Türkiye'de gün öncesi piyasası (GÖP) olağan olarak bir gün önce {rule:market.dayAheadOfferClose}'da kapanır. İlk KGÜP {rule:plan.firstNotice}'a kadar bildirilir. Piyasa Yönetim Sistemi (PYS) erişimi olmayan katılımcı, planını Bölgesel Yük Tevzi Merkezine (BYTM) {rule:plan.firstNoticeWithoutAccess}'a kadar verir.
+Türkiye'de gün öncesi piyasası (GÖP) olağan olarak bir gün önce {rule:market.dayAheadOfferClose}'da kapanır. TEİAŞ kaynaklı ertelemede PYS'de duyurulan saat geçerlidir. İlk KGÜP {rule:plan.firstNotice}'a kadar bildirilir. Piyasa Yönetim Sistemi (PYS) erişimi olmayan katılımcı, planını Bölgesel Yük Tevzi Merkezine (BYTM) {rule:plan.firstNoticeWithoutAccess}'a kadar verir.
 
 Resmî KGÜP bağlantılı lisanslı santrallerde Karşılaştırma, {rule:plan.firstNotice}'dan önce çıkan tahmini ilk KGÜP ile eşler. Yalnız ortak gün ışığı saatlerine bakar. {rule:plan.firstNotice} ve sonrasında çıkan yeni tahminler KGÜP ile kıyaslanmaz. Önceki canlı tahmine sonradan girilen duruş düzeltmeleri ise karşılaştırmaya yansıyabilir.
 
@@ -155,7 +155,7 @@ Santralin durduğu saati hava hatası sayarsanız tahmin yanlış öğrenir, siz
 
 Bazı şeyler önceden bilinemez: plansız inverter veya kesici açması, son dakika TEİAŞ kısıt talimatı, kayda girmeyen panel yıkaması. Dar alana çöken sisi ve panelde uzun kalan karı da hava modelleri zor yakalar.
 
-Arıza veya bakım çıkarsa satışınızı gün içi piyasasında (GİP) teslime {rule:plan.intradayGateBeforeDelivery} kalana kadar düzeltebilirsiniz. TEİAŞ talimatı gelmediyse ve kısıt listesinde değilseniz KGÜP'ü teslime {rule:plan.frozenBeforeDelivery} kalana kadar güncelleyebilirsiniz. İkisinin ayrı hesabı: [dengesizlik ve KÜPST farkı](/tr/rehber/enerji-dengesizligi/#kupst-farki).
+Arıza veya bakım bilgisi dâhilî bilgiyse kamuya açıklanmadan işlem yapmayın. Açıklamadan sonra GİP hâlâ açıksa satışınızı teslime {rule:plan.intradayGateBeforeDelivery} kalana kadar düzeltebilirsiniz. TEİAŞ talimatı gelmediyse ve kısıt listesinde değilseniz KGÜP'ü teslime {rule:plan.frozenBeforeDelivery} kalana kadar güncelleyebilirsiniz. İkisinin ayrı hesabı: [dengesizlik ve KÜPST farkı](/tr/rehber/enerji-dengesizligi/#kupst-farki).
 
 {% source rule="plan.intradayGateBeforeDelivery" /%}
 {% source rule="plan.frozenBeforeDelivery" /%}
@@ -167,7 +167,7 @@ Tahmin hizmetini satın almadan önce sağlayıcıyı kendi santralinizde canlı
 Aşağıdaki kurallarda [EnergyBench](https://energybench.live/methodology.html) kesim disiplininden yararlandık. Deneme önerileri için de [IEA Wind Task 36 Bölüm 2](https://iea-wind.org/wp-content/uploads/2022/06/IEAWind_Task36_Recommended_Practice_Part2_2nd_Edition_public.pdf) belgesine baktık.
 
 1. **Aynı santral, aynı dönem:** Sağlayıcıları farklı aylarda veya farklı sahalarda kıyaslamayın. Herkes aynı gün başlasın, aynı gün bitirsin.
-2. **Tek ortak kesim saati:** Bütün sağlayıcılar yarının tahminini aynı kapıdan önce teslim etsin. Kapıyı baştan seçin: ya {rule:market.dayAheadOfferClose} GÖP ya {rule:plan.firstNotice} KGÜP. Dosyaları kapı anında siz arşivleyin. Geç gelen veya sonradan yenilenen tahmini puana almayın.
+2. **Tek ortak kesim saati:** Bütün sağlayıcılar yarının tahminini aynı kapıdan önce teslim etsin. Kapıyı baştan seçin: ya olağan {rule:market.dayAheadOfferClose} GÖP ya {rule:plan.firstNotice} KGÜP. Dosyaları kapı anında siz arşivleyin. Geç gelen veya sonradan yenilenen tahmini puana almayın.
 3. **Eğitim ayrı, deneme ayrı:** Geçmiş üretim verisini deneme başlamadan paylaşın. Deneme günleri canlı tahmin edilsin, kimse sonucu önceden görmesin.
 4. **Herkes için aynı saatler:** Bir sağlayıcı zor bir günde tahmin göndermezse o günü herkesin puanından çıkarın. Kimin kaç gün göndermediğini ve teslim oranını ayrıca yazın. Kısıtlı ve arızalı saatlerin kuralını baştan koyun, herkese aynısını uygulayın.
 5. **En kötü günler:** Dönem ortalamasıyla yetinmeyin. En çok sapılan birkaç günün saatlik hatalarını yan yana koyun. Tahminlerin hangi saatlerde ayrıştığını orada görürsünüz.

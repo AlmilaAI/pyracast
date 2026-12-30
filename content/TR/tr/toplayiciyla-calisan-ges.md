@@ -119,7 +119,7 @@ observations:
 
 Lisanslı GES'iniz toplayıcıyla çalışıyorsa EPİAŞ'a karşı teminat ve dengesizlikten toplayıcı sorumludur. TEİAŞ'a karşı plan bildirimlerinin sorumlusu da odur. Aşağıdaki örnekte standart bir lisanslı GES, 2027'de bir öğle saatinde {example:standalone.sold@2027-01-15} satıp {example:standalone.produced@2027-01-15} üretiyor. Tek başına çalışırsa o saatin PTF'ye göre ek maliyeti **{example:pool.standaloneTotal}** olur. Portföyde ters yönde sapan santraller bu açığı kapatırsa portföyün dengesizlik yükü sıfıra kadar inebilir.
 
-Size düşen payı özel sözleşmeniz belirler. Yalnız mevzuatın doğrudan düzenlediği mahsuplarda mevzuat geçerlidir. Piyasa katılımcısıysanız arızayı geç bildirmek ceza riski doğurur. Dâhilî Bilgi Platformunda (DBP) açıklama ihlalinin 2027 üst sınırı **{rule:dbp.fine.disclosure@2027-01-01}**'dir.
+Size düşen payı özel sözleşmeniz belirler. Yalnız mevzuatın doğrudan düzenlediği mahsuplarda mevzuat geçerlidir. Piyasa katılımcısıysanız arızayı geç bildirmek ceza riski doğurur. Dâhilî Bilgi Platformunda (DBP) açıklama ihlalinde 2027'de **{rule:dbp.fine.disclosure@2027-01-01}** tutarına kadar ceza uygulanabilir. İhlalle kazanç veya zarar doğmuşsa ceza bu tutarı aşabilir.
 
 ## Kim toplayıcıya girebilir, kim giremez? {% #kim-girebilir %}
 
@@ -224,7 +224,7 @@ Toplayıcı ilk KGÜP'ü teslimden bir gün önce (G−1) {rule:plan.firstNotice
 
 ## Arızada {rule:dbp.reportWindow@2027-01-01} içinde DBP bildirimi ve ceza sorumluluğu {% #dbp-sorumlulugu %}
 
-Arıza veya bakım gücünüzü değiştirirse bu, EPİAŞ Dâhilî Bilgi Platformunda (DBP) açıklanır. Eşik, emre amade güçte tesis için {rule:dbp.plantThreshold@2027-01-01} ve üzeri değişimdir. Portföy için {rule:dbp.portfolioThreshold@2027-01-01} ve üzeridir. Açıklama gecikmeden, kural olarak olaydan itibaren en geç **{rule:dbp.reportWindow@2027-01-01}** içinde yapılır. Gece ve tatil de buna dâhildir. Meşru menfaat şartlarının oluştuğu özel durumlarda kamuya açıklama geciktirilebilir.
+Arıza veya bakımla emre amade gücünüz değişirse bu, EPİAŞ Dâhilî Bilgi Platformunda (DBP) açıklanır. Eşik tesiste {rule:dbp.plantThreshold@2027-01-01}, portföyde {rule:dbp.portfolioThreshold@2027-01-01} ve üzeridir. Açıklama gecikmeden, kural olarak en geç **{rule:dbp.reportWindow@2027-01-01}** içinde yapılır; planlı bakım kesinleşince açıklanır. Gece ve tatil de buna dâhildir. Meşru menfaat şartları varsa açıklama geciktirilebilir. Sebep kalkınca bilgiyle birlikte geciktirme kararı ve gerekçesi de açıklanır; olay gerçekleşmezse açıklama yapılmayabilir.
 
 Toplayıcı, portföyündeki tesisin DBP açıklamasını yapar. Siz de piyasa katılımcısıysanız dâhilî bilgiyi toplayıcıya **derhâl** bildirmek zorundasınız. Piyasa katılımcısı değilseniz arızayı kime, nasıl bildireceğinizi sözleşmeye yazdırın.
 
@@ -232,7 +232,7 @@ Santraliniz küçük olsa da açıklama gerekebilir. Aynı portföydeki iki sant
 
 Arıza bilgisi dâhilî bilgiyse açıklanmadan önce kullanılamaz. Bu bilgiyle işlem yapmak, teklif vermek, teklifi değiştirmek veya iptal etmek suistimaldir.
 
-2027'de açıklama ihlalinin üst sınırı **{rule:dbp.fine.disclosure@2027-01-01}**'dir. Suistimale katılan gerçek kişiler için de sınır aynıdır. Tüzel kişi suistimalinde üst sınır **{rule:dbp.fine.abuseCompany@2027-01-01}**'dir. İhlalden kazanç veya zarar doğmuşsa ceza bunun iki katından az olamaz.
+2027'de açıklama ihlalinde ve gerçek kişi suistimalinde **{rule:dbp.fine.disclosure@2027-01-01}** tutarına kadar ceza uygulanabilir. Şirket suistimalinde ceza **{rule:dbp.fine.abuseCompany@2027-01-01}** tutarına kadar çıkar. İhlalle kazanç veya zarar doğmuşsa ceza, bu tutarları aşsa bile iki katından az olamaz.
 
 EPDK idari para cezasını toplayıcıya kesse bile sözleşmede rücu maddesi, yani cezayı geri isteme hakkı bulunabilir. Bu maddenin sınırlarını imzadan önce okuyun. Bildirim akışını [KGÜP rehberindeki](/tr/rehber/kgup/#dbp) takvimle kurun. Arıza anında hangi saatlerin açık kaldığını ve DBP bildirim sınırını [arıza etkisi simülatöründe](/tr/hesapla/ariza/) görebilirsiniz.
 

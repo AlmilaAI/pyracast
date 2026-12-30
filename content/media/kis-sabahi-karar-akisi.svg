@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="560" height="726" viewBox="0 0 560 726" role="img" aria-labelledby="svg-title svg-desc">
   <title id="svg-title">GES'te kar sonrası düşük üretimde sabah kontrol ve karar akışı</title>
-  <desc id="svg-desc">Kış sabahı düşük güneş üretimi görüldüğünde yarınki GÖP ve KGÜP kararını değiştirmeden önce izlenecek üç aşamalı akış. Birinci aşamada inverter ve trafo köşkü akımı, kamera görüntüsü ve YAT ya da dağıtım kısıtı doğrulanır. İkinci aşamada dört neden ayrılır: sayaç veya geçici sıfırda plan kesilmez ve santral çalışıyordu yanıtı verilir; ekipman arızasında kalan AC güç MW cinsinden belirlenir, toplayıcıya derhâl bildirilir, DBP bir saat kuralı işletilir ve dâhilî bilgi açıklanmadan işlem yapılmaz; şebeke kısıtında tek başına YAT talimatı arıza bildirimi sayılmaz ve bağlantı üst sınırı kaydedilir; doğrulanmış kar veya siste örtü, sıcaklık ve temizlik planına bakılır. Üçüncü aşamada satış ve plan ayrı kapılarda yönetilir: G-1 12:30 GÖP kapanışı, G-1 15:30 KGÜP ve EAK bildirimi (PYS erişimi yoksa BYTM'ye 14:30), dâhilî bilgi kontrolü sonrası teslimden 60 dakika önce GİP kapanışı ve talimat ya da kısıtla erken kesinleşme yoksa teslimden 30 dakika önce son KGÜP güncellemesi.</desc>
+  <desc id="svg-desc">Kış sabahı düşük güneş üretimi görüldüğünde yarınki GÖP ve KGÜP kararını değiştirmeden önce izlenecek üç aşamalı akış. Birinci aşamada inverter ve trafo köşkü akımı, kamera görüntüsü ve YAT ya da dağıtım kısıtı doğrulanır. İkinci aşamada dört neden ayrılır: sayaç veya geçici sıfırda plan kesilmez ve santral çalışıyordu yanıtı verilir; ekipman arızasında kalan AC güç MW cinsinden belirlenir, toplayıcıya derhâl bildirilir, dâhilî bilgi niteliği taşıyorsa DBP bir saat kuralı işletilir ve dâhilî bilgi açıklanmadan işlem yapılmaz; şebeke kısıtında tek başına YAT talimatı arıza bildirimi sayılmaz ve bağlantı üst sınırı kaydedilir; doğrulanmış kar veya siste örtü, sıcaklık ve temizlik planına bakılır. Üçüncü aşamada satış ve plan ayrı kapılarda yönetilir: olağan G-1 12:30 GÖP kapanışı, G-1 15:30 KGÜP ve EAK bildirimi (PYS erişimi yoksa BYTM'ye 14:30), dâhilî bilgi kontrolü sonrası teslimden 60 dakika önce GİP kapanışı ve talimat ya da kısıtla erken kesinleşme yoksa teslimden 30 dakika önce son KGÜP güncellemesi.</desc>
 
   <defs>
     <marker id="arrow-teal" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
@@ -70,9 +70,10 @@
   <rect x="288" y="248" width="252" height="32" rx="12" fill="#f7ddd8" />
   <rect x="288" y="268" width="252" height="12" fill="#f7ddd8" />
   <text x="302" y="269" class="card-h" fill="#8c392c">Ekipman arızası (DBP)</text>
-  <text x="302" y="302" class="card-b">• Kalan AC gücü MW cinsinden belirle.</text>
-  <text x="302" y="322" class="card-b">• Toplayıcıya derhâl; DBP ≤ 1 saat.</text>
-  <text x="302" y="348" class="card-em" fill="#8c392c">→ Açıklamadan işlem yapma.</text>
+  <text x="302" y="298" class="card-b">• Kalan AC gücü MW cinsinden belirle.</text>
+  <text x="302" y="316" class="card-b">• Toplayıcıya derhâl bildir.</text>
+  <text x="302" y="334" class="card-b">• Gerekirse DBP ≤ 1 saat.</text>
+  <text x="302" y="356" class="card-em" fill="#8c392c">→ Açıklamadan işlem yapma.</text>
 
   <!-- Card 3: Grid curtailment (YAT) -->
   <rect x="20" y="382" width="252" height="114" rx="12" fill="#f4f7fa" stroke="#365d78" stroke-width="1.6" />
@@ -101,8 +102,8 @@
 
   <rect x="36" y="566" width="238" height="50" rx="8" fill="#185152" stroke="#2f7072" stroke-width="1" />
   <text x="48" y="587" class="gate-t">G−1 12:30</text>
-  <text x="132" y="587" class="gate-h">GÖP kapanışı</text>
-  <text x="48" y="606" class="gate-b">Satış teklifi (dengesizlik)</text>
+  <text x="130" y="587" class="gate-h">Olağan GÖP</text>
+  <text x="48" y="606" class="gate-b">Satış teklifi (erteleme: PYS)</text>
 
   <rect x="286" y="566" width="238" height="50" rx="8" fill="#185152" stroke="#2f7072" stroke-width="1" />
   <text x="298" y="587" class="gate-t">G−1 15:30</text>

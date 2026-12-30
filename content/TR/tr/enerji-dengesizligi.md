@@ -65,7 +65,7 @@ Enerji dengesizliği, bir saatteki net üretiminiz ile net satışınız arasın
 
 ## Eksik ve fazla üretim hangi fiyattan uzlaşır? {% #nasil-hesaplanir %}
 
-**Eksik üretimi** piyasa takas fiyatı (PTF) ile sistem marjinal fiyatının (SMF) yüksek olanından geri alır, üstüne sistem yönüne göre ek bedel ödersiniz. **Fazla üretime** EPİAŞ düşük olanı kesintiyle öder. Hesap, satışı PTF'den yaptığınızı varsayar.
+**Eksik üretimi** piyasa takas fiyatı (PTF) ile sistem marjinal fiyatının (SMF) yüksek olanından geri alırsınız. Üstüne sistem yönüne göre ek bedel ödersiniz. **Fazla üretimde** plana göre değil, net satışa göre oluşan fazla sayılır. Normal fiyatlarda EPİAŞ iki fiyattan düşük olanını kesintiyle öder. Çok düşük fiyatlı saatlerde fazlanın borç doğurup doğurmayacağı 2027 için henüz kesinleşmedi. Hesap, satışı PTF'den yaptığınızı varsayar.
 
 2027 için iki resmî metin uç fiyatlarda ayrışıyor: [iki yılın farkı](#ne-degisiyor).
 
@@ -85,7 +85,7 @@ Kasım–Aralık 2026'da iki fiyat da {rule:imbalance.lowPriceThreshold@2026-12-
 
 Kesin tutarları EPİAŞ'ın aylık uzlaştırma bildiriminde ayrı ayrı görürsünüz. Bir saatin fazlası başka saatin eksiğini kapatmaz.
 
-Satışı gün içi piyasasında (GİP) teslimden {rule:plan.intradayGateBeforeDelivery} öncesine kadar, planı ondan sonra {rule:plan.updateAfterIntradayGate} daha düzeltebilirsiniz. TEİAŞ'ın talimatı veya kısıt listesi planı o anda kilitleyebilir.
+Satışı gün içi piyasasında (GİP) teslimden {rule:plan.intradayGateBeforeDelivery} öncesine kadar, planı ondan sonra {rule:plan.updateAfterIntradayGate} daha düzeltebilirsiniz. Arıza gibi dâhilî bilgi varsa [kamuya açıklanmadan](/tr/rehber/kgup/#dbp) işlem yapmayın. TEİAŞ'ın talimatı veya kısıt listesi planı o anda kilitleyebilir.
 
 Düşük fiyatlı saatlerde KÜPST {rule:kupst.priceFloor} tabanından hesaplandığı için eksik üretimde dengesizliği geçebilir. Bulutun sayaçtaki etkisini [kırpma hesabında](/tr/hesapla/kirpma/) görebilirsiniz.
 

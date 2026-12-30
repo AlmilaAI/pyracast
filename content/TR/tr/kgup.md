@@ -49,7 +49,7 @@ KGÜP (kesinleşmiş gün öncesi üretim/tüketim programı), santralinizin yar
 
 GÖP (Gün Öncesi Piyasası), yarının elektriğini bugünden alıp sattığınız piyasadır. EAK (emre amade kapasite); arıza, bakım ve havayı hesaba kattığınızda kullanabileceğiniz güçtür, MW olarak bildirilir. PYS (Piyasa Yönetim Sistemi) erişiminiz yoksa ikisini de Bölgesel Yük Tevzi Merkezine (BYTM) bildirin.
 
-İkili anlaşmayla satıyorsanız saatlik miktarları bir gün önce {rule:market.bilateralNoticeClose}'ye kadar iki taraf da bildirir. Miktarlar tutmazsa bildirim geçersiz olur. Pazartesi günkü miktarları cuma günü onaylatın.
+İkili anlaşmayla satıyorsanız iki taraf da saatlik miktarları bildirir; miktarlar tutmazsa bildirim geçersiz olur. Anlaşmanın teslim gününden önceki son iş günü saat {rule:market.bilateralNoticeClose} itibarıyla sistemde onaylı göründüğünü kontrol edin. Resmî tatiller bu günü öne çekebilir.
 
 TEİAŞ sistemleri nedeniyle frekans rezervi alımı 10:30'a kadar bitmezse GÖP ertelenebilir. Bu kural {from:market.dayAheadMaxDelay} tarihinden beri yürürlükte. Yeni saatler PYS'de duyurulur, plan sınırı değişmez.
 
@@ -64,7 +64,7 @@ TEİAŞ sistemleri nedeniyle frekans rezervi alımı 10:30'a kadar bitmezse GÖP
 
 ## Satış ve plan sonradan nasıl düzeltilir? {% #gip %}
 
-GİP (Gün İçi Piyasası), teslim yaklaşırken elektrik alıp satabildiğiniz piyasadır. Üretiminiz satışınızın altında kalacaksa eksik miktarı buradan alabilirsiniz. İşlem, teklifiniz eşleşirse gerçekleşir.
+GİP (Gün İçi Piyasası), teslim yaklaşırken elektrik alıp satabildiğiniz piyasadır. Üretiminiz satışınızın altında kalacaksa eksik miktarı buradan alabilirsiniz. Düşüş arıza gibi dâhilî bilgi kaynaklıysa kamuya açıklanmadan işlem yapmayın. İşlem, teklifiniz eşleşirse gerçekleşir.
 
 KGÜP beklediğiniz üretim, satış ise taahhüdünüzdür. Planı düşürmek satış açığını kapatmaz.
 
@@ -79,9 +79,9 @@ DGP (Dengeleme Güç Piyasası), TEİAŞ'ın üretimle tüketimi gerçek zamanda
 
 ## Arıza kaçta DBP'de olmalı? {% #dbp %}
 
-EPİAŞ Dâhilî Bilgi Platformunda (DBP) açıklama yükümlülüğü {from:dbp.reportWindow} tarihinden beri yürürlükte. Arıza veya bakım kaynaklı güç değişimini en geç {rule:dbp.reportWindow@2027-01-01} içinde açıklayın. Süre olay anında başlar: **arıza 10:15'teyse en geç 11:15.** Değişiklikleri gecikmeden güncelleyin.
+EPİAŞ Dâhilî Bilgi Platformunda (DBP) açıklama yükümlülüğü {from:dbp.reportWindow} tarihinden beri yürürlükte. Arıza veya bakımla emre amade güç değişirse gecikmeden, kural olarak en geç {rule:dbp.reportWindow@2027-01-01} içinde açıklayın. Planlı bakımı kesinleşince bildirin. Süre olay anında başlar: **arıza 10:15'teyse en geç 11:15.** Sonradan olan değişiklikleri de gecikmeden güncelleyin.
 
-- Henüz kamuya açıklanmamış değişim tesiste {rule:dbp.plantThreshold@2027-01-01}, portföyde {rule:dbp.portfolioThreshold@2027-01-01} veya üzerindeyse açıklama gerekir.
+- Emre amade güçte tesiste {rule:dbp.plantThreshold@2027-01-01}, portföyde {rule:dbp.portfolioThreshold@2027-01-01} ve üzeri henüz açıklanmamış değişimler bildirilir.
 - Fiyatları önemli ölçüde etkileyebilecekse daha küçük değişimi de açıklayın.
 - YEK-G kapsamındaki tesiste arıza ve plansız bakım için de güç eşiği aranmaz.
 
