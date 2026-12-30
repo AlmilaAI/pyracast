@@ -525,15 +525,14 @@
         "outage_count": "{count} saatte kesinti var."
     },
     "ForecastChanges": {
-        "sentChanged": "E-postadaki tahmine göre ({time}): {count} saat değişti, en çok {atHour} {delta} {unit}",
-        "morningChanged": "Sabah tahminine göre ({time}): {count} saat değişti, en çok {atHour} {delta} {unit}",
-        "planChanged": "İlk üretim planına (KGÜP) göre: {count} saat farklı, en çok {atHour} {delta} {unit}",
+        "sentChanged": "E-postadaki tahmine göre ({time}): {count} saat değişti, en çok {hour} {delta} {unit}",
+        "morningChanged": "Sabah tahminine göre ({time}): {count} saat değişti, en çok {hour} {delta} {unit}",
+        "planChanged": "İlk üretim planına (KGÜP) göre: {count} saat farklı, en çok {hour} {delta} {unit}",
         "sentSame": "E-postadaki tahminle aynı ({time})",
         "morningSame": "Sabah tahminiyle aynı ({time})",
         "planSame": "İlk üretim planıyla (KGÜP) aynı",
         "sale": "Gün öncesi piyasası teklif kapanışı: {time}",
         "filing": "Piyasaya KGÜP bildirimi: {time}’a kadar",
-        "revision": "Piyasada KGÜP değişikliğine açık ilk saat: {hour} ({time}’a kadar)",
-        "atHour": "{hour}’{hourNumber, select, 0 {da} 3 {te} 4 {te} 5 {te} 6 {da} 9 {da} 10 {da} 13 {te} 14 {te} 15 {te} 16 {da} 19 {da} 23 {te} other {de}}"
+        "revision": "Piyasada KGÜP değişikliğine açık ilk saat: {hour} ({time}’a kadar)"
     }
 }

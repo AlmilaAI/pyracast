@@ -1,5 +1,5 @@
 "use client";
-import { useTranslations } from "next-intl";
+import { useLocale, useTranslations } from "next-intl";
 import { useEffect, useEffectEvent, useState } from "react";
 import type { Forecast } from "@/lib/api";
 import {
@@ -7,7 +7,12 @@ import {
     scaleDecimal,
     unscaleDecimal,
 } from "@/lib/format/number";
-import { fromPlantDay, plantDay, shiftDay } from "@/lib/format/time";
+import {
+    fromPlantDay,
+    plantDay,
+    shiftDay,
+    turkishClockLocative,
+} from "@/lib/format/time";
 import { useFormat } from "@/lib/format/use-format";
 import { usePlantUnits, type DisplayUnits } from "@/ui/plant-units";
 import type { ForecastInterval } from "./forecast-intervals";
@@ -127,6 +132,7 @@ export function useForecastChanges(
     hours: Hour[],
     refresh?: () => void,
 ) {
+    const locale = useLocale();
     const t = useTranslations("ForecastChanges");
     const units = usePlantUnits();
     const format = useFormat();
@@ -190,10 +196,8 @@ export function useForecastChanges(
             summary = t(`${kind}Changed`, {
                 time,
                 count,
-                atHour: t("atHour", {
-                    hour,
-                    hourNumber: Number(hour.slice(0, 2)),
-                }),
+                hour:
+                    locale === "tr" ? hour + turkishClockLocative(hour) : hour,
                 delta:
                     (amount < 0 ? "−" : "+") +
                     format.recorded(Math.abs(amount)),

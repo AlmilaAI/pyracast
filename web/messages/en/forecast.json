@@ -525,15 +525,14 @@
         "outage_count": "{count} hours with outages."
     },
     "ForecastChanges": {
-        "sentChanged": "Against the emailed forecast ({time}): {count, plural, one {# hour changed} other {# hours changed}}, most {atHour} {delta} {unit}",
-        "morningChanged": "Against the morning forecast ({time}): {count, plural, one {# hour changed} other {# hours changed}}, most {atHour} {delta} {unit}",
-        "planChanged": "Against the first production plan (KGÜP): {count, plural, one {# hour differs} other {# hours differ}}, most {atHour} {delta} {unit}",
+        "sentChanged": "Against the emailed forecast ({time}): {count, plural, one {# hour changed} other {# hours changed}}, most at {hour}, {delta} {unit}",
+        "morningChanged": "Against the morning forecast ({time}): {count, plural, one {# hour changed} other {# hours changed}}, most at {hour}, {delta} {unit}",
+        "planChanged": "Against the first production plan (KGÜP): {count, plural, one {# hour differs} other {# hours differ}}, most at {hour}, {delta} {unit}",
         "sentSame": "Same as the emailed forecast ({time})",
         "morningSame": "Same as the morning forecast ({time})",
         "planSame": "Same as the first production plan (KGÜP)",
         "sale": "Day-ahead bids close on the market at {time}",
         "filing": "Production plan (KGÜP) market deadline: {time}",
-        "revision": "First hour open for KGÜP revision on the market: {hour} (by {time})",
-        "atHour": "at {hour},"
+        "revision": "First hour open for KGÜP revision on the market: {hour} (by {time})"
     }
 }

@@ -12,6 +12,7 @@ from pyracast.mail.errors import DeliveryUncertainError
 from pyracast.metering.models import OfficialScheduleBasis, OfficialScheduleHour
 from pyracast.method_forecasts.part_out import WHOLE_PLANT, DayWithoutLosses
 from pyracast.notifications.jobs import process_notification
+from pyracast.notifications.models import NotificationDelivery
 from pyracast.shared_correction.part_out import WholeHour, WholePlantDay
 from tests.support.filed_plans import HOUR, filed_url, record_for, signed_in
 from tests.support.method_email import TODAY, TOMORROW, issue
@@ -230,3 +231,45 @@ def test_today_uses_its_own_column_in_the_sent_report(morning: Morning) -> None:
     ref = page(morning, SLOT + MINUTE, day=TODAY)["reference"]
     assert ref["kind"] == "sent"
     assert [hour["energy_mwh"] for hour in ref["hours"] if hour["energy_mwh"]] == [40, 40]
+
+
+def test_morning_keeps_the_version_ready_at_the_cutoff(morning: Morning) -> None:
+    row = morning.publish(READY)
+    lowered_version(row, SLOT)
+    lowered_version(row, CHANGE, 2)
+    assert reference(morning, CHANGE, "morning", SLOT)[9] == 45
+    assert page(morning, CHANGE)["result"]["intervals"][9]["energy_mwh"] == 40.5
+
+
+def test_morning_keeps_the_stop_known_before_its_cancellation(morning: Morning) -> None:
+    morning.publish(READY)
+    stop = morning.outage(SLOT - MINUTE, since=MIDNIGHT + 9 * HOUR, until=MIDNIGHT + 10 * HOUR)
+    morning.cancel(stop, CHANGE)
+    assert reference(morning, CHANGE, "morning", READY)[9] == 0
+    assert page(morning, CHANGE)["result"]["intervals"][9]["energy_mwh"] == 50
+
+
+def test_provisional_morning_cannot_stand_for_a_settled_forecast(morning: Morning) -> None:
+    on_record_days(morning.publish(READY), 2)
+    morning.publish(CHANGE)
+    data = page(morning, CHANGE)
+    assert data["provisional_record_days"] is None
+    assert data["reference"] is None
+
+
+@pytest.mark.parametrize("damage", ["wrong_version", "missing_figure"])
+def test_unusable_sent_report_leaves_the_live_forecast_intact(
+    morning: Morning, damage: str
+) -> None:
+    morning.publish(READY)
+    sent = morning.sent()
+    assert sent.prepared_message
+    report = sent.prepared_message["report_context"]["days"][1]
+    if damage == "wrong_version":
+        report["version_id"] = -1
+    else:
+        del report["normal"]
+    NotificationDelivery.objects.filter(pk=sent.pk).update(prepared_message=sent.prepared_message)
+    data = page(morning, CHANGE)
+    assert data["result"]["intervals"][9]["energy_mwh"] == 50
+    assert data["reference"] is None

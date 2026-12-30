@@ -206,7 +206,7 @@ test("Forecast counts opposite changes once per hour and compares above expanded
     await page.goto(`${plantPath}/forecast/?date=${TARGET_DAY}`);
     await expect(
         page.getByText(
-            /E-postadaki tahmine göre \(09:03\).*2 saat değişti.*14:00.*−1,2/,
+            /E-postadaki tahmine göre \(09:03\).*2 saat değişti.*14:00'te −1,2/,
         ),
     ).toBeVisible();
     const table = page.locator(".forecast-interval-table");

@@ -1,7 +1,7 @@
 from collections import defaultdict
 from collections.abc import Callable, Collection, Hashable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field, replace
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, time, timedelta
 from decimal import Decimal
 from functools import cache, reduce
 from operator import or_
@@ -104,6 +104,7 @@ class IssueOptions:
     false_zeros: tuple[FalseZeros, ...] = ()
     loss_days: frozenset[date] = frozenset()
     versions: Mapping[int, MethodIssueVersion] = field(default_factory=dict)
+    morning: Mapping[date, ForecastOption] = field(default_factory=dict)
 
     def day_ahead(self, day: date) -> tuple[ForecastOption, ...]:
         """The forecasts a past day can be judged by: on a plan day those its deadline found."""
@@ -588,6 +589,24 @@ def _of_past_days(value: KeyTransform, today: date) -> Case:
     )
 
 
+def morning_cutoff(day: date, now: datetime) -> datetime:
+    return min(now, datetime.combine(day - timedelta(days=1), time(9), MARKET_ZONE))
+
+
+def _morning_candidates(
+    day: date, rows: Sequence[Any], versions: Mapping[int, list[Any]], now: datetime
+) -> Iterator[tuple[Any, Any | None]]:
+    limit = morning_cutoff(day, now)
+    for row in rows:
+        if (
+            row.of_the_morning
+            and row.issued_at <= limit
+            and row.reference_at.astimezone(MARKET_ZONE).date() == day - timedelta(days=1)
+        ):
+            version = next((v for v in versions.get(row.pk, ()) if v.committed_at <= limit), None)
+            yield row, version
+
+
 def issue_options(  # noqa: C901
     plant_id: int,
     target_dates: Collection[date],
@@ -599,6 +618,7 @@ def issue_options(  # noqa: C901
     include_quarter_intervals: bool = False,
     whole_versions: bool = False,
     include_empty_evidence: bool = False,
+    include_morning: bool = False,
     plan_deadline: Callable[[date], datetime | None] | None = None,
     extra_pending_calls: Collection[tuple[datetime, datetime, str]]
     | Callable[[], Collection[tuple[datetime, datetime, str]]] = (),
@@ -751,8 +771,13 @@ def issue_options(  # noqa: C901
     by_day: dict[date, tuple[ForecastOption, ...]] = {}
     before_deadline: dict[date, tuple[ForecastOption, ...]] = {}
     replaced: dict[date, tuple[ForecastOption, ...]] = {}
+    morning: dict[date, ForecastOption] = {}
     for day, day_issues in grouped_by_day.items():
         if day >= today:
+            if include_morning:
+                early = _morning_candidates(day, day_issues, versions_by_issue, known_by)
+                if ready_morning := built(early):
+                    morning[day] = ready_morning[0]
             current = [
                 (row, vers[0] if (vers := versions_by_issue.get(row.pk)) else None)
                 for row in day_issues
@@ -778,6 +803,7 @@ def issue_options(  # noqa: C901
         by_day,
         before_deadline,
         replaced,
+        morning=morning,
         has_incidents=issues[0].has_incidents,
         false_zeros=tuple(decode_false_zeros(issues[0].false_zeros)),
         loss_days=frozenset(

@@ -24,6 +24,7 @@ from pyracast.plants.issue_choice import Chosen, chosen_days
 from pyracast.plants.issued_forecasts import call_updates
 from pyracast.plants.method_outlook import (
     DayOutagesReader,
+    MorningForecast,
     OtherFigureReader,
     OutageReplay,
     ReturnHoursAvailableReader,
@@ -37,7 +38,7 @@ from pyracast.plants.plan_source import OfficialPlanRead
 from pyracast.plants.production import plant_today
 from pyracast.plants.regime import with_latest_regime
 from pyracast.regions.delivery import forecasts_off_since, last_shown_day
-from pyracast.regions.models import active_region
+from pyracast.regions.models import Region, active_region
 from pyracast.stored_data import DamagedStoredDataError, log_fault, stored_data
 
 FORECAST_DAYS = range(-366, 3)
@@ -158,7 +159,10 @@ def plant_outlook(
     resolution_minutes: int | None = None,
     forecast_id: int | None = None,
     mode: RequestedMode = "auto",
-    comparison: Callable[[Plant, date, datetime, Mapping[str, Any] | None], dict[str, object]]
+    comparison: Callable[
+        [Plant, date, datetime, Mapping[str, Any] | None, Collection[int], MorningForecast | None],
+        dict[str, object],
+    ]
     | None = None,
     forecast_basis: Callable[[Chosen], dict[str, object] | None] | None = None,
     assumed_state: Callable[[Chosen], Mapping[str, object] | None] | None = None,
@@ -177,7 +181,7 @@ def plant_outlook(
 ) -> dict[str, object]:
     with read_snapshot():
         authorize(access, tenant_id)
-        plant = with_latest_regime(
+        plants = with_latest_regime(
             with_latest_capacity(
                 Plant.objects.filter(
                     active_region("region__"),
@@ -186,7 +190,12 @@ def plant_outlook(
                     region__tenant_id=tenant_id,
                 ).select_related("region__tenant", "current_configuration")
             )
-        ).get()
+        )
+        try:
+            plant = plants.get()
+        except Plant.DoesNotExist:
+            Region.objects.active().get(pk=region_id, tenant_id=tenant_id)
+            raise
         region = plant.region
         now = timezone.now()
         today = now.astimezone(ZoneInfo(region.timezone)).date()
@@ -202,6 +211,7 @@ def plant_outlook(
             return _closed_day(plant, target_date, now, expected_stamp=expected_stamp)
         with stored_data("plant", plant.pk, target_date, "outlook"):
             lazy_pending = pending_for(plant, now, (target_date,), pending_calls)
+            compare = comparison is not None and (target_date - today).days in (0, 1)
             selections = chosen_days(
                 plant,
                 target_date,
@@ -213,6 +223,7 @@ def plant_outlook(
                 extra_pending_calls=lazy_pending,
                 replay=replay,
                 include_retrospective=mode == "auto" and forecast_id is None,
+                include_morning=compare,
             )
             chosen = selections[target_date]
             known = chosen.known
@@ -235,13 +246,15 @@ def plant_outlook(
             acted, outlook["figure_stamp"] = _display_figure(
                 chosen, outlook, requested, expected_stamp
             )
-            if comparison and acted and (target_date - today).days in (0, 1):
+            if comparison and acted and compare and chosen.selection:
                 outlook.update(
                     comparison(
                         plant,
                         target_date,
                         now,
                         acted if outlook.get("provisional_record_days") is None else None,
+                        [option.forecast_id for option in chosen.selection.options],
+                        chosen.morning,
                     )
                 )
             flags = acted.get("quality_flags", ()) if acted else ()
