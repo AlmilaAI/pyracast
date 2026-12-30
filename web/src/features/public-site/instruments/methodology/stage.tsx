@@ -77,7 +77,7 @@ function ForecastChart({
                         aria-hidden="true"
                     />
                     {evalState.isLocked
-                        ? "Frozen D-1 forecast (00Z pre-gate)"
+                        ? "KGÜP forecast"
                         : `Forecast (${evalState.timeline.runLabel})`}
                 </span>
                 <span className={styles.legendItem}>
@@ -218,8 +218,8 @@ function ForecastChart({
                         }
                     >
                         {evalState.isLocked
-                            ? "Gate Lock · 12:00 CET / 15:30 TR"
-                            : "Gate open · Pre-cutoff"}
+                            ? "KGÜP · 15:30 Istanbul"
+                            : "Before filing"}
                     </text>
                 </g>
 
@@ -358,7 +358,7 @@ function MetricsSummary({
                 <small>
                     {hasDaylight
                         ? `Daylight MAE ${formatMw(evalState.daylightMaeMw!)} (night zeros excluded)`
-                        : "Forecast updates until gate lock, then freezes"}
+                        : "Only the KGÜP forecast stays fixed"}
                 </small>
             </div>
 
@@ -441,12 +441,13 @@ export function MethodologyStage() {
             >
                 <div className={styles.cardHead}>
                     <div>
-                        <h2 id="scrubber-heading">Forecast-freeze scrubber</h2>
+                        <h2 id="scrubber-heading">
+                            From forecast updates to output
+                        </h2>
                         <p>
-                            Scrub from D-1 published weather runs through market
-                            gate closure and across delivery day D. Watch the
-                            cutoff forecast lock while metered generation
-                            unfolds hour by hour.
+                            Follow the forecast as new weather arrives. Only the
+                            KGÜP forecast stays fixed for this comparison. Move
+                            through delivery day D to see each hour of output.
                         </p>
                     </div>
                     <p
@@ -499,8 +500,8 @@ export function MethodologyStage() {
                         data-testid="phase-badge"
                     >
                         {evalState.isLocked
-                            ? "Gate locked · Forecast frozen"
-                            : "Pre-cutoff · Updating"}
+                            ? "KGÜP forecast fixed"
+                            : "Current forecast"}
                     </span>
                     <output
                         className={styles.clockReadout}
@@ -523,8 +524,7 @@ export function MethodologyStage() {
                             Timeline scrubber
                         </span>
                         <span className={styles.scrubberRangeHint}>
-                            D-1 09:00 → Gate Lock (12:00 CET / 15:30 TR) → D
-                            20:00
+                            Updates → KGÜP forecast → Output
                         </span>
                     </div>
 
@@ -565,7 +565,7 @@ export function MethodologyStage() {
                                 />
                             </div>
                             <DragRange
-                                label="Forecast freeze timeline"
+                                label="KGÜP forecast and output timeline"
                                 name="forecast-freeze-step"
                                 min={0}
                                 max={MAX_STEP}

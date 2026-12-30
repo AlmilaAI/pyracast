@@ -22,7 +22,8 @@ def introduction(plant_name: str, *, reads_plan: bool) -> dict[str, str]:
     return {
         "subject": f"{name}: ertesi günün üretim tahmini",
         "message": "Pyracast, güneş santrallerinin ertesi günkü üretimini saat "
-        "saat tahmin eder ve her sabah e-postayla gönderir.\n\n"
+        "saat tahmin eder. Veriler değiştikçe tahmin güncellenir. "
+        "E-posta saatini siz seçersiniz.\n\n"
         f"{name} için tahminimizi 30 gün ücretsiz deneyip {beside} kendiniz karşılaştırmak "  # noqa: RUF001 -- Turkish copy.
         "ister misiniz? Deneme kendiliğinden ücretli hizmete dönüşmez; size borç doğurmaz.",
     }
@@ -47,7 +48,7 @@ def table_text(plant_name: str) -> tuple[str, str]:
     return (
         f"{name}: saatlik karşılaştırma tablosu",  # noqa: RUF001 -- Turkish copy.
         f"{name} için istediğiniz saatlik tablo ekte. Her saatin üretimi, "
-        "ilk KGÜP’ü ve bizim tahminimiz içindedir.",  # noqa: RUF001 -- Turkish copy.
+        "KGÜP’ü ve bizim tahminimiz içindedir.",  # noqa: RUF001 -- Turkish copy.
     )
 
 

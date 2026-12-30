@@ -677,10 +677,10 @@ def test_a_stopped_plant_counts_as_mailed_until_its_last_day_is_over(plant: Morn
         plants = client.get(reverse("admin:workspace_plants")).context["plants"]
         return [str(row.seen_by) for row in plants]
 
-    assert seen_by(at("23:59")) == ["Daily email goes out"]
+    assert seen_by(at("23:59")) == ["Forecast email active"]
     assert seen_by(at("00:00", TOMORROW)) == ["Customer can open it"]
     bring_back(plant, at("10:00", TOMORROW))
-    assert seen_by(at("10:00", TOMORROW)) == ["Daily email goes out"]
+    assert seen_by(at("10:00", TOMORROW)) == ["Forecast email active"]
 
 
 def test_a_restore_turns_every_plant_on_and_names_it(plant: Morning) -> None:

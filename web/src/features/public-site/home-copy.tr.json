@@ -12,9 +12,9 @@
     "how": "Nasıl çalışır",
     "title": "Güneş santralinizin yarınki üretimi,",
     "accent": "saat saat.",
-    "intro": "Teklif ve KGÜP için saatlik veya 15 dakikalık tahmin.",
+    "intro": "Teklif ve KGÜP için saatlik veya 15 dakikalık tahmin. Veriler değiştikçe tahmin güncellenir. E-posta saatini siz seçersiniz.",
     "comparison": "Tahminimizi kendi santralinizin geçmişinde görün.",
-    "basis": "Geçmiş günlerin tahminini, bir gün önceki hava tahminiyle sonradan hesaplarız. Tutmayan günler de listede kalır.",
+    "basis": "KGÜP’ünüzün üretime daha yakın olduğu günleri de gösteririz. Bir gün önceki hava tahminiyle sonradan hesaplanan değerleri KGÜP tahmininden ayrı tutarız.",
     "process": "Tekliften üretim sonrasına",
     "steps": [
         [
@@ -35,7 +35,7 @@
     "plants": [
         [
             "Lisanslı, kendi satıyor",
-            "Santral adı veya EIC kodu. Üretim kayıtlarını ve varsa eşleşen ilk KGÜP’ü EPİAŞ’tan alırız.",
+            "Santral adı veya EIC kodu. Üretim kayıtlarını ve varsa eşleşen KGÜP’ü EPİAŞ’tan alırız.",
             "Dengesizlik ve KÜPST santrale yazılır; denge grubunda yalnızca sınırlı bir kısmı grupta mahsuplaşır."
         ],
         [
@@ -46,7 +46,7 @@
         [
             "Lisanssız",
             "Saatlik üretimi Excel veya CSV olarak yükleyin: ilk tahmin için en az son üç hafta, geçmiş günleri karşılaştırmak için üç ay ve üzeri.",
-            "Dağıtıma bağlıysanız sapma görevli tedarik şirketinin veya toplayıcının portföyünde hesaplanır. İletime bağlıysanız KGÜP’ü siz bildirirsiniz."
+            "Dağıtıma bağlıysanız sapma görevli tedarik şirketinin veya toplayıcının portföyünde hesaplanır. İletime bağlıysanız üretim planını siz bildirirsiniz."
         ]
     ],
     "portfolioContact": "Toplayıcı veya portföy",
