@@ -24,7 +24,17 @@ from .clock_evidence import excluded_starts
 
 DAY = timedelta(days=1)
 CLOCK_KEY = "clock"
+_OUTSIDE = "outside_what_was_learnt:"
+DCAC_WITHHELD = _OUTSIDE + "dcac"
 SOURCES = {m.value for m in Member} | {s.name.lower() for s in sources_of(PRESENT_VERSION)}
+
+
+def dcac_withheld(reason: str | None) -> bool:
+    return (
+        reason is not None
+        and reason.startswith(_OUTSIDE)
+        and "dcac" in reason.removeprefix(_OUTSIDE).split("+")
+    )
 
 
 @dataclass(frozen=True)
@@ -98,7 +108,9 @@ def newer_for_day(
     withdrawn: set[int] | None = None,
     bid_known: bool = False,
 ) -> Change:
-    if calculated is None and shown.correction_withheld == DUAL_AXIS:
+    if calculated is None and (
+        shown.correction_withheld == DUAL_AXIS or dcac_withheld(shown.correction_withheld)
+    ):
         weather = {key: run for key, run in weather.items() if key in Member}
         bid_known = True
     old = recorded(shown.inputs)

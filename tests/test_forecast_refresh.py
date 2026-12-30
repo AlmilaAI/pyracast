@@ -56,11 +56,12 @@ from pyracast.method_forecasts.runtime import deliver_method_issue
 from pyracast.notifications.jobs import process_notification
 from pyracast.notifications.models import ForecastUpdates, NotificationDelivery, ReminderSchedule
 from pyracast.notifications.scheduler import enqueue_due
+from pyracast.notifications.update_assessment import current_assessment_key
 from pyracast.openmeteo.client import OpenMeteoError
 from pyracast.openmeteo.public_store.child import NOT_READY
 from pyracast.orchestration.dispatcher import phases
 from pyracast.orchestration.kinds import register_actors
-from pyracast.plants.capacity import Correct, assumed_array_for_mounting, capacity_rows
+from pyracast.plants.capacity import Add, Correct, assumed_array_for_mounting, capacity_rows
 from pyracast.plants.issue_choice import chosen_days
 from pyracast.plants.issued_forecasts import day_ahead_issues
 from pyracast.plants.models import (
@@ -80,6 +81,7 @@ from pyracast.plants.models import (
     PlantRegimeRow,
     ProductionObservation,
 )
+from pyracast.plants.plan_source import MarketGate, gate_window
 from pyracast.regions.models import Region
 from pyracast.stored_data import DamagedStoredDataError
 from pyracast.update_clock import morning_of
@@ -117,6 +119,7 @@ from tests.support.morning_history import (
     seed_weather_history,
 )
 from tests.support.notifications import confirmed_save
+from tests.support.rabbitmq import install_fake_rabbitmq
 from tests.support.refused_tables import application_role as application_role
 from tests.support.refused_tables import locked, revoked
 from tests.support.weather_centres import deliver
@@ -179,11 +182,15 @@ def _setup_morning(
     settings: LazySettings,
     *,
     with_met_office_morning: bool = True,
+    dc_mw: float | None = None,
     late_today: bool = False,
     last_read: date = TODAY - DAY,
 ) -> tuple[User, Plant]:
     owner = clouded_plant(monkeypatch, settings, RECORD_DAYS, last_read=last_read)[0]
     plant = Plant.objects.select_related("region__tenant").get()
+    if dc_mw is not None:
+        (row,) = capacity_rows(capacity_of(plant))
+        enrol_capacity(plant, owner, REFERENCE - HOUR, (replace(row, dc_capacity_mw=dc_mw),))
     runs = [
         ensemble_run(TOMORROW),
         evening_run(TOMORROW),
@@ -206,19 +213,192 @@ def _setup_morning(
     return owner, plant
 
 
-def test_only_permanent_dual_axis_withholding_ignores_new_centre_runs() -> None:
-    shown = Shown(REFERENCE, {"calculation": {"corrected": False}}, "dual_axis")
-    weather = {"weathernext": Run(bid_run(TOMORROW).starts_at, 1, REFERENCE)}
+_DCAC = "outside_what_was_learnt:dcac"
+
+
+@pytest.mark.parametrize(
+    "reason", ["dual_axis", _DCAC, _DCAC + "+sun", "outside_what_was_learnt:sun+dcac"]
+)
+def test_only_planning_ignores_centres_for_an_ineligible_day(reason: str) -> None:
+    shown = Shown(REFERENCE, {"calculation": {"corrected": False}}, reason)
+    weather = {"weathernext": Run(bid_run(TOMORROW).starts_at, 1, BID_TIME)}
     ignored = newer_for_day(TOMORROW, TOMORROW, shown, weather, {})
+    assert ignored == newer_for_day(TOMORROW, TOMORROW, shown, {}, {})
     assert ignored.reason == "not_newer"
+    assert ignored.bid_settled
     assert not ignored.bid
     assert not ignored.arrivals
-    transient = replace(shown, correction_withheld="short_record")
-    assert newer_for_day(TOMORROW, TOMORROW, transient, weather, {}).bid
-    weather["icon_global"] = Run(REFERENCE, 2)
-    changed = newer_for_day(TOMORROW, TOMORROW, shown, weather, {"day": 1})
+    published = newer_for_day(TOMORROW, TOMORROW, shown, weather, {}, calculated={})
+    assert published.bid
+    assert published.sources == {"weathernext"}
+    hosted = {"icon_global": Run(REFERENCE, 2, UPLOAD_1000)}
+    changed = newer_for_day(TOMORROW, TOMORROW, shown, weather | hosted, {"day": 1})
+    assert changed == newer_for_day(TOMORROW, TOMORROW, shown, hosted, {"day": 1})
+    assert changed.arrivals == [UPLOAD_1000]
     assert changed.sources == {"icon_global"}
     assert changed.meter_changed
+
+
+@pytest.mark.parametrize(
+    "reason",
+    [
+        None,
+        "",
+        "dual_axis_other",
+        "dcac",
+        "other:" + _DCAC,
+        _DCAC + "_power",
+        "outside_what_was_learnt:acdcac",
+        "outside_what_was_learnt:sun+kb",
+        "short_record",
+        "no_hour_to_answer_for",
+        "no_run_of_a_weather_centre",
+    ],
+)
+def test_other_refusals_still_wait_for_and_take_the_bid_run(reason: str | None) -> None:
+    shown = Shown(REFERENCE, {"calculation": {"corrected": False}}, reason)
+    assert not newer_for_day(TOMORROW, TOMORROW, shown, {}, {}).bid_settled
+    weather = {"weathernext": Run(bid_run(TOMORROW).starts_at, 1, BID_TIME)}
+    assert newer_for_day(TOMORROW, TOMORROW, shown, weather, {}).bid
+
+
+def test_dcac_base_does_not_wait_or_recalculate_for_a_late_centre(
+    monkeypatch: pytest.MonkeyPatch, settings: LazySettings
+) -> None:
+    _, plant = _setup_morning(monkeypatch, settings, with_met_office_morning=False, dc_mw=84.8)
+    (morning,) = _day_issues(plant, TOMORROW)
+    assert morning.diagnostics["correction_withheld"] == _DCAC
+    assert morning.inputs["calculation"] == {"corrected": False}
+    assert "centre_runs" not in morning.inputs
+    _keep_at(morning_run(TOMORROW), at=MET_OFFICE_LATE)
+    for now in (PROTECTION_END, UPLOAD_1000):
+        _dispatch_method(now, monkeypatch)
+        assert not _refresh_jobs(plant)
+        assert _day_issues(plant, TOMORROW) == [morning]
+        assert day_refresh_state(plant, TOMORROW, REFERENCE, now) == "none"
+        assert bid_round_settled(plant, TOMORROW, REFERENCE, now)
+
+
+def _change_dc(
+    owner: User,
+    plant: Plant,
+    monkeypatch: pytest.MonkeyPatch,
+    dc: float,
+    *,
+    first: date | None = None,
+) -> None:
+    install_fake_rabbitmq(monkeypatch)
+    capacity = capacity_of(plant)
+    (row,) = capacity_rows(capacity)
+    monkeypatch.setattr(timezone, "now", lambda: UPLOAD_1000)
+    save_capacity(
+        WorkspaceMember(owner),
+        plant.region.tenant_id,
+        plant.region_id,
+        plant.pk,
+        capacity.revision,
+        Correct(replace(row, dc_capacity_mw=dc))
+        if first is None
+        else Add(replace(row, entry=0, first_day=first, dc_capacity_mw=dc)),
+    )
+    reconcile_forecast_updates(UPLOAD_1000)
+    for state in ForecastUpdateState.objects.filter(plant=plant, lane=ForecastUpdateLane.FORWARD):
+        deliver_forecast_update(state.pk, lane=ForecastUpdateLane.FORWARD)
+
+
+def test_restoring_capacity_reopens_centre_refresh_for_a_dcac_base(
+    monkeypatch: pytest.MonkeyPatch, settings: LazySettings
+) -> None:
+    owner, plant = _setup_morning(monkeypatch, settings, with_met_office_morning=False, dc_mw=84.8)
+    (morning,) = _day_issues(plant, TOMORROW)
+    assert morning.diagnostics["correction_withheld"] == _DCAC
+    capacity = capacity_of(plant)
+    _change_dc(owner, plant, monkeypatch, 100.0)
+    version = morning.versions.get()
+    assert version.diagnostics["correction_withheld"] == "no_correction_served"
+    assert version.inputs["calculation"] == {"corrected": False}
+    assert "centre_runs" not in version.inputs
+    morning.refresh_from_db()
+    assert morning.diagnostics["correction_withheld"] == _DCAC
+    assert morning.capacity_id == capacity.pk
+    (late,) = _keep_at(morning_run(TOMORROW), at=BID_TIME)
+    _dispatch_method(BID_TIME + 2 * MINUTE, monkeypatch)
+    (job,) = _refresh_jobs(plant)
+    assert deliver_method_issue(job.pk)
+    _, renewed = _day_issues(plant, TOMORROW)
+    assert renewed.inputs["centre_runs"]["target"]["met_office"]["id"] == late.pk
+
+
+def test_a_dated_dc_change_keeps_the_bid_idle_while_today_refreshes(
+    monkeypatch: pytest.MonkeyPatch, settings: LazySettings
+) -> None:
+    owner, plant = _setup_morning(monkeypatch, settings, late_today=True)
+    (morning,) = _day_issues(plant, TOMORROW)
+    assert morning.inputs["calculation"]["corrected"]
+    _change_dc(owner, plant, monkeypatch, 84.8, first=TOMORROW)
+    assert morning.versions.get().diagnostics["correction_withheld"] == _DCAC
+    _keep_at(morning_run(TODAY), bid_run(TOMORROW), at=BID_TIME)
+    now = BID_TIME + 2 * MINUTE
+    _dispatch_method(now, monkeypatch)
+    (job,) = _refresh_jobs(plant)
+    assert day_refresh_state(plant, TODAY, REFERENCE, now) == "calculating"
+    assert day_refresh_state(plant, TOMORROW, REFERENCE, now) == "none"
+    assert bid_round_settled(plant, TOMORROW, REFERENCE, now)
+    assert deliver_method_issue(job.pk)
+    assert len(_day_issues(plant, TODAY)) == 2
+    assert _day_issues(plant, TOMORROW) == [morning]
+
+
+@pytest.mark.parametrize(("dc_mw", "available"), [(84.8, 70.0), (148.0, 100.0), (84.8, None)])
+def test_dcac_still_excludes_the_whole_plant_after_an_edit(
+    monkeypatch: pytest.MonkeyPatch, settings: LazySettings, dc_mw: float, available: float | None
+) -> None:
+    owner, plant = _setup_morning(monkeypatch, settings, dc_mw=dc_mw)
+    (morning,) = _day_issues(plant, TOMORROW)
+    assert morning.diagnostics["correction_withheld"] == _DCAC
+    if available is not None:
+        install_fake_rabbitmq(monkeypatch)
+        _take_a_little_out(owner, plant, monkeypatch, available_dc_mw=available)
+    else:
+        _change_dc(owner, plant, monkeypatch, 86.4)
+    version = morning.versions.get()
+    assert version.diagnostics["correction_withheld"] == _DCAC
+    assert version.steps != morning.steps
+    _keep_at(bid_run(TOMORROW), at=BID_TIME)
+    _dispatch_method(BID_TIME + 2 * MINUTE, monkeypatch)
+    assert not _refresh_jobs(plant)
+
+
+@pytest.mark.parametrize("meter", [True, False])
+def test_a_dcac_base_renews_without_waiting_for_the_bid(
+    monkeypatch: pytest.MonkeyPatch, settings: LazySettings, local_mail: None, *, meter: bool
+) -> None:
+    owner, plant = _setup_morning(
+        monkeypatch, settings, dc_mw=84.8, last_read=TODAY - 2 * DAY if meter else TODAY - DAY
+    )
+    schedule = _regular_mail(owner, plant, monkeypatch, ForecastUpdates.PLAN)
+    monkeypatch.setattr(timezone, "now", lambda: UPLOAD_1000)
+    if meter:
+        seed_meter_days(plant, owner, TODAY - DAY, TODAY - DAY, share=share_of_light)
+    else:
+        hosted = hold_run(Member.AIFS025, datetime.combine(TODAY, time(), UTC), UPLOAD_1000)
+    now = UPLOAD_1000 + 2 * MINUTE
+    _dispatch_method(now, monkeypatch)
+    (job,) = _refresh_jobs(plant)
+    assert deliver_method_issue(job.pk)
+    before, renewed = _day_issues(plant, TOMORROW)
+    if meter:
+        assert renewed.inputs["meter_sha256"] != before.inputs["meter_sha256"]
+    else:
+        assert renewed.inputs["target_runs"][Member.AIFS025]["id"] == hosted
+    assert renewed.inputs["calculation"] == {"corrected": False}
+    assert renewed.diagnostics["correction_withheld"] == _DCAC
+    bid = bid_run(TOMORROW)
+    assert not CentreRun.objects.filter(source=bid.source, starts_at=bid.starts_at).exists()
+    evidence = current_assessment_key(schedule, gate_window(MarketGate.SALE, TOMORROW), now)
+    assert evidence is not None
+    assert evidence.key.issue_id == renewed.pk
+    assert not evidence.key.awaiting_bid_round
 
 
 def test_morning_is_blocked_only_if_every_shared_run_is_older() -> None:
@@ -1424,8 +1604,9 @@ def _lose_the_correction_of(day: date) -> list[CentreRun]:
     return lost
 
 
-def _take_a_little_out(owner: User, plant: Plant, monkeypatch: pytest.MonkeyPatch) -> None:
-    """An outage from today on, small enough for the correction, and the versions it gives."""
+def _take_a_little_out(
+    owner: User, plant: Plant, monkeypatch: pytest.MonkeyPatch, *, available_dc_mw: float = 95.0
+) -> None:
     start, _ = local_day_bounds(TODAY, plant.region.timezone)
     monkeypatch.setattr(timezone, "now", lambda: BID_TIME)
     save_incident(
@@ -1440,7 +1621,7 @@ def _take_a_little_out(owner: User, plant: Plant, monkeypatch: pytest.MonkeyPatc
         ends_at=None,
         effect="reduced_capacity",
         stations_out=[],
-        available_dc_mw=95.0,
+        available_dc_mw=available_dc_mw,
     )
     reconcile_forecast_updates(BID_TIME)
     for state in ForecastUpdateState.objects.filter(plant=plant, lane=ForecastUpdateLane.FORWARD):
