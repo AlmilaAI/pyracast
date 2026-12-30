@@ -6,7 +6,7 @@ description: "KGÜP bir gün önce {rule:plan.firstNotice}'a kadar bildirilir, t
 market: TR
 language: tr
 published: "2026-12-27"
-updated: "2026-12-27"
+updated: "2026-12-30"
 checked: "2026-12-27"
 sources:
   - consolidatedDuy
@@ -49,7 +49,7 @@ KGÜP (kesinleşmiş gün öncesi üretim/tüketim programı), santralinizin yar
 
 GÖP (Gün Öncesi Piyasası), yarının elektriğini bugünden alıp sattığınız piyasadır. EAK (emre amade kapasite); arıza, bakım ve havayı hesaba kattığınızda kullanabileceğiniz güçtür, MW olarak bildirilir. PYS (Piyasa Yönetim Sistemi) erişiminiz yoksa ikisini de Bölgesel Yük Tevzi Merkezine (BYTM) bildirin.
 
-İkili anlaşmayla satıyorsanız saatlik miktarları bir gün önce {rule:market.bilateralNoticeClose}'ye kadar iki taraf da bildirir. Miktarlar tutmazsa bildirim geçersiz olur. Pazartesi günkü miktarları cuma günü onaylatın.
+İkili anlaşmayla satıyorsanız saatlik miktarları bir gün önce {rule:market.bilateralNoticeClose}'ye kadar iki taraf da bildirir. Miktarlar tutmazsa bildirim geçersiz olur. Teslimden önceki gün tatilse son iş günü onaylatın: 4 Ocak 2027 Pazartesi için 31 Aralık Perşembe.
 
 TEİAŞ sistemleri nedeniyle frekans rezervi alımı 10:30'a kadar bitmezse GÖP ertelenebilir. Bu kural {from:market.dayAheadMaxDelay} tarihinde başlar. Yeni saatler PYS'de duyurulur, plan sınırı değişmez.
 
