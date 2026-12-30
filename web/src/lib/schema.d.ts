@@ -2829,6 +2829,8 @@ export interface components {
          *     * `grid_outage` - grid_outage
          *     * `missing_output` - missing_output
          *     * `missing_plan` - missing_plan
+         *     * `ambiguous_ceiling` - ambiguous_ceiling
+         *     * `price_out_of_range` - price_out_of_range
          *     * `missing_price` - missing_price
          * @enum {string}
          */
@@ -2839,6 +2841,8 @@ export interface components {
             | "grid_outage"
             | "missing_output"
             | "missing_plan"
+            | "ambiguous_ceiling"
+            | "price_out_of_range"
             | "missing_price";
         ImportAnswersInput: {
             review_version: number;

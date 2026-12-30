@@ -194,7 +194,8 @@ def test_gate_boundary_round_precedence_and_version_cutoffs(series_reads: Series
 
     copies = kgup_forecast_days(read.plant, day, day, NOW, check_copies=True)[day]
     assert copies.selected == chosen.selected
-    assert len(copies.alternatives) == 3
+    # Round 2 replaces round 1 immediately; copy checks keep earlier states visible before it.
+    assert len(copies.alternatives) == 2
 
 
 def test_publication_evidence_retries_failed_and_late_jobs(series_reads: SeriesReads) -> None:
@@ -261,7 +262,12 @@ def test_partial_day_preserves_valid_hours_while_malformed_is_invalid(
         payload["daylight"]["complete"] = False
     stored_again(row)
 
-    picked = kgup_forecast_days(read.plant, day, day, NOW)[day]
+    # Sales scoring keeps partial days excluded; Forecast (allow_partial=True) keeps valid hours.
+    strict = kgup_forecast_days(read.plant, day, day, NOW)[day]
+    assert strict.status == "invalid_forecast"
+    assert strict.selected is None
+
+    picked = kgup_forecast_days(read.plant, day, day, NOW, allow_partial=True)[day]
     assert picked.status == "live_on_time"
     assert picked.selected is not None
     assert picked.selected.intervals is not None
@@ -272,7 +278,10 @@ def test_partial_day_preserves_valid_hours_while_malformed_is_invalid(
     _published_issue(
         read, -1, slot_at=_local(-2, time(10)), issued_at=_local(-2, time(10)), repeated_hour=12
     )
-    assert kgup_forecast_days(read.plant, day, day, NOW)[day].status == "invalid_forecast"
+    assert (
+        kgup_forecast_days(read.plant, day, day, NOW, allow_partial=True)[day].status
+        == "invalid_forecast"
+    )
 
 
 def test_stops_losses_and_cancellation_around_gate_single_and_multi_day(

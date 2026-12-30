@@ -168,10 +168,6 @@ def publication_times(
     return shown
 
 
-def _first_shown_at(plant_id: int, issues: Sequence[MethodIssue]) -> dict[int, datetime]:
-    return publication_times(plant_id, issues, require_evidence=False)
-
-
 @dataclass(frozen=True, slots=True)
 class SpanCandidates:
     by_day: Mapping[date, Sequence[LiveIssue]]
@@ -196,7 +192,9 @@ def span_candidates(plant_id: int, first: date, last: date, now: datetime) -> Sp
         ).values_list("target_date", flat=True)
     )
     return SpanCandidates(
-        by_day, _first_shown_at(plant_id, [row.issue for row in issues]), recalculated
+        by_day,
+        publication_times(plant_id, [row.issue for row in issues], require_evidence=False),
+        recalculated,
     )
 
 

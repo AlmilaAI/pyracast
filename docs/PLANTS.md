@@ -3,18 +3,19 @@
 Read before designing a screen, a record or a mail. Hours, duties and the cost of an error: [MARKET.md](MARKET.md). Read 28 December 2026. (?) = common practice, not surveyed.
 
 ## What one more MWh earns
-It decides whether the plant stops at a price of zero, and what a forecast is worth to its owner.
+Stopping incentives need meter evidence.
 
-| Way of selling | One more MWh earns | Stops at price zero |
+| Way of selling | One more MWh earns | Incentive to stop |
 |---|---|---|
-| Market, also after support ends | Day-ahead price (PTF) if sold; unsold, the imbalance price | Yes, in hours it did not sell |
+| Market, also after support ends | PTF if sold, imbalance price otherwise, less variable grid fee | Below the fee even if sold, after checking buyback and KÜPST |
 | YEKDEM, chosen by 30 November for a whole year; check participation in the [final list for that year](https://epdk.gov.tr/Detay/Icerik/4-16511/2027-yili-nihai-yek-listesi-yayinlanmistir) | The fixed YEK price + 2 % of PTF: it sells at PTF, pays 0.98 × PTF back and gets the YEK price, except above the plan in some hours: [MARKET.md](MARKET.md) [YEK] 4, 5, 18, 23, [7667] | No |
 | YEKA tender | GES-4: bid price, indexed quarterly, for 23 GWh per MW, no floor in market hours; tenders since 2024 give PTF with a floor for 60 months, then the bid price for 20 years [YEKA] | No |
 | Private contract | By contract; hourly amounts are notified | If tied to PTF |
 | Through an aggregator | As its own scheme; how they share it is private | As its scheme |
 | Unlicensed, first ten years | Saved purchase, then a set price for the surplus, up to a yearly limit; a zero-export site earns nothing for exports [LÜY] 5, 23, 26 | No |
-| Unlicensed, after ten years | 90 % of the YEK price, never above PTF [11415] | No reason either way |
+| Unlicensed, after ten years | Own use saves purchases. Eligible exports after hourly netting earn min(PTF, 90% YEK rounded to two decimals) less applicable fee [11415] art. 2, [14681] | Exports below fee |
 
+- Licensed transmission in 2026 [14204] costs 109.68 + 60.71 = 170.39 TL/MWh injected. Verify 2027 tariffs and observed stopping separately.
 - When a plant paid a fixed price stands at a price of zero, look for an instruction or a fault first: stopping for the price would cost it money. Where support is on no public record, ask the office: "Piyasa fiyatı sıfırken santrali durdurursanız gelir kaybeder misiniz?"
 - Show the cost of an error as the plant's own only where the plant carries it. Promise an unlicensed owner neither market savings nor that an error is free.
 - For 2027 distinguish the 300 kWh supplier-choice limit (RG 2026/12/20261227-4.pdf, 15162 arts. 1–2) from last-resort supply thresholds (RG 2026/10/20261031-9.pdf, 15005 art. 1). In an industrial zone check its own distribution table (RG 2026/12/20261227-3.pdf, 15143).
@@ -82,7 +83,7 @@ The person who enters an outage is often not the one who files the plan: name wh
 
 ## Sources
 M = mevzuat.gov.tr consolidated text, by number; RG = resmigazete.gov.tr/eskiler/.
-- [YEK] M 18907. [LÜY] M 31502. [LIC] M 18985. [7667] RG 2018/02/20180206-7.pdf. [11415] RG 2026/06/20260613-3.pdf
+- [YEK] M 18907. [LÜY] M 31502. [LIC] M 18985. [7667] RG 2018/02/20180206-7.pdf. [11415] RG 2026/06/20260613-3.pdf. [14681] RG 2026/06/20260620-22.pdf p.6 LÜ-2. [14204] RG 2025/12/20251231M6-13.pdf p.16
 - [YEKA] M 22923, 14(2); tender papers on enerji.gov.tr
 
 ## Dual-axis declarations

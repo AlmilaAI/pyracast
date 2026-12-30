@@ -511,7 +511,7 @@ def _first_email_step(mail: OutboundMail) -> EventMessage | None:
     return EventMessage(
         tenant_id,
         title,
-        _("The daily forecast email starts only once this is done."),
+        _("Complete this step to start receiving forecast emails."),
         steps,
     )
 

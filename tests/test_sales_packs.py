@@ -30,11 +30,9 @@ from pyracast.epias import TIMEZONE as MARKET_ZONE
 from pyracast.error_cost import (
     DeviationTerms,
     Direction,
-    HourPrices,
     ImbalanceTerms,
+    PriceLimits,
     PriceSteps,
-    deviation_cost,
-    imbalance_cost,
 )
 from pyracast.errors import DomainError, ErrorCode, ForbiddenError
 from pyracast.hosted_weather.models import SatelliteLightDay
@@ -50,12 +48,15 @@ from pyracast.metering.market_price_models import (
     PriceSeries,
     SystemDirection,
 )
-from pyracast.method_forecasts.morning_reads import morning_forecast_days
+from pyracast.method_forecasts.kgup_reads import kgup_forecast_days
 from pyracast.method_forecasts.stored_light import stored_satellite_light
+from pyracast.outreach.comparisons import compare_plant
+from pyracast.outreach.customer_proof_payload import customer_pack_payload
+from pyracast.outreach.customer_proof_render import render_customer_proof_html
 from pyracast.outreach.pack_copy import (
     ANNUAL_ENERGY_UNKNOWN_NOTE,
-    CUTOFF_CAVEAT,
     ERROR_COST_CAVEAT,
+    FORECAST_NOTE,
     NON_BINDING_PRICE_NOTE,
     TRIAL_INTERIM_TITLE,
     TRIAL_REVIEW_TITLE,
@@ -120,7 +121,7 @@ from pyracast.plants.capacity import (
     record_capacity,
 )
 from pyracast.plants.error_cost_month import ErrorCostDayRates, MarketHourPrice, UsedRule
-from pyracast.plants.models import CapacityOrigin
+from pyracast.plants.models import CapacityOrigin, Plant
 from tests.support.api import verified_admin
 from tests.support.compared_month import (
     DAYS,
@@ -128,10 +129,12 @@ from tests.support.compared_month import (
     ComparedPlant,
     energies,
     planned_plant,
+    published,
     record_settlement_receipt,
 )
 from tests.support.domain import NOW, make_system
 from tests.support.incidents import incident as record_incident
+from tests.support.invariants import stored_again
 from tests.support.series_reads import HOUR, SeriesReads
 from tests.support.series_reads import series_reads_fixture as series_reads_fixture
 from tests.support.step_up import with_proof
@@ -143,12 +146,14 @@ INTERIM_NOW = datetime(2026, 11, 10, 10, 0, tzinfo=MARKET_ZONE).astimezone(UTC)
 STEPPED_SHORT = ImbalanceTerms(
     Decimal("0.06"),
     Decimal("0.03"),
-    PriceSteps(Decimal("100"), Decimal("100"), Decimal("4500"), Decimal("1.05")),
+    PriceSteps(Decimal("100"), Decimal("100"), Decimal("1.05")),
+    PriceLimits(Decimal(0), Decimal(4500), Decimal(4500)),
 )
 STEPPED_SURPLUS = ImbalanceTerms(
     Decimal("0.03"),
     Decimal("0.06"),
-    PriceSteps(Decimal("100"), Decimal("100"), Decimal("4500"), Decimal("1.05")),
+    PriceSteps(Decimal("100"), Decimal("100"), Decimal("1.05")),
+    PriceLimits(Decimal(0), Decimal(4500), Decimal(4500)),
 )
 DEV_2026 = DeviationTerms(Decimal("0.08"), Decimal("0.05"), Decimal("750"))
 
@@ -844,21 +849,15 @@ def test_evaluate_paired_costs_exact_money1_math_and_exclusion_buckets() -> None
     assert summary.any_rate_not_final is True
     assert summary.non_final_year == 2026
 
-    # Verify independent MONEY1 exact arithmetic for h1:
-    hp = HourPrices(Decimal("2000"), Decimal("2500"), Direction.SHORT)
-    expected_fc_imb = imbalance_cost(Decimal("10"), Decimal("11"), hp, STEPPED_SHORT)
-    expected_fc_kupst = deviation_cost(Decimal("10"), Decimal("11"), hp, DEV_2026)
-    expected_plan_imb = imbalance_cost(Decimal("10"), Decimal("13"), hp, STEPPED_SHORT)
-    expected_plan_kupst = deviation_cost(Decimal("10"), Decimal("13"), hp, DEV_2026)
+    # Shortfall costs 2500 * 1.06 - 2000 = 650 TL/MWh. Charge 125 TL/MWh
+    # beyond 8% of the reference, on 0.12 and 1.96 MWh respectively.
     assert summary.forecast is not None
     assert summary.plan is not None
-    assert summary.forecast.imbalance_tl == expected_fc_imb.quantize(Decimal("0.01"))
-    assert summary.forecast.kupst_tl == expected_fc_kupst.quantize(Decimal("0.01"))
-    assert summary.plan.imbalance_tl == expected_plan_imb.quantize(Decimal("0.01"))
-    assert summary.plan.kupst_tl == expected_plan_kupst.quantize(Decimal("0.01"))
-    assert summary.delta_tl == (
-        (expected_fc_imb + expected_fc_kupst) - (expected_plan_imb + expected_plan_kupst)
-    ).quantize(Decimal("0.01"))
+    assert summary.forecast.imbalance_tl == Decimal("650.00")
+    assert summary.forecast.kupst_tl == Decimal("15.00")
+    assert summary.plan.imbalance_tl == Decimal("1950.00")
+    assert summary.plan.kupst_tl == Decimal("245.00")
+    assert summary.delta_tl == Decimal("-1530.00")
 
     # Quarter-hour unsupported & rate-missing & non-Istanbul ineligible branches.
     qh_rates = ErrorCostDayRates(True, None, None, None, None, None, ())
@@ -918,11 +917,61 @@ def test_copy_helpers_cover_all_variants() -> None:
 # --- Real-PostgreSQL integration tests ---
 
 
+def _check_common_hours(result: EvidencePack, admin: User, plant: Plant, scope: PackScope) -> None:
+    trial = build_trial_pack(
+        Platform(admin),
+        scope,
+        TrialRequest(annual_price_tl=Decimal("84000"), month="2026-10"),
+        now=REVIEW_NOW,
+    )
+    assert isinstance(trial, TrialPack)
+    plant.refresh_from_db()
+    compared = compare_plant(plant, REVIEW_NOW)
+    period = compared.figures.month
+    frozen = compared.freeze(period)
+    proof = customer_pack_payload(result)
+    assert proof["status"] == "ready"
+    assert html_lib.unescape(render_customer_proof_html(proof)).count(FORECAST_NOTE) == 1
+    assert frozen.statement["origin"] in FORECAST_NOTE
+    assert frozen.statement["blocks"][0]["forecast_label"] == "KGÜP tahmini"
+    counted = {h.start: h.forecast_mwh for h in result.hours if h.paired_with_plan}
+    assert counted == {h.start: h.forecast_mwh for h in trial.hours if h.paired_with_plan}
+    assert counted == {h.start: h.forecast for h in period.counted}
+    assert len(counted) == result.coverage.paired_hours == trial.trial_run.paired_plan_hours
+    expected = Decimal(0)
+    planned = Decimal(0)
+    for start, value in counted.items():
+        local = start.astimezone(MARKET_ZONE)
+        error = 6 if local.day == 1 else 1 + (local.day - 1) % 3
+        assert value == energies(error).get(local.hour, 0)
+        expected += abs(energies(error).get(local.hour, 0) - energies().get(local.hour, 0))
+        planned += abs(energies(4).get(local.hour, 0) - energies().get(local.hour, 0))
+    assert period.errors.ours == expected
+    assert period.errors.plan == planned
+    assert period.mean_error.quantize(Decimal("0.001")) == result.forecast_mae_mwh
+    assert period.mean_plan_error.quantize(Decimal("0.001")) == result.kgup_mae_mwh
+    assert Decimal(proof["metrics"]["forecast_mae_mwh"]) == trial.trial_run.paired_forecast_mae_mwh
+    assert Decimal(proof["metrics"]["kgup_mae_mwh"]) == trial.trial_run.kgup_mae_mwh
+    assert trial.costs.delta_tl == result.costs.delta_tl
+    assert proof["costs"]["forecast_minus_plan_tl"] == str(result.costs.delta_tl)
+    for table in (bytes(frozen.table), trial_pack_workbook(trial), evidence_pack_workbook(result)):
+        hours = openpyxl.load_workbook(io.BytesIO(table))["Saatler"]
+        headers = [cell.value for cell in hours[1]]
+        assert headers[2:4] == ["KGÜP (MWh)", "KGÜP tahmini (MWh)"]
+        assert "Tahminin zamanı" not in headers
+        assert hours.max_row == len(counted) + 1
+        for at, _, _, energy, *_ in hours.iter_rows(min_row=2, values_only=True):
+            assert isinstance(at, datetime)
+            assert counted[at.replace(tzinfo=MARKET_ZONE)] == energy
+
+
 @pytest.mark.django_db(transaction=True)
 def test_clean_settled_internal_st1_plant_generates_consistent_evidence_html_json_xlsx(
     series_reads: SeriesReads,
 ) -> None:
     plant_fixture = _setup_clean_october_plant(series_reads, is_internal=True)
+    plant_fixture.issue(OCTOBER, energies(6), clock=time(15, 29))
+    plant_fixture.issue(OCTOBER, energies(), clock=time(15, 30))
     _, admin = verified_admin()
     plant = plant_fixture.read.plant
     scope = PackScope(
@@ -951,18 +1000,18 @@ def test_clean_settled_internal_st1_plant_generates_consistent_evidence_html_jso
     assert result.costs.delta_tl < 0
 
     payload = evidence_pack_payload(result)
-    assert payload["schema_version"] == 1
+    assert payload["schema_version"] == 2
     assert payload["status"] == "ready"
     assert payload["metrics"]["forecast_mae_mwh"] == str(result.forecast_mae_mwh)
-    assert payload["review"]["cutoff_caveat"] == CUTOFF_CAVEAT
+    assert payload["review"]["cutoff_caveat"] == FORECAST_NOTE
     assert payload["costs"]["caveat"] == ERROR_COST_CAVEAT
 
     html = html_lib.unescape(render_evidence_html(result))
-    assert CUTOFF_CAVEAT in html
+    assert FORECAST_NOTE in html
     assert ERROR_COST_CAVEAT in html
-    assert "İlk plana göre en iyi 3 gün" in html
-    assert "Pyracast'ın en çok yanıldığı 3 gün" in html
-    assert "Pyracast'ın en çok yanıldığı 3 saat" in html
+    assert "KGÜP'e göre en iyi 3 gün" in html
+    assert "Tahmin hatasının en yüksek olduğu 3 gün" in html
+    assert "Tahmin hatasının en yüksek olduğu 3 saat" in html
     assert "Nihai bildirim tarihinden sonra okunan UEVM" in html
 
     wb_bytes = evidence_pack_workbook(result)
@@ -971,9 +1020,17 @@ def test_clean_settled_internal_st1_plant_generates_consistent_evidence_html_jso
     assert wb.sheetnames == ["Özet", "Saatler"]
     summary = {row[0]: row[1] for row in wb["Özet"].iter_rows(min_row=2, values_only=True)}
     assert (
-        Decimal(str(summary["Ortalama saatlik hata, Pyracast (MWh)"])).quantize(Decimal("0.001"))
+        summary["Hata"]
+        == "Saatlik üretim ile KGÜP tahmini veya KGÜP arasındaki farkın mutlak değeri"
+    )
+    assert (
+        Decimal(str(summary["Ortalama saatlik hata, KGÜP tahmini (MWh)"])).quantize(
+            Decimal("0.001")
+        )
         == result.forecast_mae_mwh
     )
+
+    _check_common_hours(result, admin, plant, scope)
 
     # With explicit final confirmation reference, status upgrades to FINAL_CONFIRMED.
     confirmed = build_evidence_pack(
@@ -1156,7 +1213,7 @@ def test_evidence_pack_refuses_clock_shift_replay_only_zero_run_and_unsupported_
 
 
 @pytest.mark.django_db(transaction=True)
-def test_morning_forecast_days_distinguishes_on_time_late_recalculated_and_missing(
+def test_kgup_forecast_days_distinguishes_on_time_late_recalculated_and_missing(
     series_reads: SeriesReads,
 ) -> None:
     plant_fixture = planned_plant(series_reads)
@@ -1166,11 +1223,11 @@ def test_morning_forecast_days_distinguishes_on_time_late_recalculated_and_missi
     d_recalc = date(2026, 10, 3)
     d_missing = date(2026, 10, 4)
 
-    plant_fixture.issue(d_on_time, energies(1), clock=time(9, 0))
-    plant_fixture.issue(d_late, energies(1), clock=time(9, 30))
+    plant_fixture.issue(d_on_time, energies(1), clock=time(15, 29))
+    plant_fixture.issue(d_late, energies(1), clock=time(15, 30))
     plant_fixture.recalculate(d_recalc, energies(1))
 
-    result = morning_forecast_days(plant.pk, d_on_time, d_missing, REVIEW_NOW)
+    result = kgup_forecast_days(plant, d_on_time, d_missing, REVIEW_NOW)
     assert result[d_on_time].status == "live_on_time"
     assert bool(result[d_on_time].forecast)
     assert result[d_late].status == "live_late"
@@ -1235,7 +1292,7 @@ def test_cfo_trial_pack_breakeven_settlement_protocol_and_formats(
     html_interim = html_lib.unescape(render_trial_html(interim))
     assert TRIAL_INTERIM_TITLE in html_interim
     assert NON_BINDING_PRICE_NOTE in html_interim
-    assert CUTOFF_CAVEAT in html_interim
+    assert FORECAST_NOTE in html_interim
 
     # After review day with annualized period + capacity override.
     review = build_trial_pack(
@@ -1270,6 +1327,9 @@ def test_cfo_trial_pack_breakeven_settlement_protocol_and_formats(
     assert trial_pack_filename(review).endswith(".xlsx")
     wb = openpyxl.load_workbook(io.BytesIO(wb_bytes))
     assert wb.sheetnames == ["Özet", "Saatler"]
+
+    summary = {row[0]: row[1] for row in wb["Özet"].iter_rows(min_row=2, values_only=True)}
+    assert "Kullanılabilir tahmin yok (gün)" in summary
 
     # Unknown annual energy omits breakeven honestly.
     unknown_energy = build_trial_pack(
@@ -1852,8 +1912,6 @@ def test_remaining_pure_branches_for_costs_metrics_render_and_workbook() -> None
             live_late_days=1,
             recalculated_days=1,
             missing_forecast_days=1,
-            cutoff_local="09.00",
-            kgup_deadline_local="15.30",
         ),
         coverage=CoverageSummary(2, 2, 1, 1, Decimal("50.0"), 1, Decimal("50.0"), {}),
         forecast_mae_mwh=Decimal("1.000"),
@@ -1917,8 +1975,9 @@ def test_remaining_pure_branches_for_costs_metrics_render_and_workbook() -> None
     )
     ev_html = render_evidence_html(ev_pack)
     assert "sonradan hesaplanmış" in ev_html
-    assert "09.00" in ev_html
-    assert "önceden hazırlanmış tahminimiz yok" in ev_html
+    assert "15:30" in ev_html
+    assert "09.00" not in ev_html
+    assert "kullanılabilir KGÜP tahmini yok" in ev_html
     ev_wb = openpyxl.load_workbook(io.BytesIO(evidence_pack_workbook(ev_pack)))
     ev_summary = {row[0]: row[1] for row in ev_wb["Özet"].iter_rows(min_row=2, values_only=True)}
     assert ev_summary["Piyasa oranları"] == "Henüz kesinleşmedi"
@@ -1972,11 +2031,29 @@ def test_remaining_pure_branches_for_costs_metrics_render_and_workbook() -> None
         hours=ev_pack.hours,
     )
     assert "MWp panel gücü" in render_trial_html(tr_pack)
-    assert trial_pack_workbook(tr_pack)
+    partial = replace(
+        tr_pack,
+        hours=(
+            _make_hour(day1, 9, actual="10", forecast="10", plan=None),
+            _make_hour(day1, 10, actual="10", forecast="13", plan="12"),
+        ),
+        trial_run=replace(
+            tr_pack.trial_run,
+            paired_hours=2,
+            forecast_mae_mwh=Decimal("1.500"),
+            paired_forecast_mae_mwh=Decimal("3.000"),
+        ),
+    )
+    sheet = openpyxl.load_workbook(io.BytesIO(trial_pack_workbook(partial)))["Özet"]
+    facts = {key: value for key, value in sheet.iter_rows(min_row=2, values_only=True)}
+    assert facts["Ortalama saatlik hata, KGÜP tahmini (MWh)"] == 1.5
+    assert facts["KGÜP ile karşılaştırılan saat"] == 1
+    assert facts["Aynı saatlerde ortalama hata, KGÜP tahmini (MWh)"] == 3
+    assert facts["Aynı saatlerde ortalama hata, KGÜP (MWh)"] == 2
 
 
 @pytest.mark.django_db(transaction=True)
-def test_edge_cases_for_evidence_trial_clock_12m_settled_and_morning_reads(
+def test_edge_cases_for_evidence_trial_clock_12m_settled_and_kgup_reads(
     series_reads: SeriesReads,
 ) -> None:
     from pyracast.incidents.evidence import IncidentEvidence
@@ -2199,22 +2276,12 @@ def test_edge_cases_for_evidence_trial_clock_12m_settled_and_morning_reads(
             None,
         )
 
-    # 7) morning_forecast_days: provisional forecast at 09:00 and empty hourly figure fallback.
-    with patch(
-        "pyracast.method_forecasts.morning_reads.provisional_record_days",
-        return_value=5,
-    ):
-        prov_fc = morning_forecast_days(plant.pk, OCTOBER, OCTOBER, REVIEW_NOW)
-        assert prov_fc[OCTOBER].status == "missing"
-    with patch(
-        "pyracast.method_forecasts.morning_reads.issued_hourly_forecast",
-        return_value={},
-    ):
-        empty_fc = morning_forecast_days(plant.pk, OCTOBER, OCTOBER, REVIEW_NOW)
-        assert empty_fc[OCTOBER].status == "missing"
+    with patch("pyracast.method_forecasts.kgup_reads.provisional_record_days", return_value=5):
+        prov_fc = kgup_forecast_days(plant, OCTOBER, OCTOBER, REVIEW_NOW)
+        assert prov_fc[OCTOBER].status == "provisional_forecast"
 
     # 8) read_period_snapshot with a live_late day increments live_late_days.
-    plant_fixture.issue(OCTOBER, energies(1), clock=time(9, 30))
+    plant_fixture.issue(OCTOBER, energies(1), clock=time(15, 30))
     MethodIssue.objects.filter(
         plant=plant,
         target_date=OCTOBER,
@@ -2513,8 +2580,8 @@ def test_review_regressions_h1_h2_h7_l3_on_real_postgres(
     d_d2_plus_late = date(2026, 11, 3)
     plant_fixture.issue(d_only_d2, energies(1), clock=time(8, 0), days_before=2)
     plant_fixture.issue(d_d2_plus_late, energies(1), clock=time(8, 0), days_before=2)
-    plant_fixture.issue(d_d2_plus_late, energies(1), clock=time(9, 30), days_before=1)
-    h1_days = morning_forecast_days(plant.pk, d_only_d2, d_d2_plus_late, REVIEW_NOW)
+    plant_fixture.issue(d_d2_plus_late, energies(1), clock=time(15, 30), days_before=1)
+    h1_days = kgup_forecast_days(plant, d_only_d2, d_d2_plus_late, REVIEW_NOW)
     assert h1_days[d_only_d2].status == "missing"
     assert h1_days[d_d2_plus_late].status == "live_late"
 
@@ -2582,3 +2649,68 @@ def test_review_regressions_h1_h2_h7_l3_on_real_postgres(
     )
     assert isinstance(future_default, PackRefused)
     assert future_default.refusals[0].code == PackRefusalCode.HOLIDAY_CALENDAR_UNKNOWN
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(("forecast", "plan"), [("8", "10"), ("10", "8"), ("10", "11")])
+def test_one_ambiguous_shortage_excludes_both_references_from_the_pack(
+    forecast: str, plan: str
+) -> None:
+    day = date(2027, 1, 1)
+    hour = _make_hour(day, 9, actual="9", forecast=forecast, plan=plan)
+    result = evaluate_paired_costs(
+        [hour],
+        timezone_name=MARKET_ZONE.key,
+        first_day=day,
+        last_day=day,
+        regime_rows=(),
+        capacity_rows=(),
+        prices={hour.start: MarketHourPrice(Decimal(7500), Decimal(6000), Direction.SURPLUS)},
+    )
+    assert result.priced_hours == 0
+    assert result.unpriced_by_reason == {"ambiguous_ceiling": 1}
+    assert result.forecast is None
+    assert result.plan is None
+    assert result.delta_tl is None
+
+
+@pytest.mark.django_db(transaction=True)
+def test_trial_without_plans_separates_unusable_forecasts_and_omits_plan_metrics(
+    series_reads: SeriesReads,
+) -> None:
+    fixture = planned_plant(series_reads)
+    plant = series_reads.plant
+    # The fixture has plans only for October.
+    for number in (1, 2, 3):
+        day = date(2026, 11, number)
+        fixture.measure(day, energies())
+        at = datetime.combine(day - timedelta(days=1), time(11), MARKET_ZONE)
+        issue = series_reads.issue(
+            (day - NOW.date()).days, slot_at=at, issued_at=at, power_mw=20, damage=number == 2
+        )
+        if number == 3:
+            stored_again(issue, diagnostics={"method": {"record_days": 13}})
+        published(issue)
+
+    trial = build_trial_pack(
+        Member(series_reads.system.member),
+        PackScope(plant.region.tenant_id, plant.pk),
+        TrialRequest(annual_price_tl=Decimal("84000"), month="2026-11"),
+        now=datetime(2026, 12, 20, tzinfo=UTC),
+    )
+    assert isinstance(trial, TrialPack)
+    assert trial.trial_run.paired_days == 1
+    assert trial.trial_run.paired_plan_hours == 0
+    assert trial.trial_run.missed_days == 29
+    assert {(hour.day.day, hour.left_out_reason) for hour in trial.hours if hour.day.day <= 3} == {
+        (1, None),
+        (2, "invalid_forecast"),
+        (3, "provisional_forecast"),
+    }
+
+    sheet = openpyxl.load_workbook(io.BytesIO(trial_pack_workbook(trial)))["Özet"]
+    summary = {key: value for key, value in sheet.iter_rows(min_row=2, values_only=True)}
+    assert summary["Ortalama saatlik hata, KGÜP tahmini (MWh)"] is not None
+    assert "KGÜP" not in summary
+    assert "KGÜP ile karşılaştırılan saat" not in summary
+    assert "Aynı saatlerde ortalama hata, KGÜP (MWh)" not in summary

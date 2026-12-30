@@ -185,7 +185,8 @@ def test_the_page_proposes_the_silent_plants_and_the_administrator(
     ]
     html = response.content.decode()
     assert (
-        "Plants calculated first for the 09:00 email: 1 now, 4 with those suggested here." in html
+        "Plants calculated first for the earliest email slot: 1 now, 4 with those suggested here."
+        in html
     )
     assert "aggregator.example" not in html
     assert len(re.findall(r'<input type="checkbox" name="plant"[^>]* disabled>', html)) == 1

@@ -67,7 +67,10 @@ function HourCard({
     const ptf = formatPriceTl(hour.ptf, locale);
     const smf = formatPriceTl(hour.smf, locale);
     const dir = hour.direction ? t(`direction_${hour.direction}`) : null;
-    const isCalculated = hour.group !== "not_calculated";
+    const isCalculated =
+        hour.group !== "not_calculated" ||
+        hour.plan_kupst_tl != null ||
+        hour.forecast_kupst_tl != null;
 
     const hasForecastSum =
         hour.forecast_imbalance_tl != null || hour.forecast_kupst_tl != null;
@@ -499,6 +502,8 @@ export function ErrorCostDayView({
                                                     )}
                                                     {(hour.group ===
                                                         "compared" ||
+                                                        hour.forecast_kupst_tl !=
+                                                            null ||
                                                         !showPlan) && (
                                                         <div className="error-cost-cell-pair">
                                                             <span className="fine">

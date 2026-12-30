@@ -1,5 +1,5 @@
+import { invalidPrice } from "@/lib/market-rules";
 import {
-    kupstOfHour,
     type Charge,
     type Hour,
     type PlantKind,
@@ -11,8 +11,6 @@ import {
     type InputProblem,
 } from "@/features/public-site/kupst-input";
 import { formatInputNumber } from "@/features/public-site/number-input";
-import { noon } from "../day-range";
-import { exampleEnergy } from "./model";
 import type { MarketHour } from "../market-days";
 
 export type PasteProblem =
@@ -26,11 +24,13 @@ export const pasteProblems = {
 } as const;
 
 export type PasteFallback = {
+    limits?: KupstRules["limits"];
     day?:
-        | readonly Pick<
+        | readonly (Pick<
               MarketHour,
               "hour" | "dayAheadPrice" | "systemMarginalPrice"
-          >[]
+          > &
+              Partial<Pick<MarketHour, "direction">>)[]
         | null;
     uniform?: { dayAheadPrice: number; systemMarginalPrice: number } | null;
 };
@@ -60,11 +60,11 @@ export function readPasteDay(
 ):
     | { hours: Hour[]; priceSource?: "day" | "uniform" }
     | { partial: number }
-    | { problem: PasteProblem; row?: number } {
+    | { problem: PasteProblem; row?: number; field?: string } {
     const lines = dayRows(text);
     const two = lines[0]?.length === 2;
     const rows = two && isTwoColumnHeader(lines[0]!) ? lines.slice(1) : lines;
-    const read = readRows(rows, kind, two ? 2 : 4);
+    const read = readRows(rows, kind, two ? 2 : 4, fallback.limits);
     if ("problem" in read)
         return read.problem === "fourColumns"
             ? { ...read, problem: "twoOrFourColumns" }
@@ -79,35 +79,23 @@ export function readPasteDay(
             ? fallback.day?.find((m) => m.hour === hour)
             : fallback.uniform;
         if (price) {
+            const field =
+                fallback.limits &&
+                invalidPrice(
+                    price,
+                    fallback.limits,
+                    full &&
+                        "direction" in price &&
+                        price.direction === "balanced",
+                );
+            if (field)
+                return { problem: "priceOutOfRange", field, row: hour + 1 };
             row.dayAheadPrice = price.dayAheadPrice;
             row.systemMarginalPrice = price.systemMarginalPrice;
         } else if (row.planMwh || row.producedMwh)
             return { problem: "nightPriceMissing", row: hour + 1 };
     }
     return { hours, priceSource: full ? "day" : "uniform" };
-}
-
-export function samplePaste(prices: readonly MarketHour[] | null): string {
-    const twoCol = Boolean(prices?.length);
-    return Array.from({ length: 24 }, (_, h) => {
-        const { planMwh, producedMwh } = exampleEnergy(h, {
-            mode: "surprise",
-            centre: noon,
-        });
-        return (twoCol ? [planMwh, producedMwh] : [planMwh, producedMwh, 0, 0])
-            .map(formatInputNumber)
-            .join("\t");
-    }).join("\n");
-}
-
-export function selectedRow(hours: Hour[], rules: KupstRules) {
-    const costs = hours.map((hour) => kupstOfHour(hour, rules).amount);
-    const max = Math.max(...costs);
-    if (max > 0) return costs.indexOf(max);
-    return Math.max(
-        0,
-        hours.findIndex((hour) => hour.planMwh !== 0 || hour.producedMwh !== 0),
-    );
 }
 
 export function csv(charges: Charge[]) {

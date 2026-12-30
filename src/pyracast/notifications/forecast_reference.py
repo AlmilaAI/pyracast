@@ -158,7 +158,7 @@ def _select_live_source(plant: Plant, day: date, now: datetime, basis: str) -> R
         selected = _reference_from_rows(kind, pins.get(kind))
         if selected is not None:
             return selected
-    kgup = kgup_forecast_days(plant, day, day, now)[day]
+    kgup = kgup_forecast_days(plant, day, day, now, allow_partial=True)[day]
     if (
         kgup.status == "live_on_time"
         and kgup.selected is not None

@@ -1890,19 +1890,6 @@
               "value": "100.000000"
             },
             {
-              "article": "madde 1 (geçici madde 1/5)",
-              "code": "market.priceCeiling",
-              "decision_first_day": "2026-04-04",
-              "decision_title": "14459 sayılı Kurul Kararı (Resmî Gazete 03.04.2026, 33213)",
-              "from_day": "2026-11-01",
-              "gazette_url": "https://www.resmigazete.gov.tr/eskiler/2026/04/20260403-12.pdf",
-              "is_final": true,
-              "title": "Maximum offer price",
-              "to_day": "2026-11-08",
-              "unit": "TL/MWh",
-              "value": "4500.000000"
-            },
-            {
               "article": "madde 17 (Yönetmelik 110/1-2)",
               "code": "imbalance.ceilingStep",
               "decision_first_day": "2026-01-01",
@@ -1914,6 +1901,32 @@
               "to_day": "2026-11-08",
               "unit": "ratio",
               "value": "0.050000"
+            },
+            {
+              "article": "madde 1 (geçici madde 1/5)",
+              "code": "market.priceFloor",
+              "decision_first_day": "2026-04-04",
+              "decision_title": "14459 sayılı Kurul Kararı (Resmî Gazete 03.04.2026, 33213)",
+              "from_day": "2026-11-01",
+              "gazette_url": "https://www.resmigazete.gov.tr/eskiler/2026/04/20260403-12.pdf",
+              "is_final": true,
+              "title": "Minimum offer price",
+              "to_day": "2026-11-08",
+              "unit": "TL/MWh",
+              "value": "0.000000"
+            },
+            {
+              "article": "madde 1 (geçici madde 1/5)",
+              "code": "market.priceCeiling",
+              "decision_first_day": "2026-04-04",
+              "decision_title": "14459 sayılı Kurul Kararı (Resmî Gazete 03.04.2026, 33213)",
+              "from_day": "2026-11-01",
+              "gazette_url": "https://www.resmigazete.gov.tr/eskiler/2026/04/20260403-12.pdf",
+              "is_final": true,
+              "title": "Day-ahead price ceiling (PTF)",
+              "to_day": "2026-11-08",
+              "unit": "TL/MWh",
+              "value": "4500.000000"
             },
             {
               "article": "Madde 1–3",
@@ -2319,12 +2332,16 @@
                 "100 TL/MWh — Dengeleme ve Uzlaştırma Yönetmeliği değişikliği (Resmî Gazete 29.12.2025, 33122), madde 17 (Yönetmelik 110/1-2)"
               ],
               [
-                "Maximum offer price",
-                "4500 TL/MWh — 14459 sayılı Kurul Kararı (Resmî Gazete 03.04.2026, 33213), madde 1 (geçici madde 1/5)"
-              ],
-              [
                 "Increase at the ceiling",
                 "5% — Dengeleme ve Uzlaştırma Yönetmeliği değişikliği (Resmî Gazete 29.12.2025, 33122), madde 17 (Yönetmelik 110/1-2)"
+              ],
+              [
+                "Minimum offer price",
+                "0 TL/MWh — 14459 sayılı Kurul Kararı (Resmî Gazete 03.04.2026, 33213), madde 1 (geçici madde 1/5)"
+              ],
+              [
+                "Day-ahead price ceiling (PTF)",
+                "4500 TL/MWh — 14459 sayılı Kurul Kararı (Resmî Gazete 03.04.2026, 33213), madde 1 (geçici madde 1/5)"
               ],
               [
                 "Shortage (k) · system short",
@@ -2633,7 +2650,7 @@
               ],
               [
                 "Forecast",
-                "Past days show the morning-before forecast; today and later show the latest forecast.",
+                "Past days show the day-ahead forecast. Today and later show the current forecast.",
                 null,
                 null,
                 null,
@@ -6008,19 +6025,6 @@
               "value": "100.000000"
             },
             {
-              "article": "madde 1 (geçici madde 1/5)",
-              "code": "market.priceCeiling",
-              "decision_first_day": "2026-04-04",
-              "decision_title": "14459 sayılı Kurul Kararı (Resmî Gazete 03.04.2026, 33213)",
-              "from_day": "2026-11-01",
-              "gazette_url": "https://www.resmigazete.gov.tr/eskiler/2026/04/20260403-12.pdf",
-              "is_final": true,
-              "title": "Maximum offer price",
-              "to_day": "2026-11-08",
-              "unit": "TL/MWh",
-              "value": "4500.000000"
-            },
-            {
               "article": "madde 17 (Yönetmelik 110/1-2)",
               "code": "imbalance.ceilingStep",
               "decision_first_day": "2026-01-01",
@@ -6032,6 +6036,32 @@
               "to_day": "2026-11-08",
               "unit": "ratio",
               "value": "0.050000"
+            },
+            {
+              "article": "madde 1 (geçici madde 1/5)",
+              "code": "market.priceFloor",
+              "decision_first_day": "2026-04-04",
+              "decision_title": "14459 sayılı Kurul Kararı (Resmî Gazete 03.04.2026, 33213)",
+              "from_day": "2026-11-01",
+              "gazette_url": "https://www.resmigazete.gov.tr/eskiler/2026/04/20260403-12.pdf",
+              "is_final": true,
+              "title": "Minimum offer price",
+              "to_day": "2026-11-08",
+              "unit": "TL/MWh",
+              "value": "0.000000"
+            },
+            {
+              "article": "madde 1 (geçici madde 1/5)",
+              "code": "market.priceCeiling",
+              "decision_first_day": "2026-04-04",
+              "decision_title": "14459 sayılı Kurul Kararı (Resmî Gazete 03.04.2026, 33213)",
+              "from_day": "2026-11-01",
+              "gazette_url": "https://www.resmigazete.gov.tr/eskiler/2026/04/20260403-12.pdf",
+              "is_final": true,
+              "title": "Day-ahead price ceiling (PTF)",
+              "to_day": "2026-11-08",
+              "unit": "TL/MWh",
+              "value": "4500.000000"
             },
             {
               "article": "Madde 1–3",
@@ -6437,12 +6467,16 @@
                 "100 TL/MWh — Dengeleme ve Uzlaştırma Yönetmeliği değişikliği (Resmî Gazete 29.12.2025, 33122), madde 17 (Yönetmelik 110/1-2)"
               ],
               [
-                "Maximum offer price",
-                "4500 TL/MWh — 14459 sayılı Kurul Kararı (Resmî Gazete 03.04.2026, 33213), madde 1 (geçici madde 1/5)"
-              ],
-              [
                 "Increase at the ceiling",
                 "5% — Dengeleme ve Uzlaştırma Yönetmeliği değişikliği (Resmî Gazete 29.12.2025, 33122), madde 17 (Yönetmelik 110/1-2)"
+              ],
+              [
+                "Minimum offer price",
+                "0 TL/MWh — 14459 sayılı Kurul Kararı (Resmî Gazete 03.04.2026, 33213), madde 1 (geçici madde 1/5)"
+              ],
+              [
+                "Day-ahead price ceiling (PTF)",
+                "4500 TL/MWh — 14459 sayılı Kurul Kararı (Resmî Gazete 03.04.2026, 33213), madde 1 (geçici madde 1/5)"
               ],
               [
                 "Shortage (k) · system short",
@@ -6751,7 +6785,7 @@
               ],
               [
                 "Forecast",
-                "Past days show the morning-before forecast; today and later show the latest forecast.",
+                "Past days show the day-ahead forecast. Today and later show the current forecast.",
                 null,
                 null,
                 null,
