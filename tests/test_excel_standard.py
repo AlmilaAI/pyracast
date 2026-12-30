@@ -485,8 +485,6 @@ def _build_server_evidence_pack() -> bytes:
             live_late_days=0,
             recalculated_days=0,
             missing_forecast_days=0,
-            cutoff_local="09.00",
-            kgup_deadline_local="15.30",
         ),
         coverage=CoverageSummary(
             period_days=30,
@@ -580,8 +578,6 @@ def _build_server_trial_pack() -> bytes:
             live_late_days=0,
             recalculated_days=0,
             missing_forecast_days=0,
-            cutoff_local="09.00",
-            kgup_deadline_local="15.30",
         ),
         breakeven=BreakevenSummary(
             annual_price_tl=Decimal("120000.00"),

@@ -90,7 +90,12 @@ class PeriodRow:
         if not self.sendable:
             return ""
         plan, ours = map(number_format, shown_errors(self.period))
-        return _("KGÜP %(plan)s, we %(ours)s MWh") % {"plan": plan, "ours": ours}
+        line = (
+            _("KGÜP (production plan) %(plan)s, KGÜP forecast %(ours)s MWh")
+            if self.period.origin == Origin.ISSUED
+            else _("KGÜP (production plan) %(plan)s, recalculated forecast %(ours)s MWh")
+        )
+        return line % {"plan": plan, "ours": ours}
 
     @property
     def reason(self) -> str:

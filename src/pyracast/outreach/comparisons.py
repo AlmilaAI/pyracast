@@ -129,7 +129,7 @@ def last_month_of(plant: Plant, now: datetime, *, to_a_user: bool) -> Comparison
 
 _REASONS = {
     Reason.TWO_ORIGINS: gettext_lazy("Our forecasts began within this month."),
-    Reason.NO_PLAN: gettext_lazy("There is no first KGÜP to compare with."),
+    Reason.NO_PLAN: gettext_lazy("There is no KGÜP (production plan) to compare with."),
     Reason.CLOCK: gettext_lazy("The hours of the production data do not match the sun."),
     Reason.STOPPED: gettext_lazy(
         "In more than 2% of the hours at least 10% of the installed capacity, or a part of "
@@ -150,7 +150,7 @@ _GAPS = {
     LeftOut.CLOCK: gettext_lazy(
         "Production hours do not match the sun on %(gap)s of %(days)s days."
     ),
-    LeftOut.NO_PLAN: gettext_lazy("The first KGÜP is missing on %(gap)s of %(days)s days."),
+    LeftOut.NO_PLAN: gettext_lazy("KGÜP (production plan) is missing on %(gap)s of %(days)s days."),
     LeftOut.NO_FORECAST: gettext_lazy("Our forecast is missing on %(gap)s of %(days)s days."),
 }
 

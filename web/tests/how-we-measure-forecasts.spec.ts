@@ -36,7 +36,7 @@ test("Forecast-Freeze model preserves strict gate-lock path invariance, exact ze
         expect(pre0.revealWidth).toBe(0);
         expect(lock.revealWidth).toBe(0);
 
-        // Forecast SVG path stays byte-for-byte identical from Gate Lock through D 20:00
+        // Forecast SVG path stays byte-for-byte identical from KGÜP forecast through D 20:00
         for (let step = GATE_LOCK_STEP; step <= MAX_STEP; step++) {
             const state = evaluateScrubber(id, step);
             expect(state.isLocked).toBe(true);
@@ -166,7 +166,7 @@ test("how-we-measure-forecasts is SSR-readable without JavaScript, indexable, an
             /without hindsight|zero leakage|nothing replaces/i,
         );
         await expect(page.locator("header p").first()).toContainText(
-            "Published and sales accuracy figures score one forecast fixed at the declared morning cutoff",
+            "Sales reports use one KGÜP forecast per day.",
         );
         await expect(page.locator("#cutoff-discipline")).toContainText(
             "That choice happens after production is known",
@@ -175,7 +175,7 @@ test("how-we-measure-forecasts is SSR-readable without JavaScript, indexable, an
             "day calculated afterwards",
         );
         await expect(page.locator("#live-vs-replay")).toContainText(
-            "corrected plant records can change displayed values",
+            "history can change when someone corrects an outage",
         );
         for (const anchor of [
             "forecast-freeze",
@@ -210,7 +210,7 @@ test("how-we-measure-forecasts is SSR-readable without JavaScript, indexable, an
             "99.3% (0.07 MW)",
         );
         await expect(page.locator("main")).toContainText(
-            "never presented as a live “as-issued” forecast",
+            "We label these estimates separately. They never fill gaps in a live sales comparison.",
         );
 
         await expect(
@@ -257,9 +257,13 @@ test("how-we-measure-forecasts is SSR-readable without JavaScript, indexable, an
         expect(graph.some((node) => node["@type"] === "TechArticle")).toBe(
             true,
         );
-        expect(graph.some((node) => node["@type"] === "WebApplication")).toBe(
-            true,
+        const timeline = graph.find(
+            (node) => node["@type"] === "WebApplication",
         );
+        expect(timeline.name).toBe("From forecast updates to output");
+        expect(timeline.description).toContain("KGÜP forecast");
+        expect(timeline.description).toContain("15:30");
+        expect(timeline.description).toContain("live forecast keeps updating");
         expect(graph.some((node) => node["@type"] === "BreadcrumbList")).toBe(
             true,
         );
@@ -358,17 +362,25 @@ test("Forecast-Freeze scrubber enforces gate-lock invariance, zero-lookahead cli
     );
 
     // Verify all quick-jump chips meet >= 48x48px touch target requirement
-    for (const label of ["D-1 09:00", "Gate Lock", "D 12:00", "D 20:00"]) {
+    for (const label of [
+        "D-1 forecast",
+        "Update",
+        "KGÜP forecast",
+        "D 12:00",
+        "D 20:00",
+    ]) {
         const chip = page.getByRole("button", { name: label, exact: true });
         const box = (await chip.boundingBox())!;
         expect(box.width, `${label} width`).toBeGreaterThanOrEqual(48);
         expect(box.height, `${label} height`).toBeGreaterThanOrEqual(48);
     }
 
-    // Jump to pre-cutoff D-1 09:00 -> forecast is unlocked (18Z D-2)
-    await page.getByRole("button", { name: "D-1 09:00", exact: true }).click();
+    // Jump to pre-cutoff D-1 forecast -> forecast is unlocked (18Z D-2)
+    await page
+        .getByRole("button", { name: "D-1 forecast", exact: true })
+        .click();
     await expect(page.getByTestId("phase-badge")).toHaveText(
-        "Pre-cutoff · Updating",
+        "Current forecast",
     );
     await expect(page.getByTestId("gate-lock-line")).toHaveAttribute(
         "data-locked",
@@ -381,10 +393,16 @@ test("Forecast-Freeze scrubber enforces gate-lock invariance, zero-lookahead cli
         .getByTestId("forecast-path")
         .getAttribute("d");
 
-    // Jump to Gate Lock -> vertical lock snaps in, forecast freezes on 00Z pre-gate snapshot
-    await page.getByRole("button", { name: "Gate Lock", exact: true }).click();
+    await page.getByRole("button", { name: "Update", exact: true }).click();
+    await expect(page.getByTestId("forecast-path")).not.toHaveAttribute(
+        "d",
+        preCutoffPath!,
+    );
+    await page
+        .getByRole("button", { name: "KGÜP forecast", exact: true })
+        .click();
     await expect(page.getByTestId("phase-badge")).toHaveText(
-        "Gate locked · Forecast frozen",
+        "KGÜP forecast fixed",
     );
     await expect(page.getByTestId("gate-lock-line")).toHaveAttribute(
         "data-locked",
@@ -417,7 +435,7 @@ test("Forecast-Freeze scrubber enforces gate-lock invariance, zero-lookahead cli
 
     // Keyboard navigation: ArrowRight, ArrowLeft, Home, End
     const slider = page.getByRole("slider", {
-        name: "Forecast freeze timeline",
+        name: "KGÜP forecast and output timeline",
     });
     await slider.focus();
     await page.keyboard.press("ArrowRight");
@@ -431,7 +449,7 @@ test("Forecast-Freeze scrubber enforces gate-lock invariance, zero-lookahead cli
     await page.keyboard.press("Home");
     await expect(slider).toHaveValue("0");
     await expect(page.getByTestId("phase-badge")).toHaveText(
-        "Pre-cutoff · Updating",
+        "Current forecast",
     );
     await page.keyboard.press("End");
     await expect(slider).toHaveValue(String(MAX_STEP));
@@ -575,30 +593,29 @@ test("Forecast-Freeze scrubber enforces gate-lock invariance, zero-lookahead cli
     expect(cspViolations).toEqual([]);
 });
 
-test("how-we-measure-forecasts keeps one morning-cutoff rule for published and sales scores while keeping 12:30 and 15:30 under market gates", async ({
+test("how-we-measure-forecasts distinguishes filing, publication and automatic Comparison", async ({
     page,
 }) => {
     await page.goto(methodologyPath);
     const intro = await page.locator("main header p").first().innerText();
-    expect(intro).toContain("declared morning cutoff");
+    expect(intro).toContain("choose when to receive it");
 
     const section = page.locator("#cutoff-discipline");
     const gatesIntro = await section.locator("p").first().innerText();
     expect(gatesIntro).toContain("D-1 12:30");
     expect(gatesIntro).toContain("D-1 15:30");
 
-    const publishedBullet = await section
-        .locator("li", { hasText: "Published and sales accuracy:" })
-        .innerText();
-    expect(publishedBullet).toContain("declared morning cutoff");
-    expect(publishedBullet).toContain("D-1 09:00 morning mail");
-    expect(publishedBullet).not.toContain("12:30");
-    expect(publishedBullet).not.toContain("15:30");
+    await expect(
+        section.locator("li", { hasText: "Sales reports" }),
+    ).toContainText("last forecast available before 15:30");
+    await expect(
+        section.locator("li", { hasText: "Published results" }),
+    ).toContainText("protocol sealed for that study");
 
     const comparisonBullet = await section
         .locator("li", { hasText: "Automatic Comparison in the app:" })
         .innerText();
     expect(comparisonBullet).toContain("D-1 15:30");
     expect(comparisonBullet).toContain("after production is known");
-    expect(comparisonBullet).toContain("morning cutoff");
+    expect(comparisonBullet).toContain("differ from the KGÜP forecast");
 });

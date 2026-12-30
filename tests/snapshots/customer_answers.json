@@ -2653,7 +2653,7 @@
               ],
               [
                 "Forecast",
-                "Past days show the morning-before forecast; today and later show the latest forecast.",
+                "Past days show the day-ahead forecast. Today and later show the current forecast.",
                 null,
                 null,
                 null,
@@ -6807,7 +6807,7 @@
               ],
               [
                 "Forecast",
-                "Past days show the morning-before forecast; today and later show the latest forecast.",
+                "Past days show the day-ahead forecast. Today and later show the current forecast.",
                 null,
                 null,
                 null,

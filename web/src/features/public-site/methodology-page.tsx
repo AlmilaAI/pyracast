@@ -15,11 +15,11 @@ import { SiteShell } from "./site-shell";
 import { StructuredData } from "./structured-data";
 
 const tocItems = [
-    { id: "forecast-freeze", title: "Forecast-freeze scrubber" },
+    { id: "forecast-freeze", title: "From forecast updates to output" },
     { id: "why-accuracy-inflates", title: "Why “95% accuracy” claims mislead" },
     {
         id: "cutoff-discipline",
-        title: "Cutoffs, morning scores and Comparison",
+        title: "KGÜP forecasts and Comparison",
     },
     { id: "outage-separation", title: "Separating outages & curtailment" },
     {
@@ -86,18 +86,16 @@ export function MethodologyPage() {
                                     </time>
                                 </span>
                                 <span>
-                                    Fixed morning cutoffs · Daylight-only
-                                    scoring · Outage separation
+                                    KGÜP forecasts · Daylight-only scoring ·
+                                    Outage separation
                                 </span>
                             </div>
                             <p>
-                                Published and sales accuracy figures score one
-                                forecast fixed at the declared morning cutoff
-                                for each delivery day, before actual output is
-                                known. We score only daylight hours, separate
-                                recorded outages and curtailed meter hours from
-                                weather error, and label every day calculated
-                                afterwards.
+                                The forecast updates as weather and plant
+                                records change. You choose when to receive it by
+                                email. Sales reports use one KGÜP forecast per
+                                day. We measure error in daylight and identify
+                                days calculated afterwards.
                             </p>
                         </header>
                     </div>
@@ -244,29 +242,31 @@ export function MethodologyPage() {
                             </section>
 
                             <section id="cutoff-discipline">
-                                <h2>Cutoffs, morning scores and Comparison</h2>
+                                <h2>KGÜP forecasts and Comparison</h2>
                                 <p>
-                                    European Single Day-Ahead Coupling (SDAC)
-                                    closes at <strong>D-1 12:00 CET</strong>.
-                                    Turkish day-ahead bids close at{" "}
-                                    <strong>D-1 12:30</strong> and first
-                                    production schedules (KGÜP) are due at{" "}
-                                    <strong>D-1 15:30</strong>.
+                                    In Türkiye, offers close at{" "}
+                                    <strong>D-1 12:30</strong>. The KGÜP
+                                    (production plan) is due at{" "}
+                                    <strong>D-1 15:30</strong>, Istanbul time.
+                                    The plant may have filed earlier.
                                 </p>
                                 <ul>
                                     <li>
-                                        <strong>
-                                            Published and sales accuracy:
-                                        </strong>{" "}
-                                        We score one forecast per delivery day
-                                        fixed at the declared morning cutoff
-                                        (for example, the D-1 09:00 morning
-                                        mail), before actual output is known.
-                                        Days calculated afterwards do not count
-                                        as live morning scores. To check a
-                                        decision-time file against a later bid
-                                        or plan gate, save the file issued
-                                        before that gate.
+                                        <strong>Sales reports</strong> compare
+                                        the KGÜP forecast and the plan first
+                                        published by EPİAŞ against output for
+                                        the same hours. The KGÜP forecast is the
+                                        last forecast available before 15:30 on
+                                        the day before production. Later updates
+                                        do not change that comparison, even on
+                                        days when the plan was closer.
+                                    </li>
+                                    <li>
+                                        <strong>Published results</strong>{" "}
+                                        follow the protocol sealed for that
+                                        study. An earlier cutoff still applies
+                                        to results published under that
+                                        protocol.
                                     </li>
                                     <li>
                                         <strong>
@@ -285,9 +285,8 @@ export function MethodologyPage() {
                                         6.9 MWh forecast against 2.1 MWh output
                                         misses by 4.8 MWh; the screen ranks
                                         candidates on the sum across scored
-                                        intervals, while reports score the
-                                        single forecast fixed at the morning
-                                        cutoff.
+                                        intervals. It can differ from the KGÜP
+                                        forecast.
                                     </li>
                                     <li>
                                         <strong>
@@ -305,11 +304,10 @@ export function MethodologyPage() {
                                         scored accuracy. Comparison divides the
                                         sum of absolute errors by measured
                                         production over the same daylight
-                                        intervals. Pyracast and first KGÜP use
-                                        only hours scored for both when
-                                        compared. The percentage is omitted when
-                                        production is zero or too low for a
-                                        meaningful ratio.
+                                        intervals. The forecast and KGÜP use
+                                        only hours scored for both. The
+                                        percentage is omitted when production is
+                                        zero or too low for a meaningful ratio.
                                     </li>
                                 </ul>
                             </section>
@@ -368,32 +366,21 @@ export function MethodologyPage() {
                                     Live issues vs. days calculated afterwards
                                 </h2>
                                 <p>
-                                    On a live plant, a qualifying morning
-                                    forecast under the active model version
-                                    (non-reserve) holds the day instead of being
-                                    replaced by a replay. Earlier model versions
-                                    or reserve runs can be updated, and later
-                                    outage, capacity, or meter edits can append
-                                    revisions or change displayed values—always
-                                    from the originally recorded weather, never
-                                    fresher weather.
+                                    A plant’s history can change when someone
+                                    corrects an outage, capacity or meter
+                                    reading. The weather used for an issued
+                                    forecast stays the same. To evaluate a bid,
+                                    keep the file you used when making the
+                                    offer.
                                 </p>
                                 <p>
-                                    When no live morning forecast existed for a
-                                    past day—such as uploaded meter history
-                                    before going live—Pyracast computes a{" "}
+                                    For a{" "}
                                     <strong>day calculated afterwards</strong>{" "}
-                                    on the current meter point. Its archived
-                                    weather is bounded by the original D-1
-                                    forecast slot, while plant records reflect
-                                    what is stored at calculation time, so
-                                    corrected plant records can change displayed
-                                    values. The screen selects deterministically
-                                    (current morning slot, else newest
-                                    calculation—never closest to output) and
-                                    labels every such day as calculated
-                                    afterwards, never presented as a live
-                                    “as-issued” forecast.
+                                    we use weather published by the original
+                                    forecast time and the plant records
+                                    available when we recalculate. We label
+                                    these estimates separately. They never fill
+                                    gaps in a live sales comparison.
                                 </p>
                                 <p>
                                     For European portfolios settling on

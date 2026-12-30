@@ -95,7 +95,7 @@ PRESENTATION: Mapping[str, Presentation] = {
         gettext_lazy("Mailbox for company emails refused"),
         gettext_lazy(
             "Google refused the mailbox that sends your emails to companies. Connect it again; "
-            "the daily forecast email is not affected."
+            "forecast emails are not affected."
         ),
         gettext_lazy("Review the sender"),
         "action",
@@ -173,9 +173,9 @@ PRESENTATION: Mapping[str, Presentation] = {
         "warning",
     ),
     "regular_mail_not_planned": Presentation(
-        gettext_lazy("Daily email not planned"),
+        gettext_lazy("Forecast email not scheduled"),
         gettext_lazy(
-            "The daily email's time has passed and nothing will send it. Look at the plant and "
+            "The selected email time has passed and nothing will send it. Look at the plant and "
             "at the dispatcher in Operations."
         ),
         PLANTS,
@@ -206,7 +206,7 @@ PRESENTATION: Mapping[str, Presentation] = {
     "overdue_method_jobs": Presentation(
         gettext_lazy("Delayed morning updates"),
         gettext_lazy(
-            "The morning forecast is not ready: it has not started or is being tried again. "
+            "The first update is waiting or being retried. "
             "Without it tomorrow's forecast is missing."
         ),
         PLANTS,
@@ -272,7 +272,7 @@ PRESENTATION: Mapping[str, Presentation] = {
     "weather_without_access": Presentation(
         gettext_lazy("Paid and free weather access refused"),
         gettext_lazy(
-            "Past days and satellite light wait; the morning forecasts have only the public "
+            "Past days and satellite light wait; forecasts have only the public "
             "store left. Settings shows whether they have new weather. Check the payment or the "
             "key now."
         ),
@@ -283,7 +283,7 @@ PRESENTATION: Mapping[str, Presentation] = {
     "weather_history_stopped": Presentation(
         gettext_lazy("Weather access refused or collection stopped"),
         gettext_lazy(
-            "Settings shows which source brought the last weather, whether the morning forecasts "
+            "Settings shows which source brought the last weather, whether forecasts "
             "have it and what to do."
         ),
         gettext_lazy("Review weather collection"),
