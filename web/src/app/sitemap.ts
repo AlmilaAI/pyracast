@@ -3,6 +3,7 @@ import { languages } from "@/i18n/language";
 import dataSources from "@/features/public-site/data-sources.json";
 import { legalCopy } from "@/features/public-site/legal-copy";
 import { latestGuideUpdate, tryReadBundle } from "@/lib/content/store";
+import { trialPaths, trialUpdated } from "@/lib/trial-metadata";
 import {
     clippingLabPath,
     clippingLabUpdated,
@@ -80,6 +81,17 @@ export default function sitemap(): MetadataRoute.Sitemap {
             },
         })),
     );
+    const trial = languages.map((language) => ({
+        url: `${siteOrigin}${trialPaths[language]}`,
+        lastModified: trialUpdated,
+        alternates: {
+            languages: {
+                en: `${siteOrigin}${trialPaths.en}`,
+                tr: `${siteOrigin}${trialPaths.tr}`,
+                "x-default": `${siteOrigin}${trialPaths.en}`,
+            },
+        },
+    }));
     const market = [
         ...Object.values(marketPages).map(({ path, updated }) => ({
             url: `${siteOrigin}${path}`,
@@ -114,5 +126,5 @@ export default function sitemap(): MetadataRoute.Sitemap {
             lastModified: timestampAlignmentUpdated,
         },
     ];
-    return [...translated, ...market, ...english, ...guides];
+    return [...translated, ...trial, ...market, ...english, ...guides];
 }

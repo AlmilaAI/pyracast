@@ -1,0 +1,15 @@
+{
+    "title": "Compare 30 days side by side",
+    "intro": "Score your forecast and Pyracast in your own Excel file without sharing data.",
+    "downloadLabel": "Download Excel workbook",
+    "step1": "Paste your forecast, Pyracast forecast and output by hour.",
+    "step2": "Check total error, days closer and the chart on Results.",
+    "step3Prefix": "Request a trial via our ",
+    "step3Link": "contact page",
+    "step3Suffix": ".",
+    "fairness": "Use both forecasts as held before the same hour.",
+    "guideTrLabel": "How we measure forecasts",
+    "guideFallbackLabel": "How we measure forecasts",
+    "previewCaption": "Sample Results sheet (synthetic data).",
+    "previewAlt": "Filled Results sheet using synthetic data, showing total absolute error, share of output, days closer and the 30-day error chart."
+}

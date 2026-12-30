@@ -57,6 +57,96 @@ ALLOWED_WRITER_FORMULAS = (
 )
 
 
+_TRIAL_RESULTS = r"'(?:Results|Sonuç)'"
+_TRIAL_HOURS = r"'(?:Hours|Saatler)'"
+_TRIAL_STR = r'"[^"\\\[\]]+"'
+_TRIAL_B3 = r"INDEX\(\$B\$2:\$B\$4,2\)"
+_TRIAL_D3 = r"INDEX\(\$D\$2:\$D\$4,2\)"
+_TRIAL_IDX_C = r"INDEX\(\$C\$1:\$C\$512,(?P=r)\)"
+_TRIAL_IDX_D = r"INDEX\(\$D\$1:\$D\$512,(?P=r)\)"
+_TRIAL_IDX_E = r"INDEX\(\$E\$1:\$E\$512,(?P=r)\)"
+_TRIAL_IDX_F = r"INDEX\(\$F\$1:\$F\$512,(?P=r)\)"
+
+
+def _trial_idx_num_check(col: str) -> str:
+    ref = rf"INDEX\(\${col}\$1:\${col}\$512,(?P=r)\)"
+    return (
+        rf"IF\(ISERROR\({ref}\),1,IF\(ISLOGICAL\({ref}\),1,"
+        rf'IF\({ref}="",0,IF\(ISNUMBER\({ref}\),IF\({ref}<0,1,0\),1\)\)\)\)'
+    )
+
+
+ALLOWED_TRIAL_FORMULAS: tuple[re.Pattern[str], ...] = (
+    # Results: setup validation, scalar totals, relative lead, and verdict banner.
+    re.compile(
+        rf"^IF\(ISERROR\({_TRIAL_B3}\),0,IF\(ISNUMBER\({_TRIAL_B3}\),"
+        rf"IF\(AND\({_TRIAL_B3}>=36526,{_TRIAL_B3}<=2958436,INT\({_TRIAL_B3}\)={_TRIAL_B3}\),"
+        rf"{_TRIAL_B3},0\),0\)\)$"
+    ),
+    re.compile(
+        rf'^IF\(ISERROR\({_TRIAL_D3}\),0,IF\(TRIM\({_TRIAL_D3}\)="MWh",1000000,'
+        rf'IF\(TRIM\({_TRIAL_D3}\)="kWh",1000,0\)\)\)$'
+    ),
+    re.compile(r"^IF\(AND\(\$K\$1>0,\$K\$2>0\),1,0\)$"),
+    re.compile(r"^SUM\(\$[MNOPT]\$2:\$[MNOPT]\$31\)$"),
+    re.compile(rf"^SUM\({_TRIAL_HOURS}!\$[GHIJ]\$\d+:\$[GHIJ]\$\d+\)$"),
+    re.compile(rf"^SUM\({_TRIAL_HOURS}!\$K\$2:\$K\$511\)$"),
+    re.compile(
+        r"^IF\(OR\(\$K\$4=0,\$K\$5=\$K\$6\),0,"
+        r"IF\(\$K\$6<\$K\$5,"
+        r"IF\(\$K\$6=0,1000,IF\(ROUND\(1000\*\(\$K\$5-\$K\$6\)/\$K\$5,0\)>=1000,1001,"
+        r"ROUND\(1000\*\(\$K\$5-\$K\$6\)/\$K\$5,0\)\)\),"
+        r"IF\(\$K\$5=0,1000,IF\(ROUND\(1000\*\(\$K\$6-\$K\$5\)/\$K\$6,0\)>=1000,1001,"
+        r"ROUND\(1000\*\(\$K\$6-\$K\$5\)/\$K\$6,0\)\)\)\)\)$"
+    ),
+    re.compile(
+        rf"^IF\(ISERROR\({_TRIAL_B3}\),{_TRIAL_STR},"
+        rf'IF\(AND\({_TRIAL_B3}="",\$K\$2>0\),{_TRIAL_STR},'
+        rf"IF\(\$K\$3=0,{_TRIAL_STR},"
+        rf"IF\(\$K\$4=0,{_TRIAL_STR},"
+        rf"IF\(\$K\$5=\$K\$6,{_TRIAL_STR},"
+        rf"IF\(\$K\$6<\$K\$5,"
+        rf'IF\(\$K\$8=0,{_TRIAL_STR},IF\(\$K\$8=1001,{_TRIAL_STR},{_TRIAL_STR}&IF\(MOD\(\$K\$8,10\)=0,INT\(\$K\$8/10\),INT\(\$K\$8/10\)&"[.,]"&MOD\(\$K\$8,10\)\)&{_TRIAL_STR}\)\),'
+        rf'IF\(\$K\$8=0,{_TRIAL_STR},IF\(\$K\$8=1001,{_TRIAL_STR},{_TRIAL_STR}&IF\(MOD\(\$K\$8,10\)=0,INT\(\$K\$8/10\),INT\(\$K\$8/10\)&"[.,]"&MOD\(\$K\$8,10\)\)&{_TRIAL_STR}\)\)\)\)\)\)\)\)$'
+    ),
+    # Results: summary metrics, coverage, and daily chart/win helpers.
+    re.compile(r"^(\$K\$[49])$"),
+    re.compile(r'^\$K\$10&" / 30"$'),
+    re.compile(r'^IF\(\$K\$4>0,\$K\$[567]/\$K\$2,"—"\)$'),
+    re.compile(r'^IF\(AND\(\$K\$4>0,\$K\$7>0\),100\*\$K\$[56]/\$K\$7,"—"\)$'),
+    re.compile(r'^IF\(\$K\$4>0,COUNTIF\(\$S\$2:\$S\$31,"[YPT]"\),"—"\)$'),
+    re.compile(rf'^IF\(\$K\$9>0,{_TRIAL_STR},"—"\)$'),
+    re.compile(r'^IF\(\$K\$1>0,\$K\$1\+\d+,"—"\)$'),
+    re.compile(r"^IF\(M(?P<r>\d+)>0,[NO](?P=r)/1000000,NA\(\)\)$"),
+    re.compile(
+        r'^IF\(M(?P<r>\d+)=0,"—",IF\(O(?P=r)<N(?P=r),"P",IF\(N(?P=r)<O(?P=r),"Y","T"\)\)\)$'
+    ),
+    re.compile(r"^IF\(M\d+>0,1,0\)$"),
+    # Hours: dynamic unit headings, dates, row validation, shared scoring test, and Wh helpers.
+    re.compile(
+        rf"^IF\({_TRIAL_RESULTS}!\$K\$2=1000,{_TRIAL_STR},"
+        rf"IF\({_TRIAL_RESULTS}!\$K\$2=1000000,{_TRIAL_STR},{_TRIAL_STR}\)\)$"
+    ),
+    re.compile(rf'^IF\({_TRIAL_RESULTS}!\$K\$1>0,{_TRIAL_RESULTS}!\$K\$1\+\d+,"—"\)$'),
+    re.compile(
+        rf"^IF\({_TRIAL_RESULTS}!\$K\$3=0,0,IF\(K(?P<k>\d+)=1,0,"
+        r'IF\(TRIM\(INDEX\(\$F\$1:\$F\$512,(?P<r>\d+)\)\)<>"",0,'
+        rf"IF\(COUNT\({_TRIAL_IDX_C},{_TRIAL_IDX_D},{_TRIAL_IDX_E}\)=3,1,0\)\)\)\)$"
+    ),
+    re.compile(
+        rf"^IF\(G(?P<r>\d+)=1,ABS\(ROUND\(INDEX\(\$[CD]\$1:\$[CD]\$512,(?P=r)\)\*{_TRIAL_RESULTS}!\$K\$2,0\)-"
+        rf"ROUND\({_TRIAL_IDX_E}\*{_TRIAL_RESULTS}!\$K\$2,0\)\),0\)$"
+    ),
+    re.compile(rf"^IF\(G(?P<r>\d+)=1,ROUND\({_TRIAL_IDX_E}\*{_TRIAL_RESULTS}!\$K\$2,0\),0\)$"),
+    re.compile(
+        r"^IF\(IF\(ISERROR\(INDEX\(\$F\$1:\$F\$512,(?P<r>\d+)\)\),1,"
+        rf'IF\(OR\(TRIM\({_TRIAL_IDX_F}\)="",TRIM\({_TRIAL_IDX_F}\)="x"\),0,1\)\)\+'
+        rf"{_trial_idx_num_check('C')}\+{_trial_idx_num_check('D')}\+"
+        rf"{_trial_idx_num_check('E')}>0,1,0\)$"
+    ),
+)
+
+
 @dataclass(frozen=True)
 class Profile:
     """Per-kind rule profile where a document differs on purpose."""
@@ -66,6 +156,7 @@ class Profile:
     repeat_header_sheets: frozenset[int] | None = None
     allow_filter: bool = False
     allow_formulas: bool = False
+    allowed_formulas: tuple[re.Pattern[str], ...] = ALLOWED_WRITER_FORMULAS
     check_widths: bool = True
     check_print: bool = True
 
@@ -251,6 +342,7 @@ def _check_cells(
     add: defaultdict[str, list[str]],
     *,
     allow_formulas: bool = False,
+    allowed_formulas: tuple[re.Pattern[str], ...] = ALLOWED_WRITER_FORMULAS,
 ) -> tuple[set[int], dict[tuple[int, int], float]]:
     used_cols: set[int] = set()
     required_widths: dict[tuple[int, int], float] = {}
@@ -270,7 +362,7 @@ def _check_cells(
                     add["text_cells_are_text"].append(f"{name}!{ref}: contains formula <f>")
                     continue
                 formula_text = (f.text or "").strip()
-                if not any(p.fullmatch(formula_text) for p in ALLOWED_WRITER_FORMULAS):
+                if not any(p.fullmatch(formula_text) for p in allowed_formulas):
                     add["text_cells_are_text"].append(
                         f"{name}!{ref}: disallowed formula {formula_text!r}"
                     )
@@ -389,6 +481,7 @@ def evaluate_own_rules(data: bytes, profile: Profile = Profile()) -> dict[str, l
                 used_xfs,
                 add,
                 allow_formulas=profile.allow_formulas,
+                allowed_formulas=profile.allowed_formulas,
             )
             if profile.header_sheets is None or idx in profile.header_sheets:
                 _check_header(name, root, fonts, fills, xfs, add["header_style"])
