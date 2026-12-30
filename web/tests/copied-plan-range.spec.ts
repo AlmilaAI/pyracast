@@ -92,7 +92,7 @@ for (const { language, plan, allDays, someDays } of [
             await page.goto(address);
             await expect(overview.getByRole("rowheader")).toHaveText([
                 /Pyracast/,
-                /EPİAŞ/,
+                language === "tr" ? /Santral$/ : /Plant$/,
             ]);
             await expect(marked).toHaveCount(0);
             await expect(overview.getByText(allDays)).toBeVisible();
@@ -108,7 +108,9 @@ for (const { language, plan, allDays, someDays } of [
             await page.goto(address);
             await expect(overview.getByText(someDays)).toBeVisible();
             await expect(
-                overview.getByRole("rowheader", { name: `${plan} EPİAŞ` }),
+                overview.getByRole("rowheader", {
+                    name: `${plan} ${language === "tr" ? "Santral" : "Plant"}`,
+                }),
             ).toBeVisible();
             await expect(marked).toHaveCount(1);
             await expect(marked).toContainText("Pyracast");

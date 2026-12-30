@@ -77,7 +77,8 @@ export function useReceipt({ outage = false }: { outage?: boolean } = {}) {
 export function useCodeLabel(namespace: string) {
     const t = useTranslations(namespace);
     return useCallback(
-        (key: string, fallback: string) => (t.has(key) ? t(key) : fallback),
+        (key: string, fallback: string, values?: Record<string, string>) =>
+            t.has(key) ? t(key, values) : fallback,
         [t],
     );
 }

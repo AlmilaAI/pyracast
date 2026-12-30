@@ -53,7 +53,7 @@ export function ErrorCard({
     const row = (
         side: "forecast" | "plan",
         label: string,
-        maker: "pyracast" | "epias",
+        maker: "pyracast" | "plant",
         total: number | null,
         share: number | null,
     ) => {
@@ -114,7 +114,7 @@ export function ErrorCard({
                         row(
                             "plan",
                             names.beside(beside),
-                            beside === "plan_forecast" ? "pyracast" : "epias",
+                            beside === "plan_forecast" ? "pyracast" : "plant",
                             plan,
                             source.plan_error_share,
                         )}

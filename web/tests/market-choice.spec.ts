@@ -35,6 +35,7 @@ const words = {
             plan: "KGÜP forecast",
             intraday: "Intraday forecast",
         },
+        plant: "Plant",
         table: ["Hour", "Output"],
         difference: "difference",
         missing: "No intraday forecast",
@@ -57,6 +58,7 @@ const words = {
             plan: "KGÜP tahmini",
             intraday: "GİP tahmini",
         },
+        plant: "Santral",
         table: ["Saat", "Üretim"],
         difference: "fark",
         missing: "GİP tahmini yok",
@@ -173,7 +175,7 @@ for (const language of ["en", "tr"] as const) {
                         gate === "intraday" ? copy.names.plan : "KGÜP";
                     await expect(rows.nth(1)).toContainText(beside);
                     await expect(rows.nth(1)).toContainText(
-                        gate === "intraday" ? "Pyracast" : "EPİAŞ",
+                        gate === "intraday" ? "Pyracast" : copy.plant,
                     );
                     await expect(
                         page.locator(".comparison-hours thead th"),
