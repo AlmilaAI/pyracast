@@ -1,6 +1,7 @@
 "use client";
 import { hashKey, useQueries, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useEffectEvent } from "react";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
+import { useOffline } from "../connection";
 import type { Answer, PathFor, RequestOptions } from "./client";
 import { ApiError } from "./errors";
 import { apiRead, shownAnswer, useOwner, type Loaded } from "./query";
@@ -15,6 +16,8 @@ export type TurnRead<T> = Pick<
     "data" | "error" | "denied" | "retryAfter" | "updatedAt"
 > & {
     outdated: boolean;
+    retry?: () => void;
+    retryHeld?: boolean;
 };
 
 type Request<P extends PathFor<"get">> = {
@@ -38,6 +41,10 @@ export function useReadsInTurn<P extends PathFor<"get">>(
     unsettled: (answer: Answer<P, "get">) => boolean,
 ): TurnRead<Answer<P, "get">>[] {
     const owner = useOwner();
+    const offline = useOffline();
+    const inFlight = useRef(false);
+    const [manual, setManual] = useState({ beat, count: 0 });
+    const extra = manual.beat === beat ? manual.count : 0;
     const client = useQueryClient();
     const queries = requests.map(({ options, cacheKey }) => ({
         ...apiRead(owner, path, options, cacheKey),
@@ -67,23 +74,45 @@ export function useReadsInTurn<P extends PathFor<"get">>(
     };
     const held =
         results.some(({ fetchStatus }) => fetchStatus !== "idle") ||
-        answeredAt.filter((at) => at >= beat).length >= MOST_IN_A_BEAT ||
+        answeredAt.filter((at) => at >= beat).length + extra >=
+            MOST_IN_A_BEAT ||
         results.some(
             ({ error, errorUpdatedAt }) =>
                 errorUpdatedAt >= beat && refusedByLimit(error),
         );
     // The longest unread first, or the head of a long list would keep the rest waiting for ever.
-    const [turn = -1] = results
-        .map((_, index) => index)
-        .filter((index) => !held && isDue(index))
-        .sort((a, b) => answeredAt[a]! - answeredAt[b]!);
+    let turn = -1;
+    if (!held)
+        for (let i = 0; i < results.length; i++) {
+            if (isDue(i) && (turn < 0 || answeredAt[i]! < answeredAt[turn]!))
+                turn = i;
+        }
     const next = results[turn];
     const key = next && hashKey(queries[turn]!.queryKey);
     const read = useEffectEvent(() => {
-        void next?.refetch({ cancelRefetch: false });
+        if (next && !inFlight.current)
+            void next.refetch({ cancelRefetch: false });
     });
     useEffect(() => {
         if (key) read();
     }, [key, beat]);
-    return reads;
+    return reads.map((answer, index) => {
+        if (!answer.error || answer.denied) return answer;
+        const retryHeld = held || offline || turn >= 0;
+        return {
+            ...answer,
+            retryHeld,
+            retry: () => {
+                if (retryHeld || inFlight.current || !navigator.onLine) return;
+                inFlight.current = true;
+                // Re-reading the same key does not increase the number of distinct answers.
+                setManual({ beat, count: extra + 1 });
+                void results[index]!.refetch({ cancelRefetch: false }).finally(
+                    () => {
+                        inFlight.current = false;
+                    },
+                );
+            },
+        };
+    });
 }

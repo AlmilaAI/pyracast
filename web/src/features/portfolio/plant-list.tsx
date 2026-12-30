@@ -1,5 +1,4 @@
 import { useTranslations } from "next-intl";
-import { dayTotal } from "@/features/forecast/day-forecast";
 import type { Site } from "@/lib/api";
 import { useFormat } from "@/lib/format/use-format";
 import { questionLink } from "@/lib/outages";
@@ -8,7 +7,7 @@ import { AppLink } from "@/ui/app-link";
 import { StatusTag, useLabel } from "@/ui/vocabulary";
 import { useCanManageWorkspace } from "@/ui/workspace-access";
 import { siteName } from "./portfolio-search";
-import type { TomorrowReads } from "./tomorrow";
+import type { TomorrowSnapshot } from "./tomorrow-state";
 import { TomorrowLine } from "./tomorrow-line";
 import "./plant-list.css";
 
@@ -78,6 +77,17 @@ function PlantQuestion({ tenant, site }: { tenant: number; site: Site }) {
     );
 }
 
+function workingState(item: TomorrowSnapshot["plants"][number] | undefined) {
+    const forecast = item?.read?.data;
+    if (
+        !item ||
+        item.total.kind === "none" ||
+        (forecast?.outage_scenario && item.dayTotalMwh === 0)
+    )
+        return null;
+    return forecast?.assumed_state;
+}
+
 export function PlantList({
     tenant,
     sites,
@@ -85,10 +95,11 @@ export function PlantList({
 }: {
     tenant: number;
     sites: Site[];
-    tomorrow: TomorrowReads;
+    tomorrow: TomorrowSnapshot;
 }) {
     const t = useTranslations("Dashboard");
     const format = useFormat();
+    const common = useTranslations("Common");
     const problemOf = useProblem();
     const rows = sites.map((site) => ({ site, problem: problemOf(site) }));
     const needsAttention = ({ site, problem }: (typeof rows)[number]) =>
@@ -103,17 +114,9 @@ export function PlantList({
                 const current = site.plant?.capacity.rows.find(
                     (row) => row.state === "current",
                 );
-                const read = tomorrow.get(site.id);
-                const forecast = read?.data;
-                const total = forecast ? dayTotal(forecast) : null;
-                const standsStill =
-                    Boolean(forecast?.outage_scenario) &&
-                    total?.kind === "total" &&
-                    total.energy === 0;
-                const state =
-                    total && total.kind !== "none" && !standsStill
-                        ? forecast?.assumed_state
-                        : null;
+                const item = tomorrow.bySite.get(site.id);
+                const read = item?.read;
+                const state = workingState(item);
                 const marks: string[] = [];
                 if (state && !state.whole_plant && site.plant) {
                     if (
@@ -139,7 +142,7 @@ export function PlantList({
                     }
                 }
                 return (
-                    <li key={site.id}>
+                    <li key={site.id} id={`tomorrow-${site.id}`} tabIndex={-1}>
                         <AppLink
                             className="plant-row"
                             href={routes.plant(tenant, site.id)}
@@ -164,16 +167,27 @@ export function PlantList({
                                 className="capacity-chevron"
                                 aria-hidden="true"
                             />
-                            {read && site.plant && (
+                            {read && item && site.plant && (
                                 <>
                                     {" "}
                                     <span className="plant-row-tomorrow">
                                         <TomorrowLine
                                             read={read}
+                                            total={item.total}
                                             units={site.plant.display_units}
                                         />
                                     </span>
                                 </>
+                            )}
+                            {item?.previous && (
+                                <span className="plant-row-marks">
+                                    {t("tomorrowPrevious")}
+                                </span>
+                            )}
+                            {item?.kind === "none" && !read && (
+                                <span className="plant-row-marks">
+                                    {t("tomorrowNone")}
+                                </span>
                             )}
                             {marks.length > 0 && (
                                 <>
@@ -192,6 +206,16 @@ export function PlantList({
                                 </>
                             )}
                         </AppLink>
+                        {item?.kind === "unreadable" && read?.retry && (
+                            <button
+                                className="text-button"
+                                type="button"
+                                disabled={tomorrow.stalled || read.retryHeld}
+                                onClick={read.retry}
+                            >
+                                {common("retry")}
+                            </button>
+                        )}
                         <PlantQuestion tenant={tenant} site={site} />
                     </li>
                 );

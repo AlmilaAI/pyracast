@@ -40,10 +40,76 @@ export const comingVersion = (forecast: Forecast, retrying: boolean) =>
         retrying,
     });
 
+const HOUR_MS = 3_600_000;
+
+function sunlit(
+    forecast: Forecast,
+    start: number,
+    end: number,
+    hasRows: boolean,
+) {
+    const daylight = forecast.result?.daylight;
+    if (daylight?.status === "polar_night") return false;
+    if (daylight?.status === "polar_day") return true;
+    return (
+        daylight?.windows?.some(
+            (window) =>
+                Date.parse(window.start) < end &&
+                Date.parse(window.end) > start,
+        ) ?? hasRows
+    );
+}
+
+// Find complete slots and pre-outage zeros without expanding or sorting intervals.
+export function forecastCoverage(
+    forecast: Forecast,
+    [start, end]: readonly [number, number],
+    sun: Set<number>,
+) {
+    const complete = new Map<number, number>();
+    if (!forecast.result) return complete;
+    const step = (forecast.result.resolution_minutes ?? 60) * 60_000;
+    const slots = new Map<number, number>();
+    const invalid = new Set<number>();
+    const original = forecast.result.intervals ?? [];
+    const rows = forecastIntervals(forecast);
+    for (const [index, row] of rows.entries()) {
+        const at = Date.parse(row.start);
+        const hour = start + Math.floor((at - start) / HOUR_MS) * HOUR_MS;
+        if (
+            slots.has(at) ||
+            (at - start) % step !== 0 ||
+            Date.parse(row.end) - at !== step ||
+            !Number.isFinite(row.energy_mwh)
+        )
+            invalid.add(hour);
+        slots.set(at, original[index]?.energy_mwh ?? NaN);
+    }
+    for (let at = start; at < end; at += HOUR_MS) {
+        const until = Math.min(at + HOUR_MS, end);
+        let before = 0;
+        let any = invalid.has(at);
+        let full = !any && (step === 900_000 || step === HOUR_MS);
+        if (step === 900_000 || step === HOUR_MS)
+            for (let t = at; t < until; t += step) {
+                const original = slots.get(t);
+                if (original === undefined) full = false;
+                else {
+                    any = true;
+                    before += original;
+                }
+            }
+        if (sunlit(forecast, at, until, any)) sun.add(at);
+        if (full) complete.set(at, before);
+    }
+    return complete;
+}
+
 /** The day by the hour, recorded outages included, also for a plant forecast by the quarter-hour. */
 export function forecastHours(
     forecast: Forecast,
     includeEmptyHours = false,
+    options: { bounds?: readonly [number, number] } = {},
 ): HourEnergy[] {
     const { result } = forecast;
     if (!result) return [];
@@ -52,12 +118,11 @@ export function forecastHours(
     const unstopped = new Map(
         (result.intervals ?? []).map((row) => [row.start, row.energy_mwh]),
     );
-    const sunlit = new Set(daylightIntervals(rows, result.daylight));
+
+    const step = (result.resolution_minutes ?? 60) * 60_000;
     const startOf = (row: Row) => Date.parse(row.start);
-    const [dayStartMs, dayEndMs] = localDayBoundsMs(
-        forecast.date,
-        forecast.timezone,
-    );
+    const [dayStartMs, dayEndMs] =
+        options.bounds ?? localDayBoundsMs(forecast.date, forecast.timezone);
     return groupByElapsedHour(rows, {
         dayStartMs,
         dayEndMs,
@@ -68,7 +133,14 @@ export function forecastHours(
             sumCompleteHour(hour.rows, hour.startMs, hour.endMs, {
                 startOf,
                 endOf: (row) => Date.parse(row.end),
-                valueOf: (row) => valueOf(row) ?? null,
+                expectedDurationMs: step,
+                valueOf: (row) => {
+                    const energy = valueOf(row);
+                    return Number.isFinite(energy) &&
+                        (step === 900_000 || step === HOUR_MS)
+                        ? energy!
+                        : null;
+                },
                 sum: (values) => values.reduce((all, value) => all + value, 0),
             }).total;
         return {
@@ -76,7 +148,12 @@ export function forecastHours(
             end: new Date(hour.endMs).toISOString(),
             energy_mwh: total((row) => row.energy_mwh),
             without_outage_mwh: total((row) => unstopped.get(row.start)),
-            sunlit: hour.rows.some((row) => sunlit.has(row)),
+            sunlit: sunlit(
+                forecast,
+                hour.startMs,
+                hour.endMs,
+                hour.rows.length > 0,
+            ),
         };
     });
 }

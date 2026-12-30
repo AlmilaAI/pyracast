@@ -16,8 +16,7 @@ import { PlantList } from "./plant-list";
 import { PendingOutagesStrip } from "./pending-outages";
 import { matchesSearch } from "./portfolio-search";
 import { useTomorrow } from "./tomorrow";
-import { TomorrowFile } from "./tomorrow-file";
-import { tomorrowReadState } from "./tomorrow-state";
+
 import "./portfolio-exports.css";
 import {
     clearDraft,
@@ -29,6 +28,12 @@ import {
     type StoredDraft,
 } from "./registration-draft";
 
+const TomorrowFile = dynamic(() =>
+    import("./tomorrow-file").then(
+        (module) => module.TomorrowFile,
+        sectionUnavailable,
+    ),
+);
 const PlantOnboarding = dynamic(() =>
     import("./plant-onboarding").then(
         (module) => module.PlantOnboarding,
@@ -139,14 +144,15 @@ export function Portfolio() {
         { poll: awaited ? cadence.live : cadence.background },
     );
     const rows = sites.data?.results ?? [];
-    const tomorrow = useTomorrow(tenant.id, rows, sites.updatedAt);
-    // Read here, so the file renders only with its figures: a press after midnight saves their day.
     const offline = useOffline();
-    const awaiting = [...tomorrow.values()].some(
-        (read) =>
-            tomorrowReadState(read, offline || Boolean(sites.error)) ===
-            "waiting",
+    const tomorrow = useTomorrow(
+        tenant.id,
+        rows,
+        sites.updatedAt,
+        locale,
+        offline || Boolean(sites.error),
     );
+    const awaiting = tomorrow.waiting;
     if (awaiting !== awaited) setAwaited(awaiting);
     const offerCreate = canManage && !creating && !savedDraft && !!sites.data;
     const openRef = useRef(true);
@@ -384,12 +390,23 @@ export function Portfolio() {
                             )}
                         </div>
                     )}
-                    <TomorrowFile
-                        tenant={tenant}
-                        sites={rows}
-                        tomorrow={tomorrow}
-                        stalled={offline || Boolean(sites.error)}
-                    />
+                    {tomorrow.plants.length >= 2 && (
+                        <TomorrowFile
+                            tenant={tenant}
+                            tomorrow={tomorrow}
+                            reveal={(id) => {
+                                setSearch("");
+                                setStatus("all");
+                                requestAnimationFrame(() => {
+                                    const row = document.getElementById(
+                                        `tomorrow-${id}`,
+                                    );
+                                    row?.focus();
+                                    row?.scrollIntoView({ block: "center" });
+                                });
+                            }}
+                        />
+                    )}
                     <p className="fine" role="status">
                         {narrowed &&
                             t("shownOf", {

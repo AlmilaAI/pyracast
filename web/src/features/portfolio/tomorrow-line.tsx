@@ -2,7 +2,7 @@ import { useLocale, useTranslations } from "next-intl";
 import type { ReactNode } from "react";
 import {
     comingVersion,
-    dayTotal,
+    type DayTotal,
     needsLongerFile,
 } from "@/features/forecast/day-forecast";
 import {
@@ -63,6 +63,7 @@ function MadeAt({
 }
 
 function Shown({
+    total,
     forecast,
     units,
     retrying,
@@ -70,12 +71,12 @@ function Shown({
     forecast: Forecast;
     units: Plant["display_units"];
     retrying: boolean;
+    total: DayTotal;
 }) {
     const t = useTranslations("Dashboard");
     const config = useTranslations("PlantConfiguration");
     const canWrite = useWorkspaceCapabilities().write;
     const format = useFormat();
-    const total = dayTotal(forecast);
     if (total.kind === "none") return <NoForecast forecast={forecast} />;
     return (
         <>
@@ -95,20 +96,23 @@ function Shown({
 }
 
 export function TomorrowLine({
+    total,
     read,
     units,
 }: {
     read: TurnRead<Forecast>;
+    total: DayTotal;
     units: Plant["display_units"];
 }) {
     const t = useTranslations("Dashboard");
     const common = useTranslations("Common");
     const format = useFormat();
-    if (!read.data)
+    if (!read.data || (read.error && total.kind === "none"))
         return t(read.error ? "tomorrowUnreadable" : "tomorrowReading");
     return (
         <>
             <Shown
+                total={total}
                 forecast={read.data}
                 units={units}
                 retrying={Boolean(read.retryAfter)}
