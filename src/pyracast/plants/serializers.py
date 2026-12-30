@@ -1623,6 +1623,8 @@ class HourErrorCostOutput(serializers.Serializer[Any]):
             "grid_outage",
             "missing_output",
             "missing_plan",
+            "ambiguous_ceiling",
+            "price_out_of_range",
             "missing_price",
         ),
         allow_null=True,

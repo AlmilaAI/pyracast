@@ -69,6 +69,8 @@ from tests.support.market_prices import (
 from tests.support.meter_acquisition import install_store
 from tests.support.metering import connected, disconnect
 from tests.support.official_schedule_jobs import JobProvider, manual_mapping
+from tests.support.series_reads import SeriesReads
+from tests.support.series_reads import series_reads_fixture as series_reads_fixture
 
 YESTERDAY = date(2026, 11, 8)
 TODAY = date(2026, 11, 9)
@@ -1845,3 +1847,79 @@ def test_day_ahead_rereads_during_price_hours_and_skips_reserved_future_feed() -
         pk=1, defaults={"kind": PRICE, "work_id": feed.pk, "reserved_until": at("14:20")}
     )
     assert collect_market_price(feed.pk, now=at("14:10"), client=market.client()) is False
+
+
+@pytest.mark.django_db(transaction=True)
+def test_january_delivery_revisions_reach_the_cost_screen_and_numeric_sheet(
+    series_reads: SeriesReads, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from io import BytesIO
+
+    from django.test import Client
+    from openpyxl import load_workbook
+
+    from pyracast.plants.models import MeasurementBasis
+    from tests.support.domain import make_system
+    from tests.support.production_changes import provider
+    from tests.support.series_reads import local_day, official_day, official_mapping
+
+    provider(series_reads.system, series_reads.plant)
+    day = date(2027, 1, 1)
+    tomorrow = day + timedelta(days=1)
+    market = Market(published_through=day, balancing_through=day - timedelta(days=2))
+    assert market.visit(at("14:02", day - timedelta(days=1)))
+    assert values(day)[12] == Decimal("2512.5")
+    market.published_through = tomorrow
+    market.balancing_through = day
+    for hour in range(24):
+        market.directions[day, hour] = DIRECTIONS["surplus" if 12 <= hour <= 14 else "short"]
+    for hour in [12, 13]:
+        market.prices[day, hour] = 7500
+        market.marginal_prices[day, hour] = 6000
+    market.prices[day, 14] = 7500.01
+    assert market.visit_all(at("14:02", day))
+    assert market.visit_all(at("09:21", tomorrow))
+    assert len(values(day)) == len(smf_values(day)) == len(direction_values(day)) == 24
+    assert values(day)[12:15] == [7500, 7500, Decimal("7500.01")]
+    assert smf_values(day)[12:14] == [6000, 6000]
+    assert values(day, known_at=at("14:01", day))[12] == Decimal("2512.5")
+    read = series_reads
+    monkeypatch.setattr(timezone, "now", lambda: at("11:00", tomorrow))
+    offset = (day - local_day(0)).days
+    mapping = official_mapping(read, MeasurementBasis.NET_EXPORT)
+    official_day(read, mapping, offset, energy=dict.fromkeys(range(24), 10))
+    read.meter(offset, energy_mwh=9, by_hour={13: 11})
+    slot = at("08:40", day - timedelta(days=1))
+    read.issue(offset, slot_at=slot, issued_at=slot, power_mw=8)
+    month = {"month": "2027-01"}
+    body = read.read("error-cost", **month)
+    hours = body["days"][0]["hours"]
+    rows = {datetime.fromisoformat(h["start"]).astimezone(TIMEZONE).hour: h for h in hours}
+    assert rows[12]["reason"] == "ambiguous_ceiling"
+    assert rows[12]["plan_imbalance_tl"] is None
+    assert rows[12]["forecast_imbalance_tl"] is None
+    assert rows[12]["plan_kupst_tl"] == "75.00"
+    assert rows[12]["forecast_kupst_tl"] == "135.00"
+    assert rows[13]["plan_imbalance_tl"] == "1860.00"
+    assert rows[14]["reason"] == "price_out_of_range"
+    assert rows[14]["ptf"] == "7500.01"
+    assert body["compared_hours"] == len(hours) - 2
+    assert body["not_calculated_by_reason"]["ambiguous_ceiling"] == 1
+    assert body["imbalance_not_final_year"] == 2027
+    limits = {row["code"]: row["decision_title"] for row in body["rates_used"]}
+    assert limits["market.priceCeiling"].startswith("15201 ")
+    assert limits["market.balancingPriceCeiling"] == limits["market.priceCeiling"]
+    for hour in [12, 13]:
+        assert (rows[hour]["ptf"], rows[hour]["smf"]) == ("7500.00", "6000.00")
+    response = read.client.get(read.path("error-cost/export"), month)
+    assert response.status_code == 200
+    sheet = load_workbook(BytesIO(response.content), data_only=True).worksheets[1]
+    exported = [r for r in sheet.iter_rows(min_row=2, values_only=True) if r[9:11] == (7500, 6000)]
+    assert len(exported) == 2
+    assert exported[0][4] == "Which ceiling applies to the shortage is unclear"
+    assert exported[0][12:14] == (None, 75)
+    assert exported[1][12] == 1860
+    other = Client()
+    other.force_login(make_system(label="another").member)
+    for route in ("error-cost", "error-cost/export"):
+        assert other.get(read.path(route), month).status_code == 403

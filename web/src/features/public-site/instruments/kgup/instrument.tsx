@@ -34,6 +34,7 @@ function Cost({ rules }: { rules: MarketRuleBook }) {
         { ...sample, inGroup: false },
         settlement,
     );
+    if (netLoss === null) return null;
     const { amount } = kupstOfHour(sample, deviation);
     const { dayAheadPrice, systemMarginalPrice, direction } = market;
     const imbalance =
