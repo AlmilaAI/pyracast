@@ -447,15 +447,6 @@ button.column {
     display: grid;
     gap: var(--space-3);
 }
-.heroImbalance {
-    display: inline-flex;
-    align-items: center;
-    min-height: 44px;
-    color: var(--article-link);
-    font-weight: 600;
-    text-decoration: underline;
-    text-underline-offset: 3px;
-}
 .priceSourceNote {
     padding-left: var(--space-3);
     border-left: 3px solid var(--accent);
