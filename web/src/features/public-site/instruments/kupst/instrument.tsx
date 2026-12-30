@@ -127,10 +127,10 @@ function Until({ day, ruleData: { rules } }: InstrumentProps) {
                 now={sale + 10}
                 nowLabel={`örnek ${clock(sale + 10)}`}
                 gates={[
-                    { id: "sale", name: "Satış (GİP)", closes: sale },
+                    { id: "sale", name: "Gün içi piyasa (GİP)", closes: sale },
                     {
                         id: "plan",
-                        name: "Plan (KGÜP)",
+                        name: "Üretim planı (KGÜP)",
                         closes: delivery - gates.planGate,
                     },
                 ]}

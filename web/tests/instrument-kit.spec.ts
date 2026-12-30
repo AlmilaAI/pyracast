@@ -26,6 +26,7 @@ import {
     linearScale,
     svgPoints,
 } from "../src/features/public-site/instruments/drawing";
+import { whoPays } from "../src/features/public-site/instruments/who-pays";
 
 const rules = readBundle().ruleData.rules;
 
@@ -274,6 +275,38 @@ test("drawing helpers project a reversed axis and close no gaps", () => {
         ]),
     ).toBe("M0,100 5,75");
     expect(linePath([])).toBe("");
+});
+
+test("whoPays maps every plant kind, balance group and licensed excess production", () => {
+    expect(whoPays({ kind: "licensed" })).toEqual({
+        lead: "Kim öder?",
+        body: "Kendiniz satıyorsanız siz. Toplayıcıyla çalışıyorsanız payınızı sözleşmeniz belirler.",
+        yekdem: undefined,
+    });
+    expect(whoPays({ kind: "licensed", abovePlan: true }).yekdem).toBe(
+        "Yenilenebilir enerji desteği (YEKDEM) kapsamındaysanız planı aşan üretimin desteği bazı saatlerde kesilebilir; bu tutara dahil değil.",
+    );
+    expect(whoPays({ kind: "storage", abovePlan: true })).toEqual({
+        lead: "Kim öder?",
+        body: "Kendiniz satıyorsanız siz. Toplayıcıyla çalışıyorsanız payınızı sözleşmeniz belirler.",
+        yekdem: undefined,
+    });
+    expect(whoPays({ kind: "licensed", inGroup: true })).toEqual({
+        lead: "Kim öder?",
+        body: "Tutar grup sorumlusuna yazılır, payınızı sözleşmeniz belirler.",
+        yekdem: undefined,
+    });
+    expect(whoPays({ kind: "unlicensedDistribution" })).toEqual({
+        body: "Bu tutar tek santrale çıkmaz. Satışı yapan tedarik şirketinin veya toplayıcının portföyüne hesaplanır; size kesinti olarak yansıyabilir.",
+        link: {
+            label: "Ek yükü kaçta çalıştırmalı? →",
+            href: "/tr/hesapla/oz-tuketim/",
+        },
+    });
+    expect(whoPays({ kind: "unlicensedTransmission" })).toEqual({
+        lead: "Kim öder?",
+        body: "KÜPST'yi santral sahibi öder.",
+    });
 });
 
 test.describe("the home range on a phone", () => {

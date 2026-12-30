@@ -51,48 +51,14 @@ async function inspectLayoutPolish(page: Page) {
         const orphanArrows: string[] = [];
         for (const card of cards) {
             const strong = card.querySelector("strong")!;
-            const walker = document.createTreeWalker(
-                strong,
-                NodeFilter.SHOW_TEXT,
-            );
-            const nodes: Text[] = [];
-            while (walker.nextNode()) {
-                nodes.push(walker.currentNode as Text);
-            }
-            const arrowNode = nodes.find((n) => n.data.includes("→"));
-            if (!arrowNode) {
+            const arrow = card.querySelector("b");
+            if (!arrow || !arrow.textContent?.includes("→")) {
                 orphanArrows.push(`missing-arrow:${strong.textContent}`);
                 continue;
             }
-            const arrowIdx = arrowNode.data.indexOf("→");
-            const arrowRange = document.createRange();
-            arrowRange.setStart(arrowNode, arrowIdx);
-            arrowRange.setEnd(arrowNode, arrowIdx + 1);
-            const arrowRect = arrowRange.getBoundingClientRect();
-
-            // Locate the last non-space character before the arrow across text nodes.
-            let prevCharRect: DOMRect | null = null;
-            for (let i = nodes.indexOf(arrowNode); i >= 0; i--) {
-                const node = nodes[i]!;
-                const limit =
-                    i === nodes.indexOf(arrowNode)
-                        ? arrowIdx
-                        : node.data.length;
-                for (let j = limit - 1; j >= 0; j--) {
-                    if (!/\s/.test(node.data[j]!)) {
-                        const r = document.createRange();
-                        r.setStart(node, j);
-                        r.setEnd(node, j + 1);
-                        prevCharRect = r.getBoundingClientRect();
-                        break;
-                    }
-                }
-                if (prevCharRect) break;
-            }
-            if (
-                !prevCharRect ||
-                Math.abs(prevCharRect.top - arrowRect.top) > 2
-            ) {
+            const arrowRect = arrow.getBoundingClientRect();
+            const strongRect = strong.getBoundingClientRect();
+            if (arrowRect.left < strongRect.right - 2) {
                 orphanArrows.push(strong.textContent?.trim() ?? "");
             }
         }
@@ -552,10 +518,8 @@ test("route serves valid redirects, sitemap, static .xlsx (200), SEO metadata an
             page.getByRole("link", { name: "Örnek Excel'i indir" }),
         ).toHaveAttribute("href", SAMPLE_XLSX_PATH);
         await expect(
-            page.getByRole("link", {
-                name: "Kendi santralimin tahminini dene",
-            }),
-        ).toHaveAttribute("href", signUpPath("tr"));
+            page.locator(`main a[href="${signUpPath("tr")}"]:visible`).first(),
+        ).toBeVisible();
 
         const jsonLd = await page
             .locator('script[type="application/ld+json"]')
@@ -569,6 +533,70 @@ test("route serves valid redirects, sitemap, static .xlsx (200), SEO metadata an
     } finally {
         await context.close();
     }
+});
+
+test("the Excel sample reports one match count and labels local time at the table", async ({
+    page,
+}) => {
+    await page.goto(forecastFilePath);
+    await page.getByRole("button", { name: "Doğru örnek" }).click();
+    const verdict = page.getByTestId("paste-verdict");
+    await expect(verdict).toHaveAttribute("data-status", "exact");
+    expect.soft((await verdict.innerText()).match(/24\/24/g)).toHaveLength(1);
+    await expect(page.locator("#sample-table-caption")).toContainText(
+        "Türkiye saati",
+    );
+    expect
+        .soft((await page.locator("main").innerText()).match(/Türkiye saati/g))
+        .toHaveLength(1);
+    await expect(page.locator("main h1")).toHaveText(
+        "Excel'de 24 saatlik tahmin sütununu deneyin",
+    );
+});
+
+test("copy feedback is available from the start and stays beside the refused link button", async ({
+    page,
+}) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto(forecastFilePath);
+    for (const name of ["Sütun kopyalama durumu", "Bağlantı paylaşım durumu"]) {
+        await expect.soft(page.getByRole("status", { name })).toHaveCount(1);
+    }
+    await page.evaluate(() =>
+        Object.defineProperty(navigator, "clipboard", { value: undefined }),
+    );
+    const button = page.getByRole("button", { name: "Bağlantıyı kopyala" });
+    await button.click();
+    const status = page.getByRole("status", {
+        name: "Bağlantı paylaşım durumu",
+    });
+    await expect(status).toContainText("Bağlantı kopyalanamadı.");
+    const box = (await button.boundingBox())!;
+    expect
+        .soft(Math.abs((await status.boundingBox())!.y - box.y))
+        .toBeLessThanOrEqual(box.height + 12);
+    await expect(status).toHaveText(
+        "Bağlantı kopyalanamadı. Adres çubuğundan kopyalayın.",
+    );
+    await expect(status).toBeInViewport({ ratio: 1 });
+});
+
+test("the plan hours link follows the verdict on the first screen", async ({
+    page,
+}) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto(forecastFilePath);
+    const link = page.locator(
+        '#tahmin-dosyasi-testi a[href="/tr/rehber/kgup/"]',
+    );
+    const verdict = (await page.getByTestId("paste-verdict").boundingBox())!;
+    const gap = (await link.boundingBox())!.y - verdict.y - verdict.height;
+    expect(gap).toBeGreaterThanOrEqual(0);
+    expect(gap).toBeLessThanOrEqual(16);
+    await expect(link).toHaveAccessibleName(
+        /Üretim planı saatlerini kontrol edin/,
+    );
+    await expect(link).toBeInViewport({ ratio: 1 });
 });
 
 test("interactive desktop flow validates copy, fallback, clean share URL, all paste cases with zero network requests, zero CSP/axe issues", async ({
@@ -622,7 +650,7 @@ test("interactive desktop flow validates copy, fallback, clean share URL, all pa
     page.on("request", recordRequest);
 
     const textarea = page.getByRole("textbox", {
-        name: "Excel'den kopyaladığınız 24 saatlik sütunu yapıştırın",
+        name: "Excel'den geri yapıştırın (24 saat, MWh)",
     });
     const verdict = page.getByRole("status", {
         name: "Yapıştırma doğrulama sonucu",
@@ -660,7 +688,7 @@ test("interactive desktop flow validates copy, fallback, clean share URL, all pa
     );
 
     // 3. Single-row comma/dot swap via quick-case button + explicit locale confirmation.
-    await page.getByRole("button", { name: "Ondalık hatasını dene" }).click();
+    await page.getByRole("button", { name: "Ondalık hatası" }).click();
     await expect(verdict).toHaveAttribute("data-issue", "decimal_separator");
     await expect(verdict).toContainText("24 saatin 23'ü eşleşti");
     await expect(verdict).toContainText("10:00");
@@ -688,15 +716,13 @@ test("interactive desktop flow validates copy, fallback, clean share URL, all pa
     await expect(verdict).toHaveAttribute("data-issue", "decimal_separator");
 
     // 5. 1-row shift.
-    await page.getByRole("button", { name: "1 satır kaymayı dene" }).click();
+    await page.getByRole("button", { name: "1 satır kayma" }).click();
     await expect(verdict).toHaveAttribute("data-issue", "row_shift");
     await expect(verdict).toContainText("08:00");
     await expect(verdict).toContainText("09:00");
 
     // 6. 1,000x scaling.
-    await page
-        .getByRole("button", { name: "1.000× birim hatasını dene" })
-        .click();
+    await page.getByRole("button", { name: "1.000× birim hatası" }).click();
     await expect(verdict).toHaveAttribute("data-issue", "scaling_1000x");
 
     // 7. 0.1 MWh rounding drift.
@@ -714,16 +740,12 @@ test("interactive desktop flow validates copy, fallback, clean share URL, all pa
     await expect(verdict).toContainText("23 satır yapıştırıldı");
 
     // Share link copies ONLY the clean canonical URL (zero user paste data in URL or storage).
-    await page
-        .getByRole("button", { name: "Paylaşım bağlantısını kopyala" })
-        .click();
+    await page.getByRole("button", { name: "Bağlantıyı kopyala" }).click();
     const shareStatus = page.getByRole("status", {
         name: "Bağlantı paylaşım durumu",
     });
     await expect(shareStatus).toContainText("Sayfa bağlantısı kopyalandı");
-    await page
-        .getByRole("button", { name: "Paylaşım bağlantısını kopyala" })
-        .click();
+    await page.getByRole("button", { name: "Bağlantıyı kopyala" }).click();
     await expect(shareStatus).toContainText("Sayfa bağlantısı kopyalandı");
     const sharedUrl = await page.evaluate(() =>
         (
@@ -756,9 +778,7 @@ test("interactive desktop flow validates copy, fallback, clean share URL, all pa
     await expect(manualArea).toHaveValue(SAMPLE_PLAN_COLUMN);
     await manualArea.focus();
 
-    await page
-        .getByRole("button", { name: "Paylaşım bağlantısını kopyala" })
-        .click();
+    await page.getByRole("button", { name: "Bağlantıyı kopyala" }).click();
     await expect(shareStatus).toContainText("Bağlantı kopyalanamadı.");
 
     // Desktop layout polish: table & caption unclipped, related-card descriptions not underlined,
@@ -795,11 +815,11 @@ test("browser paste-back validator exercises all edge cases, TSV columns, units,
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto(forecastFilePath);
     await expect(
-        page.getByRole("button", { name: "Doğru örneği dene" }),
+        page.getByRole("button", { name: "Doğru örnek" }),
     ).toBeEnabled();
 
     const textarea = page.getByRole("textbox", {
-        name: "Excel'den kopyaladığınız 24 saatlik sütunu yapıştırın",
+        name: "Excel'den geri yapıştırın (24 saat, MWh)",
     });
     const verdict = page.getByRole("status", {
         name: "Yapıştırma doğrulama sonucu",
@@ -807,7 +827,7 @@ test("browser paste-back validator exercises all edge cases, TSV columns, units,
     const lines = SAMPLE_PLAN_COLUMN.split("\n");
 
     // Quick-case exact button and clear button.
-    await page.getByRole("button", { name: "Doğru örneği dene" }).click();
+    await page.getByRole("button", { name: "Doğru örnek" }).click();
     await expect(verdict).toHaveAttribute("data-status", "exact");
     await page.getByRole("button", { name: "Temizle" }).click();
     await expect(verdict).toHaveAttribute("data-status", "empty");
@@ -1069,9 +1089,7 @@ test.describe("mobile 390x844 ergonomics and reduced-motion", () => {
         });
         expect(largeTextOverflow).toBe(false);
 
-        await page
-            .getByRole("button", { name: "Ondalık hatasını dene" })
-            .click();
+        await page.getByRole("button", { name: "Ondalık hatası" }).click();
         const verdict = page.getByRole("status", {
             name: "Yapıştırma doğrulama sonucu",
         });

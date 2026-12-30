@@ -13,6 +13,7 @@ import {
 } from "@/lib/content/paths";
 import type { RuleData } from "@/lib/market-rules";
 import {
+    calculatorHubPath,
     guideListPath,
     marketPages,
     publicPath,
@@ -139,13 +140,13 @@ function buildTopics(
     }
     add("plan", "Üretim planı ve KÜPST", {
         question: clippingLabTitle,
-        type: "Deney",
+        type: "Hesaplayıcı",
         href: clippingLabPath,
     });
     add("toplayici", "Toplayıcı ve arıza bildirimi", {
         question:
-            "Köşk veya inverter arızasında hangi saatler açık, DBP süresi ne zaman biter?",
-        type: "Arıza simülatörü",
+            "Arıza oldu: kime, kaça kadar haber vermeliyim, hangi saat hâlâ düzeltilebilir?",
+        type: "Hesaplayıcı",
         href: marketPages.outageCalculator.path,
     });
     add("kgup", "KGÜP ve piyasa saatleri", {
@@ -156,7 +157,7 @@ function buildTopics(
     });
     add("lisanssiz", "Lisanssız GES ve öz tüketim", {
         question: "Güneş varken hangi yükü hangi saatte çalıştırmalıyım?",
-        type: "Öz tüketim simülatörü",
+        type: "Hesaplayıcı",
         href: marketPages.selfConsumptionCalculator.path,
     });
     return [...grouped.values()];
@@ -288,7 +289,14 @@ function buildCalculators(articles: readonly GuideArticle[]): CalculatorLink[] {
     const bySlug = new Map(
         articles.map((article) => [article.meta.slug, article]),
     );
-    const items: CalculatorLink[] = [];
+    const items: CalculatorLink[] = [
+        {
+            label: "Tüm hesaplayıcılar",
+            // Browsers that kept the old permanent redirect of the bare path come back here.
+            href: `${calculatorHubPath}?liste=1`,
+            keywords: "tüm hesaplayıcılar hesapla araçlar",
+        },
+    ];
     const kupst = bySlug.get(instrumentSlugs["kupst-instrument"]);
     if (hasCalculatorBlock(kupst, "kupst-instrument", "kupst")) {
         items.push({
@@ -361,7 +369,7 @@ export function GuideIndex({
                     <header>
                         <div>
                             <p>Güneş santralleri için</p>
-                            <h1>{marketPages.guideIndex.title}</h1>
+                            <h1>Rehberler</h1>
                         </div>
                         <svg
                             width="180"

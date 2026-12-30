@@ -6,7 +6,7 @@ import { Article } from "../article";
 import { Ruler } from "../ruler";
 import shared from "../stage.module.css";
 import { useCase } from "./case";
-import { amountOf, baseOf, lira, paymentOf } from "./texts";
+import { amountOf, baseOf, lira } from "./texts";
 
 export function Price() {
     const { view, act, opened } = useCase();
@@ -45,7 +45,7 @@ export function Price() {
                 <p>
                     {baseOf(pricingCase, basePrice === ptf)}{" "}
                     {base && <Article rule={base} />}
-                    <strong>{lira(basePrice)}</strong>
+                    <strong>{energyPrice(basePrice)}</strong>
                 </p>
                 <Ruler
                     domain={domain}
@@ -90,7 +90,10 @@ export function Price() {
                                   : "Fazlaya ödenen fiyat"}{" "}
                             ({short || owed ? "+" : "−"}
                             {percent(factor.value)}) <Article rule={factor} />
-                            <strong>{lira(settled)}</strong>
+                            <strong>
+                                {energyPrice(Math.abs(settled))}{" "}
+                                {short || owed ? "ödersiniz" : "alırsınız"}
+                            </strong>
                         </p>
                         <Ruler
                             domain={domain}
@@ -122,7 +125,7 @@ export function Price() {
                                     at: settled,
                                     look: "stop",
                                     label: {
-                                        text: `${short ? "Geri aldınız" : owed ? "Borcunuz" : "Aldığınız"} ${lira(Math.abs(settled))}`,
+                                        text: `${short ? "Ödersiniz" : owed ? "Borcunuz" : "Alırsınız"} ${lira(Math.abs(settled))}`,
                                         lane: "low",
                                     },
                                 },
@@ -140,10 +143,9 @@ export function Price() {
                     )}
                     <output className={shared.formula}>
                         <span>{energy(settlement.billedMwh)}</span> ×{" "}
-                        <span>{lira(netLoss)}</span> ={" "}
+                        <span>{energyPrice(netLoss)}</span> ={" "}
                         <strong>{amountOf(view.loss)}</strong>
                     </output>
-                    <p className={shared.line}>{paymentOf(view)}</p>
                 </>
             )}
         </div>

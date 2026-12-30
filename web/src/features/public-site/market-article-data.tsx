@@ -3,8 +3,10 @@ import { articleLocalData, withFigures } from "@/lib/content/figures";
 import { guidePath, instrumentSlugs, kupstPath } from "@/lib/content/paths";
 import type { RuleData, RuleSource } from "@/lib/market-rules";
 import {
+    calculatorHubPath,
     guideListPath,
     previewImage,
+    publicPath,
     siteName,
     siteOrigin,
 } from "@/lib/public-metadata";
@@ -62,22 +64,44 @@ export function MarketArticleData({
         publisher: organization,
         ...(citation.length > 0 ? { citation } : {}),
     };
+    const isCalculatorPage = path.startsWith(calculatorHubPath);
     const breadcrumbData = {
         "@type": "BreadcrumbList",
-        itemListElement: [
-            {
-                "@type": "ListItem",
-                position: 1,
-                name: "Rehberler",
-                item: siteOrigin + guideListPath,
-            },
-            {
-                "@type": "ListItem",
-                position: 2,
-                name: headline,
-                item: siteOrigin + path,
-            },
-        ],
+        itemListElement: isCalculatorPage
+            ? [
+                  {
+                      "@type": "ListItem",
+                      position: 1,
+                      name: "Ana sayfa",
+                      item: siteOrigin + publicPath("tr", "home"),
+                  },
+                  {
+                      "@type": "ListItem",
+                      position: 2,
+                      name: "Hesaplayıcılar",
+                      item: siteOrigin + calculatorHubPath,
+                  },
+                  {
+                      "@type": "ListItem",
+                      position: 3,
+                      name: headline,
+                      item: siteOrigin + path,
+                  },
+              ]
+            : [
+                  {
+                      "@type": "ListItem",
+                      position: 1,
+                      name: "Rehberler",
+                      item: siteOrigin + guideListPath,
+                  },
+                  {
+                      "@type": "ListItem",
+                      position: 2,
+                      name: headline,
+                      item: siteOrigin + path,
+                  },
+              ],
     };
     const graph: object[] = [articleData, breadcrumbData];
     if (calculatorPaths.has(path)) {

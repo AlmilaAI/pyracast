@@ -392,10 +392,12 @@ test("the not-found links follow the address inside the not-found document", asy
     await expect(links.english).toHaveAttribute("href", "/");
     await expect(links.turkish).toHaveText([
         "Ana sayfaya git",
-        "Rehberler ve hesaplayıcılar",
+        "Hesaplayıcılar",
+        "Rehberler",
     ]);
     await expect(links.turkish.nth(0)).toHaveAttribute("href", "/tr/");
-    await expect(links.turkish.nth(1)).toHaveAttribute("href", "/tr/rehber/");
+    await expect(links.turkish.nth(1)).toHaveAttribute("href", "/tr/hesapla/");
+    await expect(links.turkish.nth(2)).toHaveAttribute("href", "/tr/rehber/");
     await page.evaluate(() =>
         window.history.replaceState(null, "", "/app/typo/"),
     );

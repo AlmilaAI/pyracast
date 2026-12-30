@@ -31,6 +31,10 @@ export const outageRippleSources = [
         title: "14967 sayılı EPDK Kurul Kararı — DBP asgari bildirim verileri, 1 saat süresi ve 30 MW / 50 MW eşikleri (Resmî Gazete 20.10.2026, 33406)",
         url: "https://www.resmigazete.gov.tr/eskiler/2026/10/20261020-11.pdf",
     },
+    {
+        title: "Elektrik Şebeke Yönetmeliği — madde 56 (iletime bağlı santrallerde zorunlu kaybın TEİAŞ'a bildirimi)",
+        url: "https://www.mevzuat.gov.tr/mevzuat?MevzuatNo=19722&MevzuatTur=7&MevzuatTertip=5",
+    },
 ] as const;
 
 const outageRippleConfig = {

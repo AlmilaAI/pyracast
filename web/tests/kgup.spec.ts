@@ -133,7 +133,9 @@ test("the advice says who acts and what is left to do", () => {
         adviceOf(read(time, { pick, ...state }));
     expect(advice("11:42:00")).toContain("İkisini ayrı ayrı");
     expect(advice("12:10:00")).toContain("satış açığını kapatmaz");
-    expect(advice("12:30:00")).toContain("dengesizliğe ve KÜPST'ye");
+    expect(advice("12:30:00")).toContain(
+        "dengesizliğe ve plandan sapma bedeline (KÜPST)",
+    );
     expect(advice("11:42:00", { ordered: true })).toContain("kesinleştirdi");
     expect(advice("16:40:00")).toContain("(GİP) açılınca");
     expect(advice("11:42:00", { plant: "aggregator" })).toContain(
@@ -306,7 +308,9 @@ test("an instruction locks the plan of the chosen hour alone", async ({
     page,
 }) => {
     await open(page);
-    const order = page.getByRole("button", { name: "TEİAŞ talimatı geldi" });
+    const order = page.getByRole("button", {
+        name: "TEİAŞ talimatı geldi (planı kilitler)",
+    });
     await order.click();
     await expect(order).toHaveAttribute("aria-pressed", "true");
     await expect(answer(page)).toContainText("satış 18 dk açık, plan kilitli.");
@@ -329,13 +333,13 @@ test("a plant that does not sell sees only its plan, a night hour is one press a
 }) => {
     await open(page);
     const form = instrument(page);
-    await page.getByLabel("Santralim").selectOption("distribution");
+    await page.getByLabel("Santral türü").selectOption("distribution");
     await expect(answer(page)).toHaveText(
         /^13:00–14:00 için plan 48 dk açık\.\s*$/,
     );
     await expect(form.getByText("Yalnız plan")).toBeHidden();
     await expect(form).toContainText("görevli tedarik şirketiniz");
-    await page.getByLabel("Santralim").selectOption("licensed");
+    await page.getByLabel("Santral türü").selectOption("licensed");
     await form.getByText("Gece saatleri", { exact: true }).click();
     await form.getByRole("button", { name: "22:00" }).click();
     await expect(answer(page)).toContainText(
@@ -356,7 +360,7 @@ test("in the last hours of light the page turns to tomorrow, whose sale opens at
         "satış 1 sa 15 dk sonra açılır, plan 14 sa 45 dk açık.",
     );
     await expect(instrument(page)).toContainText("henüz açılmadı");
-    await page.getByLabel("Santralim").selectOption("transmission");
+    await page.getByLabel("Santral türü").selectOption("transmission");
     await expect(instrument(page)).toContainText("TEİAŞ'a sorun");
 });
 
@@ -397,7 +401,7 @@ test("the cost of a missed correction leads to both calculators with its hour", 
     await open(page);
     const links = [
         [/^1\.884,00\sTL dengesizlik$/, "1.884"],
-        [/^192,00\sTL KÜPST$/, "192,00"],
+        [/^192,00\sTL plandan sapma bedeli \(KÜPST\)$/, "192,00"],
     ] as const;
     for (const [name, amount] of links) {
         const href = await instrument(page)
@@ -415,6 +419,9 @@ test("a delay moves the offers and the price past the plan, which stands still",
 }) => {
     await open(page);
     const section = page.locator("#yarin");
+    await expect(section).toContainText(
+        "Sisteme erişemiyorsanız yarının üretim planını (KGÜP) ve kullanılabilir gücünü (EAK) 14.30'a kadar Bölgesel Yük Tevzi Merkezine (BYTM) bildirin.",
+    );
     const door = (id: string) => section.locator("#" + id);
     const place = (id: string) =>
         door(id).evaluate((item) =>
@@ -426,10 +433,12 @@ test("a delay moves the offers and the price past the plan, which stands still",
     );
     const plan = await place("eak");
     expect(await place("kesin")).toBeLessThan(plan);
-    await section.getByRole("switch", { name: /GÖP 105 dk/ }).check();
+    await section.getByRole("switch", { name: /GÖP\) 105 dk/ }).check();
     await expect(door("gop")).toContainText("14:15");
     await expect(door("kesin")).toContainText("15:45");
-    await expect(door("eak")).toHaveText("15:30 KGÜP ve EAK");
+    await expect(door("eak")).toHaveText(
+        "15:30 KGÜP ve kullanılabilir güç (EAK)",
+    );
     expect(await place("eak")).toBe(plan);
     expect(await place("kesin")).toBeGreaterThan(plan);
     await expect(section).toContainText("fiyatı beklemeden");
@@ -445,6 +454,26 @@ test("a delay moves the offers and the price past the plan, which stands still",
     await expect(row("En uzun GÖP gecikmesi")).toContainText("105 dk");
 });
 
+for (const width of [320, 390]) {
+    test(`the 18:00 opening clears the chart explanation at ${width} px`, async ({
+        page,
+    }) => {
+        await page.setViewportSize({ width, height: 844 });
+        await open(page, "", "17:55:00");
+        const chart = page.locator("#yarin");
+        const opening = chart.locator("#gip-acilis");
+        const note = chart.getByText(/Kesin fiyattan plan sınırına/);
+        const box = (await opening.boundingBox())!;
+        expect
+            .soft(box.y + box.height)
+            .toBeLessThanOrEqual((await note.boundingBox())!.y);
+        await expect(opening).toContainText("18:00 GİP açılır");
+        await expect(chart.getByText(/Satış · EPİAŞ/)).toContainText(
+            "Gün içi piyasa (GİP)",
+        );
+    });
+}
+
 test("after the last door of the day nothing is counted down", async ({
     page,
 }) => {
@@ -459,7 +488,7 @@ test("a shared case opens as it was", async ({ page, context }) => {
     await context.grantPermissions(["clipboard-write", "clipboard-read"]);
     await open(page, "#case=hour=13&plant=aggregator&at=730");
     await expect(instrument(page)).toContainText("Örnek saat 12:10");
-    await expect(page.getByLabel("Santralim")).toHaveValue("aggregator");
+    await expect(page.getByLabel("Santral türü")).toHaveValue("aggregator");
     await instrument(page).getByText("Paylaş", { exact: true }).click();
     const copied = () => page.evaluate(() => navigator.clipboard.readText());
     await page.getByRole("button", { name: "Bağlantıyı kopyala" }).click();

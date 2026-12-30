@@ -7,6 +7,7 @@ import {
     useState,
     useSyncExternalStore,
 } from "react";
+import { guidePath, instrumentSlugs } from "@/lib/content/paths";
 import { forecastFilePath } from "@/lib/forecast-file-metadata";
 import {
     QUICK_TEST_CASES,
@@ -21,6 +22,8 @@ import {
     type ValidationStatus,
 } from "./model";
 import styles from "./page.module.css";
+
+const kgupGuidePath = guidePath(instrumentSlugs["kgup-instrument"]);
 
 const noopSubscribe = () => () => {};
 function useClientEnabled(): boolean {
@@ -41,7 +44,7 @@ type ShareState =
 
 const STATUS_BADGE: Record<ValidationStatus, string> = {
     empty: "Hazır",
-    exact: "✓ Örnek sütun 24/24",
+    exact: "✓ Eşleşti",
     rounding: "~ Yuvarlama farkı",
     ambiguous: "? Yerel ayar onayı",
     mismatch: "✕ Uyumsuzluk",
@@ -130,22 +133,16 @@ export function ForecastFileStage() {
             aria-label="24 saatlik tahmin sütunu ve Excel yapıştırma doğrulayıcısı"
             data-stage=""
         >
-            <div className={styles.previewColumn}>
+            <div className={styles.validatorColumn}>
                 <div className={styles.card}>
                     <div className={styles.cardHeader}>
-                        <h2 className={styles.cardTitle}>
-                            <span className={styles.titleGroup}>
-                                {SAMPLE_PLANT.plantName}
-                            </span>{" "}
-                            <span className={styles.titleGroup}>
-                                {`·\u00a0${SAMPLE_PLANT.dateLabelTr}`}
-                            </span>
-                        </h2>
-                        <span className={styles.metaPill}>
-                            {SAMPLE_PLANT.capacityDcMw} MWp /{" "}
-                            {SAMPLE_PLANT.capacityAcMw} MW AC · Türkiye saati ·
-                            Saat başlangıcı · MWh
-                        </span>
+                        <strong
+                            className={styles.exampleBadge}
+                            data-testid="state-badge"
+                        >
+                            Örnek · 24 saat, {SAMPLE_PLANT.dailyTotalLabelTr}{" "}
+                            MWh
+                        </strong>
                     </div>
 
                     <div className={styles.actionRow}>
@@ -159,26 +156,6 @@ export function ForecastFileStage() {
                         >
                             24 saati kopyala
                         </button>
-                        <a
-                            className={styles.secondaryLink}
-                            href={SAMPLE_XLSX_PATH}
-                            download={SAMPLE_XLSX_FILENAME}
-                        >
-                            Örnek Excel&apos;i indir
-                        </a>
-                        <button
-                            type="button"
-                            className={styles.shareButton}
-                            disabled={!enabled}
-                            onClick={() => {
-                                void handleShareCleanUrl();
-                            }}
-                        >
-                            Paylaşım bağlantısını kopyala
-                        </button>
-                    </div>
-
-                    <div className={styles.statusRow}>
                         <span
                             className={styles.copyStatus}
                             role="status"
@@ -191,18 +168,13 @@ export function ForecastFileStage() {
                                   ? "Kopyalanamadı. Aşağıdaki 24 satırı seçip kopyalayın."
                                   : ""}
                         </span>
-                        <span
-                            className={styles.copyStatus}
-                            role="status"
-                            aria-label="Bağlantı paylaşım durumu"
-                            data-state={shareState.kind}
+                        <a
+                            className={styles.secondaryLink}
+                            href={SAMPLE_XLSX_PATH}
+                            download={SAMPLE_XLSX_FILENAME}
                         >
-                            {shareState.kind === "copied"
-                                ? `Sayfa bağlantısı kopyalandı (yalnız örnek sayfa).${shareState.seq % 2 === 0 ? "\u00a0" : ""}`
-                                : shareState.kind === "failed"
-                                  ? "Bağlantı kopyalanamadı. Adres çubuğundan paylaşabilirsiniz."
-                                  : ""}
-                        </span>
+                            Örnek Excel&apos;i indir
+                        </a>
                     </div>
 
                     {copyState.kind === "failed" && (
@@ -225,6 +197,251 @@ export function ForecastFileStage() {
                             />
                         </div>
                     )}
+
+                    <div className={styles.validatorBody}>
+                        <div className={styles.fieldBlock}>
+                            <label
+                                htmlFor="paste-back-input"
+                                className={styles.fieldLabel}
+                            >
+                                Excel&apos;den geri yapıştırın (24 saat, MWh)
+                            </label>
+                            <textarea
+                                id="paste-back-input"
+                                className={styles.pasteArea}
+                                value={pastedText}
+                                onChange={(event) =>
+                                    handlePasteChange(event.target.value)
+                                }
+                                placeholder={
+                                    "0,000\n0,000\n...\n5,729\n...\n0,000"
+                                }
+                                spellCheck={false}
+                                autoComplete="off"
+                                rows={4}
+                            />
+                        </div>
+
+                        <div
+                            className={styles.verdictCard}
+                            role="status"
+                            aria-label="Yapıştırma doğrulama sonucu"
+                            data-status={validation.status}
+                            data-issue={validation.primaryIssue}
+                            data-testid="paste-verdict"
+                        >
+                            <div className={styles.verdictHead}>
+                                <strong className={styles.verdictTitle}>
+                                    {validation.headline}
+                                </strong>
+                                <span className={styles.verdictBadge}>
+                                    {STATUS_BADGE[validation.status]}
+                                </span>
+                            </div>
+                            <p className={styles.verdictDetail}>
+                                {validation.detail}
+                            </p>
+                            {validation.multiColumnExtracted &&
+                                validation.comparedColumn !== null && (
+                                    <p className={styles.verdictNote}>
+                                        {validation.skippedRightColumns > 0
+                                            ? `Çok sütunlu tablo algılandı; yalnız ${validation.comparedColumn}. sütundaki değerler karşılaştırıldı, sağındaki ${validation.skippedRightColumns} dolu ancak sayısal olmayan sütun atlandı.`
+                                            : `Çok sütunlu tablo algılandı; yalnız ${validation.comparedColumn}. sütundaki MWh değerleri karşılaştırıldı.`}
+                                    </p>
+                                )}
+                        </div>
+
+                        <a className={styles.nextStep} href={kgupGuidePath}>
+                            Üretim planı saatlerini kontrol edin →
+                        </a>
+
+                        <div
+                            className={styles.presetRow}
+                            role="group"
+                            aria-label="Hazır test örnekleri"
+                        >
+                            <button
+                                type="button"
+                                className={styles.presetButton}
+                                disabled={!enabled}
+                                onClick={() =>
+                                    applyQuickCase(QUICK_TEST_CASES.exact)
+                                }
+                            >
+                                Doğru örnek
+                            </button>
+                            <button
+                                type="button"
+                                className={styles.presetButton}
+                                disabled={!enabled}
+                                onClick={() =>
+                                    applyQuickCase(QUICK_TEST_CASES.decimalSwap)
+                                }
+                            >
+                                Ondalık hatası
+                            </button>
+                            <button
+                                type="button"
+                                className={styles.presetButton}
+                                disabled={!enabled}
+                                onClick={() =>
+                                    applyQuickCase(QUICK_TEST_CASES.rowShift)
+                                }
+                            >
+                                1 satır kayma
+                            </button>
+                            <button
+                                type="button"
+                                className={styles.presetButton}
+                                disabled={!enabled}
+                                onClick={() =>
+                                    applyQuickCase(
+                                        QUICK_TEST_CASES.scaling1000x,
+                                    )
+                                }
+                            >
+                                1.000× birim hatası
+                            </button>
+                            <button
+                                type="button"
+                                className={styles.presetButton}
+                                disabled={!enabled}
+                                onClick={() =>
+                                    applyQuickCase(QUICK_TEST_CASES.rounding01)
+                                }
+                            >
+                                0,1 MWh yuvarlama
+                            </button>
+                            {pastedText.length > 0 && (
+                                <button
+                                    type="button"
+                                    className={styles.presetButton}
+                                    disabled={!enabled}
+                                    onClick={() => applyQuickCase("")}
+                                >
+                                    Temizle
+                                </button>
+                            )}
+                        </div>
+
+                        {showLocalePrompt && (
+                            <div
+                                className={styles.localePrompt}
+                                data-testid="locale-confirmation"
+                            >
+                                <p className={styles.localePromptText}>
+                                    {validation.ambiguousExample
+                                        ? validation.ambiguousExample.raw.includes(
+                                              ",",
+                                          )
+                                            ? `Biçim belirsiz: ${validation.ambiguousExample.clock} satırındaki «${validation.ambiguousExample.raw}» değeri Türkçe Excel'de ondalık ayıracı, İngilizce Excel'de binlik ayıracı olabilir. Kullandığınız Excel yerel ayarını seçin:`
+                                            : `Biçim belirsiz: ${validation.ambiguousExample.clock} satırındaki «${validation.ambiguousExample.raw}» değeri Türkçe Excel'de binlik ayıracı, İngilizce Excel'de ondalık ayıracı olabilir. Kullandığınız Excel yerel ayarını seçin:`
+                                        : "Excel yerel ayarınızı değiştirerek sonucu yeniden kontrol edin:"}
+                                </p>
+                                <div
+                                    className={styles.localeButtons}
+                                    role="group"
+                                    aria-label="Excel yerel ayar seçimi"
+                                >
+                                    <button
+                                        type="button"
+                                        className={styles.localeButton}
+                                        aria-pressed={localeChoice === "tr"}
+                                        onClick={() => setLocaleChoice("tr")}
+                                    >
+                                        Türkçe Excel (nokta = binlik, virgül =
+                                        ondalık)
+                                    </button>
+                                    <button
+                                        type="button"
+                                        className={styles.localeButton}
+                                        aria-pressed={localeChoice === "en"}
+                                        onClick={() => setLocaleChoice("en")}
+                                    >
+                                        İngilizce Excel (nokta = ondalık, virgül
+                                        = binlik)
+                                    </button>
+                                </div>
+                            </div>
+                        )}
+
+                        {validation.diffs.length > 0 && (
+                            <div
+                                className={styles.diffWrap}
+                                data-testid="paste-diff-table"
+                            >
+                                <table className={styles.diffTable}>
+                                    <thead>
+                                        <tr>
+                                            <th scope="col">Saat</th>
+                                            <th scope="col">Beklenen (MWh)</th>
+                                            <th scope="col">Yapıştırılan</th>
+                                            <th scope="col">Bulgu</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody>
+                                        {validation.diffs.map((diff) => (
+                                            <tr key={diff.hour}>
+                                                <th scope="row">
+                                                    {diff.clock}
+                                                </th>
+                                                <td>{diff.expectedTr}</td>
+                                                <td>{diff.pastedRaw}</td>
+                                                <td>{diff.note}</td>
+                                            </tr>
+                                        ))}
+                                    </tbody>
+                                </table>
+                            </div>
+                        )}
+                    </div>
+
+                    <div className={styles.cardFooter}>
+                        <button
+                            type="button"
+                            className={styles.shareButton}
+                            disabled={!enabled}
+                            onClick={() => {
+                                void handleShareCleanUrl();
+                            }}
+                        >
+                            Bağlantıyı kopyala
+                        </button>
+                        <span
+                            className={styles.copyStatus}
+                            role="status"
+                            aria-label="Bağlantı paylaşım durumu"
+                            data-state={shareState.kind}
+                        >
+                            {shareState.kind === "copied"
+                                ? `Sayfa bağlantısı kopyalandı (yalnız örnek sayfa).${shareState.seq % 2 === 0 ? "\u00a0" : ""}`
+                                : shareState.kind === "failed"
+                                  ? "Bağlantı kopyalanamadı. Adres çubuğundan kopyalayın."
+                                  : ""}
+                        </span>
+                    </div>
+                </div>
+            </div>
+
+            <div className={styles.previewColumn}>
+                <div className={styles.card}>
+                    <div className={styles.cardHeader}>
+                        <h2
+                            className={styles.cardTitle}
+                            data-testid="sample-card-heading"
+                        >
+                            <span className={styles.titleGroup}>
+                                {SAMPLE_PLANT.plantName}
+                            </span>{" "}
+                            <span className={styles.titleGroup}>
+                                {`·\u00a0${SAMPLE_PLANT.dateLabelTr}`}
+                            </span>
+                        </h2>
+                        <span className={styles.metaPill}>
+                            {SAMPLE_PLANT.capacityDcMw} MWp panel /{" "}
+                            {SAMPLE_PLANT.capacityAcMw} MW AC
+                        </span>
+                    </div>
 
                     <div className={styles.tableWrap}>
                         <table
@@ -249,7 +466,7 @@ export function ForecastFileStage() {
                                 <tr>
                                     <th scope="col">Saat</th>
                                     <th scope="col">Tahmin (MWh)</th>
-                                    <th scope="col">Gün içi dağılım</th>
+                                    <th scope="col">Saatlik dağılım</th>
                                 </tr>
                             </thead>
                             <tbody>
@@ -307,213 +524,6 @@ export function ForecastFileStage() {
                     <p className={styles.caveat} data-testid="synthetic-caveat">
                         {SAMPLE_CAVEAT}
                     </p>
-                </div>
-            </div>
-
-            <div className={styles.validatorColumn}>
-                <div className={styles.card}>
-                    <div className={styles.cardHeader}>
-                        <h2 className={styles.cardTitle}>
-                            Excel&apos;den geri yapıştır
-                        </h2>
-                        <span className={styles.metaPill}>
-                            Yalnız tarayıcıda çalışır · Sunucuya veri gitmez
-                        </span>
-                    </div>
-
-                    <p className={styles.stepsText}>
-                        1. «24 saati kopyala» ile sütunu alın. 2. Kendi GÖP/KGÜP
-                        Excel şablonunuza yapıştırıp tekrar kopyalayın. 3.
-                        Aşağıya yapıştırıp ondalık, kayma ve birim kaybı olup
-                        olmadığını görün.
-                    </p>
-
-                    <div
-                        className={styles.presetRow}
-                        role="group"
-                        aria-label="Hazır test örnekleri"
-                    >
-                        <button
-                            type="button"
-                            className={styles.presetButton}
-                            disabled={!enabled}
-                            onClick={() =>
-                                applyQuickCase(QUICK_TEST_CASES.exact)
-                            }
-                        >
-                            Doğru örneği dene
-                        </button>
-                        <button
-                            type="button"
-                            className={styles.presetButton}
-                            disabled={!enabled}
-                            onClick={() =>
-                                applyQuickCase(QUICK_TEST_CASES.decimalSwap)
-                            }
-                        >
-                            Ondalık hatasını dene
-                        </button>
-                        <button
-                            type="button"
-                            className={styles.presetButton}
-                            disabled={!enabled}
-                            onClick={() =>
-                                applyQuickCase(QUICK_TEST_CASES.rowShift)
-                            }
-                        >
-                            1 satır kaymayı dene
-                        </button>
-                        <button
-                            type="button"
-                            className={styles.presetButton}
-                            disabled={!enabled}
-                            onClick={() =>
-                                applyQuickCase(QUICK_TEST_CASES.scaling1000x)
-                            }
-                        >
-                            1.000× birim hatasını dene
-                        </button>
-                        <button
-                            type="button"
-                            className={styles.presetButton}
-                            disabled={!enabled}
-                            onClick={() =>
-                                applyQuickCase(QUICK_TEST_CASES.rounding01)
-                            }
-                        >
-                            0,1 MWh yuvarlama
-                        </button>
-                        {pastedText.length > 0 && (
-                            <button
-                                type="button"
-                                className={styles.presetButton}
-                                disabled={!enabled}
-                                onClick={() => applyQuickCase("")}
-                            >
-                                Temizle
-                            </button>
-                        )}
-                    </div>
-
-                    <div className={styles.fieldBlock}>
-                        <label
-                            htmlFor="paste-back-input"
-                            className={styles.fieldLabel}
-                        >
-                            Excel&apos;den kopyaladığınız 24 saatlik sütunu
-                            yapıştırın
-                        </label>
-                        <textarea
-                            id="paste-back-input"
-                            className={styles.pasteArea}
-                            value={pastedText}
-                            onChange={(event) =>
-                                handlePasteChange(event.target.value)
-                            }
-                            placeholder={"0,000\n0,000\n...\n5,729\n...\n0,000"}
-                            spellCheck={false}
-                            autoComplete="off"
-                            rows={8}
-                        />
-                    </div>
-
-                    <div
-                        className={styles.verdictCard}
-                        role="status"
-                        aria-label="Yapıştırma doğrulama sonucu"
-                        data-status={validation.status}
-                        data-issue={validation.primaryIssue}
-                        data-testid="paste-verdict"
-                    >
-                        <div className={styles.verdictHead}>
-                            <strong className={styles.verdictTitle}>
-                                {validation.headline}
-                            </strong>
-                            <span className={styles.verdictBadge}>
-                                {STATUS_BADGE[validation.status]}
-                            </span>
-                        </div>
-                        <p className={styles.verdictDetail}>
-                            {validation.detail}
-                        </p>
-                        {validation.multiColumnExtracted &&
-                            validation.comparedColumn !== null && (
-                                <p className={styles.verdictNote}>
-                                    {validation.skippedRightColumns > 0
-                                        ? `Çok sütunlu tablo algılandı; yalnız ${validation.comparedColumn}. sütundaki değerler karşılaştırıldı, sağındaki ${validation.skippedRightColumns} dolu ancak sayısal olmayan sütun atlandı.`
-                                        : `Çok sütunlu tablo algılandı; yalnız ${validation.comparedColumn}. sütundaki MWh değerleri karşılaştırıldı.`}
-                                </p>
-                            )}
-                    </div>
-
-                    {showLocalePrompt && (
-                        <div
-                            className={styles.localePrompt}
-                            data-testid="locale-confirmation"
-                        >
-                            <p className={styles.localePromptText}>
-                                {validation.ambiguousExample
-                                    ? validation.ambiguousExample.raw.includes(
-                                          ",",
-                                      )
-                                        ? `Biçim belirsiz: ${validation.ambiguousExample.clock} satırındaki «${validation.ambiguousExample.raw}» değeri Türkçe Excel'de ondalık ayıracı, İngilizce Excel'de binlik ayıracı olabilir. Kullandığınız Excel yerel ayarını seçin:`
-                                        : `Biçim belirsiz: ${validation.ambiguousExample.clock} satırındaki «${validation.ambiguousExample.raw}» değeri Türkçe Excel'de binlik ayıracı, İngilizce Excel'de ondalık ayıracı olabilir. Kullandığınız Excel yerel ayarını seçin:`
-                                    : "Excel yerel ayarınızı değiştirerek sonucu yeniden kontrol edin:"}
-                            </p>
-                            <div
-                                className={styles.localeButtons}
-                                role="group"
-                                aria-label="Excel yerel ayar seçimi"
-                            >
-                                <button
-                                    type="button"
-                                    className={styles.localeButton}
-                                    aria-pressed={localeChoice === "tr"}
-                                    onClick={() => setLocaleChoice("tr")}
-                                >
-                                    Türkçe Excel (nokta = binlik, virgül =
-                                    ondalık)
-                                </button>
-                                <button
-                                    type="button"
-                                    className={styles.localeButton}
-                                    aria-pressed={localeChoice === "en"}
-                                    onClick={() => setLocaleChoice("en")}
-                                >
-                                    İngilizce Excel (nokta = ondalık, virgül =
-                                    binlik)
-                                </button>
-                            </div>
-                        </div>
-                    )}
-
-                    {validation.diffs.length > 0 && (
-                        <div
-                            className={styles.diffWrap}
-                            data-testid="paste-diff-table"
-                        >
-                            <table className={styles.diffTable}>
-                                <thead>
-                                    <tr>
-                                        <th scope="col">Saat</th>
-                                        <th scope="col">Beklenen (MWh)</th>
-                                        <th scope="col">Yapıştırılan</th>
-                                        <th scope="col">Bulgu</th>
-                                    </tr>
-                                </thead>
-                                <tbody>
-                                    {validation.diffs.map((diff) => (
-                                        <tr key={diff.hour}>
-                                            <th scope="row">{diff.clock}</th>
-                                            <td>{diff.expectedTr}</td>
-                                            <td>{diff.pastedRaw}</td>
-                                            <td>{diff.note}</td>
-                                        </tr>
-                                    ))}
-                                </tbody>
-                            </table>
-                        </div>
-                    )}
                 </div>
             </div>
         </section>

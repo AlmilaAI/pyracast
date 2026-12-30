@@ -1,560 +1,637 @@
-import type { DeliveryGates } from "../gates";
+import { decimal } from "@/lib/content/figures";
+import { formatDay, shiftDay } from "@/lib/format/time";
+import { ruleOn, ruleOnOrAfter, type MarketRuleBook } from "@/lib/market-rules";
+import {
+    dotUnclearText,
+    readNumber,
+    type NumberProblem,
+} from "@/features/public-site/number-input";
+import { clock, gatesOf, hourSpan, sunHours } from "../gates";
 
-export type Regime = "direct" | "aggregator";
-export type StationIndex = 0 | 1 | 2 | 3;
-export type TrippedMask = readonly [boolean, boolean, boolean, boolean];
-export type GateKind = "locked" | "plan_only" | "sale_and_plan";
-type DbpTone = "none" | "within" | "boundary" | "late";
+export type Seller = "aggregator" | "own";
+type GateState = "sale_and_plan" | "plan_only" | "closed";
+type MwProblem = NumberProblem | "nonPositive" | "tooLarge";
 
-const STATION_COUNT = 4;
-export const STATION_MW = 10;
-export const PLANT_CAPACITY_MW = STATION_COUNT * STATION_MW;
-const DBP_PLANT_THRESHOLD_MW = 30;
-export const DBP_WINDOW_MIN = 60;
+const MAX_LOSS_MW = 5000;
+export const DRAG_STEP_MIN = 5;
 
-export const MIN_FAULT_START_MIN = 0;
-export const MAX_FAULT_START_MIN = 23 * 60 + 55;
-export const MIN_RETURN_MIN = 5;
-export const MAX_RETURN_MIN = 24 * 60;
-export const TIME_STEP_MIN = 5;
-export const TIME_BUTTON_STEP_MIN = 15;
-const MIN_DURATION_MIN = 5;
+const DAY_MINUTES = 24 * 60;
+const HALF_DAY_MINUTES = 12 * 60;
+const DAY_MS = 86_400_000;
+const DEFAULT_DBP_START_DAY = "2027-01-01";
 
-export const DELAY_MIN = 0;
-export const DELAY_MAX = 90;
-export const DELAY_PRESETS = [15, 59, 60, 61] as const;
+export const MW_PROBLEMS: Record<MwProblem, string> = {
+    missing: "Değer girin.",
+    notANumber: "Sayı girin.",
+    dotUnclear: dotUnclearText,
+    nonPositive: "Sıfırdan büyük bir değer girin.",
+    tooLarge: "En fazla 5.000 MW girilebilir.",
+};
 
-export const STATION_NAMES = ["Köşk 1", "Köşk 2", "Köşk 3", "Köşk 4"] as const;
+export const TIME_PROBLEM = "Saati 10:05 gibi yazın.";
 
-// Daylight display strip (06:00–20:00, 14 hourly intervals).
-export const DAYLIGHT_HOURS = [
-    6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19,
-] as const;
-
-// Synthetic 40 MW clear-sky hourly generation profile in tenths of MW (exact integers avoid float drift).
-const PRE_FAULT_TENTHS: readonly number[] = [
-    0, 0, 0, 0, 0, 0, 24, 88, 176, 264, 332, 376, 388, 372, 328, 256, 168, 80,
-    20, 4, 0, 0, 0, 0,
-];
-
-export const PRE_FAULT_MW: readonly number[] = PRE_FAULT_TENTHS.map(
-    (tenths) => tenths / 10,
-);
-
-// Exact rational denominator: 10 (tenths MW) * 4 (stations) * 60 (minutes/hour).
-const LOSS_DENOMINATOR = 10 * STATION_COUNT * 60;
-
-const pad2 = (value: number) => String(value).padStart(2, "0");
-
-export function clock(minute: number): string {
-    const wrapped = ((Math.floor(minute) % 1440) + 1440) % 1440;
-    return `${pad2(Math.floor(wrapped / 60))}:${pad2(wrapped % 60)}`;
-}
-
-function hourSpan(hour: number): string {
-    return `${pad2(hour)}:00–${pad2(hour + 1)}:00`;
-}
-
-export const DEFAULT_STATE = {
-    regime: "aggregator" as Regime,
-    tripped: [true, false, false, false] as TrippedMask,
-    faultStartMin: 10 * 60 + 5, // 10:05 -> DBP deadline 11:05
-    expectedReturnMin: 14 * 60 + 5, // 14:05 -> 4-hour fault
-    reportDelayMin: 15, // 10:20 -> shows locked (10), plan-only (11), sale+plan (12+)
+export type OutageRules = {
+    day: string;
+    offersMin: number;
+    planMin: number;
+    intradayOpenMin: number;
+    intradayGate: number;
+    planGate: number;
+    dayAheadMaxDelayMin: number | null;
+    dayAheadMaxDelayFrom: { minutes: number; validFrom: string } | null;
+    dbpWindowMin: number;
+    dbpPlantMw: number;
+    dbpPortfolioMw: number;
+    dbpStartDay: string;
+    dbpInForce: boolean;
 };
 
 export type OutageInput = {
-    regime: Regime;
-    tripped: TrippedMask;
-    faultStartMin: number;
-    expectedReturnMin: number;
-    reportDelayMin: number;
+    seller: Seller;
+    lostMw: number;
+    // Minutes from 00:00 of rules.day; negative when started before the shown day.
+    startMin: number;
+    returnClockMin: number;
+    // Minutes from 00:00 of rules.day when the reader asks (ignored for example).
+    nowMin?: number;
+    // Fixed when the times are entered; an open page must not move it on.
+    returnDay?: string;
+    isExample: boolean;
 };
 
-export type HourImpact = {
+export const DEFAULT_INPUT: OutageInput = {
+    seller: "aggregator",
+    lostMw: 10,
+    startMin: 10 * 60 + 5,
+    returnClockMin: 14 * 60 + 5,
+    isExample: true,
+};
+
+export type SunnyHour = {
     hour: number;
     span: string;
-    preFaultMw: number;
-    remainingMw: number;
-    lostMwh: number;
-    affectedFraction: number;
     affected: boolean;
-    gate: GateKind;
-};
-
-type DbpAssessment = {
-    tone: DbpTone;
-    mandatoryThresholdMet: boolean;
-    deadlineClock: string;
-    deadlineNextDay: boolean;
-    headline: string;
-    badge: string;
-    detail: string;
-    thresholdNote: string;
-    nightNote: string | null;
+    saleLimitMin: number;
+    planLimitMin: number;
+    saleClosed: boolean;
+    planClosed: boolean;
+    state: GateState;
 };
 
 export type OutageEvaluation = {
-    regime: Regime;
-    trippedIndices: StationIndex[];
-    trippedNames: string[];
-    trippedCount: number;
-    lostMw: number;
-    availableMw: number;
-    faultStartMin: number;
-    expectedReturnMin: number;
-    durationMin: number;
-    reportDelayMin: number;
-    noticeMin: number;
-    noticeClock: string;
-    noticeNextDay: boolean;
-    preFaultTotalMwh: number;
-    remainingTotalMwh: number;
-    lostTotalMwh: number;
-    hasDaylightLoss: boolean;
-    hours: HourImpact[];
-    daylightHours: HourImpact[];
-    affectedHours: HourImpact[];
-    affectedNightHours: number[];
-    lockedAffected: number[];
-    planOnlyAffected: number[];
-    saleAndPlanAffected: number[];
-    dbp: DbpAssessment;
-    handoffText: string;
+    day: string;
+    seller: Seller;
+    startMin: number;
+    startDay: string;
+    askedAt: number;
+    returnClockMin: number;
+    returnNextDay: boolean;
+    returnLabel: string | null;
+    endMin: number;
+    isExample: boolean;
+    hours: readonly SunnyHour[];
+    affectedHours: readonly SunnyHour[];
+    firstSaleOpen: SunnyHour | null;
+    hasTomorrowSun: boolean;
+    headline: string;
+    dbpLine: string;
+    notes: readonly string[];
+    saleLine: string | null;
+    tomorrowLine: string | null;
+    assumptionLine: string;
+    messageText: string;
 };
 
-function clampInt(value: number, min: number, max: number): number {
-    if (!Number.isFinite(value)) return min;
-    return Math.min(max, Math.max(min, Math.round(value)));
-}
-
-export function formatClockWithDay(minute: number): {
-    text: string;
-    nextDay: boolean;
-} {
-    const normalized = Math.max(0, Math.round(minute));
-    if (normalized === MAX_RETURN_MIN) {
-        return { text: "24:00", nextDay: false };
-    }
-    const nextDay = normalized > MAX_RETURN_MIN;
-    const base = clock(normalized);
+export function outageRules(
+    rules: MarketRuleBook,
+    day: string,
+): OutageRules | null {
+    const gates = gatesOf(rules, day);
+    if (!gates) return null;
+    const reportRule = ruleOnOrAfter(rules, "dbp.reportWindow", day);
+    const plantRule = ruleOnOrAfter(rules, "dbp.plantThreshold", day);
+    const portfolioRule = ruleOnOrAfter(rules, "dbp.portfolioThreshold", day);
+    const delayOnDay = ruleOn(rules, "market.dayAheadMaxDelay", day);
+    const delayAny =
+        delayOnDay ?? ruleOnOrAfter(rules, "market.dayAheadMaxDelay", day);
+    const dbpWindowMin = reportRule
+        ? reportRule.unit === "hours"
+            ? reportRule.value * 60
+            : reportRule.value
+        : 60;
+    const dbpStartDay = reportRule?.validFrom ?? DEFAULT_DBP_START_DAY;
     return {
-        text: nextDay ? `${base} (ertesi gün)` : base,
-        nextDay,
+        day,
+        offersMin: gates.offers + DAY_MINUTES,
+        planMin: gates.plan + DAY_MINUTES,
+        intradayOpenMin: gates.intradayOpen + DAY_MINUTES,
+        intradayGate: gates.intradayGate,
+        planGate: gates.planGate,
+        dayAheadMaxDelayMin:
+            delayOnDay?.unit === "minutes" ? delayOnDay.value : null,
+        dayAheadMaxDelayFrom:
+            delayAny?.unit === "minutes"
+                ? { minutes: delayAny.value, validFrom: delayAny.validFrom }
+                : null,
+        dbpWindowMin,
+        dbpPlantMw: plantRule?.value ?? 30,
+        dbpPortfolioMw: portfolioRule?.value ?? 50,
+        dbpStartDay,
+        dbpInForce: day >= dbpStartDay,
     };
 }
 
-export function formatDecimalTr(value: number, fractionDigits = 1): string {
-    return value.toFixed(fractionDigits).replace(".", ",");
+export function datedOutageRules(
+    rules: MarketRuleBook,
+    today: string,
+): readonly OutageRules[] {
+    return [0, 1, 2].flatMap((offset) => {
+        const resolved = outageRules(rules, shiftDay(today, offset));
+        return resolved ? [resolved] : [];
+    });
 }
 
-export function formatLossMwhTr(
-    lostTotalMwh: number,
-    hasDaylightLoss: boolean,
-): string {
-    if (hasDaylightLoss && lostTotalMwh === 0) return "<0,1 MWh";
-    return `${formatDecimalTr(lostTotalMwh)} MWh`;
+export function rulesForDay(
+    dated: readonly OutageRules[],
+    targetDay: string,
+): OutageRules {
+    const exact = dated.find((entry) => entry.day === targetDay);
+    if (exact) return exact;
+    const base = dated[0]!;
+    const delay = base.dayAheadMaxDelayFrom;
+    return {
+        ...base,
+        day: targetDay,
+        dbpInForce: targetDay >= base.dbpStartDay,
+        dayAheadMaxDelayMin:
+            delay && targetDay >= delay.validFrom ? delay.minutes : null,
+    };
 }
 
-export function formatDurationTr(minutes: number): string {
-    const whole = Math.max(0, Math.round(minutes));
-    const hours = Math.floor(whole / 60);
-    const rest = whole % 60;
-    if (hours === 0) return `${rest} dk`;
-    if (rest === 0) return `${hours} sa`;
-    return `${hours} sa ${rest} dk`;
-}
-
-export function normalizeWindow(
-    rawStart: number,
-    rawEnd: number,
-    changed: "start" | "end",
-): { faultStartMin: number; expectedReturnMin: number } {
-    const faultStartMin = clampInt(
-        rawStart,
-        MIN_FAULT_START_MIN,
-        MAX_FAULT_START_MIN,
+function dayOffsetBetween(targetDay: string, shownDay: string): number {
+    return Math.round(
+        (Date.parse(`${targetDay}T00:00:00Z`) -
+            Date.parse(`${shownDay}T00:00:00Z`)) /
+            DAY_MS,
     );
-    let expectedReturnMin = clampInt(rawEnd, MIN_RETURN_MIN, MAX_RETURN_MIN);
-    if (expectedReturnMin <= faultStartMin) {
-        if (changed === "start") {
-            expectedReturnMin = Math.min(
-                MAX_RETURN_MIN,
-                faultStartMin + TIME_BUTTON_STEP_MIN,
-            );
-        } else {
-            expectedReturnMin = Math.min(
-                MAX_RETURN_MIN,
-                faultStartMin + MIN_DURATION_MIN,
-            );
+}
+
+export function inferStartDay(
+    today: string,
+    nowClockMin: number,
+    startClockMin: number,
+): string {
+    return startClockMin - nowClockMin > HALF_DAY_MINUTES
+        ? shiftDay(today, -1)
+        : today;
+}
+
+export function minuteOf(
+    day: string,
+    clockMin: number,
+    shownDay: string,
+): number {
+    return dayOffsetBetween(day, shownDay) * DAY_MINUTES + clockMin;
+}
+
+// Today's fault ends at the next such clock time after its start, an older one after the present minute.
+export function returnDayOf({
+    today,
+    nowClockMin,
+    startDay,
+    startClockMin,
+    returnClockMin,
+}: {
+    today: string;
+    nowClockMin: number;
+    startDay: string;
+    startClockMin: number;
+    returnClockMin: number;
+}): string {
+    const after = startDay < today ? nowClockMin : startClockMin;
+    return returnClockMin <= after ? shiftDay(today, 1) : today;
+}
+
+export function readLossMw(
+    text: string,
+): { value: number } | { problem: MwProblem } {
+    const read = readNumber(text);
+    if ("problem" in read) return read;
+    if (read.value <= 0) return { problem: "nonPositive" };
+    if (read.value > MAX_LOSS_MW) return { problem: "tooLarge" };
+    return { value: read.value };
+}
+
+export function parseClock(text: string): number | null {
+    const trimmed = text.trim();
+    if (!trimmed) return null;
+    const sep = /^(\d{1,2})[:.](\d{2})$/.exec(trimmed);
+    if (sep) {
+        const hour = Number(sep[1]);
+        const minute = Number(sep[2]);
+        return hour <= 23 && minute <= 59 ? hour * 60 + minute : null;
+    }
+    if (!/^\d{1,4}$/.test(trimmed)) return null;
+    let hour: number;
+    let minute: number;
+    if (trimmed.length <= 2) {
+        hour = Number(trimmed);
+        minute = 0;
+    } else if (trimmed.length === 3) {
+        hour = Number(trimmed.slice(0, 1));
+        minute = Number(trimmed.slice(1));
+    } else {
+        hour = Number(trimmed.slice(0, 2));
+        minute = Number(trimmed.slice(2));
+    }
+    return hour <= 23 && minute <= 59 ? hour * 60 + minute : null;
+}
+
+function clampClock(value: number): number {
+    if (!Number.isFinite(value)) return 0;
+    const rounded = Math.round(value);
+    return ((rounded % DAY_MINUTES) + DAY_MINUTES) % DAY_MINUTES;
+}
+
+function tomorrowLineOf(
+    rules: OutageRules,
+    askedAt: number,
+    reachesTomorrow: boolean,
+): string | null {
+    if (!reachesTomorrow) return null;
+    const offersClock = clock(rules.offersMin);
+    const planClock = clock(rules.planMin);
+    const intradayOpenClock = clock(rules.intradayOpenMin);
+    if (askedAt < rules.offersMin) {
+        return `Arıza yarına sarkıyor: yarının teklifini (son ${offersClock}), EAK ve KGÜP'ünü (son ${planClock}) kalan güce göre verin.`;
+    }
+    if (rules.dayAheadMaxDelayMin !== null) {
+        const delayedOffersMin = rules.offersMin + rules.dayAheadMaxDelayMin;
+        if (askedAt < delayedOffersMin && askedAt < rules.planMin) {
+            return `Arıza yarına sarkıyor: teklif kapanışı ertelendiyse (en geç ${clock(delayedOffersMin)}) yarının teklifini, her durumda EAK ve KGÜP'ünü (son ${planClock}) kalan güce göre verin.`;
         }
     }
-    return { faultStartMin, expectedReturnMin };
-}
-
-function gateForHour(
-    gates: DeliveryGates,
-    noticeMin: number,
-    hour: number,
-): GateKind {
-    const remaining = hour * 60 - noticeMin;
-    if (remaining <= gates.planGate) return "locked";
-    return remaining <= gates.intradayGate ? "plan_only" : "sale_and_plan";
-}
-
-function roundRationalToTenth(numerator: number, denominator: number): number {
-    return Math.floor((numerator * 10 + denominator / 2) / denominator) / 10;
-}
-
-function plantThresholdPhrase(lostMw: number): string {
-    if (lostMw > DBP_PLANT_THRESHOLD_MW) {
-        return `${lostMw} MW kayıp 30 MW tesis eşiğini aşıyor`;
+    if (askedAt < rules.planMin) {
+        return `Arıza yarına sarkıyor: yarının teklifi kapandı; EAK ve KGÜP'ü kalan güce göre verin (son ${planClock}), satışı GİP açılınca (${intradayOpenClock}) düzeltin.`;
     }
-    return `${lostMw} MW kayıp 30 MW tesis eşiğine ulaşıyor`;
+    if (askedAt < rules.intradayOpenMin) {
+        return `Arıza yarına sarkıyor: yarının teklifi ve ilk planı kapandı; KGÜP'ü güncelleyin, satışı GİP açılınca (${intradayOpenClock}) düzeltin.`;
+    }
+    return "Arıza yarına sarkıyor: yarının teklifi ve ilk planı kapandı; yarının satışını GİP'te, planını KGÜP'te güncelleyin.";
 }
 
-function assessDbp(params: {
-    regime: Regime;
+function buildMessage(params: {
+    day: string;
+    seller: Seller;
     lostMw: number;
-    hasDaylightLoss: boolean;
-    faultStartMin: number;
-    reportDelayMin: number;
-}): DbpAssessment {
-    const { regime, lostMw, hasDaylightLoss, faultStartMin, reportDelayMin } =
-        params;
-    const deadlineMin = faultStartMin + DBP_WINDOW_MIN;
-    const deadline = formatClockWithDay(deadlineMin);
+    startDay: string;
+    startMin: number;
+    returnDay: string;
+    returnClockMin: number;
+    askedAt: number;
+    isExample: boolean;
+    dbpInForce: boolean;
+    dbpPassed: boolean;
+    dbpDeadlineDay: string;
+    dbpDeadlineMin: number;
+    meetsPlantThreshold: boolean;
+    saleAndPlanHours: readonly SunnyHour[];
+    planOnlyHours: readonly SunnyHour[];
+    closedHours: readonly SunnyHour[];
+    unchangedLine: string | null;
+    tomorrowLine: string | null;
+}): string {
+    const {
+        day,
+        seller,
+        lostMw,
+        startDay,
+        startMin,
+        returnDay,
+        returnClockMin,
+        askedAt,
+        isExample,
+        dbpInForce,
+        dbpPassed,
+        dbpDeadlineDay,
+        dbpDeadlineMin,
+        meetsPlantThreshold,
+        saleAndPlanHours,
+        planOnlyHours,
+        closedHours,
+        unchangedLine,
+        tomorrowLine,
+    } = params;
+    const startDate = formatDay("tr", startDay);
+    const returnDate = formatDay("tr", returnDay);
+    const askedDay = shiftDay(day, Math.floor(askedAt / DAY_MINUTES));
+    const askedStamp = `${formatDay("tr", askedDay)} ${clock(askedAt)} itibarıyla:`;
 
-    if (lostMw === 0) {
-        return {
-            tone: "none",
-            mandatoryThresholdMet: false,
-            deadlineClock: "—",
-            deadlineNextDay: false,
-            headline: "Arıza yok",
-            badge: "Devre dışı köşk yok",
-            detail: "Bir veya daha fazla köşkü devre dışı bırakarak kapasite düşüşünü, piyasa kapılarını ve DBP bildirim sınırını deneyin.",
-            thresholdNote:
-                "1 Ocak 2027'den itibaren 30 MW tesis veya 50 MW portföy eşiğinde 1 saat içinde DBP bildirimi gerekir.",
-            nightNote: null,
-        };
-    }
+    const lines: string[] = [];
+    if (isExample) lines.push("ÖRNEK");
+    lines.push(seller === "aggregator" ? "Arıza bildirimi" : "Arıza bilgisi");
+    lines.push("Santral: [adını yazın]");
+    lines.push(`Kayıp güç: ${decimal(lostMw)} MW`);
+    lines.push(`Başlangıç: ${startDate} ${clock(startMin)}`);
+    lines.push(`Beklenen dönüş: ${returnDate} ${clock(returnClockMin)}`);
+    lines.push("Neden: [yazın]");
+    lines.push(askedStamp);
 
-    const mandatoryThresholdMet = lostMw >= DBP_PLANT_THRESHOLD_MW;
-    const remainingMin = DBP_WINDOW_MIN - reportDelayMin;
-    const overdueMin = reportDelayMin - DBP_WINDOW_MIN;
-    const nightNote = !hasDaylightLoss
-        ? "Gün ışığı dışında üretim kaybı 0,0 MWh olsa da 1 Ocak 2027'den itibaren DBP 1 saat kuralı gece ve tatil günlerinde de geçerlidir."
-        : null;
-
-    if (regime === "aggregator") {
-        const thresholdNote = mandatoryThresholdMet
-            ? `${plantThresholdPhrase(lostMw)}. Toplayıcı DBP bildirimini 1 Ocak 2027'den itibaren 1 saat içinde yapar; siz piyasa katılımcısıysanız bilgiyi derhâl iletmelisiniz.`
-            : `${lostMw} MW kayıp tek başına 30 MW tesis eşiğinin altında; portföy toplamı 50 MW'a ulaşırsa veya olay dâhilî bilgiyse toplayıcı 1 Ocak 2027'den itibaren 1 saat içinde DBP'de açıklar. Piyasa katılımcısıysanız her kaybı toplayıcıya derhâl bildirin.`;
-
-        if (reportDelayMin < DBP_WINDOW_MIN) {
-            return {
-                tone: "within",
-                mandatoryThresholdMet,
-                deadlineClock: deadline.text,
-                deadlineNextDay: deadline.nextDay,
-                headline: "Toplayıcıya hemen bildir",
-                badge:
-                    reportDelayMin === 0
-                        ? `Anında iletildi · DBP sınırı ${deadline.text}`
-                        : `1 saat içinde · ${remainingMin} dk kaldı`,
-                detail: mandatoryThresholdMet
-                    ? `DBP son bildirim: ${deadline.text}. Piyasa katılımcısıysanız arızayı toplayıcıya derhâl bildirin; toplayıcı 1 saat içinde DBP web formundan kayıp MW, başlangıç, beklenen dönüş, neden ve değişiklikleri girer.`
-                    : `Olay portföy eşiğine veya dâhilî bilgi kapsamına girerse DBP son bildirim ${deadline.text} olur. Piyasa katılımcısıysanız arızayı toplayıcıya derhâl bildirin.`,
-                thresholdNote,
-                nightNote,
-            };
+    if (unchangedLine) {
+        lines.push(unchangedLine);
+    } else {
+        if (saleAndPlanHours.length > 0) {
+            lines.push(
+                `Satış düzeltmesi açık: ${saleAndPlanHours
+                    .map((h) => `${h.span} (son ${clock(h.saleLimitMin)})`)
+                    .join(", ")}`,
+            );
         }
-        if (reportDelayMin === DBP_WINDOW_MIN) {
-            return {
-                tone: "boundary",
-                mandatoryThresholdMet,
-                deadlineClock: deadline.text,
-                deadlineNextDay: deadline.nextDay,
-                headline: "Toplayıcıya hemen bildir — 60. dakika sınırı",
-                badge: `Tam sınırda (60 dk) · Son ${deadline.text}`,
-                detail: mandatoryThresholdMet
-                    ? `DBP son bildirim: ${deadline.text}. 60. dakikada toplayıcının web formunu doldurması için ek süre kalmaz; bilgiyi gecikmeden iletin.`
-                    : `60. dakikaya ulaşıldı (${deadline.text}). Portföy toplamı 50 MW'ı bulursa veya olay dâhilî bilgiyse toplayıcının DBP girişi için süre kalmaz; bilgiyi gecikmeden iletin.`,
-                thresholdNote,
-                nightNote,
-            };
+        if (planOnlyHours.length > 0) {
+            lines.push(
+                `Yalnız plan açık: ${planOnlyHours
+                    .map((h) => `${h.span} (son ${clock(h.planLimitMin)})`)
+                    .join(", ")}`,
+            );
         }
-        return {
-            tone: "late",
-            mandatoryThresholdMet,
-            deadlineClock: deadline.text,
-            deadlineNextDay: deadline.nextDay,
-            headline: mandatoryThresholdMet
-                ? "DBP 1 saat sınırı aşıldı"
-                : "1 saat penceresi geçti — toplayıcıya derhâl bildir",
-            badge: `1 saat aşıldı (+${overdueMin} dk) · Son ${deadline.text}`,
-            detail: mandatoryThresholdMet
-                ? `DBP son bildirim saati (${deadline.text}) ${overdueMin} dk geçti. 1 Ocak 2027'den itibaren 1 saat içinde açıklama kuralı ihlal riski doğurur; toplayıcıyı derhâl bilgilendirin ve sözleşmedeki rücu maddesini gözden geçirin.`
-                : `Arıza başlangıcından ${reportDelayMin} dk geçti (${deadline.text} sonrası). Portföy toplamı 50 MW'a ulaştıysa veya olay dâhilî bilgiyse 1 Ocak 2027'den itibaren 1 saatlik DBP kuralı gecikmiş olur; toplayıcıyı derhâl bilgilendirin.`,
-            thresholdNote,
-            nightNote,
-        };
+        if (closedHours.length > 0) {
+            lines.push(`Kapandı: ${closedHours.map((h) => h.span).join(", ")}`);
+        }
     }
-
-    const thresholdNote = mandatoryThresholdMet
-        ? `${plantThresholdPhrase(lostMw)}: 1 Ocak 2027'den itibaren 1 saat içinde DBP web formundan açıklama zorunludur (gece ve tatil dâhil).`
-        : `${lostMw} MW kayıp 30 MW tesis eşiğinin altında; sayısal eşik aşılmadı. Yalnız fiyatları önemli ölçüde etkileyebilecek dâhilî bilgiyse 1 Ocak 2027'den itibaren 1 saat içinde DBP'de açıklanır.`;
-
-    if (reportDelayMin < DBP_WINDOW_MIN) {
-        return {
-            tone: "within",
-            mandatoryThresholdMet,
-            deadlineClock: deadline.text,
-            deadlineNextDay: deadline.nextDay,
-            headline: mandatoryThresholdMet
-                ? `DBP son bildirim: ${deadline.text}`
-                : `Dâhilî bilgiyse DBP son bildirim: ${deadline.text}`,
-            badge: mandatoryThresholdMet
-                ? `Süre içinde (${reportDelayMin} dk · ${remainingMin} dk kaldı)`
-                : `Eşik altı · 1 saat penceresinde (${remainingMin} dk kaldı)`,
-            detail: mandatoryThresholdMet
-                ? `1 Ocak 2027'den itibaren 1 saat içinde DBP web formundan kayıp MW, başlangıç, beklenen dönüş, neden ve sonraki değişiklikleri girin. Açıklanmadan işlem yapmayın (geri alım muafiyeti dışında).`
-                : `30 MW eşiğinin altındasınız; olay dâhilî bilgi niteliğindeyse ${deadline.text} saatine kadar DBP web formundan açıklayın. Açıklanmadan dâhilî bilgiye dayanarak işlem yapmayın (geri alım muafiyeti dışında).`,
-            thresholdNote,
-            nightNote,
-        };
+    if (tomorrowLine) lines.push(tomorrowLine);
+    if (dbpInForce) {
+        const dbpTime =
+            dbpDeadlineDay === startDay
+                ? clock(dbpDeadlineMin)
+                : `${formatDay("tr", dbpDeadlineDay)} ${clock(dbpDeadlineMin)}`;
+        const deadlineClause = dbpPassed
+            ? `son saat ${dbpTime} geçti`
+            : `son ${dbpTime}`;
+        const dbpPrefix = seller === "aggregator" ? "DBP:" : "DBP girişi:";
+        const dbpLine = meetsPlantThreshold
+            ? `${dbpPrefix} ${deadlineClause}`
+            : `${dbpPrefix} gerekiyorsa ${deadlineClause}`;
+        lines.push(dbpLine);
     }
-    if (reportDelayMin === DBP_WINDOW_MIN) {
+    lines.push("Dönüş saati veya güç değişirse yeniden yazacağız.");
+    if (
+        seller === "aggregator" &&
+        lines.some((line) => /EAK|KGÜP/.test(line))
+    ) {
+        lines.push("EAK ve KGÜP'ü biz veriyorsak onları biz güncelleriz.");
+    }
+    return lines.join("\n");
+}
+
+function dbpDeadlineLabel(
+    deadlineMin: number,
+    dayOffset: number,
+    deadlineDay: string,
+): string {
+    const time = clock(deadlineMin);
+    if (dayOffset === 0) return time;
+    if (dayOffset === 1) return `${time} (yarın)`;
+    if (dayOffset === -1) return `${time} (dün)`;
+    return `${time} (${formatDay("tr", deadlineDay)})`;
+}
+
+function dbpDecisionCopy(params: {
+    seller: Seller;
+    meetsPlantThreshold: boolean;
+    dbpInForce: boolean;
+    dbpPassed: boolean;
+    dbpDeadlineText: string;
+    rules: OutageRules;
+}): { headline: string; dbpLine: string; notes: readonly string[] } {
+    const {
+        seller,
+        meetsPlantThreshold,
+        dbpInForce,
+        dbpPassed,
+        dbpDeadlineText,
+        rules,
+    } = params;
+    const dbpWindowText =
+        rules.dbpWindowMin % 60 === 0
+            ? `${rules.dbpWindowMin / 60} saat`
+            : `${rules.dbpWindowMin} dk`;
+    const notInForceLine = `EPİAŞ Dâhilî Bilgi Platformu'nda (DBP) ${dbpWindowText} içinde açıklama zorunluluğu ${formatDay("tr", rules.dbpStartDay)} günü yürürlüğe girer.`;
+    const deadline = dbpPassed
+        ? `son saat ${dbpDeadlineText} geçti`
+        : `son ${dbpDeadlineText}`;
+
+    if (seller === "aggregator")
         return {
-            tone: "boundary",
-            mandatoryThresholdMet,
-            deadlineClock: deadline.text,
-            deadlineNextDay: deadline.nextDay,
-            headline: mandatoryThresholdMet
-                ? `DBP son bildirim: ${deadline.text}`
-                : `Dâhilî bilgiyse DBP son bildirim: ${deadline.text}`,
-            badge: mandatoryThresholdMet
-                ? "Tam 60. dakika sınırında"
-                : "Eşik altı · 60. dakika sınırında",
-            detail: mandatoryThresholdMet
-                ? `1 saatlik DBP penceresinin son dakikasındasınız. 1 Ocak 2027'den itibaren 1 saat içinde DBP web formunu tamamlayın; gece ve tatil günleri de dâhildir.`
-                : `Olay dâhilî bilgi kapsamındaysa 1 Ocak 2027'den itibaren 1 saatlik DBP penceresinin son dakikasındasınız (${deadline.text}); gece ve tatil günleri de dâhildir.`,
-            thresholdNote,
-            nightNote,
+            headline: "Toplayıcınıza hemen bildirin.",
+            dbpLine: !dbpInForce
+                ? notInForceLine
+                : meetsPlantThreshold
+                  ? `Dâhilî Bilgi Platformu (DBP) açıklamasını toplayıcı yapar; ${deadline}.`
+                  : `Portföydeki kayıp ${decimal(rules.dbpPortfolioMw)} MW'a ulaşırsa, santral yenilenebilir enerji kaynak garantisi (YEK-G) kapsamındaysa veya olay fiyatı etkileyebilecekse Dâhilî Bilgi Platformu'nda (DBP) toplayıcı açıklar; ${deadline}.`,
+            notes: [
+                "Santraliniz iletime bağlıysa zorunlu kaybı TEİAŞ'a siz bildirin; lisanssızsa üretim planını (KGÜP) ve kullanılabilir gücü (EAK) de siz verirsiniz.",
+            ],
+        };
+
+    const notes: readonly string[] = dbpInForce
+        ? [
+              meetsPlantThreshold
+                  ? "Açıklamadan önce işlem yapmayın; geri alım muafiyeti için dayanağa bakın."
+                  : "Açıklama gerekiyorsa önce açıklayın, sonra işlem yapın.",
+              "İletime bağlıysanız zorunlu kaybı TEİAŞ'a da bildirin.",
+          ]
+        : ["İletime bağlıysanız zorunlu kaybı TEİAŞ'a da bildirin."];
+
+    if (!dbpInForce)
+        return {
+            headline:
+                "Dâhilî Bilgi Platformu (DBP) kuralı bu arızadan sonra başlıyor.",
+            dbpLine: `${notInForceLine} Arıza o gün sürüyorsa açıklama gerekip gerekmediğine yeniden bakın.`,
+            notes,
+        };
+    if (!meetsPlantThreshold)
+        return {
+            headline: "Dâhilî Bilgi Platformu (DBP) eşiğinin altında.",
+            dbpLine: `Santral yenilenebilir enerji kaynak garantisi (YEK-G) kapsamındaysa veya olay fiyatı önemli ölçüde etkileyebilecekse yine açıklayın; ${deadline}.`,
+            notes,
+        };
+    if (dbpPassed) {
+        return {
+            headline: "Dâhilî Bilgi Platformu'na (DBP) hemen girin.",
+            dbpLine: `Son saat ${dbpDeadlineText} geçti. Kayıp MW, başlangıç, beklenen dönüş ve neden. Gece ve tatilde de geçerli.`,
+            notes,
         };
     }
     return {
-        tone: "late",
-        mandatoryThresholdMet,
-        deadlineClock: deadline.text,
-        deadlineNextDay: deadline.nextDay,
-        headline: mandatoryThresholdMet
-            ? `DBP son bildirim aşıldı (${deadline.text})`
-            : `Dâhilî bilgiyse DBP süresi aşıldı (${deadline.text})`,
-        badge: mandatoryThresholdMet
-            ? `Süre aşıldı (+${overdueMin} dk)`
-            : `Eşik altı · 1 saat geçti (+${overdueMin} dk)`,
-        detail: mandatoryThresholdMet
-            ? `Arıza başlangıcından ${reportDelayMin} dk geçti; 1 Ocak 2027'den itibaren geçerli 1 saatlik DBP sınırı ${overdueMin} dk aşıldı (gece ve tatil dâhil). Bildirimi vakit kaybetmeden DBP'ye girin.`
-            : `Arıza başlangıcından ${reportDelayMin} dk geçti. 30 MW eşiğinin altındasınız; ancak olay dâhilî bilgi kapsamındaysa 1 Ocak 2027'den itibaren 1 saatlik DBP sınırı ${overdueMin} dk aşılmış olur.`,
-        thresholdNote,
-        nightNote,
+        headline: `Dâhilî Bilgi Platformu'na (DBP) girin, son ${dbpDeadlineText}.`,
+        dbpLine:
+            "Kayıp MW, başlangıç, beklenen dönüş ve neden. Gece ve tatilde de geçerli.",
+        notes,
     };
-}
-
-function formatHourList(hours: readonly number[]): string {
-    if (hours.length === 0) return "Yok";
-    return hours.map((hour) => clock(hour * 60)).join(", ");
-}
-
-function buildHandoffText(
-    gates: DeliveryGates,
-    evalData: Omit<OutageEvaluation, "handoffText">,
-): string {
-    if (evalData.trippedCount === 0) {
-        return "Devre dışı köşk yok. Arıza bildirimi oluşturmak için en az bir köşkü kapatın.";
-    }
-    const {
-        regime,
-        trippedNames,
-        lostMw,
-        availableMw,
-        faultStartMin,
-        expectedReturnMin,
-        reportDelayMin,
-        noticeClock,
-        lostTotalMwh,
-        hasDaylightLoss,
-        affectedHours,
-        lockedAffected,
-        planOnlyAffected,
-        saleAndPlanAffected,
-        dbp,
-    } = evalData;
-
-    const firstAffected = affectedHours[0]?.hour;
-    const lastAffected = affectedHours.at(-1)?.hour;
-    const affectedSpan =
-        firstAffected !== undefined && lastAffected !== undefined
-            ? `${clock(firstAffected * 60)}–${formatClockWithDay((lastAffected + 1) * 60).text}`
-            : "Yok";
-    const endFormatted = formatClockWithDay(expectedReturnMin).text;
-    const recipient =
-        regime === "aggregator"
-            ? "Toplayıcı operasyon masası (derhâl bildirim)"
-            : "Ticaret masası / DBP-TPYS sorumlusu (doğrudan satış ≥30 MW)";
-    const energyLine = hasDaylightLoss
-        ? `Tahmini gün ışığı kaybı: ${formatLossMwhTr(lostTotalMwh, hasDaylightLoss)}`
-        : "Tahmini gün ışığı kaybı: 0,0 MWh (gün ışığı dışı; DBP 1 saat kuralı gece/tatil dâhil geçerli)";
-    const ownerAction =
-        regime === "aggregator"
-            ? `Aksiyon: Arızayı (kayıp MW, başlangıç, beklenen dönüş, neden ve değişiklikler) toplayıcıya derhâl iletin; toplayıcı DBP (1 saat), GİP (H−${gates.intradayGate}) ve KGÜP (H−${gates.planGate}) adımlarını yürütür.`
-            : dbp.mandatoryThresholdMet
-              ? `Aksiyon: 1 saat içinde DBP web formundan (kayıp MW, başlangıç, beklenen dönüş, neden ve değişiklikler) açıklama girin; açık saatlerde GİP (H−${gates.intradayGate}) ve TPYS KGÜP (H−${gates.planGate}) adımlarını ayrı ayrı kontrol edin.`
-              : `Aksiyon: Olay dâhilî bilgiyse 1 saat içinde DBP web formundan (kayıp MW, başlangıç, beklenen dönüş, neden ve değişiklikler) açıklayın; açık saatlerde GİP (H−${gates.intradayGate}) ve TPYS KGÜP (H−${gates.planGate}) adımlarını ayrı ayrı kontrol edin.`;
-
-    return [
-        "[ÖRNEK SENTETİK 40 MW GES] Arıza bildirimi",
-        `Alıcı: ${recipient}`,
-        `Devre dışı: ${lostMw} MW (${trippedNames.join(", ")}) · Kalan emre amade: ${availableMw} MW`,
-        `Başlangıç: ${clock(faultStartMin)} · Beklenen dönüş: ${endFormatted} · Bildirim anı: ${noticeClock} (+${reportDelayMin} dk)`,
-        "Neden: [arıza / kesinti nedenini ekleyin; süre veya güç değişirse güncelleyin]",
-        `Etkilenen saatler: ${affectedSpan} · ${energyLine}`,
-        `Piyasa kapıları (${noticeClock}): Satış ve plan (H−${gates.intradayGate}): ${formatHourList(saleAndPlanAffected)} | Yalnız plan (H−${gates.planGate}): ${formatHourList(planOnlyAffected)} | Kilitli: ${formatHourList(lockedAffected)}`,
-        `DBP durumu: ${dbp.headline} (${dbp.badge})`,
-        ownerAction,
-        "Dâhilî bilgi uyarısı: Açıklama kapsamındaki bilgi kamuya açıklanmadan işlem veya teklif yapılamaz (geri alım muafiyeti dışında).",
-        "Uyarı: TEİAŞ talimatı veya kısıt listesi KGÜP'ü daha erken kilitleyebilir.",
-    ].join("\n");
 }
 
 export function evaluateOutage(
     input: OutageInput,
-    gates: DeliveryGates,
+    rules: OutageRules,
 ): OutageEvaluation {
-    const { faultStartMin, expectedReturnMin } = normalizeWindow(
-        input.faultStartMin,
-        input.expectedReturnMin,
-        "start",
+    const startMin = Number.isFinite(input.startMin)
+        ? Math.round(input.startMin)
+        : 0;
+    const nowMin = input.isExample
+        ? startMin
+        : Number.isFinite(input.nowMin)
+          ? Math.round(input.nowMin!)
+          : startMin;
+    const askedAt = Math.max(startMin, nowMin);
+
+    const startDayOffset = Math.floor(startMin / DAY_MINUTES);
+    const startDay = shiftDay(rules.day, startDayOffset);
+    const returnClockMin = clampClock(input.returnClockMin);
+    const returnDay =
+        input.returnDay ??
+        returnDayOf({
+            today: rules.day,
+            nowClockMin: nowMin,
+            startDay,
+            startClockMin: clampClock(startMin),
+            returnClockMin,
+        });
+    const endMin = minuteOf(returnDay, returnClockMin, rules.day);
+    const returnNextDay = endMin >= DAY_MINUTES;
+    const returnLabel = returnNextDay
+        ? "yarın"
+        : returnDay === startDay
+          ? null
+          : returnDay === rules.day
+            ? "bugün"
+            : formatDay("tr", returnDay);
+
+    const dbpInForce = startDay >= rules.dbpStartDay;
+    const dbpDeadlineMin = startMin + rules.dbpWindowMin;
+    const dbpDeadlineDayOffset = Math.floor(dbpDeadlineMin / DAY_MINUTES);
+    const dbpDeadlineDay = shiftDay(rules.day, dbpDeadlineDayOffset);
+    const dbpDeadlineText = dbpDeadlineLabel(
+        dbpDeadlineMin,
+        dbpDeadlineDayOffset,
+        dbpDeadlineDay,
     );
-    const reportDelayMin = clampInt(input.reportDelayMin, DELAY_MIN, DELAY_MAX);
-    const noticeMin = faultStartMin + reportDelayMin;
-    const notice = formatClockWithDay(noticeMin);
+    const dbpPassed =
+        dbpInForce && !input.isExample && nowMin >= dbpDeadlineMin;
+    const meetsPlantThreshold = input.lostMw >= rules.dbpPlantMw;
 
-    const trippedIndices: StationIndex[] = [];
-    for (let i = 0; i < STATION_COUNT; i++) {
-        if (input.tripped[i]) trippedIndices.push(i as StationIndex);
-    }
-    const trippedCount = trippedIndices.length;
-    const trippedNames = trippedIndices.map((i) => STATION_NAMES[i]);
-    const lostMw = trippedCount * STATION_MW;
-    const availableMw = PLANT_CAPACITY_MW - lostMw;
-
-    let totalPreFaultTenths = 0;
-    let totalLostNumerator = 0;
-
-    const hours: HourImpact[] = PRE_FAULT_TENTHS.map((preFaultTenths, hour) => {
-        totalPreFaultTenths += preFaultTenths;
-        const preFaultMw = preFaultTenths / 10;
+    const sunny = sunHours(rules.day);
+    const hours: SunnyHour[] = sunny.map((hour) => {
         const hourStart = hour * 60;
         const hourEnd = hourStart + 60;
-        const overlap =
-            trippedCount === 0
-                ? 0
-                : Math.max(
-                      0,
-                      Math.min(hourEnd, expectedReturnMin) -
-                          Math.max(hourStart, faultStartMin),
-                  );
-        const affectedFraction = overlap / 60;
-        const affected = overlap > 0;
-        // Exact rational loss following pyracast part_out.py (panel_share * preFaultMw bounded by availableMw):
-        // Since preFaultMw <= PLANT_CAPACITY_MW, panel_share * preFaultMw <= availableMw always holds.
-        const lostNumerator = preFaultTenths * trippedCount * overlap;
-        totalLostNumerator += lostNumerator;
-        const lostMwh = lostNumerator / LOSS_DENOMINATOR;
-        const remainingMw =
-            (preFaultTenths * (STATION_COUNT * 60) -
-                preFaultTenths * trippedCount * overlap) /
-            LOSS_DENOMINATOR;
+        const overlap = Math.max(
+            0,
+            Math.min(hourEnd, endMin) - Math.max(hourStart, startMin),
+        );
+        const saleLimitMin = hourStart - rules.intradayGate;
+        const planLimitMin = hourStart - rules.planGate;
+        const saleClosed = askedAt >= saleLimitMin;
+        const planClosed = askedAt >= planLimitMin;
+        const state: GateState = !saleClosed
+            ? "sale_and_plan"
+            : !planClosed
+              ? "plan_only"
+              : "closed";
         return {
             hour,
             span: hourSpan(hour),
-            preFaultMw,
-            remainingMw,
-            lostMwh,
-            affectedFraction,
-            affected,
-            gate: gateForHour(gates, noticeMin, hour),
+            affected: overlap > 0,
+            saleLimitMin,
+            planLimitMin,
+            saleClosed,
+            planClosed,
+            state,
         };
     });
 
-    const daylightHours = DAYLIGHT_HOURS.map((h) => hours[h]!);
     const affectedHours = hours.filter((h) => h.affected);
-    const affectedNightHours = affectedHours
-        .filter((h) => h.preFaultMw === 0)
-        .map((h) => h.hour);
-    const hasDaylightLoss = totalLostNumerator > 0;
-
-    const preFaultTotalMwh = totalPreFaultTenths / 10;
-    const lostTotalMwh = roundRationalToTenth(
-        totalLostNumerator,
-        LOSS_DENOMINATOR,
+    const saleAndPlanHours = affectedHours.filter(
+        (h) => h.state === "sale_and_plan",
     );
-    const remainingTotalMwh = roundRationalToTenth(
-        totalPreFaultTenths * (STATION_COUNT * 60) - totalLostNumerator,
-        LOSS_DENOMINATOR,
-    );
+    const planOnlyHours = affectedHours.filter((h) => h.state === "plan_only");
+    const closedHours = affectedHours.filter((h) => h.state === "closed");
+    const firstSaleOpen = saleAndPlanHours[0] ?? null;
 
-    const lockedAffected = affectedHours
-        .filter((h) => h.gate === "locked")
-        .map((h) => h.hour);
-    const planOnlyAffected = affectedHours
-        .filter((h) => h.gate === "plan_only")
-        .map((h) => h.hour);
-    const saleAndPlanAffected = affectedHours
-        .filter((h) => h.gate === "sale_and_plan")
-        .map((h) => h.hour);
+    const tomorrowSunny = sunHours(shiftDay(rules.day, 1));
+    const hasTodaySun = affectedHours.length > 0;
+    const hasTomorrowSun =
+        returnNextDay &&
+        tomorrowSunny.some((hour) => hour * 60 < returnClockMin);
+    const hasAnySun = hasTodaySun || hasTomorrowSun;
 
-    const dbp = assessDbp({
-        regime: input.regime,
-        lostMw,
-        hasDaylightLoss,
-        faultStartMin,
-        reportDelayMin,
+    const { headline, dbpLine, notes } = dbpDecisionCopy({
+        seller: input.seller,
+        meetsPlantThreshold,
+        dbpInForce,
+        dbpPassed,
+        dbpDeadlineText,
+        rules,
     });
 
-    const base = {
-        regime: input.regime,
-        trippedIndices,
-        trippedNames,
-        trippedCount,
-        lostMw,
-        availableMw,
-        faultStartMin,
-        expectedReturnMin,
-        durationMin: expectedReturnMin - faultStartMin,
-        reportDelayMin,
-        noticeMin,
-        noticeClock: notice.text,
-        noticeNextDay: notice.nextDay,
-        preFaultTotalMwh,
-        remainingTotalMwh,
-        lostTotalMwh,
-        hasDaylightLoss,
-        hours,
-        daylightHours,
-        affectedHours,
-        affectedNightHours,
-        lockedAffected,
-        planOnlyAffected,
-        saleAndPlanAffected,
-        dbp,
-    };
+    const unchangedLine = hasAnySun
+        ? null
+        : endMin <= 0
+          ? "Dönüş saati geçti; bugünün satışı ve planı değişmez."
+          : "Bu saatlerde güneş yok; satış ve plan değişmez.";
+    const saleLine = unchangedLine
+        ? unchangedLine
+        : firstSaleOpen
+          ? `Satışı düzeltilebilen ilk saat ${firstSaleOpen.span}, son ${clock(firstSaleOpen.saleLimitMin)}.`
+          : hasTodaySun
+            ? "Bugün satışı düzeltilebilecek saat kalmadı."
+            : null;
+
+    const tomorrowLine = tomorrowLineOf(rules, askedAt, hasTomorrowSun);
+    const assumptionLine =
+        "TEİAŞ talimatı veya kısıt listesi planı daha erken kilitleyebilir.";
+
+    const messageText = buildMessage({
+        day: rules.day,
+        seller: input.seller,
+        lostMw: input.lostMw,
+        startDay,
+        startMin,
+        returnDay,
+        returnClockMin,
+        askedAt,
+        isExample: input.isExample,
+        dbpInForce,
+        dbpPassed,
+        dbpDeadlineDay,
+        dbpDeadlineMin,
+        meetsPlantThreshold,
+        saleAndPlanHours,
+        planOnlyHours,
+        closedHours,
+        unchangedLine,
+        tomorrowLine,
+    });
 
     return {
-        ...base,
-        handoffText: buildHandoffText(gates, base),
+        day: rules.day,
+        seller: input.seller,
+        startMin,
+        startDay,
+        askedAt,
+        returnClockMin,
+        returnNextDay,
+        returnLabel,
+        endMin,
+        isExample: input.isExample,
+        hours,
+        affectedHours,
+        firstSaleOpen,
+        hasTomorrowSun,
+        headline,
+        dbpLine,
+        notes,
+        saleLine,
+        tomorrowLine,
+        assumptionLine,
+        messageText,
     };
 }

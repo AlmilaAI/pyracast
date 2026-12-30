@@ -3,17 +3,17 @@
     "interactiveNotice": "Değerleri değiştirebilirsiniz.",
     "compareNote": "İlk örneği kullanır. Yukarıdaki değişiklikleri taşımaz.",
     "fields": {
-        "soldMwh": "Satış (MWh)",
-        "producedMwh": "Net üretim (MWh)",
-        "dayAheadPrice": "PTF (TL/MWh)",
-        "systemMarginalPrice": "SMF (TL/MWh)",
+        "soldMwh": "Sattığınız elektrik (MWh)",
+        "producedMwh": "Gerçekleşen net üretim (MWh)",
+        "dayAheadPrice": "Gün öncesi fiyatı (PTF, TL/MWh)",
+        "systemMarginalPrice": "Sistem fiyatı (SMF, TL/MWh)",
         "direction": "Sistem yönü",
         "day": "Tarih"
     },
     "directions": {
-        "deficit": "Enerji açığı",
-        "surplus": "Enerji fazlası",
-        "balanced": "Dengede"
+        "deficit": "Enerji açığı (eksik üretim pahalı)",
+        "surplus": "Enerji fazlası (fazla üretim pahalı)",
+        "balanced": "Dengede (ek bedel düşük)"
     },
     "groupToggle": "Dengeden sorumlu grupta (DSG)",
     "groupNone": "Grup dışı (bireysel uzlaşır)",
