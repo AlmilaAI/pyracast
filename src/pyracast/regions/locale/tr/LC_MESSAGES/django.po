@@ -2519,6 +2519,10 @@ msgstr "İlk gün"
 msgid "First day moved"
 msgstr "İlk gün değişikliği"
 
+#, python-format
+msgid "First day without an error cost: %(day)s"
+msgstr "Hata maliyeti hesaplanamayan ilk gün: %(day)s"
+
 msgid "First effective date"
 msgstr "İlk geçerlilik tarihi"
 
@@ -2758,10 +2762,6 @@ msgstr "Başlangıç"
 #, python-format
 msgid "From %(date)s: %(reason)s"
 msgstr "%(date)s tarihinden itibaren: %(reason)s"
-
-#, python-format
-msgid "From %(day)s error costs cannot be calculated."
-msgstr "%(day)s tarihinden itibaren hata maliyeti hesaplanamaz."
 
 msgid "From %(first)s · %(basis)s"
 msgstr "%(first)s tarihinden itibaren · %(basis)s"

@@ -45,11 +45,11 @@ def _priced(case: dict[str, str], lines: dict[str, list[Entry]]) -> dict[str, De
 @pytest.mark.django_db
 def test_every_shared_hour_costs_what_the_law_says() -> None:
     lines = timeline(history())
-    assert {case["id"]: _priced(case, lines) for case in CASES} == {
-        case["id"]: {
+    assert [{"id": case["id"], **_priced(case, lines)} for case in CASES] == [
+        {
             name: Decimal(case[name]) if name in ("settled", "loss", "kupst") else case[name]
-            for name in ("day", "settled", "loss", "kupst", "reason")
+            for name in ("id", "day", "settled", "loss", "kupst", "reason")
             if name in case
         }
         for case in CASES
-    }
+    ]

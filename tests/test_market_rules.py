@@ -311,18 +311,30 @@ def test_an_entry_that_leaves_days_without_a_cost_is_saved_only_when_meant() -> 
         data = {"ticket": page.context["ticket"], "confirm": "yes", **ticks}
         return client.post(path, data).status_code
 
+    # The warning does not wait for a passkey, only the tick does.
+    stranger, _ = verified_admin()
+    seen = stranger.post(
+        path, {**entry, "first_day": "2027-02-01", "revision": revision(), **ended}
+    ).text
+    assert "First day without an error cost: 1 February 2027" in seen
+    assert 'name="unpriced"' not in seen
+
     # The plain formula needs no steps: ending them with it or after it leaves every day priced.
     assert review("2027-02-01", {**plain, **ended}).context["unpriced"] is None
     assert save(review("2027-02-01", plain)) == 302
     formula = revision()
     assert save(review("2027-03-01", ended)) == 302
 
-    # Undoing the plain formula brings the stepped one back, and from March its steps are missing.
+    # Without the plain formula the stepped one is back, and from March its steps are missing.
+    # Moving it to April leaves that gap for a month, undoing it for good.
     latest = revision()
+    move = client.post(path, {"move": formula, "first_day": "2027-04-01", "revision": latest})
     undo = client.post(path, {"undo": formula, "revision": latest})
-    assert undo.context["unpriced"] == date(2027, 3, 1)
-    assert "From 1 March 2027 error costs cannot be calculated." in undo.text
-    assert save(undo) == 400
+    for page in (move, undo):
+        assert page.context["unpriced"] == date(2027, 3, 1)
+        assert "First day without an error cost: 1 March 2027" in page.text
+        assert 'name="unpriced"' in page.text
+        assert save(page) == 400
     assert revision() == latest
     assert save(undo, unpriced="yes") == 302
     assert revision() > latest

@@ -1393,7 +1393,7 @@ def test_unrelated_ended_direction_rate_does_not_suppress_valid_hours(
     assert record(
         Entry(
             MarketDecision(
-                first_day=d_short,
+                first_day=date(2026, 11, 1),
                 title="End surplus discount only",
                 gazette_url="https://www.resmigazete.gov.tr/eskiler/2026/10/20261019-9.pdf",
                 article="Test 4",
@@ -1406,6 +1406,7 @@ def test_unrelated_ended_direction_rate_does_not_suppress_valid_hours(
     )
 
     body = read.read("error-cost", month="2026-11")
+    assert body["rates_missing_all"] is False
     by_day = {d["date"]: d for d in body["days"]}
     short_row = by_day[d_short.isoformat()]
     assert short_row["compared_hours"] == len(short_row["hours"])

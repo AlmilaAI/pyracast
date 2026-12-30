@@ -18,7 +18,7 @@ without rebuilding app images, alongside console-owned market rates.
 ## Market rates
 
 Confirm dated decisions in **Piyasa oranları** by passkey. Source corrections (Gazette, EPDK or EPİAŞ HTTPS links) preserve history and source IDs. Only decisions with no superseded rates qualify.
-Changes that leave a later day unpriced need a second tick.
+Changes that leave a day unpriced need a second tick.
 
 - The console owns `kupst.*`, `imbalance.*`, `market.priceFloor`, `market.priceCeiling`,
   `market.balancingPriceCeiling`, `yekdem.solarJ` and `balancing.quarterHour`; `web/src/lib/content/market-file.ts` refuses

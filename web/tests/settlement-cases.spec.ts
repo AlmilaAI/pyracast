@@ -56,7 +56,7 @@ function priced(hour: Case) {
     return {
         day,
         ...kupst,
-        settled: isPaid ? -result.epiasAmount : result.epiasAmount,
+        settled: isPaid ? 0 - result.epiasAmount : result.epiasAmount,
         loss: result.netLoss,
     };
 }
