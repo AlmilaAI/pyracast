@@ -59,7 +59,7 @@ class LeadRow(PeriodRow):
     def origin(self) -> str:
         if self.period.origin == Origin.ISSUED:
             return _("Forecasts issued in advance")
-        return _("Forecasts calculated afterwards")
+        return _("Model forecasts")
 
 
 def _firm(plant: Plant) -> Firm:

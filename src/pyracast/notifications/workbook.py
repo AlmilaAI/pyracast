@@ -61,8 +61,7 @@ def _notes(
     days: Sequence[ReportDay],
     figures: Sequence[Figure],
 ) -> tuple[str, ...]:
-    headline, detail = stale_notice(report)
-    notes = [f"{headline} {detail}".strip()] if headline else []
+    notes: list[str] = []
     if report.details_to_check:
         notes.append(str(report.details_to_check.text))
     included = [shown for shown in figures if shown.outage == "included"]
@@ -334,6 +333,7 @@ def _daily_section(
         blocks=tuple(
             _daily_block(report, table, span=span, interactive=interactive) for table in tables
         ),
+        leading_note=" ".join(stale_notice(report)).strip(),
         notes=_notes(report, days, figures),
     )
 

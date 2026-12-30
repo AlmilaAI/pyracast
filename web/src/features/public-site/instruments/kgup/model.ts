@@ -6,7 +6,6 @@ import {
     firstOpen,
     gatesOf,
     hourSpan,
-    midCountry,
     planState,
     saleState,
     sunHours,
@@ -41,14 +40,33 @@ export function gatesFor(rules: MarketRuleBook, day: string) {
         orders: orders.value - dayMinutes,
     };
 }
+export type DayLight = {
+    place: string;
+    rise: number;
+    set: number;
+    hours: readonly { hour: number; weight: number }[];
+};
 type Gates = NonNullable<ReturnType<typeof gatesFor>>;
-export type DatedGates = readonly (Gates & { day: string })[];
+type DatedGate = Gates & { day: string; daylight?: DayLight };
+export type DatedGates = readonly DatedGate[];
 
-export function datedGates(rules: MarketRuleBook, today: string): DatedGates {
+export function datedGates(
+    rules: MarketRuleBook,
+    today: string,
+    daylightOf?: (day: string) => DayLight,
+): DatedGates {
     return [0, 1, 2].flatMap((offset) => {
         const day = shiftDay(today, offset);
         const gates = gatesFor(rules, day);
-        return gates ? [{ ...gates, day }] : [];
+        return gates
+            ? [
+                  {
+                      ...gates,
+                      day,
+                      ...(daylightOf ? { daylight: daylightOf(day) } : {}),
+                  },
+              ]
+            : [];
     });
 }
 
@@ -68,24 +86,45 @@ export function viewOf(dated: DatedGates, now: Date, state: State) {
     const tomorrow = shiftDay(today, 1);
     const { example, pick, plant } = state;
     const read = (day: string) => {
-        const gates = dated.find((entry) => entry.day === day) ?? dated.at(-1)!;
+        const exact = dated.find((entry) => entry.day === day);
+        const gates = exact ?? dated.at(-1)!;
         const at = example ? example.at : deliveryMinute(now, day);
         const open = (hour: number) => planState(gates, at, hour);
-        const first = firstOpen(sunHours(day, midCountry), open);
+        const daylight = exact?.daylight ?? gates.daylight;
+        const sunny = daylight
+            ? daylight.hours.map((entry) => entry.hour)
+            : sunHours(day);
+        const first = firstOpen(sunny, open);
         const picked =
             pick &&
             (pick.day ?? day) === day &&
             (example || first !== undefined || open(pick.hour).open)
                 ? pick.hour
                 : undefined;
-        return { day, gates, at, first, picked };
+        return {
+            day,
+            gates,
+            daylight,
+            sunny,
+            at,
+            first,
+            picked,
+            stale: !exact,
+        };
     };
     let shown = read(example?.day ?? today);
-    if (!example && shown.first === undefined && shown.picked === undefined)
+    if (
+        !example &&
+        !shown.stale &&
+        shown.first === undefined &&
+        shown.picked === undefined
+    )
         shown = read(tomorrow);
-    const { day, gates, at, first, picked } = shown;
-    const sunny = sunHours(day);
+    const { day, gates, daylight, sunny, at, first, picked, stale } = shown;
     const hour = picked ?? first ?? sunny.at(-1)!;
+    const weights = new Map(
+        daylight?.hours.map((entry) => [entry.hour, entry.weight]) ?? [],
+    );
     const { sells } = plants[plant];
     const canOrder =
         at >= gates.orders && planState(gates, at, hour).step === "update";
@@ -95,7 +134,10 @@ export function viewOf(dated: DatedGates, now: Date, state: State) {
     return {
         plant,
         day,
+        today: day === today,
         tomorrow: day === tomorrow,
+        daylight,
+        stale,
         at,
         hour,
         sunny,
@@ -109,7 +151,7 @@ export function viewOf(dated: DatedGates, now: Date, state: State) {
         hours: sunny.map((id) => {
             const plan = planState(gates, at, id, ordered && id === hour).open;
             const sale = sells ? saleState(gates, at, id).open : plan;
-            return { id, sale, plan };
+            return { id, sale, plan, weight: weights.get(id) };
         }),
     };
 }

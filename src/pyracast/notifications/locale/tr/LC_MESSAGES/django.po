@@ -791,6 +791,9 @@ msgstr "Yarının tahmini henüz hazır değil."
 msgid "Tomorrow: %(value)s %(unit)s"
 msgstr "Yarın: %(value)s %(unit)s"
 
+msgid "Tomorrow’s forecast could not be updated."
+msgstr "Yarının tahmini güncellenemedi."
+
 msgid "Türkiye time"
 msgstr "Türkiye saatiyle"
 

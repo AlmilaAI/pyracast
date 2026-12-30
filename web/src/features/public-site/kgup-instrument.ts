@@ -1,1 +1,5 @@
-export { default, kgupParts } from "./instruments/kgup/instrument";
+export {
+    default,
+    kgupGatesForDay,
+    kgupParts,
+} from "./instruments/kgup/instrument";

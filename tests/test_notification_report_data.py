@@ -42,7 +42,14 @@ def _assert_mail_names(message: bytes, *, plant: str, subject: str, forecast: bo
     payload = json.loads(message)
     state = "forecast" if forecast else "no forecast"
     assert payload["subject"] == f"{subject}: {state} for Wed 11 Nov · Tenant"
-    assert payload["body"].splitlines()[:2] == [
+    lines = payload["body"].splitlines()
+    if forecast:
+        assert lines[:2] == [
+            "The forecast could not be updated. Last update: 10 Nov 2026, 08:00",
+            "",
+        ]
+        lines = lines[2:]
+    assert lines[:2] == [
         f"{plant}: generation forecast",
         "Workspace: Tenant",
     ]

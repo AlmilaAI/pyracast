@@ -96,10 +96,13 @@ def test_method_email_uses_issued_figures_and_only_applies_known_outage_limits(
     message = mail.outbox[0]
     assert "Forecast data:" not in message.body
     sheet = attached_sheet(message)
+    assert sheet["A10" if effect == "plant_stopped" else "A6"].value == (
+        "Tomorrow\u2019s forecast could not be updated. Last update: 10 Nov 2026, 08:00"
+    )
     if partial:
         assert "Data is missing for part of the day" in message.body
         assert "140.00 MWh" not in message.body
-        assert sheet["C7"].value is None
+        assert sheet["C8"].value is None
         assert all(c.value not in (70, 80, 140, 160) for row_cells in sheet for c in row_cells)
         return
     if effect == "plant_stopped":
@@ -107,11 +110,11 @@ def test_method_email_uses_issued_figures_and_only_applies_known_outage_limits(
         workbook_text = sheet_text(sheet)
         assert "If the outage ends (MWh)" in workbook_text
         # One open-ended outage adds the dated return-hour picker above Daily totals.
-        assert sheet["C11"].value == 0
-        assert sheet["D11"].value == 140
+        assert sheet["C12"].value == 0
+        assert sheet["D12"].value == 140
         return
-    assert sheet["C7"].value == 140
-    assert sheet["D7"].value is None
+    assert sheet["C8"].value == 140
+    assert sheet["D8"].value is None
     workbook_text = sheet_text(sheet)
     assert "full outage" not in message.body + workbook_text
     assert ("An outage of unknown effect is not included." in message.body) is (effect == "unknown")

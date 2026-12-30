@@ -1189,3 +1189,23 @@ def test_incomplete_hour_between_positive_hours_shows_dash_in_text_and_html(
     assert "0,75" not in message["body"]
     assert "0.75" not in message["html"]
     assert "0,75" not in message["html"]
+
+
+@pytest.mark.parametrize("language", ["en", "tr"])
+@pytest.mark.parametrize("slot", [None, "2026-11-15T05:00:00Z"])
+def test_stale_tomorrow_never_uses_todays_slot(language: str, slot: str | None) -> None:
+    source = context(payload())
+    cast(list[dict[str, object]], source["days"])[1]["slot_at"] = slot
+    message = rendered(source, language, stale=True)
+    title = (
+        "Tomorrow\u2019s forecast could not be updated."
+        if language == "en"
+        else "Yar\u0131n\u0131n tahmini güncellenemedi."
+    )
+    label = "Last update:" if language == "en" else "Son güncelleme:"
+    for part in (message["body"], message["html"], workbook_text(message)):
+        assert title in part
+        assert (label in part) == (slot is not None)
+        if slot:
+            assert "08:00" in part
+        assert "11:00" not in part.split(title, 1)[1][:40]
