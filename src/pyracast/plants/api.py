@@ -60,6 +60,7 @@ from pyracast.method_forecasts.other_figure import (
     safe_return_hours_available,
 )
 from pyracast.method_forecasts.outlook_readings import outlook_readings
+from pyracast.method_forecasts.price_stop_runtime import price_awaited
 from pyracast.method_forecasts.readiness import plants_notices, with_readiness
 from pyracast.method_forecasts.refresh_status import day_refresh_state
 from pyracast.method_forecasts.retrospective_reconcile import failed_replacements
@@ -501,15 +502,16 @@ class PlantForecastView(ScopedView[Plant]):
             readings=outlook_readings,
             pending_calls=due_call_keys,
             replay=current_outage_figure,
-            official_plan_read=OFFICIAL_PLAN_READ,
             refresh_state=lambda plant, day, at: day_refresh_state(plant, day, morning_of(at), at),
             target_date=values["date"],
             resolution_minutes=values.get("resolution_minutes"),
             forecast_id=values.get("forecast_id"),
-            mode=values.get("selection_mode", "auto"),
         )
         result["last_mail"] = _last_mail(
             cast(int, result["region_id"]), cast(str, result["timezone"])
+        )
+        result["price_awaited"] = price_awaited(
+            cast(int, result["plant_id"]), values["date"], timezone.now()
         )
         response = Response(PlantForecastOutput(result).data)
         update = cast(dict[str, Any], result["forecast_update"])
@@ -540,11 +542,9 @@ class PlantForecastReturnHoursView(ScopedView[Plant]):
             expected_stamp=values.get("expected_stamp"),
             pending_calls=due_call_keys,
             replay=current_outage_figure,
-            official_plan_read=OFFICIAL_PLAN_READ,
             target_date=values["date"],
             resolution_minutes=values.get("resolution_minutes"),
             forecast_id=values.get("forecast_id"),
-            mode=values.get("selection_mode", "auto"),
         )
         trial = forecast_return_hour_trial(
             result, values.get("return_at"), getattr(request, "LANGUAGE_CODE", "en") or "en"
@@ -582,11 +582,9 @@ class PlantForecastExportView(ScopedView[Plant]):
             expected_stamp=values.get("expected_stamp"),
             pending_calls=due_call_keys,
             replay=current_outage_figure,
-            official_plan_read=OFFICIAL_PLAN_READ,
             target_date=values["date"],
             resolution_minutes=values.get("resolution_minutes"),
             forecast_id=values.get("forecast_id"),
-            mode=values.get("selection_mode", "auto"),
         )
         content, filename = forecast_workbook(result)
         return HttpResponse(
@@ -625,7 +623,9 @@ def _export_outages(
     end_utc: datetime | None,
     now: datetime,
 ) -> tuple[ExportOutage, ...]:
-    rows = PlantIncident.objects.filter(plant_id=plant_id)
+    rows = PlantIncident.objects.filter(plant_id=plant_id).exclude(
+        automatic=True, cancelled_at__isnull=False
+    )
     if start_utc is not None and end_utc is not None:
         rows = rows.filter(starts_at__lt=end_utc).filter(
             Q(ends_at__isnull=True) | Q(ends_at__gt=start_utc)
@@ -672,7 +672,6 @@ class PlantExportView(ScopedView[Plant]):
             result = plant_export_data(
                 *scope,
                 official_plan_read=OFFICIAL_PLAN_READ,
-                pending_calls=due_call_keys,
                 replay=current_outage_figure,
                 outages_reader=_export_outages,
                 market_code_reader=_export_market_code,
@@ -705,9 +704,7 @@ class PlantDaysView(ScopedView[Plant]):
                     assumed_state=assumed_state_payload,
                     forecast_basis=forecast_basis_with_latest_production(),
                     other_figure=safe_other_figure,
-                    pending_calls=due_call_keys,
                     replay=current_outage_figure,
-                    official_plan_read=OFFICIAL_PLAN_READ,
                 )
             ).data
         finally:

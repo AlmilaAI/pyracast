@@ -55,6 +55,7 @@ function outage(id: number, fields: Partial<OutageRow> = {}): OutageRow {
         open_loss_reopened_from: null,
         acknowledgement_status: "pending",
         acknowledgement: null,
+        price_call: null,
         ...fields,
     };
 }

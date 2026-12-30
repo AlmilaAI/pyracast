@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from copy import copy
 from dataclasses import replace
-from datetime import UTC, date, datetime, time, timedelta
+from datetime import date, datetime, time, timedelta
 from decimal import Decimal
 from typing import Any
 from zoneinfo import ZoneInfo
@@ -21,9 +21,7 @@ from pyracast.incidents.candidates import RejectCandidate, review_candidate
 from pyracast.incidents.operations import finish_incident
 from pyracast.local_time import local_day_bounds
 from pyracast.metering.models import OfficialScheduleMapping
-from pyracast.method_forecasts import runtime
 from pyracast.method_forecasts.kgup_reads import KgupDay, kgup_forecast_days
-from pyracast.method_forecasts.models import MethodCheck, SlotStatus
 from pyracast.outreach.models import LastMailDay, LastMailDayEnd
 from pyracast.plants.capacity import Row, plant_capacity, record_capacity
 from pyracast.plants.comparison_figure import issued_hourly_forecast
@@ -42,12 +40,10 @@ from pyracast.plants.models import (
 from pyracast.plants.plan_source import OfficialPlanHour
 from pyracast.platform_admin.trial_adoption import trial_adoption
 from pyracast.regions.models import Region
-from tests.support.compared_month import published
 from tests.support.domain import NOW
 from tests.support.incidents import incident
 from tests.support.invariants import stored_again
 from tests.support.meter_periods import meter_source
-from tests.support.method_issues import pending_slot
 from tests.support.provisional_measurements import acquisition
 from tests.support.series_reads import (
     SeriesReads,
@@ -94,15 +90,7 @@ def _open_trial(
 
 def _published_issue(read: SeriesReads, offset: int, **kwargs: Any) -> MethodIssue:
     moment = _local(offset - 1, time(8, 50))
-    finished = kwargs.pop("finished", None)
-    issue = read.issue(
-        offset,
-        issued_at=kwargs.pop("issued_at", moment),
-        slot_at=kwargs.pop("slot_at", moment),
-        **kwargs,
-    )
-    published(issue, finished)
-    return issue
+    return read.issue(offset, **{"issued_at": moment, "slot_at": moment} | kwargs)
 
 
 def _hourly_plan_from_issue(
@@ -325,13 +313,13 @@ def test_filing_cutoff_visibility_provisional_recalculated_and_invalid_exclusion
     mapping = official_mapping(read, MeasurementBasis.NET_EXPORT)
 
     gate = _local(-7, time(15, 30))
-    i6 = _published_issue(read, -6, finished=gate - datetime.resolution)
+    i6 = _published_issue(read, -6, issued_at=gate - datetime.resolution)
     official_day(read, mapping, -6, energy=_hourly_plan_from_issue(i6, delta=Decimal("2")))
 
     _published_issue(read, -5, issued_at=gate + timedelta(days=1, microseconds=1))
     official_day(read, mapping, -5, energy=dict.fromkeys(range(24), 10))
 
-    _published_issue(read, -4, finished=gate + timedelta(days=2))
+    _published_issue(read, -4, issued_at=gate + timedelta(days=2))
     official_day(read, mapping, -4, energy=dict.fromkeys(range(24), 10))
 
     # Day -3: retrospective only -> recalculated.
@@ -664,8 +652,7 @@ def test_filing_version_and_publication_are_strict_and_independent_of_output(
         read,
         -1,
         slot_at=gate - HOUR,
-        issued_at=gate - HOUR,
-        finished=gate - datetime.resolution,
+        issued_at=gate - datetime.resolution,
         power_mw=40,
         missing_hour_energy=13,
     )
@@ -682,9 +669,7 @@ def test_filing_version_and_publication_are_strict_and_independent_of_output(
         )
     for delay in (0, 1):
         slot = gate - timedelta(minutes=10 - delay)
-        _published_issue(
-            read, -1, slot_at=slot, issued_at=slot, finished=gate + delay * datetime.resolution
-        )
+        _published_issue(read, -1, slot_at=slot, issued_at=gate + delay * datetime.resolution)
     _published_issue(
         read,
         -1,
@@ -719,55 +704,6 @@ def test_filing_version_and_publication_are_strict_and_independent_of_output(
     assert copies.selected == chosen.selected
     # At the tie neither the older revision nor the new unversioned base stood alone.
     assert [(opt.forecast_id, opt.version_id) for opt in copies.alternatives] == [(early.pk, None)]
-
-
-def test_publication_evidence_survives_retries_but_an_issue_stamp_is_not_a_check(
-    series_reads: SeriesReads,
-) -> None:
-    read = series_reads
-    offset = 36
-    day = local_day(offset)
-    gate = _local(offset - 1, time(15, 30))
-    at = gate - HOUR
-    issue = read.issue(offset, slot_at=at, issued_at=at)
-    job = pending_slot(read.plant, at)
-
-    def pick() -> KgupDay:
-        return kgup_forecast_days(read.plant, day, day, gate + HOUR)[day]
-
-    assert pick().status == "missing"
-    runtime._wait_until(job, gate, error="retry")
-    assert pick().status == "missing"
-    runtime._end(job, SlotStatus.FAILED, gate)
-    assert pick().status == "missing"
-    MethodCheck.objects.create(
-        job=job,
-        check_at=at + datetime.resolution,
-        started_at=at + datetime.resolution,
-        finished_at=at + 2 * datetime.resolution,
-        runs=[],
-        issued=[
-            {"label": at.astimezone(UTC).isoformat(), "day": (day - timedelta(days=1)).isoformat()},
-            {"label": (at - HOUR).astimezone(UTC).isoformat(), "day": day.isoformat()},
-        ],
-        late_days=[],
-        meter_day_complete=True,
-    )
-    assert pick().status == "missing"
-    published(issue, gate - datetime.resolution)
-    assert pick().available_at == gate - datetime.resolution
-    later = at + timedelta(minutes=10)
-    read.issue(offset, slot_at=later, issued_at=later)
-    refresh = pending_slot(read.plant, later)
-    runtime._end(refresh, SlotStatus.SUCCEEDED, gate)
-    assert pick().available_at == gate - datetime.resolution
-    last = at + timedelta(minutes=20)
-    newest = read.issue(offset, slot_at=last, issued_at=last)
-    runtime._end(pending_slot(read.plant, last), SlotStatus.SUCCEEDED, last + datetime.resolution)
-    selected = pick()
-    assert selected.selected
-    assert selected.selected.forecast_id == newest.pk
-    assert selected.available_at == last + datetime.resolution
 
 
 def test_filing_replays_only_stops_known_before_close(
@@ -817,20 +753,43 @@ def test_trial_must_start_before_the_filing_decision(
 
 
 @pytest.mark.parametrize("meter", [20, 40])
-def test_only_automatic_comparison_follows_the_meter(series_reads: SeriesReads, meter: int) -> None:
+def test_comparison_and_the_sales_report_name_one_round_whatever_the_meter_says(
+    series_reads: SeriesReads, meter: int
+) -> None:
     read = series_reads
     day = local_day(-1)
-    early = _published_issue(read, -1, power_mw=20)
+    _published_issue(read, -1, power_mw=20)
     latest = _published_issue(
         read, -1, slot_at=_local(-2, time(14)), issued_at=_local(-2, time(14)), power_mw=40
     )
     read.meter(-1, meter)
-    expected = early if meter == 20 else latest
-    assert datetime.fromisoformat(read.compare(-1, -1)[0]["forecast_slot_at"]) == expected.slot_at
+    _published_issue(
+        read, -1, slot_at=_local(-2, time(15, 30)), issued_at=_local(-2, time(15, 30)), power_mw=30
+    )
+    [compared] = read.compare(-1, -1)
+    assert datetime.fromisoformat(compared["forecast_slot_at"]) == latest.slot_at
     chosen = kgup_forecast_days(read.plant, day, day, NOW)[day]
     assert chosen.selected is not None
     assert chosen.selected.forecast_id == latest.pk
     assert chosen.forecast[_local(-1, time(12))] == 40
+
+
+def test_a_round_of_an_older_method_stands_in_the_sales_report_and_in_comparison(
+    series_reads: SeriesReads,
+) -> None:
+    read = series_reads
+    day = local_day(-1)
+    read.meter(-1, 20)
+    _published_issue(read, -1, power_mw=20)
+    at = _local(-2, time(12))
+    older = _published_issue(read, -1, slot_at=at, issued_at=at, power_mw=40)
+    stored_again(older, version="open-blend-v6")
+
+    chosen = kgup_forecast_days(read.plant, day, day, NOW)[day]
+    assert (chosen.status, chosen.available_at) == ("live_on_time", at)
+    assert chosen.forecast[_local(-1, time(12))] == 40
+    [compared] = read.compare(-1, -1)
+    assert datetime.fromisoformat(compared["forecast_slot_at"]) == at
 
 
 def test_filing_rejects_incompatible_issues_without_filling_invalid_hours(
@@ -854,7 +813,6 @@ def test_filing_rejects_incompatible_issues_without_filling_invalid_hours(
     stored_again(mismatched, configuration=configuration)
     newer(10, repeated_hour=12)
     stored_again(newer(11), diagnostics={RESERVE_FOR: ["open-blend-v7"]})
-    stored_again(newer(12), version="open-blend-v6")
     stored_again(newer(13), origin=MethodIssueOrigin.SHADOW)
     assert kgup_forecast_days(read.plant, day, day, NOW)[day].status == "invalid_forecast"
     read.system.region.timezone = "Europe/Berlin"
@@ -947,7 +905,7 @@ def test_publication_at_delivery_midnight_is_outside_the_late_window(
     series_reads: SeriesReads,
 ) -> None:
     day = local_day(-1)
-    _published_issue(series_reads, -1, finished=_local(-1, time(0)))
+    _published_issue(series_reads, -1, issued_at=_local(-1, time(0)))
     result = kgup_forecast_days(series_reads.plant, day, day, NOW, check_copies=True)[day]
     assert result.status == "missing"
     assert result.available_at is None

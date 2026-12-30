@@ -261,23 +261,12 @@ type StartingPoint = {
     choice: EndChoice | undefined;
 };
 
-function startingPoint(
-    outage: Outage | undefined,
-    stopHours: readonly Period[],
-    one: boolean,
-): StartingPoint {
+function startingPoint(outage: Outage | undefined): StartingPoint {
     if (outage)
         return {
             ...outage,
             periods: [outage],
             choice: outage.ends_at ? "given" : "unknown",
-        };
-    if (stopHours.length)
-        return {
-            effect: "plant_stopped",
-            kind: "price",
-            periods: stopHours.slice(0, one ? 1 : undefined),
-            choice: "given",
         };
     return {
         effect: "",
@@ -473,7 +462,6 @@ function reasonOptions(effect: Effect | "") {
 export function OutageFields({
     outage,
     candidate,
-    stopHours = [],
     timezone,
     outages,
     onShowRecord,
@@ -490,8 +478,6 @@ export function OutageFields({
         effect: Effect;
         title: string;
     };
-    // The zero-price hours the form starts with.
-    stopHours?: readonly Period[];
     timezone: string;
     outages: readonly OutageRow[];
     // Left out where the form cannot give way to a record.
@@ -507,9 +493,7 @@ export function OutageFields({
     // One change request holds one period.
     const requestsOne = !ceilings?.direct && !candidate;
     // The version a record was opened in stands; the evidence of a found stop may still be renewed.
-    const [opened] = useState(() =>
-        startingPoint(outage, stopHours, requestsOne),
-    );
+    const [opened] = useState(() => startingPoint(outage));
     const facts = candidate ? [candidate] : opened.periods;
     const known = facts.map(({ starts_at, ends_at }) => ({
         starts_at: iso(starts_at),
@@ -579,9 +563,8 @@ export function OutageFields({
                     !candidate &&
                     !requestsOne &&
                     (effect === "plant_stopped" || effect === "grid_limit") &&
-                    (period.ahead || stopHours.length > 1)
+                    period.ahead
                 }
-                leftOut={requestsOne ? stopHours.slice(1) : []}
                 backdated={!candidate}
             />
             <Select

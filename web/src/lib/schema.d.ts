@@ -1044,6 +1044,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/tenants/{tenant_id}/regions/{region_id}/plants/{plant_id}/outages/price-stops/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put: operations["tenants_regions_plants_outages_price_stops_update"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/tenants/{tenant_id}/regions/{region_id}/plants/{plant_id}/panel-care/": {
         parameters: {
             query?: never;
@@ -1879,6 +1895,12 @@ export interface components {
             agreed_registered_name?: string;
         };
         /**
+         * @description * `plan` - plan
+         *     * `plan_forecast` - plan_forecast
+         * @enum {string}
+         */
+        ComparedBesideEnum: "plan" | "plan_forecast";
+        /**
          * @description * `15` - 15
          *     * `60` - 60
          * @enum {integer}
@@ -1943,6 +1965,8 @@ export interface components {
          */
         DatedRowStateEnum: "current" | "planned" | "past";
         DayErrorCostOutput: {
+            compared_basis: components["schemas"]["ProductionBasisEnum"];
+            excluded_basis: components["schemas"]["ProductionBasisEnum"];
             /** Format: date */
             date: string;
             compared_hours: number;
@@ -1976,6 +2000,7 @@ export interface components {
             available_dc_mw: number | null;
             /** Format: double */
             grid_limit_mw?: number;
+            low_price?: boolean;
         };
         /**
          * @description * `configuration_unavailable` - Configuration Unavailable
@@ -2300,6 +2325,8 @@ export interface components {
             | "feed_token_in_url"
             | "proof_unavailable";
         ErrorCostOutput: {
+            compared_basis: components["schemas"]["ProductionBasisEnum"];
+            excluded_basis: components["schemas"]["ProductionBasisEnum"];
             tenant_id: number;
             workspace_name: string;
             region_id: number;
@@ -2337,6 +2364,8 @@ export interface components {
                 [key: string]: number;
             };
             billing_segments: components["schemas"]["BillingSegmentOutput"][];
+            compared_billing: components["schemas"]["BillingSegmentOutput"][];
+            excluded_billing: components["schemas"]["BillingSegmentOutput"][];
             has_fixed_support: boolean;
             imbalance_not_final_year: number | null;
             any_rate_not_final: boolean;
@@ -2588,6 +2617,15 @@ export interface components {
          * @enum {integer}
          */
         ForecastIntervalMinutesEnum: 15 | 60;
+        /**
+         * @description * `sale` - sale
+         *     * `plan` - plan
+         *     * `intraday` - intraday
+         *     * `model` - model
+         *     * `forecast` - forecast
+         * @enum {string}
+         */
+        ForecastNameEnum: "sale" | "plan" | "intraday" | "model" | "forecast";
         ForecastOptionOutput: {
             forecast_id: number;
             /** Format: date-time */
@@ -3027,6 +3065,8 @@ export interface components {
             readonly acknowledgement:
                 | components["schemas"]["IncidentListAcknowledgementOutput"]
                 | null;
+            readonly price_call:
+                components["schemas"]["PriceCallOutput"] | null;
         };
         IncidentOutput: {
             readonly id: number;
@@ -3076,7 +3116,7 @@ export interface components {
             other_in_service_dc_mw?: {
                 [key: string]: number | null;
             };
-            zero_price_hours?: components["schemas"]["ZeroPriceHoursOutput"];
+            price_stops?: components["schemas"]["PriceStopsOutput"];
             results: components["schemas"]["IncidentListOutput"][];
         };
         IncidentRequestInput: {
@@ -3333,6 +3373,13 @@ export interface components {
         MailRefusalPreviewInput: {
             token: string;
         };
+        /**
+         * @description * `sale` - sale
+         *     * `plan` - plan
+         *     * `intraday` - intraday
+         * @enum {string}
+         */
+        MarketChoiceEnum: "sale" | "plan" | "intraday";
         MarketCodeOutput: {
             code: string;
             registered_name: string;
@@ -3932,8 +3979,12 @@ export interface components {
          */
         PanelWashingEnum: "robot" | "tractor" | "crew" | "rain";
         PerformanceDay: {
+            evidence: components["schemas"]["ScoreEvidenceOutput"];
+            worst_forecast: components["schemas"]["WorstIntervalOutput"] | null;
+            worst_plan: components["schemas"]["WorstIntervalOutput"] | null;
             /** Format: date */
             date: string;
+            forecast_name: components["schemas"]["ForecastNameEnum"];
             reason:
                 | (
                       | components["schemas"]["PerformanceDayReasonEnum"]
@@ -3976,8 +4027,6 @@ export interface components {
         };
         /**
          * @description * `forecast_not_available` - Forecast Not Available
-         *     * `no_forecast_at_time` - No Forecast At Time
-         *     * `no_forecast_before_1530` - No Forecast Before 1530
          *     * `invalid_forecast_data` - Invalid Forecast Data
          *     * `incomplete_or_invalid_day` - Incomplete Or Invalid Day
          *     * `production_not_in_yet` - Production Not In Yet
@@ -3988,8 +4037,6 @@ export interface components {
          */
         PerformanceDayReasonEnum:
             | "forecast_not_available"
-            | "no_forecast_at_time"
-            | "no_forecast_before_1530"
             | "invalid_forecast_data"
             | "incomplete_or_invalid_day"
             | "production_not_in_yet"
@@ -4031,6 +4078,7 @@ export interface components {
             compared_days: number;
             daylight_intervals: number;
             compared_intervals: number;
+            forecast_name: components["schemas"]["ForecastNameEnum"];
             plan_state: components["schemas"]["PlanComparisonStateEnum"];
             /** Format: double */
             forecast_error_share: number | null;
@@ -4052,6 +4100,7 @@ export interface components {
             compared_days: number;
             daylight_intervals: number;
             compared_intervals: number;
+            forecast_name: components["schemas"]["ForecastNameEnum"];
             plan_state: components["schemas"]["PlanComparisonStateEnum"];
             /** Format: double */
             forecast_error_share: number | null;
@@ -4063,6 +4112,7 @@ export interface components {
                       | components["schemas"]["NullEnum"]
                   )
                 | null;
+            evidence: components["schemas"]["ScoreEvidenceOutput"];
             tenant_id: number;
             workspace_name: string;
             region_id: number;
@@ -4075,8 +4125,32 @@ export interface components {
             first_daily_forecast_date: string | null;
             /** Format: date-time */
             evaluated_at: string;
-            forecast_times: string[];
-            forecast_time: string | null;
+            /**
+             * @description The choice that is answered, null where there is none to make.
+             *
+             *     * `sale` - sale
+             *     * `plan` - plan
+             *     * `intraday` - intraday
+             */
+            gate:
+                | (
+                      | components["schemas"]["MarketChoiceEnum"]
+                      | components["schemas"]["NullEnum"]
+                  )
+                | null;
+            gates: components["schemas"]["MarketChoiceEnum"][];
+            /**
+             * @description What every plan field and `lower_error: plan` hold: the filed plan, or our own forecast that stood when the plan was due.
+             *
+             *     * `plan` - plan
+             *     * `plan_forecast` - plan_forecast
+             */
+            beside:
+                | (
+                      | components["schemas"]["ComparedBesideEnum"]
+                      | components["schemas"]["NullEnum"]
+                  )
+                | null;
             comparison_interval_minutes: components["schemas"]["ComparisonIntervalMinutesEnum"];
             all_provisional: boolean;
             /** Format: double */
@@ -4101,10 +4175,9 @@ export interface components {
          * @description * `none` - none
          *     * `paired` - paired
          *     * `missing` - missing
-         *     * `late` - late
          * @enum {string}
          */
-        PlanComparisonStateEnum: "none" | "paired" | "missing" | "late";
+        PlanComparisonStateEnum: "none" | "paired" | "missing";
         PlanDeadlinesOutput: {
             /** Format: date-time */
             sale: string;
@@ -4285,6 +4358,11 @@ export interface components {
             /** @default false */
             return_hours_available?: boolean;
             day_outages?: components["schemas"]["DayOutageOutput"][];
+            /**
+             * @description Final prices may still zero hours in which the plant is known to stand.
+             * @default false
+             */
+            price_awaited?: boolean;
             retrospective?:
                 components["schemas"]["RetrospectiveValueOutput"] | null;
             figure_stamp?: string | null;
@@ -4461,6 +4539,19 @@ export interface components {
          * @enum {string}
          */
         PreparedMessageKindEnum: "current" | "saved_complete" | "unavailable";
+        /** @description Final prices of the hours of a stop that the system entered, in TL/MWh. */
+        PriceCallOutput: {
+            /** Format: double */
+            readonly lowest_price: number;
+            /** Format: double */
+            readonly highest_price: number;
+        };
+        PriceStopsInput: {
+            automatic: boolean;
+        };
+        PriceStopsOutput: {
+            automatic: boolean;
+        };
         /**
          * @description * `settled` - settled
          *     * `provisional` - provisional
@@ -5459,22 +5550,28 @@ export interface components {
          */
         SchemeKindEnum:
             "market" | "yekdem" | "yeka" | "unlicensed_purchase" | "other";
+        ScoreEvidenceOutput: {
+            provisional: components["schemas"]["ProvisionalProductionEnum"];
+            calculated_afterwards_days: number;
+            /** Format: double */
+            gap_mwh: number | null;
+            per_interval: boolean;
+        };
         SeenAllOutput: {
             marked: number;
         };
         /**
          * @description * `auto` - auto
-         *     * `best` - best
          *     * `manual` - manual
          * @enum {string}
          */
-        SelectionModeEnum: "auto" | "best" | "manual";
+        SelectionModeEnum: "auto" | "manual";
         /**
-         * @description * `closest_to_production` - closest_to_production
+         * @description * `before_deadline` - before_deadline
          *     * `latest` - latest
          * @enum {string}
          */
-        SelectionRuleEnum: "closest_to_production" | "latest";
+        SelectionRuleEnum: "before_deadline" | "latest";
         /**
          * @description * `self` - The plant's own company
          *     * `incumbent_supplier` - Incumbent supplier
@@ -5835,6 +5932,8 @@ export interface components {
             readonly acknowledgement:
                 | components["schemas"]["IncidentListAcknowledgementOutput"]
                 | null;
+            readonly price_call:
+                components["schemas"]["PriceCallOutput"] | null;
             forecast_update?:
                 components["schemas"]["ForecastUpdateImpactOutput"] | null;
             change_follow_up?:
@@ -5968,6 +6067,11 @@ export interface components {
          * @enum {string}
          */
         WorkspaceRoleEnum: "admin" | "viewer";
+        WorstIntervalOutput: {
+            /** Format: date-time */
+            start: string;
+            ties: number;
+        };
         /**
          * @description * `no` - No
          *     * `yes` - Yes, nothing goes to the grid
@@ -5975,11 +6079,6 @@ export interface components {
          * @enum {string}
          */
         ZeroExportDeviceEnum: "no" | "yes" | "not_sure";
-        ZeroPriceHoursOutput: {
-            periods: components["schemas"]["PeriodInput"][];
-            /** Format: double */
-            energy_mwh: number;
-        };
     };
     responses: never;
     parameters: never;
@@ -9970,11 +10069,6 @@ export interface operations {
                  *     * `60` - 60
                  */
                 resolution_minutes?: 15 | 60;
-                /**
-                 * @description * `auto` - auto
-                 *     * `best` - best
-                 */
-                selection_mode?: "auto" | "best";
             };
             header?: never;
             path: {
@@ -10142,11 +10236,6 @@ export interface operations {
                  *     * `60` - 60
                  */
                 resolution_minutes?: 15 | 60;
-                /**
-                 * @description * `auto` - auto
-                 *     * `best` - best
-                 */
-                selection_mode?: "auto" | "best";
             };
             header?: never;
             path: {
@@ -10242,11 +10331,6 @@ export interface operations {
                  */
                 resolution_minutes?: 15 | 60;
                 return_at?: string;
-                /**
-                 * @description * `auto` - auto
-                 *     * `best` - best
-                 */
-                selection_mode?: "auto" | "best";
             };
             header?: never;
             path: {
@@ -11428,6 +11512,87 @@ export interface operations {
             };
         };
     };
+    tenants_regions_plants_outages_price_stops_update: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                plant_id: number;
+                region_id: number;
+                tenant_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PriceStopsInput"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PriceStopsOutput"];
+                };
+            };
+            /** @description The request input was refused. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Sign-in is required. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Access was refused. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The addressed item or page does not exist. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Use the content type specified for this request. */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description API failure. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
     tenants_regions_plants_panel_care_retrieve: {
         parameters: {
             query?: never;
@@ -11572,7 +11737,14 @@ export interface operations {
         parameters: {
             query?: {
                 end_date?: string;
-                forecast_time?: string;
+                /**
+                 * @description The market decision whose forecast is compared. One that these days do not offer is answered with `plan`.
+                 *
+                 *     * `sale` - sale
+                 *     * `plan` - plan
+                 *     * `intraday` - intraday
+                 */
+                gate?: "sale" | "plan" | "intraday";
                 start_date?: string;
             };
             header?: never;
@@ -11653,7 +11825,14 @@ export interface operations {
         parameters: {
             query?: {
                 end_date?: string;
-                forecast_time?: string;
+                /**
+                 * @description The market decision whose forecast is compared. One that these days do not offer is answered with `plan`.
+                 *
+                 *     * `sale` - sale
+                 *     * `plan` - plan
+                 *     * `intraday` - intraday
+                 */
+                gate?: "sale" | "plan" | "intraday";
                 start_date?: string;
             };
             header?: never;

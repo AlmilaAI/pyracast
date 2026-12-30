@@ -25,20 +25,19 @@ import { useShownDays } from "@/features/plant/shown-days";
 import { ComparisonDay, useComparisonReason } from "./comparison-day";
 import { ComparisonExport } from "./comparison-export";
 import {
-    calculatedAfterwardsRange,
     planIsComparedForecast,
-    provisionalRange,
     type ComparisonDayData,
-    type MarkedRange,
     type Performance,
 } from "./comparison-figures";
+import { useComparisonNames } from "./comparison-names";
 import { ComparisonPeriod } from "./comparison-period";
 import { ErrorCard, ComparisonMonths, useCoverage } from "./comparison-scores";
 import { DailyComparison } from "./daily-comparison";
-import { ForecastTimeControl } from "./forecast-time";
+import { MarketChoiceControl, type MarketChoice } from "./market-choice";
+import "./comparison.css";
 
 function answerKey(data: Performance, forecastInterval: number) {
-    return `${data.start_date}/${data.end_date}/${data.forecast_time ?? ""}/${displayUnitsKey(data.display_units)}/${forecastInterval}`;
+    return `${data.start_date}/${data.end_date}/${data.gate ?? ""}/${displayUnitsKey(data.display_units)}/${forecastInterval}`;
 }
 
 export function ForecastPerformance({
@@ -61,6 +60,7 @@ export function ForecastPerformance({
     keep: (next: PlantAddress) => void;
 }) {
     const t = useTranslations("ForecastPerformance");
+    const names = useComparisonNames();
     const plantUnits = usePlantUnits();
     const policyKey = displayUnitsKey(plantUnits);
     const refresh = useRefresh();
@@ -71,8 +71,7 @@ export function ForecastPerformance({
     const [settledToken, setSettledToken] = useState<string | null>(null);
     const firedRef = useRef<string | null>(null);
     const periodPicker = useRef<HTMLSelectElement>(null);
-    const timePicker = useRef<HTMLDivElement>(null);
-    const { start: first, end: last, time } = address;
+    const { start: first, end: last, gate } = address;
     // The address reaches the screen a render later; the next step starts from the day already chosen.
     const [selectedDay, setSelectedDay] = useOptimistic(address.day);
     const latest = shiftDay(plantDay(timezone), -1);
@@ -84,7 +83,7 @@ export function ForecastPerformance({
             query: {
                 start_date: first,
                 end_date: last,
-                forecast_time: time,
+                gate,
             },
         },
         { cacheKey: [forecastInterval] },
@@ -129,39 +128,26 @@ export function ForecastPerformance({
     const [answered, setAnswered] = useState(data);
     if (data && data !== answered) setAnswered(data);
     const known = data ?? answered;
-    const times = known?.forecast_times ?? [];
-    const choices = (
-        time && !times.includes(time) ? [...times, time] : times
-    ).map((clock) => ({ value: clock, label: clock }));
+    const choices = known?.gates ?? [];
     const rangeRefused = resource.invalidFields.some(
         (field) => field === "start_date" || field === "end_date",
     );
-    const timeRefused = resource.invalidFields.includes("forecast_time");
     const reset = useEffectEvent(() => {
         if (rangeRefused && first && last)
             replaceCurrent({
                 start: undefined,
                 end: undefined,
-                time: undefined,
                 day: undefined,
             });
-        else if (timeRefused && time !== undefined)
-            replaceCurrent({ time: undefined });
     });
     useEffect(() => {
         if (!navigationPending) reset();
-    }, [first, last, time, rangeRefused, timeRefused, navigationPending]);
-    function chooseTime(next: string) {
-        if (
-            next === "" &&
-            times.length < 2 &&
-            timePicker.current?.contains(document.activeElement)
-        )
-            periodPicker.current?.focus();
+    }, [first, last, rangeRefused, navigationPending]);
+    function choose(choice: MarketChoice) {
         show({
             start: first ?? data?.start_date,
             end: last ?? data?.end_date,
-            time: next || undefined,
+            gate: choice === "plan" ? undefined : choice,
         });
     }
     function showDay(day?: string) {
@@ -170,16 +156,14 @@ export function ForecastPerformance({
             keep({ day });
         });
     }
-    const timeControl = (period || data) &&
-        (times.length > 1 || time !== undefined) && (
-            <div className="comparison-time" ref={timePicker}>
-                <ForecastTimeControl
-                    choices={choices}
-                    value={time}
-                    onChoose={chooseTime}
-                />
-            </div>
-        );
+    const chosen = gate && choices.includes(gate) ? gate : "plan";
+    const choiceControl = choices.length > 1 && (
+        <MarketChoiceControl
+            choices={choices}
+            value={chosen}
+            onChoose={choose}
+        />
+    );
     const canExport =
         !!data &&
         policyMatches &&
@@ -203,17 +187,17 @@ export function ForecastPerformance({
                 firstDailyForecast={known?.first_daily_forecast_date}
                 whole={address.whole}
                 picker={periodPicker}
+                choice={choiceControl && names.forecast(chosen)}
+                choiceControl={choiceControl}
                 onChoose={(next, whole) =>
                     show({
                         start: next?.start,
                         end: next?.end,
                         whole,
                         day: undefined,
-                        time: undefined,
                     })
                 }
             >
-                {timeControl}
                 {canExport && (
                     <ComparisonExport
                         key={answerKey(data, forecastInterval)}
@@ -328,6 +312,7 @@ function ComparisonResults({
                 <ComparisonDay
                     scope={scope}
                     day={single}
+                    beside={data.beside}
                     intervalMinutes={data.comparison_interval_minutes}
                     timezone={timezone}
                     single
@@ -347,7 +332,7 @@ function ComparisonResults({
     const allUncompared = firstDay?.reason != null && data.compared_days === 0;
     const soleReason = allUncompared
         ? days.every((day) => day.reason === firstDay.reason)
-            ? reason(firstDay.reason)
+            ? reason(firstDay.reason, data.forecast_name)
             : days.every(noProduction)
               ? reason("incomplete_or_invalid_day")
               : undefined
@@ -367,22 +352,15 @@ function ComparisonResults({
         selectedDay != null &&
         days.some((day) => day.date === selectedDay && day.hours.length > 0);
     const copiedDays = days.filter(planIsComparedForecast).length;
-    const provisional = provisionalRange(days);
-    const calculatedAfterwards = calculatedAfterwardsRange(days);
-    const markEachDay = (range: MarkedRange) =>
-        data.compared_days === 0 || range.kind === "scattered";
+    const { provisional, calculated_afterwards_days: modelDays } =
+        data.evidence;
     const coverageText = [
         coverage(data, data.comparison_interval_minutes),
-        calculatedAfterwards.kind === "all" && t("calculated_afterwards"),
-        calculatedAfterwards.kind === "until" &&
-            t("calculated_afterwards_until", {
-                date: format.day(calculatedAfterwards.date),
-            }),
-        provisional.kind === "all" && t("provisional_production"),
-        provisional.kind === "since" &&
-            t("provisional_production_since", {
-                date: format.day(provisional.date),
-            }),
+        data.forecast_name !== "model" &&
+            modelDays > 0 &&
+            t("model_forecast_days", { count: modelDays }),
+        provisional === "some" && t("partly_provisional"),
+        provisional === "all" && t("provisional_production"),
     ]
         .filter(Boolean)
         .join(" · ");
@@ -403,6 +381,8 @@ function ComparisonResults({
                             headingLevel="h3"
                             intervalMinutes={data.comparison_interval_minutes}
                             source={data}
+                            beside={data.beside}
+                            coverage={coverageText}
                         />
                         {copiedDays > 0 && (
                             <p className="fine">
@@ -412,18 +392,13 @@ function ComparisonResults({
                                 })}
                             </p>
                         )}
-                        <p className="fine comparison-coverage">
-                            {coverageText}
-                        </p>
-                        <ComparisonMonths data={data} />
                     </>
                 )}
             </div>
+            {data.compared_days > 0 && <ComparisonMonths data={data} />}
             <DailyComparison
                 scope={scope}
                 data={data}
-                markProvisional={markEachDay(provisional)}
-                markCalculatedAfterwards={markEachDay(calculatedAfterwards)}
                 caption={dates}
                 selectedDay={selectedDay}
                 onChooseDay={onChooseDay}

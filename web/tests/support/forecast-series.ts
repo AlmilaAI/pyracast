@@ -2,6 +2,7 @@ import type { components } from "../../src/lib/schema";
 import type { Page } from "@playwright/test";
 import {
     answer,
+    comparisonEvidence,
     mockApi,
     paged,
     region,
@@ -160,9 +161,7 @@ export async function mockRetrospectiveForecast(
     );
     return routeHourlyForecast(page, (query) => {
         const date = query.get("date") ?? retrospectiveDate;
-        return query.get("selection_mode") === "best"
-            ? missingForecast(date)
-            : retrospectiveForecast(date, 60, powers);
+        return retrospectiveForecast(date, 60, powers);
     });
 }
 
@@ -200,10 +199,10 @@ export function comparisonHour(
         (!outage && !curtailed && actual !== null && forecast !== null);
     const forecastError =
         scored && actual !== null && forecast !== null
-            ? forecast - actual
+            ? actual - forecast
             : null;
     const planError =
-        scored && actual !== null && planned !== null ? planned - actual : null;
+        scored && actual !== null && planned !== null ? actual - planned : null;
     let lowerError: "forecast" | "plan" | null = options.lowerError ?? null;
     if (
         options.lowerError === undefined &&
@@ -234,8 +233,6 @@ export function comparisonHour(
 export function methodComparison() {
     return answer("PerformanceOutput", {
         timezone: region.timezone,
-        forecast_time: null,
-        forecast_times: ["09:50", "08:50"],
         start_date: "2026-11-10",
         end_date: methodDate,
         comparison_interval_minutes: 60,
@@ -288,7 +285,12 @@ export function methodComparison() {
 }
 
 export function hourlyComparison(): HourlyAnswer {
-    const base = methodComparison();
+    // Named again by what a spec changes: see `answer`.
+    const base: Mock<Schemas["PerformanceOutput"]> = { ...methodComparison() };
+    delete base.gate;
+    delete base.gates;
+    delete base.beside;
+    delete base.forecast_name;
     const earlier = "2026-11-10";
     const hours = [
         [1, null],
@@ -321,6 +323,7 @@ export function hourlyComparison(): HourlyAnswer {
         days: [
             {
                 date: "2026-11-09",
+                evidence: comparisonEvidence(),
                 reason: "forecast_not_available",
                 forecast_slot_at: null,
                 provisional_production: "none",
@@ -340,6 +343,7 @@ export function hourlyComparison(): HourlyAnswer {
                 reason: null,
                 forecast_slot_at: "2026-11-09T06:00:00Z",
                 provisional_production: "none",
+                evidence: comparisonEvidence(),
                 plan_state: "none",
                 compared_intervals: 3,
                 forecast_error_total_mwh: 10.5,
@@ -360,6 +364,7 @@ export function hourlyComparison(): HourlyAnswer {
                 reason: null,
                 forecast_slot_at: forecastIssue.slot_at,
                 provisional_production: "some",
+                evidence: comparisonEvidence("some"),
                 plan_state: "none",
                 compared_intervals: 9,
                 forecast_error_total_mwh: 31.5,
@@ -402,10 +407,7 @@ export async function mockHourlyComparison(
         const query = new URL(route.request().url()).searchParams;
         requests.push(query);
         return route.fulfill({
-            json: {
-                ...respond(query),
-                forecast_time: query.get("forecast_time"),
-            },
+            json: answer("PerformanceOutput", respond(query)),
         });
     });
     return requests;

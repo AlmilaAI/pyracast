@@ -646,7 +646,7 @@ def test_history_start_moves_in_both_directions_refuse_without_crashing_reconcil
     assert state3.last_error == ForecastUpdateRefusalReason.HISTORY_START_CHANGED
 
 
-def test_eligibility_and_publication_recheck_location_approval_and_cutoff(
+def test_eligibility_and_publication_recheck_location_and_approval(
     monkeypatch: pytest.MonkeyPatch,
     settings: LazySettings,
 ) -> None:
@@ -657,12 +657,11 @@ def test_eligibility_and_publication_recheck_location_approval_and_cutoff(
     from pyracast.regions.models import Region, RegionStatus
     from tests.support.forecast_replay import rewrite
 
-    # Part A: Late past issue (issued_at >= cutoff_at) & moved-location forward issue excluded.
+    # Part A: A round made after first light judges its past day too, so it is updated.
     rp = _seed_plant(monkeypatch, settings, label="r10_elig", seed_weather=True)
     rp.morning(LIVE_SLOT)
     first_issue = rp.issue_on(FIRST)
     rewrite(first_issue, issued_at=first_issue.cutoff_at + timedelta(minutes=1))
-    # Advance to after FIRST so FIRST is a past day with issued_at >= cutoff_at.
     later = LIVE_SLOT + timedelta(days=3)
     rp.at(later)
     start, _ = local_day_bounds(FIRST, ZONE)
@@ -679,9 +678,8 @@ def test_eligibility_and_publication_recheck_location_approval_and_cutoff(
         available_dc_mw=60.0,
     )
     impact = incident_impact_for_write(rp.plant, proposed, later)
-    # FIRST is excluded (past & issued_at >= cutoff_at); only FIRST + 1 (still valid) counts!
-    assert impact.first_date == FIRST + timedelta(days=1)
-    assert impact.changed_days == 1
+    assert impact.first_date == FIRST
+    assert impact.changed_days == 2
 
     # Region awaiting reapproval must exclude all issues from eligibility.
     Region.objects.filter(pk=rp.system.region.pk).update(revision=rp.system.region.revision + 1)

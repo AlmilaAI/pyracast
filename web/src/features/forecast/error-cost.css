@@ -47,6 +47,34 @@
     color: var(--amber-755);
     margin: 0;
 }
+.error-cost-card p {
+    margin: 0;
+}
+.error-cost-card {
+    min-width: 0;
+    display: grid;
+    align-content: start;
+    gap: var(--space-2);
+    padding: var(--space-3);
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+}
+.error-cost-figures {
+    min-width: 0;
+    border-top: 1px solid var(--line);
+    padding-top: var(--space-2);
+}
+.error-cost-figures h3 {
+    font-size: 16px;
+    padding-bottom: var(--space-2);
+}
+.error-cost-card .error-cost-num,
+.error-cost-excluded .error-cost-num {
+    white-space: normal;
+}
+.error-cost-excluded-list p {
+    margin: 0;
+}
 .error-cost-cards {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -109,10 +137,8 @@
     gap: var(--space-2);
 }
 .error-cost-excluded-list li {
-    display: flex;
-    flex-wrap: wrap;
-    justify-content: space-between;
-    gap: var(--space-1) var(--space-3);
+    display: grid;
+    gap: var(--space-1);
     font-size: 14px;
 }
 .error-cost-metric-bar {

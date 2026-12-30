@@ -17,14 +17,13 @@ from django.urls import URLPattern, reverse
 from django.utils.formats import date_format
 
 from pyracast.accounts.authorization import Member, Platform
-from pyracast.accounts.models import Membership, OutboundMail, Tenant, WorkspaceRole
+from pyracast.accounts.models import Membership, Tenant, WorkspaceRole
 from pyracast.errors import ConflictError, ForbiddenError
 from pyracast.notifications import jobs, preparation
 from pyracast.notifications.jobs import process_notification
 from pyracast.notifications.models import NotificationDelivery as Delivery
 from pyracast.notifications.models import ReminderSchedule
 from pyracast.notifications.scheduler import enqueue_due, regions_missing_regular_mail
-from pyracast.notifications.zero_price_schedule import ask_about_zero_prices
 from pyracast.orchestration.models import RestoreHold
 from pyracast.orchestration.restore_hold import hold_after_restore
 from pyracast.outreach import forecast_delivery
@@ -52,10 +51,10 @@ from tests.support.offers import OFFER, answer, sent_offer
 from tests.support.outbox import deliver_mail
 from tests.support.outreach import platform_operator
 from tests.support.passkeys import PasskeyDevice
+from tests.support.priced_day import HOUR
 from tests.support.step_up import with_proof
 from tests.support.updated_forecast_mail import CHANGE, DUE, MINUTE, Morning, mail_plant
 from tests.support.updated_forecast_mail import morning as morning
-from tests.support.zero_price import HOUR, LUNCH_PAID, publish_forecast, publish_prices
 
 pytestmark = pytest.mark.django_db(transaction=True, databases=["default", "auth_cache"])
 AFTER = TOMORROW + DAY
@@ -223,36 +222,6 @@ def test_no_update_leaves_or_is_planned_once_delivery_is_off(plant: Morning, pla
 
     assert len(mail.outbox) == 1
     assert Delivery.objects.exclude(gate="").exists() == planned
-
-
-def test_the_zero_price_question_is_neither_mailed_nor_shown(plant: Morning) -> None:
-    publish_forecast(plant, SLOT - 10 * MINUTE)
-    publish_prices(LUNCH_PAID)
-    client = Client()
-    client.force_login(plant.system.member)
-    page = f"{plant_url(plant)}outages/?scope=open_loss"
-    moment = at("14:10")
-    plant.at(moment)
-    assert client.get(page).json()["zero_price_hours"]
-
-    Region.objects.update(delivery_ends_at=at("00:00"))
-
-    assert not client.get(page).json().get("zero_price_hours")
-    ask_about_zero_prices(moment)
-    assert deliver_mail(moment) == 0
-
-
-def test_a_question_that_waits_for_its_email_is_dropped(plant: Morning) -> None:
-    publish_forecast(plant, SLOT - 10 * MINUTE)
-    publish_prices(LUNCH_PAID)
-    moment = at("14:10")
-    plant.at(moment)
-    ask_about_zero_prices(moment)
-    assert OutboundMail.objects.exists()
-
-    Region.objects.update(delivery_ends_at=at("00:00"))
-
-    assert deliver_mail(moment) == 0
 
 
 def test_a_press_that_gets_its_lock_after_midnight_ends_the_new_day(

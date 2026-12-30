@@ -1252,6 +1252,18 @@ def test_forecast_export_update_status_made_at_and_notes() -> None:
     assert sheet["A6"].alignment.wrap_text
     assert _fill(sheet, 6) == NOTE
     assert "2026-11-10" in name_today
+    stopped = {
+        "status": "ready",
+        "result": normal,
+        "incidents": [{"kind": IncidentKind.PRICE, "effect": OutageEffect.PLANT_STOPPED}],
+    }
+    with translation.override("en"):
+        priced, _ = forecast_workbook({**base_outlook, "outage_scenario": stopped})
+    cells = [
+        str(cell.value) for row in load_workbook(BytesIO(priced)).worksheets[0] for cell in row
+    ]
+    assert any("includes the stop at low prices" in text for text in cells)
+    assert not any("includes the recorded full outage" in text for text in cells)
     past_outlook = {
         **base_outlook,
         "date": "2026-11-09",

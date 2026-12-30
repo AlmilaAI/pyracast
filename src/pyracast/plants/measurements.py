@@ -96,6 +96,8 @@ class MeterEvidence:
     dropped: list[datetime] = field(default_factory=list)
     # Of the readings left out for an outage, by the start of their hour.
     outage_hours: set[datetime] = field(default_factory=set)
+    # Every reading of the window, those left out for an outage too.
+    filed: list[Measurement] = field(default_factory=list)
     paired: PairedReadings | None = None
 
 
@@ -882,6 +884,7 @@ def select_configuration_meter(
     )
     combined = _combine(start, end, manual, (provider_rows, []), outages)
     if evidence is not None:
+        evidence.filed = combined.effective
         evidence.outage_hours.update(
             row.starts_at.astimezone(UTC).replace(minute=0, second=0, microsecond=0)
             for row in combined.effective
@@ -889,6 +892,19 @@ def select_configuration_meter(
         )
     valid, _, dropped = _configuration_hours(combined.effective, meter_policy, evidence)
     return [valid[start_at] for start_at in sorted(valid)], dropped
+
+
+def filed_hours(
+    evidence: MeterEvidence, start: datetime, end: datetime, meter_policy: MeterHourPolicy
+) -> dict[datetime, float]:
+    """MWh of each whole hour, whatever our own records say about it."""
+    filed = [
+        replace(row, quality="valid") if row.quality == "outage" else row
+        for row in evidence.filed
+        if row.starts_at >= start and row.ends_at <= end
+    ]
+    hours, _, _ = _configuration_hours(filed, meter_policy)
+    return {hour: row.energy_mwh for hour, row in hours.items()}
 
 
 def _configuration_hours(

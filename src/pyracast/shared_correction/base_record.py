@@ -270,9 +270,9 @@ class BaseRecord:
             self.world, self.chains, whole_cap_mw=self._whole_world.cap_mw, shared=self._shared
         )
 
-    def meter_days(self, day: int) -> int:
+    def meter_days(self, day: int, lag: int = METER_LAG_DAYS) -> int:
         world = self.world
-        read = np.isfinite(world.meter_mwh) & (world.day_index <= day - METER_LAG_DAYS)
+        read = np.isfinite(world.meter_mwh) & (world.day_index <= day - lag)
         return len(np.unique(world.day_index[read]))
 
     def utc_hours(self, day: int) -> npt.NDArray[np.intp]:

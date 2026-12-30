@@ -1,12 +1,6 @@
 "use client";
 import { useTranslations } from "next-intl";
-import {
-    useCallback,
-    useEffect,
-    useEffectEvent,
-    useRef,
-    useState,
-} from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import type { Plant, PlantScope } from "@/lib/api";
 import { ApiError, DisplayError, UnconfirmedError } from "@/lib/api/errors";
@@ -15,12 +9,7 @@ import { outagesExport } from "@/lib/exports";
 import { plantDay } from "@/lib/format/time";
 import { useLeaveGuard } from "@/lib/leave-guard";
 import { focusFragmentTarget, revealElement } from "@/lib/on-demand";
-import {
-    isCheckedLoss,
-    isPartial,
-    questionId,
-    stopHoursFragment,
-} from "@/lib/outages";
+import { isCheckedLoss, isPartial, questionId } from "@/lib/outages";
 import { ExportDownload } from "@/ui/export-download";
 import { routes } from "@/lib/routes";
 import { useExportPlant } from "@/ui/export-plant";
@@ -41,7 +30,6 @@ import {
     type OutageEvent,
     type OutageRow,
     type OutageTarget,
-    type Period,
     type Workflow,
 } from "./outage/model";
 import { staleVersion } from "./outage/change";
@@ -65,6 +53,7 @@ import { useQuestionFocus } from "./outage/question-focus";
 import { OutageCard } from "./outage/outage-card";
 import type { OutageCardRow } from "./outage/outage-receipt-model";
 import { OutageEditor } from "./outage/outage-editor";
+import { PriceStops } from "./outage/price-stops";
 import type { Ceilings } from "./outage/outage-fields";
 
 type Configuration = NonNullable<Plant["current_configuration"]>;
@@ -373,23 +362,6 @@ export function Outages({
         dismissConfirm();
         apply({ type: "open", target, live });
     }
-    const stopHours =
-        (direct || propose) && derived.create && derived.acts
-            ? offer?.zero_price_hours?.periods
-            : undefined;
-    const answering = useRef(false);
-    const openStopHours = useEffectEvent((periods: Period[]) => {
-        if (
-            answering.current ||
-            window.location.hash !== stopHoursFragment(periods, timezone)
-        )
-            return;
-        answering.current = true;
-        open({ kind: "create", stopHours: periods });
-    });
-    useEffect(() => {
-        if (stopHours) openStopHours(stopHours);
-    }, [stopHours]);
     function closeWorkflow() {
         dismissConfirm();
         apply({ type: "close" });
@@ -506,11 +478,6 @@ export function Outages({
                             ? editing.foundStop
                             : undefined
                     }
-                    stopHours={
-                        editing.kind === "create"
-                            ? editing.stopHours
-                            : undefined
-                    }
                     stale={editing.stale}
                     timezone={timezone}
                     outages={offer?.results ?? []}
@@ -579,10 +546,14 @@ export function Outages({
                                 outage.status === "cancelled" &&
                                 outage.id !== open,
                         );
+                        const priceStops = list.results.filter(
+                            (outage) => outage.price_call,
+                        );
                         const activeRows = list.results.filter(
                             (outage) =>
-                                outage.status !== "cancelled" ||
-                                outage.id === open,
+                                !outage.price_call &&
+                                (outage.status !== "cancelled" ||
+                                    outage.id === open),
                         );
                         const hasOpenPrompt = (outage: OutageRow) =>
                             outage.id === lossActivity.editingId ||
@@ -600,6 +571,7 @@ export function Outages({
                                 ? [
                                       {
                                           ...carded.outage,
+                                          price_call: null,
                                           pending_request_id: null,
                                           pending_return_request_id: null,
                                           open_loss_question: null,
@@ -623,6 +595,13 @@ export function Outages({
                                     <p>{t("noOutagesRecorded")}</p>
                                 )}
                                 {[...listed, ...gone].map(card)}
+                                <PriceStops
+                                    stops={priceStops}
+                                    setting={list.price_stops}
+                                    scope={scope}
+                                    card={card}
+                                    onChanged={reload}
+                                />
                                 {cancelled.length > 0 && (
                                     <details>
                                         <summary>

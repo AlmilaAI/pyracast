@@ -45,8 +45,13 @@ class Figure:
     has_unknown_outage: bool = False
     provisional_record_days: int | None = None
     calculated_afterwards: bool = False
-    updating: bool = False
+    # The forecasts among these hours whose update has not come yet.
+    awaiting: frozenset[int] = frozenset()
     adjusted: bool = False
+
+    @property
+    def updating(self) -> bool:
+        return bool(self.awaiting)
 
 
 def comparison_figure(
@@ -106,11 +111,42 @@ def comparison_figure(
         forecast_version_id=None if active_version is None else active_version.pk,
         committed_at=committed_at,
         has_unknown_outage=any(row.effect_unknown for row in overlays),
-        updating="outage_update_pending" in result["quality_flags"],
+        awaiting=frozenset(
+            {issue.pk} if "outage_update_pending" in result["quality_flags"] else ()
+        ),
         adjusted="outage_adjusted" in result["quality_flags"],
         provisional_record_days=few_record_days,
         calculated_afterwards=issue.origin == MethodIssueOrigin.RETROSPECTIVE,
     )
+
+
+def of_hours(parts: Sequence[tuple[Figure, frozenset[datetime] | None]]) -> Figure:
+    """The figure of a day whose hours are judged by one forecast each. What is true of a single
+    forecast, such as its time, is left out of a day that has several."""
+    if len(parts) == 1 and parts[0][1] is None:
+        return parts[0][0]
+    intervals = sorted(
+        (
+            interval
+            for figure, hours in parts
+            for interval in figure.intervals
+            if hours is None or _hour_of(interval) in hours
+        ),
+        key=lambda interval: datetime.fromisoformat(interval["start"]),
+    )
+    return Figure(
+        None,
+        intervals=tuple(intervals),
+        resolution_minutes=parts[0][0].resolution_minutes,
+        has_unknown_outage=any(figure.has_unknown_outage for figure, _ in parts),
+        awaiting=frozenset().union(*(figure.awaiting for figure, _ in parts)),
+        adjusted=any(figure.adjusted for figure, _ in parts),
+    )
+
+
+def _hour_of(interval: Mapping[str, Any]) -> datetime:
+    start = datetime.fromisoformat(interval["start"]).astimezone(UTC)
+    return start.replace(minute=0, second=0, microsecond=0)
 
 
 def usable_hourly_figure(

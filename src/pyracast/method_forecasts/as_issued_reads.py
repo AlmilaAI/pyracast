@@ -4,7 +4,14 @@ from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime, time, timedelta
 
 from pyracast.epias import TIMEZONE as MARKET_ZONE
-from pyracast.incidents.evidence import IncidentEvidence, every_false_zeros, select_incidents
+from pyracast.incidents.evidence import (
+    IncidentEvidence,
+    every_false_zeros,
+    plant_incident_revisions,
+    select_incidents,
+    select_incidents_from_revisions,
+)
+from pyracast.incidents.models import IncidentRevision
 from pyracast.local_time import local_day_bounds
 from pyracast.market_rules.rates import licensed_tolerance
 from pyracast.market_rules.register import history as market_rule_history
@@ -20,7 +27,6 @@ from pyracast.plants.measurements import MeterHoursBySource, meter_hours_by_sour
 from pyracast.plants.meter_outages import meter_outages
 from pyracast.plants.method_outlook import provisional_record_days
 from pyracast.plants.models import MethodIssue, MethodIssueOrigin, Plant, PlantConfiguration
-from pyracast.plants.morning_work import at_a_refresh_slot, morning_phase
 from pyracast.plants.plan_source import OfficialPlanHour
 from pyracast.plants.production import native_production_days
 from pyracast.regions.models import Region
@@ -34,7 +40,6 @@ from .as_issued_scores import (
     Meter,
     score_decision,
 )
-from .models import MethodCheck, MethodSlotJob, SlotStatus
 
 HOUR = timedelta(hours=1)
 DECISIONS = (time(9), time(12, 30), time(15, 30))
@@ -131,48 +136,28 @@ def _false_zeros(
     }
 
 
-def publication_times(
-    plant_id: int, issues: Sequence[MethodIssue], *, require_evidence: bool
-) -> dict[int, datetime]:
-    # A morning check or successful refresh job records the time of its write.
-    references = {row.reference_at for row in issues}
-    refreshes = {
-        reference: finished
-        for reference, finished in MethodSlotJob.objects.filter(
-            at_a_refresh_slot(),
-            morning_phase(),
-            plant_id=plant_id,
-            slot_at__in=references,
-            status=SlotStatus.SUCCEEDED,
-            finished_at__isnull=False,
-        ).values_list("slot_at", "finished_at")
-    }
-    checks = MethodCheck.objects.filter(job__plant_id=plant_id, job__slot_at__in=references)
-    if require_evidence:
-        checks = checks.filter(morning_phase("job__"))
-    recorded = {
-        (reference, day.get("label"), day.get("day")): finished
-        for reference, finished, days in checks.order_by("-finished_at").values_list(
-            "job__slot_at", "finished_at", "issued"
-        )
-        for day in days
-    }
-    shown = {}
-    for row in issues:
-        finished = recorded.get(
-            (row.reference_at, row.slot_at.isoformat(), row.target_date.isoformat()),
-            refreshes.get(row.reference_at),
-        )
-        if finished is not None or not require_evidence:
-            shown[row.pk] = max(row.issued_at, finished or row.issued_at)
-    return shown
-
-
 @dataclass(frozen=True, slots=True)
 class SpanCandidates:
     by_day: Mapping[date, Sequence[LiveIssue]]
-    shown_at: Mapping[int, datetime]
     recalculated: frozenset[date]
+    outages: Mapping[int, Sequence[IncidentRevision]]
+
+    def with_called_stops(
+        self, figure: Mapping[datetime, float], day: date, known_at: datetime
+    ) -> dict[datetime, float]:
+        """Zero where the system told by then that the plant would stand for the price, also when
+        it ran after all."""
+        called = [
+            row
+            for row in select_incidents_from_revisions(
+                self.outages, *local_day_bounds(day, MARKET_ZONE.key), known_at
+            )
+            if row.called
+        ]
+        return {
+            hour: 0.0 if any(row.overlaps(hour, hour + HOUR) for row in called) else value
+            for hour, value in figure.items()
+        }
 
 
 def span_candidates(plant_id: int, first: date, last: date, now: datetime) -> SpanCandidates:
@@ -191,11 +176,7 @@ def span_candidates(plant_id: int, first: date, last: date, now: datetime) -> Sp
             issued_at__lte=now,
         ).values_list("target_date", flat=True)
     )
-    return SpanCandidates(
-        by_day,
-        publication_times(plant_id, [row.issue for row in issues], require_evidence=False),
-        recalculated,
-    )
+    return SpanCandidates(by_day, recalculated, plant_incident_revisions(plant_id, now))
 
 
 def _forecast_at_decision(
@@ -211,7 +192,7 @@ def _forecast_at_decision(
         (
             row
             for row in span.by_day.get(day, ())
-            if span.shown_at[row.issue.pk] <= limit and (not is_morning or row.is_morning)
+            if row.issue.issued_at <= limit and (not is_morning or row.is_morning)
         ),
         None,
     )
@@ -225,8 +206,12 @@ def _forecast_at_decision(
         return DecisionDay(evidence, None, "provisional_forecast")
     figure = issued_hourly_forecast(issue, context="day_ahead_accuracy", version=version)
     return DecisionDay(
-        replace(evidence, issue=counted_issue(issue), forecast=by_hour_start(figure)),
-        span.shown_at[issue.pk] if version is None else version.committed_at,
+        replace(
+            evidence,
+            issue=counted_issue(issue),
+            forecast=span.with_called_stops(by_hour_start(figure), day, limit),
+        ),
+        issue.issued_at if version is None else version.committed_at,
     )
 
 

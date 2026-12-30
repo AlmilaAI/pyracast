@@ -326,7 +326,7 @@ def _undeclared_stops_count(
         explained = all(
             any(row.overlaps(moment, moment + _HOUR) for row in incidents)
             for moment in proven_in_span
-        )
+        ) or (stop.recorded and any(row.called and row.overlaps(*stop.span) for row in incidents))
         if not explained:
             count += 1
     return count
@@ -537,12 +537,15 @@ def read_period_snapshot(
 
             outages = truth.outages_in(active_meter, start)
             limited = start in ev.curtailed_hours
-            power_out = _power_out(
-                day,
-                outages,
-                capacity_rows,
-                limited=limited,
-                measurement_basis=configuration.measurement_basis,
+            power_out, reported = (
+                _power_out(
+                    day,
+                    rows,
+                    capacity_rows,
+                    limited=limited,
+                    measurement_basis=configuration.measurement_basis,
+                )
+                for rows in (outages, [row for row in outages if not row.called])
             )
             dispatch = any(row.kind == IncidentKind.GRID for row in outages)
             is_false_zero = start in wrong_hours
@@ -569,7 +572,8 @@ def read_period_snapshot(
                     forecast_available_at=day_fc.available_at,
                     forecast_origin=origin,
                     meter_status=meter_status if actual is not None else None,
-                    declared_stop=power_out is not None and power_out.is_stop,
+                    declared_stop=reported is not None and reported.is_stop,
+                    called_stop=any(row.called for row in outages),
                     power_out_mwp=power_out.mwp if power_out is not None else None,
                     power_out_unknown=power_out is not None and power_out.mwp is None,
                     curtailed=limited,
@@ -597,6 +601,7 @@ def read_period_snapshot(
                 forecast_origin=hour.forecast_origin,
                 meter_status=hour.meter_status,
                 declared_stop=hour.declared_stop,
+                called_stop=hour.called_stop,
                 power_out_mwp=hour.power_out_mwp,
                 power_out_unknown=hour.power_out_unknown,
                 curtailed=hour.curtailed,

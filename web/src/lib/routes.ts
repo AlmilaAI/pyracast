@@ -16,11 +16,11 @@ export type PlantView<S extends ViewSection> = (typeof plantViews)[S][number];
 export type PlantAddress = {
     date?: string;
     view?: string;
-    forecast?: "best" | number;
+    forecast?: number;
     start?: string;
     end?: string;
     whole?: boolean;
-    time?: string;
+    gate?: "sale" | "intraday";
     day?: string;
     month?: string;
 };
@@ -56,7 +56,7 @@ export const routes = {
             start,
             end,
             whole,
-            time,
+            gate,
             day,
             month,
         }: PlantAddress = {},
@@ -82,8 +82,8 @@ export const routes = {
             query.set("start", start);
             query.set("end", end);
             if (whole) query.set("whole", "1");
-            if (time !== undefined) query.set("time", time);
         }
+        if (comparison && gate) query.set("gate", gate);
         if ((comparison || errorCost) && day && isDay(day))
             query.set("day", day);
         if (errorCost && month && isMonth(month)) query.set("month", month);
@@ -143,13 +143,8 @@ function isMonth(value: string) {
     return /^\d{4}-(0[1-9]|1[0-2])$/.test(value);
 }
 
-function isForecastChoice(
-    value: PlantAddress["forecast"],
-): value is "best" | number {
-    return (
-        value === "best" ||
-        (value !== undefined && Number.isSafeInteger(value) && value > 0)
-    );
+function isForecastChoice(value: PlantAddress["forecast"]): value is number {
+    return value !== undefined && Number.isSafeInteger(value) && value > 0;
 }
 
 export function plantAddress(
@@ -166,9 +161,11 @@ export function plantAddress(
         const start = params.get("start");
         const end = params.get("end");
         const day = params.get("day");
+        const gate = params.get("gate");
         const comparison: PlantAddress = {
             ...date,
             view,
+            ...(gate === "sale" || gate === "intraday" ? { gate } : {}),
             ...(day && isDay(day) ? { day } : {}),
         };
         if (!start || !end || !isDay(start) || !isDay(end) || start > end)
@@ -178,7 +175,6 @@ export function plantAddress(
             start,
             end,
             ...(params.has("whole") ? { whole: true } : {}),
-            time: params.get("time") ?? undefined,
         };
     }
     if (section === "production" && view === "error-cost") {
@@ -191,8 +187,7 @@ export function plantAddress(
             ...(day && isDay(day) ? { day } : {}),
         };
     }
-    const pick = params.get("forecast");
-    const forecast = pick === "best" ? pick : routeId(pick ?? undefined);
+    const forecast = routeId(params.get("forecast") ?? undefined);
     return {
         ...date,
         ...(view && viewsOf(section).includes(view) ? { view } : {}),

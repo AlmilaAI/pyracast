@@ -172,12 +172,12 @@ class BasePast:
 
 
 def _similar_hours(
-    record: _LevelledRecord, day: int, levels: Mapping[Member, float]
+    record: _LevelledRecord, day: int, levels: Mapping[Member, float], lag: int
 ) -> SimilarHours:
     # The target's whole cap decides which past hours qualify, including the daily
     # totals in their features. Keep the hours before that decision.
     world = record.world
-    stop = max(0, day - METER_LAG_DAYS + 1)
+    stop = max(0, day - lag + 1)
     end = int(world.day_index.searchsorted(stop))
 
     def past[T: np.generic](values: npt.NDArray[T]) -> npt.NDArray[T]:
@@ -487,6 +487,7 @@ class RepairedBase:
         fitted: Mapping[Member, LevelFits] | None = None,
         *,
         shared: SharedBase | None = None,
+        lag: int = METER_LAG_DAYS,
     ) -> None:
         self._world = world
         self._chains = chains
@@ -494,6 +495,7 @@ class RepairedBase:
         self._whole_cap_mw = whole_cap_mw
         self._fitted = fitted or {}
         self._shared = shared
+        self._lag = lag
         self._counted = {
             member: _eligible_day_counts(world, matrices.power_mw, world.meter_mwh)[2]
             for member, matrices in chains.items()
@@ -512,6 +514,12 @@ class RepairedBase:
             for member, matrices in self._chains.items()
         }
 
+    def at_lag(self, lag: int) -> RepairedBase:
+        """The same record where a day knows the readings of `lag` days before it."""
+        if lag == self._lag:
+            return self
+        return RepairedBase(self._world, self._chains, self._whole_cap_mw, self._fits, lag=lag)
+
     def with_models(self, world: World, chains: Chains) -> RepairedBase:
         """The same record with further weather models; `world` says which are in hand on a day."""
         fitted = self._fits if len(world.days) > METER_LAG_DAYS else None
@@ -521,9 +529,9 @@ class RepairedBase:
 
     @cached_property
     def _levels(self) -> Mapping[Member, FloatArray]:
-        # The level of a day rests only on readings two days older, so one fit serves every day.
+        # The level of a day rests only on readings `_lag` days older, so one fit serves every day.
         last = len(self._world.days) - 1
-        return {member: fits.levels(0, last) for member, fits in self._fits.items()}
+        return {member: fits.levels(0, last, self._lag) for member, fits in self._fits.items()}
 
     def in_hand(self, day: int) -> tuple[Member, ...]:
         return tuple(m for m in self._models if (m, self._world.days[day]) in self._world.runs)
@@ -539,12 +547,11 @@ class RepairedBase:
         return self._records[members]
 
     def _counted_by_model(self, day: int, members: Iterable[Member]) -> BoolArray:
-        known = max(0, day - METER_LAG_DAYS + 1)
+        known = max(0, day - self._lag + 1)
         return np.array([self._counted[member][:known] for member in members])
 
     def counted_days(self, day: int) -> int:
-        """Days of usable record two days before `day`, for the second-best weather model in
-        hand."""
+        """Days of usable record that `day` knows, for the second-best weather model in hand."""
         return self.counted_for(day, self.in_hand(day))
 
     def counted_for(self, day: int, members: tuple[Member, ...]) -> int:
@@ -565,12 +572,12 @@ class RepairedBase:
         level = self._levels.get(member)
         return None if level is None or np.isnan(level[day]) else level
 
-    def past_mw(self, target: int) -> FloatArray:
-        """Base MW for the target day's error history. Other hours and days without a full
-        forecast are NaN."""
+    def past_mw(self, target: int, lag: int = METER_LAG_DAYS) -> FloatArray:
+        """Base MW for the target day's error history until `lag` days before it. Other hours and
+        days without a full forecast are NaN."""
         power = np.full(len(self._world.starts), np.nan)
-        first = max(0, target - METER_LAG_DAYS - PAST_DAYS + 1)
-        for day in range(first, target - METER_LAG_DAYS + 1):
+        first = max(0, target - lag - PAST_DAYS + 1)
+        for day in range(first, target - lag + 1):
             base = self.on(day)
             if base is not None and np.isfinite(base.power_mw).all():
                 power[self._world.day_index == day] = base.power_mw
@@ -608,7 +615,7 @@ class RepairedBase:
         levels = self.levels_for(day, members)
         if len(levels) < MIN_MEMBERS:
             return None
-        whole = _similar_hours(self._record(tuple(levels)), day, levels)
+        whole = _similar_hours(self._record(tuple(levels)), day, levels, self._lag)
         return BasePast(whole, self._recent(day, members))
 
     def _recent(self, day: int, members: tuple[Member, ...]) -> SimilarHours | None:
@@ -617,14 +624,14 @@ class RepairedBase:
         if len(counted) <= RECENT_DAYS:
             return None
         first = int(counted[-RECENT_DAYS])
-        world, chains = _span(self._world, self._chains, first, day - METER_LAG_DAYS)
+        world, chains = _span(self._world, self._chains, first, day - self._lag)
         last = day - first
-        fitted = {member: self._fits[member].levels(first, day) for member in available}
+        fitted = {m: self._fits[m].levels(first, day, self._lag) for m in available}
         levels = {member: level for member, level in fitted.items() if np.isfinite(level[last])}
         if len(levels) < MIN_MEMBERS:
             return None
         today = {member: float(level[last]) for member, level in levels.items()}
-        return _similar_hours(_levelled_record(world, chains, levels), last, today)
+        return _similar_hours(_levelled_record(world, chains, levels), last, today, self._lag)
 
 
 class YearBase(RepairedBase):
@@ -632,14 +639,14 @@ class YearBase(RepairedBase):
     year before the last reading instead of the newest one."""
 
     def __init__(self, base: RepairedBase, day: int, last_read: int) -> None:
-        super().__init__(base._world, base._chains, base._whole_cap_mw, base._fits)
+        super().__init__(base._world, base._chains, base._whole_cap_mw, base._fits, lag=base._lag)
         self._newest = base._levels
         self._day = day
         self._last_read = last_read
 
     @cached_property
     def _levels(self) -> Mapping[Member, FloatArray]:
-        known = self._last_read + METER_LAG_DAYS + 1
+        known = self._last_read + self._lag + 1
         year = slice(max(0, known - YEAR_DAYS), known)
         levels = {}
         for member, newest in self._newest.items():
