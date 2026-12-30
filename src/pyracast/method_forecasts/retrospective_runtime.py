@@ -7,7 +7,7 @@ from functools import partial
 from typing import Literal, cast
 from uuid import UUID
 
-from django.db import DatabaseError, OperationalError, transaction
+from django.db import DatabaseError, IntegrityError, OperationalError, transaction
 from django.utils import timezone
 
 from pyracast.accounts.fairness import advance_turn, band
@@ -75,13 +75,7 @@ from .retrospective_freshness import (
     classify_slot,
     replacement_stop,
 )
-from .retrospective_swap import (
-    ForgetMails,
-    discard,
-    no_mails,
-    other_rows,
-    rows_in_the_way,
-)
+from .retrospective_swap import ForgetMails, discard, no_mails, other_rows, rows_in_the_way
 from .runtime import lock_plant_for_forecast, plant_facts, refusal
 
 logger = logging.getLogger(__name__)
@@ -300,13 +294,11 @@ def _done(
 
 
 def _discard_others(unit: RetrospectiveUnit, forget_mails: ForgetMails) -> None:
-    plant = unit.request.plant
-    discard(plant, other_rows(plant, unit.target_date), forget_mails)
+    discard(other_rows(unit.request.plant, unit.target_date), forget_mails)
 
 
 def _clear_day(unit: RetrospectiveUnit, forget_mails: ForgetMails) -> None:
-    plant = unit.request.plant
-    discard(plant, rows_in_the_way(plant, Slot(unit.target_date, unit.slot_at)), forget_mails)
+    discard(rows_in_the_way(unit.request.plant, Slot(unit.target_date, unit.slot_at)), forget_mails)
 
 
 def _stop(
@@ -316,22 +308,39 @@ def _stop(
     stop: tuple[UnitOutcome, str],
     forget_mails: ForgetMails,
 ) -> None:
-    if assessment is not None and assessment.stands and assessment.has_other_rows:
+    if assessment is not None and assessment.only_to_clear:
         _discard_others(unit, forget_mails)
+        # Without them readers may show the day's live forecast.
+        stop = _present(unit).ending or stop
     _done(unit, now, *stop)
+
+
+def _day_was_filled(present: SlotAssessment) -> tuple[UnitOutcome, str] | None:
+    if present.state == SlotState.ABSENT:
+        return None
+    if present.ending is None and present.has_other_rows:
+        return UnitOutcome.NOT_COMPUTED, RetrospectiveRefusalReason.SUPERSEDED_INPUTS
+    return present.ending or (UnitOutcome.ALREADY_THERE, "")
 
 
 def _stop_before_lease(unit: RetrospectiveUnit, now: datetime, forget_mails: ForgetMails) -> bool:
     assessment: SlotAssessment | None
     if unit.replaces_issue_id is None:
         assessment = present = _present(unit)
-        stop = None if present.state == SlotState.ABSENT else (UnitOutcome.ALREADY_THERE, "")
+        stop = _day_was_filled(present)
     else:
         assessment = _replacement(unit, now)
         stop = replacement_stop(unit, assessment)
     if stop is None:
         return False
-    _stop(unit, now, assessment, stop, forget_mails)
+    try:
+        with transaction.atomic():
+            _stop(unit, now, assessment, stop, forget_mails)
+    except IntegrityError as error:
+        # Something still names a row to be taken away. No lease was taken that would count the try.
+        log_failure(logger, "past_day_not_cleared", error, plant_id=unit.request.plant_id)
+        unit.attempts += 1
+        _retry(unit, next_retry_at(now, unit.attempts))
     return True
 
 
@@ -397,7 +406,14 @@ def _retry(unit: RetrospectiveUnit, at: datetime) -> None:
     unit.available_at = at
     release(unit)
     unit.save(
-        update_fields=("status", "attempts", "available_at", "lease_token", "lease_expires_at")
+        update_fields=(
+            "status",
+            "attempts",
+            "available_at",
+            "lease_token",
+            "lease_expires_at",
+            "dispatched_at",
+        )
     )
 
 
@@ -418,12 +434,12 @@ def _swap(
     return None
 
 
-def _leaves_no_forecast(
+def _loses_its_calculation(
     unit: RetrospectiveUnit, assessment: SlotAssessment | None, reason: str
 ) -> bool:
-    """Whether the day shows no forecast from now on: its data cannot make one of the present
-    version, and its forecast of another version was to be renewed."""
-    if reason in KEEPS_THE_DAY or assessment is None or replacement_stop(unit, assessment):
+    """Whether the day's calculation goes without a new one: its data cannot make one of the
+    present version, and that of another version was to be renewed."""
+    if reason in KEEPS_THE_DAY or assessment is None:
         return False
     request = unit.request
     asked = request.origin == RequestOrigin.MANUAL and request.withdrawal_id is None
@@ -447,15 +463,15 @@ def _finish_replacement(
         .values_list("pk", flat=True)
     )
     assessment = _replacement(unit, now)
-    if result.reason is not None or len(result.rows) != 1:
-        refused = result.reason or MethodIssueStatus.METHOD_ERROR
-        if _leaves_no_forecast(unit, assessment, refused):
-            _clear_day(unit, forget_mails)
-        _done(unit, now, UnitOutcome.NOT_COMPUTED, refused)
-        return
     stop = replacement_stop(unit, assessment)
     if stop is not None:
         _stop(unit, now, assessment, stop, forget_mails)
+        return
+    if result.reason is not None or len(result.rows) != 1:
+        refused = result.reason or MethodIssueStatus.METHOD_ERROR
+        if _loses_its_calculation(unit, assessment, refused):
+            _clear_day(unit, forget_mails)
+        _done(unit, now, UnitOutcome.NOT_COMPUTED, refused)
         return
     new = result.rows[0]
     if (
@@ -511,8 +527,8 @@ def _finish_locked(
 ) -> None:
     creating = unit.replaces_issue_id is None
     exhausted = RETROSPECTIVE_UNIT.exhausted(unit.attempts)
-    if creating and (present := _present(unit)).state != SlotState.ABSENT:
-        _stop(unit, now, present, (UnitOutcome.ALREADY_THERE, ""), forget_mails)
+    if creating and (filled := _day_was_filled(present := _present(unit))) is not None:
+        _stop(unit, now, present, filled, forget_mails)
     elif creating and unit.request.plant.region.revision != lease.region_revision:
         # A location change voids the result without spending the attempt.
         unit.attempts -= 1
