@@ -116,6 +116,8 @@ class FinalDeletionForm(forms.Form):
     def __init__(self, data: QueryDict | None, *, phrase: str, seen: datetime) -> None:
         super().__init__(data, initial={"seen": seen.isoformat()})
         self.phrase = phrase
+        # Without Django's colon, which would read as part of the text.
+        self.fields["typed"].label_suffix = ""
         self.fields["typed"].label = _("Type this to confirm: %(text)s") % {"text": phrase}
 
     def clean_seen(self) -> datetime:
@@ -155,7 +157,7 @@ def _named(region: Region) -> tuple[str, int]:
 
 
 def _phrase(name: str, number: int) -> str:
-    return f"{name} {number}"
+    return f"{name} / {number}"
 
 
 def deleted_plants(tenant: Tenant) -> list[dict[str, Any]]:
@@ -187,14 +189,15 @@ def _plant_counts(region: Region) -> list[tuple[StrPromise, int]]:
     if plant is None:
         return []
     days, records = forecast_days(plant), plant_records(plant)
-    return [
-        (COUNTS[Counted.LIVE_DAYS], len(days.live)),
-        (COUNTS[Counted.ESTIMATE_DAYS], len(days.estimates)),
-        (COUNTS[Counted.PRODUCTION_VALUES], records.production_values),
-        (COUNTS[Counted.FILES], records.files),
-        (COUNTS[Counted.OUTAGES], records.outages),
-        (COUNTS[Counted.FORECAST_EMAILS], records.forecast_emails),
-    ]
+    counts = {
+        Counted.LIVE_DAYS: len(days.live),
+        Counted.ESTIMATE_DAYS: len(days.estimates),
+        Counted.PRODUCTION_VALUES: records.production_values,
+        Counted.FILES: records.files,
+        Counted.OUTAGES: records.outages,
+        Counted.FORECAST_EMAILS: records.forecast_emails,
+    }
+    return [(COUNTS[key], count) for key, count in counts.items() if count]
 
 
 @require_http_methods(["GET", "POST"])

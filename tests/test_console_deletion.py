@@ -21,6 +21,7 @@ from tests.support.domain import NOW
 from tests.support.offers import sent_offer
 from tests.support.plant_operations import ConfiguredPlant, make_plant
 from tests.support.step_up import with_proof
+from tests.support.trash_operations import revised_observation
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -57,6 +58,7 @@ def final_form(client: Client, page: str, **changes: str) -> dict[str, str]:
 
 def test_a_plant_goes_to_the_bin_and_comes_back(monkeypatch: pytest.MonkeyPatch) -> None:
     system, plant = make_plant(monkeypatch)
+    revised_observation(system, plant, 2)
     client, _operator = verified_admin()
     page = url("workspace_plant_deletion", plant.region_id)
     workspace = url("workspace_tenant", system.tenant.pk)
@@ -64,7 +66,7 @@ def test_a_plant_goes_to_the_bin_and_comes_back(monkeypatch: pytest.MonkeyPatch)
     plant_page = client.get(url("workspace_plant", plant.region_id))
     assert page in plant_page.content.decode()
     shown = client.get(page)
-    assert dict(shown.context["counts"])[COUNTS[Counted.PRODUCTION_VALUES]] == 0
+    assert shown.context["counts"] == [(COUNTS[Counted.PRODUCTION_VALUES], 1)]
     assert "#decision-title" in shown.content.decode()
 
     for _press in range(2):
@@ -125,7 +127,7 @@ def test_a_plant_leaves_for_good_and_stays_in_the_records(monkeypatch: pytest.Mo
     client.post(url("workspace_plant_deletion", plant.region_id), {})
     page = url("workspace_plant_deletion_final", plant.region_id)
     form = final_form(client, page)
-    assert form["typed"] == f"{plant.name} {plant.pk}"
+    assert form["typed"] == f"{plant.name} / {plant.pk}"
 
     for _press in range(2):
         response = client.post(page, form)
