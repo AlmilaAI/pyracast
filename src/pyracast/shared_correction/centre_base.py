@@ -12,10 +12,11 @@ from weakref import WeakKeyDictionary
 import numpy as np
 import numpy.typing as npt
 
-from pyracast.forecast_method import chain
+from pyracast.forecast_method import chain, sun
 from pyracast.forecast_method.contract import (
     BoolArray,
     ChainMatrices,
+    DatedLayout,
     FloatArray,
     HourlyWeather,
     Member,
@@ -24,6 +25,7 @@ from pyracast.forecast_method.contract import (
 )
 from pyracast.forecast_method.open_blend import World, layouts_in_service
 
+from .alike_hours import AlikeHours, Arrays, Read, by_hour
 from .base_record import BaseRecord
 from .centre_light import (
     DAY_HOURS,
@@ -56,7 +58,6 @@ _SHARES.flags.writeable = False
 ENSEMBLE, MET_OFFICE, WEATHERNEXT = (cast(Member, model) for model in CentreModel)
 
 type _Air = tuple[FloatArray, FloatArray]
-type _RecentSlot = tuple[int, World, slice, _Air, chain.ArrayPower]
 type _ArrayKey = tuple[str, tuple[int, ...], bytes]
 type _ShareKey = tuple[int, bytes, str, tuple[int, ...], bytes]
 type _MetOfficeDayKey = tuple[_ArrayKey, _ArrayKey, bool]
@@ -84,8 +85,7 @@ def _array_key(values: npt.NDArray[Any]) -> _ArrayKey:
     return values.dtype.str, values.shape, values.tobytes()
 
 
-def _freeze_recent(world: World, air: _Air, arrays: chain.ArrayPower) -> None:
-    pos = arrays.sky.position
+def _freeze_world(world: World) -> None:
     _freeze(
         world.starts,
         world.day_index,
@@ -94,7 +94,12 @@ def _freeze_recent(world: World, air: _Air, arrays: chain.ArrayPower) -> None:
         world.dc_mw,
         world.cap_mw,
         world.meter_mwh,
-        *air,
+    )
+
+
+def _freeze_power(arrays: chain.ArrayPower) -> None:
+    pos = arrays.sky.position
+    _freeze(
         pos.zenith,
         pos.azimuth,
         pos.apparent_zenith,
@@ -154,47 +159,111 @@ def _filled_air(
     return whole[hours].copy()
 
 
-def _build_recent(record: BaseRecord, first: int) -> _RecentSlot:
-    whole = record.world
-    spanned = _span(whole, {}, first, len(whole.days) - 1)[0]
-    world = replace(
-        spanned,
-        starts=spanned.starts.copy(),
-        daylight=spanned.daylight.copy(),
-        mid_elevation=spanned.mid_elevation.copy(),
-        dc_mw=spanned.dc_mw.copy(),
-        cap_mw=spanned.cap_mw.copy(),
-        meter_mwh=spanned.meter_mwh.copy(),
-    )
-    hours = slice(len(whole.starts) - len(world.starts), len(whole.starts))
-    air = (
-        _filled_air(record.weather, lambda run: run.temperature_c, hours),
-        _filled_air(record.weather, lambda run: run.wind_ms, hours),
-    )
-    dark = np.zeros(len(air[0]))
-    _freeze(dark)
-    weather = HourlyWeather(world.starts, dark, dark, dark, *air)
-    sky = chain.hour_sky(record.site, weather, record.sun_path.over(hours))
-    arrays = chain.ArrayPower.under(layouts_in_service(world, record.layouts), sky, weather)
-    _freeze_recent(world, air, arrays)
-    return first, world, hours, air, arrays
+@dataclass(frozen=True)
+class _RecentHours:
+    """Holds no reference to its `BaseRecord`, whose `WeakKeyDictionary` entry keeps it."""
+
+    first: int
+    world: World
+    hours: slice
+    air: _Air
+    site: Site
+    layouts: tuple[DatedLayout, ...]
+    path: sun.SunPath
+
+    @classmethod
+    def of(cls, record: BaseRecord, first: int) -> _RecentHours:
+        whole = record.world
+        spanned = _span(whole, {}, first, len(whole.days) - 1)[0]
+        world = replace(
+            spanned,
+            starts=spanned.starts.copy(),
+            daylight=spanned.daylight.copy(),
+            mid_elevation=spanned.mid_elevation.copy(),
+            dc_mw=spanned.dc_mw.copy(),
+            cap_mw=spanned.cap_mw.copy(),
+            meter_mwh=spanned.meter_mwh.copy(),
+        )
+        hours = slice(len(whole.starts) - len(world.starts), len(whole.starts))
+        air = (
+            _filled_air(record.weather, lambda run: run.temperature_c, hours),
+            _filled_air(record.weather, lambda run: run.wind_ms, hours),
+        )
+        _freeze_world(world)
+        _freeze(*air)
+        path = record.sun_path.over(hours)
+        return cls(first, world, hours, air, record.site, record.layouts, path)
+
+    def since(self, day: int) -> _RecentHours:
+        """The same hours from a day of `world` on."""
+        world = _span(self.world, {}, day, len(self.world.days) - 1)[0]
+        later = slice(len(self.world.starts) - len(world.starts), len(self.world.starts))
+        temperature, wind = self.air
+        return _RecentHours(
+            self.first + day,
+            world,
+            slice(self.hours.start + later.start, self.hours.stop),
+            (temperature[later], wind[later]),
+            self.site,
+            self.layouts,
+            self.path.over(later),
+        )
+
+    @cached_property
+    def arrays(self) -> chain.ArrayPower:
+        dark = np.zeros(len(self.world.starts))
+        _freeze(dark)
+        weather = HourlyWeather(self.world.starts, dark, dark, dark, *self.air)
+        sky = chain.hour_sky(self.site, weather, self.path)
+        layouts = layouts_in_service(self.world, self.layouts)
+        arrays = chain.ArrayPower.under(layouts, sky, weather)
+        _freeze_power(arrays)
+        return arrays
+
+
+def _by_utc_day(
+    alike: AlikeHours | None,
+    name: str,
+    rests_on: object,
+    days: TimeArray,
+    held: Arrays,
+    since: Callable[[int], Arrays],
+) -> Arrays:
+    """As `by_hour` for whole UTC days, with a row of `held` and of the results for each."""
+    rows = np.arange(len(days))
+    return by_hour(alike, name, rests_on, rows, lambda: Read(days, held), since)
+
+
+def _sky_over(record: BaseRecord, days: TimeArray) -> HourSky:
+    def since(first: int) -> Arrays:
+        later = days[first:]
+        sky = HourSky.over(record.site, later, record.sun_path_at(hours_of(later)))
+        return tuple(_in_days(values) for values in (sky.clear, sky.above_air, sky.sine))
+
+    made = _by_utc_day(record.alike, "sky", record.site, days, (), since)
+    return HourSky(*(values.ravel() for values in made))
+
+
+def _in_days(values: FloatArray) -> FloatArray:
+    _freeze(values)
+    return values.reshape(-1, DAY_HOURS, *values.shape[1:])
 
 
 @dataclass(slots=True, weakref_slot=True)
 class _RecordPhysics:
     # Scoped to one immutable `BaseRecord` instance; holds no reference to `BaseRecord` or
     # `_Recent` so `WeakKeyDictionary` never forms a cycle.
-    recent: _RecentSlot | None = None
+    recent: _RecentHours | None = None
     sky: tuple[bytes, HourSky] | None = None
     power_by_share: tuple[_ShareKey, tuple[FloatArray, FloatArray]] | None = None
     met_office: tuple[_MetOfficeKey, ChainMatrices] | None = None
 
-    def recent_at(self, record: BaseRecord, first: int) -> _RecentSlot:
+    def recent_at(self, record: BaseRecord, first: int) -> _RecentHours:
         with _PHYSICS_LOCK:
             cached = self.recent
-        if cached is not None and cached[0] == first:
+        if cached is not None and cached.first == first:
             return cached
-        built = _build_recent(record, first)
+        built = _RecentHours.of(record, first)
         with _PHYSICS_LOCK:
             self.recent = built
         return built
@@ -205,7 +274,7 @@ class _RecordPhysics:
             cached = self.sky
         if cached is not None and cached[0] == key:
             return cached[1]
-        sky = HourSky.over(record.site, days, record.sun_path_at(hours_of(days)))
+        sky = _sky_over(record, days)
         _freeze(sky.clear, sky.above_air, sky.sine)
         with _PHYSICS_LOCK:
             self.sky = (key, sky)
@@ -288,26 +357,36 @@ class _Recent:
 
     record: BaseRecord
     first: int
+    later: _RecentHours | None = None
 
     @cached_property
-    def _state(self) -> _RecentSlot:
-        return _physics_of(self.record).recent_at(self.record, self.first)
+    def _state(self) -> _RecentHours:
+        return self.later or _physics_of(self.record).recent_at(self.record, self.first)
 
     @property
     def world(self) -> World:
-        return self._state[1]
+        return self._state.world
 
     @property
     def _hours(self) -> slice:
-        return self._state[2]
+        return self._state.hours
 
     @property
     def _air(self) -> _Air:
-        return self._state[3]
+        return self._state.air
 
     @property
     def _arrays(self) -> chain.ArrayPower:
-        return self._state[4]
+        return self._state.arrays
+
+    def since(self, day: int) -> _Recent:
+        """The same hours from a day of `world` on."""
+        return _Recent(self.record, self.first + day, self._state.since(day))
+
+    def reached_by(self, days: TimeArray) -> TimeArray:
+        """Those of the whole UTC days with an hour in or after these."""
+        reaching: TimeArray = days[days + np.timedelta64(DAY_HOURS, "h") > self.world.starts[0]]
+        return reaching
 
     def placed(self, days: TimeArray, values: FloatArray) -> FloatArray:
         """Values of whole UTC days at the hours of `world`, NaN on the other days."""
@@ -396,6 +475,7 @@ class CentreBase:
         self._direct_share = direct_share
         self._day = day
         self._day_levels = day_levels
+        self._later: _Recent | None = None
 
     @property
     def _held_days(self) -> dict[date, object]:
@@ -426,18 +506,70 @@ class CentreBase:
         _freeze(sliced.clear, sliced.above_air, sliced.sine)
         return sliced
 
+    def _recent_since(self, day: int) -> _Recent:
+        """`_recent` from one of its days on, under one sun for all sources."""
+        if not day:
+            return self._recent
+        if self._later is None or self._later.first != self._first_day + day:
+            self._later = self._recent.since(day)
+        return self._later
+
+    @cached_property
+    def _days_by_share(self) -> TimeArray:
+        """Of the sources whose light is read off as a share of the clear sky."""
+        return _utc_days({**self._centre.ensemble, **self._centre.weathernext})
+
     @cached_property
     def _power_by_share(self) -> tuple[FloatArray, FloatArray]:
-        """On the days of the sources whose light is read off as a share of the clear sky."""
-        days = _utc_days({**self._centre.ensemble, **self._centre.weathernext})
         return _physics_of(self._record).power_by_share_at(
-            self._first_day,
-            days,
-            self._direct_share,
-            lambda share: self._recent.power_by_share(days, self._sky_on(days), share),
+            self._first_day, self._days_by_share, self._direct_share, self._compute_by_share
         )
 
-    def _mean_power(self, days: TimeArray, shares: FloatArray) -> ChainMatrices | None:
+    def _compute_by_share(self, direct_share: FloatArray) -> tuple[FloatArray, FloatArray]:
+        def on(recent: _Recent, days: TimeArray) -> tuple[FloatArray, FloatArray]:
+            return recent.power_by_share(days, self._sky_on(days), direct_share)
+
+        if self._record.alike is None:
+            return on(self._recent, self._days_by_share)
+
+        def since(day: int) -> Arrays:
+            recent = self._recent_since(day)
+            table, clear = on(recent, recent.reached_by(self._days_by_share))
+            return np.ascontiguousarray(np.moveaxis(table, 0, 1)), clear
+
+        by_share, clear = self._by_hour(
+            "power_by_share", direct_share.tobytes(), lambda: self._read_by_share, since
+        )
+        return np.moveaxis(by_share, 0, 1), clear
+
+    @cached_property
+    def _read_by_share(self) -> Arrays:
+        """What `_power_by_share` takes from each hour beside the sun."""
+        recent, days = self._recent, self._days_by_share
+        lit = recent.placed(days, np.ones(len(days) * DAY_HOURS))
+        return recent.world.dc_mw, *recent._air, lit
+
+    def _by_hour(
+        self,
+        name: str,
+        rests_on: object,
+        read: Callable[[], Arrays],
+        since: Callable[[int], Arrays],
+    ) -> Arrays:
+        """Of the hours of `_recent`."""
+        record, world = self._record, self._recent.world
+        return by_hour(
+            record.alike,
+            name,
+            (record.site, record.layouts, rests_on),
+            world.day_index,
+            lambda: Read(world.starts, read()),
+            since,
+        )
+
+    def _mean_power(
+        self, model: Member, days: TimeArray, shares: FloatArray
+    ) -> ChainMatrices | None:
         """The mean power of the runs in `shares`, each at the level of ECMWF's single run and cut
         at the cap as the plant would be, and back at level one; None without that level."""
         if self._day_levels is None:
@@ -451,13 +583,23 @@ class CentreBase:
         in_service = _carried_back(level)[-len(recent.world.days) :][recent.world.day_index, None]
         cap = recent.world.cap_mw[:, None]
         table, clear = self._power_by_share
-        power = np.zeros_like(clear)
-        for share in shares.T:
-            member_mw = _read_off(table, recent.placed(days, share)) * in_service
-            power += np.minimum(member_mw, cap)
-        return ChainMatrices(
-            recent.on_record(power / shares.shape[1] / in_service), recent.on_record(clear)
+        by_run = recent.placed(days, shares)
+
+        def since(day: int) -> Arrays:
+            hours = slice(int(recent.world.day_index.searchsorted(day)), None)
+            power = np.zeros_like(clear[hours])
+            for share in by_run[hours].T:
+                member_mw = _read_off(table[:, hours], share) * in_service[hours]
+                power += np.minimum(member_mw, cap[hours])
+            return (power / shares.shape[1] / in_service[hours],)
+
+        (power,) = self._by_hour(
+            model,
+            self._direct_share.tobytes(),
+            lambda: (*self._read_by_share, by_run, in_service, cap),
+            since,
         )
+        return ChainMatrices(recent.on_record(power), recent.on_record(clear))
 
     @cached_property
     def _ensemble(self) -> _Ensemble | None:
@@ -465,12 +607,22 @@ class CentreBase:
         if not held:
             return None
         days = _utc_days(held)
-        shares = ensemble_shares([held[day] for day in sorted(held)], self._sky_on(days))
-        power = self._mean_power(days, shares)
+        light = np.stack([held[day] for day in sorted(held)])
+
+        def since(first: int) -> Arrays:
+            shares = ensemble_shares(list(light[first:]), self._sky_on(days[first:]))
+            return _in_days(shares), _in_days(shares.std(axis=1, ddof=1))
+
+        shares, spread = self._by_utc_day("ensemble_shares", days, (light,), since)
+        power = self._mean_power(ENSEMBLE, days, shares.reshape(-1, shares.shape[2]))
         if power is None:
             return None
-        spread = self._recent.placed(days, shares.std(axis=1, ddof=1))
-        return _Ensemble(power, self._recent.on_record(spread))
+        return _Ensemble(power, self._recent.on_record(self._recent.placed(days, spread.ravel())))
+
+    def _by_utc_day(
+        self, name: str, days: TimeArray, held: Arrays, since: Callable[[int], Arrays]
+    ) -> Arrays:
+        return _by_utc_day(self._record.alike, name, self._record.site, days, held, since)
 
     @cached_property
     def _weathernext_share(self) -> tuple[TimeArray, FloatArray] | None:
@@ -478,14 +630,21 @@ class CentreBase:
         if not held:
             return None
         days = _utc_days(held)
-        return days, weathernext_share([held[day] for day in sorted(held)], self._sky_on(days))
+        light = np.stack([held[day] for day in sorted(held)])
+
+        def since(first: int) -> Arrays:
+            sky = self._sky_on(days[first:])
+            return (_in_days(weathernext_share(list(light[first:]), sky)),)
+
+        (share,) = self._by_utc_day("weathernext_share", days, (light,), since)
+        return days, share.ravel()
 
     @cached_property
     def _weathernext(self) -> ChainMatrices | None:
         if self._weathernext_share is None:
             return None
         days, share = self._weathernext_share
-        return self._mean_power(days, share[:, None])
+        return self._mean_power(WEATHERNEXT, days, share[:, None])
 
     @cached_property
     def _met_office(self) -> ChainMatrices | None:
@@ -502,11 +661,38 @@ class CentreBase:
             lambda snapshot: self._compute_met_office(days, snapshot),
         )
 
+    def _met_office_light(self, days: TimeArray, ordered: list[MetOfficeLight]) -> HourLight:
+        def since(first: int) -> Arrays:
+            sky = self._sky_on(days[first:])
+            light = met_office_light(self._record.site, days[first:], ordered[first:], sky)
+            return _in_days(light.total), _in_days(light.direct)
+
+        held = (
+            np.stack([item.total for item in ordered]),
+            np.stack([item.direct for item in ordered]),
+            np.array([item.at_the_stamp for item in ordered]),
+        )
+        total, direct = self._by_utc_day("met_office_light", days, held, since)
+        return HourLight(total.ravel(), direct.ravel())
+
     def _compute_met_office(self, days: TimeArray, ordered: list[MetOfficeLight]) -> ChainMatrices:
-        recent, sky = self._recent, self._sky_on(days)
-        light = met_office_light(self._record.site, days, ordered, sky)
-        power = recent.power(days, light, sky)
-        return ChainMatrices(recent.on_record(power.power_mw), recent.on_record(power.clear_mw))
+        whole = self._recent
+        light = self._met_office_light(days, ordered)
+
+        def since(day: int) -> Arrays:
+            recent = self._recent_since(day)
+            reaching = recent.reached_by(days)
+            hours = np.isin(days, reaching).repeat(DAY_HOURS)
+            own = HourLight(light.total[hours], light.direct[hours])
+            power = recent.power(reaching, own, self._sky_on(reaching))
+            return power.power_mw, power.clear_mw
+
+        def read() -> Arrays:
+            placed = (whole.placed(days, light.total), whole.placed(days, light.direct))
+            return whole.world.dc_mw, *whole._air, *placed
+
+        power, clear = self._by_hour(MET_OFFICE, None, read, since)
+        return ChainMatrices(whole.on_record(power), whole.on_record(clear))
 
     @cached_property
     def _chains(self) -> dict[Member, ChainMatrices]:

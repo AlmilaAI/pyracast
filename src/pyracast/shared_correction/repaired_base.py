@@ -1,6 +1,6 @@
 from collections.abc import Buffer, Callable, Iterable, Mapping
 from dataclasses import dataclass, replace
-from datetime import date
+from datetime import date, datetime
 from functools import cached_property
 from hashlib import sha256
 from typing import Any
@@ -25,13 +25,18 @@ from pyracast.forecast_method.contract import (
     BoolArray,
     ChainMatrices,
     FloatArray,
+    HourlyWeather,
     Member,
+    MemberRun,
+    MethodInput,
     Site,
     TimeArray,
 )
 from pyracast.forecast_method.levels import METER_LAG_DAYS, _eligible_day_counts
+from pyracast.forecast_method.method import _member_weather, _validated_inputs
 from pyracast.forecast_method.open_blend import World
 
+from .alike_hours import AlikeHours, Arrays, Read
 from .level_fits import LevelFits
 
 RECENT_DAYS = 30
@@ -69,6 +74,17 @@ class _LevelledRecord:
     miss: FloatArray  # share of clear-day power; NaN without a reading
     below_cap: BoolArray
 
+    @property
+    def by_hour(self) -> Arrays:
+        return (
+            self.spread_mw,
+            self.power_mw,
+            self.clear_mw,
+            self.capped_mw,
+            self.miss,
+            self.below_cap,
+        )
+
 
 def _carried_back(level: FloatArray) -> FloatArray:
     """The first level also holds for the days before it, so a record's first days can be
@@ -96,6 +112,32 @@ def _levelled_record(
         _clip_mean(blend.power_mw, world.cap_mw),
         miss,
         world.meter_mwh < PLATEAU_SHARE * world.cap_mw,
+    )
+
+
+def _levelled_by_hour(
+    alike: AlikeHours | None, world: World, chains: Chains, levels: Mapping[Member, FloatArray]
+) -> _LevelledRecord:
+    if alike is None:
+        return _levelled_record(world, chains, levels)
+    held = {member: chains[member] for member in levels}
+    carried = {member: _carried_back(level) for member, level in levels.items()}
+
+    def since(day: int) -> Arrays:
+        later, their = _span(world, held, day, len(world.days) - 1)
+        made = _levelled_record(later, their, {m: level[day:] for m, level in carried.items()})
+        return made.by_hour
+
+    read = (
+        world.daylight,
+        world.cap_mw,
+        world.meter_mwh,
+        *(level[world.day_index] for level in carried.values()),
+        *(matrix for run in held.values() for matrix in (run.power_mw, run.clear_mw)),
+    )
+    name = ("levelled", tuple(levels))
+    return _LevelledRecord(
+        world, *alike.made(name, None, world.day_index, Read(world.starts, read), since)
     )
 
 
@@ -338,10 +380,19 @@ class _SolarGeometry:
 class SharedBase:
     """Solar geometry, level fits and past-day base forecasts shared within one job."""
 
-    def __init__(self) -> None:
+    def __init__(self, alike: AlikeHours | None = None) -> None:
+        self.alike = alike
         self._solar: _SolarGeometry | None = None
         self._fits: dict[bytes, LevelFits] = {}
         self._days: dict[bytes, BaseDay | None] = {}
+
+    def validated(self, inputs: MethodInput) -> tuple[MethodInput, dict[date, datetime]]:
+        return _validated_inputs(inputs)
+
+    def member_weather(
+        self, starts: TimeArray, runs: list[MemberRun], day_starts: Mapping[date, datetime]
+    ) -> HourlyWeather:
+        return _member_weather(starts, runs, day_starts)
 
     def hour_sun(self, site: Site, starts: TimeArray) -> tuple[BoolArray, FloatArray]:
         stored = self._solar
@@ -368,7 +419,7 @@ class SharedBase:
         sliced = path.over(slice(stop))
         return replace(sliced, altitude_m=site.altitude_m)
 
-    def level_fits(self, world: World, power: FloatArray) -> LevelFits:
+    def level_fits(self, world: World, power: FloatArray, model: str = "") -> LevelFits:
         key = _fit_key(world, power)
         if key not in self._fits:
             known = LevelFits.of(world, power)
@@ -451,9 +502,13 @@ class RepairedBase:
 
     @cached_property
     def _fits(self) -> Mapping[Member, LevelFits]:
-        fit = LevelFits.of if self._shared is None else self._shared.level_fits
+        def fit(member: Member, power: FloatArray) -> LevelFits:
+            if self._shared is None:
+                return LevelFits.of(self._world, power)
+            return self._shared.level_fits(self._world, power, member)
+
         return {
-            member: self._fitted.get(member) or fit(self._world, matrices.power_mw)
+            member: self._fitted.get(member) or fit(member, matrices.power_mw)
             for member, matrices in self._chains.items()
         }
 
@@ -479,7 +534,8 @@ class RepairedBase:
     def _record(self, members: tuple[Member, ...]) -> _LevelledRecord:
         if members not in self._records:
             levels = {member: self._levels[member] for member in members}
-            self._records[members] = _levelled_record(self._world, self._chains, levels)
+            alike = None if self._shared is None else self._shared.alike
+            self._records[members] = _levelled_by_hour(alike, self._world, self._chains, levels)
         return self._records[members]
 
     def _counted_by_model(self, day: int, members: Iterable[Member]) -> BoolArray:

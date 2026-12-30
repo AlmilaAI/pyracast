@@ -1,6 +1,6 @@
 import json
 from bisect import bisect_left
-from collections.abc import Collection, Iterable, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime, timedelta
 from functools import cached_property
@@ -106,6 +106,7 @@ from .assemble import (
 from .calculation import Calculation, recorded_calculation
 from .centre_weather import (
     RecordedRuns,
+    SourceOptions,
     SourceReading,
     centre_weather,
     pins_of,
@@ -263,7 +264,8 @@ class _Prepared:
             known_at = datetime.fromisoformat(cast(str, self.manifest["as_of"]))
             slot = self.slot_at
             today = slot_day(known_at if is_refresh_slot(slot) else slot, self.plant.timezone)
-            reading = read_source(
+            read = read_source if self._shared is None else self._shared.read_source
+            reading = read(
                 source,
                 self.plant.site,
                 first,
@@ -555,17 +557,11 @@ def read_weather(row: HostedRun) -> StoredWeather:
     )
 
 
-def visible_weather_snapshot(
-    site: WeatherSite,
-    *,
-    as_of: datetime,
-    weather_ids: list[int] | None = None,
-    withdrawal_as_of: datetime | None = None,
-) -> tuple[RunSummary, ...]:
+def oldest_visible_run(site: WeatherSite) -> datetime:
     first = history_start(site.facts.history_from, site.capacity)
     start, _ = local_day_bounds(first, site.plant.timezone)
     days = horizons(site.slot, site.plant.timezone)
-    oldest = min(
+    return min(
         cycle_at(start.date(), 0),
         *(
             run
@@ -573,11 +569,20 @@ def visible_weather_snapshot(
             for run in history_candidates(member, site.slot, first, days[0])
         ),
     )
+
+
+def visible_weather_snapshot(
+    site: WeatherSite,
+    *,
+    as_of: datetime,
+    weather_ids: list[int] | None = None,
+    withdrawal_as_of: datetime | None = None,
+) -> tuple[RunSummary, ...]:
     rows = at_point(
         admissible_runs(site.mode, as_of, earliest=withdrawal_as_of), site.point
     ).filter(
         kind__in=("single_run", "fixed_24h"),
-        first_hour__gte=oldest,
+        first_hour__gte=oldest_visible_run(site),
         first_hour__lte=site.slot,
     )
 
@@ -594,6 +599,22 @@ class MeterWindow:
 
 
 type _Key = tuple[object, ...]
+type MeterRead = tuple[tuple[Measurement, ...], int, MeterEvidence]
+
+
+@dataclass(frozen=True)
+class MeterAsked:
+    """What decides the readings of a window beside its bounds."""
+
+    configurations: tuple[int, ...]
+    measurement_basis: str | None
+    evidence_id_cutoff: int | None
+    snapshot_ids: tuple[int, ...] | None
+    withdrawal_ids: tuple[int, ...] | None
+    incident_revision_ids: tuple[int, ...] | None
+    meter_policy: MeterHourPolicy
+    capacity: int | None
+    policy: str
 
 
 def _effective_meter_capacity(
@@ -648,7 +669,7 @@ class SharedWork:
         self.base = SharedBase()
         self.sun: Sun = {}
         self._meter_state: Mapping[str, int] | None = None
-        self._meters: dict[_Key, tuple[tuple[Measurement, ...], int, MeterEvidence]] = {}
+        self._meters: dict[tuple[MeterWindow, MeterAsked], MeterRead] = {}
         self._weather_snapshots: dict[_Key, tuple[RunSummary, ...]] = {}
         self._shared_weather: dict[_Key, SharedWeather] = {}
         self._weather: dict[int, StoredWeather] = {}
@@ -674,10 +695,9 @@ class SharedWork:
         meter_withdrawal_ids: list[int] | None = None,
         capacity: PlantCapacity | None = None,
         policy: str = MEASUREMENT_POLICY,
-    ) -> tuple[tuple[Measurement, ...], int, MeterEvidence]:
-        key: _Key = (
+    ) -> MeterRead:
+        asked = MeterAsked(
             tuple(row.pk for row in configurations),
-            window,
             measurement_basis,
             evidence_id_cutoff,
             None if snapshot_ids is None else tuple(sorted(snapshot_ids)),
@@ -687,7 +707,8 @@ class SharedWork:
             None if capacity is None else capacity.pk,
             policy,
         )
-        if key not in self._meters:
+
+        def read() -> MeterRead:
             evidence = MeterEvidence(
                 paired=_paired_period(configurations)
                 if snapshot_ids is None
@@ -710,7 +731,16 @@ class SharedWork:
                 meter_policy=meter_policy,
                 policy=policy,
             )
-            self._meters[key] = (tuple(rows), dropped, evidence)
+            return tuple(rows), dropped, evidence
+
+        return self._meter_in(window, asked, read)
+
+    def _meter_in(
+        self, window: MeterWindow, asked: MeterAsked, read: Callable[[], MeterRead]
+    ) -> MeterRead:
+        key = (window, asked)
+        if key not in self._meters:
+            self._meters[key] = read()
         return self._meters[key]
 
     def visible_weather_snapshot(
@@ -767,6 +797,33 @@ class SharedWork:
             ):
                 self._weather[row.pk] = read_weather(row)
         return [self._weather[pk] for pk in wanted if pk in self._weather]
+
+    def member_runs(
+        self, selection: WeatherSelection, zone: str
+    ) -> tuple[tuple[tuple[MemberRun, StoredWeather], ...], tuple[MemberRun, ...]]:
+        """The runs of the targets, each with its row, and those of the history, in one query."""
+        rows = self.read_weather_rows(selection.target_ids | selection.history_ids)
+        weather = {row.id: row for row in rows}
+        return (
+            materialize_targets(selection.targets, weather, zone),
+            materialize_history(selection.history, weather, zone),
+        )
+
+    def history_digest(self, history: tuple[MemberRun, ...]) -> str:
+        return history_digest(history)
+
+    def meter_digest(self, meter: tuple[MeterHour, ...]) -> str:
+        return meter_digest(meter)
+
+    def read_source(
+        self,
+        source: Source,
+        site: Site,
+        first: date,
+        day: date,
+        **options: Unpack[SourceOptions],
+    ) -> SourceReading:
+        return read_source(source, site, first, day, **options)
 
 
 def meter_window_end(slot: datetime, zone: str, *, has_meter_cutoff: bool) -> datetime:
@@ -1117,7 +1174,7 @@ _HISTORY_SHA = "history_sha256"
 def _manifest(
     service: _PlantInService,
     readings: _MeterHistory,
-    meter: tuple[MeterHour, ...],
+    meter_sha256: str,
     snapshot: Sequence[RunSummary],
     revision_ids: list[int],
     as_of: datetime,
@@ -1133,7 +1190,7 @@ def _manifest(
             "timezone": plant.timezone,
         },
         "weather_ids": [row.id for row in snapshot],
-        "meter_sha256": meter_digest(meter),
+        "meter_sha256": meter_sha256,
         **readings.pins,
         "incident_revision_ids": revision_ids,
         "facts_sha256": facts_digest(plant.facts_by_date),
@@ -1227,7 +1284,8 @@ def _prepare_base(
         target_days=target_days,
         shared_weather=shared_weather,
     )
-    manifest = _manifest(service, readings, meter, snapshot, revision_ids, as_of, errors)
+    meter_sha256 = work.meter_digest(meter)
+    manifest = _manifest(service, readings, meter_sha256, snapshot, revision_ids, as_of, errors)
     if target_days is not None:
         manifest["target_days"] = [day.isoformat() for day in target_days]
     if meter_known_by is not None:
@@ -1330,15 +1388,7 @@ def prepare(
     """Capacity rows that begin after `capacity_until`, by default the last target day, are not
     read: they cannot change a figure and one of them may not be computable."""
     base = _prepare_base(site, as_of, errors, options)
-    # Read target and history weather arrays in one query when the caller wants the full input.
-    weather = {
-        row.id: row
-        for row in base.work.read_weather_rows(
-            base.selection.target_ids | base.selection.history_ids
-        )
-    }
-    chosen = materialize_targets(base.selection.targets, weather, base.plant.timezone)
-    history = materialize_history(base.selection.history, weather, base.plant.timezone)
+    chosen, history = base.work.member_runs(base.selection, base.plant.timezone)
     target = _target_runs(base.selection.days, chosen)
     inputs = MethodInput(
         base.plant,
@@ -1348,7 +1398,7 @@ def prepare(
         history,
         base.meter,
     )
-    manifest = {**base.manifest, _HISTORY_SHA: history_digest(history)}
+    manifest = {**base.manifest, _HISTORY_SHA: base.work.history_digest(history)}
     return Prepared(
         inputs,
         manifest,

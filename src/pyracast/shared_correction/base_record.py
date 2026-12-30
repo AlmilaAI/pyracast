@@ -31,8 +31,9 @@ from pyracast.forecast_method.open_blend import (
     world_hours,
 )
 
+from .alike_hours import AlikeHours, Arrays, Read, by_hour
 from .hourly_inputs import weather_inputs
-from .repaired_base import RepairedBase, SharedBase
+from .repaired_base import RepairedBase, SharedBase, _span
 
 
 @dataclass(frozen=True)
@@ -161,7 +162,9 @@ class BaseRecord:
             [e.dc_mw for e in self.panel_dc],
             "Panel capacity",
         )
-        return _validated_inputs(self.inputs)
+        if self._shared is None:
+            return _validated_inputs(self.inputs)
+        return self._shared.validated(self.inputs)
 
     @cached_property
     def _whole_world(self) -> World:
@@ -197,10 +200,14 @@ class BaseRecord:
         by_member: dict[Member, list[MemberRun]] = {}
         for run in self._runs:
             by_member.setdefault(run.member, []).append(run)
+        read = _member_weather if self._shared is None else self._shared.member_weather
         return {
-            member: _member_weather(self.world.starts, held, day_starts)
-            for member, held in by_member.items()
+            member: read(self.world.starts, held, day_starts) for member, held in by_member.items()
         }
+
+    @property
+    def alike(self) -> AlikeHours | None:
+        return None if self._shared is None else self._shared.alike
 
     @cached_property
     def sun_path(self) -> sun.SunPath:
@@ -232,11 +239,30 @@ class BaseRecord:
 
     @cached_property
     def chains(self) -> dict[Member, ChainMatrices]:
-        layouts = layouts_in_service(self.world, self.layouts)
-        return {
-            member: chain.hourly_chain(self.site, layouts, weather, self.sun_path)
-            for member, weather in self.weather.items()
-        }
+        return {member: self._chain(member, weather) for member, weather in self.weather.items()}
+
+    def _chain(self, member: Member, weather: HourlyWeather) -> ChainMatrices:
+        world = self.world
+
+        def since(day: int) -> Arrays:
+            later = _span(world, {}, day, len(world.days) - 1)[0]
+            hours = slice(len(world.starts) - len(later.starts), len(world.starts))
+            matrices = chain.hourly_chain(
+                self.site,
+                layouts_in_service(later, self.layouts),
+                chain._weather_on(weather, hours),
+                self.sun_path.over(hours),
+            )
+            return matrices.power_mw, matrices.clear_mw
+
+        def read() -> Read:
+            light = (weather.ghi, weather.dni, weather.dhi)
+            return Read(world.starts, (world.dc_mw, *light, weather.temperature_c, weather.wind_ms))
+
+        rests_on = (self.site, self.layouts)
+        return ChainMatrices(
+            *by_hour(self.alike, ("chain", member), rests_on, world.day_index, read, since)
+        )
 
     @cached_property
     def base(self) -> RepairedBase:
