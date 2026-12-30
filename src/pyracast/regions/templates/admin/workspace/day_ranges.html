@@ -1,0 +1,3 @@
+<ul class="retrospective-ranges">
+  {% for first, last in ranges %}<li>{{ first|date:"j M Y" }}{% if first != last %} – {{ last|date:"j M Y" }}{% endif %}</li>{% endfor %}
+</ul>

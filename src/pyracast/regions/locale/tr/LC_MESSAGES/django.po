@@ -58,6 +58,12 @@ msgstr[0] "%(count)s firma"
 msgstr[1] "%(count)s firma"
 
 #, python-format
+msgid "%(count)s day"
+msgid_plural "%(count)s days"
+msgstr[0] "%(count)s gün"
+msgstr[1] "%(count)s gün"
+
+#, python-format
 msgid "%(count)s day %(places)s was forecast by an earlier method."
 msgid_plural "%(count)s days %(places)s were forecast by an earlier method."
 msgstr[0] "%(places)s %(count)s günün tahmini eski yöntemle yapılmış."
@@ -112,10 +118,28 @@ msgstr[0] "%(count)s gün boş: %(reasons)s."
 msgstr[1] "%(count)s gün boş: %(reasons)s."
 
 #, python-format
+msgid "%(count)s day shows its live forecast"
+msgid_plural "%(count)s days show their live forecast"
+msgstr[0] "%(count)s günde canlı tahmin görünür"
+msgstr[1] "%(count)s günde canlı tahmin görünür"
+
+#, python-format
+msgid "%(count)s day stays empty"
+msgid_plural "%(count)s days stay empty"
+msgstr[0] "%(count)s gün boş kalır"
+msgstr[1] "%(count)s gün boş kalır"
+
+#, python-format
 msgid "%(count)s day stays empty: its live forecast cannot be used"
 msgid_plural "%(count)s days stay empty: their live forecasts cannot be used"
 msgstr[0] "%(count)s gün boş kalır: canlı tahmini kullanılamıyor"
 msgstr[1] "%(count)s gün boş kalır: canlı tahminleri kullanılamıyor"
+
+#, python-format
+msgid "%(count)s day stays. %(reason)s:"
+msgid_plural "%(count)s days stay. %(reason)s:"
+msgstr[0] "%(count)s gün kalır. %(reason)s:"
+msgstr[1] "%(count)s gün kalır. %(reason)s:"
 
 #, python-format
 msgid "%(count)s day was calculated by the present method."
@@ -139,6 +163,10 @@ msgid "%(count)s day · latest %(date)s"
 msgid_plural "%(count)s days · latest %(date)s"
 msgstr[0] "%(count)s gün · son gün %(date)s"
 msgstr[1] "%(count)s gün · son gün %(date)s"
+
+#, python-format
+msgid "%(count)s deleted before"
+msgstr "%(count)s daha önce silindi"
 
 msgid "%(count)s failed before"
 msgstr "%(count)s daha önce hesaplanamadı"
@@ -384,6 +412,9 @@ msgstr "Gönderdikten 5 dakika sonra"
 
 msgid "A calculation is already running for this plant."
 msgstr "Bu santralde bir hesaplama sürüyor."
+
+msgid "A calculation is running for this plant. Try again when it ends."
+msgstr "Bu santralde bir hesaplama sürüyor. Bitince yeniden deneyin."
 
 msgid "A check is pending or was requested within the last hour."
 msgstr "Bekleyen veya son bir saat içinde istenen bir kontrol var."
@@ -743,6 +774,9 @@ msgstr ""
 
 msgid "An email of this plant went to an address outside the workspace."
 msgstr "Bu santralin bir e-postası çalışma alanı dışındaki bir adrese gitmiş."
+
+msgid "An email with this forecast is still open"
+msgstr "Bu tahmini taşıyan e-posta henüz gitmedi"
 
 msgid "An empty page"
 msgstr "Boş sayfa"
@@ -1538,11 +1572,17 @@ msgstr "Geçiş anahtarınızla onaylayın"
 msgid "Confirm with your passkey, then start the visit again."
 msgstr "Geçiş anahtarınızla onaylayın, ardından ziyareti yeniden başlatın."
 
+msgid "Confirm with your passkey."
+msgstr "Geçiş anahtarınızla onaylayın."
+
 msgid "Confirm your identity to see progress."
 msgstr "İlerlemeyi görmek için kimliğinizi doğrulayın."
 
 msgid "Confirmation to send"
 msgstr "Gönderilecek teyit"
+
+msgid "Confirmed as the filed plan"
+msgstr "Verilen plan olarak onaylanmış"
 
 msgid "Confirmed cause and remedy"
 msgstr "Doğrulanan neden ve çözüm"
@@ -1771,15 +1811,45 @@ msgstr "Geciken üretim içe aktarmaları"
 msgid "Delayed production readings from EPİAŞ"
 msgstr "EPİAŞ üretim okumaları gecikti"
 
+msgid "Delete live forecasts"
+msgstr "Canlı tahminleri sil"
+
+msgid "Delete past estimates"
+msgstr "Geçmiş tahminleri sil"
+
 msgid "Delete the draft"
 msgstr "Taslağı sil"
+
+msgid "Delete the estimate first"
+msgstr "Önce sonradan hesaplanan tahmin silinmeli"
+
+#, python-format
+msgid "Delete the estimate of %(count)s day"
+msgid_plural "Delete the estimates of %(count)s days"
+msgstr[0] "%(count)s günün tahminini sil"
+msgstr[1] "%(count)s günün tahminini sil"
+
+#, python-format
+msgid "Delete the live forecasts of %(count)s day"
+msgid_plural "Delete the live forecasts of %(count)s days"
+msgstr[0] "%(count)s günün canlı tahminlerini sil"
+msgstr[1] "%(count)s günün canlı tahminlerini sil"
 
 msgctxt "reset"
 msgid "Deleted"
 msgstr "Silinir"
 
+#, python-format
+msgid "Deleted by %(user)s · %(time)s"
+msgstr "Silen: %(user)s · %(time)s"
+
 msgid "Deleted plants"
 msgstr "Silinen santraller"
+
+msgid "Deleted. To calculate these days again, use “Only certain days”."
+msgstr ""
+"Silindi. Bu günleri yeniden hesaplamak için “Yalnız belirli günler”i "
+"kullanın."
 
 msgid "Delivery"
 msgstr "Gönderim"
@@ -2364,6 +2434,9 @@ msgstr "Hata"
 
 msgid "Estimate unavailable"
 msgstr "Tahmin hesaplanamıyor"
+
+msgid "Estimates deleted"
+msgstr "Tahminler silindi"
 
 msgid "Every requested day needs a verified UEVÇB mapping."
 msgstr "İstenen her gün için doğrulanmış bir UEVÇB eşlemesi gerekir."
@@ -3380,6 +3453,15 @@ msgstr "Lisanslı GES · tolerans"
 
 msgid "Link validity in days"
 msgstr "Bağlantının geçerlilik süresi (gün)"
+
+msgid "Live forecasts are not deleted."
+msgstr "Canlı tahminler silinmez."
+
+msgid "Live forecasts deleted"
+msgstr "Canlı tahminler silindi"
+
+msgid "Live forecasts do not come back."
+msgstr "Canlı tahminler geri gelmez."
 
 msgid "Live work goes first. It then continues by itself."
 msgstr "Canlı işler önce yapılıyor. Ardından kendiliğinden sürer."
@@ -6112,6 +6194,9 @@ msgstr "Gitti"
 msgid "Sent emails"
 msgstr "Gönderilen e-postalar"
 
+msgid "Sent emails stay."
+msgstr "Gönderilen e-postalar kalır."
+
 msgid "Sent for approval again by the customer"
 msgstr "Müşterinin yeniden onaya gönderdiği zaman"
 
@@ -6757,6 +6842,12 @@ msgstr ""
 msgid "The end comes after the start, at most three years."
 msgstr "Bitiş başlangıçtan sonra ve en çok üç yıl içinde olmalı."
 
+#, python-format
+msgid "The estimate of %(count)s day is deleted"
+msgid_plural "The estimates of %(count)s days are deleted"
+msgstr[0] "%(count)s günün sonradan hesaplanan tahmini silinir"
+msgstr[1] "%(count)s günün sonradan hesaplanan tahmini silinir"
+
 msgid "The figures changed after you opened this page. Look at them again."
 msgstr "Siz bu sayfayı açtıktan sonra rakamlar değişti. Yeniden bakın."
 
@@ -6913,6 +7004,13 @@ msgstr "Son piyasa yanıtı toplamanın okuduğu biçimle uyuşmadı."
 
 msgid "The lead comes from only a few days."
 msgstr "Fark yalnız birkaç günden geliyor."
+
+#, python-format
+msgid "The live forecasts of %(count)s day are deleted; the day stays empty."
+msgid_plural ""
+"The live forecasts of %(count)s days are deleted; the days stay empty."
+msgstr[0] "%(count)s günün canlı tahminleri silinir; bu günler boş kalır."
+msgstr[1] "%(count)s günün canlı tahminleri silinir; bu günler boş kalır."
 
 msgid "The longest period always stands second in the email."
 msgstr "En uzun dönem her e-postada ikinci sıradadır."
@@ -7411,6 +7509,12 @@ msgstr "Bu dönemde belirgin bir fark yok."
 msgid "There is no entered value to remove."
 msgstr "Kaldırılacak girilen değer yok."
 
+msgid "There is no estimate on these days."
+msgstr "Bu günlerde silinecek tahmin yok."
+
+msgid "There is no live forecast on these days."
+msgstr "Bu günlerde canlı tahmin yok."
+
 msgid "Thermal class"
 msgstr "Isıl sınıf"
 
@@ -7422,6 +7526,9 @@ msgstr "Bu firmalara gidecek"
 
 msgid "These days are not tried again automatically."
 msgstr "Bu günler kendiliğinden yeniden denenmez."
+
+msgid "These days have changed since. Nothing was deleted."
+msgstr "Bu günler bu arada değişti. Hiçbir şey silinmedi."
 
 msgid "These forecasts reach nobody of the firm."
 msgstr "Bu tahminler firmadan kimseye ulaşmıyor."

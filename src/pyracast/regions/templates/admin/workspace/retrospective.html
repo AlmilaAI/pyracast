@@ -16,7 +16,7 @@
       <p><a class="text-link" href="{{ open_running_url }}">{% translate "Open the running calculation" %}</a></p>
     {% endif %}
     {% include "admin/workspace/retrospective_progress.html" %}
-    {% if progress %}
+    {% if progress and not progress.deletion %}
       {% if snapshot.pagination %}
         <section class="panel" aria-labelledby="past-results">
           <h2 id="past-results">{% blocktranslate with count=progress.total %}All results ({{ count }}){% endblocktranslate %}</h2>
@@ -67,6 +67,12 @@
         <p class="empty">{% translate "There are no days to calculate for this plant." %}</p>
       {% endif %}
     {% endif %}
+    {% for choice in deletion_choices %}
+      <details class="disclosure">
+        <summary>{{ choice.title }}</summary>
+        {% include "admin/workspace/forecast_deletion_days.html" with form=choice.form action=choice.url only %}
+      </details>
+    {% endfor %}
     {% if other_calculations %}
       <section class="panel retrospective-history" aria-labelledby="other-calculations">
         <h2 id="other-calculations">{% translate "Other calculations" %}</h2>
@@ -74,8 +80,8 @@
           {% for item in other_calculations %}
             {% with run=item.progress %}
               <li class="row row--block">
-                <a class="text-link" href="?request={{ run.id|unlocalize }}">{{ run.first_day|date:"j M Y" }}{% if run.first_day != run.last_day %} – {{ run.last_day|date:"j M Y" }}{% endif %}{% if item.clocks %} · {{ item.clocks|join:", " }}{% endif %}</a>
-                <p class="row-meta">{% if run.status == "open" %}{% translate "In progress" %}{% else %}{% translate "Finished" %}{% endif %} · {% include "admin/workspace/retrospective_counts.html" with progress=run only %}</p>
+                <a class="text-link" href="?request={{ run.id|unlocalize }}">{{ run.first_day|date:"j M Y" }}{% if run.first_day != run.last_day %} – {{ run.last_day|date:"j M Y" }}{% endif %}{% if item.clocks and not run.deletion %} · {{ item.clocks|join:", " }}{% endif %}</a>
+                <p class="row-meta">{% if run.deletion %}{% if run.deletion == "live_deleted" %}{% translate "Live forecasts deleted" %}{% else %}{% translate "Estimates deleted" %}{% endif %} · {% blocktranslate count count=run.not_computed_count %}{{ count }} day{% plural %}{{ count }} days{% endblocktranslate %}{% else %}{% if run.status == "open" %}{% translate "In progress" %}{% else %}{% translate "Finished" %}{% endif %} · {% include "admin/workspace/retrospective_counts.html" with progress=run only %}{% endif %}</p>
                 <p class="row-meta">{% include "admin/workspace/retrospective_origin.html" with progress=run only %}</p>
               </li>
             {% endwith %}

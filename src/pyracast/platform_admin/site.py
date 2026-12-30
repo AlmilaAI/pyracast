@@ -51,6 +51,10 @@ from pyracast.platform_admin import (
 )
 from pyracast.platform_admin.failures import contained
 from pyracast.platform_admin.first_page import overview_context
+from pyracast.platform_admin.forecast_deletion import (
+    delete_estimates_page,
+    delete_live_forecasts_page,
+)
 from pyracast.platform_admin.forecast_renewal import renew_all, renew_plant
 from pyracast.platform_admin.forms import ConfirmationForm
 from pyracast.platform_admin.navigation import (
@@ -277,6 +281,16 @@ class PlatformAdminSite(admin.AdminSite):
                 f"{PLANT}retrospective/preview/",
                 retrospective_preview,
                 "workspace_retrospective_preview",
+            ),
+            (
+                f"{PLANT}retrospective/delete-estimates/",
+                partial(delete_estimates_page, site=self),
+                "workspace_delete_estimates",
+            ),
+            (
+                f"{PLANT}retrospective/delete-live-forecasts/",
+                partial(delete_live_forecasts_page, site=self),
+                "workspace_delete_live_forecasts",
             ),
             ("workspaces/", partial(tenant_views.workspaces, site=self), "workspace_tenants"),
             (

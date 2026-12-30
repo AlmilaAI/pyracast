@@ -52,6 +52,7 @@ from pyracast.plants.models import (
 from pyracast.regions.models import Region
 from pyracast.shared_correction.centre_version import OPEN_BLEND_V6
 from tests.support.compared_month import DAYS, OCTOBER, energies, planned_plant
+from tests.support.concurrency import behind_open_transaction
 from tests.support.domain import NOW as READS_NOW
 from tests.support.meter_periods import meter_source
 from tests.support.method_issues import VERSION, capacity_of, enroll, neutral_plant
@@ -89,13 +90,17 @@ def ready(site: Morning) -> Morning:
 
 
 def estimate(site: Morning, day: date, **changes: Any) -> MethodIssue:
-    options = {"slot": day_ahead_slot(day).slot_at, "issued_at": site.now, "version": VERSION}
+    options: dict[str, Any] = {
+        "slot": day_ahead_slot(day).slot_at,
+        "issued_at": site.now,
+        "version": VERSION,
+    }
     return held_issue(site.facts, day=day, **options | changes)
 
 
 def live(site: Morning, day: date, **changes: Any) -> MethodIssue:
     slot = changes.get("slot", day_ahead_slot(day).slot_at)
-    options = {
+    options: dict[str, Any] = {
         "slot": slot,
         "issued_at": slot + timedelta(minutes=5),
         "cutoff_at": day_ahead_slot(day).slot_at + 22 * HOUR,
@@ -370,6 +375,30 @@ def test_a_press_deletes_only_what_its_page_showed(ready: Morning) -> None:
     assert RetrospectiveRequest.objects.count() == deletion_records().count() == 1
 
 
+@pytest.mark.parametrize("remove", [remove_estimates, remove_live])
+def test_two_presses_at_once_delete_once(ready: Morning, remove: Callable[..., Any]) -> None:
+    day = QUALIFYING[0]
+    estimates = remove is remove_estimates
+    estimate(ready, day) if estimates else live(ready, day)
+    seen = (
+        estimates_seen(ready.plant, day, day, ready.now)
+        if estimates
+        else live_deletion(
+            ready.plant, day, day, now=ready.now, named_in_open_mail=named_in_open_mail
+        ).seen
+    )
+
+    def press() -> RetrospectiveRequest | None:
+        return remove(  # type: ignore[no-any-return]
+            ready.plant, day, day, by=ready.system.admin, now=ready.now, seen=seen
+        )
+
+    first, second = behind_open_transaction(press, press, expect_waiter="blocks")
+    assert first is not None
+    assert second is None
+    assert RetrospectiveRequest.objects.count() == deletion_records().count() == 1
+
+
 def test_nothing_is_deleted_beside_an_open_calculation(ready: Morning) -> None:
     last, middle, first = QUALIFYING
     estimate(ready, first)
@@ -494,11 +523,10 @@ def test_an_update_of_other_days_too_is_planned_again(ready: Morning) -> None:
     gone, stays = live(ready, middle), live(ready, last, slot=slot)
     state = update_state(gone, stays)
     remove_live(ready.plant, middle, middle, by=ready.system.admin, now=ready.now)
-    ready.plant.refresh_from_db()
-    assert ready.plant.forecast_updates_dirty_since == ready.now
+    waiting = Plant.objects.filter(forecast_updates_dirty_since=ready.now)
+    assert waiting.get() == ready.plant
     reconcile(ready.now)
-    ready.plant.refresh_from_db()
-    assert ready.plant.forecast_updates_dirty_since is None
+    assert not waiting.exists()
     left = ForecastUpdateState.objects.filter(pk=state.pk).first()
     assert left is None or [pk for pk, _ in left.target_issues] == [stays.pk]
 
