@@ -644,7 +644,7 @@ test.describe("the session end notice", () => {
     }
 });
 
-test("the signed-in app footer links every legal page in the active language", async ({
+test("the signed-in app footer links all four legal pages in the active language", async ({
     page,
 }) => {
     for (const [language, links] of [
@@ -654,7 +654,6 @@ test("the signed-in app footer links every legal page in the active language", a
                 ["Terms", "/terms/"],
                 ["Privacy", "/privacy/"],
                 ["Data processing", "/data-processing/"],
-                ["Data sources", "/data-sources/"],
                 ["Contact", "/contact/"],
             ],
         ],
@@ -664,7 +663,6 @@ test("the signed-in app footer links every legal page in the active language", a
                 ["Kullanım koşulları", "/tr/terms/"],
                 ["Gizlilik", "/tr/privacy/"],
                 ["Veri işleme", "/tr/data-processing/"],
-                ["Veri kaynakları", "/tr/veri-kaynaklari/"],
                 ["İletişim", "/tr/iletisim/"],
             ],
         ],

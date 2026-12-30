@@ -605,9 +605,6 @@ function Shell({
                         <a href={publicPagePath(language, "data-processing")}>
                             {t("dataProcessing")}
                         </a>
-                        <a href={publicPagePath(language, "data-sources")}>
-                            {t("dataSources")}
-                        </a>
                         <a href={publicPagePath(language, "contact")}>
                             {t("contact")}
                         </a>
