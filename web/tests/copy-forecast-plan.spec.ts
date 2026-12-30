@@ -48,6 +48,11 @@ function dayForecast(
     }) as Forecast;
 }
 
+function copyText(...args: Parameters<typeof planColumn>) {
+    const plan = planColumn(...args);
+    return plan.kind === "ready" ? plan.text : null;
+}
+
 test("planColumn formats 24 hourly MWh values, night 0, outages, quarter sums and kWh conversion", () => {
     const base = dayForecast(DAY, (h) =>
         h < 7 || h > 16 ? null : h === 11 ? 12.5 : h === 12 ? 1234.5678 : 0,
@@ -65,7 +70,7 @@ test("planColumn formats 24 hourly MWh values, night 0, outages, quarter sums an
             result: out,
         },
     };
-    const tr = planColumn(stopped, ws.licensed100MwUnits, "tr")!.split("\n");
+    const tr = copyText(stopped, ws.licensed100MwUnits, "tr")!.split("\n");
     expect(tr).toHaveLength(24);
     expect([tr[0], tr[11], tr[12], tr[23]]).toEqual([
         "0,000",
@@ -74,14 +79,14 @@ test("planColumn formats 24 hourly MWh values, night 0, outages, quarter sums an
         "0,000",
     ]);
     expect(
-        planColumn(stopped, ws.licensed100MwUnits, "en")!.split("\n")[12],
+        copyText(stopped, ws.licensed100MwUnits, "en")!.split("\n")[12],
     ).toBe("1234.568");
     const q = dayForecast(
         DAY,
         (h, i) => (h === 7 && i >= 1 ? 0.05 : h === 12 ? 0.1125 : 0),
         15,
     );
-    const kwh = planColumn(q, ws.unlicensed800KwUnits, "tr")!.split("\n");
+    const kwh = copyText(q, ws.unlicensed800KwUnits, "tr")!.split("\n");
     expect(kwh).toHaveLength(24);
     expect([kwh[0], kwh[7], kwh[12]]).toEqual(["0,000", "0,150", "0,450"]);
 });
@@ -96,9 +101,9 @@ test("planColumn returns null when a sunlit hour or quarter is missing or daylig
     );
     const empty = dayForecast(DAY, () => null);
     empty.result!.daylight!.windows = [];
-    expect(planColumn(missHour, mwh, "en")).toBeNull();
-    expect(planColumn(missQuarter, mwh, "en")).toBeNull();
-    expect(planColumn(empty, mwh, "en")).toBeNull();
+    expect(copyText(missHour, mwh, "en")).toBeNull();
+    expect(copyText(missQuarter, mwh, "en")).toBeNull();
+    expect(copyText(empty, mwh, "en")).toBeNull();
 });
 
 const readCopied = (page: Page) =>
@@ -111,6 +116,7 @@ async function openForecast(
         units = ws.licensed100MwUnits,
         date = DAY,
         missing = false,
+        missingEdges = false,
     } = {},
 ) {
     await page.clock.setFixedTime(new Date("2026-11-14T11:00:00Z"));
@@ -134,6 +140,10 @@ async function openForecast(
     const body = dayForecast(date, (h) =>
         missing && h === 12 ? null : h === 12 ? 12.5 : 0,
     );
+    if (missingEdges)
+        body.result!.intervals = body.result!.intervals!.filter(
+            (_, i) => i !== 7 && i !== 16,
+        );
     await page.route("**/api/session/", (r) => r.fulfill({ json: session }));
     await page.route("**/api/tenants/1/sites/", (r) =>
         r.fulfill({ json: ws.paged([site]) }),
@@ -161,7 +171,9 @@ browserTest(
         await page.keyboard.press("Enter");
         const ok =
             "15 Kasım 2026 için 24 saatlik değer kopyalandı (00:00–23:00, MWh).";
-        await expect(page.getByText(ok, { exact: true })).toBeVisible();
+        await expect(
+            page.getByRole("status").filter({ hasText: ok }),
+        ).toBeVisible();
         expect((await readCopied(page))[0]!.split("\n")[12]).toBe("12,500");
         const fits = await page.evaluate(
             () => document.documentElement.scrollWidth <= window.innerWidth,
@@ -179,11 +191,14 @@ browserTest(
             name: "Copy 24 hours (MWh)",
             exact: true,
         });
-        await btn.click();
-        const msg = "Nothing was copied because some hours have no value.";
-        const alert = page.getByRole("alert").filter({ hasText: msg });
-        await expect(alert).toBeVisible();
-        await expect(alert).toBeFocused();
+        await expect(btn).toBeDisabled();
+        await expect(btn).toHaveAccessibleDescription(/12:00–13:00/);
+        await page
+            .getByRole("link", { name: "Go to missing hour" })
+            .press("Enter");
+        const gap = page.locator("td:focus");
+        await expect(gap).toContainText("—");
+        await expect(gap).toBeFocused();
         expect(await readCopied(page)).toEqual([]);
 
         await openForecast(page, { lang: "en", date: "2026-11-14" });
@@ -193,3 +208,99 @@ browserTest(
         await expect(btn).toHaveCount(0);
     },
 );
+
+test("copy distinguishes confirmed polar night, missing metadata, nonfinite energy and a clock change", () => {
+    const night = dayForecast(DAY, () => null);
+    night.result!.daylight = { status: "polar_night", windows: [] };
+    expect(copyText(night, ws.licensed100MwUnits, "en")?.split("\n")).toEqual(
+        Array(24).fill("0.000"),
+    );
+    const unknown = dayForecast(DAY, () => 0);
+    delete unknown.result!.daylight;
+    expect(copyText(unknown, ws.licensed100MwUnits, "en")).toBeNull();
+    expect(
+        copyText(
+            dayForecast(DAY, (h) => (h === 9 ? Infinity : 0)),
+            ws.licensed100MwUnits,
+            "en",
+        ),
+    ).toBeNull();
+    for (const date of ["2026-03-29", "2026-10-25"]) {
+        const day = dayForecast(date, () => 1);
+        day.timezone = "Europe/Berlin";
+        expect(copyText(day, ws.licensed100MwUnits, "en")).toBeNull();
+    }
+});
+
+browserTest(
+    "an unavailable or rejected clipboard leaves a prior plan alone",
+    async ({ page }) => {
+        await openForecast(page, { lang: "en" });
+        const copy = page.getByRole("button", { name: "Copy 24 hours (MWh)" });
+        await page.evaluate(() => {
+            (window as Window & { __c?: string[] }).__c!.push("prior");
+            navigator.clipboard.writeText = () =>
+                Promise.reject(new Error("blocked"));
+        });
+        await copy.click();
+        await expect(
+            page.getByText(/The clipboard may still contain an earlier plan/),
+        ).toBeVisible();
+        await page.evaluate(() =>
+            Object.defineProperty(navigator, "clipboard", { value: undefined }),
+        );
+        await copy.click();
+        await expect(
+            page.getByText(/The clipboard may still contain an earlier plan/),
+        ).toBeVisible();
+        expect(await readCopied(page)).toEqual(["prior"]);
+    },
+);
+
+browserTest(
+    "both absent daylight edges reserve a patterned slot and the keyboard jump focuses the first",
+    async ({ page }) => {
+        await openForecast(page, { missingEdges: true });
+        const copy = page.getByRole("button", {
+            name: "24 saati kopyala (MWh)",
+        });
+        await expect(copy).toBeDisabled();
+        await expect(copy).toHaveAccessibleDescription(
+            /07:00–08:00 tahmini eksik. 24 saat kopyalanamaz. 1 saat daha eksik/,
+        );
+        const gaps = page.locator(".chart-column.missing");
+        await expect(gaps).toHaveCount(2);
+        await expect(gaps.first()).toHaveCSS(
+            "background-image",
+            /repeating-linear-gradient/,
+        );
+        await expect(
+            page.getByText("Eksik tahmin", { exact: true }),
+        ).toBeVisible();
+        await page
+            .getByRole("link", { name: "Eksik saate git" })
+            .press("Enter");
+        const focused = page.locator("td:focus");
+        await expect(focused).toContainText("—");
+        await expect(focused.locator("..")).toContainText("07:00");
+        await expect(focused).toBeInViewport();
+        expect(await readCopied(page)).toEqual([]);
+    },
+);
+
+test("copy fills only the missing night quarters and preserves recorded energy", () => {
+    const day = dayForecast(
+        DAY,
+        (hour, q) => (hour === 6 ? (q === 3 ? 0.125 : null) : 1),
+        15,
+    );
+    const result = day.result!;
+    result.intervals = result.intervals!.filter((_, i) => i !== 24);
+    expect(copyText(day, ws.licensed100MwUnits, "en")?.split("\n")[6]).toBe(
+        "0.125",
+    );
+    result.daylight!.windows![0]!.start = iso(
+        Date.parse(result.start!) + 6 * HOUR,
+    );
+    expect(copyText(day, ws.licensed100MwUnits, "en")).toBeNull();
+});

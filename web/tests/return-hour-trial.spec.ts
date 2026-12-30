@@ -1,6 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import { formatDayOutageLines } from "../src/features/forecast/panel/day-outages";
-import type { ReturnHourTrialData } from "../src/features/forecast/panel/return-hour-trial";
+import type { ReturnHourTrialData } from "../src/features/forecast/panel/use-return-hour-trial";
 import type { Forecast } from "../src/lib/api";
 import { accessibilityViolations } from "./support/accessibility";
 import { test as browserTest } from "./support/test";
@@ -1004,3 +1004,96 @@ test("formatDayOutageLines keeps empty input empty", () => {
         }),
     ).toEqual([]);
 });
+
+browserTest(
+    "a trial with a missing quarter cannot copy a complete server column",
+    async ({ page }) => {
+        const forecast = dayForecast(DAY, {
+            normalAt: () => 5,
+            stoppedAt: () => 0,
+            otherAt: () => 5,
+            otherAssumption: "outage_over",
+            returnHoursAvailable: true,
+        });
+        const trial = trialPayload(DAY, 0, "en");
+        const result = buildResult(DAY, () => 1.25, 15);
+        result.intervals.splice(13 * 4 + 1, 1);
+        trial.result = result;
+        await setupPage(page, {
+            lang: "en",
+            forecastBody: () => ({ json: forecast }),
+            returnHoursHandler: () => ({ status: 200, json: { trial } }),
+        });
+        await page.getByRole("button", { name: /Try another hour/ }).click();
+        await expect(
+            page.getByRole("combobox", { name: "Return hour" }),
+        ).toBeVisible();
+        const btn = page.getByRole("button", {
+            name: "Copy trial (24 hours, MWh)",
+        });
+        await expect(btn).toBeDisabled();
+        await expect(btn).toHaveAccessibleDescription(/13:00–14:00/);
+        await page
+            .getByRole("link", { name: "Go to missing hour" })
+            .press("Enter");
+        await expect(page.locator("td:focus")).toContainText("—");
+        await expect(page.locator("td:focus").locator("..")).toContainText(
+            "13:00",
+        );
+        expect(await copied(page)).toEqual([]);
+    },
+);
+
+browserTest(
+    "only one clipboard write survives a trial switch and returning cannot restore feedback",
+    async ({ page }) => {
+        const forecast = dayForecast(DAY, {
+            normalAt: () => 5,
+            stoppedAt: () => 0,
+            otherAt: () => 5,
+            otherAssumption: "outage_over",
+            returnHoursAvailable: true,
+        });
+        await setupPage(page, {
+            lang: "en",
+            forecastBody: () => ({ json: forecast }),
+            returnHoursHandler: () => ({
+                status: 200,
+                json: { trial: trialPayload(DAY, 0, "en") },
+            }),
+        });
+        await page.evaluate(() => {
+            const state = window as Window & {
+                __c?: string[];
+                finish?: () => void;
+            };
+            state.__c!.push("prior");
+            navigator.clipboard.writeText = (text) =>
+                new Promise<void>((resolve) => {
+                    state.__c!.push(text);
+                    state.finish = resolve;
+                });
+        });
+        const base = page.getByRole("button", { name: "Copy 24 hours (MWh)" });
+        await base.evaluate((node: HTMLButtonElement) => {
+            node.click();
+            node.click();
+        });
+        expect(await copied(page)).toHaveLength(2);
+        await expect(base).toBeDisabled();
+        const toggle = page.getByRole("button", { name: /Try another hour/ });
+        await toggle.click();
+        await expect(
+            page.getByRole("combobox", { name: "Return hour" }),
+        ).toBeVisible();
+        await expect(
+            page.getByRole("button", { name: /Copy trial/ }),
+        ).toBeDisabled();
+        await toggle.click();
+        await page.evaluate(() =>
+            (window as Window & { finish?: () => void }).finish!(),
+        );
+        await expect(base).toBeEnabled();
+        await expect(page.getByText(/Copied 24 hourly/)).toHaveCount(0);
+    },
+);

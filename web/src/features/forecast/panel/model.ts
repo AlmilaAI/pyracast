@@ -379,7 +379,7 @@ export function quarterHourGroups(
     unstopped: Interval[] = rows,
     referenceHours?: ReadonlySet<number>,
 ): QuarterHourGroup[] {
-    if (rows.length === 0) return [];
+    if (!rows.length && !referenceHours?.size) return [];
     const [dayStartMs, dayEndMs] = dayBoundsMs(rows, day);
     const buckets = groupByElapsedHour(rows, {
         dayStartMs,

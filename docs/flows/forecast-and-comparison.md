@@ -38,6 +38,9 @@ Count every nonzero difference and show the largest signed move. Market lots aff
 highlighting only. Group quarters hourly from plant-local midnight.
 Keep positive plans outside daylight. Mark omitted daylight hours missing.
 Never fill gaps from another source or infer equality from partial coverage.
+Plan copy requires 24 complete local hours for the selected forecast or return trial.
+Only confirmed night gaps may become zero. Link the first patterned gap to its table cell.
+A write already in progress blocks another click even if the selection changes.
 Filing plants see [standard deadlines](../MARKET.md#clock) even without a forecast.
 PYS alone announces a bid extension.
 On delivery day, show the next visible hour’s latest cutoff.

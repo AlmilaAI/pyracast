@@ -8,7 +8,6 @@ import {
 } from "@/lib/intervals";
 import {
     dayFigure,
-    daylightIntervals,
     displayedForecastVersion,
     forecastIntervals,
     forecastResult,
@@ -105,11 +104,36 @@ export function forecastCoverage(
     return complete;
 }
 
+type Interval = ReturnType<typeof forecastIntervals>[number];
+
+function fillNight(
+    rows: Interval[],
+    start: number,
+    end: number,
+    step: number,
+): Interval[] {
+    if (step !== 900_000 && step !== HOUR_MS) return rows;
+    const present = new Set(rows.map((row) => Date.parse(row.start)));
+    const filled = rows.map((row) => ({
+        ...row,
+        energy_mwh: row.energy_mwh ?? 0,
+    }));
+    for (let at = start; at < end; at += step) {
+        if (present.has(at)) continue;
+        filled.push({
+            start: new Date(at).toISOString(),
+            end: new Date(at + step).toISOString(),
+            energy_mwh: 0,
+        });
+    }
+    return filled;
+}
+
 /** The day by the hour, recorded outages included, also for a plant forecast by the quarter-hour. */
 export function forecastHours(
     forecast: Forecast,
     includeEmptyHours = false,
-    options: { bounds?: readonly [number, number] } = {},
+    options: { bounds?: readonly [number, number]; fillNight?: boolean } = {},
 ): HourEnergy[] {
     const { result } = forecast;
     if (!result) return [];
@@ -129,8 +153,18 @@ export function forecastHours(
         startOf,
         includeEmptyHours,
     }).map((hour) => {
+        const lit = sunlit(
+            forecast,
+            hour.startMs,
+            hour.endMs,
+            hour.rows.length > 0,
+        );
+        const samples =
+            options.fillNight && !lit
+                ? fillNight(hour.rows, hour.startMs, hour.endMs, step)
+                : hour.rows;
         const total = (valueOf: (row: Row) => number | null | undefined) =>
-            sumCompleteHour(hour.rows, hour.startMs, hour.endMs, {
+            sumCompleteHour(samples, hour.startMs, hour.endMs, {
                 startOf,
                 endOf: (row) => Date.parse(row.end),
                 expectedDurationMs: step,
@@ -148,37 +182,82 @@ export function forecastHours(
             end: new Date(hour.endMs).toISOString(),
             energy_mwh: total((row) => row.energy_mwh),
             without_outage_mwh: total((row) => unstopped.get(row.start)),
-            sunlit: sunlit(
-                forecast,
-                hour.startMs,
-                hour.endMs,
-                hour.rows.length > 0,
-            ),
+            sunlit: lit,
         };
     });
 }
 
-/** 24 hourly MWh values (`00:00`–`23:00` plant time) to paste into a plan, or null when a sunlit hour is missing. */
+export function forecastGapId(start: string) {
+    return `forecast-gap-${Date.parse(start)}`;
+}
+
+type Slot = Pick<HourEnergy, "start" | "end">;
+export type PlanColumn =
+    | { kind: "ready"; text: string }
+    | { kind: "missing"; slots: Slot[] }
+    | { kind: "clock" | "daylight" | "unavailable" };
+
 export function planColumn(
     forecast: Forecast,
     { scale, hourly_decimals: decimals }: HourlyPolicy,
     locale: string,
-): string | null {
-    const hours = forecastHours(forecast, true);
-    if (!hours.length) return null;
-    const sunlit = new Set(
-        forecast.result?.daylight?.windows?.length
-            ? daylightIntervals(hours, forecast.result.daylight)
-            : hours,
+    trial?: {
+        result: NonNullable<Forecast["result"]>;
+        plan_column: string | null;
+    },
+): PlanColumn {
+    const active = trial
+        ? {
+              ...forecast,
+              result: trial.result,
+              outage_scenario: null,
+              other_figure: null,
+          }
+        : forecast;
+    const daylight = active.result?.daylight;
+    const known =
+        daylight?.status === "polar_night" ||
+        daylight?.status === "polar_day" ||
+        Boolean(
+            daylight?.windows?.length &&
+            daylight.windows.every(
+                (w) => Date.parse(w.start) < Date.parse(w.end),
+            ),
+        );
+    const hours = forecastHours(active, true, { fillNight: known });
+    if (!hours.length) return { kind: "unavailable" };
+    const missing = hours.filter(
+        (hour) => (known || hour.sunlit) && !Number.isFinite(hour.energy_mwh),
     );
+    if (missing.length) return { kind: "missing", slots: missing };
+    if (
+        hours.length !== 24 ||
+        hours.some(
+            (hour) => Date.parse(hour.end) - Date.parse(hour.start) !== HOUR_MS,
+        )
+    )
+        return { kind: "clock" };
+    if (!known) return { kind: "daylight" };
+    if (trial) {
+        const text = trial.plan_column;
+        const number = locale === "tr" ? /^\d+(,\d+)?$/ : /^\d+(\.\d+)?$/;
+        const lines = text?.split("\n");
+        return text &&
+            lines?.length === 24 &&
+            lines.every(
+                (line) =>
+                    number.test(line) &&
+                    Number.isFinite(Number(line.replace(",", "."))),
+            )
+            ? { kind: "ready", text }
+            : { kind: "unavailable" };
+    }
     const units: HourlyPolicy = {
         scale: 1,
         hourly_decimals: scale === 1000 ? decimals + 3 : decimals,
     };
-    const lines: string[] = [];
-    for (const hour of hours) {
-        if (hour.energy_mwh === null && sunlit.has(hour)) return null;
-        lines.push(formatEditableHourly(locale, hour.energy_mwh ?? 0, units));
-    }
-    return lines.join("\n");
+    const lines = hours.map((hour) =>
+        formatEditableHourly(locale, hour.energy_mwh!, units),
+    );
+    return { kind: "ready", text: lines.join("\n") };
 }

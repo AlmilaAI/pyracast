@@ -6,7 +6,10 @@ import { useFormat } from "@/lib/format/use-format";
 import { usePlantUnits } from "@/ui/plant-units";
 import { ScrollRegion } from "@/ui/scroll-region";
 import type { HourChanges } from "./forecast-changes";
+import { forecastGapId } from "./day-forecast";
 import { HourToggle } from "./hour-toggle";
+import { PastDayHours, type PastDayComparison } from "./past-day-comparison";
+import { ForecastChart } from "./panel/forecast-chart";
 import type { QuarterHourGroup } from "./panel/model";
 
 export type ForecastInterval = {
@@ -78,15 +81,21 @@ function IntervalCells({
     hasOther,
     changes,
     quarter = false,
+    gap,
 }: {
     row: ForecastInterval;
     hasOther: boolean;
     changes: HourChanges;
     quarter?: boolean;
+    gap?: "trial" | "forecast" | undefined;
 }) {
     const format = useFormat();
     const units = usePlantUnits();
     const item = changes.differences.get(Date.parse(row.start));
+    const target = {
+        id: forecastGapId(row.start),
+        tabIndex: -1,
+    };
     const showPower = "mean_power_mw" in row;
     return (
         <>
@@ -95,7 +104,7 @@ function IntervalCells({
                     {!quarter && <IntervalValue value={item?.previous} />}
                 </td>
             )}
-            <td>
+            <td {...(gap === "forecast" ? target : {})}>
                 <IntervalValue
                     showPower={showPower}
                     value={row.energy_mwh}
@@ -106,7 +115,7 @@ function IntervalCells({
                 <td>{!quarter && format.signedHourly(item?.delta, units)}</td>
             )}
             {hasOther && (
-                <td>
+                <td {...(gap === "trial" ? target : {})}>
                     <IntervalValue
                         showPower={showPower}
                         value={row.other_energy_mwh}
@@ -118,7 +127,50 @@ function IntervalCells({
     );
 }
 
+type TableProps = {
+    rows: ForecastInterval[];
+    missingHours: ReadonlySet<number>;
+    trial: boolean;
+    changes: HourChanges;
+    hourGroups?: QuarterHourGroup[];
+    resetKey: string;
+    otherName: string | null;
+    label: string;
+    formatTime: (value: string) => string;
+};
+
 export function ForecastIntervals({
+    pastDay,
+    outlined,
+    timezone,
+    ...table
+}: TableProps & {
+    pastDay: PastDayComparison;
+    outlined: boolean;
+    timezone: string;
+}) {
+    return (
+        <>
+            <ForecastChart
+                missing={table.missingHours}
+                trial={table.trial}
+                rows={table.rows}
+                outlined={outlined}
+                quarter={!!table.hourGroups}
+                otherName={table.otherName}
+                time={table.formatTime}
+                timezone={timezone}
+            />
+            <PastDayHours state={pastDay}>
+                <ForecastTable {...table} />
+            </PastDayHours>
+        </>
+    );
+}
+
+function ForecastTable({
+    missingHours,
+    trial,
     rows,
     changes,
     hourGroups,
@@ -126,15 +178,7 @@ export function ForecastIntervals({
     otherName,
     label,
     formatTime,
-}: {
-    rows: ForecastInterval[];
-    changes: HourChanges;
-    hourGroups?: QuarterHourGroup[];
-    resetKey?: string;
-    otherName?: string | null;
-    label: string;
-    formatTime: (value: string) => string;
-}) {
+}: TableProps) {
     const t = useTranslations("ForecastIntervals");
     const units = usePlantUnits();
     const tableId = useId();
@@ -260,6 +304,13 @@ export function ForecastIntervals({
                                         )}
                                         <IntervalCells
                                             row={row}
+                                            gap={
+                                                missingHours?.has(start)
+                                                    ? trial
+                                                        ? "trial"
+                                                        : "forecast"
+                                                    : undefined
+                                            }
                                             changes={changes}
                                             hasOther={Boolean(otherName)}
                                         />
