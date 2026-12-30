@@ -17,6 +17,7 @@ from django.utils import translation
 
 from pyracast.accounts.management.commands.check_mail import sample_workbook
 from pyracast.error_cost import Direction
+from pyracast.languages import Language
 from pyracast.notifications.workbook import build_workbook
 from pyracast.outreach.comparison_table import comparison_table
 from pyracast.outreach.figures import compare
@@ -70,9 +71,11 @@ from pyracast.plants.portfolio_types import (
 )
 from pyracast.plants.portfolio_workbook import portfolio_workbook
 from pyracast.plants.refused_rows_workbook import refused_rows_workbook
+from pyracast.xlsx.blind_trial import blind_trial_workbook
 from tests.support.comparison_result import synthetic_result
 from tests.support.domain import NOW
 from tests.support.excel_standard import (
+    ALLOWED_BLIND_TRIAL_FORMULAS,
     MAX_CELL_CHARS,
     ROOT,
     Profile,
@@ -922,5 +925,63 @@ def test_mail_outage_and_clock_change_variants_pass_the_standard_rules(tmp_path:
         path = tmp_path / f"mail_{label}.xlsx"
         path.write_bytes(raw)
         paths.append(path)
+    sdk_errors = run_sdk_validator(paths, tmp_path / "validator")
+    assert all(not errs for errs in sdk_errors.values()), sdk_errors
+
+
+BLIND_TRIAL_SAMPLES: tuple[tuple[Language, Path], ...] = (
+    ("en", ROOT / "web" / "public" / "samples" / "pyracast-blind-trial.xlsx"),
+    ("tr", ROOT / "web" / "public" / "samples" / "pyracast-kor-deneme.xlsx"),
+)
+BLIND_TRIAL_PROFILE = Profile(
+    header_sheets=frozenset({1, 2}),
+    repeat_header_sheets=frozenset({1, 2}),
+    allow_filter=True,
+    allow_formulas=True,
+    allowed_formulas=ALLOWED_BLIND_TRIAL_FORMULAS,
+)
+
+
+def test_published_blind_trial_workbooks_match_generator_and_pass_gate(tmp_path: Path) -> None:
+    paths: list[Path] = []
+    for language, sample_path in BLIND_TRIAL_SAMPLES:
+        assert sample_path.is_file(), f"Missing published blind-trial file: {sample_path}"
+        published = sample_path.read_bytes()
+        generated = blind_trial_workbook(language)
+        assert published == generated, f"{sample_path.name} differs from blind_trial_workbook"
+        assert evaluate_own_rules(published, BLIND_TRIAL_PROFILE) == {}, sample_path.name
+        # The narrow return-hour formula profile must reject blind-trial formulas.
+        return_hour_only = Profile(
+            header_sheets=frozenset({1, 2}),
+            repeat_header_sheets=frozenset({1, 2}),
+            allow_filter=True,
+            allow_formulas=True,
+        )
+        assert "text_cells_are_text" in evaluate_own_rules(published, return_hour_only)
+        paths.append(sample_path)
+
+    # Disallowed formulas (volatile / IFERROR) and missing caches fail the trial profile.
+    en_bytes = BLIND_TRIAL_SAMPLES[0][1].read_bytes()
+    with ZipFile(BytesIO(en_bytes)) as archive:
+        sheet1 = archive.read("xl/worksheets/sheet1.xml").decode()
+    volatile = rewrite_zip(
+        en_bytes,
+        {
+            "xl/worksheets/sheet1.xml": re.sub(
+                r"<f>B15</f>", "<f>TODAY()</f>", sheet1, count=1
+            ).encode()
+        },
+    )
+    assert "text_cells_are_text" in evaluate_own_rules(volatile, BLIND_TRIAL_PROFILE)
+    missing_cache = rewrite_zip(
+        en_bytes,
+        {
+            "xl/worksheets/sheet1.xml": re.sub(
+                r"<f>B15</f><v>0</v>", "<f>B15</f><v/>", sheet1, count=1
+            ).encode()
+        },
+    )
+    assert "text_cells_are_text" in evaluate_own_rules(missing_cache, BLIND_TRIAL_PROFILE)
+
     sdk_errors = run_sdk_validator(paths, tmp_path / "validator")
     assert all(not errs for errs in sdk_errors.values()), sdk_errors

@@ -55,6 +55,134 @@ ALLOWED_WRITER_FORMULAS = (
 )
 
 
+_TRIAL_SHEET = r"'(?:Summary|Days|Hours|Özet|Günler|Saatler)'"
+_TRIAL_STR = r'"[^"\\\[\]]+"'
+_TRIAL_DAY_RANGE = rf"{_TRIAL_SHEET}!\$[A-Z]+\$2:\$[A-Z]+\$31"
+_TRIAL_HOUR_RANGE = rf"{_TRIAL_SHEET}!\$[A-Z]+\$2:\$[A-Z]+\$721"
+_TRIAL_USABLE_SUM = (
+    rf"(?:COUNTIFS\({_TRIAL_HOUR_RANGE},B(?P=r),{_TRIAL_HOUR_RANGE},{_TRIAL_STR},"
+    rf'{_TRIAL_HOUR_RANGE},">=0"\)(?:\+(?=COUNTIFS))?){{4}}'
+)
+_TRIAL_VALID_SUM = (
+    rf"COUNTIFS\({_TRIAL_HOUR_RANGE},B(?P=r),{_TRIAL_HOUR_RANGE},{_TRIAL_STR}\)"
+    rf'\+COUNTIFS\({_TRIAL_HOUR_RANGE},B(?P=r),{_TRIAL_HOUR_RANGE},{_TRIAL_STR},{_TRIAL_HOUR_RANGE},">=0"\)'
+    rf'\+COUNTIFS\({_TRIAL_HOUR_RANGE},B(?P=r),{_TRIAL_HOUR_RANGE},{_TRIAL_STR},{_TRIAL_HOUR_RANGE},">=0"\)'
+)
+
+ALLOWED_BLIND_TRIAL_FORMULAS: tuple[re.Pattern[str], ...] = (
+    # Summary references, counts, sums, ratios, and worst-day lookups.
+    re.compile(r"^B1[567]$"),
+    re.compile(rf"^SUM\({_TRIAL_DAY_RANGE}\)$"),
+    re.compile(rf"^COUNTIF\({_TRIAL_DAY_RANGE},{_TRIAL_STR}\)$"),
+    re.compile(rf"^COUNTIF\({_TRIAL_HOUR_RANGE},{_TRIAL_STR}\)$"),
+    re.compile(rf"^(?:COUNTIF\({_TRIAL_HOUR_RANGE},{_TRIAL_STR}\)(?:\+(?=COUNTIF))?){{4}}$"),
+    re.compile(rf"^SUMIFS\({_TRIAL_DAY_RANGE},{_TRIAL_DAY_RANGE},{_TRIAL_STR}\)$"),
+    re.compile(rf'^IF\([BC]16>0,SUM\({_TRIAL_DAY_RANGE}\),"—"\)$'),
+    re.compile(r'^IF\((?P<c>[BC])16>0,(?P=c)18/(?P=c)16,"—"\)$'),
+    re.compile(r'^IF\(AND\(ISNUMBER\((?P<c>[BC])17\),(?P=c)17>0\),100\*(?P=c)18/(?P=c)17,"—"\)$'),
+    re.compile(
+        rf"^IF\(ISNUMBER\(MATCH\(A(?P<r>\d+),{_TRIAL_DAY_RANGE},0\)\),"
+        rf'INDEX\({_TRIAL_DAY_RANGE},MATCH\(A(?P=r),{_TRIAL_DAY_RANGE},0\)\),"—"\)$'
+    ),
+    # Days: chronological delivery date and expected daylight hours.
+    re.compile(
+        rf"^IF\(AND\(ISNUMBER\({_TRIAL_SHEET}!\$B\$5\),{_TRIAL_SHEET}!\$B\$5>=1,"
+        rf"ABS\({_TRIAL_SHEET}!\$B\$5-ROUND\({_TRIAL_SHEET}!\$B\$5,0\)\)<0\.0001\),"
+        rf'ROUND\({_TRIAL_SHEET}!\$B\$5,0\)\+A\d+-1,"—"\)$'
+    ),
+    re.compile(
+        r'^IF\(AND\(C(?P<r>\d+)="",D(?P=r)=""\),"—",'
+        r"IF\(AND\(ISNUMBER\(C(?P=r)\),ISNUMBER\(D(?P=r)\),C(?P=r)>=0,C(?P=r)<1,"
+        r"D(?P=r)>=0,D(?P=r)<1,ABS\(C(?P=r)\*24-ROUND\(C(?P=r)\*24,0\)\)<0\.001,"
+        r"ABS\(D(?P=r)\*24-ROUND\(D(?P=r)\*24,0\)\)<0\.001,"
+        rf"ROUND\(D(?P=r)\*24,0\)>=ROUND\(C(?P=r)\*24,0\)\),ROUND\(\(D(?P=r)-C(?P=r)\)\*24,0\)\+1,{_TRIAL_STR}\)\)$"
+    ),
+    # Days: Buyer and Pyracast delivery status.
+    re.compile(
+        rf"^IF\(NOT\(AND\(ISNUMBER\(B(?P<r>\d+)\),ISNUMBER\({_TRIAL_SHEET}!\$B\$6\),"
+        rf"{_TRIAL_SHEET}!\$B\$6>0,{_TRIAL_SHEET}!\$B\$6<1\)\),{_TRIAL_STR},"
+        rf"IF\(TRIM\((?P<m>[GI])(?P=r)\)={_TRIAL_STR},{_TRIAL_STR},"
+        rf'IF\(TRIM\((?P=m)(?P=r)\)<>""'
+        rf",{_TRIAL_STR},"
+        rf'IF\((?P<t>[FH])(?P=r)="",IF\({_TRIAL_USABLE_SUM}>0,{_TRIAL_STR},{_TRIAL_STR}\),'
+        rf"IF\(OR\(NOT\(ISNUMBER\((?P=t)(?P=r)\)\),(?P=t)(?P=r)<1,"
+        rf"INT\(ROUND\((?P=t)(?P=r)\*86400,0\)/86400\)<>B(?P=r)-1\),{_TRIAL_STR},"
+        rf"IF\(INT\(ROUND\((?P=t)(?P=r)\*86400,0\)/60\)>=\(B(?P=r)-1\)\*1440\+ROUND\({_TRIAL_SHEET}!\$B\$6\*1440,0\),{_TRIAL_STR},"
+        rf"IF\(NOT\(ISNUMBER\(E(?P=r)\)\),{_TRIAL_STR},"
+        rf"IF\({_TRIAL_USABLE_SUM}>=1,{_TRIAL_STR},"
+        rf"IF\(COUNTIF\({_TRIAL_HOUR_RANGE},B(?P=r)\)>0,{_TRIAL_STR},{_TRIAL_STR}\)\)\)\)\)\)\)\)\)$"
+    ),
+    # Days: blinding check and day eligibility status.
+    re.compile(
+        rf"^IF\(OR\(NOT\(AND\(ISNUMBER\(B(?P<r>\d+)\),ISNUMBER\({_TRIAL_SHEET}!\$B\$6\),"
+        rf"{_TRIAL_SHEET}!\$B\$6>0,{_TRIAL_SHEET}!\$B\$6<1\)\),"
+        rf'AND\(K(?P=r)={_TRIAL_STR},L(?P=r)={_TRIAL_STR},F(?P=r)="",J(?P=r)=""\)\),{_TRIAL_STR},'
+        rf'IF\(OR\(F(?P=r)="",NOT\(ISNUMBER\(F(?P=r)\)\),F(?P=r)<1,J(?P=r)="",NOT\(ISNUMBER\(J(?P=r)\)\),J(?P=r)<1\),{_TRIAL_STR},'
+        rf"IF\(INT\(ROUND\(F(?P=r)\*86400,0\)/60\)<INT\(ROUND\(J(?P=r)\*86400,0\)/60\),{_TRIAL_STR},{_TRIAL_STR}\)\)\)$"
+    ),
+    re.compile(
+        rf"^IF\(OR\(NOT\(AND\(ISNUMBER\(B(?P<r>\d+)\),ISNUMBER\({_TRIAL_SHEET}!\$B\$6\),"
+        rf"{_TRIAL_SHEET}!\$B\$6>0,{_TRIAL_SHEET}!\$B\$6<1\)\),"
+        rf"AND\(COUNTA\(C(?P=r):J(?P=r)\)=0,COUNTIF\({_TRIAL_HOUR_RANGE},B(?P=r)\)=0\)\),{_TRIAL_STR},"
+        rf"IF\(OR\(K(?P=r)={_TRIAL_STR},L(?P=r)={_TRIAL_STR},E(?P=r)={_TRIAL_STR}\),{_TRIAL_STR},"
+        rf"IF\(OR\(K(?P=r)={_TRIAL_STR},L(?P=r)={_TRIAL_STR}\),{_TRIAL_STR},"
+        rf"IF\(OR\(K(?P=r)={_TRIAL_STR},L(?P=r)={_TRIAL_STR}\),{_TRIAL_STR},"
+        rf"IF\(OR\(K(?P=r)={_TRIAL_STR},L(?P=r)={_TRIAL_STR}\),{_TRIAL_STR},"
+        rf"IF\(NOT\(ISNUMBER\(E(?P=r)\)\),{_TRIAL_STR},"
+        rf"IF\(M(?P=r)<>{_TRIAL_STR},{_TRIAL_STR},"
+        rf"IF\(COUNTIFS\({_TRIAL_HOUR_RANGE},B(?P=r),{_TRIAL_HOUR_RANGE},{_TRIAL_STR}\)=0,{_TRIAL_STR},{_TRIAL_STR}\)\)\)\)\)\)\)\)$"
+    ),
+    # Days: paired/excluded/missing counts, daily totals, MAE, % of production, worst-day rank.
+    re.compile(
+        rf'^IF\(N(?P<r>\d+)={_TRIAL_STR},COUNTIFS\({_TRIAL_HOUR_RANGE},B(?P=r),{_TRIAL_HOUR_RANGE},{_TRIAL_STR}\),"—"\)$'
+    ),
+    re.compile(
+        rf'^IF\(AND\(ISNUMBER\(B(?P<r>\d+)\),N(?P=r)<>{_TRIAL_STR}\),COUNTIFS\({_TRIAL_HOUR_RANGE},B(?P=r),{_TRIAL_HOUR_RANGE},{_TRIAL_STR}\),"—"\)$'
+    ),
+    re.compile(
+        rf'^IF\(AND\(N(?P<r>\d+)={_TRIAL_STR},ISNUMBER\(E(?P=r)\)\),MAX\(0,E(?P=r)-P(?P=r)-\({_TRIAL_VALID_SUM}\)\),"—"\)$'
+    ),
+    re.compile(
+        rf'^IF\(AND\(ISNUMBER\(O(?P<r>\d+)\),O(?P=r)>0\),SUMIFS\({_TRIAL_HOUR_RANGE},{_TRIAL_HOUR_RANGE},B(?P=r),{_TRIAL_HOUR_RANGE},{_TRIAL_STR}\),"—"\)$'
+    ),
+    re.compile(r'^IF\(AND\(ISNUMBER\(O(?P<r>\d+)\),O(?P=r)>0\),[UV](?P=r)/O(?P=r),"—"\)$'),
+    re.compile(r'^IF\(AND\(ISNUMBER\(T(?P<r>\d+)\),T(?P=r)>0\),100\*[UV](?P=r)/T(?P=r),"—"\)$'),
+    re.compile(
+        r"^IF\(ISNUMBER\((?P<c>[WX])(?P<r>\d+)\),"
+        r"SUMPRODUCT\(\(ISNUMBER\(\$(?P=c)\$2:\$(?P=c)\$31\)\)\*\(\$(?P=c)\$2:\$(?P=c)\$31>(?P=c)(?P=r)\)\)"
+        r'\+SUMPRODUCT\(\(ISNUMBER\(\$(?P=c)\$2:(?P=c)(?P=r)\)\)\*\(\$(?P=c)\$2:(?P=c)(?P=r)=(?P=c)(?P=r)\)\),"—"\)$'
+    ),
+    # Hours: slot key, input check, scoring status, hourly absolute errors.
+    re.compile(
+        r"^IF\(AND\(ISNUMBER\(A(?P<r>\d+)\),A(?P=r)>=1,ABS\(A(?P=r)-ROUND\(A(?P=r),0\)\)<0\.0001,"
+        r"ISNUMBER\(B(?P=r)\),B(?P=r)>=0,B(?P=r)<1,ABS\(B(?P=r)\*24-ROUND\(B(?P=r)\*24,0\)\)<0\.001\),"
+        r'ROUND\(A(?P=r),0\)\*24\+ROUND\(B(?P=r)\*24,0\),"—"\)$'
+    ),
+    re.compile(
+        r'^IF\(COUNTA\(A(?P<r>\d+):F(?P=r)\)=0,"—",'
+        rf"IF\(NOT\(ISNUMBER\(G(?P=r)\)\),{_TRIAL_STR},"
+        rf"IF\(NOT\(ISNUMBER\(MATCH\(ROUND\(A(?P=r),0\),{_TRIAL_DAY_RANGE},0\)\)\),{_TRIAL_STR},"
+        rf"IF\(COUNTIF\(\$G\$2:\$G\$721,G(?P=r)\)>1,{_TRIAL_STR},"
+        rf"IF\(OR\(NOT\(ISNUMBER\(INDEX\({_TRIAL_DAY_RANGE},MATCH\(ROUND\(A(?P=r),0\),{_TRIAL_DAY_RANGE},0\)\)\)\),"
+        rf"ROUND\(B(?P=r)\*24,0\)<ROUND\(INDEX\({_TRIAL_DAY_RANGE},MATCH\(ROUND\(A(?P=r),0\),{_TRIAL_DAY_RANGE},0\)\)\*24,0\),"
+        rf"ROUND\(B(?P=r)\*24,0\)>ROUND\(INDEX\({_TRIAL_DAY_RANGE},MATCH\(ROUND\(A(?P=r),0\),{_TRIAL_DAY_RANGE},0\)\)\*24,0\)\),{_TRIAL_STR},"
+        rf'IF\(TRIM\(F(?P=r)\)<>""'
+        rf",{_TRIAL_STR},"
+        rf'IF\(OR\(AND\(C(?P=r)<>"",OR\(NOT\(ISNUMBER\(C(?P=r)\)\),C(?P=r)<0\)\),'
+        rf'AND\(D(?P=r)<>"",OR\(NOT\(ISNUMBER\(D(?P=r)\)\),D(?P=r)<0\)\),'
+        rf'AND\(E(?P=r)<>"",OR\(NOT\(ISNUMBER\(E(?P=r)\)\),E(?P=r)<0\)\)\),{_TRIAL_STR},'
+        rf"IF\(AND\(ISNUMBER\(C(?P=r)\),ISNUMBER\(D(?P=r)\),ISNUMBER\(E(?P=r)\)\),{_TRIAL_STR},{_TRIAL_STR}\)\)\)\)\)\)\)\)$"
+    ),
+    re.compile(
+        r'^IF\(H(?P<r>\d+)="—","—",'
+        rf"IF\(H(?P=r)={_TRIAL_STR},"
+        rf"IF\(INDEX\({_TRIAL_DAY_RANGE},MATCH\(ROUND\(A(?P=r),0\),{_TRIAL_DAY_RANGE},0\)\)={_TRIAL_STR},"
+        rf"{_TRIAL_STR},{_TRIAL_STR}\),H(?P=r)\)\)$"
+    ),
+    re.compile(rf'^IF\(I(?P<r>\d+)={_TRIAL_STR},ABS\([CD](?P=r)-E(?P=r)\),"—"\)$'),
+)
+
+
 @dataclass(frozen=True)
 class Profile:
     """Per-kind rule profile where a document differs on purpose."""
@@ -64,6 +192,7 @@ class Profile:
     repeat_header_sheets: frozenset[int] | None = None
     allow_filter: bool = False
     allow_formulas: bool = False
+    allowed_formulas: tuple[re.Pattern[str], ...] = ALLOWED_WRITER_FORMULAS
     check_widths: bool = True
     check_print: bool = True
 
@@ -242,6 +371,7 @@ def _check_cells(
     add: defaultdict[str, list[str]],
     *,
     allow_formulas: bool = False,
+    allowed_formulas: tuple[re.Pattern[str], ...] = ALLOWED_WRITER_FORMULAS,
 ) -> tuple[set[int], dict[tuple[int, int], float]]:
     used_cols: set[int] = set()
     required_widths: dict[tuple[int, int], float] = {}
@@ -261,7 +391,7 @@ def _check_cells(
                     add["text_cells_are_text"].append(f"{name}!{ref}: contains formula <f>")
                     continue
                 formula_text = (f.text or "").strip()
-                if not any(p.fullmatch(formula_text) for p in ALLOWED_WRITER_FORMULAS):
+                if not any(p.fullmatch(formula_text) for p in allowed_formulas):
                     add["text_cells_are_text"].append(
                         f"{name}!{ref}: disallowed formula {formula_text!r}"
                     )
@@ -380,6 +510,7 @@ def evaluate_own_rules(data: bytes, profile: Profile = Profile()) -> dict[str, l
                 used_xfs,
                 add,
                 allow_formulas=profile.allow_formulas,
+                allowed_formulas=profile.allowed_formulas,
             )
             if profile.header_sheets is None or idx in profile.header_sheets:
                 _check_header(name, root, fonts, fills, xfs, add["header_style"])
