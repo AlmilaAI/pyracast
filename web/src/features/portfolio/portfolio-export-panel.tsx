@@ -151,6 +151,7 @@ function SecretDialog({
                 event.preventDefault();
                 closeDialog();
             }}
+            onClose={onClose}
         >
             <div className="pe-dialog-body">
                 <h2 ref={titleRef} tabIndex={-1} id={`${id}-title`}>
