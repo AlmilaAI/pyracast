@@ -1114,9 +1114,16 @@ browserTest(
             .getByRole("link", { name: "Go to missing hour" })
             .press("Enter");
         await expect(page.locator("td:focus")).toContainText("—");
-        await expect(page.locator("td:focus").locator("..")).toContainText(
-            "13:00",
-        );
+        expect(
+            await page
+                .locator("td:focus")
+                .evaluate(
+                    (cell: HTMLTableCellElement) =>
+                        cell.closest("table")!.tHead!.rows[0]!.cells[
+                            cell.cellIndex
+                        ]!.textContent,
+                ),
+        ).toBe("13:00");
         expect(await copied(page)).toEqual([]);
     },
 );

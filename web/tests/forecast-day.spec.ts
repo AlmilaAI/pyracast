@@ -356,6 +356,27 @@ test("a KGÜP hour that is missing keeps both totals apart and counts the shared
     await expect(panel(page)).not.toContainText("Bazı saatlerin verisi eksik");
 });
 
+test("the total of a forecast counts its daylight hours alone, as the email and Excel do", async ({
+    page,
+}) => {
+    const day = forecastDay(TOMORROW, AFTER_DEADLINE, [5, 2, 1]);
+    const result = day.result!;
+    const { daylight } = result;
+    await openDay(page, TOMORROW, () => ({
+        ...day,
+        result: {
+            ...result,
+            daylight: {
+                ...daylight,
+                energy_mwh: 7,
+                windows: [{ start: at(TOMORROW, 9), end: at(TOMORROW, 11) }],
+            },
+        },
+    }));
+    await expect(totals(page)).toContainText("7,000");
+    await expect(totals(page)).not.toContainText("8,000");
+});
+
 test("a missing output hour of a past day keeps its KGÜP total", async ({
     page,
 }) => {

@@ -1,6 +1,6 @@
 from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import replace
-from datetime import UTC, date, datetime, time, timedelta
+from datetime import date, datetime, time, timedelta
 from decimal import Decimal
 from threading import Event
 from typing import Any, cast
@@ -26,16 +26,13 @@ from pyracast.metering.models import (
     OfficialScheduleMapping,
 )
 from pyracast.metering.official_schedule_knowledge import record_knowledge
-from pyracast.method_forecasts import runtime
 from pyracast.method_forecasts.kgup_reads import kgup_forecast_days
-from pyracast.method_forecasts.models import MethodCheck, MethodSlotJob, SlotStatus
 from pyracast.method_forecasts.part_out import WHOLE_PLANT, DayWithoutLosses
 from pyracast.plants.capacity import Values
 from pyracast.plants.models import (
     GridLevel,
     LicenceKind,
     MeasurementBasis,
-    MethodIssue,
     Plant,
     PlantConfiguration,
     PlantRegime,
@@ -52,7 +49,7 @@ from tests.support.filed_plans import HOUR, filed_url, record_for, signed_in
 from tests.support.invariants import stored_again
 from tests.support.method_email import TODAY, TOMORROW, enroll_reminder, issue
 from tests.support.method_email import local_mail as local_mail
-from tests.support.method_issues import enroll, pending_slot
+from tests.support.method_issues import enroll
 from tests.support.notifications import SLOT
 from tests.support.official_schedule import automatic_mapping, record_basis, stored_snapshot
 from tests.support.production_changes import provider as production_provider
@@ -77,43 +74,6 @@ CLOSE = SLOT + 6 * HOUR + 30 * MINUTE
 INTRADAY_OPEN = SLOT + 9 * HOUR
 MIDNIGHT = datetime.combine(TOMORROW, time.min, TIMEZONE)
 YESTERDAY = TODAY - timedelta(days=1)
-
-
-def _slot(plant: Plant, slot_at: datetime) -> MethodSlotJob:
-    existing = MethodSlotJob.objects.filter(plant=plant, slot_at=slot_at).first()
-    if existing is not None:
-        return existing
-    return pending_slot(plant, slot_at)
-
-
-def _record_check(row: MethodIssue, finished_at: datetime | None = None) -> MethodCheck:
-    at = finished_at or row.issued_at
-    job = _slot(row.plant, row.reference_at)
-    return MethodCheck.objects.create(
-        job=job,
-        check_at=at,
-        started_at=at,
-        finished_at=at,
-        runs=[],
-        issued=[
-            {"day": row.target_date.isoformat(), "label": row.slot_at.astimezone(UTC).isoformat()}
-        ],
-        late_days=[],
-        meter_day_complete=True,
-    )
-
-
-def _publish(
-    site: Morning,
-    at: datetime,
-    power: float = 50,
-    *,
-    finished_at: datetime | None = None,
-    **kwargs: Any,
-) -> MethodIssue:
-    row = site.publish(at, power, **kwargs)
-    _record_check(row, finished_at or at)
-    return row
 
 
 def page(
@@ -191,9 +151,9 @@ def _official_plan(
 def test_before_gate_returns_current_alone_and_sent_mail_never_affects_selection(
     morning: Morning,
 ) -> None:
-    early = _publish(morning, READY, power=40)
+    early = morning.publish(READY, power=40)
     morning.sent(SLOT)
-    _publish(morning, CHANGE, power=46)
+    morning.publish(CHANGE, power=46)
     morning.at(CLOSE - EPS)
     before = page(morning, CLOSE - EPS)
     assert before["kgup_eligible"] is True
@@ -220,17 +180,17 @@ def test_before_gate_returns_current_alone_and_sent_mail_never_affects_selection
 def test_gate_plus_minus_one_microsecond_and_version_parity_with_livefc1(
     morning: Morning,
 ) -> None:
-    early = _publish(morning, READY, power=40)
+    early = morning.publish(READY, power=40)
     # Revision of an older round cannot promote it ahead of a newer eligible round.
     lowered_version(early, CLOSE - 2 * EPS, 1)
 
-    latest = _publish(morning, CLOSE - 5 * MINUTE, power=50)
+    latest = morning.publish(CLOSE - 5 * MINUTE, power=50)
     standing = lowered_version(latest, CLOSE - EPS, 1)
     lowered_version(latest, CLOSE, 2)
     lowered_version(latest, CLOSE + EPS, 3)
 
     # A round published at exact G is excluded; earlier standing round remains.
-    _publish(morning, CLOSE - 2 * MINUTE, power=60, finished_at=CLOSE)
+    morning.publish(CLOSE, power=60)
 
     data = page(morning, CLOSE + MINUTE)
     ref = data["reference"]
@@ -252,40 +212,30 @@ def test_gate_plus_minus_one_microsecond_and_version_parity_with_livefc1(
     assert shared.forecast[MIDNIGHT + 9 * HOUR] == 45
 
 
-def test_retry_late_job_provisional_malformed_and_partial_kgup_leave_current_intact(
+def test_late_provisional_malformed_and_partial_kgup_leave_current_intact(
     morning: Morning,
 ) -> None:
-    # Issue without publication evidence (retrying/failed job) -> no reference, current intact.
-    unverified = morning.publish(READY, power=40)
-    job = _slot(morning.facts.plant, unverified.reference_at)
-    runtime._wait_until(job, CLOSE, error="retry")
-    data = page(morning, CLOSE + MINUTE)
-    assert data["result"]["intervals"][9]["energy_mwh"] == 40
-    assert data["reference"] is None
-    runtime._end(job, SlotStatus.FAILED, CLOSE + MINUTE)
-    assert page(morning, CLOSE + 2 * MINUTE)["reference"] is None
-
     # Only late issue (published at exact G) -> no reference.
-    _publish(morning, CLOSE, power=44, finished_at=CLOSE)
+    morning.publish(CLOSE, power=44)
     late_page = page(morning, CLOSE + 3 * MINUTE)
     assert late_page["result"]["intervals"][9]["energy_mwh"] == 44
     assert late_page["reference"] is None
 
     # Partial pre-G forecast preserves valid hour 9 and keeps hour 10 as None.
-    _publish(morning, READY + 10 * MINUTE, power=50, partial=True)
+    morning.publish(READY + 10 * MINUTE, power=50, partial=True)
     hours = reference(morning, CLOSE + 4 * MINUTE, "kgup_forecast", READY + 10 * MINUTE)
     assert hours[9] == 50
     assert hours[10] is None
 
     # Provisional pre-G forecast suppresses comparison while keeping current intact.
-    prov = _publish(morning, READY + 20 * MINUTE, power=48)
+    prov = morning.publish(READY + 20 * MINUTE, power=48)
     stored_again(prov, diagnostics={"method": {"record_days": 2}})
     prov_page = page(morning, CLOSE + 5 * MINUTE)
     assert prov_page["result"]["intervals"][9]["energy_mwh"] == 44
     assert prov_page["reference"] is None
 
     # Malformed newer pre-G pick suppresses comparison without hiding current.
-    broken = _publish(morning, READY + 30 * MINUTE, power=47)
+    broken = morning.publish(READY + 30 * MINUTE, power=47)
     assert broken.payloads
     broken.payloads["60"]["intervals"] = "damaged"
     stored_again(broken)
@@ -302,8 +252,7 @@ def test_stops_partial_losses_and_cancellation_around_gate(
         WholeHour(50.0, (50.0,)) if i in (9, 10) else WholeHour(0.0, ()) for i in range(24)
     )
     whole = DayWithoutLosses(WholePlantDay(100.0, hours), (), 850.0)
-    row = issue(morning.facts, TOMORROW, READY, 50, stages={WHOLE_PLANT: whole.as_dict()})
-    _record_check(row, READY)
+    issue(morning.facts, TOMORROW, READY, 50, stages={WHOLE_PLANT: whole.as_dict()})
 
     # Full stop at 15:29 on hour 10, partial loss at 15:29 on hour 9.
     stop_before = morning.outage(
@@ -342,7 +291,7 @@ def test_stops_partial_losses_and_cancellation_around_gate(
 def test_confirmation_precedence_withdrawal_midday_publication_and_past_override(
     morning: Morning,
 ) -> None:
-    _publish(morning, READY, power=50)
+    morning.publish(READY, power=50)
     plant = morning.facts.plant
     actor = morning.system.member
 
@@ -383,7 +332,7 @@ def test_confirmation_precedence_withdrawal_midday_publication_and_past_override
 def test_gaps_no_overlap_never_admit_another_source_and_wrong_meter_or_basis(
     morning: Morning,
 ) -> None:
-    _publish(morning, READY, power=50)
+    morning.publish(READY, power=50)
     plant = morning.facts.plant
     # Wrong basis on published -> ignored, kgup_forecast stands.
     mapping = _official_plan(
@@ -481,7 +430,7 @@ def test_unlicensed_days_exclude_kgup_even_for_transmission_and_aggregator(
         revision=next_rev,
         recorded_at=READY,
     )
-    _publish(small, READY, power=0.04)
+    small.publish(READY, power=0.04)
 
     # files_plan elsewhere stays intact for transmission/aggregator,
     # while Forecast excludes unlicensed.
@@ -520,7 +469,7 @@ def test_unlicensed_days_exclude_kgup_even_for_transmission_and_aggregator(
 def test_isolation_sibling_plant_two_firms_sharing_code_support_and_access_loss(
     morning: Morning, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    _publish(morning, READY, power=50)
+    morning.publish(READY, power=50)
     morning.at(CLOSE - MINUTE)
     record_for(morning.facts.plant, morning.system.member, day=TOMORROW)
 
@@ -539,7 +488,7 @@ def test_isolation_sibling_plant_two_firms_sharing_code_support_and_access_loss(
     sibling_plant = Plant.objects.get(region=sibling_region)
     sibling_facts = enroll(sibling_sys, sibling_plant, monkeypatch)
     sibling = Morning(sibling_sys, sibling_facts, morning.schedule, monkeypatch)
-    _publish(sibling, READY, power=30)
+    sibling.publish(READY, power=30)
     assert reference(sibling, CLOSE, "kgup_forecast", READY)[9] == 30
 
     # Second authenticated firm sharing the same EIC code cannot see Firm 1's
@@ -549,7 +498,7 @@ def test_isolation_sibling_plant_two_firms_sharing_code_support_and_access_loss(
     eic = "40W000000000123A"
     PlantConfiguration.objects.filter(plant=morning.facts.plant).update(eic=eic)
     PlantConfiguration.objects.filter(plant=firm2.facts.plant).update(eic=eic)
-    _publish(firm2, READY, power=25)
+    firm2.publish(READY, power=25)
     assert reference(firm2, CLOSE, "kgup_forecast", READY)[9] == 25
 
     cross = signed_in(firm2_sys.member).get(
@@ -592,8 +541,8 @@ def test_isolation_sibling_plant_two_firms_sharing_code_support_and_access_loss(
 def test_quarters_and_hours_compare_the_same_local_hours_and_readings_failure(
     morning: Morning, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    _publish(morning, READY, hours=(4, 5), quarters=True)
-    _publish(morning, CLOSE + MINUTE, hours=(5, 4), quarters=True)
+    morning.publish(READY, hours=(4, 5), quarters=True)
+    morning.publish(CLOSE + MINUTE, hours=(5, 4), quarters=True)
 
     hourly = page(morning, CLOSE + 2 * MINUTE, 60)
     quarters = page(morning, CLOSE + 2 * MINUTE, 15)
@@ -609,8 +558,7 @@ def test_quarters_and_hours_compare_the_same_local_hours_and_readings_failure(
         raise OperationalError("readings timeout")
 
     monkeypatch.setattr(mod, "native_production_days", fail_readings)
-    today_issue = issue(morning.facts, TODAY, READY - 24 * HOUR, 40)
-    _record_check(today_issue, READY - 24 * HOUR)
+    issue(morning.facts, TODAY, READY - 24 * HOUR, 40)
     today_data = page(morning, SLOT + 3 * HOUR, day=TODAY)
     assert today_data["readings_unavailable"] is True
     assert today_data["actual_hours"] == []
@@ -624,7 +572,7 @@ def test_write_spanning_gate_with_two_connections_shows_commit_clock_limitation(
 ) -> None:
     """Two-connection test proving a transaction opened before G with committed_at < G is invisible
     to a reader at G until it commits after G, after which recorded timestamps include it."""
-    base = _publish(morning, READY, power=50)
+    base = morning.publish(READY, power=50)
     inserted, release = Event(), Event()
 
     def write_spanning_gate() -> None:
@@ -710,8 +658,7 @@ def test_today_actual_hours_returns_finished_complete_readings_and_flags_provisi
         candidate=card,
         decided_at=now_at - 2 * MINUTE,
     )
-    today_issue = issue(morning.facts, TODAY, READY - 24 * HOUR, 40)
-    _record_check(today_issue, READY - 24 * HOUR)
+    issue(morning.facts, TODAY, READY - 24 * HOUR, 40)
 
     data = page(morning, now_at, day=TODAY)
     assert data["readings_unavailable"] is False
@@ -731,7 +678,7 @@ def test_today_actual_hours_returns_finished_complete_readings_and_flags_provisi
 def test_damaged_reference_records_drop_only_the_reference(
     morning: Morning, caplog: pytest.LogCaptureFixture
 ) -> None:
-    _publish(morning, READY, power=44)
+    morning.publish(READY, power=44)
     stop = morning.outage(CLOSE - MINUTE, since=MIDNIGHT + 10 * HOUR, until=MIDNIGHT + 11 * HOUR)
     morning.cancel(stop, CLOSE + MINUTE)
     assert reference(morning, CLOSE + 2 * MINUTE, "kgup_forecast", READY)[10] == 0
@@ -754,24 +701,11 @@ def test_damaged_reference_records_drop_only_the_reference(
     )
     only_the_forecast_is_left("incident_revision")
 
-    IncidentRevision.objects.filter(pk=before.pk).update(snapshot=whole)
-    MethodCheck.objects.create(
-        job=MethodSlotJob.objects.get(methodcheck__isnull=False),
-        check_at=READY + MINUTE,
-        started_at=READY + MINUTE,
-        finished_at=READY + MINUTE,
-        runs=[],
-        issued=[{"day": TOMORROW.isoformat(), "label": ["damaged"]}],
-        late_days=[],
-        meter_day_complete=True,
-    )
-    only_the_forecast_is_left("method_check")
-
 
 def test_the_answer_names_its_own_moment_beside_the_cutoff_of_a_past_forecast(
     morning: Morning,
 ) -> None:
-    row = _publish(morning, READY, power=40)
+    row = morning.publish(READY, power=40)
     read_at = MIDNIGHT + 34 * HOUR
     past = page(morning, read_at)
     assert past["freshness"] == "archived"

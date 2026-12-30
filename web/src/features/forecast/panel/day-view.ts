@@ -501,7 +501,8 @@ function forecastDay(
             };
         },
     );
-    // The server says whether a forecast is complete; for what was filed the daylight hours do.
+    // As in the email and Excel, a forecast's total is that of its daylight hours; the server says
+    // whether it is complete.
     const forecastTotal = (
         figure: Parameters<typeof dayFigure>[0],
         valueOf: (hour: DayHour) => Energy | undefined,
@@ -509,7 +510,14 @@ function forecastDay(
         const { partial, noDaylight, energy } = dayFigure(figure);
         return partial || noDaylight
             ? null
-            : (dayTotal(hours, valueOf, steps, () => false) ?? energy ?? null);
+            : (dayTotal(
+                  hours.filter((hour) => lit.has(hour.startMs)),
+                  valueOf,
+                  steps,
+                  () => false,
+              ) ??
+                  energy ??
+                  null);
     };
     const same =
         reference !== null &&

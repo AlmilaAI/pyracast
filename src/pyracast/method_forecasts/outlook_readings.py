@@ -20,8 +20,9 @@ from pyracast.method_forecasts.readiness import (
 from pyracast.plants.compared_hours import actual_interval_evidence
 from pyracast.plants.day_overlays import without_false_zeros
 from pyracast.plants.history import OutlookReadings
+from pyracast.plants.incident_forecasts import KnownOutages
 from pyracast.plants.issue_choice import Chosen
-from pyracast.plants.models import Plant
+from pyracast.plants.models import MethodIssue, Plant
 from pyracast.plants.production import native_production_days, plant_today
 
 UNAVAILABLE = OutlookReadings(unavailable=True)
@@ -31,16 +32,16 @@ logger = logging.getLogger(__name__)
 
 
 def _today_actual_hours(
-    plant: Plant, day: date, now: datetime, shown: Chosen | None
+    plant: Plant, day: date, now: datetime, issue: MethodIssue, known: KnownOutages
 ) -> tuple[dict[str, object], ...]:
-    production = native_production_days(plant, day, day, now)
-    if not production.days:
+    current = issue.configuration_id == plant.current_configuration_id
+    (day_row,) = native_production_days(
+        plant, day, day, now, configuration=issue.configuration if current else None
+    ).days
+    if all(slot.effective is None for slot in day_row.slots):
         return ()
-    day_row = production.days[0]
     runs = every_false_zeros(plant.pk, now)
-    if runs:
-        overlays = {day: shown.known.stops} if shown is not None and shown.known.stops else {}
-        day_row = without_false_zeros(plant, {day: day_row}, runs, overlays)[day]
+    day_row = without_false_zeros(plant, {day: day_row}, runs, {day: known.stops})[day]
     norm_slots = tuple(
         replace(
             slot,
@@ -76,7 +77,6 @@ def outlook_readings(
 ) -> OutlookReadings:
     """Call it outside a transaction: once a read fails or takes too long, no other is tried."""
     issue = shown.issue if shown else None
-    is_today = target_date == plant_today(plant, now)
     if issue is None and not coming:
         return OutlookReadings()
     record = production_record(plant, now) if coming and issue else METERED
@@ -84,12 +84,8 @@ def outlook_readings(
         return UNAVAILABLE
 
     def read() -> OutlookReadings:
-        actual_hours = _today_actual_hours(plant, target_date, now, shown) if is_today else ()
         if shown is None or issue is None:
-            return OutlookReadings(
-                forecast_reasons=forecast_wait_reasons(plant, now, target_date),
-                actual_hours=actual_hours,
-            )
+            return OutlookReadings(forecast_reasons=forecast_wait_reasons(plant, now, target_date))
         by_upload = record.source is RecordSource.UPLOAD
         return OutlookReadings(
             latest_usable_day=safe_latest_usable_production_day(issue, shown.version),
@@ -98,7 +94,9 @@ def outlook_readings(
             and files_not_counted_yet(now).filter(plant=plant).exists(),
             old_production_day=record.old_day,
             forecast_reasons=shown_forecast_reasons(issue, shown.version) if coming else (),
-            actual_hours=actual_hours,
+            actual_hours=_today_actual_hours(plant, target_date, now, issue, shown.known)
+            if target_date == plant_today(plant, now)
+            else (),
         )
 
     return limited_read(

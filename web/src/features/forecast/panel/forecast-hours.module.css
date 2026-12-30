@@ -26,7 +26,7 @@
 }
 
 .gapMark.gapMark,
-.column.missing {
+.column.missing::after {
     background: repeating-linear-gradient(
         45deg,
         transparent 0 4px,
@@ -55,6 +55,12 @@
     text-overflow: ellipsis;
 }
 
+.scale,
+.hours {
+    color: var(--muted);
+    font-variant-numeric: tabular-nums;
+}
+
 .scale {
     display: flex;
     flex-direction: column;
@@ -62,8 +68,6 @@
     padding-right: var(--space-2);
     font-size: 11.5px;
     line-height: 1;
-    color: var(--muted);
-    font-variant-numeric: tabular-nums;
     user-select: none;
 }
 
@@ -131,28 +135,34 @@
     opacity: 0.42;
 }
 
-.column > .other {
+.column > :is(.other, .short) {
     position: absolute;
+    flex: none;
+    border-radius: 2px 2px 0 0;
+    pointer-events: none;
+}
+
+.column > .other {
     left: 22%;
     right: 22%;
     bottom: 0;
-    flex: none;
-    border-radius: 2px 2px 0 0;
     background: var(--amber-329-a20);
     border: 1px solid var(--amber-684);
     border-bottom: 0;
-    pointer-events: none;
+}
+
+/* Above the bars: a trial can lack an hour that the forecast has. */
+.column.missing::after {
+    content: "";
+    position: absolute;
+    inset: 0;
 }
 
 /* What the forecast lacks against what was filed, while it can still be changed. */
 .column > .short {
-    position: absolute;
     left: 2px;
     right: 2px;
-    flex: none;
     background: var(--amber-220);
-    border-radius: 2px 2px 0 0;
-    pointer-events: none;
 }
 
 .narrow .column > .short {
@@ -217,12 +227,12 @@
     margin-top: var(--space-1-25);
     font-size: 11px;
     text-align: center;
-    color: var(--muted);
-    font-variant-numeric: tabular-nums;
 }
 
-.section {
-    margin-top: var(--space-4);
+.section > :global(.table-scroll) {
+    margin: var(--space-4) 0 0;
+    border: 0;
+    border-radius: 0;
 }
 
 .table.table {
@@ -292,7 +302,6 @@
 
 .aligned.aligned thead th {
     padding: var(--space-1-5) var(--space-0-5) var(--space-2);
-    border-bottom: 1px solid var(--line);
 }
 
 .aligned.aligned th:first-child {

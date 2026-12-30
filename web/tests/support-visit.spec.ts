@@ -597,7 +597,11 @@ async function openScreen(
 ) {
     await page.goto(screen.path);
     await expect(
-        page.locator("main").getByText(screen.ready(language)).first(),
+        page
+            .locator("main")
+            .getByText(screen.ready(language))
+            .filter({ visible: true })
+            .first(),
     ).toBeVisible();
     if (screen.name === "Technical details") {
         const { panelCare } = (language === "en" ? enWorkspace : trWorkspace)

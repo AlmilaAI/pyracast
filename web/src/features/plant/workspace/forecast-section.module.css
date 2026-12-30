@@ -19,10 +19,6 @@
     }
 }
 
-.dayRow {
-    align-items: center;
-}
-
 .datePicker {
     display: inline-flex;
     align-items: center;

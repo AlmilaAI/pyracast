@@ -237,6 +237,7 @@ test("a day without plant configuration shows the empty forecast", async ({
     await page.route("**/plants/21/forecast/**", async (route) => {
         await route.fulfill({
             json: {
+                date: "2026-01-01",
                 timezone: region.timezone,
                 freshness: "missing",
                 forecast_reasons: [],
@@ -582,6 +583,7 @@ test("all-zero forecasts keep known zero values visible", async ({ page }) => {
     await page.route("**/api/**/forecast/**", (route) =>
         route.fulfill({
             json: {
+                date: "2026-01-01",
                 timezone: region.timezone,
                 freshness: "fresh",
                 result: {
@@ -693,6 +695,7 @@ test("mock contract: follows tenant pagination and keeps missing intervals visib
     await page.route(/\/api\/.*\/forecast\/\?/, async (route) =>
         route.fulfill({
             json: {
+                date: "2026-01-01",
                 timezone: region.timezone,
                 freshness: "fresh",
                 issue: {

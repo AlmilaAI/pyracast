@@ -5,6 +5,7 @@ import { MISSING } from "@/lib/format/number";
 import { useFormat } from "@/lib/format/use-format";
 import { useMediaQuery } from "@/ui/media-query";
 import { usePlantUnits } from "@/ui/plant-units";
+import { ScrollRegion } from "@/ui/scroll-region";
 import { forecastGapId, forecastHourId } from "./day-forecast";
 import { HourToggle } from "./hour-toggle";
 import type {
@@ -431,13 +432,15 @@ export function ForecastIntervals({
                 aligned={aligned}
             />
             <div className={`interval-section ${styles.section}`}>
-                <Table
-                    tableRef={tableRef}
-                    hours={hours}
-                    series={series}
-                    label={t("hourly_values")}
-                    time={time}
-                />
+                <ScrollRegion label={t("hourly_values")}>
+                    <Table
+                        tableRef={tableRef}
+                        hours={hours}
+                        series={series}
+                        label={t("hourly_values")}
+                        time={time}
+                    />
+                </ScrollRegion>
                 {hours.some((hour) =>
                     series.some((row) => row.isMissing(hour)),
                 ) && (

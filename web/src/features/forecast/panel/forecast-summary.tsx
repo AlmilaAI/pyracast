@@ -142,9 +142,11 @@ export function DayFigures({
                   { when: formatWhen(made.at) },
               )
             : null;
+    const hasFigures =
+        total != null || against.length > 0 || other?.total != null;
     return (
         <>
-            {(total != null || against.length > 0 || other?.total != null) && (
+            {hasFigures && (
                 <div className={`${styles.figs} day-totals`}>
                     <div
                         className={`${styles.figGroup} ${styles.figPrimary}${total == null ? "" : " day-total"}`}
@@ -246,6 +248,9 @@ export function DayFigures({
                 </button>
             )}
             <div className={styles.tags}>
+                {!hasFigures && version && (
+                    <span className="fine">{version}</span>
+                )}
                 {view.calculatedAfterwards && (
                     <Tag tone="neutral">{t("calculated_afterwards")}</Tag>
                 )}

@@ -5,11 +5,12 @@ from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import date, datetime, timedelta
 from functools import partial
-from typing import Literal
+from typing import Any, Literal
 
 from pyracast.epias import TIMEZONE as MARKET_ZONE
 from pyracast.incidents.evidence import (
     IncidentEvidence,
+    has_incident_revisions,
     plant_incident_revisions,
     select_incidents,
     select_incidents_from_revisions,
@@ -29,6 +30,7 @@ from pyracast.plants.method_outlook import provisional_record_days
 from pyracast.plants.models import MethodIssue, MethodIssueOrigin, MethodIssueVersion, Plant
 from pyracast.plants.plan_source import plan_submission_deadline
 from pyracast.plants.present_version import reserve
+from pyracast.plants.production import plant_today
 from pyracast.plants.standing_forecast import rounds_before
 
 type Status = Literal[
@@ -249,34 +251,39 @@ def kgup_forecast_days(
     check_copies: bool = False,
     allow_partial: bool = False,
 ) -> dict[date, KgupDay]:
-    issues = list(
+    outages_known_by = min(now, plan_submission_deadline(last) - datetime.resolution)
+    issues: list[Any] = list(
         live_issue_rounds(plant.pk, first, last, known_by=now)
         # What customers were told stands, by whichever method it was made.
         .filter(~reserve())
         .only("target_date", "reference_at", "slot_at", "issued_at")
+        .annotate(has_incidents=has_incident_revisions(plant.pk, outages_known_by))
     )
     standing = _standing(plant.pk, _rounds(issues), now, check_copies)
-    recalculated = set(
-        MethodIssue.objects.filter(
-            plant=plant,
-            origin=MethodIssueOrigin.RETROSPECTIVE,
-            target_date__range=(first, last),
-            issued_at__lte=now,
-        ).values_list("target_date", flat=True)
+    yesterday = plant_today(plant, now) - timedelta(days=1)
+    recalculated = (
+        set(
+            MethodIssue.objects.filter(
+                plant=plant,
+                origin=MethodIssueOrigin.RETROSPECTIVE,
+                target_date__range=(first, min(last, yesterday)),
+                issued_at__lte=now,
+            ).values_list("target_date", flat=True)
+        )
+        if first <= yesterday
+        else set()
     )
     single_day = first == last and not check_copies
     revisions: Mapping[int, Sequence[IncidentRevision]] = {}
     single_incidents: tuple[IncidentEvidence, ...] | None = None
-    if single_day:
-        if first in standing and not standing[first][0].late:
-            single_limit = min(now, plan_submission_deadline(first) - datetime.resolution)
+    if standing and issues[0].has_incidents:
+        if not single_day:
+            revisions = plant_incident_revisions(plant.pk, outages_known_by)
+        elif not standing[first][0].late:
             start, end = local_day_bounds(first, MARKET_ZONE.key)
-            single_incidents = select_incidents(plant.pk, start, end, single_limit)
-    elif standing:
-        revisions = plant_incident_revisions(
-            plant.pk, min(now, plan_submission_deadline(last) - datetime.resolution)
-        )
-    has_incidents = bool(single_incidents) or bool(revisions)
+            single_incidents = select_incidents(plant.pk, start, end, outages_known_by)
+    # None active is still an answer: a forecast can have counted an outage cancelled since.
+    has_incidents = single_incidents is not None or bool(revisions)
     picks = [row for rows in standing.values() for row in rows]
     bases = comparison_issues_by_id(
         plant.pk, {row.issue_id for row in picks}, with_overlay_fields=has_incidents

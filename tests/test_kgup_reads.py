@@ -1,5 +1,5 @@
 from copy import copy
-from datetime import UTC, datetime, time, timedelta
+from datetime import datetime, time, timedelta
 from decimal import Decimal
 from typing import Any
 
@@ -10,9 +10,7 @@ from pyracast.accounts.authorization import Member
 from pyracast.epias import TIMEZONE
 from pyracast.incidents.models import PlantIncident
 from pyracast.incidents.operations import finish_incident, save_incident
-from pyracast.method_forecasts import runtime
 from pyracast.method_forecasts.kgup_reads import KgupDay, kgup_forecast_days
-from pyracast.method_forecasts.models import MethodCheck, MethodSlotJob, SlotStatus
 from pyracast.plants.models import (
     RESERVE_FOR,
     IssueVersionReason,
@@ -20,11 +18,9 @@ from pyracast.plants.models import (
     MethodIssue,
     MethodIssueOrigin,
     MethodIssueVersion,
-    Plant,
 )
 from tests.support.domain import NOW
 from tests.support.invariants import stored_again
-from tests.support.method_issues import pending_slot
 from tests.support.series_reads import SeriesReads, local_day
 from tests.support.series_reads import series_reads_fixture as series_reads_fixture
 
@@ -38,46 +34,16 @@ def _local(offset: int, clock: time) -> datetime:
     return datetime.combine(local_day(offset), clock, TIMEZONE)
 
 
-def _slot(plant: Plant, slot_at: datetime) -> MethodSlotJob:
-    existing = MethodSlotJob.objects.filter(plant=plant, slot_at=slot_at).first()
-    if existing is not None:
-        return existing
-    return pending_slot(plant, slot_at)
-
-
-def _publish_check(issue: MethodIssue, finished_at: datetime) -> MethodCheck:
-    job = _slot(issue.plant, issue.reference_at)
-    return MethodCheck.objects.create(
-        job=job,
-        check_at=finished_at,
-        started_at=finished_at,
-        finished_at=finished_at,
-        runs=[],
-        issued=[
-            {
-                "day": issue.target_date.isoformat(),
-                "label": issue.slot_at.astimezone(UTC).isoformat(),
-            }
-        ],
-        late_days=[],
-        meter_day_complete=True,
-    )
-
-
 def _published_issue(
     read: SeriesReads,
     offset: int,
     *,
     slot_at: datetime | None = None,
     issued_at: datetime | None = None,
-    finished_at: datetime | None = None,
     **kwargs: Any,
 ) -> MethodIssue:
     at = slot_at or _local(offset - 1, time(9))
-    stamped = issued_at or at
-    row = read.issue(offset, slot_at=at, issued_at=stamped, **kwargs)
-    _publish_check(row, finished_at or stamped)
-    return row
+    return read.issue(offset, slot_at=at, issued_at=issued_at or at, **kwargs)
 
 
 def _incident(
@@ -164,8 +130,7 @@ def test_gate_boundary_round_precedence_and_version_cutoffs(series_reads: Series
         read,
         -1,
         slot_at=gate - 2 * MINUTE,
-        issued_at=gate - MINUTE,
-        finished_at=gate,
+        issued_at=gate,
         power_mw=40,
     )
 
@@ -198,47 +163,28 @@ def test_gate_boundary_round_precedence_and_version_cutoffs(series_reads: Series
     assert len(copies.alternatives) == 2
 
 
-def test_publication_evidence_retries_failed_and_late_jobs(series_reads: SeriesReads) -> None:
+def test_a_round_stands_from_the_moment_customers_can_see_it(series_reads: SeriesReads) -> None:
     read = series_reads
     offset = 36
     day = local_day(offset)
     gate = _local(offset - 1, time(15, 30))
     at = gate - HOUR
-    issue = read.issue(offset, slot_at=at, issued_at=at)
-    job = _slot(read.plant, at)
 
     def pick() -> KgupDay:
         return kgup_forecast_days(read.plant, day, day, gate + HOUR)[day]
 
-    # issued_at alone, retrying job, and failed job never establish publication evidence.
     assert pick().status == "missing"
-    runtime._wait_until(job, gate, error="retry")
-    assert pick().status == "missing"
-    runtime._end(job, SlotStatus.FAILED, gate)
-    assert pick().status == "missing"
+    # Prepared before the gate and visible only at it: the desk could not file from it.
+    read.issue(offset, slot_at=at, issued_at=gate)
+    assert pick().status == "live_late"
+    assert pick().selected is None
 
-    # Matching day check before G establishes evidence.
-    _publish_check(issue, gate - EPS)
-    assert pick().status == "live_on_time"
-    assert pick().available_at == gate - EPS
-
-    # Refresh finishing at exact G is late; earlier round stands.
-    later = at + 10 * MINUTE
-    read.issue(offset, slot_at=later, issued_at=later)
-    refresh_late = _slot(read.plant, later)
-    runtime._end(refresh_late, SlotStatus.SUCCEEDED, gate)
-    late_pick = pick()
-    assert late_pick.selected is not None
-    assert late_pick.selected.forecast_id == issue.pk
-
-    # Refresh finishing strictly before G supersedes.
-    last = at + 20 * MINUTE
-    newest = read.issue(offset, slot_at=last, issued_at=last)
-    runtime._end(_slot(read.plant, last), SlotStatus.SUCCEEDED, last + EPS)
-    selected = pick()
-    assert selected.selected is not None
-    assert selected.selected.forecast_id == newest.pk
-    assert selected.available_at == last + EPS
+    stood = read.issue(offset, slot_at=at + MINUTE, issued_at=gate - EPS)
+    chosen = pick()
+    assert chosen.status == "live_on_time"
+    assert chosen.selected is not None
+    assert chosen.selected.forecast_id == stood.pk
+    assert chosen.available_at == gate - EPS
 
 
 def test_partial_day_preserves_valid_hours_while_malformed_is_invalid(
@@ -318,17 +264,20 @@ def test_stops_losses_and_cancellation_around_gate_single_and_multi_day(
     assert single.forecast[noon + HOUR] == 24
 
 
-def test_excludes_reserves_older_methods_shadow_and_wrong_basis(series_reads: SeriesReads) -> None:
+def test_excludes_reserves_shadow_and_wrong_basis_but_no_older_method(
+    series_reads: SeriesReads,
+) -> None:
     read = series_reads
     day = local_day(-1)
-    base = _published_issue(read, -1, power_mw=20)
+    _published_issue(read, -1, power_mw=20)
 
     def newer(hour: int, **kwargs: Any) -> MethodIssue:
         at = _local(-2, time(hour))
         return _published_issue(read, -1, slot_at=at, issued_at=at, **kwargs)
 
     stored_again(newer(10), diagnostics={RESERVE_FOR: ["open-blend-v7"]})
-    stored_again(newer(11), version="open-blend-v6")
+    # What customers were told stands, by whichever method it was made.
+    older_method = stored_again(newer(11), version="open-blend-v6")
     stored_again(newer(12), origin=MethodIssueOrigin.SHADOW)
     wrong = newer(13)
     configuration = copy(wrong.configuration)
@@ -342,4 +291,4 @@ def test_excludes_reserves_older_methods_shadow_and_wrong_basis(series_reads: Se
     picked = kgup_forecast_days(read.plant, day, day, NOW)[day]
     assert picked.status == "live_on_time"
     assert picked.selected is not None
-    assert picked.selected.forecast_id == base.pk
+    assert picked.selected.forecast_id == older_method.pk
