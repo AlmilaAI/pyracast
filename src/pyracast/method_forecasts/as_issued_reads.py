@@ -131,7 +131,9 @@ def _false_zeros(
     }
 
 
-def _first_shown_at(plant_id: int, issues: Sequence[MethodIssue]) -> dict[int, datetime]:
+def publication_times(
+    plant_id: int, issues: Sequence[MethodIssue], *, require_evidence: bool
+) -> dict[int, datetime]:
     # A morning check or successful refresh job records the time of its write.
     references = {row.reference_at for row in issues}
     refreshes = {
@@ -146,6 +148,8 @@ def _first_shown_at(plant_id: int, issues: Sequence[MethodIssue]) -> dict[int, d
         ).values_list("slot_at", "finished_at")
     }
     checks = MethodCheck.objects.filter(job__plant_id=plant_id, job__slot_at__in=references)
+    if require_evidence:
+        checks = checks.filter(morning_phase("job__"))
     recorded = {
         (reference, day.get("label"), day.get("day")): finished
         for reference, finished, days in checks.order_by("-finished_at").values_list(
@@ -153,16 +157,19 @@ def _first_shown_at(plant_id: int, issues: Sequence[MethodIssue]) -> dict[int, d
         )
         for day in days
     }
-    return {
-        row.pk: max(
-            row.issued_at,
-            recorded.get(
-                (row.reference_at, row.slot_at.isoformat(), row.target_date.isoformat()),
-                refreshes.get(row.reference_at) or row.issued_at,
-            ),
+    shown = {}
+    for row in issues:
+        finished = recorded.get(
+            (row.reference_at, row.slot_at.isoformat(), row.target_date.isoformat()),
+            refreshes.get(row.reference_at),
         )
-        for row in issues
-    }
+        if finished is not None or not require_evidence:
+            shown[row.pk] = max(row.issued_at, finished or row.issued_at)
+    return shown
+
+
+def _first_shown_at(plant_id: int, issues: Sequence[MethodIssue]) -> dict[int, datetime]:
+    return publication_times(plant_id, issues, require_evidence=False)
 
 
 @dataclass(frozen=True, slots=True)
