@@ -21,7 +21,7 @@ class LeftOut:
     clock: ClockMask | None = None
 
     def learning(self, rows: Sequence[Measurement]) -> tuple[Measurement, ...]:
-        return tuple(row for row in rows if not self.clock or not self.clock.excludes(row))
+        return self.clock.learning(rows) if self.clock else tuple(rows)
 
     @property
     def spans(self) -> tuple[Span, ...]:
@@ -56,7 +56,7 @@ def stood_hours(
     if _stands_since(since, stops, meter):
         # Without the older zeros too, a plant that stands for days is forecast far too high.
         return ()
-    touched = _hours_touched(stop.span for stop in stops)
+    touched = hours_touched(stop.span for stop in stops)
     corrected = [hour for hour in producing if hour in touched]
     return tuple(
         part
@@ -67,7 +67,7 @@ def stood_hours(
 
 
 def without_hours(meter: Sequence[Measurement], stops: Iterable[Span]) -> list[Measurement]:
-    standing = _hours_touched(stops)
+    standing = hours_touched(stops)
     return [hour for hour in meter if hour.starts_at not in standing]
 
 
@@ -97,7 +97,7 @@ def _hour_of(moment: datetime) -> datetime:
     return moment.astimezone(UTC).replace(minute=0, second=0, microsecond=0)
 
 
-def _hours_touched(spans: Iterable[Span]) -> frozenset[datetime]:
+def hours_touched(spans: Iterable[Span]) -> frozenset[datetime]:
     touched = set()
     for start, end in spans:
         hour = _hour_of(start)

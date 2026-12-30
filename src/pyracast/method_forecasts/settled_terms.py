@@ -102,6 +102,9 @@ class Treatment(StrEnum):
     LEFT_OUT = "left_out"
 
 
+READ_IN_SETTLED_TERMS = frozenset({Treatment.SETTLED_TERMS, Treatment.CLOCK_ONLY})
+
+
 def in_the_dark(energy: FloatArray, daylight: FloatArray) -> Mask:
     """Days with more than a tenth of their energy in hours wholly outside daylight."""
     sunrise, sunset = daylight[:, :1], daylight[:, 1:]

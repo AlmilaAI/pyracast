@@ -1,6 +1,10 @@
 """Read-only access to stored satellite GHI observations for stop verification."""
 
+from collections import defaultdict
+from collections.abc import Mapping
 from datetime import date, datetime, timedelta
+from statistics import median
+from zoneinfo import ZoneInfo
 
 from pyracast.hosted_weather.satellite_light import light_days, light_hours
 from pyracast.openmeteo.series import Point
@@ -18,3 +22,17 @@ def stored_satellite_light(
     for row in rows.values():
         hours.update(light_hours(row))
     return hours
+
+
+def stored_light_of_days(
+    latitude: float, longitude: float, zone: str, first: date, last: date
+) -> Mapping[date, float]:
+    """W m-2 h of each local day that a satellite saw: the sum of its hours, each the median of
+    the satellites that saw it."""
+    days: defaultdict[date, float] = defaultdict(float)
+    hours = stored_satellite_light(latitude, longitude, first - timedelta(days=1), last)
+    for start, seen in hours.items():
+        known = [value for value in seen if value is not None]
+        if known:
+            days[start.astimezone(ZoneInfo(zone)).date()] += median(known)
+    return days

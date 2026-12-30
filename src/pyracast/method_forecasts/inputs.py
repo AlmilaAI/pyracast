@@ -114,11 +114,12 @@ from .centre_weather import (
     read_source,
     sources_of,
 )
-from .clock_evidence import ClockMask, Sun, clock_mask
+from .clock_evidence import ClockMask, Sun
 from .gate import HOUR, cycle_at, history_candidates, horizons, slot_day
+from .learnt_readings import LiveReadings, MeterAtPlant, learning_mask
 from .models import RetrospectiveRequest
 from .part_out import LossesOnDays
-from .standing_hours import LeftOut, stood_hours, without_hours
+from .standing_hours import LeftOut, hours_touched, stood_hours, without_hours
 
 # Recorded together; an issue made before them holds neither and reads outages by receipt time.
 _READ_PINS = ("incident_revision_ids", "facts_sha256")
@@ -1015,6 +1016,7 @@ def _learning(
     pinned_clock: ClockMask | None,
     stops_known_at: datetime | None,
     read_through: date | None,
+    live_readings: LiveReadings,
 ) -> _Learning:
     left, ordinary = _ordinary_learning(
         site, window, rows, recorded, stops_known_at or window.cutoff
@@ -1023,20 +1025,19 @@ def _learning(
     masks: dict[date, ClockMask | None] = {}
     mask = pinned_clock or left.clock
     if evidence.paired and site.plant.timezone == "Europe/Istanbul":
-        location = site.plant.site
+        meter = MeterAtPlant(
+            site.facts.plant_id,
+            evidence.paired,
+            capacity_rows(site.capacity),
+            site.plant.site,
+            hours_touched(left.spans),
+            work.sun,
+        )
         by_end: dict[date, ClockMask | None] = {}
         for day in days:
             through = last_meter_day(site.slot, site.plant.timezone, day, read_through=read_through)
             if through not in by_end:
-                by_end[through] = clock_mask(
-                    evidence.paired,
-                    capacity_rows(site.capacity),
-                    location.latitude,
-                    location.longitude,
-                    through,
-                    window.cutoff,
-                    work.sun,
-                )
+                by_end[through] = learning_mask(meter, through, window.cutoff, live_readings)
             masks[day] = by_end[through]
         if len(by_end) == 1 or not any(masks.values()):
             mask = next(iter(by_end.values()), None)
@@ -1066,6 +1067,7 @@ def _meter_history(
     days: tuple[date, ...],
     stops_known_at: datetime | None,
     read_through: date | None,
+    live_readings: LiveReadings,
 ) -> _MeterHistory:
     if snapshot_ids is None and meter_evidence_id_cutoff is None:
         configurations, meter_evidence_id_cutoff = meter_configuration_snapshot(
@@ -1109,6 +1111,7 @@ def _meter_history(
         pinned_clock,
         stops_known_at,
         read_through,
+        live_readings,
     )
     left_out = selection.left_out
     snapshot_pins = evidence.snapshot_ids or {
@@ -1150,7 +1153,11 @@ def _meter_history(
         pins,
         selection.ordinary if snapshot_ids is None else (),
         selection.clock_by_day,
-        filed_hours(evidence, *local_day_bounds(read_through, site.plant.timezone), meter_policy)
+        filed_hours(
+            left_out.clock.filed(evidence.filed) if left_out.clock else evidence.filed,
+            *local_day_bounds(read_through, site.plant.timezone),
+            meter_policy,
+        )
         if read_through is not None and snapshot_ids is None
         else None,
     )
@@ -1195,6 +1202,7 @@ class _PrepareOptions(TypedDict, total=False):
     measurement_selection_policy: str
     max_meter_end: datetime | None
     read_through: date | None
+    live_readings: LiveReadings
     recorded_left_out: LeftOut | None
     pinned_clock: ClockMask | None
     stops_known_at: datetime | None
@@ -1305,6 +1313,7 @@ def _prepare_base(
         days=days,
         stops_known_at=options.get("stops_known_at"),
         read_through=read_through,
+        live_readings=options.get("live_readings", LiveReadings.BY_RULE),
     )
     meter = tuple(
         sorted(
