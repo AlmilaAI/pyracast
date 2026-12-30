@@ -39,7 +39,7 @@
   <text x="598" y="223" class="t-w" font-size="13" text-anchor="middle">Lisans bedeli yok</text>
   <text x="50" y="250" class="t-b" font-size="15">Brüt: min(%90 × YEKDEM, PTF) · Dağıtım kesintisi: 656,01 TL/MWh (LÜ-2)</text>
   <text x="50" y="273" class="t-w" font-size="15">PTF = 0 saatinde satış yapılırsa: MWh başına −656,01 TL net nakit çıkışı</text>
-  <text x="50" y="293" class="t-m" font-size="13">Aynı ölçüm noktasında mahsuplaşma sonrası tüm fazla satılır · Farklı noktada 2027 limiti bekleniyor</text>
+  <text x="50" y="293" class="t-m" font-size="13">2027'de mahsuplaşmadan kalan fazlanın tamamı satılır</text>
 
   <!-- Option 2: Toplayıcı (LÜY Ek 2) -->
   <rect x="28" y="316" width="664" height="106" rx="10" fill="#FFFFFF" stroke="#E8D8BE" stroke-width="1.5"/>
@@ -62,5 +62,5 @@
   <text x="50" y="534" class="t-m" font-size="13">Karşılığında: tek seferlik geçiş bedeli (≤%30 BYT, EPDK bekleniyor) + KGÜP, KÜPST, dengesizlik</text>
 
   <!-- Footer -->
-  <text x="28" y="572" class="t-m" font-size="11">Kaynak: 11415 sayılı Cumhurbaşkanı Kararı, EPDK 14461/14671/14681, 7599 s. Kanun, LÜY Ek 2, Toplayıcılık Yön. md. 9–10.</text>
+  <text x="28" y="572" class="t-m" font-size="11">Kaynak: 11415 sayılı Cumhurbaşkanı Kararı, EPDK 14461/14681/15199, 7599 s. Kanun, LÜY Ek 2, Toplayıcılık Yön. md. 9–10.</text>
 </svg>

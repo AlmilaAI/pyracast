@@ -4,8 +4,8 @@ description: "1 Ocak 2027'de GES'ler için değişenler: gün öncesinde 7.500, 
 market: TR
 language: tr
 published: "2026-12-26"
-updated: "2026-12-30"
-checked: "2026-12-30"
+updated: "2026-12-31"
+checked: "2026-12-31"
 sources:
   - fines2027Notice
   - transparencyRegulation
@@ -27,7 +27,8 @@ sources:
   - sktt2026Decision
   - sktt2027Decision
   - unlicensedAfterTenYearsDecree
-  - unlicensed2026SaleDecision
+  - unlicensed2027SaleDecision
+  - unlicensedFees2027Decision
   - nettingDecision
   - nettingAmendmentDecember2026
   - meterInspectionAmendment
@@ -77,7 +78,7 @@ next:
 | Grup sınırı | {rule:imbalance.groupLimit@2026-12-31} | {rule:imbalance.groupLimit@2027-01-01} |
 | Depolamasız lisanslı GES toleransı | {rule:kupst.tolerance.licensed} | {rule:kupst.tolerance.licensed} |
 | {rule:balancing.quarterHour@2028-01-01} uzlaştırma | Yok | {from:balancing.quarterHour} tarihine ertelendi |
-| 10 yılı dolan lisanssız, ayrı sayaç noktası | Fazlanın tamamı satılır | Limit belli değil |
+| 10 yılı dolan lisanssız, ayrı sayaç noktası | Fazlanın tamamı satılır | Fazlanın tamamı satılır |
 
 ## Arızayı {rule:dbp.reportWindow@2027-01-01} içinde açıklayın {% #ariza-bildirimi %}
 
@@ -152,13 +153,24 @@ Tüketim yerinizde 2026 veya 2027 yıllık tüketimi {rule:consumer.eligibleLimi
 
 Konutlarda Son Kaynak Tedarik Tarifesi yıllık sınırı {rule:sktt.residentialLimit@2026-12-31} yerine {rule:sktt.residentialLimit@2027-01-01} oluyor. Çatısında GES olan evler de bu sınıra tabidir. İkili anlaşmanız yoksa sınıra ilk kez ulaştığınız ayı izleyen üçüncü ayın başında yüksek tüketim tarifesine geçersiniz. 2026 tüketiminiz de hesaba katılır. Ticarethane ve sanayide sınır {rule:sktt.otherLimit@2027-01-01} olarak kalıyor.
 
-On yılı dolan santraliniz tüketim tesisinizden farklı ölçüm noktasındaysa Resmî Gazete'yi izleyin. 2026'da ihtiyaç fazlasının tamamı satılabiliyor. 30 Aralık'a kadar 2027 için bir limit yayımlanmadı. Limit gelirse aşan üretim YEKDEM'e bedelsiz katkı sayılır.
+On yılı dolan santraliniz tüketim tesisinizden farklı ölçüm noktasındaysa 2027'de de ihtiyaç fazlasının tamamını satabilirsiniz.
+
+2027'nin yıllık işletim bedelini iki ayrı yere, temmuz ve aralık aylarının son iş gününe kadar ödersiniz. Santral yıl içinde devreye girdiyse yalnız işletmede olduğu aylar sayılır.
+
+| Kurulu güç (üst sınır dâhil) | Şebeke işletmecisine | Görevli tedarik şirketine |
+| --- | ---: | ---: |
+| 50 kW'a kadar | 0 TL | 0 TL |
+| 50–250 kW | 12.039 TL | 8.610 TL |
+| 250 kW–5 MW | 24.077 TL | 17.220 TL |
+| 5 MW üzeri | 48.151 TL | 34.438 TL |
 
 {% source rule="kupst.tolerance.unlicensedTransmission" /%}
 {% source rule="consumer.eligibleLimit" /%}
 {% source rule="sktt.residentialLimit" /%}
 {% source doc="unlicensedAfterTenYearsDecree" article="madde 2/1 (b)" /%}
-{% source doc="unlicensed2026SaleDecision" article="karar metni" /%}
+{% source doc="unlicensed2027SaleDecision" article="karar metni" /%}
+{% source doc="unlicensedFees2027Decision" article="15217-6 ve 15217-7 sayılı kararlar" /%}
+{% source doc="unlicensedRegulation" article="madde 36/2" /%}
 {% source doc="nettingDecision" article="madde 5, 6/3 (a) ve 7" /%}
 {% source doc="nettingAmendmentDecember2026" article="madde 2–3" /%}
 
