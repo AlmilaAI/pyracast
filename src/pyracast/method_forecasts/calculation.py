@@ -58,10 +58,7 @@ class Calculation:
     def lag_on(self, day: date) -> int:
         if self.read_through is None:
             return METER_LAG_DAYS
-        lag = (day - self.read_through).days
-        if not 0 < lag < METER_LAG_DAYS:
-            raise ValueError("Invalid newest day of readings.")
-        return lag
+        return (day - self.read_through).days
 
     def record(self, day: date) -> dict[str, object]:
         if not self.corrected:

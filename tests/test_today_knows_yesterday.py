@@ -12,6 +12,7 @@ from django.conf import LazySettings
 from django.contrib.auth.models import User
 from django.core.management import call_command
 from django.core.management.base import CommandError
+from django.db import OperationalError
 from django.utils import timezone
 from dramatiq.brokers.stub import StubBroker
 
@@ -23,7 +24,7 @@ from pyracast.method_forecasts import issue, kept_past, past_schedule
 from pyracast.method_forecasts.forecast_update_reconcile import reconcile_forecast_updates
 from pyracast.method_forecasts.forecast_update_runtime import deliver_forecast_update
 from pyracast.method_forecasts.forecast_update_scope import recorded_meter_window_end
-from pyracast.method_forecasts.inputs import recorded_call, recorded_inputs_match
+from pyracast.method_forecasts.inputs import Prepared, recorded_call, recorded_inputs_match
 from pyracast.method_forecasts.issue_basis import _basis_with_rows
 from pyracast.method_forecasts.models import KeptPast, MethodSlotJob
 from pyracast.method_forecasts.past_preparation import prepare_plant
@@ -36,10 +37,12 @@ from pyracast.plants.capacity import assumed_array_for_mounting, capacity_rows
 from pyracast.plants.models import (
     ForecastUpdateState,
     MethodIssue,
+    MethodIssueRefusal,
     Plant,
     ProductionObservation,
     wake_forecast_updates,
 )
+from pyracast.shared_correction.centre_light import CentreWeather
 from pyracast.weather_centres.models import CentreRun
 from pyracast.weather_centres.runs import (
     Run,
@@ -149,14 +152,18 @@ def _dispatch(monkeypatch: pytest.MonkeyPatch, at: datetime) -> None:
     assert not dict(phases(register_actors(StubBroker()), at))["method"]().error
 
 
-def _round(
-    plant: Plant, monkeypatch: pytest.MonkeyPatch, run: Run, at: datetime, day: date = TODAY
-) -> MethodIssue:
-    """The forecast of the day that the arrival of a run brings."""
+def _due(plant: Plant, monkeypatch: pytest.MonkeyPatch, run: Run, at: datetime) -> MethodSlotJob:
+    """The round that the arrival of a run brings."""
     held = CentreRun.objects.filter(source=run.source, starts_at=run.starts_at, day=run.day)
     _arrive(list(held) or keep(SITE, run, share=lambda _: 0.2), at - 10 * MINUTE)
     _dispatch(monkeypatch, at)
-    job = MethodSlotJob.objects.filter(plant=plant, slot_at__gt=REFERENCE).latest("slot_at")
+    return MethodSlotJob.objects.filter(plant=plant, slot_at__gt=REFERENCE).latest("slot_at")
+
+
+def _round(
+    plant: Plant, monkeypatch: pytest.MonkeyPatch, run: Run, at: datetime, day: date = TODAY
+) -> MethodIssue:
+    job = _due(plant, monkeypatch, run, at)
     assert deliver_method_issue(job.pk)
     row = MethodIssue.objects.filter(plant=plant, target_date=day).latest("slot_at")
     assert row.reference_at == job.slot_at
@@ -303,6 +310,75 @@ def test_a_refused_yesterday_leaves_the_forecast_as_it_was(
     assert recorded_inputs_match(row, recorded_call(row).prepare())
 
 
+def _unreadable_runs(patched: pytest.MonkeyPatch) -> None:
+    read = Prepared.centre
+
+    def centre(prepared: Prepared, day: date, version: str) -> CentreWeather:
+        if prepared.read_through:
+            raise ValueError("A run that cannot be read.")
+        return read(prepared, day, version)
+
+    patched.setattr(Prepared, "centre", centre)
+
+
+def _judging_fails(patched: pytest.MonkeyPatch, error: Exception) -> None:
+    def judged(prepared: Prepared, day: date) -> None:
+        if prepared.read_through:
+            raise error
+
+    patched.setattr(issue, "judgement", judged)
+
+
+@pytest.mark.parametrize(
+    "break_it", [_unreadable_runs, lambda patched: _judging_fails(patched, RuntimeError("fault"))]
+)
+def test_a_fault_with_yesterday_costs_today_no_forecast(
+    plant: Plant, monkeypatch: pytest.MonkeyPatch, break_it: Callable[[pytest.MonkeyPatch], None]
+) -> None:
+    monkeypatch.setattr(timezone, "now", lambda: REFERENCE - HOUR)
+    _file(plant)
+    with monkeypatch.context() as patched:
+        break_it(patched)
+        row = _first_round(plant, patched)
+
+    assert _judged(row) == "failed"
+    assert _figures(row) == _figures(_without_the_switch(plant, monkeypatch))
+
+
+def test_a_round_that_lost_the_database_asks_yesterday_again(
+    plant: Plant, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    run_morning_schedule(plant, monkeypatch)
+    _file(plant)
+    job = _due(plant, monkeypatch, morning_run(TODAY), FIRST_ROUND)
+    rounds = MethodIssue.objects.filter(plant=plant, slot_at__gt=REFERENCE, target_date=TODAY)
+    with monkeypatch.context() as patched:
+        _judging_fails(patched, OperationalError("gone"))
+        deliver_method_issue(job.pk)
+    assert not rounds.exists()
+
+    job.refresh_from_db()
+    monkeypatch.setattr(timezone, "now", lambda: job.available_at)
+    deliver_method_issue(job.pk)
+
+    assert _judged(rounds.get()) is None
+
+
+def test_a_plant_whose_readings_began_yesterday_has_too_few_and_no_fault(
+    plant: Plant, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    run_morning_schedule(plant, monkeypatch)
+    _unfile(NOON - 400 * DAY, local_day_bounds(YESTERDAY, plant.region.timezone)[0])
+    _file(plant)
+    job = _due(plant, monkeypatch, morning_run(TODAY), FIRST_ROUND)
+
+    deliver_method_issue(job.pk)
+
+    job.refresh_from_db()
+    assert (job.status, job.last_error) == ("no_new_run", "short_meter_history")
+    assert "method_version_failed" not in caplog.text
+
+
 @pytest.mark.parametrize("halves", [False, True])
 def test_a_whole_yesterday_teaches_today_and_its_record_says_so(
     plant: Plant, monkeypatch: pytest.MonkeyPatch, halves: bool
@@ -437,6 +513,27 @@ def test_an_outage_of_yesterday_entered_at_noon_keeps_what_the_round_knew(
         assert [step["power_mw"] for step in version.steps] != _powers(row)
 
 
+@pytest.mark.parametrize("recorded", ["soon", (TODAY - 5 * DAY).isoformat()])
+def test_an_outage_cannot_update_a_round_whose_newest_day_is_damaged(
+    plant: Plant, monkeypatch: pytest.MonkeyPatch, recorded: str
+) -> None:
+    monkeypatch.setattr(timezone, "now", lambda: REFERENCE - HOUR)
+    _file(plant)
+    row = _first_round(plant, monkeypatch)
+    calculation = row.inputs["calculation"] | {"read_through": recorded}
+    stored_again(row, inputs=row.inputs | {"calculation": calculation})
+    noon = REFERENCE + 3 * HOUR
+    monkeypatch.setattr(timezone, "now", lambda: noon)
+    _stop(plant, NOON - 20 * DAY, NOON - 20 * DAY + 4 * HOUR)
+    reconcile_forecast_updates(noon)
+    for state in ForecastUpdateState.objects.filter(plant=plant).order_by("pk"):
+        deliver_forecast_update(state.pk, bypass_admission=True)
+
+    assert MethodIssueRefusal.objects.get().issue == row
+    assert MethodIssueRefusal.objects.get().reason == "inputs_mismatched"
+    assert not row.versions.exists()
+
+
 def _on_two_axes(plant: Plant) -> None:
     (row,) = capacity_rows(capacity_of(plant))
     replace_capacity_rows(plant, (replace(row, arrays=(assumed_array_for_mounting("dual_axis"),)),))
@@ -504,7 +601,7 @@ def test_a_refused_yesterday_is_not_kept_and_stops_no_other_past(
     assert _kept(plant, FIRST_ROUND - MINUTE, monkeypatch) == ordinary
 
 
-def _compared() -> tuple[list[dict[str, Any]], str, bool]:
+def _compared(*options: str) -> tuple[list[dict[str, Any]], str, bool]:
     """Its lines, its summary and whether it ended well."""
     operator = User.objects.get(is_superuser=True)
     out, summary, well = StringIO(), StringIO(), True
@@ -514,6 +611,7 @@ def _compared() -> tuple[list[dict[str, Any]], str, bool]:
             f"--username={operator.username}",
             f"--from={TODAY}",
             f"--to={TODAY}",
+            *options,
             stdout=out,
             stderr=summary,
         )
@@ -554,11 +652,40 @@ def test_the_comparison_gives_stored_rounds_again_beside_the_other_forecast(
     assert sum(hour["ordinary_mw"] for hour in knowing["hours"]) > sum(_powers(second))
     assert all(line["reproduced"] and line["inputs_match"] for line in (refused, knowing))
     assert "yesterday: {'missing': 1, 'used': 1}" in summary
+    assert _compared("--plant-id=0")[0] == []
 
     assert second.steps
     steps = [step | {"power_mw": step["power_mw"] / 2} for step in second.steps]
     stored_again(second, steps=steps)
     assert not _compared()[2]
+
+
+def test_the_comparison_says_what_an_ordinary_round_would_have_said_with_yesterday(
+    plant: Plant, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(timezone, "now", lambda: REFERENCE - HOUR)
+    _file(plant, share=0.6)
+    knowing = _first_round(plant, monkeypatch)
+    ordinary = _without_the_switch(plant, monkeypatch)
+    monkeypatch.setattr(timezone, "now", lambda: FIRST_ROUND + DAY)
+    source = meter_source(plant, _owner(plant))
+    configuration = plant.current_configuration
+    assert configuration is not None
+    half: list[str | None] = [*["1"] * 12, *[None] * 12]
+    files = [
+        acquisition((configuration, source), day=YESTERDAY, minute=minute, values=values)
+        for minute, values in enumerate((half, half, None))
+    ]
+
+    (line,), _, well = _compared()
+
+    assert (line["knew_yesterday"], line["why_refused"], well) == (False, None, True)
+    assert [hour["ordinary_mw"] for hour in line["hours"]] == _powers(ordinary)
+    assert [hour["knowing_mw"] for hour in line["hours"]] == _powers(knowing)
+    assert [(datetime.fromisoformat(at), hours) for at, hours in line["files_of_yesterday"]] == [
+        (files[0].available_at, 12),
+        (files[2].available_at, 24),
+    ]
 
 
 def test_the_comparison_fails_without_the_ordinary_forecast(

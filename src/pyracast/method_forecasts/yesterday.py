@@ -4,6 +4,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from enum import StrEnum
+from typing import cast
 
 import numpy as np
 
@@ -118,9 +119,8 @@ def judgement(prepared: Prepared, day: date) -> Callable[[DayPast], None] | None
         return None
 
     def accept(past: DayPast) -> None:
-        if past.last_days is None:
-            raise YesterdayRefusedError(Refusal.NO_FORECAST)
-        if why := _refusal(past.last_days, _filed_shares(prepared, day)):
+        last_days = cast(LastDays, past.last_days)  # `may_teach` asks no version without them
+        if why := _refusal(last_days, _filed_shares(prepared, day)):
             raise YesterdayRefusedError(why)
 
     return accept

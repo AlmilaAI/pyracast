@@ -5,6 +5,7 @@ from collections import Counter
 from collections.abc import Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
+from typing import cast
 from zoneinfo import ZoneInfo
 
 from django.db.models import Prefetch
@@ -140,7 +141,11 @@ def _prepared_again(
 def _ordinary(row: MethodIssue, call: RecordedCall, shared: SharedWork) -> Powers:
     prepared = _prepared_again(call, row.target_date, None, shared)
     (again,) = issues.compute_rows(
-        call.site, _configuration(row), prepared, lambda: 0.0, label=row.slot_at
+        call.site,
+        cast(PlantConfiguration, row.configuration),
+        prepared,
+        lambda: 0.0,
+        label=row.slot_at,
     )
     if again.status != MethodIssueStatus.ISSUED or again.diagnostics.get(FAILED_VERSIONS):
         raise ValueError("The forecast without yesterday was not calculated.")
@@ -155,15 +160,13 @@ def _knowing(row: MethodIssue, call: RecordedCall, shared: SharedWork) -> Powers
     if why := yesterday.unreadable(prepared):
         return why.value
     again = issues.row_that_knows_yesterday(
-        call.site, _configuration(row), prepared, lambda: 0.0, label=row.slot_at
+        call.site,
+        cast(PlantConfiguration, row.configuration),
+        prepared,
+        lambda: 0.0,
+        label=row.slot_at,
     )
     return _powers(again) if isinstance(again, MethodIssue) else again.value
-
-
-def _configuration(row: MethodIssue) -> PlantConfiguration:
-    if row.configuration is None:
-        raise ValueError("A live forecast has a plant configuration.")
-    return row.configuration
 
 
 def _readings(row: MethodIssue, now: datetime) -> dict[datetime, float]:
@@ -174,7 +177,7 @@ def _readings(row: MethodIssue, now: datetime) -> dict[datetime, float]:
         start,
         end,
         now,
-        measurement_basis=_configuration(row).measurement_basis,
+        measurement_basis=cast(PlantConfiguration, row.configuration).measurement_basis,
     )
     return {hour.starts_at: hour.energy_mwh for hour in hours}
 
@@ -219,7 +222,8 @@ def compared_round(row: MethodIssue, now: datetime, shared: SharedWork) -> Compa
         knowing = answer
     readings = _readings(row, now)
     cap = method_cap_mw(
-        covering(capacity_rows(row.capacity), day), _configuration(row).measurement_basis
+        covering(capacity_rows(row.capacity), day),
+        cast(PlantConfiguration, row.configuration).measurement_basis,
     )
     return ComparedRound(
         issue_id=row.pk,
