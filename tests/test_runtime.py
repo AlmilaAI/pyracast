@@ -10,6 +10,7 @@ from django.conf import LazySettings
 from django.core.management import CommandError, call_command
 
 from pyracast.background import broker as broker_module
+from pyracast.background.draining import DRAINING
 from pyracast.background.failures import PhaseOutcome
 from pyracast.method_forecasts.background_admission import BackgroundKind, CycleAdmission
 from pyracast.retention import SWEEP_BATCH, Retention
@@ -302,6 +303,7 @@ def test_worker_command_closes_broker_when_stopping_fails(monkeypatch: pytest.Mo
         call_command("worker")
 
     broker.close.assert_called_once()
+    assert not DRAINING.is_set()
 
 
 @pytest.mark.parametrize("interval", [float("nan"), float("inf"), -float("inf")])
