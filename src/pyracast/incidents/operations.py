@@ -626,18 +626,24 @@ def settle_past_price_calls(plant: Plant, period: Span, past: PastPriceStops) ->
     zone = ZoneInfo(plant.region.timezone)
     held = _held_price_calls(plant, *period)
     was_told = {row.pk for row, _ in held if row.planned and row.created_at < row.starts_at}
-    decided = hours_people_decided(plant.pk, *period, observed=True)
-    told_before = [
-        (row.starts_at, cast(datetime, row.ends_at)) for row, _ in held if row.pk in was_told
-    ]
+    settled = merge_spans(
+        [
+            *hours_people_decided(plant.pk, *period, observed=True),
+            *(
+                (row.starts_at, cast(datetime, row.ends_at))
+                for row, _ in held
+                if row.pk in was_told
+            ),
+        ]
+    )
     wanted = {
         (True, run.starts_at, run.ends_at): (run, stated_at)
         for call, stated_at in past.told
-        for run in call.runs(decided)
+        for run in call.runs(settled)
     } | {
         (False, run.starts_at, run.ends_at): (run, None)
         for call in past.seen
-        for run in call.runs(merge_spans([*decided, *told_before]))
+        for run in call.runs(settled)
     }
     changed = False
     for row, call in held:

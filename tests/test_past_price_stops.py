@@ -1,6 +1,7 @@
 from collections.abc import Callable
 from dataclasses import replace
 from datetime import date, datetime, timedelta
+from typing import Any
 
 import pytest
 from django.conf import LazySettings
@@ -11,13 +12,18 @@ from pyracast.background.failures import BACK_OFF, Deferrals
 from pyracast.incidents.evidence import select_incidents
 from pyracast.incidents.models import IncidentRevision, PlantIncident
 from pyracast.incidents.operations import create_incidents, finish_incident
-from pyracast.method_forecasts import price_stop_past
+from pyracast.method_forecasts import price_stop_past, price_stop_runtime
 from pyracast.method_forecasts.price_stop_past import enter_past_price_stops
+from pyracast.method_forecasts.price_stop_runtime import enter_price_stops
 from pyracast.plants.incident_forecasts import known_outages
 from pyracast.plants.incident_policy import excludes_meter_hours
 from pyracast.plants.models import Plant, RegimeOrigin
 from pyracast.plants.regime import RegimeRow, record_regime
+from pyracast.regions.models import RegionStatus
+from pyracast.regions.operations import approve_location_change, request_location_change
+from pyracast.regions.review import set_review_status
 from tests.support.domain import System
+from tests.support.meter_periods import Meter, attach
 from tests.support.price_stops import DAY, HOUR, MONDAY, meter, prices, site
 from tests.support.price_stops import market_fixture as market_fixture
 from tests.support.production_history import upload
@@ -35,6 +41,7 @@ def clock(monkeypatch: pytest.MonkeyPatch, settings: LazySettings) -> Clock:
     settings.PYRACAST_PRICE_STOP_PAST = "all"
     monkeypatch.setattr(price_stop_past, "_settled", {})
     monkeypatch.setattr(price_stop_past, "_failed", Deferrals(BACK_OFF))
+    monkeypatch.setattr(price_stop_runtime, "_settled", {})
     return lambda moment: monkeypatch.setattr(timezone, "now", lambda: moment)
 
 
@@ -43,11 +50,11 @@ def night(clock: Clock, moment: datetime = NIGHT) -> None:
     enter_past_price_stops(moment)
 
 
-def week(clock: Clock, *, runs: bool = False) -> tuple[System, Plant]:
+def week(clock: Clock, *, runs: bool = False, at: datetime = NIGHT) -> tuple[System, Plant]:
     """The plant stood at 100 TL/MWh and below on three days and ran at 100.01. On the fourth it
     stood for three hours, or ran in one of them."""
     system, plant = site("plant")
-    clock(NIGHT)
+    clock(at)
     upload(
         system,
         plant,
@@ -65,12 +72,12 @@ def week(clock: Clock, *, runs: bool = False) -> tuple[System, Plant]:
     return system, plant
 
 
-def week_prices(fourth_seen: datetime = NIGHT) -> None:
+def week_prices(fourth_seen: datetime = NIGHT, *, seen: datetime = NIGHT) -> None:
     def day(**hours: str) -> dict[str, str]:
         return {str(hour): hours.get(f"h{hour}", "500") for hour in range(24)}
 
     for offset in range(3):
-        prices(offset, NIGHT, 1, **day(h11="20", h12="100", h13="100.01"))
+        prices(offset, seen, 1, **day(h11="20", h12="100", h13="100.01"))
     prices(3, fourth_seen, 1, **day(h11="0", h12="0", h13="0"))
 
 
@@ -208,3 +215,72 @@ def test_the_setting_leaves_the_plants_of_customers_for_later(
     settings.PYRACAST_PRICE_STOP_PAST = scope
     night(clock)
     assert PlantIncident.objects.count() == entered
+
+
+def test_a_stop_told_live_stays_as_it_was_told_when_fixed_pay_begins(clock: Clock) -> None:
+    before = MONDAY + 3 * DAY + 15 * HOUR
+    system, plant = week(clock, at=before)
+    week_prices(MONDAY, seen=MONDAY)
+    prices(4, before, 1, **{str(hour): "0" if hour == 12 else "500" for hour in range(24)})
+    enter_price_stops(before)
+    live = PlantIncident.objects.get()
+    fixed = MONDAY + 5 * DAY
+    base = RegimeRow(1, date(2026, 10, 1), "licensed", "self", scheme="market")
+    record_regime(
+        plant,
+        [base, replace(base, entry=2, first_day=fixed.date(), scheme="yekdem")],
+        actor=system.member,
+        revision=2,
+        recorded_at=NIGHT,
+        origin=RegimeOrigin.WORKSPACE,
+    )
+    night(clock)
+    assert stops(plant) == {**WEEK, (4, TOLD): (12, 13)}
+    [row] = [
+        row
+        for row in select_incidents(plant.pk, MONDAY, NIGHT, NIGHT, learning=True)
+        if row.incident_id == live.pk
+    ]
+    assert (row.revision, row.learnt_from) == (2, fixed)
+
+
+def test_a_plant_on_the_public_support_list_gets_none(
+    clock: Clock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    system, plant = week(clock)
+    week_prices()
+    clock(NIGHT)
+    attach(monkeypatch, plant, system.admin, NIGHT, Meter(3208, code="40W000005014943Y"))
+    night(clock, NIGHT + HOUR)
+    assert not PlantIncident.objects.exists()
+
+
+def test_nothing_is_written_where_the_plant_changed_or_waits_for_its_configuration(
+    clock: Clock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    system, plant = week(clock)
+    week_prices()
+    read = price_stop_past.past_price_stops
+
+    def moved_meanwhile(*args: Any, **values: Any) -> Any:
+        found = read(*args, **values)
+        change = request_location_change(
+            Member(system.member),
+            system.region.pk,
+            system.tenant.pk,
+            expected_revision=system.region.revision,
+            latitude=41,
+            longitude=36,
+        )
+        approve_location_change(system.admin, change.pk, expected_revision=change.base_revision)
+        return found
+
+    monkeypatch.setattr(price_stop_past, "past_price_stops", moved_meanwhile)
+    night(clock)
+    assert not PlantIncident.objects.exists()
+    monkeypatch.setattr(price_stop_past, "past_price_stops", read)
+    system.region.refresh_from_db()
+    set_review_status(system.region, RegionStatus.APPROVED, now=NIGHT)
+    night(clock, NIGHT + HOUR)
+    assert plant.pk in price_stop_past._settled
+    assert not PlantIncident.objects.exists()
