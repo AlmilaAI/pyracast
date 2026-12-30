@@ -14,7 +14,10 @@ export function imbalanceDays(rules: MarketRuleBook): DayRange {
     const starts = imbalanceRequiredRuleIds
         .filter((id) => id !== "balancing.quarterHour")
         .map((id) => rules[id]![0].validFrom);
-    return hourlyRange(rules, starts.sort().at(-1)!);
+    return hourlyRange(
+        rules,
+        starts.reduce((latest, day) => (day > latest ? day : latest)),
+    );
 }
 
 export function hourlyDays(rules: MarketRuleBook, firstRule: string): DayRange {

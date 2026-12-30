@@ -133,7 +133,8 @@ function headerLength(first: Cell[], width: number) {
     const normalize = (cell: Cell) =>
         String(cell)
             .trim()
-            .replace(/\s*\(MWh\)$/i, "")
+            .replace(/\(MWh\)$/i, "")
+            .trimEnd()
             .toLocaleLowerCase("tr");
     const candidates = Object.values(fields).map((labels) =>
         labels.slice(4 - width).map(normalize),

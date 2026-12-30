@@ -1124,7 +1124,7 @@ test("atomic current pointer swap keeps guide body and SiteShell navigation on t
         // Straddle atomic v1 -> v2 (withdrawn) swaps across live requests.
         let saw200 = 0;
         let saw410 = 0;
-        for (let round = 0; round < 5; round++) {
+        for (let round = 0; round <= 5; round++) {
             atomicPoint("releases/v1", round * 2);
             const batch: Promise<{ status: number; body: string }>[] = [];
             for (let i = 0; i < 6; i++) {
@@ -1135,8 +1135,9 @@ test("atomic current pointer swap keeps guide body and SiteShell navigation on t
                     })),
                 );
             }
-            // Yield briefly so in-flight requests enter proxy.ts under v1 before current flips to v2.
-            await new Promise((r) => setTimeout(r, 2 + round * 2));
+            // Keep every timed race and add one round with a confirmed response before the swap.
+            if (round === 5) await Promise.race(batch);
+            else await new Promise((r) => setTimeout(r, 2 + round * 2));
             atomicPoint("releases/v2", round * 2 + 1);
             for (let i = 0; i < 4; i++) {
                 batch.push(
@@ -1163,7 +1164,7 @@ test("atomic current pointer swap keeps guide body and SiteShell navigation on t
         // Straddle atomic v1 -> v3 (dropped without withdrawal) swaps across live requests.
         let sawDrop200 = 0;
         let sawDrop404 = 0;
-        for (let round = 0; round < 3; round++) {
+        for (let round = 0; round <= 3; round++) {
             atomicPoint("releases/v1", 100 + round * 2);
             const batch: Promise<{ status: number; body: string }>[] = [];
             for (let i = 0; i < 6; i++) {
@@ -1174,7 +1175,8 @@ test("atomic current pointer swap keeps guide body and SiteShell navigation on t
                     })),
                 );
             }
-            await new Promise((r) => setTimeout(r, 2 + round * 2));
+            if (round === 3) await Promise.race(batch);
+            else await new Promise((r) => setTimeout(r, 2 + round * 2));
             atomicPoint("releases/v3", 100 + round * 2 + 1);
             for (let i = 0; i < 4; i++) {
                 batch.push(
@@ -1199,5 +1201,70 @@ test("atomic current pointer swap keeps guide body and SiteShell navigation on t
         }
         expect(sawDrop200).toBeGreaterThan(0);
         expect(sawDrop404).toBeGreaterThan(0);
+    });
+});
+
+test("market months stay readable across atomic updates but never borrow another check", async () => {
+    const root = makeTempReleaseRoot();
+    const rates = path.join(root, "rates");
+    mkdirSync(rates);
+    cpSync(
+        path.join(process.env.PYRACAST_MARKET_RULES_DIR!, "TR.json"),
+        path.join(rates, "TR.json"),
+    );
+    const month = "2026-11";
+    const file = path.join(rates, "month-" + month + ".json");
+    const check = path.join(rates, "month-" + month + ".check");
+    const hash = (text: string) =>
+        createHash("sha256").update(text).digest("hex");
+    const write = (checked: string, price: string, length = 720) => {
+        const payload = {
+            version: 1,
+            month,
+            settled: false,
+            rows: Array(length).fill([price, "1000", "balanced"]),
+            checked,
+        };
+        const raw = JSON.stringify({
+            ...payload,
+            checksum: hash(JSON.stringify(payload)),
+        });
+        writeFileSync(file + ".next", raw);
+        renameSync(file + ".next", file);
+        return hash(raw);
+    };
+    await withLiveServer(root, async (origin) => {
+        const url = origin + "/market-month/" + month + "/";
+        const get = () => fetch(url);
+        expect((await fetch(url + "?day=1")).status).toBe(404);
+        expect((await fetch(origin + "/market-month/2024-12/")).status).toBe(
+            404,
+        );
+        const missing = await get();
+        expect(missing.status).toBe(503);
+        const served = Date.parse(missing.headers.get("date")!);
+        const now = new Date(served).toISOString();
+        const stale = new Date(served - 16 * 60000).toISOString();
+        const digest = write(stale, "0");
+        expect((await get()).status).toBe(503);
+        writeFileSync(check, JSON.stringify({ digest, checked: now }));
+        const first = await get();
+        expect(first.headers.get("cache-control")).toContain("no-store");
+        expect((await first.json()).rows[0]).toEqual(["0", "1000", "balanced"]);
+        write(stale, "1");
+        expect((await get()).status).toBe(503);
+        write(now, "1");
+        expect((await (await get()).json()).rows[0]).toEqual([
+            "1",
+            "1000",
+            "balanced",
+        ]);
+        unlinkSync(check);
+        expect((await get()).status).toBe(200);
+        write(now, "1", 719);
+        expect((await get()).status).toBe(503);
+        write(now, "1");
+        writeFileSync(file, readFileSync(file, "utf8").replace('"1"', '"2"'));
+        expect((await get()).status).toBe(503);
     });
 });

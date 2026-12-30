@@ -10,6 +10,7 @@ import { latestGuideUpdate, readBundle } from "../src/lib/content/store";
 import { formatDay, plantDay } from "../src/lib/format/time";
 import { languages } from "../src/i18n/language";
 import { clippingLabPath } from "../src/lib/clipping-lab-metadata";
+import { deviationPath } from "../src/lib/deviation-metadata";
 import { eu15Path } from "../src/lib/eu15-metadata";
 import { forecastFilePath } from "../src/lib/forecast-file-metadata";
 import { methodologyPath } from "../src/lib/methodology-metadata";
@@ -433,6 +434,7 @@ test("every link between public pages has a target", async ({ page }) => {
             publicPages.map((name) => publicPath(language, name)),
         ),
         ...languages.map((language) => proofRequestPath(language)),
+        ...Object.values(deviationPath),
         eu15Path,
         methodologyPath,
         timestampAlignmentPath,

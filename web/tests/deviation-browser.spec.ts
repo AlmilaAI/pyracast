@@ -331,3 +331,164 @@ test("both mobile menus close on Escape and backdrop click", async ({
         await expect(menu).not.toHaveAttribute("open", "");
     }
 });
+
+for (const language of ["en", "tr"] as const) {
+    test(`monthly imports keep gaps and the selected plant in the ${language} workbook`, async ({
+        page,
+    }) => {
+        const tr = language === "tr";
+        const month = "2026-11";
+        await page.route("**/market-month/*/", (route) => {
+            const data = market(
+                new URL(route.request().url()).pathname.split("/")[2]!,
+            );
+            data.settled = true;
+            return route.fulfill({ json: data });
+        });
+        await page.goto(deviationPath[language]);
+        await page
+            .getByRole("combobox", {
+                name: tr ? "Teslim ayı" : "Delivery month",
+            })
+            .selectOption(month);
+        await expect(
+            page.getByText(
+                /Data reviewed after settlement|Uzlaştırma sonrası veriler/,
+            ),
+        ).toBeVisible();
+        const input = page.locator("#energies");
+        const error = page.locator('main strong[role="alert"]');
+        const file = page.locator('input[type="file"]');
+        const download = page.getByRole("button", { name: /Excel/ });
+        for (const [text, problem] of [
+            ["1;1;1", /24/],
+            ["1;2", /sütun|column/],
+            ['"open;1;2', /tırnak|quotes/],
+            ['"1"x;1;2', /tırnak|quotes/],
+            ['1"2;1;2', /tırnak|quotes/],
+            ['"1""2";1;2', /7/],
+            ["1;2;3\n1;2", /sütun|column/],
+            ["Sold;Output;Corrected KGÜP", /sırasını|order/],
+            [
+                "2026-11-01 01:00;1;2;3\n2026-11-01 01:00;1;2;3",
+                /iki kez|duplicate/,
+            ],
+            ["2026-11-01 00:01;1;2;3", /saat başı|hour start/],
+            ["1,2;2.4;1", /ondalık|decimal/],
+            ["1;2;-3 MW", /7/],
+            ["1;-1;0", /negatif|negative/],
+            [";".repeat(5), /sütun|column/],
+            ["1;2;3\n".repeat(746), /745/],
+        ] as const) {
+            await input.fill(text);
+            await expect(error).toContainText(problem);
+            await expect(download).toHaveCount(0);
+        }
+        const title = tr
+            ? "Saat;Satış  (MWh);Düzeltilmiş KGÜP;Üretim"
+            : "Hour;Sold  (MWh);Corrected KGÜP;Output";
+        await input.fill(
+            title + '\n2026-11-01 03:00;"2,5";3;−1\n2026-11-02 12:00;0;;0',
+        );
+        const faults = page.getByLabel(
+            tr ? "Ay içindeki arıza kaydı" : "Fault entries this month",
+        );
+        await faults.fill("-1");
+        await expect(faults).toHaveAttribute("aria-invalid", "true");
+        await expect(download).toHaveCount(0);
+        await faults.fill("30");
+        await expect(page.locator("main output").first()).toHaveText(
+            tr ? "510,80 TL" : "510.80 TL",
+        );
+        await page
+            .getByRole("combobox", { name: tr ? "Santral" : "Plant" })
+            .selectOption("storage");
+        await expect(faults).toHaveCount(0);
+        await expect(page.getByText("1/720", { exact: false })).toBeVisible();
+        const pending = page.waitForEvent("download");
+        await download.click();
+        const saved = await pending;
+        const rows = await downloadedRows(saved);
+        expect(rows).toHaveLength(721);
+        expect(rows[4]!.slice(2, 6)).toEqual([2.5, 3, -1, 210]);
+        expect(rows[37]!.slice(2, 8)).toEqual([0, null, 0, null, null, null]);
+        const facts = await downloadedRows(saved, 2);
+        expect(facts.flat()).toContain(
+            tr ? "Depolamalı GES" : "Storage-backed solar",
+        );
+        expect(facts.at(-1)![1]).toBeNull();
+
+        const book = await workbookBlob({
+            name: "MWh",
+            columns: ["number", "number", "number"],
+            header: tr
+                ? ["Satış", "Düzeltilmiş KGÜP", "Üretim"]
+                : ["Sold", "Corrected KGÜP", "Output"],
+            rows: Array.from({ length: 720 }, () =>
+                [2, 3, 1].map((value) => ({ kind: "number" as const, value })),
+            ),
+        });
+        const buffer = Buffer.from(await book.arrayBuffer());
+        const open = (bytes: Buffer) =>
+            file.setInputFiles({
+                name: "energy.xlsx",
+                mimeType: book.type,
+                buffer: bytes,
+            });
+        const parts = unzipSync(buffer);
+        const name = "xl/worksheets/sheet1.xml";
+        const xml = strFromU8(parts[name]!);
+        const change = (text: string) =>
+            open(Buffer.from(zipSync({ ...parts, [name]: strToU8(text) })));
+        await change(xml.replace('r="A2"', 'r="E2"'));
+        await expect(error).toContainText("745");
+        await change(xml.replace('r="B2"', 'r="A2"'));
+        await expect(error).toContainText(/XLSX/);
+        await change(xml.replace("<v>2</v>", "<f>1+1</f><v>2</v>"));
+        await expect(error).toContainText(/Formül|formulas/);
+        await open(buffer);
+        await expect(page.getByText(/720\/720/)).toBeVisible();
+        await expect(page.locator("main output").first()).toHaveText(
+            tr ? "176.400,00 TL" : "176,400.00 TL",
+        );
+    });
+}
+
+test("a daily import requires fresh decimal confirmation and identifies missing market data", async ({
+    page,
+}) => {
+    await page.route("**/market-month/*/", (route) => {
+        const data = market(
+            new URL(route.request().url()).pathname.split("/")[2]!,
+        );
+        data.rows[24] = [null, null, null];
+        return route.fulfill({ json: data });
+    });
+    await page.goto(deviationPath.en);
+    await page
+        .getByRole("combobox", { name: "Delivery month" })
+        .selectOption("2026-10");
+    await page
+        .getByRole("combobox", { name: "Period" })
+        .selectOption("2026-10-02");
+    const input = page.locator("#energies");
+    await input.fill("2026-10-02 00:00;1;1;-1");
+    await expect(page.getByText(/Injection cannot be negative/)).toBeVisible();
+    await input.fill("2026-10-02 00:00\t1.500\t1\t1");
+    const confirm = page.getByRole("checkbox", { name: /decimal separator/ });
+    await confirm.check();
+    await expect(page.getByText(/Subtotal · 0\/24/)).toBeVisible();
+    await page.locator("summary").filter({ hasText: "2026-10-02" }).click();
+    await expect(
+        page.locator("details li").filter({ hasText: "2026-10-02 00:00" }),
+    ).toContainText("PTF, SMF, System direction");
+    await page.locator('input[type="file"]').setInputFiles({
+        name: "energy.csv",
+        mimeType: "text/csv",
+        buffer: Buffer.from("2026-10-02 01:00,2.000,3,1"),
+    });
+    await expect(confirm).not.toBeChecked();
+    await expect(page.getByRole("button", { name: /Excel/ })).toHaveCount(0);
+    await confirm.check();
+    await expect(page.locator("main output").first()).toHaveText("148.00 TL");
+});
