@@ -420,12 +420,12 @@
     },
     "contact": {
         "title": "İletişim",
-        "intro": "Pyracast'i işleten kişi, barındırma bilgileri ve bize ulaşabileceğiniz kanallar.",
+        "intro": "Görüşme, teklif ve portföy soruları için bize yazın veya arayın.",
         "updated": "2026-12-30",
         "sections": [
             {
                 "id": "operator",
-                "title": "İşletmeci ve barındırma bilgileri",
+                "title": "Künye",
                 "paragraphs": [
                     "5651 sayılı Kanun m. 3 ve ilgili yönetmelik gereği tanıtıcı ve barındırma bilgilerimiz."
                 ],

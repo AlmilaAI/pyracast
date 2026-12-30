@@ -96,10 +96,17 @@ function useReading(
                 ? `açık havada ${total} MWh`
                 : `${total} MWh in clear sky`
             : clearSky);
-    const narrowSummary =
-        dark || scrubbingTomorrow
-            ? `${live ? "10 MW" : previewPrefix} · ${time}`
-            : `${previewPrefix} · 10 MW, ${clearSky}`;
+    const narrowSummary = dark
+        ? `${tr ? "Örnek" : "Example"} · ${time}`
+        : scrubbingTomorrow
+          ? `${previewPrefix} ${tr ? "örnek" : "example"} · ${time}`
+          : day === tomorrow
+            ? tr
+                ? "Yarın · örnek 10 MW"
+                : "Tomorrow · 10 MW example"
+            : tr
+              ? `Örnek · 10 MW, ${clearSky}`
+              : `Example · 10 MW, ${clearSky}`;
     const equatorWord = south
         ? tr
             ? "kuzey"
@@ -152,6 +159,61 @@ type DayAxisCtx = readonly [
     isTomorrow: boolean,
     turkey: boolean,
 ];
+
+function ghostAnchorOf(day: SolarDay, altMode: "fixed" | "tracker") {
+    let peak = 0;
+    for (const point of day.curve) {
+        if (point[altMode] > peak) peak = point[altMode];
+    }
+    if (peak <= 0) return null;
+    const target = peak * 0.45;
+    const idx = day.curve.findIndex((point) => point[altMode] >= target);
+    const at = idx >= 0 ? idx * 5 : day.rise;
+    const y = Math.min(
+        62,
+        Math.max(16, (day.curve[Math.max(idx, 0)]![altMode] / 10) * 100),
+    );
+    return {
+        left: Number(timelineScale(at).toFixed(2)),
+        bottom: Number(y.toFixed(2)),
+    };
+}
+
+function GhostCurveLabel({
+    altMode,
+    tr,
+    anchor,
+}: {
+    altMode: "fixed" | "tracker";
+    tr: boolean;
+    anchor: { left: number; bottom: number };
+}) {
+    return (
+        <span
+            className={styles.ghostLabel}
+            data-ghost-label={altMode}
+            style={{
+                left: anchor.left + "%",
+                bottom: anchor.bottom + "%",
+            }}
+        >
+            {altMode === "fixed" ? (
+                tr ? (
+                    "Sabit"
+                ) : (
+                    "Fixed"
+                )
+            ) : tr ? (
+                <>
+                    Takip
+                    <span data-wide=""> sistemi</span>
+                </>
+            ) : (
+                "Tracker"
+            )}
+        </span>
+    );
+}
 
 export function DayAxis({ ctx }: { ctx: DayAxisCtx }) {
     const [
@@ -244,10 +306,15 @@ export function DayAxis({ ctx }: { ctx: DayAxisCtx }) {
         return { fixed: points("fixed"), tracker: points("tracker") };
     }, [day]);
 
+    const ghostAnchor = useMemo(
+        () => ghostAnchorOf(day, altMode),
+        [altMode, day],
+    );
+
     const marks = turkey
         ? ([
-              [750, "12:30 " + (tr ? "teklif" : "bid")],
-              [930, "15:30 " + (tr ? "KGÜP" : "schedule")],
+              [750, tr ? "12:30 yarının teklifi" : "12:30 tomorrow's bid"],
+              [930, tr ? "15:30 yarının KGÜP'ü" : "15:30 tomorrow's KGÜP"],
           ] as const)
         : [];
     const hasSunTimes = day.rise > 0 && day.set < 1439;
@@ -386,6 +453,13 @@ export function DayAxis({ ctx }: { ctx: DayAxisCtx }) {
                                 points={"0,100 " + curves[mode] + " 1440,100"}
                             />
                         </svg>
+                        {ghostAnchor && (
+                            <GhostCurveLabel
+                                altMode={altMode}
+                                tr={tr}
+                                anchor={ghostAnchor}
+                            />
+                        )}
                         {marks.map(([t]) => (
                             <i
                                 key={t}

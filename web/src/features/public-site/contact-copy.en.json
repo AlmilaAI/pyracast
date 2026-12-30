@@ -1,7 +1,9 @@
 {
-    "leadPrefix": "Pyracast is operated by ",
-    "leadSuffix": ".",
     "draftsTitle": "Write to us",
+    "copyAction": "Copy email",
+    "copyCopied": "Copied.",
+    "copyFailed": "Could not copy. Select and copy the address.",
+    "copyManualLabel": "Contact email address",
     "drafts": [
         {
             "id": "talk",

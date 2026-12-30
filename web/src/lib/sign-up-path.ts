@@ -12,3 +12,12 @@ export function rememberChosenPlant(eic: string, name?: string) {
         return;
     }
 }
+
+export function clearChosenPlant() {
+    try {
+        window.sessionStorage.removeItem(chosenPlantKey);
+        window.sessionStorage.removeItem(chosenPlantNameKey);
+    } catch {
+        return;
+    }
+}

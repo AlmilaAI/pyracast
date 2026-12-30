@@ -4,6 +4,7 @@ import { formatDay } from "@/lib/format/time";
 import { proofRequestPath } from "@/lib/proof-request-metadata";
 import { ContactEmail, ContactText } from "@/ui/contact-email";
 import { ArticlePage } from "./article-page";
+import { ContactCopyButton } from "./contact-copy-button";
 import type { LegalContent, LegalTable, PublicOperator } from "./legal-copy";
 import styles from "./legal-page.module.css";
 
@@ -128,22 +129,7 @@ function ContactOpening({
     const copy = contactCopy[language];
     return (
         <div className={styles.contactOpening}>
-            <div className={styles.contactLead}>
-                <p>
-                    {copy.leadPrefix}
-                    <strong>{operator.name}</strong> ({operator.address},{" "}
-                    {operator.country}){copy.leadSuffix}
-                </p>
-                <address className={styles.contactAddress}>
-                    <ContactEmail />
-                    {operator.phone && (
-                        <a href={`tel:${operator.phone.replace(/\s/gu, "")}`}>
-                            {operator.phone}
-                        </a>
-                    )}
-                </address>
-            </div>
-            <section className={styles.contactSection}>
+            <section className={styles.contactSectionFirst}>
                 <h2>{copy.draftsTitle}</h2>
                 <div className={styles.contactDraftGrid}>
                     {copy.drafts.map((draft) => (
@@ -164,17 +150,37 @@ function ContactOpening({
                     ))}
                 </div>
             </section>
-            <section className={styles.contactSection}>
-                <h2>{copy.practicesTitle}</h2>
-                <dl className={styles.legalFacts}>
-                    {copy.practices.map((practice) => (
-                        <div key={practice.label}>
-                            <dt>{practice.label}</dt>
-                            <dd>{practice.detail}</dd>
-                        </div>
-                    ))}
-                </dl>
-            </section>
+            <address className={styles.contactAddress}>
+                <ContactEmail />
+                <ContactCopyButton
+                    label={copy.copyAction}
+                    copiedText={copy.copyCopied}
+                    failedText={copy.copyFailed}
+                    manualLabel={copy.copyManualLabel}
+                />
+                {operator.phone && (
+                    <a href={`tel:${operator.phone.replace(/\s/gu, "")}`}>
+                        {operator.phone}
+                    </a>
+                )}
+            </address>
+        </div>
+    );
+}
+
+function ContactPractices({ language }: { language: PublicLanguage }) {
+    const copy = contactCopy[language];
+    return (
+        <div className={styles.contactPractices}>
+            <h3>{copy.practicesTitle}</h3>
+            <dl className={styles.legalFacts}>
+                {copy.practices.map((practice) => (
+                    <div key={practice.label}>
+                        <dt>{practice.label}</dt>
+                        <dd>{practice.detail}</dd>
+                    </div>
+                ))}
+            </dl>
         </div>
     );
 }
@@ -230,7 +236,14 @@ export function LegalPage({
             sections={sections.map((section) => ({
                 id: section.id,
                 title: section.title,
-                content: <LegalText {...section} />,
+                content: (
+                    <>
+                        <LegalText {...section} />
+                        {kind === "contact" && section.id === "operator" && (
+                            <ContactPractices language={language} />
+                        )}
+                    </>
+                ),
             }))}
             closing={
                 <>
