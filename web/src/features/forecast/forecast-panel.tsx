@@ -306,16 +306,12 @@ function ForecastPanelContent({
                     otherName={otherName}
                     plan={plan}
                     trial={trialData ? trialChoiceSummary(trialData) : null}
-                    trialPending={trial.pending}
-                    trialUnavailable={trial.failed}
-                    retired={trial.retired}
+                    trialState={trial}
                     loadingId={loadingId}
                     formatTime={time}
                     canJump={!!table}
-                    choices={trial.open ? trial.choices : null}
                     pastDay={pastDay}
                     onRefresh={onRefresh}
-                    onTrialConflict={trial.allowed ? trial.retire : undefined}
                 />
             ) : (
                 <RetrospectiveSummary
@@ -330,12 +326,7 @@ function ForecastPanelContent({
                 />
             )}
             {trial.allowed && (
-                <ReturnHourTrialSection
-                    {...trial}
-                    loadingId={loadingId}
-                    refreshing={refreshing}
-                    onRefresh={onRefresh}
-                />
+                <ReturnHourTrialSection {...trial} loadingId={loadingId} />
             )}
             {afterTotal}
             {rows.length > 0 ? (

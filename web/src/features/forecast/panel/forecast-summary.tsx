@@ -1,7 +1,7 @@
 "use client";
 import { useLocale, useTranslations } from "next-intl";
 import dynamic from "next/dynamic";
-import { useEffect, useRef, useId, useState, type ReactNode } from "react";
+import { useRef, useId, useState, type ReactNode } from "react";
 import type { Forecast } from "@/lib/api";
 import { apiUrl } from "@/lib/api/client";
 import { ApiError } from "@/lib/api/errors";
@@ -18,6 +18,7 @@ import { useWorkspaceCapabilities } from "@/ui/workspace-access";
 import type { PastDayComparison } from "../past-day-comparison";
 import { ProvisionalForecastNotice } from "../provisional-forecast";
 import { useFormat } from "@/lib/format/use-format";
+import type { useReturnHourTrial } from "./use-return-hour-trial";
 import { PlanCopy, PlanBlock } from "./plan-copy";
 import { needsLongerFile, type PlanColumn } from "../day-forecast";
 import "./day-outages.module.css";
@@ -70,44 +71,39 @@ function ForecastExport({
     forecast,
     result,
     disabled,
-    onRefresh,
+    figureKey,
     onConflict,
 }: {
     forecast: Forecast;
     result: ForecastResult;
     disabled: boolean;
-    onRefresh?: () => void;
-    onConflict?: () => void;
+    figureKey: string;
+    onConflict: () => boolean;
 }) {
     const t = useTranslations("Forecast");
     const dl = useTranslations("ExportDownload");
     const locale = useLocale();
     const plant = useExportPlant();
-    const scopeKey = `${forecast.plant_id ?? plant.id}|${forecast.date}`;
-    const stampKey = `${scopeKey}|${forecast.figure_stamp ?? ""}`;
     const [status, setStatus] = useState<{
-        scopeKey: string;
-        stampKey: string;
-        kind: "idle" | "preparing" | "changed" | "failed";
-    }>({ scopeKey, stampKey, kind: "idle" });
+        figureKey: string;
+        stamp: Forecast["figure_stamp"];
+        kind: "preparing" | "changed" | "failed";
+    } | null>(null);
     const state =
-        status.scopeKey !== scopeKey ||
-        (status.kind !== "changed" && status.stampKey !== stampKey)
-            ? "idle"
-            : status.kind;
-    const currentKey = useRef(stampKey);
-    useEffect(() => {
-        currentKey.current = stampKey;
-    }, [stampKey]);
-    const runningKey = useRef<string | null>(null);
+        status?.kind === "changed"
+            ? forecast.figure_stamp && forecast.figure_stamp !== status.stamp
+                ? "changed"
+                : null
+            : status?.figureKey === figureKey
+              ? status.kind
+              : null;
+    const running = useRef<string | null>(null);
 
     async function download() {
-        if (disabled || runningKey.current === stampKey) return;
-        const requestKey = stampKey;
-        const mark = (kind: "idle" | "preparing" | "changed" | "failed") =>
-            setStatus({ scopeKey, stampKey: requestKey, kind });
-        runningKey.current = requestKey;
-        mark("preparing");
+        if (disabled || running.current === figureKey) return;
+        const request = { figureKey, stamp: forecast.figure_stamp };
+        running.current = figureKey;
+        setStatus({ ...request, kind: "preparing" });
         try {
             const url = apiUrl(forecastExportPath, {
                 path: {
@@ -127,18 +123,18 @@ function ForecastExport({
                 shownUpdateTime(forecast) ?? shownForecastTime(forecast),
             );
             await downloadServerWorkbook(url, locale, fallback);
-            if (currentKey.current === requestKey) mark("idle");
+            if (running.current === figureKey) setStatus(null);
         } catch (error) {
-            if (currentKey.current !== requestKey) return;
+            if (running.current !== figureKey) return;
             if (error instanceof ApiError && error.status === 409) {
-                mark("changed");
-                onConflict?.();
-                onRefresh?.();
+                setStatus(
+                    onConflict() ? { ...request, kind: "changed" } : null,
+                );
             } else {
-                mark("failed");
+                setStatus({ ...request, kind: "failed" });
             }
         } finally {
-            if (runningKey.current === requestKey) runningKey.current = null;
+            if (running.current === figureKey) running.current = null;
         }
     }
 
@@ -152,7 +148,7 @@ function ForecastExport({
             >
                 {dl("download")}
             </button>
-            {(state === "failed" || state === "changed") && (
+            {!disabled && (state === "failed" || state === "changed") && (
                 <p role="alert">{dl(state)}</p>
             )}
         </>
@@ -204,16 +200,12 @@ export function ForecastSummary({
     otherName,
     plan,
     trial,
-    choices,
-    trialUnavailable,
-    trialPending = false,
+    trialState,
     loadingId,
-    retired,
     formatTime,
     canJump,
     pastDay,
     onRefresh,
-    onTrialConflict,
 }: {
     forecast: Forecast;
     retrying?: boolean;
@@ -224,16 +216,12 @@ export function ForecastSummary({
     otherName: string | null;
     plan: PlanColumn;
     trial: string | null;
-    choices: readonly string[] | null;
-    trialUnavailable: boolean;
-    trialPending?: boolean;
+    trialState: ReturnType<typeof useReturnHourTrial>;
     loadingId: string;
-    retired: boolean;
     formatTime: (value: string) => string;
     canJump: boolean;
     pastDay?: PastDayComparison;
     onRefresh?: () => void;
-    onTrialConflict?: () => void;
 }) {
     const t = useTranslations("Forecast");
     const freshness = useTranslations("Enums.Freshness");
@@ -292,17 +280,20 @@ export function ForecastSummary({
     }
     const previousWhen = previousAt ? formatWhen(previousAt) : null;
 
+    const {
+        figureKey,
+        rejected,
+        retired,
+        failed: trialUnavailable,
+        pending: trialPending,
+    } = trialState;
+    const choices = trialState.open ? trialState.choices : null;
     const column: PlanColumn =
         trialUnavailable || trialPending ? { kind: "unavailable" } : plan;
     const copyKey = JSON.stringify([
-        plant.tenantId,
-        plant.regionId,
-        plant.id,
-        forecast.date,
-        forecast.figure_stamp,
+        figureKey,
+        rejected,
         forecast.issue?.slot_at,
-        forecast.selection?.mode,
-        forecast.selection?.forecast_id,
         forecast.freshness,
         forecast.forecast_update?.state,
         locale,
@@ -386,14 +377,16 @@ export function ForecastSummary({
                             <PlanCopy
                                 key={copyKey}
                                 plan={column}
-                                held={exportsWaiting || trialPending}
+                                held={
+                                    rejected || exportsWaiting || trialPending
+                                }
                                 trial={choices !== null}
                                 choice={trial}
                                 date={forecast.date}
                                 description={
                                     trialPending
                                         ? loadingId
-                                        : column.kind === "ready"
+                                        : !rejected && column.kind === "ready"
                                           ? undefined
                                           : reasonId
                                 }
@@ -402,14 +395,35 @@ export function ForecastSummary({
                         <ForecastExport
                             forecast={forecast}
                             result={result}
-                            disabled={exportsWaiting}
-                            onRefresh={onRefresh}
-                            onConflict={onTrialConflict}
+                            key={trialState.selectionKey}
+                            figureKey={figureKey}
+                            disabled={rejected || exportsWaiting}
+                            onConflict={trialState.rejectFigure}
                         />
                     </div>
                 }
             >
-                {showCopyPlan && !trialPending && (
+                {retired && (
+                    <p
+                        id={rejected ? reasonId : undefined}
+                        className="fine"
+                        role="alert"
+                    >
+                        {t(rejected ? "figureChanged" : "trialUnavailable")}{" "}
+                        {rejected && showCopyPlan && t("priorPlan")}{" "}
+                        {onRefresh && (
+                            <button
+                                type="button"
+                                className="text-button"
+                                disabled={refreshing}
+                                onClick={onRefresh}
+                            >
+                                {t("trialRefresh")}
+                            </button>
+                        )}
+                    </p>
+                )}
+                {showCopyPlan && !rejected && !trialPending && (
                     <PlanBlock
                         id={reasonId}
                         plan={column}

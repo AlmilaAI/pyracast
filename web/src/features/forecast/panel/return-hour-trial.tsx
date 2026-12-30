@@ -10,7 +10,6 @@ export function ReturnHourTrialSection({
     open,
     loadingId,
     retired,
-    refreshing = false,
     pending,
     failed,
     shell,
@@ -19,11 +18,8 @@ export function ReturnHourTrialSection({
     toggle: onToggle,
     select: onSelect,
     retry: onRetry,
-    onRefresh,
 }: ReturnType<typeof useReturnHourTrial> & {
     loadingId: string;
-    refreshing?: boolean;
-    onRefresh?: () => void;
 }) {
     const t = useTranslations("Forecast");
     const format = useFormat();
@@ -37,27 +33,6 @@ export function ReturnHourTrialSection({
         !pending && energy != null
             ? format.summaryQuantity(energy, units)
             : null;
-    const staleNotice = retired ? (
-        refreshing ? (
-            <p className="fine" role="status">
-                {t("trialLoading")}
-            </p>
-        ) : (
-            <p className="fine" role="alert">
-                {t("trialChanged")}{" "}
-                {onRefresh && (
-                    <button
-                        type="button"
-                        className="text-button"
-                        onClick={onRefresh}
-                    >
-                        {t("trialRefresh")}
-                    </button>
-                )}
-            </p>
-        )
-    ) : null;
-
     return (
         <div className={styles.root}>
             <button
@@ -65,17 +40,15 @@ export function ReturnHourTrialSection({
                 className={`text-button ${styles.toggle}`}
                 aria-expanded={open}
                 aria-controls={panelId}
+                disabled={retired}
                 onClick={onToggle}
             >
                 <span aria-hidden="true">{open ? "▾" : "▸"}</span>{" "}
                 {t("tryAnotherHour")}
             </button>
-            {!open && staleNotice}
             {open && (
                 <div id={panelId} className={styles.body}>
-                    {retired ? (
-                        staleNotice
-                    ) : failed ? (
+                    {failed ? (
                         <p className="fine" role="alert">
                             {t("trialFailed")}{" "}
                             <button

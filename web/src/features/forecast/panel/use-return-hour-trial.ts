@@ -1,7 +1,7 @@
 "use client";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { skipToken, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useLocale } from "next-intl";
-import { useEffect, useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import type { Forecast } from "@/lib/api";
 import { api } from "@/lib/api/client";
 import { ApiError } from "@/lib/api/errors";
@@ -30,21 +30,8 @@ function choicesMatch(
     );
 }
 
-function trialScope(forecast: Forecast, plantId: number, issued: boolean) {
-    const allowed = Boolean(
-        issued &&
-        forecast.return_hours_available &&
-        forecast.other_figure?.assumption === "outage_over" &&
-        forecast.forecast_update?.state !== "updating",
-    );
-    const stamp = forecast.figure_stamp ?? "";
-    const scopeKey = `${plantId}|${forecast.date}|${stamp}|${forecast.forecast_update?.state ?? ""}|${forecast.other_figure?.assumption ?? ""}|${allowed ? "1" : "0"}`;
-    return { allowed, scopeKey };
-}
-
 function trialView(
-    open: boolean,
-    retired: boolean,
+    active: boolean,
     activeChoices: readonly string[] | null,
     query: {
         isError: boolean;
@@ -53,7 +40,6 @@ function trialView(
         data: ReturnHourTrialData | null | undefined;
     },
 ) {
-    const active = open && !retired;
     const shell = active && !query.isError ? (query.data ?? null) : null;
     const matched = choicesMatch(shell, activeChoices);
     const pending = Boolean(
@@ -73,6 +59,39 @@ function trialView(
     };
 }
 
+function useFigureIdentity(forecast: Forecast, resolutionMinutes: 15 | 60) {
+    const owner = useOwner();
+    const plant = useExportPlant();
+    const plantId = forecast.plant_id ?? plant.id;
+    const selection = forecast.selection;
+    const selectionKey = JSON.stringify([
+        owner,
+        plant.tenantId,
+        plant.regionId,
+        plantId,
+        forecast.date,
+        selection?.mode,
+        selection?.mode === "manual" ? selection.forecast_id : null,
+    ]);
+    const figureKey = JSON.stringify([
+        selectionKey,
+        selection?.forecast_id,
+        forecast.figure_stamp,
+        resolutionMinutes,
+    ]);
+    // Keep a rejection with the cached figure, even across a day or language switch.
+    const rejectionKey = [
+        owner,
+        plant.tenantId,
+        "rejected-forecast",
+        figureKey,
+    ];
+    const rejected =
+        useQuery<boolean>({ queryKey: rejectionKey, queryFn: skipToken })
+            .data === true;
+    return { plant, plantId, selectionKey, figureKey, rejectionKey, rejected };
+}
+
 export function useReturnHourTrial({
     forecast,
     issued,
@@ -85,20 +104,20 @@ export function useReturnHourTrial({
     onRefresh?: () => void;
 }) {
     const queryClient = useQueryClient();
-    const owner = useOwner();
-    const plant = useExportPlant();
-    const plantId = forecast.plant_id ?? plant.id;
-    const { allowed, scopeKey: figure } = trialScope(forecast, plantId, issued);
-    const locale = useLocale();
+    const { plant, plantId, selectionKey, figureKey, rejectionKey, rejected } =
+        useFigureIdentity(forecast, resolutionMinutes);
+    const allowed = Boolean(
+        issued &&
+        forecast.return_hours_available &&
+        forecast.other_figure?.assumption === "outage_over" &&
+        forecast.forecast_update?.state !== "updating",
+    );
     const scopeKey = JSON.stringify([
-        owner,
-        plant.tenantId,
-        plant.regionId,
-        figure,
-        locale,
-        forecast.selection?.mode,
-        forecast.selection?.forecast_id,
-        resolutionMinutes,
+        figureKey,
+        useLocale(),
+        forecast.forecast_update?.state,
+        forecast.other_figure?.assumption,
+        allowed,
     ]);
     const [picked, setPicked] = useState<{
         key: string;
@@ -107,9 +126,9 @@ export function useReturnHourTrial({
     const [retiredScope, setRetiredScope] = useState<string | null>(null);
     if (picked && picked.key !== scopeKey) setPicked(null);
     if (retiredScope && retiredScope !== scopeKey) setRetiredScope(null);
-    const retired = retiredScope === scopeKey;
+    const retired = rejected || retiredScope === scopeKey;
     const open = Boolean(allowed && !retired && picked?.key === scopeKey);
-    const activeChoices = open && !retired ? (picked?.choices ?? null) : null;
+    const activeChoices = open ? (picked?.choices ?? null) : null;
     const returnAt = activeChoices?.length
         ? activeChoices.join(",")
         : undefined;
@@ -118,24 +137,35 @@ export function useReturnHourTrial({
         ...(returnAt ? { return_at: returnAt } : {}),
     };
 
-    const currentScope = useRef(scopeKey);
-    useEffect(() => {
-        currentScope.current = scopeKey;
-    }, [scopeKey]);
+    const current = useRef<{ figureKey: string; scopeKey: string } | null>(
+        null,
+    );
+    useLayoutEffect(() => {
+        current.current = { figureKey, scopeKey };
+        return () => {
+            current.current = null;
+        };
+    }, [figureKey, scopeKey]);
 
     const queryKey = ["return-hours", scopeKey];
-    const retire = () => {
-        queryClient.removeQueries({ queryKey });
-        if (currentScope.current !== scopeKey) return false;
-        setRetiredScope(scopeKey);
-
-        setPicked((prev) => (prev?.key === scopeKey ? null : prev));
+    function rejectFigure() {
+        if (
+            current.current?.figureKey !== figureKey ||
+            queryClient.getQueryData(rejectionKey)
+        )
+            return false;
+        queryClient.setQueryData(rejectionKey, true);
+        queryClient.removeQueries({
+            queryKey: ["return-hours", current.current.scopeKey],
+        });
+        setPicked(null);
+        onRefresh?.();
         return true;
-    };
+    }
 
     const query = useQuery({
         queryKey: [...queryKey, params],
-        enabled: open && !retired,
+        enabled: open,
         staleTime: 0,
         retry: false,
         refetchOnWindowFocus: false,
@@ -153,11 +183,16 @@ export function useReturnHourTrial({
                     },
                     query: params,
                 });
-                if (!answer.trial && retire()) onRefresh?.();
+                if (!answer.trial && current.current?.scopeKey === scopeKey) {
+                    queryClient.removeQueries({ queryKey });
+                    setRetiredScope(scopeKey);
+                    setPicked(null);
+                    onRefresh?.();
+                }
                 return answer.trial ?? null;
             } catch (error) {
                 if (error instanceof ApiError && error.status === 409) {
-                    if (retire()) onRefresh?.();
+                    rejectFigure();
                     return null;
                 }
                 throw error;
@@ -165,7 +200,7 @@ export function useReturnHourTrial({
         },
     });
 
-    const view = trialView(open, retired, activeChoices, query);
+    const view = trialView(open, activeChoices, query);
     return {
         allowed,
         open,
@@ -184,6 +219,9 @@ export function useReturnHourTrial({
             });
         },
         retry: () => void query.refetch(),
-        retire,
+        selectionKey,
+        figureKey,
+        rejected,
+        rejectFigure,
     };
 }
