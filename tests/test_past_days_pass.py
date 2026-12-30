@@ -1,16 +1,20 @@
 """One job of the worker over many past days of a request."""
 
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime, time, timedelta
 
 import pytest
 from django.conf import LazySettings
+from django.core.files.uploadedfile import SimpleUploadedFile
+from django.test import Client
 from django.utils import timezone
 
+from pyracast.accounts.models import Tenant
 from pyracast.forecast_method.contract import Member
 from pyracast.local_time import local_day_bounds
 from pyracast.method_forecasts import past_days_pass
+from pyracast.method_forecasts.background_candidates import other_work_comes_first
 from pyracast.method_forecasts.models import MethodSlotJob, RetrospectiveRequest, RetrospectiveUnit
 from pyracast.method_forecasts.past_days_pass import (
     LAST_START,
@@ -18,7 +22,7 @@ from pyracast.method_forecasts.past_days_pass import (
     deliver_past_days,
 )
 from pyracast.method_forecasts.retrospective import start_retrospective
-from pyracast.method_forecasts.retrospective_runtime import deliver_retrospective_unit
+from pyracast.method_forecasts.retrospective_runtime import deliver_retrospective_unit, unit_scope
 from pyracast.plants.capacity import Row
 from pyracast.plants.models import MethodIssue, Plant, PlantMethodFacts, ProductionObservation
 from tests.support.concurrency import committed_elsewhere
@@ -27,11 +31,21 @@ from tests.support.method_issues import (
     accept_any_record,
     capacity_of,
     enrol_capacity,
+    enroll,
     fake_version,
+    neutral_plant,
     pending_slot,
     recorded_access,
 )
-from tests.support.retrospective import DAY, NOW, SLOT, TIMES, held_run, retrospective_plant
+from tests.support.retrospective import (
+    DAY,
+    ENROLLED,
+    NOW,
+    SLOT,
+    TIMES,
+    held_run,
+    retrospective_plant,
+)
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -182,23 +196,61 @@ def test_a_pass_ends_in_time_and_leaves_the_rest_to_the_dispatcher(
     assert request.units.get(status="pending").dispatched_at is None
 
 
-@pytest.mark.parametrize("comes_first", [True, False])
-def test_other_work_that_comes_first_ends_the_pass(
-    monkeypatch: pytest.MonkeyPatch, asked: Asked, *, comes_first: bool
+def upload(system: System, plant: Plant) -> None:
+    client = Client()
+    client.force_login(system.member)
+    url = (
+        f"/api/tenants/{system.tenant.pk}/regions/{system.region.pk}/"
+        f"plants/{plant.pk}/production/imports/"
+    )
+    data = b"Start,End,MW\n2026-11-01 12:00,2026-11-01 13:00,10\n"
+    answer = client.post(url, {"file": SimpleUploadedFile("history.csv", data)})
+    assert answer.status_code == 201
+
+
+@pytest.mark.parametrize("has_file", [True, False])
+def test_a_customers_file_takes_the_place_of_a_running_pass(
+    monkeypatch: pytest.MonkeyPatch, asked: Asked, *, has_file: bool
 ) -> None:
     request = asked.days(3)
     clock = [0.0]
 
     def passes() -> None:
         clock[0] += LOOK_FOR_OTHER_WORK.total_seconds()
+        if has_file and clock[0] == LOOK_FOR_OTHER_WORK.total_seconds():
+            upload(asked.system, asked.plant)
 
-    monkeypatch.setattr(past_days_pass, "other_work_comes_first", lambda *_: comes_first)
     fake_version(monkeypatch, before_return=passes)
     deliver_past_days(newest(request), monotonic=lambda: clock[0])
 
     left = request.units.filter(status="pending")
-    assert left.count() == (2 if comes_first else 0)
+    assert left.count() == (2 if has_file else 0)
     assert not left.filter(dispatched_at__isnull=False).exists()
+
+
+@pytest.mark.parametrize(
+    ("is_internal", "other_is_internal", "gives_way"),
+    [(True, False, True), (False, True, False), (False, False, False)],
+)
+def test_the_days_of_a_customer_come_before_our_own(
+    monkeypatch: pytest.MonkeyPatch,
+    asked: Asked,
+    *,
+    is_internal: bool,
+    other_is_internal: bool,
+    gives_way: bool,
+) -> None:
+    unit = asked.days(2).units.order_by("pk")[0]
+    system, plant = neutral_plant(monkeypatch, label="Second", eic="40X000000000002P")
+    facts = enroll(system, plant, monkeypatch, at=ENROLLED, with_feed=False)
+    Asked(system, plant, facts).days(2)
+    for tenant, internal in (
+        (asked.system.tenant, is_internal),
+        (system.tenant, other_is_internal),
+    ):
+        Tenant.objects.filter(pk=tenant.pk).update(is_internal=internal)
+
+    assert other_work_comes_first(unit.pk, NOW) is gives_way
 
 
 def test_a_day_filled_meanwhile_does_not_end_the_pass(
@@ -218,9 +270,9 @@ def test_a_day_filled_meanwhile_does_not_end_the_pass(
 
 def test_the_work_of_a_stopped_pass_is_for_its_own_request_alone(asked: Asked) -> None:
     unit = asked.days(1).units.get()
-    scope = past_days_pass.unit_scope(unit.pk)
+    scope = unit_scope(unit.pk)
     assert scope is not None
-    other = past_days_pass.replace(scope, request_id=scope.request_id + 1)
+    other = replace(scope, request_id=scope.request_id + 1)
     kept = past_days_pass._Interrupted()
 
     work = kept.take(scope)

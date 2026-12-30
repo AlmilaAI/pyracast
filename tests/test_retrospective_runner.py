@@ -1003,7 +1003,7 @@ def test_past_day_dispatch_does_not_ask_the_broker_for_queue_counts(
         broker.close()
 
 
-def test_the_shared_worker_computes_the_reserved_unit_before_the_next_is_sent(
+def test_the_shared_worker_goes_on_with_the_days_of_a_request_after_one_message(
     monkeypatch: pytest.MonkeyPatch,
     settings: LazySettings,
     site: tuple[System, Plant, PlantMethodFacts],
@@ -1029,15 +1029,15 @@ def test_the_shared_worker_computes_the_reserved_unit_before_the_next_is_sent(
     finally:
         worker.stop()
 
-    later.refresh_from_db()
-    assert (later.status, later.outcome, later.dispatched_at, later.attempts) == (
-        "done",
-        "computed",
-        None,
-        1,
-    )
-    assert publish_background(actor) == 1
-    assert queued(broker, actor.queue_name) == [earlier.pk]
+    for unit in (later, earlier):
+        unit.refresh_from_db()
+        assert (unit.status, unit.outcome, unit.dispatched_at, unit.attempts) == (
+            "done",
+            "computed",
+            None,
+            1,
+        )
+    assert publish_background(actor) == 0
 
 
 def test_the_phase_without_open_requests_uses_at_most_two_queries(
