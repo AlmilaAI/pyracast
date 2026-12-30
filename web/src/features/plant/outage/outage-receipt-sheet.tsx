@@ -377,8 +377,11 @@ function useOutageReceipt(
             : { status: "idle" };
     const receipt = receiptOf(outage, action, history);
 
-    // An answer or a refusal read after the lost one settles it.
-    if (action.status === "uncertain" && (history.data || history.denied))
+    // An answer read after the lost one settles it; a refused read ends whatever was answered before.
+    if (
+        (action.status === "uncertain" && history.data) ||
+        (history.denied && !["idle", "sending"].includes(action.status))
+    )
         setAckState({ status: "idle" });
 
     // Whichever of the two is behind is read again once.
@@ -414,7 +417,10 @@ function useOutageReceipt(
         } catch (error) {
             const next = classifyAckError(error, revision, t("ackFailed"));
             setAckState(next);
-            if (next.status === "uncertain") readAgain();
+            // Whether a refusal is of the outage itself, only its receipts read afresh can tell.
+            const refused =
+                error instanceof ApiError && [403, 404].includes(error.status);
+            if (refused || next.status === "uncertain") readAgain();
         }
     }
 

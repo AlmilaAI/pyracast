@@ -198,7 +198,7 @@ test("a stated end before the start is refused at its field", async ({
     await end.fill("2026-11-10T09:00");
     await form.getByRole("button", { name: "Save", exact: true }).click();
     await expect(end).toHaveAccessibleDescription(
-        "Choose an end after the start.",
+        "Choose an end after the start. 10 November 2026",
     );
     expect(writes).toEqual([]);
 });

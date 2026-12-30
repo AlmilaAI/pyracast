@@ -36,7 +36,7 @@ export function DateField({
                 aria-describedby={
                     echo
                         ? describedBy
-                            ? `${echoId} ${describedBy}`
+                            ? `${describedBy} ${echoId}`
                             : echoId
                         : describedBy
                 }

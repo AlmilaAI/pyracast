@@ -1934,36 +1934,49 @@ test("a refusal after a settled lost answer is shown as the refusal", async ({
     await receipt.claimsNothing();
 });
 
-test("a receipt just given is not shared once its outage is refused", async ({
-    page,
-}) => {
-    const { server, open } = await receiptDesk(page, [213], "install");
-    server.confirm = (route) =>
-        route.fulfill({
-            json: {
-                incident_id: 213,
-                revision_acknowledged: 1,
-                acknowledged_at: "2027-01-05T08:00:00Z",
-                acknowledged_by: { name: "Deniz Kaya" },
-                is_revision_author: false,
-                estimated_impact_mwh: 4.5,
-            },
-        });
-    await page.goto(`${plantPath}/outages/`);
-    const receipt = await open(213);
-    await receipt.canShare();
-    await receipt.markSeen();
-    await expect(receipt.seen).toBeVisible();
-    await receipt.canShare();
-
-    server.read = "refuse";
-    await page.clock.runFor(30_000);
-    await expect(receipt.sheet.getByRole("alert")).toContainText(
-        "You no longer have access.",
-    );
-    await expect(receipt.seen).toHaveCount(0);
-    await receipt.claimsNothing();
-});
+for (const refused of ["a later read", "a 403 press", "a 404 press"] as const)
+    test(`an outage refused by ${refused} leaves only the refusal on its receipt sheet`, async ({
+        page,
+    }) => {
+        const { server, open } = await receiptDesk(page, [213], "install");
+        await page.goto(`${plantPath}/outages/`);
+        const receipt = await open(213);
+        await receipt.canShare();
+        const byRead = refused === "a later read";
+        server.confirm = (route) => {
+            if (!byRead) server.read = "refuse";
+            return byRead
+                ? route.fulfill({
+                      json: {
+                          incident_id: 213,
+                          revision_acknowledged: 1,
+                          acknowledged_at: "2027-01-05T08:00:00Z",
+                          acknowledged_by: { name: "Deniz Kaya" },
+                          is_revision_author: false,
+                          estimated_impact_mwh: 4.5,
+                      },
+                  })
+                : route.fulfill({
+                      status: refused === "a 403 press" ? 403 : 404,
+                      json: errorBody("permission_denied", "Refused press."),
+                  });
+        };
+        await receipt.markSeen();
+        if (byRead) {
+            await expect(receipt.seen).toBeVisible();
+            await receipt.canShare();
+            server.read = "refuse";
+            await page.clock.runFor(30_000);
+        }
+        await expect(receipt.sheet.getByRole("alert")).toHaveText(
+            /^You no longer have access\./,
+        );
+        await expect(receipt.sheet).not.toContainText("Record revision");
+        await expect(
+            receipt.sheet.getByRole("button", { name: "Seen", exact: true }),
+        ).toHaveCount(0);
+        await receipt.claimsNothing();
+    });
 
 test("a confirmation answered after its sheet is gone starts no receipt read", async ({
     page,
