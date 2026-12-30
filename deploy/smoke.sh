@@ -286,6 +286,10 @@ too_large() {
 [[ $(too_large 2621441 /admin/login/) == 413 ]]
 [[ $(too_large 1048577 /health/ready/) == 413 ]]
 [[ $(too_large 1048577 /) == 413 ]]
+# A report that the narrow rate admits reaches the application.
+[[ $("${tls_curl[@]}" --output /dev/null --write-out '%{http_code}' \
+  --header 'Content-Type: application/csp-report' --data '{"csp-report": {}}' \
+  https://localhost:18443/api/csp-reports/) == 204 ]]
 # Concurrent bodies spill to /tmp under the memory target, leaving the gateway running.
 gateway_id=$("${compose[@]}" ps --quiet gateway)
 head -c 2621440 /dev/zero > "$temporary/body"

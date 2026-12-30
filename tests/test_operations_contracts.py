@@ -1385,6 +1385,8 @@ def test_each_router_admits_its_largest_body_and_the_smoke_probes_one_byte_over(
             "frontend",
         )
     }
+    for neighbour in ("/api/csp-reports", "/api/csp-reports/other/"):
+        assert routed_router(neighbour) == "api"
     assert body_limit("api_production_import") == 8 * 1024 * 1024
     for router in ("api", "authentication", "api_browser_reports", "admin"):
         assert body_limit(router) == settings.DATA_UPLOAD_MAX_MEMORY_SIZE
