@@ -20,7 +20,7 @@ Confirm unpublished aggregator deadlines before promising delivery.
 |---|---|---|
 | Business days, 11:00 / 17:00 | Collateral check: both 11:00, intraday 17:00 (last working day’s 17:00 covers weekends/holidays); letters 10:30 / 16:30. Trading deadlines apply daily | [EPİAŞ collateral](https://www.epias.com.tr/teminat/teminat-usul-ve-esaslari-kapsamindaki-teminatlar/teminat-usul-ve-esaslari-kapsamindaki-surecler/) |
 | **D-1 12:30** | Day-ahead offers close | [EP] [2016] |
-| 13:30 / 14:00 | Prices: first / final, unless postponed | [EP] [DUY] 50(1), 65(2), 68(1) |
+| 13:30 / 14:00 | Prices: first / final, unless postponed | [EP] [DUY] 50(1), 68(1) |
 | 14:30 | Plan and capacity to regional dispatch (no system access) | [DUY] 69 |
 | **15:30** | Production plan (KGÜP) and available capacity (EAK) due on TPYS | [DUY] 69, 69/A |
 | **17:00** | Matching bilateral notices approved by last working day before delivery (31 Dec for 4 Jan 2027) | [2016] [EP] |
@@ -110,7 +110,7 @@ Distribution pooling and exemptions began 1 Nov 2026, others 1 Jan. Groups give 
 
 Plain [IMB27] is unused. Cite [EPDK's 5 December 2026 text](https://www.epdk.gov.tr/Detay/DownloadDocument?id=LJSDjh5r4hM%3D), not mevzuat.gov.tr. Mark “kesinleşmedi”: short with PTF and SMF below V, PTF at its cap, or SMF at its cap and PTF not higher; surplus with either below V. Unnamed step cap: day-ahead 60% likely, higher price's market 35%. Recheck 1 January (intraday cap 7,725?), 11 and 15 February.
 
-V = 100 (150 until 31 October 2026), B₀ = 100 TL/MWh. Short k/l 0.06/0.03, long 0.03/0.06, balanced 0.03/0.03. Offer limits by delivery day, TL/MWh [CAP]. Floor 0. Common ceiling from 2024-07-01: 3,000; 2025-04-05: 3,400; 2026-04-04: 4,500. From 2027-01-01 [15201] art. 1 sets PTF 7,500, balancing offers 6,000. Balanced SMF equals final PTF [DUY] 109(1)(c), even above 6,000.
+V = 100 (150 until 31 October 2026), B₀ = 100 TL/MWh. Short k/l 0.06/0.03, long 0.03/0.06, balanced 0.03/0.03. Offer limits by delivery day, TL/MWh [CAP]. Floor 0. Ceiling from 2024-07-01: 3,000; 2025-04-05: 3,400; 2026-04-04: 4,500. From 2027-01-01 [15201] sets PTF 7,500, balancing offers 6,000. Balanced SMF equals final PTF [DUY] 109(1)(c), even above 6,000.
 
 Balance groups net opposite hourly errors up to 5% of each member’s volume (4.9% from 2027 [GRP]; max of output/sales excluding purchases/withdrawals); parties settle remainders individually [DUY] 111(3)-(5). Aggregators excluded.
 
