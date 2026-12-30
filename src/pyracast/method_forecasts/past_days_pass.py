@@ -2,13 +2,14 @@
 
 import time
 from collections.abc import Callable
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from threading import Lock
 
 from django.db import transaction
 from django.utils import timezone
 
+from pyracast.background.claims import claim_unless_contended
 from pyracast.background.deadlines import TIME_LIMIT
 from pyracast.background.draining import DRAINING
 
@@ -55,31 +56,39 @@ class _Interrupted:
 _interrupted = _Interrupted()
 
 
-def _following(scope: UnitScope) -> UnitScope | None:
+@dataclass(frozen=True)
+class _Reserved:
+    scope: UnitScope
+    at: datetime
+
+
+def _following(scope: UnitScope) -> _Reserved | None:
     """The request's next day, reserved so that the place is not given away while this one is
-    committed."""
+    committed. None where the day is taken or somebody else holds its row: the day in hand is not
+    yet stored and waits for nobody."""
     now = timezone.now()
     due = due_units(now).filter(request_id=scope.request_id).exclude(pk=scope.unit_id)
     unit_id = due.values_list("pk", flat=True).first()
     if unit_id is None:
         return None
-    following = replace(scope, unit_id=unit_id)
-    return following if _mark_dispatched(following, now) else None
-
-
-def _mark_dispatched(scope: UnitScope, at: datetime | None) -> bool:
-    """False where the day is taken or somebody else holds its row: the day in hand is not yet
-    stored and waits for nobody."""
     with transaction.atomic():
         waiting = RetrospectiveUnit.objects.select_for_update(skip_locked=True).filter(
-            pk=scope.unit_id, status__in=(UnitStatus.PENDING, UnitStatus.RETRY)
+            pk=unit_id, status__in=(UnitStatus.PENDING, UnitStatus.RETRY)
         )
         found = waiting.first()
         if found is None:
-            return False
-        found.dispatched_at = at
+            return None
+        found.dispatched_at = now
         found.save(update_fields=("dispatched_at",))
-        return True
+    return _Reserved(replace(scope, unit_id=unit_id), now)
+
+
+def _give_back(reserved: _Reserved) -> None:
+    """Waits for whoever holds the row, since an abandoned reservation keeps the place for
+    `DISPATCH_RESERVATION`. One that the dispatcher has made since is not ours."""
+    unit_id = reserved.scope.unit_id
+    ours = RetrospectiveUnit.objects.filter(pk=unit_id, dispatched_at=reserved.at)
+    claim_unless_contended("retrospective", unit_id, lambda: ours.update(dispatched_at=None))
 
 
 def _is_closed(scope: UnitScope) -> bool:
@@ -127,7 +136,7 @@ def deliver_past_days(
     turn = _Turn(monotonic)
     scope = unit_scope(unit_id, forget_mails)
     work: PassWork | None = None
-    reserved: UnitScope | None = None
+    reserved: _Reserved | None = None
     try:
         while scope is not None:
             lease = claim_unit(scope)
@@ -145,7 +154,7 @@ def deliver_past_days(
                 finish_unit(
                     scope, lease, result, monotonic=monotonic, wait=wait, deadline=turn.deadline
                 )
-            last, scope = scope, reserved
+            last, scope = scope, reserved.scope if reserved else None
             if not turn.may_start():
                 # Storing the last day took a while; `finally` gives the reserved one back.
                 break
@@ -153,4 +162,4 @@ def deliver_past_days(
             _interrupted.keep(last, work)
     finally:
         if reserved is not None:
-            _mark_dispatched(reserved, None)
+            _give_back(reserved)

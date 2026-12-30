@@ -295,6 +295,9 @@ def test_worker_command_closes_broker_when_stopping_fails(monkeypatch: pytest.Mo
     broker, worker = MagicMock(), MagicMock()
     worker.start.side_effect = KeyboardInterrupt
     worker.stop.side_effect = RuntimeError("shutdown failed")
+    # A thread that is still alive begins nothing new while the connections close.
+    broker.close.side_effect = lambda: told.append(DRAINING.is_set())
+    told: list[bool] = []
     monkeypatch.setattr(command, "make_broker", lambda: broker)
     monkeypatch.setattr(command, "Worker", lambda *args, **kwargs: worker)
     stub_actors(monkeypatch)
@@ -302,7 +305,7 @@ def test_worker_command_closes_broker_when_stopping_fails(monkeypatch: pytest.Mo
     with pytest.raises(RuntimeError, match="shutdown failed"):
         call_command("worker")
 
-    broker.close.assert_called_once()
+    assert told == [True]
     assert not DRAINING.is_set()
 
 
