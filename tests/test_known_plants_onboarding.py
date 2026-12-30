@@ -7,8 +7,10 @@ import pytest
 from django.conf import LazySettings
 from django.contrib.auth.models import User
 from django.db import connection
+from django.db.models import JSONField, Value
 from django.test import Client
 from django.utils import timezone
+from django.utils.translation import override
 
 from pyracast.accounts.authorization import Member, Platform
 from pyracast.accounts.models import Membership, WorkspaceRole
@@ -44,6 +46,7 @@ from pyracast.orchestration.dispatcher import _publish_between_cycles
 from pyracast.orchestration.onboarding import reconcile_production
 from pyracast.plants.models import Plant
 from pyracast.plants.regime import plant_regime, record_regime_evidence
+from pyracast.platform_admin import plant_list
 from pyracast.platform_admin.production_review import production_review
 from pyracast.regions.models import Region
 from pyracast.trash import restore_region, trash_region
@@ -237,6 +240,20 @@ def test_a_known_solar_site_excludes_early_hours_after_meter_approval(
     assert b"?issue=provisional_clock" in client.get("/admin/plants/").content
     (listed,) = client.get(url).context["plants"]
     assert listed.id == plant.region_id
+    assert listed.issue_reasons == ("Provisional readings excluded since 1 Dec 2026.",)
+
+    treatments = ("as_read", "settled_terms", "clock_only", "left_out")
+    pin = {key: value for key, value in pin.items() if key != "since"} | {
+        "days": {f"2026-12-0{n}": treatment for n, treatment in enumerate(treatments, 1)}
+    }
+    stored = Value({"clock": pin}, output_field=JSONField())
+    monkeypatch.setattr(plant_list, "current_clock_pin", lambda *_: stored)
+    (listed,) = client.get(url).context["plants"]
+    assert listed.issue_reasons == ("Provisional readings of 2 days read in settled terms.",)
+    with override("tr"):
+        assert plant_list._clock_reasons(timezone.now())[plant.region_id] == (
+            "2 günün geçici üretimi kesinleşen üretime göre düzeltilerek kullanılıyor.",  # noqa: RUF001 -- Turkish copy.
+        )
 
 
 @pytest.mark.django_db(transaction=True)
