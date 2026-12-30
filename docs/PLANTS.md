@@ -1,6 +1,6 @@
 # Solar plants as their people see them
 
-Read before designing a screen, a record or a mail. Hours, duties and the cost of an error: [MARKET.md](MARKET.md). Read 28 December 2026. (?) = common practice, not surveyed.
+Read before designing a screen, a record or a mail. Hours, duties and the cost of an error: [MARKET.md](MARKET.md). Read 31 December 2026. (?) = common practice, not surveyed.
 
 ## What one more MWh earns
 Stopping incentives need meter evidence.
@@ -13,13 +13,14 @@ Stopping incentives need meter evidence.
 | Private contract | By contract; hourly amounts are notified | If tied to PTF |
 | Through an aggregator | As its own scheme; how they share it is private | As its scheme |
 | Unlicensed, first ten years | Saved purchase, then a set price for the surplus, up to a yearly limit; a zero-export site earns nothing for exports [LÜY] 5, 23, 26 | No |
-| Unlicensed, after ten years | Own use saves purchases. Since 13 June 2026 eligible exports after hourly netting earn min(PTF, 90% YEK rounded to two decimals) less applicable fee [11415] art. 2, [14681] | Exports below fee |
+| Unlicensed, after ten years | Own use saves purchases. Since 13 June 2026 eligible exports after hourly netting earn min(PTF, 90% YEK rounded to two decimals) less applicable fee [11415] art. 2, [14681]. Behind a separate meter EPDK sets the saleable share yearly: all of it in 2026 and 2027 [15199] | Exports below fee |
 
-- Licensed transmission in 2026 [14204] costs 109.68 + 60.71 = 170.39 TL/MWh injected. Verify 2027 tariffs and observed stopping separately.
+- Licensed transmission costs, per MWh injected, 170.39 TL in 2026 [14204], 273.62 TL in 2027 [15223]. Expect market-paid plants to stop at higher prices from January.
+- Unlicensed plants above 50 kW pay a yearly fee to the network operator and the incumbent supplier, by the last working day of July and December [LÜY] 36(2). 2027, together [15217]: 20,649 TL up to 250 kW, 41,297 TL up to 5 MW, 82,589 TL above.
 - When a plant paid a fixed price stands at a price of zero, look for an instruction or a fault first: stopping for the price would cost it money. Where support is on no public record, ask the office: "Piyasa fiyatı sıfırken santrali durdurursanız gelir kaybeder misiniz?"
 - A blank support end is unknown and counts as supported. EPİAŞ's hourly supported solar total (service 5.245) shows a plant's first month, for GES-4 often months before the tender estimate.
 - Show the cost of an error as the plant's own only where the plant carries it. Promise an unlicensed owner neither market savings nor that an error is free.
-- For 2027 distinguish the 300 kWh supplier-choice limit (RG 2026/12/20261227-4.pdf, 15162 arts. 1–2) from last-resort supply thresholds (RG 2026/10/20261031-9.pdf, 15005 art. 1). In an industrial zone check its own distribution table (RG 2026/12/20261227-3.pdf, 15143).
+- The 300 kWh supplier-choice limit of 2027 (RG 2026/12/20261227-4.pdf, 15162) is not the last-resort supply threshold (RG 2026/10/20261031-9.pdf, 15005). An industrial zone has its own distribution table (RG 2026/12/20261227-3.pdf, 15143).
 - For unlicensed netting ask which consumption sites are grouped. Standalone consumption can count alongside 5(1)(ç) and (h). Cogeneration surplus normally stays onsite. Check call-letter eligibility before 2 April 2026 for the exception (RG 2026/12/20261223-12.pdf, 15129 arts. 1–3).
 
 ## Who uses the forecast, by when (?)
@@ -57,12 +58,9 @@ The person who enters an outage is often not the one who files the plan: name wh
 - A zero-MWe ministry acceptance can accompany another inverter or a panel change; require the [signed equipment schedule](https://birlesimgrupenerji.com/files/yatirimci_iliskileri/halka_arz/izahname_ekleri/ek_8_glbahar_ges_deerleme_raporu_2022_zel_439.pdf#page=43) before assigning the event type. An [EPDK project return](https://www.epdk.gov.tr/Detay/Icerik/3-0-86/elektriklisans-islemleri) records status at reporting time and cannot date first delivery.
 
 ## Limits and units
-- The site engineer confirms the maximum left at the connection and the lifting time, and informs
-  the aggregator immediately where one files. Zero export can leave generation for own use.
-  The licensed desk or aggregator uses deliverable MWh for the D−1 12:30 offer and 15:30 KGÜP
-  and EAK filings. It checks TPYS for a freeze and assesses disclosure under
-  [the market rules](MARKET.md#a-temporary-export-limit). Sales and the adjusted plan carry
-  separate imbalance and KÜPST risks.
+- The site engineer confirms the maximum left at the connection and the lifting time, and tells
+  the aggregator at once where one files. Zero export can leave generation for own use. Offers,
+  KGÜP, EAK and disclosure follow [the market rules](MARKET.md#a-temporary-export-limit).
 - A licensed plant may not feed more than the AC power of its accepted units [LIC] 30(3); an unlicensed one may not run above its agreement power [LÜY] 22(1). No forecast stands above that.
 - Energy per hour is MWh, kWh for small plants, never mixed with MW.
 - A plant of panels alone produces nothing at night: a night reading of either sign is read as zero, until the plant has storage or another source.
@@ -84,11 +82,11 @@ The person who enters an outage is often not the one who files the plan: name wh
 
 ## Sources
 M = mevzuat.gov.tr consolidated text, by number; RG = resmigazete.gov.tr/eskiler/.
-- [YEK] M 18907. [LÜY] M 31502. [LIC] M 18985. [7667] RG 2018/02/20180206-7.pdf. [11415] RG 2026/06/20260613-3.pdf. [14681] RG 2026/06/20260620-22.pdf p.6 LÜ-2. [14204] RG 2025/12/20251231M6-13.pdf p.16
+- [YEK] M 18907. [LÜY] M 31502. [LIC] M 18985. [7667] RG 2018/02/20180206-7.pdf. [11415] RG 2026/06/20260613-3.pdf. [14681] RG 2026/06/20260620-22.pdf p.6 LÜ-2. [14204] RG 2025/12/20251231M6-13.pdf p.16. [15199], [15217], [15223] RG 2026/12/20261231-25.pdf pp. 1, 13–14, 24
 - [YEKA] M 22923, 14(2); tender papers on enerji.gov.tr
 
 ## Dual-axis declarations
 
-Assume one freestanding ground array with standard tracker modules. Administrators can enter mixed shares and thermal properties. Re-save incomplete legacy layouts through the editor. Mechanical travel stays outside stored geometry.
+Assume one freestanding ground array with standard tracker modules. Administrators can enter mixed shares and thermal properties.
 
-[AllEarth S20/S24, p. 2](https://www.allearthrenewables.com/wp-content/uploads/2021/01/AllEarth_Solar_Tracker_Technical_Spec_Sheet_S20_S24.pdf) and [M18KD](https://mechatron-trackers.com/products/m18kd) support the [assumed travel](FORECAST_METHOD.md#dual-axis-tracking). Stow thresholds vary from 30 mph on the AllEarth sheet to a configurable 40 mph on the [M18KD-20](https://mechatron-solar.com/wp-content/uploads/2024/07/M18KD-20-data-sheet.pdf). Hour-end and synthetic quarter wind cannot identify gusts or restart times. A single row coverage ratio cannot describe [field spacing and shape](https://www.pvsyst.com/help/project-design/orientations-in-v8/orientations-procedure.html).
+[AllEarth S20/S24, p. 2](https://www.allearthrenewables.com/wp-content/uploads/2021/01/AllEarth_Solar_Tracker_Technical_Spec_Sheet_S20_S24.pdf) and [M18KD](https://mechatron-trackers.com/products/m18kd) support the [assumed travel](FORECAST_METHOD.md#dual-axis-tracking). Hourly wind cannot show when a tracker stows.
