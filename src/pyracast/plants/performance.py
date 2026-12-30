@@ -636,19 +636,13 @@ def production_comparison(
         replay=replay,
     )
 
-    estimates = {
-        f.forecast_id
-        for f in figures.values()
-        if f.calculated_afterwards and f.updating and f.forecast_id is not None
-    }
+    estimates = {pk for f in figures.values() if f.calculated_afterwards for pk in f.awaiting}
     failed = (
         failed_replacements(plant, now, estimates) if estimates and failed_replacements else set()
     )
 
     live = [
-        issues[f.forecast_id]
-        for f in figures.values()
-        if f.updating and not f.calculated_afterwards and f.forecast_id is not None
+        issues[pk] for f in figures.values() if not f.calculated_afterwards for pk in f.awaiting
     ]
     if live:
         updates = call_updates(plant, live, lazy_pending())
@@ -1116,10 +1110,9 @@ def _build_compared_day(
             fc_total, fc_avg, pl_total, pl_avg, quantum=units.summary_quantum_mwh
         )
     )
-    # A round made after the day's first light never gets its update once the day is over.
     update_state: UpdateState | None = None
-    if figure is not None and figure.updating and not own_beside:
-        update_state = "failed" if figure.forecast_id in failed else "updating"
+    if figure is not None and figure.updating:
+        update_state = "updating" if failed.isdisjoint(figure.awaiting) else "failed"
 
     return ComparedDay(
         date=production.date,

@@ -2,9 +2,10 @@
 
 from collections.abc import Callable, Iterable, Iterator, Mapping
 from datetime import date, datetime, timedelta
-from typing import Literal, Protocol, get_args
+from typing import Literal, get_args
 
 from pyracast.epias import TIMEZONE as MARKET_ZONE
+from pyracast.plants.models import MethodIssue
 from pyracast.plants.plan_source import MarketGate, gate_window
 
 # From the start of a delivery hour to the moment after which its decision cannot change.
@@ -14,17 +15,6 @@ type MarketChoice = Literal["sale", "plan", "intraday"]
 MARKET_CHOICES: tuple[MarketChoice, ...] = get_args(MarketChoice.__value__)
 
 INTRADAY_LEAD = timedelta(minutes=60)
-
-
-class Round(Protocol):
-    @property
-    def target_date(self) -> date: ...
-
-    @property
-    def reference_at(self) -> datetime: ...
-
-    @property
-    def issued_at(self) -> datetime: ...
 
 
 def _day_ahead(gate: MarketGate) -> Callable[[date], Gate]:
@@ -42,7 +32,7 @@ GATES: Mapping[MarketChoice, Callable[[date], Gate]] = {
 }
 
 
-def rounds_before[R: Round](newest_first: Iterable[R], closes: datetime) -> Iterator[R]:
+def rounds_before(newest_first: Iterable[MethodIssue], closes: datetime) -> Iterator[MethodIssue]:
     """What customers could already open when the gate closed; at the gate itself is too late. A
     round from before the day ahead of delivery never stands in for a missing one."""
     return (

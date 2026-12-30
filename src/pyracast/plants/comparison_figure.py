@@ -45,8 +45,13 @@ class Figure:
     has_unknown_outage: bool = False
     provisional_record_days: int | None = None
     calculated_afterwards: bool = False
-    updating: bool = False
+    # The forecasts among these hours whose update has not come yet.
+    awaiting: frozenset[int] = frozenset()
     adjusted: bool = False
+
+    @property
+    def updating(self) -> bool:
+        return bool(self.awaiting)
 
 
 def comparison_figure(
@@ -106,7 +111,9 @@ def comparison_figure(
         forecast_version_id=None if active_version is None else active_version.pk,
         committed_at=committed_at,
         has_unknown_outage=any(row.effect_unknown for row in overlays),
-        updating="outage_update_pending" in result["quality_flags"],
+        awaiting=frozenset(
+            {issue.pk} if "outage_update_pending" in result["quality_flags"] else ()
+        ),
         adjusted="outage_adjusted" in result["quality_flags"],
         provisional_record_days=few_record_days,
         calculated_afterwards=issue.origin == MethodIssueOrigin.RETROSPECTIVE,
@@ -132,7 +139,7 @@ def of_hours(parts: Sequence[tuple[Figure, frozenset[datetime] | None]]) -> Figu
         intervals=tuple(intervals),
         resolution_minutes=parts[0][0].resolution_minutes,
         has_unknown_outage=any(figure.has_unknown_outage for figure, _ in parts),
-        updating=any(figure.updating for figure, _ in parts),
+        awaiting=frozenset().union(*(figure.awaiting for figure, _ in parts)),
         adjusted=any(figure.adjusted for figure, _ in parts),
     )
 
