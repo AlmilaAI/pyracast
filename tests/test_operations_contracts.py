@@ -1368,6 +1368,7 @@ def test_each_router_admits_its_largest_body_and_the_smoke_probes_one_byte_over(
             ("api", "/api/tenants/1/sites/"),
             ("api_production_import", "/api/tenants/1/regions/1/plants/1/production/imports/"),
             ("authentication", "/api/auth/browser/v1/auth/login"),
+            ("api_browser_reports", "/api/csp-reports/"),
             ("admin", "/admin/plants/1/"),
             ("backend", "/health/ready/"),
             ("frontend", "/app/"),
@@ -1378,13 +1379,14 @@ def test_each_router_admits_its_largest_body_and_the_smoke_probes_one_byte_over(
             "api_production_import",
             "api",
             "authentication",
+            "api_browser_reports",
             "admin",
             "backend",
             "frontend",
         )
     }
     assert body_limit("api_production_import") == 8 * 1024 * 1024
-    for router in ("api", "authentication", "admin"):
+    for router in ("api", "authentication", "api_browser_reports", "admin"):
         assert body_limit(router) == settings.DATA_UPLOAD_MAX_MEMORY_SIZE
     assert body_limit("backend") == body_limit("frontend") < body_limit("api")
     probed = {
@@ -2094,6 +2096,7 @@ def test_gateway_serves_the_maintenance_notice_only_while_the_application_is_unr
         "api_production_import": "/api",
         "api": "/api",
         "authentication": "/api",
+        "api_browser_reports": "/api",
         "admin": "/api",
         "backend": "/api",
         "frontend": "/page",
@@ -2586,7 +2589,18 @@ def test_every_router_limits_each_client_by_the_address_the_edge_appended() -> N
         "authentication": [
             "security",
             "api-refusals",
-            "authentication-rate",
+            "narrow-rate",
+            "client-rate",
+            "client-in-flight",
+            "api-body-limit",
+            "maintenance-api",
+            "compression",
+            "hold-request",
+        ],
+        "api_browser_reports": [
+            "security",
+            "api-refusals",
+            "narrow-rate",
             "client-rate",
             "client-in-flight",
             "api-body-limit",
@@ -2622,27 +2636,28 @@ def test_every_router_limits_each_client_by_the_address_the_edge_appended() -> N
             "hold-request",
         ],
     }
-    for name in ("client-rate", "authentication-rate", "client-in-flight"):
+    for name in ("client-rate", "narrow-rate", "client-in-flight"):
         (limit,) = middleware(name).values()
         assert limit["sourceCriterion"] == {"ipStrategy": {"depth": 1, "ipv6Subnet": 64}}, name
-    assert per_second(middleware("authentication-rate")["rateLimit"]) < per_second(
+    assert per_second(middleware("narrow-rate")["rateLimit"]) < per_second(
         middleware("client-rate")["rateLimit"]
     )
     amount = middleware("client-in-flight")["inFlightReq"]["amount"]
     assert f"--env IN_FLIGHT={amount} header-probe" in text(DEPLOY / "smoke.sh")
-    assert routers()["authentication"]["priority"] > routers()["api"]["priority"]
+    for name in ("authentication", "api_browser_reports"):
+        assert routers()[name]["priority"] > routers()["api"]["priority"]
 
 
 def test_the_smoke_spends_each_routers_own_budget_and_finds_the_next_router_untouched() -> None:
     smoke = text(DEPLOY / "smoke.sh")
     client = middleware("client-rate")["rateLimit"]
-    sign_in = middleware("authentication-rate")["rateLimit"]
+    narrow = middleware("narrow-rate")["rateLimit"]
     in_flight = middleware("client-in-flight")["inFlightReq"]["amount"]
     budgets = {
         "RATE_AVERAGE": f"{per_second(client):g}",
         "RATE_BURST": client["burst"],
-        "SIGN_IN_AVERAGE": f"{per_second(sign_in):g}",
-        "SIGN_IN_BURST": sign_in["burst"],
+        "NARROW_AVERAGE": f"{per_second(narrow):g}",
+        "NARROW_BURST": narrow["burst"],
         "IN_FLIGHT": in_flight,
     }
     start = smoke.index("ROUTERS = {\n")
@@ -2655,8 +2670,13 @@ def test_the_smoke_spends_each_routers_own_budget_and_finds_the_next_router_unto
         router: router for router in routers()
     }
     assert "for router, path in ROUTERS.items():" in smoke
-    assert sign_in["burst"] < in_flight
-    assert "if router != 'authentication'" in smoke
+    assert narrow["burst"] < in_flight
+    assert {name for name in routers() if "narrow-rate" in routers()[name]["middlewares"]} == {
+        "authentication",
+        "api_browser_reports",
+    }
+    assert "NARROW = {'authentication', 'api_browser_reports'}" in smoke
+    assert "if router not in NARROW" in smoke
 
 
 def test_a_body_over_the_api_limit_is_refused_with_the_api_error_body() -> None:
@@ -2668,6 +2688,7 @@ def test_a_body_over_the_api_limit_is_refused_with_the_api_error_body() -> None:
     for path in (
         "/api/session/",
         "/api/auth/browser/v1/config",
+        "/api/csp-reports/",
         "/api/tenants/1/regions/1/plants/1/production/imports/",
     ):
         name = routed_router(path)
