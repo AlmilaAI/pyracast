@@ -412,6 +412,9 @@ msgstr "Yalnızca bitmiş aralıklar için değer girin."
 msgid "Error"
 msgstr "Hata"
 
+msgid "Error / production"
+msgstr "Hata / üretim"
+
 msgid "Estimated calculation with provisional output."
 msgstr "Geçici üretimle tahmini hesap."
 
@@ -612,6 +615,15 @@ msgstr ""
 
 msgid "KGÜP (%(unit)s)"
 msgstr "KGÜP (%(unit)s)"
+
+msgid ""
+"KGÜP matches the rounded Pyracast forecast on %(copied)d of %(days)d days."
+msgstr ""
+"KGÜP, %(days)d günün %(copied)d gününde yuvarlanmış Pyracast tahminiyle "
+"aynı."
+
+msgid "KGÜP matches the rounded Pyracast forecast on the only day compared."
+msgstr "KGÜP, karşılaştırılan tek günde yuvarlanmış Pyracast tahminiyle aynı."
 
 msgid "KGÜP − actual (%(unit)s)"
 msgstr "KGÜP − gerçekleşen (%(unit)s)"
@@ -1005,9 +1017,6 @@ msgstr "Pyracast (%(unit)s)"
 msgid "Pyracast KÜPST (TL)"
 msgstr "Pyracast KÜPST (TL)"
 
-msgid "Pyracast and first KGÜP"
-msgstr "Pyracast ve ilk KGÜP"
-
 msgid "Pyracast imbalance (TL)"
 msgstr "Pyracast dengesizliği (TL)"
 
@@ -1052,8 +1061,8 @@ msgstr "Çatı"
 msgid "SMF (TL/MWh)"
 msgstr "SMF (TL/MWh)"
 
-msgid "Same"
-msgstr "Aynı"
+msgid "Same when rounded"
+msgstr "Yuvarlanınca aynı"
 
 msgid "Save evidence"
 msgstr "Belgeyi kaydet"
@@ -1354,9 +1363,6 @@ msgstr "veri eksik %(count)d"
 msgctxt "workbook filename"
 msgid "portfolio-forecast"
 msgstr "portfoy-tahmini"
-
-msgid "the same as the Pyracast forecast on %(copied)d of %(days)d days"
-msgstr "%(days)d günün %(copied)d gününde Pyracast tahminiyle aynı"
 
 msgid "your aggregator"
 msgstr "toplayıcınız"

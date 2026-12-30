@@ -2,6 +2,7 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime, timedelta
 from time import monotonic
+from typing import TYPE_CHECKING, TypedDict
 from uuid import UUID
 
 from django.contrib.auth.models import User
@@ -114,6 +115,9 @@ from pyracast.plants.models import (
 from pyracast.plants.plan_source import OfficialPlanHour
 from pyracast.regions.customer_order import region_ids, silent_by
 from pyracast.regions.models import Region
+
+if TYPE_CHECKING:
+    from django_stubs_ext import WithAnnotations
 
 MAX_SCHEDULE_UNITS = 8
 AUTO_HISTORY_DAYS = 364
@@ -1201,9 +1205,14 @@ def plan_matches_meter(plant_path: str, checked_code: BaseExpression | Combinabl
     return Q(IsNull(checked_code, False), IsNull(meter, False), Exact(checked_code, meter))
 
 
-def official_schedule_hours(
+class ScheduleHourScope(TypedDict):
+    active_basis: str | None
+    matches_meter: bool
+
+
+def official_schedule_rows(
     plant: Plant, start: datetime, end: datetime, *, known_by: datetime | None = None
-) -> list[OfficialPlanHour]:
+) -> QuerySet[WithAnnotations[OfficialScheduleHour, ScheduleHourScope]]:
     if timezone.is_naive(start) or timezone.is_naive(end):
         raise ValueError("Expected a timezone-aware interval")
     start, end = start.astimezone(UTC), end.astimezone(UTC)
@@ -1232,7 +1241,7 @@ def official_schedule_hours(
     known_basis = confirmations.order_by("-starts_on", "-confirmed_at", "-pk").values(
         "measurement_basis"
     )[:1]
-    hours = (
+    return (
         OfficialScheduleHour.objects.filter(
             interval_start__gte=start,
             interval_start__lte=end - HOUR,
@@ -1250,15 +1259,20 @@ def official_schedule_hours(
             ),
         )
         .order_by("interval_start")
-        .values_list(
-            "interval_start",
-            "planned_mwh",
-            "snapshot__retrieved_at",
-            "active_basis",
-            "snapshot_id",
-            "snapshot__mapping_id",
-            "matches_meter",
-        )
+    )
+
+
+def official_schedule_hours(
+    plant: Plant, start: datetime, end: datetime, *, known_by: datetime | None = None
+) -> list[OfficialPlanHour]:
+    hours = official_schedule_rows(plant, start, end, known_by=known_by).values_list(
+        "interval_start",
+        "planned_mwh",
+        "snapshot__retrieved_at",
+        "active_basis",
+        "snapshot_id",
+        "snapshot__mapping_id",
+        "matches_meter",
     )
     return [
         OfficialPlanHour(

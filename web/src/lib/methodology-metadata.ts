@@ -2,12 +2,31 @@ import type { Metadata } from "next";
 import { siteName, siteOrigin } from "./public-metadata";
 
 export const methodologyPath = "/how-we-measure-forecasts/";
-export const methodologyUpdated = "2026-12-29";
+const turkishMethodologySlug = "gecmis-gunleri-nasil-hesapliyoruz";
+export const turkishMethodologyPath = `/tr/rehber/${turkishMethodologySlug}/`;
+export const methodologyUpdated = "2026-12-30";
 const methodologyPublished = "2026-12-29";
-export const methodologyTitle =
-    "How we measure solar forecast accuracy without hindsight";
+export const methodologyTitle = "How we measure solar forecast accuracy";
 export const methodologyDescription =
-    "Why night-hour padding and hindsight leakage inflate vendor accuracy claims, how Pyracast freezes forecasts at market cutoffs, and why outages are scored separately.";
+    "How Pyracast scores solar forecasts at fixed morning cutoffs, separates outages and curtailment, compares past days, and labels days calculated afterwards.";
+
+export function hasTurkishMethodologyGuide(
+    bundle:
+        | {
+              articles: readonly { meta: { path: string } }[];
+              withdrawn?: readonly string[];
+          }
+        | null
+        | undefined,
+): boolean {
+    return Boolean(
+        bundle &&
+        !bundle.withdrawn?.includes(turkishMethodologySlug) &&
+        bundle.articles.some(
+            ({ meta }) => meta.path === turkishMethodologyPath,
+        ),
+    );
+}
 
 const ogImage = {
     url: "/solar/methodology-cover-og.jpg",
@@ -35,12 +54,19 @@ export const methodologySources = [
     },
 ] as const;
 
-export function methodologyMetadata(): Metadata {
+export function methodologyMetadata(hasTurkishPair = false): Metadata {
     return {
         title: { absolute: `${methodologyTitle} | ${siteName}` },
         description: methodologyDescription,
         alternates: {
             canonical: methodologyPath,
+            ...(hasTurkishPair && {
+                languages: {
+                    en: methodologyPath,
+                    tr: turkishMethodologyPath,
+                    "x-default": methodologyPath,
+                },
+            }),
         },
         robots: { index: true, follow: true },
         openGraph: {
@@ -52,6 +78,7 @@ export function methodologyMetadata(): Metadata {
             publishedTime: methodologyPublished,
             modifiedTime: methodologyUpdated,
             locale: "en_US",
+            ...(hasTurkishPair && { alternateLocale: "tr_TR" }),
             images: [ogImage],
         },
         twitter: {

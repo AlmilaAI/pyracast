@@ -2,6 +2,7 @@
 import { useLocale, useTranslations } from "next-intl";
 
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
+import { preload } from "react-dom";
 import { ApiError } from "@/lib/api/errors";
 import { authRequest, type AuthData, type AuthResult } from "@/lib/auth-api";
 import { usePasskeySupport } from "@/lib/passkeys";
@@ -18,6 +19,7 @@ import {
 import { ActionForm } from "@/ui/form";
 import { usePageTitle } from "@/ui/page-title";
 import { Notice } from "@/ui/ui";
+import "@/styles/dm-sans.css";
 import AuthFields from "./steps/auth-fields";
 import "./auth.css";
 import {
@@ -113,6 +115,18 @@ function readChosenPlant(): { eic: string; name?: string } | undefined {
     }
 }
 
+function dmLoaded() {
+    if (typeof document === "undefined" || !("fonts" in document)) return true;
+    for (const face of document.fonts) {
+        if (
+            face.family.replace(/['"]/g, "") === "DM" &&
+            face.status === "loaded"
+        )
+            return true;
+    }
+    return false;
+}
+
 export function Auth({
     invitationToken,
     initialMode,
@@ -120,6 +134,13 @@ export function Auth({
     invitationToken?: string | null;
     initialMode: "login" | "register";
 }) {
+    // Preload DM Sans only on the signed-out auth path (including LaunchCard) so
+    // signed-in workspaces do not download it while the sign-in form keeps zero CLS.
+    preload("/solar/dm.woff2", {
+        as: "font",
+        type: "font/woff2",
+        crossOrigin: "anonymous",
+    });
     const t = useTranslations("Auth");
     const security = useTranslations("Security");
     const passkeys = useTranslations("Passkeys");
@@ -158,13 +179,15 @@ export function Auth({
         initialOutcome === "succeeded",
     );
     const [probing, setProbing] = useState(initialProbe);
+    const [fontReady, setFontReady] = useState(dmLoaded);
     const [holdLaunch, setHoldLaunch] = useState(
-        () => !initialProbe && !ended && optionsPending,
+        () => !initialProbe && !ended && (optionsPending || !fontReady),
     );
     const [chosenPlant] = useState(readChosenPlant);
     const headingRef = useRef<HTMLHeadingElement>(null);
     const pending = isPending(mode);
-    if (holdLaunch && (!optionsPending || ended)) setHoldLaunch(false);
+    if (holdLaunch && ((!optionsPending && fontReady) || ended))
+        setHoldLaunch(false);
     const mfaTypes = flows?.find(
         (flow) => flow.id === "mfa_authenticate",
     )?.types;
@@ -177,7 +200,13 @@ export function Auth({
         (passkeyConfigured ||
             Boolean(flows?.some((flow) => flow.id === "mfa_login_webauthn")));
     const autofill = usePasskeyAutofill(
-        Boolean(passkeySupported && passkeyLogin && !completing && !probing),
+        Boolean(
+            passkeySupported &&
+            passkeyLogin &&
+            !completing &&
+            !probing &&
+            !holdLaunch,
+        ),
         finish,
     );
 
@@ -203,9 +232,23 @@ export function Auth({
         if (refusal) headingRef.current?.focus();
     }, [refusal]);
 
-    // Hold LaunchCard once on initial mount while early sign-in options settle so buttons paint
-    // without CLS; never re-enter after a form is shown, and cap the wait so a stalled config
-    // endpoint never blocks password sign-in.
+    useEffect(() => {
+        if (fontReady) return;
+        let active = true;
+        const done = () => {
+            if (active) setFontReady(true);
+        };
+        void document.fonts.ready
+            .then(() => document.fonts.load("400 1em DM"))
+            .then(done, done);
+        return () => {
+            active = false;
+        };
+    }, [fontReady]);
+
+    // Hold LaunchCard once on initial mount while early sign-in options and DM Sans settle so
+    // the screen paints without CLS; never re-enter after a form is shown, and cap the wait so
+    // a stalled config or font never blocks password sign-in.
     useEffect(() => {
         if (!holdLaunch) return;
         const id = setTimeout(() => setHoldLaunch(false), 350);
@@ -367,7 +410,12 @@ export function Auth({
     return (
         <main className="auth-page">
             <div className="auth-layout">
-                <AuthStory homeHref={page("home")} />
+                <AuthStory
+                    homeHref={page("home")}
+                    registration={
+                        mode === "register" || mode === "socialSignup"
+                    }
+                />
                 <section
                     className="auth-form-panel"
                     aria-labelledby="auth-title"

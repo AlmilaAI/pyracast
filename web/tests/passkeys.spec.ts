@@ -187,6 +187,42 @@ test("choosing a suggested passkey signs in without typing an email or password"
     ).toBeVisible();
 });
 
+test("conditional passkey autofill waits until the launch card yields to the sign-in form", async ({
+    page,
+}) => {
+    const account = await mockApi(page, { anonymous: true });
+    await loginFlows(page, [{ id: "mfa_login_webauthn" }]);
+    await conditionalPicker(page);
+    await assertion(page, "login?autofill*", () => {
+        account.current = firstAccount;
+    });
+    const fontRequested = Promise.withResolvers<void>();
+    const releaseFont = Promise.withResolvers<void>();
+    await page.route("**/solar/dm.woff2", async (route) => {
+        fontRequested.resolve();
+        await releaseFont.promise;
+        await route.continue();
+    });
+    let autofillRequests = 0;
+    await page.route(`${base}/auth/webauthn/login*`, async (route) => {
+        if (route.request().method() === "GET") autofillRequests += 1;
+        await route.fallback();
+    });
+    const nav = page.goto("/app/");
+    await fontRequested.promise;
+    await expect(page.getByLabel("Email", { exact: true })).toHaveCount(0);
+    expect(autofillRequests).toBe(0);
+    releaseFont.resolve();
+    await nav;
+    const email = page.getByLabel("Email", { exact: true });
+    await expect(email).toHaveAttribute("data-picker", "waiting");
+    expect(autofillRequests).toBe(1);
+    await email.dispatchEvent("pick-passkey");
+    await expect(
+        page.getByRole("heading", { name: "Plants", exact: true }),
+    ).toBeVisible();
+});
+
 test("a passkey selected just before expiry continues to its pending stage", async ({
     page,
 }) => {

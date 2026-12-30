@@ -111,10 +111,10 @@ function TwoCharges({ ruleData: { rules } }: InstrumentProps) {
     );
 }
 
-function Until({ day, ruleData: { rules } }: InstrumentProps) {
+async function Until({ day, ruleData: { rules } }: InstrumentProps) {
     const gates = gatesOf(rules, day);
     if (!gates) return null;
-    const guide = requestBundle().articles.find(
+    const guide = (await requestBundle()).articles.find(
         ({ meta }) => meta.path === kgupPath,
     );
     const delivery = 13 * 60;

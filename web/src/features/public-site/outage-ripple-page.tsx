@@ -49,11 +49,14 @@ const relatedLinks = [
     },
 ] as const;
 
-export function OutageRipplePage() {
+export async function OutageRipplePage() {
     const now = new Date();
     const today = plantDay("Europe/Istanbul", 0, now);
     const served = Math.floor(now.getTime() / 60_000);
-    const dated = datedOutageRules(requestBundle().ruleData.rules, today);
+    const dated = datedOutageRules(
+        (await requestBundle()).ruleData.rules,
+        today,
+    );
     const rules = dated[0] ?? null;
     return (
         <CalculatorPage

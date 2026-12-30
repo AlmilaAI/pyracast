@@ -91,13 +91,13 @@ for (const { language, copy } of [
             daily: "Daily forecasts since 2 Dec",
             whole: "Whole record",
             wholeCoverage:
-                "3 days · 15 of 18 hours · calculated afterwards up to 1 Dec 2026",
-            dailyCoverage: "2 days · 10 of 12 hours",
+                "Common hours · 3 days · 15 of 18 hours · calculated afterwards up to 1 Dec 2026",
+            dailyCoverage: "Common hours · 2 days · 10 of 12 hours",
             plan: "First KGÜP",
             slot: "Forecast time: 2 Dec 2026, 08:40",
             update: "Updated: 14:12",
             stations: "In service: 23/28 stations, 107.18 MWp (since 2 Dec)",
-            match: "The plan is the same as our 08:40 forecast in all 5 compared hours.",
+            match: "KGÜP matches our rounded 08:40 forecast in all 5 compared hours.",
         },
     },
     {
@@ -107,14 +107,14 @@ for (const { language, copy } of [
             daily: "Günlük tahmin (2 Ara ve sonrası)",
             whole: "Tüm kayıt",
             wholeCoverage:
-                "3 gün · 18 saatten 15 saat · 1 Aralık 2026 tarihine kadar sonradan hesaplandı",
-            dailyCoverage: "2 gün · 12 saatten 10 saat",
+                "Ortak saatler · 3 gün · 18 saatten 15 saat · 1 Aralık 2026 tarihine kadar sonradan hesaplandı",
+            dailyCoverage: "Ortak saatler · 2 gün · 12 saatten 10 saat",
             plan: "İlk KGÜP",
             slot: "Tahmin saati: 2 Aralık 2026, 08:40",
             update: "Güncellendi: 14:12",
             stations:
                 "Devrede: 23/28 istasyon, 107,18 MWp (2 Ara tarihinden beri)",
-            match: "KGÜP, karşılaştırılan 5 saatin tümünde 08:40 tahminimizle aynı.",
+            match: "KGÜP, karşılaştırılan 5 saatin tümünde yuvarlanmış 08:40 tahminimizle aynı.",
         },
     },
 ] as const)

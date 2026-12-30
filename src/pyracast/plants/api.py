@@ -67,6 +67,7 @@ from pyracast.notifications.forecast_export import (
     forecast_return_hour_trial,
     forecast_workbook,
 )
+from pyracast.notifications.forecast_reference import forecast_comparison
 from pyracast.outreach.last_mail import last_mail_line
 from pyracast.plants import operations, panel_care
 from pyracast.plants.capacity import CapacityConflictError, local_day
@@ -490,6 +491,7 @@ class PlantForecastView(ScopedView[Plant]):
         values = data.validated_data
         result = plant_outlook(
             *scope,
+            comparison=forecast_comparison,
             failed_replacements=failed_replacements,
             assumed_state=assumed_state_payload,
             other_figure=safe_other_figure,
