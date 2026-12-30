@@ -6,6 +6,7 @@ from dramatiq import Worker
 
 from pyracast.background.broker import make_broker
 from pyracast.background.deadlines import DRAIN
+from pyracast.background.draining import DRAINING
 from pyracast.background.liveness_middleware import watch_threads
 from pyracast.orchestration.kinds import (
     QUEUES,
@@ -48,6 +49,10 @@ class Command(BaseCommand):
                 except KeyboardInterrupt:
                     pass
                 finally:
-                    worker.stop(timeout=DRAIN_MILLISECONDS)
+                    DRAINING.set()
+                    try:
+                        worker.stop(timeout=DRAIN_MILLISECONDS)
+                    finally:
+                        DRAINING.clear()
             finally:
                 broker.close()

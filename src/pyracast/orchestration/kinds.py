@@ -32,9 +32,9 @@ from pyracast.method_forecasts.morning_schedule import (
     open_morning_opportunities,
 )
 from pyracast.method_forecasts.morning_turns import deliver_in_turn
+from pyracast.method_forecasts.past_days_pass import deliver_past_days
 from pyracast.method_forecasts.past_delivery import deliver_past
 from pyracast.method_forecasts.projection_priority import projection_priorities
-from pyracast.method_forecasts.retrospective_runtime import deliver_retrospective_unit
 from pyracast.method_forecasts.retrospective_throttle import foreground_projection_ready
 from pyracast.method_forecasts.slots import open_method_slots
 from pyracast.method_forecasts.stop_judgement_runtime import deliver_stop_judgement
@@ -176,7 +176,7 @@ KEPT_PAST = JobKind("prepare_forecast_past", BACKGROUND_QUEUE, deliver_past, pri
 RETROSPECTIVE_UNIT = JobKind(
     "compute_retrospective_unit",
     BACKGROUND_QUEUE,
-    partial(deliver_retrospective_unit, forget_mails=forget_forecasts),
+    partial(deliver_past_days, forget_mails=forget_forecasts),
     priority=80,
 )
 PRODUCTION_IMPORT = JobKind(
