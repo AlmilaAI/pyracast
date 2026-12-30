@@ -261,20 +261,21 @@ test.describe("30-day trial comparison pages", () => {
                 );
                 expect(noOverflow).toBe(true);
 
-                // Reciprocal language switch reaches the paired page.
+                // Reciprocal language switch carries ?language=<other> to persist the cookie.
+                const expectedLangHref = `${trialPaths[other]}?language=${other}`;
                 const langHref =
                     viewport.width < 900
                         ? await page
                               .locator(
-                                  `header details a[href="${trialPaths[other]}"]`,
+                                  `header details a[href="${expectedLangHref}"]`,
                               )
                               .getAttribute("href")
                         : await page
                               .locator(
-                                  `header a[href="${trialPaths[other]}"]:visible`,
+                                  `header a[href="${expectedLangHref}"]:visible`,
                               )
                               .getAttribute("href");
-                expect(langHref).toBe(trialPaths[other]);
+                expect(langHref).toBe(expectedLangHref);
 
                 await context.close();
             }
@@ -338,6 +339,51 @@ test.describe("30-day trial comparison pages", () => {
                 ).toBeVisible();
             }
         }
+    });
+
+    test("switching language on trial pages persists the cookie across home navigation without JS", async ({
+        browser,
+        baseURL,
+    }) => {
+        // Turkish browser switches to English on /tr/30-gun-deneme/ and stays in English on /.
+        const trCtx = await browser.newContext({
+            baseURL,
+            javaScriptEnabled: false,
+            locale: "tr-TR",
+            extraHTTPHeaders: { "Accept-Language": "tr-TR,tr;q=0.9" },
+            viewport: { width: 1440, height: 900 },
+        });
+        const trPage = await trCtx.newPage();
+        await trPage.goto(trialPaths.tr);
+        await trPage
+            .locator(`header a[href="${trialPaths.en}?language=en"]:visible`)
+            .click();
+        await expect(trPage).toHaveURL(new RegExp(`${trialPaths.en}$`));
+        await trPage
+            .locator(`main a[href="${publicPath("en", "home")}"]`)
+            .click();
+        await expect(trPage).toHaveURL(/\/$/);
+        await expect(trPage.locator("html")).toHaveAttribute("lang", "en");
+        await trCtx.close();
+
+        // English browser switches to Turkish on /30-day-trial/ and stays in Turkish on /.
+        const enCtx = await browser.newContext({
+            baseURL,
+            javaScriptEnabled: false,
+            locale: "en-US",
+            extraHTTPHeaders: { "Accept-Language": "en-US,en;q=0.9" },
+            viewport: { width: 1440, height: 900 },
+        });
+        const enPage = await enCtx.newPage();
+        await enPage.goto(trialPaths.en);
+        await enPage
+            .locator(`header a[href="${trialPaths.tr}?language=tr"]:visible`)
+            .click();
+        await expect(enPage).toHaveURL(new RegExp(`${trialPaths.tr}$`));
+        await enPage.goto(publicPath("en", "home"));
+        await expect(enPage).toHaveURL(/\/tr\/$/);
+        await expect(enPage.locator("html")).toHaveAttribute("lang", "tr");
+        await enCtx.close();
     });
 
     test("Turkish measurement link uses served Turkish guide when present and labelled English fallback when absent", async ({

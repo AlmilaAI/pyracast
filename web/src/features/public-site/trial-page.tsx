@@ -40,7 +40,7 @@ export async function TrialPage({ language }: { language: PublicLanguage }) {
             language={language}
             page="guide"
             currentPath={trialPaths[language]}
-            languageHref={trialPaths[other]}
+            languageHref={`${trialPaths[other]}?language=${other}`}
             adaptiveSurface={false}
         >
             <main

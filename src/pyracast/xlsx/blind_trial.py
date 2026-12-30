@@ -39,6 +39,8 @@ HOURS_PER_DAY = LAST_DAYLIGHT_HOUR - FIRST_DAYLIGHT_HOUR + 1
 TOTAL_HOURS = TRIAL_DAYS * HOURS_PER_DAY
 HOURS_FIRST_ROW = 2
 HOURS_LAST_ROW = HOURS_FIRST_ROW + TOTAL_HOURS - 1
+_INDEX_LAST_ROW = HOURS_LAST_ROW + 1  # Locked row below table keeps INDEX endpoints fixed on cut.
+_MAX_START_SERIAL = 2_958_436  # 9999-12-02 so all 30 dates stay within Excel's 9999-12-31 limit.
 MISSING_DISPLAY = "—"
 UNIT_CHOICES: tuple[str, str] = ("MWh", "kWh")
 
@@ -68,6 +70,8 @@ class _Copy:
     verdict_tie: str
     verdict_pyracast_tiny: str
     verdict_yours_tiny: str
+    verdict_pyracast_near_all: str
+    verdict_yours_near_all: str
     verdict_pyracast_prefix: str
     verdict_pyracast_suffix: str
     verdict_yours_prefix: str
@@ -119,6 +123,8 @@ _COPY: dict[Language, _Copy] = {
         verdict_tie="İki tahminin toplam hatası eşit",
         verdict_pyracast_tiny="Pyracast %0,1'den az farkla daha az hata yaptı",
         verdict_yours_tiny="Sizin tahmininiz %0,1'den az farkla daha az hata yaptı",
+        verdict_pyracast_near_all="Pyracast >%99,9 daha az hata yaptı",
+        verdict_yours_near_all="Sizin tahmininiz >%99,9 daha az hata yaptı",
         verdict_pyracast_prefix="Pyracast %",
         verdict_pyracast_suffix=" daha az hata yaptı",
         verdict_yours_prefix="Sizin tahmininiz %",
@@ -141,7 +147,7 @@ _COPY: dict[Language, _Copy] = {
         paired_output_label="Karşılaştırılan üretim (MWh)",
         paired_output_note="Yalnızca karşılaştırılan saatlerin üretimi",
         invalid_rows_label="Hatalı satır (Saatler)",
-        invalid_rows_alert="Saatler sayfasındaki Kontrol sütununu düzeltin",
+        invalid_rows_alert="Saatler sayfasında işaretlenen girişleri düzeltin",
         chart_title="Günlük toplam mutlak hata (MWh)",
         day_header="Gün",
         hour_header="Saat (UTC+3)",
@@ -172,6 +178,8 @@ _COPY: dict[Language, _Copy] = {
         verdict_tie="Both forecasts had the same total error",
         verdict_pyracast_tiny="Pyracast had <0.1% less error",
         verdict_yours_tiny="Your forecast had <0.1% less error",
+        verdict_pyracast_near_all="Pyracast had >99.9% less error",
+        verdict_yours_near_all="Your forecast had >99.9% less error",
         verdict_pyracast_prefix="Pyracast had ",
         verdict_pyracast_suffix="% less error",
         verdict_yours_prefix="Your forecast had ",
@@ -194,7 +202,7 @@ _COPY: dict[Language, _Copy] = {
         paired_output_label="Paired output (MWh)",
         paired_output_note="Output summed over paired hours only",
         invalid_rows_label="Invalid rows (Hours)",
-        invalid_rows_alert="Check the Check column on the Hours sheet",
+        invalid_rows_alert="Fix flagged entries on the Hours sheet",
         chart_title="Daily total absolute error (MWh)",
         day_header="Day",
         hour_header="Hour (UTC+3)",
@@ -485,18 +493,21 @@ def _configure_print(sheet: Any, *, total_width: float, repeat_row_1: bool) -> N
 
 
 def _verdict_formula(copy: _Copy) -> str:
+    b3 = "INDEX($B$2:$B$4,2)"
     pct_expr = f'IF(MOD($K$8,10)=0,INT($K$8/10),INT($K$8/10)&"{copy.decimal_sep}"&MOD($K$8,10))'
     pyracast_win = (
         f'IF($K$8=0,"{copy.verdict_pyracast_tiny}",'
-        f'"{copy.verdict_pyracast_prefix}"&{pct_expr}&"{copy.verdict_pyracast_suffix}")'
+        f'IF($K$8=1001,"{copy.verdict_pyracast_near_all}",'
+        f'"{copy.verdict_pyracast_prefix}"&{pct_expr}&"{copy.verdict_pyracast_suffix}"))'
     )
     yours_win = (
         f'IF($K$8=0,"{copy.verdict_yours_tiny}",'
-        f'"{copy.verdict_yours_prefix}"&{pct_expr}&"{copy.verdict_yours_suffix}")'
+        f'IF($K$8=1001,"{copy.verdict_yours_near_all}",'
+        f'"{copy.verdict_yours_prefix}"&{pct_expr}&"{copy.verdict_yours_suffix}"))'
     )
     return (
-        f'=IF(ISERROR($B$3),"{copy.prompt_invalid_setup}",'
-        f'IF(AND($B$3="",$K$2>0),"{copy.prompt_blank}",'
+        f'=IF(ISERROR({b3}),"{copy.prompt_invalid_setup}",'
+        f'IF(AND({b3}="",$K$2>0),"{copy.prompt_blank}",'
         f'IF($K$3=0,"{copy.prompt_invalid_setup}",'
         f'IF($K$4=0,"{copy.prompt_no_pairs}",'
         f'IF($K$5=$K$6,"{copy.verdict_tie}",'
@@ -636,19 +647,21 @@ def _write_results_sheet(wb: Any, copy: _Copy, fmts: _Formats) -> None:
     )
     ws.set_row(16, 10)
 
-    # Hidden scalar helpers in K1:K10.
+    # Hidden scalar helpers in K1:K10 (INDEX anchored on locked rows 2 and 4 resists cut-paste).
+    b3 = "INDEX($B$2:$B$4,2)"
+    d3 = "INDEX($D$2:$D$4,2)"
     ws.write_formula(
         0,
         10,
-        "=IF(ISERROR($B$3),0,IF(ISNUMBER($B$3),"
-        "IF(AND($B$3>=1,ABS($B$3-ROUND($B$3,0))<0.0001),ROUND($B$3,0),0),0))",
+        f"=IF(ISERROR({b3}),0,IF(ISNUMBER({b3}),"
+        f"IF(AND({b3}>=1,{b3}<={_MAX_START_SERIAL},INT({b3})={b3}),{b3},0),0))",
         fmts.helper_int,
         0,
     )
     ws.write_formula(
         1,
         10,
-        '=IF(ISERROR($D$3),0,IF(TRIM($D$3)="MWh",1000000,IF(TRIM($D$3)="kWh",1000,0)))',
+        f'=IF(ISERROR({d3}),0,IF(TRIM({d3})="MWh",1000000,IF(TRIM({d3})="kWh",1000,0)))',
         fmts.helper_int,
         1_000_000,
     )
@@ -661,7 +674,11 @@ def _write_results_sheet(wb: Any, copy: _Copy, fmts: _Formats) -> None:
         7,
         10,
         "=IF(OR($K$4=0,$K$5=$K$6),0,"
-        "IF($K$6<$K$5,ROUND(1000*($K$5-$K$6)/$K$5,0),ROUND(1000*($K$6-$K$5)/$K$6,0)))",
+        "IF($K$6<$K$5,"
+        "IF($K$6=0,1000,IF(ROUND(1000*($K$5-$K$6)/$K$5,0)>=1000,1001,"
+        "ROUND(1000*($K$5-$K$6)/$K$5,0))),"
+        "IF($K$5=0,1000,IF(ROUND(1000*($K$6-$K$5)/$K$6,0)>=1000,1001,"
+        "ROUND(1000*($K$6-$K$5)/$K$6,0)))))",
         fmts.helper_int,
         0,
     )
@@ -843,14 +860,18 @@ def _write_hours_sheet(wb: Any, copy: _Copy, fmts: _Formats) -> None:
             ws.write_blank(row, 3, None, fmts.hour_input_num[day_start])
             ws.write_blank(row, 4, None, fmts.hour_input_num[day_start])
             ws.write_blank(row, 5, None, fmts.hour_input_skip[day_start])
+            c_ref = f"INDEX($C$1:$C${_INDEX_LAST_ROW},{n})"
+            d_ref = f"INDEX($D$1:$D${_INDEX_LAST_ROW},{n})"
+            e_ref = f"INDEX($E$1:$E${_INDEX_LAST_ROW},{n})"
+            f_ref = f"INDEX($F$1:$F${_INDEX_LAST_ROW},{n})"
             ws.write_formula(
                 row,
                 6,
-                f'=IF(IF(ISERROR(F{n}),1,IF(OR(TRIM(F{n})="",TRIM(F{n})="x"),0,1))=1,'
+                f'=IF(IF(ISERROR({f_ref}),1,IF(OR(TRIM({f_ref})="",TRIM({f_ref})="x"),0,1))=1,'
                 f'"{copy.invalid_skip_flag}",'
-                f"IF({_invalid_num_expr(f'C{n}')}+{_invalid_num_expr(f'D{n}')}+"
-                f'{_invalid_num_expr(f"E{n}")}>0,"{copy.invalid_number_flag}",'
-                f'IF(TRIM(F{n})="x","{copy.skipped_label}","{MISSING_DISPLAY}")))',
+                f"IF({_invalid_num_expr(c_ref)}+{_invalid_num_expr(d_ref)}+"
+                f'{_invalid_num_expr(e_ref)}>0,"{copy.invalid_number_flag}",'
+                f'IF(TRIM({f_ref})="x","{copy.skipped_label}","{MISSING_DISPLAY}")))',
                 fmts.hour_check[day_start],
                 MISSING_DISPLAY,
             )
@@ -858,34 +879,34 @@ def _write_hours_sheet(wb: Any, copy: _Copy, fmts: _Formats) -> None:
                 row,
                 8,
                 f"=IF({r_ref}!$K$3=0,0,"
-                f"IF(ISERROR(F{n}),0,"
-                f'IF(TRIM(F{n})<>"",0,'
-                f"IF(ISERROR(C{n}),0,"
-                f"IF(ISERROR(D{n}),0,"
-                f"IF(ISERROR(E{n}),0,"
-                f"IF(AND(ISNUMBER(C{n}),ISNUMBER(D{n}),ISNUMBER(E{n})),"
-                f"IF(AND(C{n}>=0,D{n}>=0,E{n}>=0),1,0),0)))))))",
+                f"IF(ISERROR({f_ref}),0,"
+                f'IF(TRIM({f_ref})<>"",0,'
+                f"IF(ISERROR({c_ref}),0,"
+                f"IF(ISERROR({d_ref}),0,"
+                f"IF(ISERROR({e_ref}),0,"
+                f"IF(AND(ISNUMBER({c_ref}),ISNUMBER({d_ref}),ISNUMBER({e_ref})),"
+                f"IF(AND({c_ref}>=0,{d_ref}>=0,{e_ref}>=0),1,0),0)))))))",
                 fmts.helper_int,
                 0,
             )
             ws.write_formula(
                 row,
                 9,
-                f"=IF(I{n}=1,ABS(ROUND(C{n}*{r_ref}!$K$2,0)-ROUND(E{n}*{r_ref}!$K$2,0)),0)",
+                f"=IF(I{n}=1,ABS(ROUND({c_ref}*{r_ref}!$K$2,0)-ROUND({e_ref}*{r_ref}!$K$2,0)),0)",
                 fmts.helper_int,
                 0,
             )
             ws.write_formula(
                 row,
                 10,
-                f"=IF(I{n}=1,ABS(ROUND(D{n}*{r_ref}!$K$2,0)-ROUND(E{n}*{r_ref}!$K$2,0)),0)",
+                f"=IF(I{n}=1,ABS(ROUND({d_ref}*{r_ref}!$K$2,0)-ROUND({e_ref}*{r_ref}!$K$2,0)),0)",
                 fmts.helper_int,
                 0,
             )
             ws.write_formula(
                 row,
                 11,
-                f"=IF(I{n}=1,ROUND(E{n}*{r_ref}!$K$2,0),0)",
+                f"=IF(I{n}=1,ROUND({e_ref}*{r_ref}!$K$2,0),0)",
                 fmts.helper_int,
                 0,
             )

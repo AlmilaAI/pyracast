@@ -58,20 +58,29 @@ ALLOWED_WRITER_FORMULAS = (
 _TRIAL_RESULTS = r"'(?:Results|Sonuç)'"
 _TRIAL_HOURS = r"'(?:Hours|Saatler)'"
 _TRIAL_STR = r'"[^"\\\[\]]+"'
-_TRIAL_NUM_CHECK = (
-    r"IF\(ISERROR\((?P<c{i}>[CDE])(?P=r)\),1,"
-    r'IF\((?P=c{i})(?P=r)="",0,'
-    r"IF\(ISNUMBER\((?P=c{i})(?P=r)\),IF\((?P=c{i})(?P=r)<0,1,0\),1\)\)\)"
-)
+_TRIAL_B3 = r"INDEX\(\$B\$2:\$B\$4,2\)"
+_TRIAL_D3 = r"INDEX\(\$D\$2:\$D\$4,2\)"
+_TRIAL_IDX_C = r"INDEX\(\$C\$1:\$C\$512,(?P=r)\)"
+_TRIAL_IDX_D = r"INDEX\(\$D\$1:\$D\$512,(?P=r)\)"
+_TRIAL_IDX_E = r"INDEX\(\$E\$1:\$E\$512,(?P=r)\)"
+_TRIAL_IDX_F = r"INDEX\(\$F\$1:\$F\$512,(?P=r)\)"
+
+
+def _trial_idx_num_check(col: str) -> str:
+    ref = rf"INDEX\(\${col}\$1:\${col}\$512,(?P=r)\)"
+    return rf'IF\(ISERROR\({ref}\),1,IF\({ref}="",0,IF\(ISNUMBER\({ref}\),IF\({ref}<0,1,0\),1\)\)\)'
+
 
 ALLOWED_TRIAL_FORMULAS: tuple[re.Pattern[str], ...] = (
     # Results: setup validation, scalar totals, relative lead, and verdict banner.
     re.compile(
-        r"^IF\(ISERROR\(\$B\$3\),0,IF\(ISNUMBER\(\$B\$3\),"
-        r"IF\(AND\(\$B\$3>=1,ABS\(\$B\$3-ROUND\(\$B\$3,0\)\)<0\.0001\),ROUND\(\$B\$3,0\),0\),0\)\)$"
+        rf"^IF\(ISERROR\({_TRIAL_B3}\),0,IF\(ISNUMBER\({_TRIAL_B3}\),"
+        rf"IF\(AND\({_TRIAL_B3}>=1,{_TRIAL_B3}<=2958436,INT\({_TRIAL_B3}\)={_TRIAL_B3}\),"
+        rf"{_TRIAL_B3},0\),0\)\)$"
     ),
     re.compile(
-        r'^IF\(ISERROR\(\$D\$3\),0,IF\(TRIM\(\$D\$3\)="MWh",1000000,IF\(TRIM\(\$D\$3\)="kWh",1000,0\)\)\)$'
+        rf'^IF\(ISERROR\({_TRIAL_D3}\),0,IF\(TRIM\({_TRIAL_D3}\)="MWh",1000000,'
+        rf'IF\(TRIM\({_TRIAL_D3}\)="kWh",1000,0\)\)\)$'
     ),
     re.compile(r"^IF\(AND\(\$K\$1>0,\$K\$2>0\),1,0\)$"),
     re.compile(r"^SUM\(\$[MNOPT]\$2:\$[MNOPT]\$31\)$"),
@@ -79,18 +88,21 @@ ALLOWED_TRIAL_FORMULAS: tuple[re.Pattern[str], ...] = (
     re.compile(rf"^SUM\({_TRIAL_HOURS}!\$M\$2:\$M\$511\)$"),
     re.compile(
         r"^IF\(OR\(\$K\$4=0,\$K\$5=\$K\$6\),0,"
-        r"IF\(\$K\$6<\$K\$5,ROUND\(1000\*\(\$K\$5-\$K\$6\)/\$K\$5,0\),"
-        r"ROUND\(1000\*\(\$K\$6-\$K\$5\)/\$K\$6,0\)\)\)$"
+        r"IF\(\$K\$6<\$K\$5,"
+        r"IF\(\$K\$6=0,1000,IF\(ROUND\(1000\*\(\$K\$5-\$K\$6\)/\$K\$5,0\)>=1000,1001,"
+        r"ROUND\(1000\*\(\$K\$5-\$K\$6\)/\$K\$5,0\)\)\),"
+        r"IF\(\$K\$5=0,1000,IF\(ROUND\(1000\*\(\$K\$6-\$K\$5\)/\$K\$6,0\)>=1000,1001,"
+        r"ROUND\(1000\*\(\$K\$6-\$K\$5\)/\$K\$6,0\)\)\)\)\)$"
     ),
     re.compile(
-        rf"^IF\(ISERROR\(\$B\$3\),{_TRIAL_STR},"
-        rf'IF\(AND\(\$B\$3="",\$K\$2>0\),{_TRIAL_STR},'
+        rf"^IF\(ISERROR\({_TRIAL_B3}\),{_TRIAL_STR},"
+        rf'IF\(AND\({_TRIAL_B3}="",\$K\$2>0\),{_TRIAL_STR},'
         rf"IF\(\$K\$3=0,{_TRIAL_STR},"
         rf"IF\(\$K\$4=0,{_TRIAL_STR},"
         rf"IF\(\$K\$5=\$K\$6,{_TRIAL_STR},"
         rf"IF\(\$K\$6<\$K\$5,"
-        rf'IF\(\$K\$8=0,{_TRIAL_STR},{_TRIAL_STR}&IF\(MOD\(\$K\$8,10\)=0,INT\(\$K\$8/10\),INT\(\$K\$8/10\)&"[.,]"&MOD\(\$K\$8,10\)\)&{_TRIAL_STR}\),'
-        rf'IF\(\$K\$8=0,{_TRIAL_STR},{_TRIAL_STR}&IF\(MOD\(\$K\$8,10\)=0,INT\(\$K\$8/10\),INT\(\$K\$8/10\)&"[.,]"&MOD\(\$K\$8,10\)\)&{_TRIAL_STR}\)\)\)\)\)\)\)$'
+        rf'IF\(\$K\$8=0,{_TRIAL_STR},IF\(\$K\$8=1001,{_TRIAL_STR},{_TRIAL_STR}&IF\(MOD\(\$K\$8,10\)=0,INT\(\$K\$8/10\),INT\(\$K\$8/10\)&"[.,]"&MOD\(\$K\$8,10\)\)&{_TRIAL_STR}\)\),'
+        rf'IF\(\$K\$8=0,{_TRIAL_STR},IF\(\$K\$8=1001,{_TRIAL_STR},{_TRIAL_STR}&IF\(MOD\(\$K\$8,10\)=0,INT\(\$K\$8/10\),INT\(\$K\$8/10\)&"[.,]"&MOD\(\$K\$8,10\)\)&{_TRIAL_STR}\)\)\)\)\)\)\)\)$'
     ),
     # Results: summary metrics, coverage, and daily chart/win helpers.
     re.compile(r"^(\$K\$[49])$"),
@@ -112,25 +124,27 @@ ALLOWED_TRIAL_FORMULAS: tuple[re.Pattern[str], ...] = (
     ),
     re.compile(rf'^IF\({_TRIAL_RESULTS}!\$K\$1>0,{_TRIAL_RESULTS}!\$K\$1\+\d+,"—"\)$'),
     re.compile(
-        r'^IF\(IF\(ISERROR\(F(?P<r>\d+)\),1,IF\(OR\(TRIM\(F(?P=r)\)="",TRIM\(F(?P=r)\)="x"\),0,1\)\)=1,'
+        r"^IF\(IF\(ISERROR\(INDEX\(\$F\$1:\$F\$512,(?P<r>\d+)\)\),1,"
+        rf'IF\(OR\(TRIM\({_TRIAL_IDX_F}\)="",TRIM\({_TRIAL_IDX_F}\)="x"\),0,1\)\)=1,'
         rf"{_TRIAL_STR},"
-        rf"IF\({_TRIAL_NUM_CHECK.format(i=1)}\+{_TRIAL_NUM_CHECK.format(i=2)}\+"
-        rf"{_TRIAL_NUM_CHECK.format(i=3)}>0,{_TRIAL_STR},"
-        rf'IF\(TRIM\(F(?P=r)\)="x",{_TRIAL_STR},"—"\)\)\)$'
+        rf"IF\({_trial_idx_num_check('C')}\+{_trial_idx_num_check('D')}\+"
+        rf"{_trial_idx_num_check('E')}>0,{_TRIAL_STR},"
+        rf'IF\(TRIM\({_TRIAL_IDX_F}\)="x",{_TRIAL_STR},"—"\)\)\)$'
     ),
     re.compile(
         rf"^IF\({_TRIAL_RESULTS}!\$K\$3=0,0,"
-        r"IF\(ISERROR\(F(?P<r>\d+)\),0,"
-        r'IF\(TRIM\(F(?P=r)\)<>"",0,'
-        r"IF\(ISERROR\(C(?P=r)\),0,IF\(ISERROR\(D(?P=r)\),0,IF\(ISERROR\(E(?P=r)\),0,"
-        r"IF\(AND\(ISNUMBER\(C(?P=r)\),ISNUMBER\(D(?P=r)\),ISNUMBER\(E(?P=r)\)\),"
-        r"IF\(AND\(C(?P=r)>=0,D(?P=r)>=0,E(?P=r)>=0\),1,0\),0\)\)\)\)\)\)\)$"
+        r"IF\(ISERROR\(INDEX\(\$F\$1:\$F\$512,(?P<r>\d+)\)\),0,"
+        rf'IF\(TRIM\({_TRIAL_IDX_F}\)<>"",0,'
+        rf"IF\(ISERROR\({_TRIAL_IDX_C}\),0,IF\(ISERROR\({_TRIAL_IDX_D}\),0,"
+        rf"IF\(ISERROR\({_TRIAL_IDX_E}\),0,"
+        rf"IF\(AND\(ISNUMBER\({_TRIAL_IDX_C}\),ISNUMBER\({_TRIAL_IDX_D}\),ISNUMBER\({_TRIAL_IDX_E}\)\),"
+        rf"IF\(AND\({_TRIAL_IDX_C}>=0,{_TRIAL_IDX_D}>=0,{_TRIAL_IDX_E}>=0\),1,0\),0\)\)\)\)\)\)\)$"
     ),
     re.compile(
-        rf"^IF\(I(?P<r>\d+)=1,ABS\(ROUND\([CD](?P=r)\*{_TRIAL_RESULTS}!\$K\$2,0\)-"
-        rf"ROUND\(E(?P=r)\*{_TRIAL_RESULTS}!\$K\$2,0\)\),0\)$"
+        rf"^IF\(I(?P<r>\d+)=1,ABS\(ROUND\(INDEX\(\$[CD]\$1:\$[CD]\$512,(?P=r)\)\*{_TRIAL_RESULTS}!\$K\$2,0\)-"
+        rf"ROUND\({_TRIAL_IDX_E}\*{_TRIAL_RESULTS}!\$K\$2,0\)\),0\)$"
     ),
-    re.compile(rf"^IF\(I(?P<r>\d+)=1,ROUND\(E(?P=r)\*{_TRIAL_RESULTS}!\$K\$2,0\),0\)$"),
+    re.compile(rf"^IF\(I(?P<r>\d+)=1,ROUND\({_TRIAL_IDX_E}\*{_TRIAL_RESULTS}!\$K\$2,0\),0\)$"),
     re.compile(rf'^IF\(OR\(G(?P<r>\d+)="—",G(?P=r)={_TRIAL_STR}\),0,1\)$'),
 )
 

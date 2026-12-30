@@ -3,8 +3,9 @@ from __future__ import annotations
 
 import shutil
 import subprocess
+import warnings
 import xml.etree.ElementTree as ET
-from datetime import date, time
+from datetime import date, datetime, time
 from io import BytesIO
 from pathlib import Path
 from typing import cast
@@ -386,7 +387,7 @@ def test_ties_tiny_lead_zeros_zero_output_gaps_and_edge_hours(tmp_path: Path) ->
     assert rzo_re["C9"].value == MISSING_DISPLAY
     assert rzo_re["A5"].value == "Pyracast had 50% less error"
 
-    # 4. Tiny lead (<0.05%) never displays "0% less".
+    # 4. Tiny lead (<0.05%) never says "0% less"; near-100% nonzero error never says "100%".
     wb_tiny = load_workbook(_sample_path("tr"))
     cast(Worksheet, wb_tiny["Sonuç"])["B3"] = date(2027, 3, 1)
     ht = cast(Worksheet, wb_tiny["Saatler"])
@@ -399,6 +400,27 @@ def test_ties_tiny_lead_zeros_zero_output_gaps_and_edge_hours(tmp_path: Path) ->
     )
     assert rt_re["A5"].value == "Pyracast %0,1'den az farkla daha az hata yaptı"
     assert "%0 " not in str(rt_re["A5"].value)
+
+    near_100_cases: tuple[tuple[Language, float, float, str], ...] = (
+        ("tr", 30.0, 0.01, "Pyracast >%99,9 daha az hata yaptı"),
+        ("en", 30.0, 0.01, "Pyracast had >99.9% less error"),
+        ("tr", 0.01, 30.0, "Sizin tahmininiz >%99,9 daha az hata yaptı"),
+        ("en", 30.0, 0.0, "Pyracast had 100% less error"),
+        ("tr", 30.0, 0.0, "Pyracast %100 daha az hata yaptı"),
+    )
+    for lang, y_err, p_err, expected in near_100_cases:
+        wb_hi = load_workbook(_sample_path(lang))
+        r_name, h_name = _SHEETS[lang]
+        cast(Worksheet, wb_hi[r_name])["B3"] = date(2027, 3, 1)
+        hh = cast(Worksheet, wb_hi[h_name])
+        hh[f"C{rt}"], hh[f"D{rt}"], hh[f"E{rt}"] = y_err, p_err, 0.0
+        p_hi = tmp_path / f"near100_{lang}_{y_err}_{p_err}.xlsx"
+        wb_hi.save(p_hi)
+        r_hi = cast(
+            Worksheet,
+            load_workbook(_recalc_in_libreoffice(p_hi, tmp_path), data_only=True)[r_name],
+        )
+        assert r_hi["A5"].value == expected
 
 
 def test_invalid_pastes_and_invalid_setup_are_flagged_without_corrupting_scores(
@@ -438,6 +460,7 @@ def test_invalid_pastes_and_invalid_setup_are_flagged_without_corrupting_scores(
     assert r_re["B8"].value == pytest.approx(1.0)
     assert r_re["C8"].value == pytest.approx(0.5)
     assert r_re["B16"].value == 4
+    assert r_re["C16"].value == "Fix flagged entries on the Hours sheet"
     assert r_re["A5"].value == "Pyracast had 50% less error"
     assert h_re[f"G{ok_r}"].value == MISSING_DISPLAY
     assert h_re[f"G{neg_r}"].value == "Invalid number"
@@ -445,10 +468,27 @@ def test_invalid_pastes_and_invalid_setup_are_flagged_without_corrupting_scores(
     assert h_re[f"G{err_r}"].value == "Invalid number"
     assert h_re[f"G{mark_r}"].value == "Invalid Skip mark"
 
-    # Invalid first day and invalid unit block scoring cleanly without #VALUE!.
+    # Turkish alert copy directs the user to fix flagged entries, not the locked Check column.
+    wb_tr_inv = load_workbook(_sample_path("tr"))
+    cast(Worksheet, wb_tr_inv["Sonuç"])["B3"] = date(2027, 4, 1)
+    ht_inv = cast(Worksheet, wb_tr_inv["Saatler"])
+    ht_inv[f"C{neg_r}"], ht_inv[f"D{neg_r}"], ht_inv[f"E{neg_r}"] = -1.0, 2.0, 2.0
+    p_tr_inv = tmp_path / "invalid_tr_alert.xlsx"
+    wb_tr_inv.save(p_tr_inv)
+    r_tr_inv = cast(
+        Worksheet,
+        load_workbook(_recalc_in_libreoffice(p_tr_inv, tmp_path), data_only=True)["Sonuç"],
+    )
+    assert r_tr_inv["B16"].value == 1
+    assert r_tr_inv["C16"].value == "Saatler sayfasında işaretlenen girişleri düzeltin"
+
+    # Invalid first day (text, fractional/23:59:59 timestamp, YYYYMMDD, overflow) and invalid unit.
     for label, first_day_val, unit_val in (
         ("bad_date", "not-a-date", "MWh"),
         ("frac_date", 46419.5, "MWh"),
+        ("late_sec_ts", datetime(2027, 2, 1, 23, 59, 59), "MWh"),
+        ("yyyymmdd_int", 20270101, "MWh"),
+        ("overflow_30d", date(9999, 12, 3), "MWh"),
         ("bad_unit", date(2027, 4, 1), "GW"),
         ("err_date", "=1/0", "MWh"),
     ):
@@ -460,10 +500,144 @@ def test_invalid_pastes_and_invalid_setup_are_flagged_without_corrupting_scores(
         hb[f"C{ok_r}"], hb[f"D{ok_r}"], hb[f"E{ok_r}"] = 6.0, 5.5, 5.0
         p_bad = tmp_path / f"setup_{label}.xlsx"
         wb_bad.save(p_bad)
-        rb_re = cast(
-            Worksheet,
-            load_workbook(_recalc_in_libreoffice(p_bad, tmp_path), data_only=True)["Results"],
-        )
+        recalced_bad = _recalc_in_libreoffice(p_bad, tmp_path)
+        with warnings.catch_warnings():
+            warnings.filterwarnings(
+                "ignore",
+                message=r"Cell B3 is marked as a date.*outside the limits for dates",
+                category=UserWarning,
+            )
+            rb_re = cast(Worksheet, load_workbook(recalced_bad, data_only=True)["Results"])
         assert rb_re["B13"].value == 0, label
         assert rb_re["B8"].value == MISSING_DISPLAY, label
         assert rb_re["A5"].value == "Enter a valid first day (date) and unit (MWh or kWh).", label
+
+    # Latest valid start date (9999-12-02) keeps all 30 dates within Excel's 9999-12-31 ceiling.
+    wb_max = load_workbook(_sample_path("en"))
+    cast(Worksheet, wb_max["Results"])["B3"] = date(9999, 12, 2)
+    hm = cast(Worksheet, wb_max["Hours"])
+    hm[f"C{ok_r}"], hm[f"D{ok_r}"], hm[f"E{ok_r}"] = 6.0, 5.5, 5.0
+    p_max = tmp_path / "max_valid_date.xlsx"
+    wb_max.save(p_max)
+    rm_re = cast(
+        Worksheet,
+        load_workbook(_recalc_in_libreoffice(p_max, tmp_path), data_only=True)["Results"],
+    )
+    assert rm_re["B13"].value == 1
+
+
+def test_cut_and_paste_inside_protected_hours_sheet_never_shifts_formulas(tmp_path: Path) -> None:
+    """Real LibreOffice UNO moveRange across interior and boundary rows preserves scoring."""
+    sys_python = Path("/usr/bin/python3")
+    soffice = shutil.which("soffice")
+    if soffice is None or not sys_python.is_file():
+        pytest.skip("soffice or /usr/bin/python3 with UNO is not installed")
+    probe = subprocess.run(  # noqa: S603 -- probes local python3-uno availability
+        [str(sys_python), "-c", "import uno"],
+        capture_output=True,
+        text=True,
+        timeout=15,
+    )
+    if probe.returncode != 0:
+        pytest.skip("python3-uno is not installed in /usr/bin/python3")
+
+    target = tmp_path / "cut_paste_tr.xlsx"
+    target.write_bytes(_sample_path("tr").read_bytes())
+    script = f"""
+import socket, subprocess, time
+from pathlib import Path
+import uno
+
+src = Path({str(target)!r})
+prof = Path({str(tmp_path / "uno_prof")!r})
+s = socket.socket()
+s.bind(("127.0.0.1", 0))
+port = s.getsockname()[1]
+s.close()
+proc = subprocess.Popen(
+    [
+        {soffice!r}, "--headless", "--norestore", "--nolockcheck",
+        f"-env:UserInstallation=file://{{prof}}",
+        f"--accept=socket,host=127.0.0.1,port={{port}};urp;StarOffice.ComponentContext",
+    ],
+    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+)
+try:
+    local_ctx = uno.getComponentContext()
+    resolver = local_ctx.ServiceManager.createInstanceWithContext(
+        "com.sun.star.bridge.UnoUrlResolver", local_ctx
+    )
+    ctx = None
+    for _ in range(50):
+        try:
+            ctx = resolver.resolve(
+                f"uno:socket,host=127.0.0.1,port={{port}};urp;StarOffice.ComponentContext"
+            )
+            break
+        except Exception:
+            time.sleep(0.2)
+    assert ctx is not None, "could not connect to LibreOffice UNO"
+    desktop = ctx.ServiceManager.createInstanceWithContext("com.sun.star.frame.Desktop", ctx)
+    doc = desktop.loadComponentFromURL(src.as_uri(), "_blank", 0, ())
+    r_ws = doc.Sheets.getByName("Sonuç")
+    h_ws = doc.Sheets.getByName("Saatler")
+    r_ws.getCellRangeByName("B3").setValue(46419)
+    for row, vals in (
+        (2, (4.5, 3.5, 4.0)),
+        (6, (5.0, 4.2, 4.0)),
+        (7, (4.0, 5.2, 4.0)),
+        (511, (4.5, 3.5, 4.0)),
+    ):
+        for col, val in zip(("C", "D", "E"), vals):
+            h_ws.getCellRangeByName(f"{{col}}{{row}}").setValue(val)
+    doc.calculateAll()
+    before = (
+        r_ws.getCellRangeByName("B13").getValue(),
+        round(r_ws.getCellRangeByName("B8").getValue(), 6),
+        round(r_ws.getCellRangeByName("C8").getValue(), 6),
+        r_ws.getCellRangeByName("A5").getString(),
+    )
+    h_ws.moveRange(
+        h_ws.getCellRangeByName("C23").getCellAddress(),
+        h_ws.getCellRangeByName("C6:E6").getRangeAddress(),
+    )
+    h_ws.moveRange(
+        h_ws.getCellRangeByName("C3").getCellAddress(),
+        h_ws.getCellRangeByName("C2:E2").getRangeAddress(),
+    )
+    h_ws.moveRange(
+        h_ws.getCellRangeByName("C510").getCellAddress(),
+        h_ws.getCellRangeByName("C511:E511").getRangeAddress(),
+    )
+    doc.calculateAll()
+    after = (
+        r_ws.getCellRangeByName("B13").getValue(),
+        round(r_ws.getCellRangeByName("B8").getValue(), 6),
+        round(r_ws.getCellRangeByName("C8").getValue(), 6),
+        r_ws.getCellRangeByName("A5").getString(),
+    )
+    assert after == before, (before, after)
+    doc.store()
+    doc.close(True)
+    doc2 = desktop.loadComponentFromURL(src.as_uri(), "_blank", 0, ())
+    doc2.calculateAll()
+    r2 = doc2.Sheets.getByName("Sonuç")
+    reopened = (
+        r2.getCellRangeByName("B13").getValue(),
+        round(r2.getCellRangeByName("B8").getValue(), 6),
+        round(r2.getCellRangeByName("C8").getValue(), 6),
+        r2.getCellRangeByName("A5").getString(),
+    )
+    assert reopened == before, (before, reopened)
+    doc2.close(True)
+finally:
+    proc.terminate()
+    proc.wait(timeout=10)
+"""
+    subprocess.run(  # noqa: S603 -- runs local LibreOffice UNO moveRange regression check
+        [str(sys_python), "-c", script],
+        check=True,
+        capture_output=True,
+        text=True,
+        timeout=90,
+    )
