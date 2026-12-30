@@ -358,8 +358,8 @@ test("search discovery contains only public canonical pages", async ({
         }),
     );
     expect(entries).toEqual([
-        { loc: "https://pyracast.app/", lastmod: "2026-12-29" },
-        { loc: "https://pyracast.app/tr/", lastmod: "2026-12-29" },
+        { loc: "https://pyracast.app/", lastmod: "2026-12-30" },
+        { loc: "https://pyracast.app/tr/", lastmod: "2026-12-30" },
         {
             loc: "https://pyracast.app/privacy/",
             lastmod: legalCopy("en", "privacy").updated,

@@ -2,6 +2,7 @@ import hashlib
 import json
 import re
 from datetime import UTC, date, datetime, timedelta
+from functools import partial
 from typing import Any
 
 import pytest
@@ -420,6 +421,26 @@ def sweep(now: datetime) -> None:
             entry.run(now)
 
 
+def test_overlapping_sweeps_expire_and_trim_each_release_only_once(measured: ComparedPlant) -> None:
+    recheck(measured)
+    console = operator()
+    row = submit()
+    link(console.post(path(row) + "release/", release_data(console, row, measured)))
+    row.refresh_from_db()
+    revision = row.revision
+    assert row.expires_at is not None
+    for name, when in (
+        ("expired_proof_links", row.expires_at),
+        ("expired_proof_payloads", row.expires_at + timedelta(days=30)),
+    ):
+        entry = next(entry for entry in RETENTION if entry.rows == name)
+        run = partial(entry.run, when)
+        assert behind_open_transaction(run, run, expect_waiter="blocks") == (1, 0)
+    row.refresh_from_db()
+    assert row.revision == revision + 2
+    assert row.token_hash is row.released_payload is None
+
+
 def test_retention_order_including_a_missed_expiry(
     measured: ComparedPlant, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -459,10 +480,11 @@ def test_retention_order_including_a_missed_expiry(
         assert closed.released_payload is None
         assert closed.requester_email == ""
     assert unavailable(old) == unavailable(token)
+    sweep(NOW + timedelta(days=180) - timedelta(microseconds=1))
     assert ProofRequest.objects.get(pk=opened.pk).requester_email
     sweep(NOW + timedelta(days=180))
     opened.refresh_from_db()
-    assert opened.erased_at
+    assert opened.erased_at == NOW + timedelta(days=180)
     assert opened.requested_eic == ""
 
 
