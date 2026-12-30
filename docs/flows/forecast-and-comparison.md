@@ -25,16 +25,23 @@ See `src/pyracast/plants/`.
 
 `src/pyracast/notifications/forecast_reference.py` selects one same-day, same-basis
 reference. From the [plan deadline](../MARKET.md#clock), filing plants prefer an active
-confirmation, then the published first KGÜP (`src/pyracast/metering/official_schedules.py`).
-Otherwise use the latest sent [frozen report](forecast-email.md#must-hold), then the D−1
-morning version ready by 09:00 or the first late one, with outages known then. Skip damaged
-or incomparable references, intraday rounds and provisional days.
+confirmation, then the published first KGÜP (`src/pyracast/metering/official_schedules.py`,
+collected from delivery day). Otherwise try [frozen reports](forecast-email.md#must-hold)
+from successful deliveries in reverse send order, including updates and today's column.
+Skip damaged reports and references with no comparable daylight or nonzero hour.
+Fall back to the D−1 morning version available by 09:00 Istanbul time or the first
+late morning issue. Exclude intraday rounds. Show the actual ready time and replay
+outages known then. Omit provisional comparisons.
 
-`web/src/features/forecast/forecast-changes.tsx` subtracts displayed hourly values. Count
-every nonzero difference. Market lots affect highlighting only. Keep positive plans outside
-daylight, mark omitted hours missing and never infer equality from partial coverage.
-Show [standard deadlines](../MARKET.md#clock) even without a forecast. PYS alone announces
-extensions. Advance `as_of` from request start. Polls cannot reopen deadlines.
+`web/src/features/forecast/forecast-changes.tsx` subtracts displayed hourly values.
+Count every nonzero difference and show the largest signed move. Market lots affect
+highlighting only. Group quarters hourly from plant-local midnight.
+Keep positive plans outside daylight. Mark omitted daylight hours missing.
+Never fill gaps from another source or infer equality from partial coverage.
+Filing plants see [standard deadlines](../MARKET.md#clock) even without a forecast.
+PYS alone announces a bid extension.
+On delivery day, show the next visible hour’s latest cutoff.
+Advance `as_of` from request start. Polls cannot reopen deadlines.
 
 ## Must hold
 
@@ -45,14 +52,7 @@ extensions. Advance `as_of` from request start. Polls cannot reopen deadlines.
   `filed_plan.py` preserves MWh, meter and actor. Time corrections require current revision.
   Retry missed publication reconciliation after commit. Apply historical withdrawals first.
   Keep declarations and imports separate from official scoring.
-- **Comparison** (`plan_comparison.py`) uses compatible first KGÜP on common pre-filing
-  daylight hours after exclusions. Without joint hours score forecast with meter, otherwise
-  KGÜP with meter. Late selections withhold KGÜP. Plan-only hours never mark a forecast
-  hour `scored`. Gate accuracy excludes recalculations.
-- **Error / production** divides summed absolute errors by measured MWh on the same intervals.
-  Each month and the whole selection use paired days, otherwise forecast days, otherwise plan
-  days, and sum exact values. Hide ratios at or below half the summary step or the standing
-  band (0.5% of dated MW × hours, without confirmed stops). Round half up to 0.1 point.
+- [Comparison scores](comparison-scores.md) holds the hours, shares and closeness rules.
 - Log damaged rows, omit from discovery and return 400 on decode. Trials never write, mail
   or recalculate. Copy and Excel wait during updates unless late or unreachable.
 
