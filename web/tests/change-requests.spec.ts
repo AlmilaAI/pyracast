@@ -639,6 +639,7 @@ test("member outage reports remain proposals and use explicit action envelopes",
         open_loss_reopened_from: null,
         acknowledgement_status: "pending",
         acknowledgement: null,
+        price_call: null,
     };
     await page.route("**/api/**/outages/", (route) => {
         expect(route.request().method()).toBe("GET");
@@ -3037,6 +3038,7 @@ function activeOutage(): OutageRow {
         open_loss_reopened_from: null,
         acknowledgement_status: "pending",
         acknowledgement: null,
+        price_call: null,
     };
 }
 

@@ -89,6 +89,7 @@ _FORECAST_SNAPSHOT_FIELDS = (
     "stations_out",
     "available_dc_mw",
     "grid_limit_mw",
+    "read_by_learning",
 )
 
 type EffectiveValue = tuple[object, ...]
@@ -711,6 +712,7 @@ def _evidence_forecast_fields(row: IncidentEvidence) -> tuple[object, ...]:
         row.stations_out,
         row.available_dc_mw,
         row.grid_limit_mw,
+        row.read_by_learning,
     )
 
 

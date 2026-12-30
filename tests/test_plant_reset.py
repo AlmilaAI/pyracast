@@ -73,6 +73,7 @@ HOUR = timedelta(hours=1)
 # Purged with a plant that is deleted, kept when a plant is only emptied.
 KEPT = frozenset(
     {
+        "incidents.PriceStopSetting",
         "metering.EicVerification",
         "metering.EpiasConnection",
         "metering.EpiasConnectionRevision",

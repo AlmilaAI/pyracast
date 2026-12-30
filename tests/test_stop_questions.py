@@ -11,7 +11,7 @@ from zoneinfo import ZoneInfo
 import httpx
 import pytest
 from django.contrib.auth.models import User
-from django.db import OperationalError, connection
+from django.db import OperationalError, connection, transaction
 from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 from django.utils import timezone, translation
@@ -38,6 +38,8 @@ from pyracast.incidents.models import (
     StopDecision,
 )
 from pyracast.incidents.open_losses import open_loss_prompts_known_at
+from pyracast.incidents.operations import settle_price_calls
+from pyracast.incidents.price_calls import PriceCall
 from pyracast.incidents.stop_decisions import (
     judged_from,
     plants_with_readings_missing,
@@ -320,6 +322,22 @@ def test_a_planned_stop_is_not_asked_about(site: StandingPlant) -> None:
     site.measure(MONDAY, range(13, 17))
     site.judge()
     assert (site.questions(), site.verdicts()) == ([], ["recorded"])
+    assert open_loss_prompts_known_at(site.plant.pk, timezone.now(), ISTANBUL) == ()
+
+
+@pytest.mark.parametrize(("dearest", "verdict"), [(500, "recorded"), (501, "asked")])
+def test_a_stop_outlasts_the_hours_called_for_the_price_only_while_the_price_is_low(
+    site: StandingPlant, dearest: int, verdict: str
+) -> None:
+    site.pay(SchemeKind.MARKET)
+    site.prices(MONDAY, [10], other=dearest)
+    call = PriceCall("rule", Decimal(0), {}, ((site.at(MONDAY, 10), Decimal(0)),))
+    with transaction.atomic():
+        plant = Plant.objects.select_for_update().get(pk=site.plant.pk)
+        assert settle_price_calls(plant, (site.at(MONDAY, 0), site.at(TUESDAY, 0)), call)
+    site.measure(MONDAY, range(10, 13))
+    site.judge()
+    assert site.verdicts() == [verdict]
     assert open_loss_prompts_known_at(site.plant.pk, timezone.now(), ISTANBUL) == ()
 
 

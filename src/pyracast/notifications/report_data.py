@@ -35,7 +35,7 @@ from pyracast.plants.display_units import (
     display_units_for,
     plant_display_units,
 )
-from pyracast.plants.incident_forecasts import KnownOutages, known_outages
+from pyracast.plants.incident_forecasts import KnownOutages, known_outages, stands_for_price
 from pyracast.plants.intervals import (
     DEFAULT_FORECAST_INTERVAL_MINUTES,
     plant_forecast_interval,
@@ -118,6 +118,7 @@ class ReportDay(TypedDict):
     normal: dict[str, object] | None
     outage: dict[str, object] | None
     outage_status: str | None
+    price_stop: NotRequired[bool]
     incident_revision_ids: list[int]
     issue_id: int | None
     version_id: int | None
@@ -269,6 +270,8 @@ def _issued_day(
         revisions = cast(list[int], scenario["incident_revision_ids"])
         row["outage"] = cast(dict[str, object], scenario["result"])
         row["outage_status"] = cast(str, scenario["status"])
+        if stands_for_price(scenario):
+            row["price_stop"] = True
         row["incident_revision_ids"] = revisions
         row["overlay_revision_ids"] = sorted(dict.fromkeys(revisions))
     limits = [

@@ -107,7 +107,7 @@ test("an administrator reports two stops of tomorrow and sees them in plant time
     await page.getByRole("button", { name: "Save", exact: true }).click();
 
     await expect(
-        page.getByRole("heading", { name: "Low price", exact: true }),
+        page.getByRole("heading", { name: "Stop at low prices", exact: true }),
     ).toHaveCount(2);
     await expect(page.getByText("Planned", { exact: true })).toHaveCount(2);
     await expect(

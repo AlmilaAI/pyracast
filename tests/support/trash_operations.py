@@ -28,6 +28,7 @@ PURGED = frozenset(
         "incidents.OutageCandidateEvidence",
         "incidents.PartialLossContradiction",
         "incidents.PlantIncident",
+        "incidents.PriceStopSetting",
         "incidents.StopDecision",
         "metering.EpiasCollectionJob",
         "metering.MeterSubscription",

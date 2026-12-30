@@ -136,6 +136,7 @@ def test_incident_list_serializer_exposes_only_current_revision_receipt() -> Non
         "open_loss_states": {},
         "plant_timezone": "Europe/Istanbul",
         "acknowledgements": summaries,
+        "price_calls": {},
     }
 
     pending_data = IncidentListOutput(pending_row, context=context).data

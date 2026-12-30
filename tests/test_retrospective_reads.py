@@ -59,6 +59,7 @@ ENVELOPE = {
     "return_hours_available",
     "day_outages",
     "outage_scenario",
+    "price_awaited",
     "retrospective",
 }
 FIGURE = {

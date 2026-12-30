@@ -72,7 +72,6 @@ export type FoundStop = Pick<
 export type OutageTarget =
     | {
           kind: "create";
-          stopHours?: Period[];
           foundStop?: FoundStop;
       }
     | { kind: "update" | "resolve" | "cancel"; outage: Outage };

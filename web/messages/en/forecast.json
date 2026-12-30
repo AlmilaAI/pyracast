@@ -1,7 +1,5 @@
 {
     "Forecast": {
-        "zeroPriceTomorrow": "The price is zero tomorrow {hours}; {energy} is expected. If the plant will stop, add a planned outage; otherwise the forecast stays the same.",
-        "addPlannedOutage": "Add planned outage",
         "electrical_generation": "Production forecast",
         "calculated_afterwards": "Model forecast",
         "dayTomorrow": "Tomorrow, {day}",
@@ -88,6 +86,8 @@
         "trialRefresh": "Refresh forecast",
         "dayOutagesLabel": "Outages on this day",
         "dayOutageFull": "Full plant",
+        "priceAwaited": "PTF pending",
+        "dayOutageLowPrice": "Stop at low prices",
         "dayOutageStations": "{count, plural, one {Station {numbers}} other {Stations {numbers}}}",
         "gridLimit": "Grid limit {power}",
         "noExport": "No export",
