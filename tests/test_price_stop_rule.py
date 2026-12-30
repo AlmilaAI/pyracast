@@ -1,0 +1,182 @@
+from datetime import date, timedelta
+from decimal import Decimal
+
+import pytest
+
+from pyracast.method_forecasts.price_stop_rule import (
+    Auto,
+    History,
+    Limit,
+    Off,
+    Pay,
+    Reading,
+    decide,
+)
+
+MONDAY = date(2026, 12, 14)
+DAY = timedelta(days=1)
+BOUNDS = Decimal(0), Decimal(4500)
+
+
+def read(offset: int, price: int, value: float = 0.2, hour: int = 12) -> Reading:
+    return Reading(MONDAY + offset * DAY, hour, Decimal(price), value, 10, 11)
+
+
+def test_first_positive_lag_ties_and_immediate_veto() -> None:
+    history = History(
+        [
+            read(-2, 1, 1),
+            read(-1, 0, 1),
+            read(0, 0),
+            read(1, 0),
+            read(1, 150, hour=13),
+            read(2, 150, 0.201),
+            read(3, 0, 1),
+        ]
+    )
+
+    def fit(offset: int) -> Decimal | None:
+        return decide(
+            history.through(MONDAY + offset * DAY, date.min), Pay.MARKET, Auto(), BOUNDS
+        ).limit
+
+    assert fit(0) is None
+    assert fit(1) == 150
+    assert fit(2) == 0
+    assert fit(3) is None
+
+
+def test_dates_and_independent_windows_include_whole_last_day() -> None:
+    rows = [read(-2, 0, 1), *(read(0, 0, hour=h) for h in range(9, 15))]
+    early = History(rows).through(MONDAY, date.min)
+    assert decide(early, Pay.MARKET, Auto(), BOUNDS).limit is None
+    rows.extend(
+        [read(1, 0), read(1, 0, 1, 13), read(1, 0, 1, 14), read(1, 0, 1, 15), read(1, 0, 0, 16)]
+    )
+    # 200 most recent contain only the last stop and 199 more expensive runs.
+    rows.extend(read(2 + i // 7, 300, 1, 9 + i % 7) for i in range(199))
+    fit = History(rows).through(MONDAY + 40 * DAY, date.min)
+    assert fit.winner == 0
+    assert (fit.last_count, fit.last_stops) == (5, 2)
+    assert fit.cheap_count == 11
+    assert decide(fit, Pay.MARKET, Auto(), BOUNDS).limit is None
+
+
+def test_unknown_gate_and_override() -> None:
+    rows = [
+        read(-2, 0, 1),
+        *(read(i // 5, 50, 1 if i % 10 == 0 else 0, 10 + i % 5) for i in range(30)),
+    ]
+    history = History(rows)
+    early = history.through(MONDAY + DAY, date.min)
+    assert decide(early, Pay.UNKNOWN, Limit(Decimal(0)), BOUNDS).limit is None
+    full = history.through(MONDAY + 6 * DAY, date.min)
+    assert decide(full, Pay.UNKNOWN, Auto(), BOUNDS).limit == 50
+    assert decide(full, Pay.UNKNOWN, Limit(Decimal(4500)), BOUNDS).limit == 4500
+    assert decide(full, Pay.MARKET, Off(), BOUNDS).limit is None
+    assert decide(full, Pay.PROTECTED, Limit(Decimal(0)), BOUNDS).limit is None
+    reset = history.through(MONDAY + 7 * DAY, MONDAY + 6 * DAY)
+    assert decide(reset, Pay.MARKET, Limit(Decimal(0)), BOUNDS).limit is None
+
+
+@pytest.mark.parametrize("price", ["-0.01", "4500.01", "1.001", "Infinity", "NaN"])
+def test_bad_limit_cannot_fall_through(price: str) -> None:
+    fit = History([read(-2, 0, 1), read(0, 0), read(1, 0)]).through(MONDAY + DAY, date.min)
+    assert decide(fit, Pay.MARKET, Limit(Decimal(price)), BOUNDS).limit is None
+
+
+def test_new_runs_can_raise_or_lower_the_fit_and_never_vote_twice() -> None:
+    prices = [
+        read(-2, 0, 2),
+        read(0, 0),
+        read(1, 0),
+        read(2, 100),
+        read(3, 150),
+        read(4, 100, 1),
+        read(5, 100, 1),
+        read(6, 300),
+    ]
+    history = History(prices)
+    assert [history.through(MONDAY + i * DAY, date.min).winner for i in (3, 4, 5, 6)] == [
+        150,
+        150,
+        0,
+        300,
+    ]
+    with pytest.raises(ValueError, match="delivery order"):
+        history.through(MONDAY, date.min)
+    with pytest.raises(ValueError, match="one reading"):
+        History([read(0, 0), read(0, 0)]).through(MONDAY, date.min)
+
+
+def test_sun_price_output_and_dearer_run_boundaries() -> None:
+    from dataclasses import replace
+
+    from pyracast.method_forecasts.price_stop_rule import Interval, adjust
+
+    rows = [
+        read(-2, 301, 1),
+        read(-1, 0),
+        read(0, 0),
+        read(1, 50),
+        replace(read(2, 50), sun=10),
+        replace(read(3, 50), ac_mw=0),
+        read(4, 301),
+        read(5, 300),
+        read(6, 300, 1),
+        read(7, 300, 1),
+    ]
+    evidence = History(rows).through(MONDAY + 7 * DAY, date.min)
+    assert (evidence.cheap_count, evidence.count, evidence.stops) == (2, 5, 3)
+    auto = decide(evidence, Pay.MARKET, Auto(), BOUNDS)
+    assert auto.limit == 50
+    for part in (
+        Interval(0.05),
+        Interval(0),
+        Interval(None),
+        Interval(1, flags=("unknown_outage_impact",)),
+    ):
+        assert adjust((part,) * 4, 12, Decimal(0), 11, 10, Auto(), auto)[1] is None
+    assert not adjust((Interval(1),), 12, Decimal(0), 10, 10, Auto(), auto)[1]
+    mode = Limit(Decimal(800))
+    manual = decide(evidence, Pay.MARKET, mode, BOUNDS)
+    parts = (Interval(0, flags=("outage",)), Interval(0.01), Interval(0.02), Interval(0.03))
+    cut, change = adjust(parts, 12, Decimal(800), 1, 10, mode, manual)
+    assert change
+    assert change.before_mwh == 0.06
+    assert cut[0] == parts[0]
+    assert not any(r.mwh for r in cut)
+
+
+def test_last_day_veto_with_ninety_percent_and_tied_fit() -> None:
+    rows = [read(-2, 1, 1), *(read(i, 0) for i in range(9)), read(9, 0, 1)]
+    fit = History(rows).through(MONDAY + 9 * DAY, date.min)
+    assert decide(fit, Pay.MARKET, Auto(), BOUNDS).reason == "ran on last cheap date"
+    assert decide(fit, Pay.MARKET, Limit(Decimal(0)), BOUNDS).limit == 0
+    fit = History([*rows, read(10, 0, 1)]).through(MONDAY + 10 * DAY, date.min)
+    assert decide(fit, Pay.MARKET, Auto(), BOUNDS).reason == "below 90% stopped"
+    # The two cheap stops still pass the independent gate after 200 dearer runs.
+    fit = History([*rows[:3], *(read(2 + i // 8, 200, 1, 9 + i % 8) for i in range(200))]).through(
+        MONDAY + 27 * DAY, date.min
+    )
+    assert decide(fit, Pay.MARKET, Auto(), BOUNDS).reason == "no improvement over running"
+
+
+def test_reject_unknown_mode() -> None:
+    from typing import Any
+
+    mode: Any = "auto"
+    fit = History([read(-2, 1, 1)]).through(MONDAY, date.min)
+    with pytest.raises(ValueError, match="Unknown price mode"):
+        decide(fit, Pay.MARKET, mode, BOUNDS)
+
+
+def test_first_positive_and_waiting_period_belong_to_current_pay_spell() -> None:
+    rows = [read(-4, 0, 1), read(-2, 0), read(-1, 0), *(read(i, 0) for i in range(4))]
+    batch = History(rows)
+    assert batch.through(MONDAY - DAY, date.min).cheap_stops == 2
+    first = batch.through(MONDAY + DAY, MONDAY)
+    assert first == History(rows).through(MONDAY + DAY, MONDAY)
+    assert first.first_output == MONDAY
+    assert first.cheap_count == 0
+    assert batch.through(MONDAY + 3 * DAY, MONDAY).cheap_stops == 2
