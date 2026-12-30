@@ -531,7 +531,8 @@
         "sentSame": "Same as the emailed forecast ({time})",
         "morningSame": "Same as the morning forecast ({time})",
         "planSame": "Same as the first production plan (KGÜP)",
-        "sale": "Day-ahead bids close on the market at {time}",
+        "sale": "Day-ahead bids normally close at {time}",
+        "bidExtension": "Check the PYS announcement for bid extensions.",
         "filing": "Production plan (KGÜP) market deadline: {time}",
         "revision": "KGÜP update for {hour}: by {time} at the latest"
     }

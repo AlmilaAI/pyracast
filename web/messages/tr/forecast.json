@@ -531,7 +531,8 @@
         "sentSame": "E-postadaki tahminle aynı ({time})",
         "morningSame": "Sabah tahminiyle aynı ({time})",
         "planSame": "İlk üretim planıyla (KGÜP) aynı",
-        "sale": "Gün öncesi piyasası teklif kapanışı: {time}",
+        "sale": "Gün öncesi teklifleri için standart kapanış {time}",
+        "bidExtension": "GÖP teklif süresi için PYS duyurusuna bakın.",
         "filing": "Piyasaya KGÜP bildirimi: {time}’a kadar",
         "revision": "{hour} için KGÜP güncellemesi: en geç {time}"
     }

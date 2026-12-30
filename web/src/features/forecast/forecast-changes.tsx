@@ -76,6 +76,13 @@ function serverTimeNow({ asOf, sentAt }: { asOf: string; sentAt: number }) {
         : Date.now();
 }
 
+// DUY 50(2) applies on the bid date. Only PYS can confirm an actual extension.
+function bidExtensionEnd(sale: number): number {
+    return sale >= Date.parse("2027-01-01T00:00:00+03:00")
+        ? sale + 105 * 60_000
+        : -Infinity;
+}
+
 function useDeadlineClock(
     asOf: string,
     sentAt: number,
@@ -103,6 +110,7 @@ function useDeadlineClock(
             return;
         }
         const sale = Date.parse(gates.sale);
+        const extensionEnd = bidExtensionEnd(sale);
         const plan = Date.parse(gates.plan);
         const day = Date.parse(gates.day_start);
         const hour = 3600000;
@@ -120,6 +128,7 @@ function useDeadlineClock(
                 day + (Math.floor((current + lead - day) / hour) + 1) * hour;
             const next = [
                 sale,
+                extensionEnd,
                 plan,
                 day,
                 nextHour - lead,
@@ -179,11 +188,15 @@ export function useForecastChanges(
     if (live && gates) {
         const lead = gates.revision_minutes * 60000;
         table.closedThrough = now + lead;
-        if (now < Date.parse(gates.sale))
-            deadline = t("sale", { time: clock(gates.sale) });
-        else if (now < Date.parse(gates.plan))
-            deadline = t("filing", { time: clock(gates.plan) });
-        else if (now >= Date.parse(gates.day_start)) {
+        if (now < Date.parse(gates.plan)) {
+            const sale = Date.parse(gates.sale);
+            deadline =
+                now < sale
+                    ? t("sale", { time: clock(sale) })
+                    : t("filing", { time: clock(gates.plan) });
+            if (now < bidExtensionEnd(sale))
+                deadline += `. ${t("bidExtension")}`;
+        } else if (now >= Date.parse(gates.day_start)) {
             const first = hours.find(
                 (row) => Date.parse(row.start) > table.closedThrough,
             );

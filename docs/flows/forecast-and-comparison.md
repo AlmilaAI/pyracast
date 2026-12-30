@@ -38,10 +38,10 @@ Count every nonzero difference and show the largest signed move. Market lots aff
 highlighting only. Group quarters hourly from plant-local midnight.
 Keep positive plans outside daylight. Mark omitted daylight hours missing.
 Never fill gaps from another source or infer equality from partial coverage.
-Filing plants see day-ahead deadlines even without a forecast. On delivery day,
-show the standard KGÜP cutoff for the next visible hour. [Restrictions](../MARKET.md#clock)
-or aggregators can close it earlier. Advance `as_of` from request start, including
-transit. Polls cannot reopen deadlines.
+Filing plants see [standard deadlines](../MARKET.md#clock) even without a forecast.
+Direct traders to PYS while bids may be extended. KGÜP stays due at 15:30.
+On delivery day, show the next visible hour’s latest cutoff.
+Advance `as_of` from request start. Polls cannot reopen deadlines.
 
 ## Must hold
 
