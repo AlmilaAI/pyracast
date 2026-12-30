@@ -39,7 +39,7 @@ Write code, documents and commits in English; explain progress and decisions to 
 
 ## Agent allocation
 
-The orchestrator runs in `agy`. Before coding: close knowledge gaps from primary sources, start from the plant user's decision, and challenge or replace flawed parts of the order.
+One orchestrator decides, lands and releases. Before coding: close knowledge gaps from primary sources, start from the plant user's decision, and challenge or replace flawed parts of the order.
 
 | Risk | Process |
 | --- | --- |
