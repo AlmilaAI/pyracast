@@ -995,22 +995,19 @@ test("both mobile menus close on Escape and backdrop click", async ({
     }
 });
 
-for (const [guide, title] of [
-    ["enerji-dengesizligi", /^Enerji dengesizliği/],
-    ["kupst-nedir", /KÜPST/],
-] as const)
-    test(`the month's calculator follows the hour's result: ${guide}`, async ({
-        page,
-    }) => {
-        await page.setViewportSize({ width: 1440, height: 900 });
-        await page.goto(`/tr/rehber/${guide}/`);
-        const link = page.getByRole("link", {
-            name: "Günlük ve aylık sapma maliyetini hesapla →",
+for (const guide of ["enerji-dengesizligi", "kupst-nedir"])
+    for (const width of [1440, 390])
+        test(`the month's calculator follows the hour's result: ${guide} at ${width}`, async ({
+            page,
+        }) => {
+            await page.setViewportSize({ width, height: 900 });
+            await page.goto(`/tr/rehber/${guide}/`);
+            const link = await page
+                .getByRole("link", {
+                    name: "Günlük ve aylık sapma maliyetini hesapla →",
+                })
+                .boundingBox();
+            const result = await page.locator("#tutar").boundingBox();
+            expect(link!.y).toBeGreaterThanOrEqual(result!.y + result!.height);
+            expect(link!.height).toBeGreaterThanOrEqual(44);
         });
-        const heading = page.getByRole("heading", { level: 1, name: title });
-        const [below, above] = await Promise.all([
-            link.boundingBox(),
-            heading.boundingBox(),
-        ]);
-        expect(below!.y).toBeGreaterThan(above!.y + above!.height);
-    });

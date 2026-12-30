@@ -103,7 +103,7 @@ export function Stage(props: StageProps) {
                         summary={summaryOf(view)}
                     />
                 )}
-                <a href={deviationPath.tr}>
+                <a className={shared.next} href={deviationPath.tr}>
                     Günlük ve aylık sapma maliyetini hesapla →
                 </a>
             </div>
@@ -243,7 +243,7 @@ function Ask(props: StageProps) {
                 bildirimindedir.
             </p>
             {props.kgupPath && (
-                <a className={styles.heroNext} href={props.kgupPath}>
+                <a className={shared.next} href={props.kgupPath}>
                     Hangi saat hâlâ düzeltilebilir? →
                 </a>
             )}

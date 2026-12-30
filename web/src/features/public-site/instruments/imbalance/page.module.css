@@ -87,15 +87,6 @@
 .key[data-look="even"]::before {
     background: var(--green-286);
 }
-.heroNext {
-    display: inline-flex;
-    align-items: center;
-    min-height: 44px;
-    color: var(--article-link);
-    font-weight: 600;
-    text-decoration: underline;
-    text-underline-offset: 3px;
-}
 .sceneKey.sceneKey {
     display: flex;
     flex-wrap: wrap;
