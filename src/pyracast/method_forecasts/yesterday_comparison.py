@@ -30,13 +30,14 @@ from pyracast.update_clock import is_refresh_slot
 from . import issue as issues
 from . import yesterday
 from .inputs import (
-    PreparedCall,
+    Prepared,
     RecordedCall,
     SharedWork,
     prepare,
     recorded_call,
     recorded_inputs_match,
 )
+from .learnt_readings import LiveReadings
 
 DAY = timedelta(days=1)
 # A share of the AC power: an hour that moves by more is looked at by hand.
@@ -117,13 +118,17 @@ def stored_rounds(plant_id: int, first: date, last: date) -> list[MethodIssue]:
     ]
 
 
-def _powers(row: MethodIssue) -> Powers:
+def powers_of(row: MethodIssue) -> Powers:
     return {datetime.fromisoformat(step["start"]): step["power_mw"] for step in row.steps or []}
 
 
-def _prepared_again(
-    call: RecordedCall, day: date, read_through: date | None, shared: SharedWork
-) -> PreparedCall:
+def prepared_again(
+    call: RecordedCall,
+    day: date,
+    read_through: date | None,
+    shared: SharedWork,
+    live_readings: LiveReadings = LiveReadings.BY_RULE,
+) -> Prepared:
     """From the records as they were known to the round, but judged now."""
     return prepare(
         call.site,
@@ -134,12 +139,13 @@ def _prepared_again(
         weather_ids=call.weather_ids,
         centre_runs=call.centre_runs,
         read_through=read_through,
+        live_readings=live_readings,
         shared=shared,
     )
 
 
-def _ordinary(row: MethodIssue, call: RecordedCall, shared: SharedWork) -> Powers:
-    prepared = _prepared_again(call, row.target_date, None, shared)
+def powers_again(row: MethodIssue, call: RecordedCall, prepared: Prepared) -> Powers:
+    """Of the ordinary forecast of the row's day."""
     (again,) = issues.compute_rows(
         call.site,
         cast(PlantConfiguration, row.configuration),
@@ -148,15 +154,15 @@ def _ordinary(row: MethodIssue, call: RecordedCall, shared: SharedWork) -> Power
         label=row.slot_at,
     )
     if again.status != MethodIssueStatus.ISSUED or again.diagnostics.get(FAILED_VERSIONS):
-        raise ValueError("The forecast without yesterday was not calculated.")
-    return _powers(again)
+        raise ValueError("The forecast was not calculated again.")
+    return powers_of(again)
 
 
 def _knowing(row: MethodIssue, call: RecordedCall, shared: SharedWork) -> Powers | str:
     """Or why the round has none."""
     if yesterday.may_teach(call.site, row.target_date, call.as_of) is None:
         return NOT_ASKED
-    prepared = _prepared_again(call, row.target_date, row.target_date - DAY, shared)
+    prepared = prepared_again(call, row.target_date, row.target_date - DAY, shared)
     if why := yesterday.unreadable(prepared):
         return why.value
     again = issues.row_that_knows_yesterday(
@@ -166,7 +172,7 @@ def _knowing(row: MethodIssue, call: RecordedCall, shared: SharedWork) -> Powers
         lambda: 0.0,
         label=row.slot_at,
     )
-    return _powers(again) if isinstance(again, MethodIssue) else again.value
+    return powers_of(again) if isinstance(again, MethodIssue) else again.value
 
 
 def _readings(row: MethodIssue, now: datetime) -> dict[datetime, float]:
@@ -203,7 +209,7 @@ def _files_of_yesterday(row: MethodIssue) -> tuple[tuple[datetime, int], ...]:
 def compared_round(row: MethodIssue, now: datetime, shared: SharedWork) -> ComparedRound:
     row.facts.plant = row.plant
     call = recorded_call(row)
-    day, stored = row.target_date, _powers(row)
+    day, stored = row.target_date, powers_of(row)
     replay = call.prepare(shared=shared)
     (published,) = issues.compute(replay.calculation(row.version), replay, (day,))
     reproduced = (
@@ -215,7 +221,7 @@ def compared_round(row: MethodIssue, now: datetime, shared: SharedWork) -> Compa
     knowing: Powers | None = stored
     why: str | None = None
     if knew:
-        ordinary = _ordinary(row, call, shared)
+        ordinary = powers_again(row, call, prepared_again(call, day, None, shared))
     elif isinstance(answer := _knowing(row, call, shared), str):
         knowing, why = None, answer
     else:
