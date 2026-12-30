@@ -183,6 +183,11 @@ for (const language of ["tr", "en"] as const) {
         );
         const about = await expectSample(file, language, "retrospective", 2);
         expect(about.at(-1)?.[0]).toBe(language === "tr" ? "Not" : "Note");
+        expect(about.at(-1)?.[1]).toBe(
+            language === "tr"
+                ? "Modelimiz o gün çalışsaydı ne tahmin ederdi? Bir gün önceki hava tahminleriyle hesaplandı."
+                : "What would our model have forecast that day? Calculated with the previous day's weather forecasts.",
+        );
     });
 
     test(`the all-plants sample lists plant hours and totals in About in ${language}`, async () => {

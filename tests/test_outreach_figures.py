@@ -318,7 +318,10 @@ def test_the_words_and_figures_come_from_the_period() -> None:
     assert first["coverage"] == "30 günden 28 gün, 300 saatten 280 saat"
     assert "3 Kasım" in first["later_outages"]  # noqa: RUF001 -- Turkish copy.
     assert second["title"].startswith("Mayıs – Kasım 2026: ")  # noqa: RUF001 -- Turkish copy.
-    assert "sonradan hesapland" in statement["origin"]
+    assert (
+        statement["origin"] == "Modelimiz o gün çalışsaydı ne tahmin ederdi? "  # noqa: RUF001 -- Turkish copy.
+        "Bir gün önceki hava tahminleriyle hesaplandı."  # noqa: RUF001 -- Turkish copy.
+    )
     assert "EPİAŞ" in statement["source"]
 
 
@@ -328,7 +331,10 @@ def test_an_issued_month_says_so_beside_recalculated_ones() -> None:
     assert statement["origin"] == ""
     ours, recalculated = statement["blocks"]
     assert "saat 15:30'dan önce" in ours["origin"]
-    assert "sonradan hesapland" in recalculated["origin"]
+    assert (
+        recalculated["origin"] == "Modelimiz o gün çalışsaydı ne tahmin ederdi? "  # noqa: RUF001 -- Turkish copy.
+        "Bir gün önceki hava tahminleriyle hesaplandı."  # noqa: RUF001 -- Turkish copy.
+    )
     assert "uzlaştırma" in statement["source"]  # noqa: RUF001 -- Turkish copy.
 
 
@@ -434,7 +440,8 @@ def test_the_table_names_no_method() -> None:
         "Dönem",
         "Hesaba katılan",  # noqa: RUF001 -- Turkish copy.
         "Ortalama saatlik hata, KGÜP (MWh)",
-        "Ortalama saatlik hata, Sonradan hesaplanan tahmin (MWh)",
+        "Ortalama saatlik hata, Model tahmini (MWh)",
+        "Model tahmini",
         "Hata",
         "Üretim",
         "KGÜP",
@@ -453,6 +460,6 @@ def test_mixed_workbook_labels_each_hour_with_its_own_forecast_source() -> None:
     assert header[3] == "Tahmin (MWh)"
     assert header[-1] == "Tahminin türü"
     assert [row[-1] for row in rows] == [
-        *["Sonradan hesaplanan tahmin"] * sum(len(m.hours) for m in recalculated),
+        *["Model tahmini"] * sum(len(m.hours) for m in recalculated),
         *["KGÜP tahmini"] * len(january.hours),
     ]

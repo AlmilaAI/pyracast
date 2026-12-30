@@ -385,7 +385,7 @@
             "uploaded": "Uploaded file",
             "no_forecast": "No forecast",
             "unreadable_forecast": "Could not be read",
-            "retrospective_note": "Calculated afterwards from past weather.",
+            "retrospective_note": "What would our model have forecast that day? Calculated with the previous day's weather forecasts.",
             "turkiye_time": "Türkiye time (UTC+3)"
         },
         "facts": {

@@ -385,7 +385,7 @@
             "uploaded": "Yüklenen dosya",
             "no_forecast": "Tahmin yok",
             "unreadable_forecast": "Okunamadı",
-            "retrospective_note": "Geçmiş hava verileriyle sonradan hesaplandı.",
+            "retrospective_note": "Modelimiz o gün çalışsaydı ne tahmin ederdi? Bir gün önceki hava tahminleriyle hesaplandı.",
             "turkiye_time": "Türkiye saati (UTC+3)"
         },
         "facts": {

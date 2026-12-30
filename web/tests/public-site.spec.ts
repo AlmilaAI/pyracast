@@ -8,6 +8,7 @@ import { contactCopy } from "../src/features/public-site/contact-copy";
 import { legalCopy } from "../src/features/public-site/legal-copy";
 import { contactEmailMarkup, mailtoHref } from "../src/ui/contact-email";
 import { signUpPath } from "../src/lib/chosen-plant";
+import { trialPaths, trialUpdated } from "../src/lib/trial-metadata";
 import {
     clippingLabPath,
     clippingLabUpdated,
@@ -415,6 +416,14 @@ test("search discovery contains only public canonical pages", async ({
         {
             loc: "https://pyracast.app/tr/veri-kaynaklari/",
             lastmod: dataSources.updated,
+        },
+        {
+            loc: `https://pyracast.app${trialPaths.en}`,
+            lastmod: trialUpdated,
+        },
+        {
+            loc: `https://pyracast.app${trialPaths.tr}`,
+            lastmod: trialUpdated,
         },
         { loc: "https://pyracast.app/deviation-cost/", lastmod: undefined },
         {
