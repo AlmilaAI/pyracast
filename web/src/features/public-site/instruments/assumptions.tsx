@@ -39,8 +39,8 @@ export function Assumptions({
             ? [hourlyPrices]
             : dayAheadPrice !== undefined && systemMarginalPrice !== undefined
               ? [
-                    `PTF\u00a0${decimal(dayAheadPrice)}`,
-                    `SMF\u00a0${energyPrice(systemMarginalPrice)}`,
+                    `Gün öncesi fiyatı (PTF)\u00a0${decimal(dayAheadPrice)}`,
+                    `Sistem fiyatı (SMF)\u00a0${energyPrice(systemMarginalPrice)}`,
                     ...(assumedPrices ? ["fiyat varsayımı"] : []),
                 ]
               : missingPrices
@@ -48,7 +48,7 @@ export function Assumptions({
                 : []),
         plantName,
         ...(faults ? [faults] : []),
-        ...(inGroup ? ["DSG"] : []),
+        ...(inGroup ? ["Dengeden sorumlu grup (DSG)"] : []),
     ];
     return (
         <details className={shared.assumptions}>

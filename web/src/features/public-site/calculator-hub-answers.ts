@@ -108,8 +108,8 @@ export function hubCostAnswer(rules: MarketRuleBook | null): CostHubAnswer {
             imbalanceLoss !== null ? formatHubTl(imbalanceLoss) : "—",
         kupstText: kupstAmount !== null ? formatHubTl(kupstAmount) : "—",
         totalText: totalAmount !== null ? formatHubTl(totalAmount) : "—",
-        caseLine: `Örnek: ${dateLabel}, ${span}. ${decimal(COST_PLAN_MWH)} MWh planlandı ve satıldı, ${decimal(COST_PRODUCED_MWH)} MWh üretildi.`,
-        priceLine: `PTF ${decimal(market.dayAheadPrice)}, SMF ${decimal(market.systemMarginalPrice)} TL/MWh · Kaynak: ${marketSample.source.title}`,
+        caseLine: `Örnek: ${dateLabel}, ${span}`,
+        priceLine: `Gün öncesi fiyatı (PTF) ${decimal(market.dayAheadPrice)}, sistem fiyatı (SMF) ${decimal(market.systemMarginalPrice)} TL/MWh · Kaynak: ${marketSample.source.title}`,
     };
 }
 
@@ -174,7 +174,7 @@ export function hubSelfConsumptionAnswer(): SelfConsumptionHubAnswer {
     const result = evaluateSelfConsumption(SELF_CONSUMPTION_DEFAULT);
     const startHour = result.optimal.bestStartHour;
     return {
-        example: `${formatKwTr(result.input.loadKw)}, ${result.input.durationHours} saat`,
+        example: `${formatKwTr(result.input.loadKw)} yük, ${result.input.durationHours} saat`,
         answer: `${formatWindow(startHour, result.input.durationHours)} arasında`,
         solarKw: BASE_SOLAR_KW,
         baseloadKw: result.input.baseloadKw,
@@ -205,7 +205,7 @@ export function hubClippingAnswer(): ClippingHubAnswer {
     const zeroLoss =
         result.lostAcEnergyMwh === 0 && !result.hasSubHundredthLoss;
     return {
-        example: `DC/AC ${formatRatio(result.dcAcRatio)}, %${result.cloudDepthPct} bulut`,
+        example: `Panel/inverter oranı (DC/AC) ${formatRatio(result.dcAcRatio)}, %${result.cloudDepthPct} bulut`,
         answer: zeroLoss
             ? "Sayaçta kayıp 0 MWh"
             : `Sayaçta kayıp ${formatLostEnergy(result)}`,
@@ -242,8 +242,8 @@ export function hubForecastFileAnswer(): ForecastFileHubAnswer {
         };
     });
     return {
-        example: `${SAMPLE_HOURS.length} saatlik MWh sütunu, ${SAMPLE_PLANT.dailyTotalLabelTr} MWh toplam`,
-        answer: `${SAMPLE_HOURS.length} saat, doğrudan şablonunuza`,
+        example: `10 MW santral, 00:00–23:00 MWh sütunu`,
+        answer: `${SAMPLE_HOURS.length} saat, ${SAMPLE_PLANT.dailyTotalLabelTr} MWh örnek`,
         dailyTotalLabelTr: SAMPLE_PLANT.dailyTotalLabelTr,
         rows,
     };

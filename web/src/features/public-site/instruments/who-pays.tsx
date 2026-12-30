@@ -23,7 +23,7 @@ export function whoPays({
 }: WhoPaysInput): WhoPaysNote {
     const yekdem =
         kind === "licensed" && abovePlan
-            ? "YEKDEM'deyseniz planı aşan üretimin desteği bazı saatlerde kesilebilir; bu tutara dahil değil."
+            ? "Yenilenebilir enerji desteği (YEKDEM) kapsamındaysanız planı aşan üretimin desteği bazı saatlerde kesilebilir; bu tutara dahil değil."
             : undefined;
     if (inGroup && (kind === "licensed" || kind === "storage"))
         return {

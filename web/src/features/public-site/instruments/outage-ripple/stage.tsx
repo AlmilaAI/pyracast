@@ -521,7 +521,7 @@ export function OutageRippleStage({
                 <div className={`${shared.sentence} ${styles.inputs}`}>
                     <div className={styles.topRow}>
                         <span className={styles.fieldGroup}>
-                            <label htmlFor={mwId}>Kayıp</label>{" "}
+                            <label htmlFor={mwId}>Kayıp güç</label>{" "}
                             <input
                                 id={mwId}
                                 name="lostMw"

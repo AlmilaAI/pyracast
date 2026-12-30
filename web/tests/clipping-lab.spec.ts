@@ -157,7 +157,7 @@ test("clipping route is SSR-readable without JS, indexable, in sitemap, within H
             "tamamını kırpılan güç karşıladı.",
         );
         await expect(page.getByTestId("sample-plant-note")).toContainText(
-            "10 MW AC santral",
+            "10 MW inverter çıkışlı (AC) santral",
         );
         await expect(page.locator("main header")).toContainText("Güncellendi:");
         await expect(page.locator("#kirpma-neden-korur")).toContainText(
@@ -170,10 +170,12 @@ test("clipping route is SSR-readable without JS, indexable, in sitemap, within H
             "Sayaçta kalan eksik kaça mal olur?",
         );
         await expect(
-            nextRow.getByRole("link", { name: "Dengesizlik →" }),
+            nextRow.getByRole("link", { name: "Enerji dengesizliği →" }),
         ).toHaveAttribute("href", "/tr/rehber/enerji-dengesizligi/");
         await expect(
-            nextRow.getByRole("link", { name: "KÜPST →" }),
+            nextRow.getByRole("link", {
+                name: "Plandan sapma bedeli (KÜPST) →",
+            }),
         ).toHaveAttribute("href", "/tr/hesapla/kupst/");
         await expect(page.locator("main")).not.toContainText(
             "Referans karşılaştırması",
@@ -241,7 +243,9 @@ test("inline DC/AC, hour and cloud controls, SVG containment, reduced motion, CS
     ).toHaveCount(0);
 
     // Type DC/AC 1,0 -> unprotected loss
-    const ratioInput = page.getByLabel("DC/AC oranı (1,0–2,0)");
+    const ratioInput = page.getByLabel(
+        "Panel/inverter gücü oranı (DC/AC, 1,0–2,0)",
+    );
     const depthInput = page.getByLabel("Bulut karartması (%)");
     await ratioInput.fill("1,0");
     await expect(page.getByTestId("state-badge")).toHaveText("Sizin hesabınız");

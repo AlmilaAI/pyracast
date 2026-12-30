@@ -284,7 +284,7 @@ test("whoPays maps every plant kind, balance group and licensed excess productio
         yekdem: undefined,
     });
     expect(whoPays({ kind: "licensed", abovePlan: true }).yekdem).toBe(
-        "YEKDEM'deyseniz planı aşan üretimin desteği bazı saatlerde kesilebilir; bu tutara dahil değil.",
+        "Yenilenebilir enerji desteği (YEKDEM) kapsamındaysanız planı aşan üretimin desteği bazı saatlerde kesilebilir; bu tutara dahil değil.",
     );
     expect(whoPays({ kind: "storage", abovePlan: true })).toEqual({
         lead: "Kim öder?",

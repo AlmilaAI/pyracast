@@ -675,7 +675,9 @@ test("without scripts the figures and calculators show fixed examples without ed
             .all())
             await expect(control).toHaveCSS("pointer-events", "none");
         const calculation = page.locator("#nasil-hesaplanir");
-        await expect(calculation).toContainText(/1,2\sMWh × 3\.200 TL × %5/);
+        await expect(calculation).toContainText(
+            /1,2\sMWh × 3\.200\sTL\/MWh × %5/,
+        );
         await expect(calculation).toContainText("PTF 2.450");
         await expect(calculation).toContainText("SMF 3.200");
         await expect(calculation).toContainText(/192,00\sTL/);
@@ -719,7 +721,9 @@ test("the guide, index and calculator fit light and dark viewports (320, 390, 12
         }
         if (path === calculator.path) {
             await openSettings(page);
-            await field(page, "PTF (TL/MWh)").fill("2450,50");
+            await field(page, "Gün öncesi fiyatı (PTF, TL/MWh)").fill(
+                "2450,50",
+            );
             const metrics = await page.evaluate(() => ({
                 bg: getComputedStyle(document.querySelector("[data-page]")!)
                     .backgroundColor,
@@ -757,7 +761,7 @@ test("the guide, index and calculator fit light and dark viewports (320, 390, 12
             ).toHaveCount(1);
             if (path === calculator.path) {
                 await openSettings(page);
-                const price = field(page, "PTF (TL/MWh)");
+                const price = field(page, "Gün öncesi fiyatı (PTF, TL/MWh)");
                 await price.fill("2.500");
                 expect(await accessibilityViolations(page)).toEqual([]);
                 await price.fill("2500");

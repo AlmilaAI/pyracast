@@ -279,6 +279,7 @@ export function OutageScene({
                 <span>Satış ve plan açık</span>
                 <span data-look="plan">Yalnız plan</span>
                 <span data-look="shut">Kapandı</span>
+                <span data-look="band">Arıza aralığı</span>
             </p>
 
             {affectedHours.length > 0 && (

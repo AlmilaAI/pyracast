@@ -72,15 +72,15 @@ test("calculator hub answer models compute exact values and handle KGÜP edges (
     );
 
     const sc = hubSelfConsumptionAnswer();
-    expect(sc.example).toBe("200 kW, 3 saat");
+    expect(sc.example).toBe("200 kW yük, 3 saat");
     expect(sc.answer).toBe("12:00–15:00 arasında");
 
     const clip = hubClippingAnswer();
-    expect(clip.example).toBe("DC/AC 1,4, %20 bulut");
+    expect(clip.example).toBe("Panel/inverter oranı (DC/AC) 1,4, %20 bulut");
     expect(clip.answer).toBe("Sayaçta kayıp 0 MWh");
 
     const file = hubForecastFileAnswer();
-    expect(file.answer).toBe("24 saat, doğrudan şablonunuza");
+    expect(file.answer).toBe("24 saat, 63,23 MWh örnek");
 
     const dated = hubKgupGates(rules, "2026-12-10");
     // Daytime plan-only hour: 10:20 Istanbul (07:20 UTC) -> 11:00–12:00 sale closed, plan 10 dk left
@@ -207,7 +207,7 @@ test("hub /tr/hesapla/ serves 200, redirects slash-less preserving query, appear
             "Sayaçta kayıp 0 MWh",
         );
         await expect(page.getByTestId("hub-forecast-file-answer")).toHaveText(
-            "24 saat, doğrudan şablonunuza",
+            "24 saat, 63,23 MWh örnek",
         );
 
         // JSON-LD: CollectionPage with ItemList of 7 tools + BreadcrumbList
@@ -335,7 +335,7 @@ test("hub figures match the default figures shown on each linked calculator page
 
     // Outage default matches hub (10 MW, 10:05, aggregator -> first open sale hour and deadline)
     await page.goto(outagePath);
-    await expect(page.getByLabel("Kayıp")).toHaveValue("10");
+    await expect(page.getByLabel("Kayıp güç")).toHaveValue("10");
     await expect(page.getByLabel("Başladı")).toHaveValue("10:05");
     await expect(
         page.getByRole("status", { name: "Bildirim kararı" }),

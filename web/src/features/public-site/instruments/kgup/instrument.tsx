@@ -67,7 +67,8 @@ function Cost({ rules }: { rules: MarketRuleBook }) {
             {formatDay("tr", day)}, {hourSpan(hour)}: düzeltilmeyen{" "}
             {soldMwh - producedMwh} MWh eksik{" "}
             <a href={imbalance}>{money(netLoss)} dengesizlik</a>,{" "}
-            <a href={kupst}>{money(amount)} KÜPST</a> tuttu.
+            <a href={kupst}>{money(amount)} plandan sapma bedeli (KÜPST)</a>{" "}
+            tuttu.
         </p>
     );
 }
@@ -87,9 +88,13 @@ const times = [
     [gateRuleIds.offers, "GÖP teklifi", "GÖP"],
     [gateRuleIds.results, "Kesin fiyat", "GÖP"],
     ["market.dayAheadMaxDelay", "En uzun GÖP gecikmesi", "GÖP"],
-    [gateRuleIds.planWithoutAccess, "PYS erişimi yoksa KGÜP ve EAK", "BYTM"],
+    [gateRuleIds.planWithoutAccess, "Sistem erişimi yoksa KGÜP ve EAK", "BYTM"],
     [gateRuleIds.plan, "KGÜP ve EAK", "TPYS"],
-    [gateRuleIds.instructions, "DGP talimatları başlar", "TEİAŞ"],
+    [
+        gateRuleIds.instructions,
+        "Dengeleme güç piyasası (DGP) talimatları başlar",
+        "TEİAŞ",
+    ],
     [gateRuleIds.intradayOpen, "GİP açılır", "GİP"],
     [gateRuleIds.intradayGate, "GİP kapanır", "GİP"],
     [gateRuleIds.updateAfter, "Son KGÜP güncellemesi", "TPYS"],

@@ -35,16 +35,21 @@ export function Doors({
         {
             id: "gip-acilis",
             at: gates.intradayOpen,
-            name: "GİP açılır",
+            name: "Gün içi piyasa (GİP) açılır",
             side: "sale",
         },
         {
             id: "bytm",
             at: gates.withoutAccess,
-            name: "PYS erişimi yoksa",
+            name: "Sistem erişimi yoksa (BYTM)",
             side: "plan",
         },
-        { id: "eak", at: gates.plan, name: "KGÜP ve EAK", side: "plan" },
+        {
+            id: "eak",
+            at: gates.plan,
+            name: "KGÜP ve kullanılabilir güç (EAK)",
+            side: "plan",
+        },
     ];
     const next = doors
         .filter((door) => door.at > at)
@@ -92,7 +97,7 @@ export function Doors({
                         onChange={(event) => setLate(event.target.checked)}
                     />
                     <span>
-                        GÖP {delay.minutes} dk gecikirse
+                        Gün öncesi piyasa (GÖP) {delay.minutes} dk gecikirse
                         <small>
                             en çok
                             {delay.from > today &&

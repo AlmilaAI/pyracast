@@ -586,7 +586,7 @@ test("interactive desktop flow validates copy, fallback, clean share URL, all pa
     page.on("request", recordRequest);
 
     const textarea = page.getByRole("textbox", {
-        name: "Excel'den kopyaladığınız 24 saatlik sütunu yapıştırın",
+        name: "Excel'den geri yapıştırın (24 saat, MWh)",
     });
     const verdict = page.getByRole("status", {
         name: "Yapıştırma doğrulama sonucu",
@@ -624,7 +624,7 @@ test("interactive desktop flow validates copy, fallback, clean share URL, all pa
     );
 
     // 3. Single-row comma/dot swap via quick-case button + explicit locale confirmation.
-    await page.getByRole("button", { name: "Ondalık hatasını dene" }).click();
+    await page.getByRole("button", { name: "Ondalık hatası" }).click();
     await expect(verdict).toHaveAttribute("data-issue", "decimal_separator");
     await expect(verdict).toContainText("24 saatin 23'ü eşleşti");
     await expect(verdict).toContainText("10:00");
@@ -652,15 +652,13 @@ test("interactive desktop flow validates copy, fallback, clean share URL, all pa
     await expect(verdict).toHaveAttribute("data-issue", "decimal_separator");
 
     // 5. 1-row shift.
-    await page.getByRole("button", { name: "1 satır kaymayı dene" }).click();
+    await page.getByRole("button", { name: "1 satır kayma" }).click();
     await expect(verdict).toHaveAttribute("data-issue", "row_shift");
     await expect(verdict).toContainText("08:00");
     await expect(verdict).toContainText("09:00");
 
     // 6. 1,000x scaling.
-    await page
-        .getByRole("button", { name: "1.000× birim hatasını dene" })
-        .click();
+    await page.getByRole("button", { name: "1.000× birim hatası" }).click();
     await expect(verdict).toHaveAttribute("data-issue", "scaling_1000x");
 
     // 7. 0.1 MWh rounding drift.
@@ -678,16 +676,12 @@ test("interactive desktop flow validates copy, fallback, clean share URL, all pa
     await expect(verdict).toContainText("23 satır yapıştırıldı");
 
     // Share link copies ONLY the clean canonical URL (zero user paste data in URL or storage).
-    await page
-        .getByRole("button", { name: "Paylaşım bağlantısını kopyala" })
-        .click();
+    await page.getByRole("button", { name: "Bağlantıyı kopyala" }).click();
     const shareStatus = page.getByRole("status", {
         name: "Bağlantı paylaşım durumu",
     });
     await expect(shareStatus).toContainText("Sayfa bağlantısı kopyalandı");
-    await page
-        .getByRole("button", { name: "Paylaşım bağlantısını kopyala" })
-        .click();
+    await page.getByRole("button", { name: "Bağlantıyı kopyala" }).click();
     await expect(shareStatus).toContainText("Sayfa bağlantısı kopyalandı");
     const sharedUrl = await page.evaluate(() =>
         (
@@ -720,9 +714,7 @@ test("interactive desktop flow validates copy, fallback, clean share URL, all pa
     await expect(manualArea).toHaveValue(SAMPLE_PLAN_COLUMN);
     await manualArea.focus();
 
-    await page
-        .getByRole("button", { name: "Paylaşım bağlantısını kopyala" })
-        .click();
+    await page.getByRole("button", { name: "Bağlantıyı kopyala" }).click();
     await expect(shareStatus).toContainText("Bağlantı kopyalanamadı.");
 
     // Desktop layout polish: table & caption unclipped, related-card descriptions not underlined,
@@ -759,11 +751,11 @@ test("browser paste-back validator exercises all edge cases, TSV columns, units,
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto(forecastFilePath);
     await expect(
-        page.getByRole("button", { name: "Doğru örneği dene" }),
+        page.getByRole("button", { name: "Doğru örnek" }),
     ).toBeEnabled();
 
     const textarea = page.getByRole("textbox", {
-        name: "Excel'den kopyaladığınız 24 saatlik sütunu yapıştırın",
+        name: "Excel'den geri yapıştırın (24 saat, MWh)",
     });
     const verdict = page.getByRole("status", {
         name: "Yapıştırma doğrulama sonucu",
@@ -771,7 +763,7 @@ test("browser paste-back validator exercises all edge cases, TSV columns, units,
     const lines = SAMPLE_PLAN_COLUMN.split("\n");
 
     // Quick-case exact button and clear button.
-    await page.getByRole("button", { name: "Doğru örneği dene" }).click();
+    await page.getByRole("button", { name: "Doğru örnek" }).click();
     await expect(verdict).toHaveAttribute("data-status", "exact");
     await page.getByRole("button", { name: "Temizle" }).click();
     await expect(verdict).toHaveAttribute("data-status", "empty");
@@ -1033,9 +1025,7 @@ test.describe("mobile 390x844 ergonomics and reduced-motion", () => {
         });
         expect(largeTextOverflow).toBe(false);
 
-        await page
-            .getByRole("button", { name: "Ondalık hatasını dene" })
-            .click();
+        await page.getByRole("button", { name: "Ondalık hatası" }).click();
         const verdict = page.getByRole("status", {
             name: "Yapıştırma doğrulama sonucu",
         });

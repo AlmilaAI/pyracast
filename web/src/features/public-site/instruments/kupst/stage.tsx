@@ -1,10 +1,15 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { decimal, money } from "@/lib/content/figures";
+import { decimal, money, percent } from "@/lib/content/figures";
 import { guidePath, instrumentSlugs } from "@/lib/content/paths";
 import { formatDay } from "@/lib/format/time";
-import { canPriceKupst, plantKinds, type PlantKind } from "@/lib/kupst";
+import {
+    canPriceKupst,
+    kupstRules,
+    plantKinds,
+    type PlantKind,
+} from "@/lib/kupst";
 import { ruleOn, type Citation } from "@/lib/market-rules";
 import {
     Labelled,
@@ -68,10 +73,11 @@ export function Stage(props: StageProps) {
                     select={(hour) => act({ type: "hour", hour })}
                 />
                 <p className={styles.key} aria-hidden="true">
-                    <span data-look="made">Üretim</span>
-                    <span data-look="plan">Plan</span>
-                    <span data-look="free">Tolerans</span>
+                    <span data-look="made">Gerçekleşen üretim</span>
+                    <span data-look="plan">Üretim planı</span>
+                    <span data-look="free">Ücretsiz pay (tolerans)</span>
                     <span data-look="charged">Ücretli fark</span>
+                    <span data-look="bill">KÜPST bedeli</span>
                 </p>
                 <div className={shared.cases}>
                     <span aria-hidden="true">Bulut</span>
@@ -179,7 +185,7 @@ function Ask(props: StageProps) {
                 arasında{" "}
                 <InlineNumber
                     name="planMwh"
-                    label="Plan (MWh)"
+                    label="Planladığınız üretim (MWh)"
                     onSettle={settle}
                     {...useField("planMwh")}
                 />{" "}
@@ -188,8 +194,8 @@ function Ask(props: StageProps) {
                     name="producedMwh"
                     label={
                         countsConsumption(view.plant.kind)
-                            ? "Net üretim (MWh)"
-                            : "Üretim (MWh)"
+                            ? "Gerçekleşen net üretim (MWh)"
+                            : "Gerçekleşen üretim (MWh)"
                     }
                     onSettle={settle}
                     {...useField("producedMwh")}
@@ -198,7 +204,7 @@ function Ask(props: StageProps) {
             </p>
             <div className={shared.result} data-stale={view.stale} id="tutar">
                 <span>
-                    KÜPST{" "}
+                    Plandan sapma bedeli (KÜPST){" "}
                     <small>
                         {show === "sheet"
                             ? whole
@@ -227,6 +233,10 @@ function Ask(props: StageProps) {
             )}
             <Settings {...props} />
             <WhoPays kind={view.plant.kind} abovePlan={abovePlan} />
+            <p className={shared.infoNote}>
+                Bilgi amaçlıdır; kesin tutar EPİAŞ&apos;ın uzlaştırma
+                bildirimindedir.
+            </p>
             {view.canOpenImbalance && view.direction && (
                 <a
                     className={styles.heroImbalance}
@@ -244,6 +254,12 @@ function Settings({ days: ranges, directions, source, period }: StageProps) {
     const { kind, faults } = view.plant;
     const days = ranges[kind]!;
     const threshold = ruleOn(book, "kupst.manyFaults", view.day);
+    const highFaultRate = kupstRules(
+        book,
+        "licensed",
+        true,
+        view.day,
+    )?.coefficient;
     const day = view.requestedDay ?? view.day;
     const problem = dayProblem(day, days, (priced) =>
         canPriceKupst(book, priced, kind, faults),
@@ -426,8 +442,10 @@ function Settings({ days: ranges, directions, source, period }: StageProps) {
                                 })
                             }
                         />
-                        Bu ay birimde en az {decimal(threshold.value)} arıza
-                        kaydı var
+                        Bu ay en az {decimal(threshold.value)} arıza kaydı var
+                        {highFaultRate
+                            ? ` (katsayı ${percent(highFaultRate.value)} olur)`
+                            : ""}
                     </label>
                 )}
                 <p>{copy.kinds[kind].note}</p>

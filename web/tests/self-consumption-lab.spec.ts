@@ -288,7 +288,7 @@ test("route has valid redirects, sitemap, SEO metadata, HTML budget and SSR answ
             "12:00–15:00 arasında",
         );
         await expect(page.getByTestId("load-breakdown")).toHaveText(
-            "600 kWh yük: 600 güneşten, 0 şebekeden.",
+            "600 kWh yük: 600 kWh güneşten, 0 kWh şebekeden.",
         );
         await expect(page.getByTestId("drag-comparison")).toHaveText(
             "08:00–11:00 arasında çalışırsa şebekeden 480 kWh daha çekilir.",
@@ -354,7 +354,7 @@ test("desktop 1440x900 computes inline edits, assumptions scaling, equal-starts 
     await assertNoLabelOverlap(page);
 
     // Edit load kW and duration -> switches to "Sizin hesabınız" and recomputes
-    const loadInput = page.getByLabel("Ek yük gücü (kW)");
+    const loadInput = page.getByLabel("Çalıştıracağınız yük (kW)");
     const durationInput = page.getByLabel("Çalışma süresi (saat)");
 
     await loadInput.fill("250");
@@ -364,7 +364,7 @@ test("desktop 1440x900 computes inline edits, assumptions scaling, equal-starts 
         "12:00–14:00 arasında",
     );
     await expect(page.getByTestId("load-breakdown")).toHaveText(
-        "500 kWh yük: 500 güneşten, 0 şebekeden.",
+        "500 kWh yük: 500 kWh güneşten, 0 kWh şebekeden.",
     );
 
     // Invalid input marks field invalid and keeps previous valid result stale
@@ -376,7 +376,7 @@ test("desktop 1440x900 computes inline edits, assumptions scaling, equal-starts 
 
     // Open assumptions bar and edit site solar peak and base load
     await page.locator("details summary", { hasText: "Örnek tesis" }).click();
-    const solarInput = page.getByLabel("Güneş tepe gücü (kW AC)");
+    const solarInput = page.getByLabel("Güneş tepe gücü (kW, AC çıkış)");
     const baseInput = page.getByLabel("Sabit yük (kW)");
 
     // Saturate solar with baseload -> honest all-starts-equal message, no pretended best hour

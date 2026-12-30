@@ -35,6 +35,10 @@
 .key [data-look="charged"]::before {
     background: var(--hatch);
 }
+.key [data-look="bill"]::before {
+    border: 2px solid var(--forest);
+    background: var(--white);
+}
 .scene {
     position: relative;
     isolation: isolate;

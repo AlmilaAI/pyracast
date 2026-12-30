@@ -1,7 +1,7 @@
 .stage {
     display: grid;
     grid-template-columns: minmax(0, 1fr);
-    gap: var(--space-4);
+    gap: var(--space-3);
     min-width: 0;
 }
 .clock {
@@ -233,6 +233,11 @@
 }
 .key [data-look="shut"]::before {
     background: var(--white);
+}
+.key [data-look="now"]::before {
+    width: 3px;
+    border: 0;
+    background: var(--forest);
 }
 .controls {
     display: flex;

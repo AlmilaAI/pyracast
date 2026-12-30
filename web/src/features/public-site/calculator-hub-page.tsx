@@ -146,8 +146,8 @@ export function CalculatorHubPage() {
                             Güneş santrali <em>hesaplayıcıları</em>
                         </h1>
                         <p>
-                            Fiyatlar EPİAŞ&apos;tan, kurallar yürürlükteki
-                            yönetmelikten. Üyelik gerekmez.
+                            EPİAŞ fiyatları ve güncel yönetmelikle. Üyelik
+                            gerekmez.
                         </p>
                     </header>
 
@@ -167,14 +167,19 @@ export function CalculatorHubPage() {
                                     <p className={styles.costQuestion}>
                                         Plan tutmadı. O saat kaça mal oldu?
                                     </p>
-                                    <p
-                                        className={styles.costTotal}
-                                        data-testid="hub-cost-total"
-                                    >
-                                        {cost.totalText}
-                                    </p>
+                                    <div className={styles.costTotalGroup}>
+                                        <span className={styles.costLabel}>
+                                            Örnek toplam maliyet
+                                        </span>
+                                        <p
+                                            className={styles.costTotal}
+                                            data-testid="hub-cost-total"
+                                        >
+                                            {cost.totalText}
+                                        </p>
+                                    </div>
                                     {!cost.priced && (
-                                        <p className={styles.costPayer}>
+                                        <p className={styles.costNote}>
                                             Bu dönemin oranı henüz açıklanmadı.
                                         </p>
                                     )}
@@ -192,7 +197,7 @@ export function CalculatorHubPage() {
                                             <span
                                                 className={styles.costLinkName}
                                             >
-                                                Dengesizlik
+                                                Enerji dengesizliği
                                             </span>
                                             <span
                                                 className={
@@ -207,7 +212,7 @@ export function CalculatorHubPage() {
                                                     styles.costLinkAction
                                                 }
                                             >
-                                                Hesaplayıcıyı aç →
+                                                Hesapla →
                                             </span>
                                         </a>
                                         <a
@@ -223,7 +228,7 @@ export function CalculatorHubPage() {
                                             <span
                                                 className={styles.costLinkName}
                                             >
-                                                KÜPST
+                                                Plandan sapma bedeli (KÜPST)
                                             </span>
                                             <span
                                                 className={
@@ -238,7 +243,7 @@ export function CalculatorHubPage() {
                                                     styles.costLinkAction
                                                 }
                                             >
-                                                Hesaplayıcıyı aç →
+                                                Hesapla →
                                             </span>
                                         </a>
                                     </div>
@@ -251,12 +256,6 @@ export function CalculatorHubPage() {
                                             bildirimindedir.
                                         </span>
                                     </div>
-                                    <p className={styles.costPayer}>
-                                        <strong>Kim öder?</strong> Lisanslı ve
-                                        kendi satan santral ikisini de öder.
-                                        Toplayıcıyla çalışıyorsanız payınızı
-                                        sözleşmeniz belirler.
-                                    </p>
                                 </div>
                                 <CostDrawing cost={cost} />
                             </div>
@@ -286,7 +285,8 @@ export function CalculatorHubPage() {
                             >
                                 <div className={styles.toolBody}>
                                     <span className={styles.toolName}>
-                                        Arıza <span aria-hidden="true">→</span>
+                                        Arıza bildirimi{" "}
+                                        <span aria-hidden="true">→</span>
                                     </span>
                                     <p className={styles.toolQuestion}>
                                         Arıza oldu. Kime, kaça kadar?
@@ -355,7 +355,8 @@ export function CalculatorHubPage() {
                             >
                                 <div className={styles.toolBody}>
                                     <span className={styles.toolName}>
-                                        Kırpma <span aria-hidden="true">→</span>
+                                        İnverter kırpması{" "}
+                                        <span aria-hidden="true">→</span>
                                     </span>
                                     <p className={styles.toolQuestion}>
                                         Bulut geçti, üretim neden düşmedi?

@@ -43,9 +43,9 @@ const relatedLinks = [
     },
     {
         href: kupstPath,
-        title: "KÜPST hesaplayıcı",
+        title: "Plandan sapma bedeli (KÜPST) hesaplayıcı",
         description:
-            "Plandan sapmanın 750 TL taban fiyat ve toleransla saatlik tutarını hesaplayın.",
+            "Plandan sapmanın 750 TL taban fiyat ve toleransla saatlik tutarı.",
     },
 ] as const;
 
@@ -69,12 +69,6 @@ export function OutageRipplePage() {
                     <time dateTime={outageRippleUpdated}>30 Aralık 2026</time>
                 </span>
             }
-            lead={
-                <p>
-                    Arızayı girin; kime haber vereceğinizi, hangi saatin hâlâ
-                    düzeltilebileceğini ve hazır mesajı alın.
-                </p>
-            }
             instrument={
                 rules ? (
                     <OutageRippleStage dated={dated} served={served} />
@@ -95,8 +89,9 @@ export function OutageRipplePage() {
                         <li>
                             <strong>Lisanssız santral:</strong> İlk on yılda
                             satışı görevli tedarik şirketi yapar; arızayı ona
-                            bildirin. İletime bağlıysanız yarının KGÜP ve
-                            EAK&apos;sini siz verirsiniz.
+                            bildirin. İletime bağlıysanız yarının üretim planını
+                            (KGÜP) ve kullanılabilir gücünü (EAK) siz
+                            verirsiniz.
                         </li>
                         <li>
                             <strong>DBP 1 saat:</strong> Tesiste{" "}
@@ -109,16 +104,19 @@ export function OutageRipplePage() {
                             {rules && !rules.dbpInForce
                                 ? ` (yürürlük: ${formatDay("tr", rules.dbpStartDay)}).`
                                 : "."}{" "}
-                            YEK-G kapsamındaki tesiste MW eşiği aranmaz.
-                            Açıklamadan önce işlem yapılmaz; geri alım muafiyeti
-                            saklıdır.
+                            Yenilenebilir enerji kaynak garantisi (YEK-G)
+                            kapsamındaki tesiste MW eşiği aranmaz. Açıklamadan
+                            önce işlem yapılmaz; geri alım muafiyeti saklıdır.
                         </li>
                         {rules && (
                             <li>
-                                <strong>GİP ve KGÜP:</strong> Satış teslimden{" "}
-                                {rules.intradayGate} dk, plan {rules.planGate}{" "}
-                                dk önce kapanır. TEİAŞ talimatı veya kısıt
-                                listesi planı daha erken kilitleyebilir.
+                                <strong>
+                                    Gün içi piyasa (GİP) ve üretim planı (KGÜP):
+                                </strong>{" "}
+                                Satış teslimden {rules.intradayGate} dk, plan{" "}
+                                {rules.planGate} dk önce kapanır. TEİAŞ talimatı
+                                veya kısıt listesi planı daha erken
+                                kilitleyebilir.
                             </li>
                         )}
                         {rules && (

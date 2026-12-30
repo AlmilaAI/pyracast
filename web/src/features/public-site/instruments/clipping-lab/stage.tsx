@@ -105,10 +105,10 @@ export function ClippingLabStage() {
                 </strong>
 
                 <p className={shared.sentence}>
-                    DC/AC{" "}
+                    Panel/inverter oranı (DC/AC){" "}
                     <InlineNumber
                         name="dcAcRatio"
-                        label="DC/AC oranı (1,0–2,0)"
+                        label="Panel/inverter gücü oranı (DC/AC, 1,0–2,0)"
                         value={ratioText}
                         problem={ratioProblem}
                         onChange={handleRatioInput}
@@ -165,8 +165,16 @@ export function ClippingLabStage() {
                 </div>
 
                 <p className={shared.whoPays} data-testid="sample-plant-note">
-                    Örnek: 10 MW AC santral, açık gün.
+                    Örnek: 10 MW inverter çıkışlı (AC) santral, açık gün.
                 </p>
+
+                <div className={styles.nextCost} data-testid="next-cost-row">
+                    <p>Sayaçta kalan eksik kaça mal olur?</p>
+                    <div className={styles.nextLinks}>
+                        <a href={imbalancePath}>Enerji dengesizliği →</a>
+                        <a href={kupstPath}>Plandan sapma bedeli (KÜPST) →</a>
+                    </div>
+                </div>
             </div>
 
             <div className={shared.picture}>
@@ -177,22 +185,14 @@ export function ClippingLabStage() {
                     onDepthChange={handleDepthDrag}
                 />
                 <p className={styles.key} aria-hidden="true">
-                    <span data-look="dc">DC gücü</span>
-                    <span data-look="ac">AC çıkış</span>
-                    <span data-look="reserve">Kırpma rezervi</span>
-                    <span data-look="loss">Kayıp enerji</span>
+                    <span data-look="dc">Panel gücü (DC)</span>
+                    <span data-look="ac">İnverter çıkışı (AC)</span>
+                    <span data-look="reserve">Kırpılan güç (rezerv)</span>
+                    <span data-look="loss">Sayaçta kayıp</span>
                 </p>
                 <p className={`${shared.line} ${kit.controls}`}>
                     Bulutu sürükleyip saatini veya karartmasını değiştirin.
                 </p>
-            </div>
-
-            <div className={styles.nextCost} data-testid="next-cost-row">
-                <p>Sayaçta kalan eksik kaça mal olur?</p>
-                <div className={styles.nextLinks}>
-                    <a href={imbalancePath}>Dengesizlik →</a>
-                    <a href={kupstPath}>KÜPST →</a>
-                </div>
             </div>
         </form>
     );

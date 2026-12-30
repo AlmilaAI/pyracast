@@ -25,7 +25,6 @@ type CalculatorRelatedLink = {
 export type CalculatorRelatedSection = {
     readonly id: string;
     readonly title: string;
-    readonly intro?: string;
     readonly items: readonly CalculatorRelatedLink[];
 };
 
@@ -49,7 +48,7 @@ export function CalculatorPage({
     title: ReactNode;
     titleAccent?: ReactNode;
     meta: ReactNode;
-    lead: ReactNode;
+    lead?: ReactNode;
     instrument: ReactNode;
     sections: ReactNode;
     related?: CalculatorRelatedSection;
@@ -131,7 +130,6 @@ export function CalculatorPage({
                             {related && (
                                 <section id={related.id}>
                                     <h2>{related.title}</h2>
-                                    {related.intro && <p>{related.intro}</p>}
                                     <ul className={styles.related}>
                                         {related.items.map(
                                             ({

@@ -35,7 +35,7 @@ const relatedLinks = [
     },
     {
         href: kupstPath,
-        title: "KÜPST hesaplayıcı",
+        title: "Plandan sapma bedeli (KÜPST) hesaplayıcı",
         description:
             "Lisanslı santraller için saatlik sapma ve taban fiyat tutarı.",
     },
@@ -58,22 +58,14 @@ export function SelfConsumptionPage() {
                     </time>
                 </span>
             }
-            lead={
-                <p>
-                    Yükün gücünü ve süresini girin; şebekeden en az elektrik
-                    çekeceğiniz saati görün.
-                </p>
-            }
             instrument={<SelfConsumptionStage />}
             sections={
                 <>
                     <section id="ornek-hesap">
                         <h2>Nasıl çıktı?</h2>
                         <p>
-                            <strong>200 kW yük, 3 saat:</strong> Örnek tesiste
-                            güneş öğlen 600 kW&apos;a çıkar, sabit yük gün boyu
-                            300 kW&apos;tır. Ek yükle birlikte toplam talep 500
-                            kW olur.
+                            Örnek tesis: öğlen 600 kW güneş, gün boyu 300 kW
+                            sabit yük, 200 kW ek yük (3 saat).
                         </p>
                         <table
                             className={styles.exampleTable}
@@ -104,11 +96,8 @@ export function SelfConsumptionPage() {
                             </tbody>
                         </table>
                         <p>
-                            Sabah 08:00–11:00 arasında güneş 300 kW sabit yükün
-                            üstüne yalnızca 10:00 saatinde 120 kW pay bırakır;
-                            600 kWh ek yükün 480 kWh&apos;i şebekeden çekilir.
-                            12:00–15:00 arasında güneş her saat 500 kW&apos;ı
-                            geçtiği için yükün tamamı güneşten karşılanır.
+                            12:00–15:00 arasında güneş, 500 kW toplam talebi her
+                            saat karşılar.
                         </p>
                     </section>
 
@@ -116,25 +105,16 @@ export function SelfConsumptionPage() {
                         <h2>Sınırlar</h2>
                         <ul>
                             <li>
-                                <strong>Aynı sayaç:</strong> Güneş ve yükler
-                                aynı çift yönlü sayacın arkasında olmalıdır;
-                                sayaçlar arası mahsuplaşmayı hesaplamaz.
-                            </li>
-                            <li>
-                                <strong>Yalnızca kWh:</strong> Kaçınılan şebeke
-                                çekişi doğrudan TL tasarrufu değildir; satış
-                                geliri, dağıtım bedeli ve tarifeniz sonucu ayrı
-                                belirler.
-                            </li>
-                            <li>
-                                <strong>Brüt AC ve sabit yük:</strong> Eğri brüt
-                                AC üretimidir, net şebeke verişi değildir. Ek
-                                yükü sabit yüke ayrıca eklemeyin.
+                                <strong>
+                                    Brüt güneş üretimi (AC) ve sabit yük:
+                                </strong>{" "}
+                                Eğri brüt üretimdir, net şebeke verişi değildir.
+                                Ek yükü sabit yüke ayrıca eklemeyin.
                             </li>
                             <li>
                                 <strong>Saatlik ortalama:</strong> Saat içi
                                 bulut ve motor kalkış pikleri düzleşir; batarya
-                                depolama ve jeneratör kapsam dışıdır.
+                                ve jeneratör kapsam dışıdır.
                             </li>
                         </ul>
 

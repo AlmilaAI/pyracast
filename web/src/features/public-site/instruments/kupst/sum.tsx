@@ -126,7 +126,7 @@ export function Sum() {
                 <div>
                     <p>
                         En yüksek fiyat: {highest} <Article rule={priceFloor} />
-                        <strong>{decimal(price)} TL</strong>
+                        <strong>{energyPrice(price)}</strong>
                     </p>
                     <Ruler
                         domain={[0, frame.priceTop]}
@@ -196,7 +196,7 @@ export function Sum() {
                 <>
                     <output className={shared.formula}>
                         <span>{energy(beyondToleranceMwh)}</span> ×{" "}
-                        <span>{decimal(price)} TL</span> ×{" "}
+                        <span>{energyPrice(price)}</span> ×{" "}
                         <span>{percent(coefficient.value)}</span> ={" "}
                         <strong>{money(amount)}</strong>
                     </output>

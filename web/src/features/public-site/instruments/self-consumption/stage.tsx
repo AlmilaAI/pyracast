@@ -1,6 +1,7 @@
 "use client";
 
 import { useId, useMemo, useState, type CSSProperties } from "react";
+import { guidePath } from "@/lib/content/paths";
 import {
     NumberField,
     useClientEnabled,
@@ -33,6 +34,7 @@ import {
 } from "./model";
 import styles from "./page.module.css";
 
+const unlicensed2027Path = `${guidePath("ges-2027-degisiklikleri")}#lisanssiz-santraller`;
 const SVG_W = 560;
 const SVG_H = 276;
 const PAD_L = 46;
@@ -681,7 +683,7 @@ export function SelfConsumptionStage() {
         ? equalStartsHeadline(allStartsEqualReason)
         : `${bestWindow} arasında`;
 
-    const breakdownLine = `${formatKwhTr(optimal.loadWorkKwh)} yük: ${formatNumberTr(optimal.incrementalSolarKwh)} güneşten, ${formatNumberTr(optimal.incrementalGridKwh)} şebekeden.`;
+    const breakdownLine = `${formatKwhTr(optimal.loadWorkKwh)} yük: ${formatKwhTr(optimal.incrementalSolarKwh)} güneşten, ${formatKwhTr(optimal.incrementalGridKwh)} şebekeden.`;
 
     const compareLine = allStartsEqualReason
         ? null
@@ -710,13 +712,13 @@ export function SelfConsumptionStage() {
                 <p className={shared.sentence}>
                     <InlineNumber
                         name="loadKw"
-                        label="Ek yük gücü (kW)"
+                        label="Çalıştıracağınız yük (kW)"
                         value={loadText}
                         problem={loadProblem}
                         onChange={handleLoadChange}
                         onSettle={handleSettleLoad}
                     />{" "}
-                    kW yük,{" "}
+                    kW ek yük,{" "}
                     <InlineNumber
                         name="durationHours"
                         label="Çalışma süresi (saat)"
@@ -733,6 +735,7 @@ export function SelfConsumptionStage() {
                     data-stale={stale}
                     id="tutar"
                 >
+                    <span>Şebekeden en az çekiş saati</span>
                     <output
                         className={styles.answer}
                         data-equal={allStartsEqualReason !== null || undefined}
@@ -768,7 +771,7 @@ export function SelfConsumptionStage() {
                         <div className={shared.prices}>
                             <NumberField
                                 name="solarPeakKw"
-                                label="Güneş tepe gücü (kW AC)"
+                                label="Güneş tepe gücü (kW, AC çıkış)"
                                 value={solarText}
                                 problem={solarProblem}
                                 onChange={handleSolarChange}
@@ -795,6 +798,9 @@ export function SelfConsumptionStage() {
                     Aynı çift yönlü sayacın arkasındaki yük için geçerlidir;
                     sayaçlar arası mahsuplaşmayı ve TL tasarrufunu hesaplamaz.
                 </p>
+                <a className={styles.nextStep} href={unlicensed2027Path}>
+                    Lisanssız GES 2027 kuralları →
+                </a>
             </div>
 
             <div className={shared.picture}>
@@ -808,10 +814,10 @@ export function SelfConsumptionStage() {
                     <span data-look="base">Sabit yük</span>
                     <span data-look="load">Ek yük</span>
                     <span data-look="grid">Şebekeden</span>
+                    <span data-look="compare">Karşılaştırılan saat</span>
                 </p>
                 <p className={`${shared.line} ${kit.controls}`}>
-                    Kesikli çerçeveyi sürükleyip başka bir başlangıç saatiyle
-                    karşılaştırın.
+                    Kesikli çerçeveyi sürükleyip başka bir saatle karşılaştırın.
                 </p>
             </div>
         </form>

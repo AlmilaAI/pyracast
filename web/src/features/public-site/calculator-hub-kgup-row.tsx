@@ -22,7 +22,8 @@ export function KgupHubRow({
         <a href={href} className={styles.toolRow} data-testid="hub-tool-kgup">
             <div className={styles.toolBody}>
                 <span className={styles.toolName}>
-                    KGÜP saatleri <span aria-hidden="true">→</span>
+                    Üretim planı (KGÜP) saatleri{" "}
+                    <span aria-hidden="true">→</span>
                 </span>
                 <p className={styles.toolQuestion}>
                     Hangi saat hâlâ düzeltilebilir?

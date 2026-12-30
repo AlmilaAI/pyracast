@@ -1,14 +1,14 @@
 "use client";
 
 import { useRef, useState } from "react";
-import { decimal } from "@/lib/content/figures";
+import { decimal, percent } from "@/lib/content/figures";
 import { formatDay } from "@/lib/format/time";
 import {
     canPriceImbalance,
     systemDirections,
     type SystemDirection,
 } from "@/lib/imbalance";
-import { plantKinds, type PlantKind } from "@/lib/kupst";
+import { kupstRules, plantKinds, type PlantKind } from "@/lib/kupst";
 import { ruleOn, type Citation } from "@/lib/market-rules";
 import {
     Labelled,
@@ -73,6 +73,14 @@ export function Stage(props: StageProps) {
                         act({ type: "pull", field: "producedMwh", value })
                     }
                 />
+                <p className={styles.sceneKey} aria-hidden="true">
+                    {view.seller && <span data-look="sale">Satış</span>}
+                    <span data-look="plan">Üretim planı</span>
+                    <span data-look="free">Tolerans</span>
+                    <span data-look="charged">Ücretli fark</span>
+                    {view.seller && <span data-look="loss">Dengesizlik</span>}
+                    <span data-look="cost">KÜPST</span>
+                </p>
                 <CaseChips
                     label="Örnek gün, 12:00–13:00"
                     className={styles.days}
@@ -101,9 +109,15 @@ export function Stage(props: StageProps) {
                         <span data-diff={view.yearDelta ? "" : undefined}>
                             {!view.yearDelta
                                 ? view.is2027
-                                    ? "2026 ile aynı"
-                                    : "2027'de de aynı (kesinleşmedi)"
-                                : `${view.is2027 ? "2026'ya göre " : "2027'de fark: "}${view.yearDelta > 0 ? "+" : "−"}${lira(Math.abs(view.yearDelta))}${view.is2027 ? "" : " (kesinleşmedi)"}`}
+                                    ? "2026 ile aynı tutar"
+                                    : "2027'de de aynı tutar (kesinleşmedi)"
+                                : view.is2027
+                                  ? view.yearDelta > 0
+                                      ? `2026'ya göre ${lira(view.yearDelta)} daha fazla ödersiniz`
+                                      : `2026'ya göre ${lira(Math.abs(view.yearDelta))} daha az ödersiniz`
+                                  : view.yearDelta > 0
+                                    ? `2027'de ${lira(view.yearDelta)} daha fazla ödersiniz (kesinleşmedi)`
+                                    : `2027'de ${lira(Math.abs(view.yearDelta))} daha az ödersiniz (kesinleşmedi)`}
                         </span>
                     </div>
                 )}
@@ -200,7 +214,7 @@ function Ask(props: StageProps) {
                     <InlineNumber
                         key="plan"
                         name="planMwh"
-                        label="Plan (MWh)"
+                        label="Planladığınız üretim (MWh)"
                         onSettle={settle}
                         {...plan}
                     />
@@ -208,7 +222,11 @@ function Ask(props: StageProps) {
                 MWh {seller ? "sattınız" : "planladınız"},{" "}
                 <InlineNumber
                     name="producedMwh"
-                    label={seller ? tr.fields.producedMwh : "Üretim (MWh)"}
+                    label={
+                        seller
+                            ? tr.fields.producedMwh
+                            : "Gerçekleşen üretim (MWh)"
+                    }
                     onSettle={settle}
                     {...made}
                 />{" "}
@@ -219,8 +237,8 @@ function Ask(props: StageProps) {
                     <div data-look="loss">
                         <span className={styles.key} data-look="loss">
                             {settlement.inGroup
-                                ? "Dengesizlik, grup sınırı dışı"
-                                : "Dengesizlik"}
+                                ? "Dengesizlik (grup sınırı dışı)"
+                                : "Enerji dengesizliği"}
                         </span>
                         <output aria-label="Dengesizlik">
                             {amountOf(loss)}
@@ -229,13 +247,13 @@ function Ask(props: StageProps) {
                 )}
                 <div>
                     <span className={styles.key} data-look="cost">
-                        KÜPST
+                        Sapma bedeli (KÜPST)
                     </span>
                     <output aria-label="KÜPST">{amountOf(cost)}</output>
                 </div>
                 {total !== null && (
                     <div data-look="total">
-                        <span>Toplam</span>
+                        <span>Toplam maliyet</span>
                         <output aria-label="Toplam">{amountOf(total)}</output>
                     </div>
                 )}
@@ -253,6 +271,15 @@ function Ask(props: StageProps) {
                 inGroup={seller && plant.inGroup}
                 abovePlan={read.producedMwh > read.planMwh}
             />
+            <p className={shared.infoNote}>
+                Bilgi amaçlıdır; kesin tutar EPİAŞ&apos;ın uzlaştırma
+                bildirimindedir.
+            </p>
+            {props.kgupPath && (
+                <a className={styles.heroNext} href={props.kgupPath}>
+                    Hangi saat hâlâ düzeltilebilir? →
+                </a>
+            )}
             {seller && view.priced && !view.stale && (
                 <details className={`${kit.fold} ${shared.compare}`}>
                     <summary>Uzlaştırma bildirimiyle karşılaştır</summary>
@@ -263,7 +290,7 @@ function Ask(props: StageProps) {
     );
 }
 
-function Corrections({ kgupPath, gateChanges }: StageProps) {
+function Corrections({ gateChanges }: StageProps) {
     const { view, act } = useCase();
     const { seller, corrected, read, day, hour, stale } = view;
     const gates = gateChanges.find(({ from }) => from <= day)?.gates;
@@ -298,17 +325,18 @@ function Corrections({ kgupPath, gateChanges }: StageProps) {
                     "sale",
                     "Satışı",
                     read.soldMwh,
-                    "GİP",
+                    "Gün içi piyasa (GİP)",
                     gates.intradayGate,
                 )}
-                {button("plan", "Planı", read.planMwh, "KGÜP", gates.planGate)}
-            </div>
-            <p>
-                GİP'te ödediğiniz veya aldığınız bedel hariçtir.{" "}
-                {kgupPath && (
-                    <a href={kgupPath}>{"Şu anda hangi saat açık?\u00a0→"}</a>
+                {button(
+                    "plan",
+                    "Planı",
+                    read.planMwh,
+                    "Üretim planı (KGÜP)",
+                    gates.planGate,
                 )}
-            </p>
+            </div>
+            <p>GİP&apos;te ödediğiniz veya aldığınız bedel hariçtir.</p>
         </div>
     );
 }
@@ -319,6 +347,7 @@ function Settings({ days, source, period }: StageProps) {
         view;
     const { kind, faults, inGroup } = plant;
     const threshold = ruleOn(book, "kupst.manyFaults", day);
+    const highFaultRate = kupstRules(book, "licensed", true, day)?.coefficient;
     const [typed, setTyped] = useState<string>();
     const wanted = useRef("");
     const setPlant = (patch: Partial<Plant>) =>
@@ -457,7 +486,11 @@ function Settings({ days, source, period }: StageProps) {
                     )}
                 </Labelled>
                 {seller && (
-                    <NumberField name="plan" label="KGÜP (MWh)" {...plan} />
+                    <NumberField
+                        name="plan"
+                        label="Üretim planı (KGÜP, MWh)"
+                        {...plan}
+                    />
                 )}
                 {seller && (
                     <label className={shared.check}>
@@ -470,7 +503,8 @@ function Settings({ days, source, period }: StageProps) {
                                 setPlant({ inGroup: event.target.checked })
                             }
                         />
-                        {tr.groupToggle}
+                        {tr.groupToggle} ({percent(view.rules.groupLimit.value)}{" "}
+                        sınırı içinde mahsuplaşır)
                     </label>
                 )}
                 {seller && inGroup && (
@@ -487,8 +521,10 @@ function Settings({ days, source, period }: StageProps) {
                                 setPlant({ faults: event.target.checked })
                             }
                         />
-                        Bu ay birimde en az {decimal(threshold.value)} arıza
-                        kaydı var
+                        Bu ay en az {decimal(threshold.value)} arıza kaydı var
+                        {highFaultRate
+                            ? ` (KÜPST katsayısı ${percent(highFaultRate.value)} olur)`
+                            : ""}
                     </label>
                 )}
                 {seller && (

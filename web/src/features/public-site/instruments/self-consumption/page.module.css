@@ -8,7 +8,15 @@
     font-variant-numeric: normal;
 }
 .scopeNote.scopeNote {
-    margin-top: var(--space-3-5);
+    margin-top: var(--space-2);
+}
+.nextStep {
+    display: inline-flex;
+    align-items: center;
+    min-height: 44px;
+    margin-top: var(--space-0-5);
+    font-size: 0.94rem;
+    font-weight: 600;
 }
 
 .answer {
@@ -232,6 +240,10 @@
 }
 .key [data-look="grid"]::before {
     background: var(--hatch);
+}
+.key [data-look="compare"]::before {
+    border: 2px dashed var(--forest);
+    background: none;
 }
 
 .exampleTable {

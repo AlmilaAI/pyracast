@@ -486,6 +486,11 @@
     background: var(--white);
 }
 
+.key [data-look="band"]::before {
+    border: 1.5px solid var(--forest);
+    background: color-mix(in srgb, var(--amber-65) 75%, transparent);
+}
+
 .compactList {
     margin: var(--space-3) 0 0;
     padding: 0;

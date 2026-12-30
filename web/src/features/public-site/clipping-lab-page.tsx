@@ -27,9 +27,8 @@ const relatedLinks = [
     },
     {
         href: kupstPath,
-        title: "KÜPST hesaplayıcı",
-        description:
-            "Planınızdan toleransı aşan sapmanın saatlik tutarını hesaplayın.",
+        title: "Plandan sapma bedeli (KÜPST) hesaplayıcı",
+        description: "Plandan toleransı aşan sapmanın saatlik tutarı.",
     },
 ] as const;
 
@@ -49,8 +48,8 @@ export function ClippingLabPage() {
             }
             lead={
                 <p>
-                    Panel gücü inverter sınırını aşıyorsa öğle bulutunun bir
-                    bölümünü zaten kırpılan güç karşılar.
+                    Panel gücü inverter sınırını aşıyorsa öğle bulutunu önce
+                    kırpılan güç karşılar.
                 </p>
             }
             instrument={<ClippingLabStage />}
@@ -59,8 +58,8 @@ export function ClippingLabPage() {
                     <h2>Kırpılan güç ile kayıp enerji farkı</h2>
                     <p>
                         10 MW AC sınırda 14 MWp panel gücü (DC/AC 1,4) kuruluysa
-                        açık bir öğle saatinde inverter tavanı üzerinde 4
-                        MW&apos;a kadar kırpılan güç rezervi oluşur.
+                        öğlen inverter tavanının üstünde 4 MW&apos;a kadar
+                        kırpılan güç rezervi oluşur.
                     </p>
                     <ul>
                         <li>
@@ -71,14 +70,13 @@ export function ClippingLabPage() {
                         </li>
                         <li>
                             <strong>Sabah, akşam veya derin bulutta:</strong>{" "}
-                            Panel gücü AC sınırının altına indiğinde kırpma
-                            tamponu biter ve kalan düşüş doğrudan MWh kaybına
-                            döner.
+                            Panel gücü AC sınırının altına indiğinde kalan düşüş
+                            doğrudan MWh kaybına döner.
                         </li>
                         <li>
-                            <strong>Santral düzeyi sınırı:</strong> Eğri tek bir
+                            <strong>Sınır:</strong> Eğri santral düzeyinde tek
                             AC tavanı varsayar; tekil inverter kırpması ve dizi
-                            gölgelenmesi modellenmez.
+                            gölgelenmesi kapsam dışıdır.
                         </li>
                     </ul>
 

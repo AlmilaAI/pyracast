@@ -109,7 +109,7 @@ export function CostDrawing({ cost }: { cost: CostHubAnswer }) {
                     textAnchor="end"
                     className={styles.svgStrong}
                 >
-                    Plan {decimal(cost.planMwh)}
+                    Plan {decimal(cost.planMwh)} MWh
                 </text>
                 <text
                     x={barX - 14}
@@ -117,7 +117,7 @@ export function CostDrawing({ cost }: { cost: CostHubAnswer }) {
                     textAnchor="end"
                     className={styles.svgLabel}
                 >
-                    Üretim {decimal(cost.producedMwh)}
+                    Üretim {decimal(cost.producedMwh)} MWh
                 </text>
                 <line
                     x1={barX + barW + 6}
@@ -132,7 +132,7 @@ export function CostDrawing({ cost }: { cost: CostHubAnswer }) {
                     y={r1((planY + madeY) / 2 + 4)}
                     className={styles.svgStrong}
                 >
-                    {decimal(cost.missingMwh)} eksik
+                    {decimal(cost.missingMwh)} MWh eksik
                 </text>
 
                 {/* Horizon line + hour pill */}
@@ -234,7 +234,7 @@ export function CostDrawing({ cost }: { cost: CostHubAnswer }) {
                             textAnchor="middle"
                             className={styles.svgStrong}
                         >
-                            {decimal(imb)}
+                            {decimal(imb)} TL
                         </text>
                         <text
                             x={barX + 32}
@@ -261,7 +261,7 @@ export function CostDrawing({ cost }: { cost: CostHubAnswer }) {
                             textAnchor="middle"
                             className={styles.svgStrong}
                         >
-                            {decimal(kupst)}
+                            {decimal(kupst)} TL
                         </text>
                         <text
                             x={barX + 88}

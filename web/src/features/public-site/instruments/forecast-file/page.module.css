@@ -16,12 +16,42 @@
 
 .card {
     display: grid;
-    gap: var(--space-3);
-    padding: var(--space-4);
+    gap: var(--space-2-5);
+    padding: var(--space-3-5);
     border: 1px solid var(--rule);
     border-radius: 12px;
     background: var(--white);
     min-width: 0;
+}
+
+.exampleBadge {
+    font-size: 0.94rem;
+    font-weight: 700;
+    color: var(--ink);
+}
+
+.validatorBody {
+    display: grid;
+    gap: var(--space-2-5);
+}
+
+.cardFooter {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-2);
+}
+
+.nextStep {
+    display: inline-flex;
+    align-items: center;
+    min-height: 48px;
+    color: var(--article-link);
+    font-size: 0.94rem;
+    font-weight: 600;
+    text-decoration: underline;
+    text-underline-offset: 3px;
 }
 
 .cardHeader {
@@ -115,6 +145,10 @@
     flex-wrap: wrap;
     gap: var(--space-1) var(--space-4);
     min-height: 1.4em;
+}
+
+.statusRow[data-empty="true"] {
+    display: none;
 }
 
 .copyStatus {
@@ -268,12 +302,6 @@
 }
 
 /* Paste-back validator */
-.stepsText {
-    font-size: 0.9rem;
-    line-height: 1.5;
-    color: var(--muted);
-}
-
 .presetRow {
     display: flex;
     flex-wrap: wrap;
@@ -309,8 +337,8 @@
 
 .pasteArea {
     width: 100%;
-    min-height: 184px;
-    padding: var(--space-3);
+    min-height: 96px;
+    padding: var(--space-2-5);
     border: 1.5px solid var(--rule);
     border-radius: 10px;
     background: var(--paper);
@@ -324,8 +352,8 @@
 
 .verdictCard {
     display: grid;
-    gap: var(--space-2-5);
-    padding: var(--space-4);
+    gap: var(--space-1-5);
+    padding: var(--space-3);
     border: 1.5px solid var(--rule);
     border-radius: 12px;
     background: var(--paper);
@@ -553,7 +581,7 @@
 @media (scripting: none) {
     .primaryButton,
     .shareButton,
-    .validatorColumn {
+    .validatorBody {
         display: none;
     }
 }

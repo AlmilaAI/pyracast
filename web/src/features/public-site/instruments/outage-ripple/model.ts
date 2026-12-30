@@ -415,7 +415,7 @@ function dbpDecisionCopy(params: {
         rules.dbpWindowMin % 60 === 0
             ? `${rules.dbpWindowMin / 60} saat`
             : `${rules.dbpWindowMin} dk`;
-    const notInForceLine = `DBP'de ${dbpWindowText} içinde açıklama zorunluluğu ${formatDay("tr", rules.dbpStartDay)} günü yürürlüğe girer.`;
+    const notInForceLine = `EPİAŞ Dâhilî Bilgi Platformu'nda (DBP) ${dbpWindowText} içinde açıklama zorunluluğu ${formatDay("tr", rules.dbpStartDay)} günü yürürlüğe girer.`;
     const deadline = dbpPassed
         ? `son saat ${dbpDeadlineText} geçti`
         : `son ${dbpDeadlineText}`;
@@ -426,10 +426,10 @@ function dbpDecisionCopy(params: {
             dbpLine: !dbpInForce
                 ? notInForceLine
                 : meetsPlantThreshold
-                  ? `DBP açıklamasını toplayıcı yapar; ${deadline}.`
-                  : `Portföydeki kayıp ${decimal(rules.dbpPortfolioMw)} MW'a ulaşırsa, santral YEK-G kapsamındaysa veya olay fiyatı etkileyebilecekse DBP'de toplayıcı açıklar; ${deadline}.`,
+                  ? `Dâhilî Bilgi Platformu (DBP) açıklamasını toplayıcı yapar; ${deadline}.`
+                  : `Portföydeki kayıp ${decimal(rules.dbpPortfolioMw)} MW'a ulaşırsa, santral yenilenebilir enerji kaynak garantisi (YEK-G) kapsamındaysa veya olay fiyatı etkileyebilecekse Dâhilî Bilgi Platformu'nda (DBP) toplayıcı açıklar; ${deadline}.`,
             notes: [
-                "Santraliniz iletime bağlıysa zorunlu kaybı TEİAŞ'a siz bildirin; lisanssızsa KGÜP ve EAK'yi de siz verirsiniz.",
+                "Santraliniz iletime bağlıysa zorunlu kaybı TEİAŞ'a siz bildirin; lisanssızsa üretim planını (KGÜP) ve kullanılabilir gücü (EAK) de siz verirsiniz.",
             ],
         };
 
@@ -444,25 +444,26 @@ function dbpDecisionCopy(params: {
 
     if (!dbpInForce)
         return {
-            headline: "DBP kuralı bu arızadan sonra başlıyor.",
+            headline:
+                "Dâhilî Bilgi Platformu (DBP) kuralı bu arızadan sonra başlıyor.",
             dbpLine: `${notInForceLine} Arıza o gün sürüyorsa açıklama gerekip gerekmediğine yeniden bakın.`,
             notes,
         };
     if (!meetsPlantThreshold)
         return {
-            headline: "DBP eşiğinin altında.",
-            dbpLine: `Santral YEK-G kapsamındaysa veya olay fiyatı önemli ölçüde etkileyebilecekse yine açıklayın; ${deadline}.`,
+            headline: "Dâhilî Bilgi Platformu (DBP) eşiğinin altında.",
+            dbpLine: `Santral yenilenebilir enerji kaynak garantisi (YEK-G) kapsamındaysa veya olay fiyatı önemli ölçüde etkileyebilecekse yine açıklayın; ${deadline}.`,
             notes,
         };
     if (dbpPassed) {
         return {
-            headline: "DBP'ye hemen girin.",
+            headline: "Dâhilî Bilgi Platformu'na (DBP) hemen girin.",
             dbpLine: `Son saat ${dbpDeadlineText} geçti. Kayıp MW, başlangıç, beklenen dönüş ve neden. Gece ve tatilde de geçerli.`,
             notes,
         };
     }
     return {
-        headline: `DBP'ye girin, son ${dbpDeadlineText}.`,
+        headline: `Dâhilî Bilgi Platformu'na (DBP) girin, son ${dbpDeadlineText}.`,
         dbpLine:
             "Kayıp MW, başlangıç, beklenen dönüş ve neden. Gece ve tatilde de geçerli.",
         notes,
@@ -585,7 +586,8 @@ export function evaluateOutage(
             : null;
 
     const tomorrowLine = tomorrowLineOf(rules, askedAt, hasTomorrowSun);
-    const assumptionLine = `GİP teslimden ${rules.intradayGate} dk, KGÜP ${rules.planGate} dk önce kapanır. TEİAŞ talimatı veya kısıt listesi planı daha erken kilitleyebilir.`;
+    const assumptionLine =
+        "TEİAŞ talimatı veya kısıt listesi planı daha erken kilitleyebilir.";
 
     const messageText = buildMessage({
         day: rules.day,

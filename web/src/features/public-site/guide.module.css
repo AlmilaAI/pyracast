@@ -81,8 +81,8 @@
 .lead {
     display: grid;
     align-items: start;
-    gap: var(--space-5);
-    padding-block: var(--space-6);
+    gap: var(--space-3);
+    padding-block: var(--space-2-5) var(--space-4);
 }
 .lead header,
 .lead section,
@@ -95,9 +95,9 @@
         serif;
 }
 .lead header p {
-    margin-top: var(--space-4);
-    font-size: 1.08rem;
-    line-height: 1.55;
+    margin-top: var(--space-2-5);
+    font-size: 1.04rem;
+    line-height: 1.5;
     color: var(--ink);
 }
 .lead figure {
@@ -285,7 +285,7 @@
     }
     .page[data-instrument-page] .lead {
         grid-template-columns: minmax(0, 1fr);
-        gap: var(--space-6);
+        gap: var(--space-4);
     }
     .lead header p {
         margin-top: var(--space-6);
@@ -318,22 +318,24 @@
     display: block;
 }
 .lead:has([data-stage]) header p {
-    font-size: 1rem;
+    margin-top: var(--space-2);
+    font-size: 0.94rem;
+    line-height: 1.44;
 }
 @media (min-width: 64rem) {
     .page[data-instrument-page] .lead:has([data-stage]) {
         grid-template-columns: minmax(0, 5fr) minmax(0, 7fr);
         grid-template-rows: auto auto 1fr;
-        gap: var(--space-5) var(--space-10);
-        padding-block: var(--space-8) var(--space-10);
+        gap: var(--space-3-5) var(--space-10);
+        padding-block: var(--space-5) var(--space-8);
     }
     .lead:has([data-stage]) > header {
         z-index: 1;
         grid-area: 1 / 1;
     }
     .lead:has([data-stage]) header p {
-        margin-top: var(--space-4);
-        font-size: 1.08rem;
+        margin-top: var(--space-2-5);
+        font-size: 1.04rem;
     }
     .lead > section:has([data-stage]),
     .lead > section > :has(> [data-stage]),
