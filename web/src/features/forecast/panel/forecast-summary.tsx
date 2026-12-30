@@ -402,36 +402,35 @@ export function ForecastSummary({
                         />
                     </div>
                 }
-            >
-                {retired && (
-                    <p
-                        id={rejected ? reasonId : undefined}
-                        className="fine"
-                        role="alert"
-                    >
-                        {t(rejected ? "figureChanged" : "trialUnavailable")}{" "}
-                        {rejected && showCopyPlan && t("priorPlan")}{" "}
-                        {onRefresh && (
-                            <button
-                                type="button"
-                                className="text-button"
-                                disabled={refreshing}
-                                onClick={onRefresh}
-                            >
-                                {t("trialRefresh")}
-                            </button>
-                        )}
-                    </p>
-                )}
-                {showCopyPlan && !rejected && !trialPending && (
-                    <PlanBlock
-                        id={reasonId}
-                        plan={column}
-                        time={formatTime}
-                        canJump={canJump}
-                    />
-                )}
-            </ForecastHeading>
+            />
+            {retired && (
+                <p
+                    id={rejected ? reasonId : undefined}
+                    className="fine"
+                    role="alert"
+                >
+                    {t(rejected ? "figureChanged" : "trialUnavailable")}{" "}
+                    {rejected && showCopyPlan && t("priorPlan")}{" "}
+                    {onRefresh && (
+                        <button
+                            type="button"
+                            className="text-button"
+                            disabled={refreshing}
+                            onClick={onRefresh}
+                        >
+                            {t("trialRefresh")}
+                        </button>
+                    )}
+                </p>
+            )}
+            {showCopyPlan && !rejected && !trialPending && (
+                <PlanBlock
+                    id={reasonId}
+                    plan={column}
+                    time={formatTime}
+                    canJump={canJump}
+                />
+            )}
             <DayTotals totals={totals} labelled={labelled}>
                 {dataLine && <span className="fine">{dataLine}</span>}
                 {time.kind === "updated" && (

@@ -68,16 +68,19 @@ export function PlanCopy({
             >
                 {t(trial ? "copyTrialPlan" : "copyPlan")}
             </button>
-            <span role="status" className="fine" aria-atomic="true">
-                {feedback === "copied" &&
-                    (choice !== null
-                        ? t("trialPlanCopied", {
-                              day: format.day(date),
-                              choice,
-                          })
-                        : t("planCopied", { day: format.day(date) }))}
-                {feedback === "failed" &&
-                    `${t("copyPlanFailed")} ${t("priorPlan")}`}
+            <span aria-live="polite" aria-atomic="true">
+                {feedback !== "idle" && (
+                    <span className="fine">
+                        {feedback === "failed"
+                            ? `${t("copyPlanFailed")} ${t("priorPlan")}`
+                            : choice !== null
+                              ? t("trialPlanCopied", {
+                                    day: format.day(date),
+                                    choice,
+                                })
+                              : t("planCopied", { day: format.day(date) })}
+                    </span>
+                )}
             </span>
         </>
     );

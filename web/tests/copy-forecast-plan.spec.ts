@@ -200,7 +200,7 @@ browserTest(
         const ok =
             "15 Kasım 2026 için 24 saatlik değer kopyalandı (00:00–23:00, MWh).";
         await expect(
-            page.getByRole("status").filter({ hasText: ok }),
+            page.locator('[aria-live="polite"]').filter({ hasText: ok }),
         ).toBeVisible();
         expect((await readCopied(page))[0]!.split("\n")[12]).toBe("12,500");
         const fits = await page.evaluate(

@@ -230,11 +230,10 @@ export function planColumn(
                 (w) => Date.parse(w.start) < Date.parse(w.end),
             ),
         );
-    const hours = forecastHours(active, true, { fillNight: known });
-    if (!hours.length) return { kind: "unavailable" };
-    const missing = hours.filter(
-        (hour) => (known || hour.sunlit) && !Number.isFinite(hour.energy_mwh),
-    );
+    // Without daylight a gap may be night, so no hour is called missing and no plan is offered.
+    if (!known) return { kind: "daylight" };
+    const hours = forecastHours(active, true, { fillNight: true });
+    const missing = hours.filter((hour) => !Number.isFinite(hour.energy_mwh));
     if (missing.length) return { kind: "missing", slots: missing };
     if (
         hours.length !== 24 ||
@@ -243,7 +242,6 @@ export function planColumn(
         )
     )
         return { kind: "clock" };
-    if (!known) return { kind: "daylight" };
     if (trial) {
         const text = trial.plan_column;
         const number = locale === "tr" ? /^\d+(,\d+)?$/ : /^\d+(\.\d+)?$/;
