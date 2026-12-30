@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test } from "@playwright/test";
 import Decimal from "big.js";
+import type { Language } from "../src/i18n/language";
 import { hourlyDays } from "../src/features/public-site/instruments/day-range";
 import { imbalanceRequiredRuleIds } from "../src/lib/market-rules";
 import {
@@ -17,6 +18,7 @@ import {
     type Energy,
 } from "../src/features/public-site/instruments/deviation/input";
 import {
+    assumedPlant,
     calculate,
     kurus,
     lira,
@@ -51,7 +53,6 @@ test("an earlier price decision cannot open unsupported hourly dates", () => {
     );
 });
 
-const normal: Plant = { kind: "licensed", faults: 0 };
 function market(
     month: string,
     price: PriceRow = ["1000", "1000", "deficit"],
@@ -293,7 +294,7 @@ test("plain, stepped, cap, surplus debt, fault tiers, unpublished tail and indep
         day: string,
         energy: Energy = ["2", "3", "1"],
         price: PriceRow = ["1000", "1000", "deficit"],
-        plant: Plant = normal,
+        plant: Plant = assumedPlant,
     ) {
         return calculate(
             market(day.slice(0, 7), price),
@@ -302,18 +303,19 @@ test("plain, stepped, cap, surplus debt, fault tiers, unpublished tail and indep
             new Map([[0, energy]]),
         );
     }
-    const tier = (day: string, faults: number) =>
+    const tier = (day: string, manyFaults: boolean) =>
         hour(day, undefined, undefined, {
             kind: "licensed",
-            faults,
+            manyFaults,
         }).summary.cost?.kupst.toString();
-    expect(tier("2025-06-01", 39)).toBe("51");
-    expect(tier("2025-06-01", 40)).toBe("85");
-    expect(tier("2026-06-01", 29)).toBe("88");
-    expect(tier("2026-06-01", 30)).toBe("140.8");
+    expect(tier("2025-06-01", false)).toBe("51");
+    expect(tier("2025-06-01", true)).toBe("85");
+    expect(tier("2026-06-01", false)).toBe("88");
+    expect(tier("2026-06-01", true)).toBe("140.8");
     expect(
         hour("2026-06-01", undefined, undefined, {
             kind: "storage",
+            manyFaults: false,
         }).summary.cost?.kupst.toString(),
     ).toBe("185");
     expect(hour("2025-06-01").summary.cost?.loss.toString()).toBe("30");
@@ -393,11 +395,16 @@ test("plain, stepped, cap, surplus debt, fault tiers, unpublished tail and indep
         leap.month,
     ).values;
     expect(
-        calculate(leap, leap.month, normal, entries).summary.cost,
+        calculate(leap, leap.month, assumedPlant, entries).summary.cost,
     ).toBeNull();
     const { ["balancing.quarterHour"]: quarter, ...rules } = book;
     expect(quarter).toBeDefined();
-    const full = calculate({ ...leap, rules }, leap.month, normal, entries);
+    const full = calculate(
+        { ...leap, rules },
+        leap.month,
+        assumedPlant,
+        entries,
+    );
     expect(full.summary.priced).toBe(696);
     expect(full.highest.map((h) => h.clock)).toEqual([
         "00:00",
@@ -418,7 +425,7 @@ test("plain, stepped, cap, surplus debt, fault tiers, unpublished tail and indep
     const runningResult = calculate(
         running,
         "2026-12",
-        normal,
+        assumedPlant,
         exampleValues("2026-12"),
         "2026-12",
     );
@@ -426,6 +433,76 @@ test("plain, stepped, cap, surplus debt, fault tiers, unpublished tail and indep
     expect(runningResult.missing.map((h) => h.index)).toEqual([10]);
     expect(runningResult.hours[700]!.unpublished).toBe(true);
     expect(runningResult.hours[10]!.unpublished).toBe(false);
+});
+
+test("the monthly calculation prices the shared hours to the last digit and names each refusal", () => {
+    type Case = Record<
+        "id" | "start" | "day" | "ptf" | "smf" | "sold" | "plan" | "produced",
+        string
+    > & {
+        direction: "short" | "surplus" | "balanced";
+        loss?: string;
+        kupst?: string;
+        reason?: keyof typeof refusals;
+    };
+    const refusals = {
+        rate_missing: ["rules"],
+        quarter_hour: ["quarter"],
+        price_out_of_range: ["ptfRange", "smfRange"],
+        ambiguous_ceiling: ["ambiguousCeiling"],
+    };
+    const { cases } = JSON.parse(
+        readFileSync("../tests/fixtures/settlement_cases.json", "utf8"),
+    ) as { cases: Case[] };
+    expect(cases.length).toBeGreaterThan(0);
+    for (const item of cases) {
+        const at = Number(item.day.slice(8)) * 24 - 24;
+        const clock =
+            (Date.parse(item.start) - Date.parse(item.day + "T00:00+03:00")) /
+            3_600_000;
+        const data = market(item.day.slice(0, 7));
+        data.rows[at + clock] = [
+            item.ptf,
+            item.smf,
+            item.direction === "short" ? "deficit" : item.direction,
+        ];
+        const result = calculate(
+            data,
+            item.day,
+            assumedPlant,
+            new Map([[clock, [item.sold, item.plan, item.produced]]]),
+        );
+        const hour = result.hours[clock]!;
+        expect(hour.day, item.id).toBe(item.day);
+        expect(hour.cost?.loss.toFixed(), item.id).toBe(item.loss);
+        expect(hour.hourlyKupst?.toFixed(), item.id).toBe(item.kupst);
+        expect(result.summary.priced, item.id).toBe(item.reason ? 0 : 1);
+        if (!item.reason) expect(hour.gaps, item.id).toEqual([]);
+        else {
+            expect(hour.gaps, item.id).not.toEqual([]);
+            expect(refusals[item.reason], item.id).toEqual(
+                expect.arrayContaining(hour.gaps),
+            );
+        }
+    }
+});
+
+test("the workbook names the fault band assumed for the month, not a count", () => {
+    const band = (day: string, plant: Plant, language: Language) =>
+        new Map(
+            costSheet(
+                calculate(market(day.slice(0, 7)), day, plant, new Map()),
+                language,
+            ).facts?.rows,
+        ).get(labels(language).faults);
+    const many: Plant = { kind: "licensed", manyFaults: true };
+    expect(band("2025-12-31", assumedPlant, "tr")).toBe("En çok 39");
+    expect(band("2025-12-31", many, "en")).toBe("40 or more");
+    expect(band("2026-01-01", assumedPlant, "en")).toBe("29 or fewer");
+    expect(band("2026-01-01", many, "tr")).toBe("30 veya daha fazla");
+    expect(
+        band("2026-01-01", { kind: "storage", manyFaults: true }, "tr"),
+    ).toBeUndefined();
 });
 
 test("template workbook round-trips in both languages", async () => {
@@ -448,7 +525,7 @@ test("template workbook round-trips in both languages", async () => {
 
 test("rule status follows the applicable direction, plant, tier and settlement interval", () => {
     const sample = market("2026-11");
-    const run = (id: string, plant: Plant = normal) => {
+    const run = (id: string, plant: Plant = assumedPlant) => {
         const rules = structuredClone(book);
         for (const rule of rules[id]!) rule.isFinal = false;
         return calculate({ ...sample, rules }, "2026-11-01", plant, new Map());
@@ -485,7 +562,7 @@ test("rule status follows the applicable direction, plant, tier and settlement i
                 },
             },
             "2027-01-01",
-            normal,
+            assumedPlant,
             new Map([[0, ["2", "2", "1"]]]),
         );
         expect(result.imbalanceProvisional).toBe(true);
@@ -500,12 +577,19 @@ test("rule status follows the applicable direction, plant, tier and settlement i
             "KÜPST calculation not final",
         );
         expect(
-            labels("en").status(run(code, { kind: "storage" })),
+            labels("en").status(
+                run(code, { kind: "storage", manyFaults: false }),
+            ),
         ).not.toContain("not final");
     }
     expect(run("imbalance.k.surplus").provisional).toBe(false);
     expect(run("kupst.coefficient.licensedManyFaults").provisional).toBe(false);
-    const quarter = calculate(market("2028-02"), "2028-02", normal, new Map());
+    const quarter = calculate(
+        market("2028-02"),
+        "2028-02",
+        assumedPlant,
+        new Map(),
+    );
     expect(labels("en").status(quarter)).toContain("Quarter-hour settlement");
     expect(costSheet(quarter, "tr").facts?.rows).toContainEqual([
         "Kural",
@@ -554,7 +638,7 @@ test("distinct 2027 ceilings enforce separate PTF/SMF limits and preserve hourly
         [3, ["8", "8", "7"]],
         [4, ["8", "8", "7"]],
     ]);
-    const result = calculate(m, "2027-01-01", normal, values);
+    const result = calculate(m, "2027-01-01", assumedPlant, values);
     expect(result.hours[0]!.gaps).toEqual(["ambiguousCeiling"]);
     expect(result.hours[0]!.cost).toBeNull();
     expect(result.hours[0]!.hourlyKupst?.toNumber()).toBeCloseTo(135, 6);
@@ -581,7 +665,7 @@ test("distinct 2027 ceilings enforce separate PTF/SMF limits and preserve hourly
             rows: Array<PriceRow>(744).fill(["7500", "6000", "deficit"]),
         },
         "2027-01-01",
-        normal,
+        assumedPlant,
         new Map([[0, ["8", "8", "7"]]]),
     );
     expect(allAmbiguous.summary.priced).toBe(0);

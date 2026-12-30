@@ -955,6 +955,7 @@
     font-size: 0.85rem;
     font-weight: 600;
     vertical-align: bottom;
+    white-space: normal;
 }
 .page .all tbody th {
     font-weight: 600;

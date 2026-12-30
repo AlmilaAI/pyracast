@@ -1,6 +1,7 @@
 import Decimal from "big.js";
 import {
     ruleOn,
+    invalidPrice,
     priceLimits,
     type PriceLimits,
     type MarketRule,
@@ -108,35 +109,6 @@ function positive(value: Decimal) {
     return value.gt(0) ? value : new Decimal(0);
 }
 
-function asDecimal(value: Decimal.BigSource): Decimal | null {
-    if (typeof value === "number" && !Number.isFinite(value)) return null;
-    try {
-        return new Decimal(value);
-    } catch {
-        return null;
-    }
-}
-
-function parsePrices(hour: DecimalHour, rules: ImbalanceRules) {
-    const ptf = asDecimal(hour.dayAheadPrice);
-    const smf = asDecimal(hour.systemMarginalPrice);
-    const low = new Decimal(rules.priceFloor.value);
-    const ceiling = new Decimal(rules.priceCeiling.value);
-    const balancing = new Decimal(rules.balancingPriceCeiling.value);
-    const ptfInvalid = !ptf || ptf.lt(low) || ptf.gt(ceiling);
-    // DUY 109(1)(c) derives SMF from PTF only in a confirmed balanced system.
-    const smfInvalid =
-        !smf ||
-        ((smf.lt(low) || smf.gt(balancing)) &&
-            !(
-                hour.direction === "balanced" &&
-                !ptfInvalid &&
-                ptf !== null &&
-                smf.eq(ptf)
-            ));
-    return ptfInvalid || smfInvalid ? null : { ptf, smf, ceiling, balancing };
-}
-
 export function imbalanceDecimals(hour: DecimalHour, rules: ImbalanceRules) {
     const output = new Decimal(hour.producedMwh);
     const sold = new Decimal(hour.soldMwh);
@@ -166,15 +138,23 @@ export function imbalanceDecimals(hour: DecimalHour, rules: ImbalanceRules) {
         inGroupMwh,
         billedMwh: billed,
     };
-    const prices = parsePrices(hour, rules);
-    if (!prices) {
+    // Published prices have at most 12 digits, which a number holds in exact order.
+    if (
+        invalidPrice(
+            {
+                dayAheadPrice: Number(hour.dayAheadPrice),
+                systemMarginalPrice: Number(hour.systemMarginalPrice),
+            },
+            rules,
+            hour.direction === "balanced",
+        )
+    ) {
         return {
             ...quantities,
             pricingCase: "price_out_of_range" as const,
             netLoss: null,
         };
     }
-    const { ptf, smf, ceiling, balancing } = prices;
     if (billed.eq(0)) {
         const zero = new Decimal(0);
         return {
@@ -188,6 +168,10 @@ export function imbalanceDecimals(hour: DecimalHour, rules: ImbalanceRules) {
             netLoss: zero,
         };
     }
+    const ptf = new Decimal(hour.dayAheadPrice);
+    const smf = new Decimal(hour.systemMarginalPrice);
+    const ceiling = new Decimal(rules.priceCeiling.value);
+    const balancing = rules.balancingPriceCeiling.value;
     const threshold = rules.lowPriceThreshold?.value;
     let pricingCase: ImbalancePricingCase;
     let base: Decimal;

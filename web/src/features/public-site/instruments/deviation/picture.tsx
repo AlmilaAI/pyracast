@@ -20,6 +20,11 @@ function gridSide(costs: number[], edgeCols?: number): "left" | "right" {
     return tail > head ? "left" : "right";
 }
 
+// An hour not yet published is no gap, but it stays within reach when it has energy.
+const hasFigures = (hour: Hour) =>
+    (!hour.unpublished && hour.gaps.length > 0) ||
+    hour.energy.some((value) => Number(value) !== 0);
+
 export function costliestHourOf(day: DayResult) {
     let best = -1;
     let bestVal = -1;
@@ -31,15 +36,8 @@ export function costliestHourOf(day: DayResult) {
         }
     }
     if (best >= 0 && bestVal >= 0) return best;
-    const active = day.hours.find(
-        (h) =>
-            !h.unpublished &&
-            (h.gaps.length > 0 ||
-                h.energy.some(
-                    (v) => v !== null && Math.abs(Number(v)) > 0.0005,
-                )),
-    );
-    return active ? active.index % 24 : 12;
+    const gap = day.hours.find((h) => !h.unpublished && h.gaps.length > 0);
+    return gap ? gap.index % 24 : 12;
 }
 
 export function topDayOf(result: Result) {
@@ -56,14 +54,7 @@ export function topDayOf(result: Result) {
 }
 
 function visibleHourBounds(day: DayResult): [number, number] {
-    const busy = day.hours.filter(
-        (h) =>
-            !h.unpublished &&
-            (h.gaps.length > 0 ||
-                h.energy.some(
-                    (v) => v !== null && Math.abs(Number(v)) > 0.0005,
-                )),
-    );
+    const busy = day.hours.filter(hasFigures);
     let a = busy.length ? busy[0]!.index % 24 : 7;
     let b = busy.length ? busy[busy.length - 1]!.index % 24 : 16;
     while (b - a < 9) {

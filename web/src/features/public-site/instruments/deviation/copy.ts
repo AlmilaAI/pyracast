@@ -152,6 +152,14 @@ export function labels(language: Language) {
         licensed: tr ? "Lisanslı GES" : "Licensed solar",
         storage: tr ? "Depolamalı GES" : "Storage-backed solar",
         faults: tr ? "Ay içindeki arıza kaydı" : "Fault entries this month",
+        faultBand: (threshold: number, many: boolean) =>
+            many
+                ? tr
+                    ? `${threshold} veya daha fazla`
+                    : `${threshold} or more`
+                : tr
+                  ? `En çok ${threshold - 1}`
+                  : `${threshold - 1} or fewer`,
         loss: tr ? "Satıştan sapma" : "Deviation from sale",
         kupst: tr ? "Plandan sapma" : "Deviation from plan",
         combined: tr ? "Toplam" : "Total",

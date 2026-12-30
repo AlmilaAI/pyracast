@@ -6,7 +6,12 @@ import {
 } from "@/lib/imbalance";
 import { kupstDecimals, kupstRules } from "@/lib/kupst";
 import type { MarketMonth } from "@/lib/market-month";
-import { priceLimits, ruleOn, type PriceLimits } from "@/lib/market-rules";
+import {
+    invalidPrices,
+    priceLimits,
+    ruleOn,
+    type PriceLimits,
+} from "@/lib/market-rules";
 import { expected, type Energy } from "./input";
 
 export type Gap =
@@ -43,7 +48,9 @@ export type Summary = {
     producedMwh: Decimal;
     cost: Cost | null;
 };
-export type Plant = { kind: "licensed"; faults: number } | { kind: "storage" };
+// `manyFaults` is the coefficient band of the month, which storage-backed plants do not have.
+export type Plant = { kind: "licensed" | "storage"; manyFaults: boolean };
+export const assumedPlant: Plant = { kind: "licensed", manyFaults: false };
 
 function summarize(hours: Hour[]): Summary {
     let loss = new Decimal(0);
@@ -108,11 +115,7 @@ function hourRules(
         } as const;
     const limits = priceLimits(rules, day);
     const threshold = ruleOn(rules, "kupst.manyFaults", day);
-    const many =
-        plant.kind === "licensed" &&
-        !!threshold &&
-        plant.faults >= threshold.value;
-    const deviation = kupstRules(rules, plant.kind, many, day);
+    const deviation = kupstRules(rules, plant.kind, plant.manyFaults, day);
     const imbalance = direction && imbalanceRules(rules, direction, day);
     const missing =
         !deviation ||
@@ -144,47 +147,28 @@ function hourRules(
     } as const;
 }
 
-function checkMarketPrices(
+function priceGaps(
     dayAheadPrice: string | null,
     systemMarginalPrice: string | null,
     direction: SystemDirection | null,
     limits: PriceLimits | undefined,
 ) {
+    const refused = limits
+        ? invalidPrices(
+              {
+                  dayAheadPrice: Number(dayAheadPrice ?? NaN),
+                  systemMarginalPrice: Number(systemMarginalPrice ?? NaN),
+              },
+              limits,
+              direction === "balanced",
+          )
+        : [];
     const gaps: Gap[] = [];
-    const ptfDec = dayAheadPrice !== null ? new Decimal(dayAheadPrice) : null;
-    const smfDec =
-        systemMarginalPrice !== null ? new Decimal(systemMarginalPrice) : null;
-    let ptfBad = false;
-    let smfBad = false;
-    if (ptfDec === null) {
-        gaps.push("ptf");
-    } else if (
-        limits &&
-        (ptfDec.lt(limits.priceFloor.value) ||
-            ptfDec.gt(limits.priceCeiling.value))
-    ) {
-        ptfBad = true;
-        gaps.push("ptfRange");
-    }
-    if (smfDec === null) {
-        gaps.push("smf");
-    } else if (limits) {
-        const out =
-            smfDec.lt(limits.priceFloor.value) ||
-            smfDec.gt(limits.balancingPriceCeiling.value);
-        // DUY 109(1)(c): published balanced SMF equal to valid PTF may exceed DGP ceiling.
-        const balancedAtPtf =
-            direction === "balanced" &&
-            ptfDec !== null &&
-            !ptfBad &&
-            smfDec.eq(ptfDec);
-        if (out && !balancedAtPtf) {
-            smfBad = true;
-            gaps.push("smfRange");
-        }
-    }
-    if (!direction) gaps.push("direction");
-    return { gaps, ptfBad, smfBad };
+    if (dayAheadPrice === null) gaps.push("ptf");
+    else if (refused.includes("dayAheadPrice")) gaps.push("ptfRange");
+    if (systemMarginalPrice === null) gaps.push("smf");
+    else if (refused.includes("systemMarginalPrice")) gaps.push("smfRange");
+    return gaps;
 }
 
 function priceHour(
@@ -210,13 +194,14 @@ function priceHour(
     if (soldMwh === null) gaps.push("sold");
     if (planMwh === null) gaps.push("plan");
     if (producedMwh === null) gaps.push("output");
-    const priceCheck = checkMarketPrices(
+    const refused = priceGaps(
         dayAheadPrice,
         systemMarginalPrice,
         direction,
         limits,
     );
-    gaps.push(...priceCheck.gaps);
+    gaps.push(...refused);
+    if (!direction) gaps.push("direction");
     if (gap) gaps.push(gap);
     const unpublished =
         unpublishedTail &&
@@ -230,8 +215,7 @@ function priceHour(
         producedMwh !== null &&
         dayAheadPrice !== null &&
         systemMarginalPrice !== null &&
-        !priceCheck.ptfBad &&
-        !priceCheck.smfBad
+        !refused.length
             ? kupstDecimals(
                   { planMwh, producedMwh, dayAheadPrice, systemMarginalPrice },
                   deviation,
@@ -335,6 +319,10 @@ export function calculate(
                     : acc + Math.max(0, Number(hour.energy[2] ?? 0)),
             0,
         );
+        const measured = rows.flatMap(
+            ({ unpublished, energy: [, , output] }) =>
+                unpublished || output === null ? [] : [new Decimal(output)],
+        );
         const missing = rows.filter(
             (hour) => !hour.unpublished && hour.gaps.length > 0,
         ).length;
@@ -345,6 +333,10 @@ export function calculate(
             hours: rows,
             summary: summarize(rows),
             made,
+            // Null when no hour of the day has a figure; a measured zero is a sum.
+            output: measured.length
+                ? measured.reduce((sum, value) => sum.plus(value))
+                : null,
             missing,
             published,
         };
@@ -367,6 +359,9 @@ export function calculate(
     return {
         period,
         plant,
+        faultThreshold:
+            ruleOn(market.rules, "kupst.manyFaults", market.month + "-01")
+                ?.value ?? null,
         checked: market.checked,
         settled: market.settled,
         provisional: imbalanceProvisional || kupstProvisional,

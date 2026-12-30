@@ -5,8 +5,8 @@ import { daysInMonth, type PriceRow } from "../src/lib/market-month";
 import { workbookBlob } from "../src/lib/workbook";
 import { accessibilityViolations } from "./support/accessibility";
 import { productionServer } from "./support/server";
-import { expect, instant, test } from "./support/test";
-import { downloadedRows } from "./support/workbook";
+import { expect, instant, test, type Page } from "./support/test";
+import { downloadedPairs, downloadedRows } from "./support/workbook";
 
 function market(
     month: string,
@@ -21,6 +21,18 @@ function market(
         settled: false,
         rows: Array<PriceRow>(daysInMonth(month) * 24).fill(price),
     };
+}
+
+// As a paste arrives: whole and in one event. Typing it in takes the browser seconds.
+async function pasteRows(page: Page, rows: string[]) {
+    await page.locator("#paste").evaluate((element, text) => {
+        const area = element as HTMLTextAreaElement;
+        Object.getOwnPropertyDescriptor(
+            HTMLTextAreaElement.prototype,
+            "value",
+        )!.set!.call(area, text);
+        area.dispatchEvent(new Event("input", { bubbles: true }));
+    }, rows.join("\n"));
 }
 
 for (const language of ["tr", "en"] as const)
@@ -302,17 +314,9 @@ for (const language of ["tr", "en"] as const)
                     hasText: tr ? "Excel'den yapıştırın" : "Paste from Excel",
                 })
                 .click();
-            const paste = page.locator("#paste");
             const rows = Array<string>(744).fill("1\t1\t1");
             rows[0] = marker + "\t3\t1";
-            await paste.evaluate((el, text) => {
-                const ta = el as HTMLTextAreaElement;
-                Object.getOwnPropertyDescriptor(
-                    HTMLTextAreaElement.prototype,
-                    "value",
-                )!.set!.call(ta, text);
-                ta.dispatchEvent(new Event("input", { bubbles: true }));
-            }, rows.join("\n"));
+            await pasteRows(page, rows);
             await expect(
                 page.getByText(tr ? "Sizin rakamlarınız" : "Your figures", {
                     exact: true,
@@ -586,6 +590,328 @@ test("ambiguous decimal keeps previous result until confirmed, and superseded sl
             }),
     );
     await expect(output).toHaveText("148 TL");
+});
+
+const english = "Hour;Sale;KGÜP;Output\n";
+
+async function openCsv(page: Page, text: string) {
+    await page.locator('input[type="file"]').setInputFiles({
+        name: "own.csv",
+        mimeType: "text/csv",
+        buffer: Buffer.from(english + text),
+    });
+}
+
+async function openPaste(page: Page) {
+    await page
+        .locator("summary")
+        .filter({ hasText: "Paste from Excel" })
+        .click();
+}
+
+async function exportedFacts(page: Page) {
+    const download = page.waitForEvent("download");
+    await page
+        .getByRole("button", { name: "Download result in Excel" })
+        .first()
+        .click();
+    return downloadedPairs(await download, 2);
+}
+
+test("each month keeps its own plant and fault tier until its figures are removed", async ({
+    page,
+}) => {
+    await page.route("**/market-month/*/", (route) => {
+        const month = new URL(route.request().url()).pathname.split("/")[2]!;
+        return route.fulfill({ json: market(month) });
+    });
+    await page.goto(deviationPath.en);
+    const month = page.getByRole("combobox", { name: "Month" });
+    const output = page.locator("main output").first();
+    const manyIn2026 = page.getByRole("checkbox", {
+        name: "30 or more fault entries this month",
+    });
+    const manyIn2025 = page.getByRole("checkbox", {
+        name: "40 or more fault entries this month",
+    });
+
+    await openCsv(page, "01.11.2026 14:00;2;3;1\n");
+    await expect(month).toHaveValue("2026-11");
+    await expect(output).toHaveText("148 TL");
+    await page.locator("summary").filter({ hasText: "KÜPST:" }).click();
+    await manyIn2026.check();
+    await expect(output).toHaveText("201 TL");
+
+    await openCsv(page, "01.06.2025 14:00;2;3;1\n");
+    await expect(month).toHaveValue("2025-06");
+    await expect(manyIn2025).not.toBeChecked();
+    await expect(output).toHaveText("81 TL");
+
+    await month.selectOption("2026-11");
+    await expect(manyIn2026).toBeChecked();
+    await expect(output).toHaveText("201 TL");
+    expect(await exportedFacts(page)).toMatchObject({
+        "Fault entries this month": "30 or more",
+        "2026-11 · Subtotal · Total (TL)": 200.8,
+    });
+    await manyIn2026.uncheck();
+    await expect(output).toHaveText("148 TL");
+    expect(await exportedFacts(page)).toMatchObject({
+        "Fault entries this month": "29 or fewer",
+        "2026-11 · Subtotal · Total (TL)": 148,
+    });
+
+    await month.selectOption("2025-06");
+    await manyIn2025.check();
+    await expect(output).toHaveText("115 TL");
+    await month.selectOption("2026-11");
+    await expect(manyIn2026).not.toBeChecked();
+    await page.getByRole("radio", { name: "Storage-backed solar" }).check();
+    await month.selectOption("2025-06");
+    await expect(
+        page.getByRole("radio", { name: "Licensed solar" }),
+    ).toBeChecked();
+    await expect(output).toHaveText("115 TL");
+    expect(await exportedFacts(page)).toMatchObject({
+        "Fault entries this month": "40 or more",
+    });
+
+    await page.getByRole("button", { name: "Remove, back to example" }).click();
+    await openCsv(page, "01.06.2025 14:00;2;3;1\n");
+    await expect(output).toHaveText("81 TL");
+    await month.selectOption("2026-11");
+    await page.locator("summary").filter({ hasText: "KÜPST:" }).click();
+    await expect(
+        page.getByRole("radio", { name: "Storage-backed solar" }),
+    ).toBeChecked();
+});
+
+test("a rejected or unconfirmed draft waits in the month it was pasted for", async ({
+    page,
+}) => {
+    await page.route("**/market-month/*/", (route) => {
+        const month = new URL(route.request().url()).pathname.split("/")[2]!;
+        return route.fulfill({ json: market(month) });
+    });
+    await page.goto(deviationPath.en);
+    const month = page.getByRole("combobox", { name: "Month" });
+    const paste = page.locator("#paste");
+    const alert = page.locator('main p[role="alert"]');
+    const own = page.getByText("Your figures", { exact: true });
+    await month.selectOption("2026-09");
+    const rows = Array<string>(720).fill("2;2;1");
+    rows[0] = "2;-2;1";
+    await openPaste(page);
+    await pasteRows(page, rows);
+    await expect(alert).toHaveText("Row 1, column 2: KGÜP cannot be negative.");
+
+    await month.selectOption("2026-11");
+    await openPaste(page);
+    await expect(paste).toHaveValue("");
+    await expect(alert).toHaveCount(0);
+    rows[0] = "12.500;2;1";
+    await pasteRows(page, rows);
+    const confirm = page.getByRole("checkbox", {
+        name: "“.” is the decimal separator",
+    });
+    await expect(confirm).toBeVisible();
+
+    // A dated file for another month is a new entry and leaves both drafts where they are.
+    await openCsv(page, "01.10.2026 14:00;2;3;1\n");
+    await expect(month).toHaveValue("2026-10");
+    await expect(own).toBeVisible();
+    await expect(confirm).toHaveCount(0);
+
+    await month.selectOption("2026-09");
+    await expect(paste).toBeVisible();
+    await expect(paste).toHaveValue(/^2;-2;1\n/);
+    await expect(alert).toHaveText("Row 1, column 2: KGÜP cannot be negative.");
+    rows[0] = "2;2;1";
+    await pasteRows(page, rows);
+    await expect(
+        page.getByText("September 2026, 720 hours read"),
+    ).toBeVisible();
+
+    await month.selectOption("2026-11");
+    await expect(own).toHaveCount(0);
+    await confirm.focus();
+    await page.keyboard.press("Space");
+    await expect(page.getByText("November 2026, 720 hours read")).toBeVisible();
+});
+
+test("a file still being read when the month is changed cannot switch it back", async ({
+    page,
+}) => {
+    await page.route("**/market-month/*/", (route) => {
+        const month = new URL(route.request().url()).pathname.split("/")[2]!;
+        return route.fulfill({ json: market(month) });
+    });
+    await page.goto(deviationPath.en);
+    const month = page.getByRole("combobox", { name: "Month" });
+    await month.selectOption("2026-09");
+    await page.evaluate(() => {
+        File.prototype.arrayBuffer = async function () {
+            await new Promise<void>((resolve) =>
+                document.addEventListener("resumeFile", () => resolve(), {
+                    once: true,
+                }),
+            );
+            const bytes = await Blob.prototype.arrayBuffer.call(this);
+            setTimeout(() => document.dispatchEvent(new Event("readFile")));
+            return bytes;
+        };
+    });
+    await openCsv(page, "01.11.2026 14:00;2;3;1\n");
+    await expect(page.getByText("Reading…")).toBeVisible();
+    await month.selectOption("2026-10");
+    await expect(page.getByText("Reading…")).toHaveCount(0);
+    await page.evaluate(
+        () =>
+            new Promise<void>((resolve) => {
+                document.addEventListener("readFile", () => resolve(), {
+                    once: true,
+                });
+                document.dispatchEvent(new Event("resumeFile"));
+            }),
+    );
+    await expect(month).toHaveValue("2026-10");
+    await expect(page.getByText("Example total")).toBeVisible();
+    await expect(month.locator("option", { hasText: "your file" })).toHaveCount(
+        0,
+    );
+});
+
+test("prices keep their age while another month is open", async ({ page }) => {
+    let mode: "first" | "fail" | "corrected" = "first";
+    const asked: string[] = [];
+    await page.route("**/market-month/*/", (route) => {
+        const month = new URL(route.request().url()).pathname.split("/")[2]!;
+        asked.push(month);
+        if (mode === "fail") return route.fulfill({ status: 503 });
+        return route.fulfill({
+            json: market(
+                month,
+                mode === "corrected"
+                    ? ["2000", "2000", "deficit"]
+                    : ["1000", "1000", "deficit"],
+            ),
+        });
+    });
+    const november = () => asked.filter((m) => m === "2026-11").length;
+    await page.goto(deviationPath.en);
+    const month = page.getByRole("combobox", { name: "Month" });
+    const output = page.locator("main output").first();
+    await openCsv(page, "01.11.2026 14:00;2;3;1\n");
+    await expect(output).toHaveText("148 TL");
+    const loaded = november();
+
+    // Ten minutes away and back: nothing is due yet, and the visit does not restart the wait.
+    await month.selectOption("2026-10");
+    await expect(page.getByText("Example total")).toBeVisible();
+    await page.clock.fastForward(10 * 60_000);
+    await month.selectOption("2026-11");
+    await expect(output).toHaveText("148 TL");
+    expect(november()).toBe(loaded);
+    mode = "fail";
+    await page.clock.fastForward(5 * 60_000 + 1000);
+    await expect.poll(november).toBe(loaded + 1);
+
+    // Overdue on return: asked at once, and a failure leaves the dated result and its file.
+    await month.selectOption("2026-10");
+    await page.clock.fastForward(30_000);
+    await month.selectOption("2026-11");
+    await expect.poll(november).toBe(loaded + 2);
+    await expect(output).toHaveText("148 TL");
+    await expect(page.getByRole("button", { name: "Try again" })).toHaveCount(
+        0,
+    );
+    expect(await exportedFacts(page)).toMatchObject({
+        "2026-11 · Subtotal · Total (TL)": 148,
+        Source: "EPİAŞ Transparency Platform, 10 November 2026",
+    });
+
+    await month.selectOption("2026-10");
+    mode = "corrected";
+    await month.selectOption("2026-11");
+    await expect(output).toHaveText("296 TL");
+});
+
+test("the costliest hour is reachable however small its energy", async ({
+    page,
+}) => {
+    await page.route("**/market-month/*/", (route) => {
+        const month = new URL(route.request().url()).pathname.split("/")[2]!;
+        return route.fulfill({
+            json: market(month, ["3633.99", "2600", "surplus"]),
+        });
+    });
+    await page.goto(deviationPath.en);
+    const month = page.getByRole("combobox", { name: "Month" });
+    await month.selectOption("2026-11");
+    await openPaste(page);
+    const rows = Array<string>(720).fill("0;0;0");
+    rows[0] = "0;0;-0.0005";
+    await pasteRows(page, rows);
+    await expect(page.getByText("Your figures", { exact: true })).toBeVisible();
+    const hour = page.getByRole("slider", { name: "Hour" });
+    await expect(hour).toHaveAttribute(
+        "aria-valuetext",
+        "00:00–01:00, 0.15 TL",
+    );
+    const day = page.getByRole("slider", { name: "Day" });
+    await day.fill("4");
+    await expect(day).toHaveAttribute("aria-valuetext", /^5 November/);
+    await page.getByRole("button", { name: /^1 Nov 00:00–01:00/ }).click();
+    await expect(day).toHaveAttribute("aria-valuetext", /^1 November/);
+    await expect(hour).toHaveAttribute(
+        "aria-valuetext",
+        "00:00–01:00, 0.15 TL",
+    );
+});
+
+test("the day table tells a missing output from a measured zero", async ({
+    page,
+}) => {
+    await page.route("**/market-month/*/", (route) => {
+        const month = new URL(route.request().url()).pathname.split("/")[2]!;
+        return route.fulfill({ json: market(month) });
+    });
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto(deviationPath.en);
+    await openCsv(page, "01.11.2026 14:00;2;2;1\n03.11.2026 14:00;0;0;0\n");
+    await page
+        .locator("summary")
+        .filter({ hasText: "Table of 30 days" })
+        .click();
+    const row = (day: string) =>
+        page.getByRole("row").filter({
+            has: page.getByRole("button", { name: day, exact: true }),
+        });
+    await expect(row("1 November").getByRole("cell")).toHaveText([
+        "1.00",
+        "60",
+        "42",
+        "102",
+        "23",
+    ]);
+    await expect(row("2 November").getByRole("cell")).toHaveText([
+        "—",
+        "—",
+        "—",
+        "—",
+        "24",
+    ]);
+    await expect(row("3 November").getByRole("cell")).toHaveText([
+        "0.00",
+        "0",
+        "0",
+        "0",
+        "23",
+    ]);
+    await page.setViewportSize({ width: 390, height: 844 });
+    expect(
+        await page.evaluate(() => document.documentElement.scrollWidth),
+    ).toBeLessThanOrEqual(390);
 });
 
 test("both mobile menus close on Escape and backdrop click", async ({

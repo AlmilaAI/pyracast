@@ -39,7 +39,7 @@ export function templateSheet(month: string, language: Language): Sheet {
 export function costSheet(result: Result, language: Language): Sheet {
     const tr = language === "tr";
     const t = labels(language);
-    const { period, plant } = result;
+    const { period, plant, faultThreshold } = result;
     const facts: [string, SheetCell][] = [
         [tr ? "Dönem" : "Period", period],
         [tr ? "Saat dilimi" : "Time zone", t.time],
@@ -50,8 +50,8 @@ export function costSheet(result: Result, language: Language): Sheet {
         [tr ? "Uzlaştırma" : "Settlement", t.settlement(result.settled)],
         [tr ? "Kural" : "Rule", t.status(result)],
     ];
-    if (plant.kind === "licensed")
-        facts.push([t.faults, { kind: "number", value: plant.faults }]);
+    if (plant.kind === "licensed" && faultThreshold !== null)
+        facts.push([t.faults, t.faultBand(faultThreshold, plant.manyFaults)]);
     function add(label: string, summary: Summary) {
         const prefix =
             label + (summary.priced < summary.count ? " · " + t.subtotal : "");

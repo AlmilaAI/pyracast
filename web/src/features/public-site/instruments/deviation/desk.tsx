@@ -5,8 +5,6 @@ import type { Language } from "@/i18n/language";
 import { kupstRules } from "@/lib/kupst";
 import {
     daysInMonth,
-    fresh,
-    freshnessMs,
     type MarketMonth,
     type ServedMarketMonth,
 } from "@/lib/market-month";
@@ -24,29 +22,17 @@ import {
     problem,
 } from "./copy";
 import { exampleValues } from "./example";
-import { fileGrid, parseGrid, textGrid, type Energy, type Grid } from "./input";
-import { calculate, lira, type Plant, type Result } from "./model";
+import { fileGrid, parseGrid, textGrid, type Grid } from "./input";
+import {
+    assumedPlant,
+    calculate,
+    lira,
+    type Plant,
+    type Result,
+} from "./model";
+import { useMonths, type Issue, type Outcome, type OwnFigures } from "./months";
 import { costliestHourOf, PicturePanel, topDayOf } from "./picture";
 import styles from "./page.module.css";
-
-type AcceptedEntry = {
-    name: string;
-    values: Map<number, Energy>;
-    readCount: number;
-};
-
-type PendingAmbiguous = {
-    name: string;
-    month: string;
-    values: Map<number, Energy>;
-    readCount: number;
-    separator: string;
-};
-
-function remainingMs(data: ServedMarketMonth) {
-    const served = Date.parse(data.servedAt);
-    return freshnessMs - Math.max(0, served - Date.parse(data.checked));
-}
 
 function missingGroups(result: Result, month: string, language: Language) {
     const out: { why: string; from: number; to: number }[] = [];
@@ -107,147 +93,26 @@ const FileIcon = () => (
     </svg>
 );
 
-// Verified fetch with server freshness guard + monotonic clock; retains previous prices on refresh failure.
-function useMarketCache(
-    month: string,
-    initialMarket: ServedMarketMonth | null,
-) {
-    const [markets, setMarkets] = useState<Record<string, MarketMonth>>(() =>
-        initialMarket ? { [initialMarket.month]: initialMarket } : {},
-    );
-    const ttlRef = useRef<Record<string, number>>(
-        initialMarket
-            ? { [initialMarket.month]: remainingMs(initialMarket) }
-            : {},
-    );
-    const [failed, setFailed] = useState<Record<string, boolean>>({});
-    const [attempt, setAttempt] = useState(0);
-    const market = markets[month] ?? null;
-    const hasMarket = !!market;
-
-    useEffect(() => {
-        let active = true;
-        const controller = new AbortController();
-        let timer: number | undefined;
-
-        async function fetchVerified() {
-            const requested = performance.now();
-            const response = await fetch(`/market-month/${month}/`, {
-                cache: "no-store",
-                signal: controller.signal,
-            });
-            if (!response.ok) throw new Error();
-            const data: ServedMarketMonth = await response.json();
-            const served = Date.parse(data.servedAt);
-            const remaining =
-                freshnessMs - Math.max(0, served - Date.parse(data.checked));
-            const expiresAt = requested + remaining;
-            if (
-                data.month !== month ||
-                !fresh(data.checked, served) ||
-                expiresAt <= performance.now() ||
-                data.rows.length !== daysInMonth(month) * 24 ||
-                !data.rules
-            )
-                throw new Error();
-            return {
-                data,
-                delay: Math.max(1000, expiresAt - performance.now()),
-            };
-        }
-
-        function schedule(delay: number) {
-            window.clearTimeout(timer);
-            timer = window.setTimeout(
-                () => {
-                    void (async () => {
-                        try {
-                            const { data, delay: nextDelay } =
-                                await fetchVerified();
-                            if (!active) return;
-                            ttlRef.current[month] = nextDelay;
-                            setMarkets((prev) => ({ ...prev, [month]: data }));
-                            setFailed((prev) =>
-                                prev[month]
-                                    ? { ...prev, [month]: false }
-                                    : prev,
-                            );
-                            schedule(nextDelay);
-                        } catch {
-                            if (!active) return;
-                            schedule(60_000);
-                        }
-                    })();
-                },
-                Math.max(0, delay),
-            );
-        }
-
-        if (hasMarket) {
-            schedule(ttlRef.current[month] ?? freshnessMs);
-        } else {
-            void (async () => {
-                try {
-                    const { data, delay } = await fetchVerified();
-                    if (!active) return;
-                    ttlRef.current[month] = delay;
-                    setMarkets((prev) => ({ ...prev, [month]: data }));
-                    setFailed((prev) =>
-                        prev[month] ? { ...prev, [month]: false } : prev,
-                    );
-                    schedule(delay);
-                } catch {
-                    if (!active || controller.signal.aborted) return;
-                    setFailed((prev) => ({ ...prev, [month]: true }));
-                }
-            })();
-        }
-
-        return () => {
-            active = false;
-            controller.abort();
-            window.clearTimeout(timer);
-        };
-    }, [month, attempt, hasMarket]);
-
-    return {
-        market,
-        failed: !market && !!failed[month],
-        retry: () => {
-            setFailed((prev) => ({ ...prev, [month]: false }));
-            setAttempt((n) => n + 1);
-        },
-    };
-}
-
 function PlantOptions({
     market,
     ruleDay,
-    kind,
-    manyFaults,
+    plant,
     faultThreshold,
     language,
-    onKind,
-    onFaults,
+    onPlant,
 }: {
     market: MarketMonth | null;
     ruleDay: string;
-    kind: Plant["kind"];
-    manyFaults: boolean;
+    plant: Plant;
     faultThreshold: number | null;
     language: Language;
-    onKind: (next: Plant["kind"]) => void;
-    onFaults: (checked: boolean) => void;
+    onPlant: (next: Plant) => void;
 }) {
     const tr = language === "tr";
     const t = labels(language);
+    const { kind, manyFaults } = plant;
     const active = market
-        ? kupstRules(
-              market.rules,
-              kind,
-              kind === "licensed" && manyFaults,
-              ruleDay,
-          )
+        ? kupstRules(market.rules, kind, manyFaults, ruleDay)
         : undefined;
     const summary = active
         ? kind === "storage"
@@ -280,7 +145,7 @@ function PlantOptions({
                         name="kind"
                         value="licensed"
                         checked={kind === "licensed"}
-                        onChange={() => onKind("licensed")}
+                        onChange={() => onPlant({ ...plant, kind: "licensed" })}
                     />
                     {t.licensed}
                 </label>
@@ -290,7 +155,7 @@ function PlantOptions({
                         name="kind"
                         value="storage"
                         checked={kind === "storage"}
-                        onChange={() => onKind("storage")}
+                        onChange={() => onPlant({ ...plant, kind: "storage" })}
                     />
                     {t.storage}
                 </label>
@@ -299,7 +164,12 @@ function PlantOptions({
                         <input
                             type="checkbox"
                             checked={manyFaults}
-                            onChange={(e) => onFaults(e.target.checked)}
+                            onChange={(e) =>
+                                onPlant({
+                                    ...plant,
+                                    manyFaults: e.target.checked,
+                                })
+                            }
                         />
                         {tr
                             ? `Bu ay ${faultThreshold} veya daha fazla arıza kaydı var`
@@ -365,7 +235,7 @@ function MissingList({
 
 function totalHeading(
     result: Result | null,
-    own: AcceptedEntry | null,
+    own: OwnFigures | null,
     tr: boolean,
     f0: Intl.NumberFormat,
 ) {
@@ -392,16 +262,53 @@ function totalHeading(
           : "Example total";
 }
 
+function PasteFold({
+    language,
+    month,
+    text,
+    onPaste,
+}: {
+    language: Language;
+    month: string;
+    text: string;
+    onPaste: (text: string) => void;
+}) {
+    const tr = language === "tr";
+    // Opens by itself only where a rejected draft is waiting.
+    const [open] = useState(text !== "");
+    const rows = daysInMonth(month) * 24;
+    return (
+        <details className={styles.fold} open={open}>
+            <summary>
+                {tr ? "Excel'den yapıştırın" : "Paste from Excel"}
+            </summary>
+            <label htmlFor="paste">
+                {tr
+                    ? `Satış, KGÜP ve üretim (MWh): 00:00'dan başlayan ${rows} satır`
+                    : `Sale, KGÜP and output (MWh): ${rows} rows starting at 00:00`}
+            </label>
+            <textarea
+                id="paste"
+                spellCheck={false}
+                autoComplete="off"
+                autoCapitalize="off"
+                value={text}
+                onChange={(e) => onPaste(e.target.value)}
+            />
+        </details>
+    );
+}
+
 function OwnCard({
     language,
     month,
     own,
     otherSavedMonths,
-    movedFrom,
-    pasteText,
-    readingFile,
-    pending,
-    error,
+    movedByFile,
+    text,
+    reading,
+    issue,
+    downloadError,
     dragOver,
     busyTemplate,
     busyExport,
@@ -412,18 +319,18 @@ function OwnCard({
     onOpenClick,
     onOpenSavedMonth,
     onPaste,
-    onConfirmPending,
+    onConfirmSeparator,
     onRemove,
 }: {
     language: Language;
     month: string;
-    own: AcceptedEntry | null;
+    own: OwnFigures | null;
     otherSavedMonths: readonly string[];
-    movedFrom: string | null;
-    pasteText: string;
-    readingFile: boolean;
-    pending: PendingAmbiguous | null;
-    error: string | null;
+    movedByFile: boolean;
+    text: string;
+    reading: boolean;
+    issue: Issue | null;
+    downloadError: string | null;
     dragOver: boolean;
     busyTemplate: boolean;
     busyExport: boolean;
@@ -434,12 +341,11 @@ function OwnCard({
     onOpenClick: () => void;
     onOpenSavedMonth: (m: string) => void;
     onPaste: (text: string) => void;
-    onConfirmPending: () => void;
+    onConfirmSeparator: () => void;
     onRemove: () => void;
 }) {
     const tr = language === "tr";
     const t = labels(language);
-    const dayCount = daysInMonth(month);
     const previewDates = [10, 11].map((h) =>
         tr
             ? `01.${month.slice(5)}.${month.slice(0, 4)} ${h}:00`
@@ -448,25 +354,28 @@ function OwnCard({
 
     const feedback = (
         <>
-            {readingFile && (
+            {reading && (
                 <p className={styles.quiet}>{tr ? "Okunuyor…" : "Reading…"}</p>
             )}
-            {pending && (
+            {issue && "separator" in issue && (
                 <label className={styles.confirm}>
                     <input
                         type="checkbox"
                         checked={false}
-                        onChange={onConfirmPending}
+                        onChange={onConfirmSeparator}
                     />
                     {tr
-                        ? `“${pending.separator}” ondalık ayırıcıdır`
-                        : `“${pending.separator}” is the decimal separator`}
+                        ? `“${issue.separator}” ondalık ayırıcıdır`
+                        : `“${issue.separator}” is the decimal separator`}
                 </label>
             )}
-            {error && (
-                <p className={styles.err} role="alert">
-                    {error}
-                </p>
+            {[issue && "message" in issue && issue.message, downloadError].map(
+                (message) =>
+                    message && (
+                        <p key={message} className={styles.err} role="alert">
+                            {message}
+                        </p>
+                    ),
             )}
         </>
     );
@@ -489,7 +398,7 @@ function OwnCard({
                         </small>
                     </div>
                 </div>
-                {movedFrom === month && (
+                {movedByFile && (
                     <p className={styles.quiet}>
                         {tr
                             ? `Dosyanız ${monthName(month, language)} için, ay buna göre değişti.`
@@ -611,24 +520,13 @@ function OwnCard({
                     ))}
                 </p>
             )}
-            <details className={styles.fold}>
-                <summary>
-                    {tr ? "Excel'den yapıştırın" : "Paste from Excel"}
-                </summary>
-                <label htmlFor="paste">
-                    {tr
-                        ? `Satış, KGÜP ve üretim (MWh): 00:00'dan başlayan ${dayCount * 24} satır`
-                        : `Sale, KGÜP and output (MWh): ${dayCount * 24} rows starting at 00:00`}
-                </label>
-                <textarea
-                    id="paste"
-                    spellCheck={false}
-                    autoComplete="off"
-                    autoCapitalize="off"
-                    value={pasteText}
-                    onChange={(e) => onPaste(e.target.value)}
-                />
-            </details>
+            <PasteFold
+                key={month}
+                language={language}
+                month={month}
+                text={text}
+                onPaste={onPaste}
+            />
             <details className={styles.fold}>
                 <summary>
                     {tr
@@ -712,7 +610,7 @@ function AnswerTotals({
 }: {
     language: Language;
     month: string;
-    own: AcceptedEntry | null;
+    own: OwnFigures | null;
     result: Result | null;
     f0: Intl.NumberFormat;
 }) {
@@ -781,42 +679,34 @@ function AnswerSection({
     language,
     month,
     months,
-    files,
+    otherSavedMonths,
     own,
     market,
     marketFailed,
     result,
     ruleDay,
-    kind,
-    manyFaults,
-    faultThreshold,
     busyExport,
     f0,
     onMonth,
     onRetry,
-    onKind,
-    onFaults,
+    onPlant,
     onGo,
     onExport,
 }: {
     language: Language;
     month: string;
     months: readonly string[];
-    files: Map<string, AcceptedEntry>;
-    own: AcceptedEntry | null;
+    otherSavedMonths: readonly string[];
+    own: OwnFigures | null;
     market: MarketMonth | null;
     marketFailed: boolean;
     result: Result | null;
     ruleDay: string;
-    kind: Plant["kind"];
-    manyFaults: boolean;
-    faultThreshold: number | null;
     busyExport: boolean;
     f0: Intl.NumberFormat;
     onMonth: (m: string) => void;
     onRetry: () => void;
-    onKind: (k: Plant["kind"]) => void;
-    onFaults: (v: boolean) => void;
+    onPlant: (next: Plant) => void;
     onGo: (idx: number) => void;
     onExport: () => void;
 }) {
@@ -847,7 +737,7 @@ function AnswerSection({
                     {months.map((m) => (
                         <option key={m} value={m}>
                             {monthName(m, language)}
-                            {files.has(m) && m !== month
+                            {otherSavedMonths.includes(m)
                                 ? tr
                                     ? " · dosyanız"
                                     : " · your file"
@@ -896,16 +786,16 @@ function AnswerSection({
                 <PlantOptions
                     market={market}
                     ruleDay={ruleDay}
-                    kind={kind}
-                    manyFaults={manyFaults}
-                    faultThreshold={faultThreshold}
+                    plant={own.plant}
+                    faultThreshold={result?.faultThreshold ?? null}
                     language={language}
-                    onKind={onKind}
-                    onFaults={onFaults}
+                    onPlant={onPlant}
                 />
             )}
 
-            <p className={styles.est}>{t.scope(!!own && kind === "storage")}</p>
+            <p className={styles.est}>
+                {t.scope(own?.plant.kind === "storage")}
+            </p>
 
             {result && (
                 <MissingList
@@ -963,6 +853,7 @@ export function Desk({
             new Intl.NumberFormat(language, {
                 minimumFractionDigits: 1,
                 maximumFractionDigits: 1,
+                signDisplay: "negative",
             }),
         [language],
     );
@@ -971,6 +862,7 @@ export function Desk({
             new Intl.NumberFormat(language, {
                 minimumFractionDigits: 2,
                 maximumFractionDigits: 2,
+                signDisplay: "negative",
             }),
         [language],
     );
@@ -983,60 +875,28 @@ export function Desk({
         [language],
     );
 
-    const [month, setMonth] = useState(initialMonth);
-    const {
-        market,
-        failed: marketFailed,
-        retry,
-    } = useMarketCache(month, initialMarket);
-    const [files, setFiles] = useState<Map<string, AcceptedEntry>>(
-        () => new Map(),
-    );
-    const [kind, setKind] = useState<Plant["kind"]>("licensed");
-    const [manyFaults, setManyFaults] = useState(false);
-    const [error, setError] = useState<string | null>(null);
-    const [pending, setPending] = useState<PendingAmbiguous | null>(null);
-    const [movedFrom, setMovedFrom] = useState<string | null>(null);
-    const [pasteText, setPasteText] = useState("");
-    const [readingFile, setReadingFile] = useState(false);
+    const { state, shown, dispatch } = useMonths(initialMonth, initialMarket);
+    const { month } = state;
+    const { own, prices } = shown;
+    const market = prices.status === "ready" ? prices.market : null;
     const [busyExport, setBusyExport] = useState(false);
     const [busyTemplate, setBusyTemplate] = useState(false);
 
     const fileInputRef = useRef<HTMLInputElement>(null);
     const pictureRef = useRef<HTMLElement>(null);
     const answerRef = useRef<HTMLElement>(null);
-    const fileRevision = useRef(0);
     const activeResultRef = useRef<Result | null>(null);
 
-    const own = files.get(month) ?? null;
-    const exampleMap = useMemo(() => exampleValues(month), [month]);
-    const monthFirstDay = `${month}-01`;
-    const faultThreshold = market
-        ? (ruleOn(market.rules, "kupst.manyFaults", monthFirstDay)?.value ??
-          null)
-        : null;
-
-    const plant: Plant = useMemo(() => {
-        if (!own) return { kind: "licensed", faults: 0 };
-        if (kind === "storage") return { kind: "storage" };
-        return {
-            kind: "licensed",
-            faults: manyFaults ? (faultThreshold ?? 30) : 0,
-        };
-    }, [own, kind, manyFaults, faultThreshold]);
+    const plant = own?.plant ?? assumedPlant;
+    const values = useMemo(
+        () => own?.values ?? exampleValues(month),
+        [own?.values, month],
+    );
 
     const result = useMemo(
         () =>
-            market
-                ? calculate(
-                      market,
-                      month,
-                      plant,
-                      own ? own.values : exampleMap,
-                      current,
-                  )
-                : null,
-        [market, month, plant, own, exampleMap, current],
+            market ? calculate(market, month, plant, values, current) : null,
+        [market, month, plant, values, current],
     );
 
     useEffect(() => {
@@ -1046,31 +906,25 @@ export function Desk({
         };
     }, [result]);
 
-    const [pick, setPick] = useState<{
-        month: string;
-        own: AcceptedEntry | null;
-        day: number;
-        hour: number;
-    } | null>(null);
-    const samePick = pick !== null && pick.month === month && pick.own === own;
-    const activeDayIndex = !result
-        ? 0
-        : samePick
-          ? Math.min(pick.day, result.days.length - 1)
-          : topDayOf(result);
-    const requestedHour = !result
-        ? 12
-        : samePick
-          ? pick.hour
-          : costliestHourOf(result.days[activeDayIndex]!);
+    // Own figures show their answer first, also on a phone, where the file card stands below it.
+    useEffect(() => {
+        const answer = answerRef.current;
+        if (own?.values && answer && answer.getBoundingClientRect().top < 0)
+            answer.scrollIntoView();
+    }, [own?.values]);
+
+    const { pick } = shown;
+    const activeDayIndex = pick?.day ?? (result ? topDayOf(result) : 0);
+    const requestedHour =
+        pick?.hour ??
+        (result ? costliestHourOf(result.days[activeDayIndex]!) : 12);
 
     function go(hourIndex: number, scroll = false) {
-        if (!result) return;
-        const d = Math.min(
-            result.days.length - 1,
-            Math.max(0, Math.floor(hourIndex / 24)),
-        );
-        setPick({ month, own, day: d, hour: ((hourIndex % 24) + 24) % 24 });
+        dispatch({
+            type: "hourPicked",
+            day: Math.floor(hourIndex / 24),
+            hour: hourIndex % 24,
+        });
         const el = pictureRef.current;
         if (!scroll || !el) return;
         const rect = el.getBoundingClientRect();
@@ -1085,75 +939,46 @@ export function Desk({
         }
     }
 
-    function commitEntry(
-        targetMonth: string,
-        name: string,
-        values: Map<number, Energy>,
-        readCount: number,
-    ) {
-        const moved = targetMonth !== month;
-        setFiles((prev) => {
-            const next = new Map(prev);
-            next.set(targetMonth, { name, values, readCount });
-            return next;
-        });
-        setError(null);
-        setPending(null);
-        setPasteText("");
-        setMovedFrom(moved ? targetMonth : null);
-        if (moved) setMonth(targetMonth);
-        if (
-            answerRef.current &&
-            answerRef.current.getBoundingClientRect().top < 0
-        )
-            answerRef.current.scrollIntoView();
+    function read(grid: Grid, name: string): Outcome {
+        const { ambiguous, ...entry } = parseGrid(grid, month, months);
+        const figures = { ...entry, name };
+        return ambiguous
+            ? { issue: { figures, separator: ambiguous } }
+            : { accepted: figures };
     }
 
-    function processGrid(grid: Grid, name: string) {
+    const refused = (error: unknown): Outcome => ({
+        issue: { message: problem(error, language, month) },
+    });
+
+    function readText(text: string) {
+        if (!text.trim()) return null;
         try {
-            const parsed = parseGrid(grid, month, months);
-            if (parsed.ambiguous) {
-                setError(null);
-                setPending({
-                    name,
-                    month: parsed.month,
-                    values: parsed.values,
-                    readCount: parsed.readCount,
-                    separator: parsed.ambiguous,
-                });
-                return;
-            }
-            commitEntry(parsed.month, name, parsed.values, parsed.readCount);
-        } catch (err) {
-            setPending(null);
-            setError(problem(err, language, month));
+            return read(
+                textGrid(text),
+                tr ? "Yapıştırılan rakamlar" : "Pasted figures",
+            );
+        } catch (error) {
+            return refused(error);
         }
     }
 
-    async function handleFile(file: File | undefined) {
+    async function openFile(file: File | undefined) {
         if (!file) return;
-        const rev = ++fileRevision.current;
-        setReadingFile(true);
-        setError(null);
-        setPending(null);
-        try {
-            const grid = await fileGrid(file);
-            if (rev !== fileRevision.current) return;
-            setReadingFile(false);
-            processGrid(grid, file.name);
-        } catch (err) {
-            if (rev !== fileRevision.current) return;
-            setReadingFile(false);
-            setError(problem(err, language, month));
-        }
+        dispatch({ type: "fileOpened", file });
+        const outcome = await fileGrid(file)
+            .then((grid) => read(grid, file.name))
+            .catch(refused);
+        dispatch({ type: "fileRead", file, outcome });
     }
 
     const dragOver = useWindowDrop((file) => {
-        void handleFile(file);
+        void openFile(file);
     });
 
     async function downloadTemplate() {
         setBusyTemplate(true);
+        dispatch({ type: "download", month, error: null });
         try {
             const [{ workbookBlob }, { templateSheet }] = await Promise.all([
                 import("@/lib/workbook"),
@@ -1166,11 +991,13 @@ export function Desk({
                     : `pyracast-template-${month}.xlsx`,
             );
         } catch {
-            setError(
-                tr
+            dispatch({
+                type: "download",
+                month,
+                error: tr
                     ? "Şablon indirilemedi. Yeniden deneyin."
                     : "Could not create template. Try again.",
-            );
+            });
         } finally {
             setBusyTemplate(false);
         }
@@ -1180,6 +1007,7 @@ export function Desk({
         const snapshot = result;
         if (!snapshot) return;
         setBusyExport(true);
+        dispatch({ type: "download", month, error: null });
         try {
             const [{ workbookBlob }, { costSheet }] = await Promise.all([
                 import("@/lib/workbook"),
@@ -1194,30 +1022,27 @@ export function Desk({
                         : `pyracast-deviation-${snapshot.period}.xlsx`,
                 );
         } catch {
-            setError(
-                tr
+            dispatch({
+                type: "download",
+                month,
+                error: tr
                     ? "Excel dosyası hazırlanamadı. Yeniden deneyin."
                     : "Could not prepare Excel file. Try again.",
-            );
+            });
         } finally {
             setBusyExport(false);
         }
     }
 
-    function selectMonth(nextMonth: string) {
-        setMovedFrom(null);
-        setError(null);
-        setPending(null);
-        setMonth(nextMonth);
-    }
+    const openMonth = (next: string) =>
+        dispatch({ type: "monthOpened", month: next });
 
-    const ruleDay = result?.days[activeDayIndex]?.day ?? monthFirstDay;
+    const ruleDay = result?.days[activeDayIndex]?.day ?? `${month}-01`;
     const priceFloor = market
         ? (ruleOn(market.rules, "kupst.priceFloor", ruleDay)?.value ?? null)
         : null;
-    const otherSavedMonths = useMemo(
-        () => [...files.keys()].filter((m) => m !== month),
-        [files, month],
+    const otherSavedMonths = months.filter(
+        (m) => m !== month && state.months[m]?.own,
     );
 
     return (
@@ -1241,21 +1066,19 @@ export function Desk({
                         language={language}
                         month={month}
                         months={months}
-                        files={files}
+                        otherSavedMonths={otherSavedMonths}
                         own={own}
                         market={market}
-                        marketFailed={marketFailed}
+                        marketFailed={prices.status === "failed"}
                         result={result}
                         ruleDay={ruleDay}
-                        kind={kind}
-                        manyFaults={manyFaults}
-                        faultThreshold={faultThreshold}
                         busyExport={busyExport}
                         f0={f0}
-                        onMonth={selectMonth}
-                        onRetry={retry}
-                        onKind={setKind}
-                        onFaults={setManyFaults}
+                        onMonth={openMonth}
+                        onRetry={() => dispatch({ type: "pricesRetried" })}
+                        onPlant={(next) =>
+                            dispatch({ type: "plantChanged", plant: next })
+                        }
                         onGo={(idx) => go(idx, true)}
                         onExport={() => void downloadResult()}
                     />
@@ -1275,7 +1098,7 @@ export function Desk({
                             activeDayIndex={activeDayIndex}
                             requestedHour={requestedHour}
                             onSelect={(day, hour) =>
-                                setPick({ month, own, day, hour })
+                                dispatch({ type: "hourPicked", day, hour })
                             }
                             f0={f0}
                             f1={f1}
@@ -1291,11 +1114,11 @@ export function Desk({
                         month={month}
                         own={own}
                         otherSavedMonths={otherSavedMonths}
-                        movedFrom={movedFrom}
-                        pasteText={pasteText}
-                        readingFile={readingFile}
-                        pending={pending}
-                        error={error}
+                        movedByFile={state.movedByFile}
+                        text={shown.text}
+                        reading={state.reading !== null}
+                        issue={shown.fileIssue ?? shown.textIssue}
+                        downloadError={shown.downloadError}
                         dragOver={dragOver}
                         busyTemplate={busyTemplate}
                         busyExport={busyExport}
@@ -1304,49 +1127,18 @@ export function Desk({
                         onTemplate={() => void downloadTemplate()}
                         onExport={() => void downloadResult()}
                         onOpenClick={() => fileInputRef.current?.click()}
-                        onOpenSavedMonth={selectMonth}
-                        onPaste={(value) => {
-                            fileRevision.current++;
-                            setReadingFile(false);
-                            setPasteText(value);
-                            if (!value.trim()) {
-                                setError(null);
-                                setPending(null);
-                                return;
-                            }
-                            try {
-                                processGrid(
-                                    textGrid(value),
-                                    tr
-                                        ? "Yapıştırılan rakamlar"
-                                        : "Pasted figures",
-                                );
-                            } catch (err) {
-                                setPending(null);
-                                setError(problem(err, language, month));
-                            }
-                        }}
-                        onConfirmPending={() => {
-                            if (pending)
-                                commitEntry(
-                                    pending.month,
-                                    pending.name,
-                                    pending.values,
-                                    pending.readCount,
-                                );
-                        }}
-                        onRemove={() => {
-                            fileRevision.current++;
-                            setReadingFile(false);
-                            setError(null);
-                            setPending(null);
-                            setMovedFrom(null);
-                            setFiles((prev) => {
-                                const next = new Map(prev);
-                                next.delete(month);
-                                return next;
-                            });
-                        }}
+                        onOpenSavedMonth={openMonth}
+                        onPaste={(text) =>
+                            dispatch({
+                                type: "textChanged",
+                                text,
+                                outcome: readText(text),
+                            })
+                        }
+                        onConfirmSeparator={() =>
+                            dispatch({ type: "separatorConfirmed" })
+                        }
+                        onRemove={() => dispatch({ type: "figuresRemoved" })}
                     />
                     <input
                         ref={fileInputRef}
@@ -1356,7 +1148,7 @@ export function Desk({
                         onChange={(e) => {
                             const file = e.target.files?.[0];
                             e.target.value = "";
-                            void handleFile(file);
+                            void openFile(file);
                         }}
                     />
                 </section>

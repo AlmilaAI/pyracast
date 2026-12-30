@@ -5,7 +5,7 @@ import { plantDay, shiftDay } from "@/lib/format/time";
 import type { ServedMarketMonth } from "@/lib/market-month";
 import { expected } from "./instruments/deviation/input";
 import { exampleValues } from "./instruments/deviation/example";
-import { calculate } from "./instruments/deviation/model";
+import { assumedPlant, calculate } from "./instruments/deviation/model";
 import { Desk } from "./instruments/deviation/desk";
 import { SiteShell } from "./site-shell";
 
@@ -30,7 +30,7 @@ function latestCompleteMonth(
         const result = calculate(
             market,
             month,
-            { kind: "licensed", faults: 0 },
+            assumedPlant,
             exampleValues(month),
         );
         if (result.summary.priced === expected(month)) return market;

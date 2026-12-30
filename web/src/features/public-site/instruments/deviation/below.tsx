@@ -203,13 +203,6 @@ function DayTable({
                         const rowTotals = d.summary.cost
                             ? lira(d.summary.cost.loss, d.summary.cost.kupst)
                             : null;
-                        const outSum = d.hours.reduce(
-                            (a, q) =>
-                                q.unpublished
-                                    ? a
-                                    : a + Number(q.energy[2] ?? 0),
-                            0,
-                        );
                         return (
                             <tr key={d.day}>
                                 <th scope="row">
@@ -227,7 +220,9 @@ function DayTable({
                                     </button>
                                 </th>
                                 <td className={styles.wide}>
-                                    {d.published > 0 ? f2.format(outSum) : "—"}
+                                    {d.output
+                                        ? f2.format(d.output.toNumber())
+                                        : "—"}
                                 </td>
                                 <td>
                                     {rowTotals ? f0.format(rowTotals[0]) : "—"}

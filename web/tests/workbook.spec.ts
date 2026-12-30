@@ -23,7 +23,10 @@ import {
 } from "./support/workspace";
 
 import { costSheet } from "../src/features/public-site/instruments/deviation/sheet";
-import { calculate } from "../src/features/public-site/instruments/deviation/model";
+import {
+    assumedPlant,
+    calculate,
+} from "../src/features/public-site/instruments/deviation/model";
 import { readBundle } from "../src/lib/content/store";
 import type { PriceRow } from "../src/lib/market-month";
 
@@ -642,7 +645,7 @@ for (const language of ["en", "tr"] as const)
                 rules: readBundle().ruleData.rules,
             },
             "2027-01-01",
-            { kind: "licensed", faults: 0 },
+            assumedPlant,
             new Map([
                 [0, ["2", "3", "1"]],
                 [1, ["2", "2", "1"]],
