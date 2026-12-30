@@ -6,15 +6,15 @@ import {
     readBundleVersion,
 } from "@/lib/content/store";
 
-// One bundle snapshot per server render so metadata, page body and footer never tear across a swap.
-export const requestBundle = cache(() => readBundle());
-export const requestPinnedBundle = cache(async () => {
+// One bundle snapshot per server render, pinned to the release version proxy.ts resolved,
+// so metadata, page body, navigation and footer never tear across a swap.
+export const requestBundle = cache(async () => {
     const version = (await headers()).get(contentVersionHeader);
     return version ? readBundleVersion(version) : readBundle();
 });
-export function tryRequestBundle() {
+export async function tryRequestBundle() {
     try {
-        return requestBundle();
+        return await requestBundle();
     } catch {
         return null;
     }

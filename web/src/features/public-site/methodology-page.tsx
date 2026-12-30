@@ -258,12 +258,15 @@ export function MethodologyPage() {
                                         <strong>
                                             Published and sales accuracy:
                                         </strong>{" "}
-                                        We score one forecast fixed at the
-                                        declared pre-delivery cutoff (for
-                                        example, D-1 09:00 morning mail, 12:30,
-                                        or 15:30), before actual output is
-                                        known. Days calculated afterwards do not
-                                        count as live fixed-cutoff scores.
+                                        We score one forecast per delivery day
+                                        fixed at the declared morning cutoff
+                                        (for example, the D-1 09:00 morning
+                                        mail), before actual output is known.
+                                        Days calculated afterwards do not count
+                                        as live morning scores. To check a
+                                        decision-time file against a later bid
+                                        or plan gate, save the file issued
+                                        before that gate.
                                     </li>
                                     <li>
                                         <strong>
@@ -283,7 +286,8 @@ export function MethodologyPage() {
                                         misses by 4.8 MWh; the screen ranks
                                         candidates on the sum across scored
                                         intervals, while reports score the
-                                        single forecast fixed before delivery.
+                                        single forecast fixed at the morning
+                                        cutoff.
                                     </li>
                                     <li>
                                         <strong>

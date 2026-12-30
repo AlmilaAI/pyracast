@@ -9,7 +9,7 @@ import { notFound } from "next/navigation";
 import { GuidePage } from "./guide-page";
 import type { GuideArticle } from "@/lib/content/blocks";
 import { articleLocalData, withFigures } from "@/lib/content/figures";
-import { requestPinnedBundle } from "@/lib/content/request";
+import { requestBundle } from "@/lib/content/request";
 import { plantDay } from "@/lib/format/time";
 import type { RuleData } from "@/lib/market-rules";
 import {
@@ -74,7 +74,7 @@ function articleMetadata(
 }
 
 async function guideAt(path: string) {
-    const bundle = await requestPinnedBundle();
+    const bundle = await requestBundle();
     const article = bundle.articles.find(
         (candidate) => candidate.meta.path === path,
     );

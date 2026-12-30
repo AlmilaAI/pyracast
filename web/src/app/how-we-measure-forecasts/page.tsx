@@ -7,8 +7,10 @@ import {
 
 export const dynamic = "force-dynamic";
 
-export function generateMetadata() {
-    return methodologyMetadata(hasTurkishMethodologyGuide(tryRequestBundle()));
+export async function generateMetadata() {
+    return methodologyMetadata(
+        hasTurkishMethodologyGuide(await tryRequestBundle()),
+    );
 }
 
 export default function Page() {

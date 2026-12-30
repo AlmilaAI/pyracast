@@ -249,10 +249,10 @@ function buildScenarios(tr: boolean): readonly ScenarioView[] {
     });
 }
 
-export function ComparisonExample({ tr }: { tr: boolean }) {
+export async function ComparisonExample({ tr }: { tr: boolean }) {
     const c = tr ? COPY.tr : COPY.en;
     const methodLink = tr
-        ? hasTurkishMethodologyGuide(tryRequestBundle())
+        ? hasTurkishMethodologyGuide(await tryRequestBundle())
             ? { href: turkishMethodologyPath, label: "Nasıl ölçüyoruz" }
             : null
         : { href: methodologyPath, label: c.link };

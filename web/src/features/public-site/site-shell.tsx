@@ -95,7 +95,7 @@ export async function SiteShell({
     const nonce = includeMotion
         ? ((await headers()).get("x-nonce") ?? undefined)
         : undefined;
-    const hasTrMethod = hasTurkishMethodologyGuide(tryRequestBundle());
+    const hasTrMethod = hasTurkishMethodologyGuide(await tryRequestBundle());
     const copy = homeCopy[language];
     const {
         href: switchHref,

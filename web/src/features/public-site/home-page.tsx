@@ -512,13 +512,13 @@ const enDecisionStrip: { heading: string; tasks: readonly DecisionTask[] } = {
     ],
 };
 
-function decisionTasks(language: PublicLanguage): {
+async function decisionTasks(language: PublicLanguage): Promise<{
     heading: string;
     tasks: readonly DecisionTask[];
-} {
+}> {
     if (language === "en") return enDecisionStrip;
     const hasKupstGuide = Boolean(
-        tryRequestBundle()?.articles.some(
+        (await tryRequestBundle())?.articles.some(
             ({ meta }) => meta.path === kupstPath,
         ),
     );
@@ -550,8 +550,8 @@ function decisionTasks(language: PublicLanguage): {
     };
 }
 
-function DecisionStrip({ language }: { language: PublicLanguage }) {
-    const { heading, tasks } = decisionTasks(language);
+async function DecisionStrip({ language }: { language: PublicLanguage }) {
+    const { heading, tasks } = await decisionTasks(language);
     return (
         <section
             className={stripStyles.taskStrip}
@@ -575,8 +575,8 @@ function DecisionStrip({ language }: { language: PublicLanguage }) {
     );
 }
 
-function HourCost() {
-    const bundle = tryRequestBundle();
+async function HourCost() {
+    const bundle = await tryRequestBundle();
     const day = pricedDay(bundle?.ruleData.rules ?? {});
     const hasGuide = bundle?.articles.some(
         ({ meta }) => meta.path === kupstPath,

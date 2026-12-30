@@ -8,6 +8,7 @@ import {
     mkdtempSync,
     readdirSync,
     readFileSync,
+    renameSync,
     rmSync,
     symlinkSync,
     unlinkSync,
@@ -1068,4 +1069,135 @@ test("readBundleVersion keeps an in-flight release snapshot across a current sym
     for (const bad of ["../v1", "..", ".", "v1/../../etc", ""]) {
         expect(readBundleVersion(bad, root).version).toBe("v2");
     }
+});
+
+test("atomic current pointer swap keeps guide body and SiteShell navigation on the same release snapshot", async () => {
+    const trMethodPath = "/tr/rehber/gecmis-gunleri-nasil-hesapliyoruz/";
+    const root = makeTempReleaseRoot({
+        "kupst-nedir": readFileSync(
+            path.join(repoContentDir, "TR/tr/kupst-nedir.md"),
+            "utf8",
+        ).replace(
+            "[1 Ocak 2027'deki diğer değişiklikler](/tr/rehber/ges-2027-degisiklikleri/)",
+            "",
+        ),
+        "gecmis-gunleri-nasil-hesapliyoruz": turkishMethodGuide,
+    });
+    const v2 = path.join(root, "releases", "v2");
+    cpSync(path.join(root, "releases", "v1"), v2, { recursive: true });
+    unlinkSync(path.join(v2, "TR/tr/gecmis-gunleri-nasil-hesapliyoruz.md"));
+    writeFileSync(
+        path.join(v2, "withdrawn.json"),
+        JSON.stringify({ slugs: ["gecmis-gunleri-nasil-hesapliyoruz"] }),
+    );
+    expect(writeContentBundle(v2, checkDay).issues).toEqual([]);
+
+    const v3 = path.join(root, "releases", "v3");
+    cpSync(path.join(root, "releases", "v1"), v3, { recursive: true });
+    unlinkSync(path.join(v3, "TR/tr/gecmis-gunleri-nasil-hesapliyoruz.md"));
+    expect(writeContentBundle(v3, checkDay).issues).toEqual([]);
+
+    const pointer = path.join(root, "current");
+    const atomicPoint = (target: string, seq: number) => {
+        const staged = path.join(root, `.current.next.${seq}`);
+        symlinkSync(target, staged);
+        renameSync(staged, pointer);
+    };
+
+    const assertCoherent200 = (html: string) => {
+        expect(html).not.toContain('id="__next_error__"');
+        expect(html).toContain("Tahmin doğruluğunu");
+        const headerMatch = /<header\b[\s\S]*?<\/header>/.exec(html);
+        const footerMatch = /<footer\b[\s\S]*?<\/footer>/.exec(html);
+        expect(headerMatch?.[0]).toContain("Nasıl ölçüyoruz");
+        expect(headerMatch?.[0]).toContain(trMethodPath);
+        expect(footerMatch?.[0]).toContain("Nasıl ölçüyoruz");
+        expect(footerMatch?.[0]).toContain(trMethodPath);
+    };
+
+    await withLiveServer(root, async (origin) => {
+        // Warm v1
+        const warm = await fetch(`${origin}${trMethodPath}`);
+        expect(warm.status).toBe(200);
+        assertCoherent200(await warm.text());
+
+        // Straddle atomic v1 -> v2 (withdrawn) swaps across live requests.
+        let saw200 = 0;
+        let saw410 = 0;
+        for (let round = 0; round < 5; round++) {
+            atomicPoint("releases/v1", round * 2);
+            const batch: Promise<{ status: number; body: string }>[] = [];
+            for (let i = 0; i < 6; i++) {
+                batch.push(
+                    fetch(`${origin}${trMethodPath}`).then(async (res) => ({
+                        status: res.status,
+                        body: await res.text(),
+                    })),
+                );
+            }
+            // Yield briefly so in-flight requests enter proxy.ts under v1 before current flips to v2.
+            await new Promise((r) => setTimeout(r, 2 + round * 2));
+            atomicPoint("releases/v2", round * 2 + 1);
+            for (let i = 0; i < 4; i++) {
+                batch.push(
+                    fetch(`${origin}${trMethodPath}`).then(async (res) => ({
+                        status: res.status,
+                        body: await res.text(),
+                    })),
+                );
+            }
+            const results = await Promise.all(batch);
+            for (const res of results) {
+                expect([200, 410]).toContain(res.status);
+                if (res.status === 200) {
+                    saw200 += 1;
+                    assertCoherent200(res.body);
+                } else {
+                    saw410 += 1;
+                }
+            }
+        }
+        expect(saw200).toBeGreaterThan(0);
+        expect(saw410).toBeGreaterThan(0);
+
+        // Straddle atomic v1 -> v3 (dropped without withdrawal) swaps across live requests.
+        let sawDrop200 = 0;
+        let sawDrop404 = 0;
+        for (let round = 0; round < 3; round++) {
+            atomicPoint("releases/v1", 100 + round * 2);
+            const batch: Promise<{ status: number; body: string }>[] = [];
+            for (let i = 0; i < 6; i++) {
+                batch.push(
+                    fetch(`${origin}${trMethodPath}`).then(async (res) => ({
+                        status: res.status,
+                        body: await res.text(),
+                    })),
+                );
+            }
+            await new Promise((r) => setTimeout(r, 2 + round * 2));
+            atomicPoint("releases/v3", 100 + round * 2 + 1);
+            for (let i = 0; i < 4; i++) {
+                batch.push(
+                    fetch(`${origin}${trMethodPath}`).then(async (res) => ({
+                        status: res.status,
+                        body: await res.text(),
+                    })),
+                );
+            }
+            const results = await Promise.all(batch);
+            for (const res of results) {
+                expect([200, 404]).toContain(res.status);
+                if (res.status === 200) {
+                    sawDrop200 += 1;
+                    assertCoherent200(res.body);
+                } else {
+                    sawDrop404 += 1;
+                    expect(res.body).toContain("Sayfa bulunamadı");
+                    expect(res.body).not.toContain('id="__next_error__"');
+                }
+            }
+        }
+        expect(sawDrop200).toBeGreaterThan(0);
+        expect(sawDrop404).toBeGreaterThan(0);
+    });
 });
