@@ -692,11 +692,12 @@ function ForecastPanelContent({
     const rawStarts = extractHourStarts(displayForecast);
     const gates = displayForecast.plan_deadlines;
     const zone = displayForecast.timezone;
-    const expires = gates
-        ? 0
-        : Date.parse(
-              fromPlantDay(shiftDay(displayForecast.date, 1), zone) ?? "",
-          );
+    const expires =
+        gates || !displayForecast.date
+            ? 0
+            : Date.parse(
+                  fromPlantDay(shiftDay(displayForecast.date, 1), zone) ?? "",
+              );
     const now = useDeadlineClock(
         displayForecast.as_of,
         sentAt,
@@ -707,9 +708,11 @@ function ForecastPanelContent({
     );
     const today = plantDay(zone, 0, new Date(now));
     const live =
+        Boolean(displayForecast.date) &&
         displayForecast.date >= today &&
         displayForecast.date <= plantDay(zone, 1, new Date(now));
-    const isPast = displayForecast.date < today;
+    const isPast =
+        Boolean(displayForecast.date) && displayForecast.date < today;
     const units =
         pastDay.kind === "hours" ? pastDay.data.display_units : plantUnits;
 

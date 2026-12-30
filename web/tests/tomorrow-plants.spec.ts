@@ -160,7 +160,7 @@ test("the row of one plant says tomorrow's total, the recorded stop included, an
     expect(reads).toEqual([11]);
     await page.locator(".plant-row").click();
     await expect(page.locator(".day-total strong").first()).toHaveText(
-        "13.00 MWh",
+        "13.000\u00a0MWh",
     );
 });
 

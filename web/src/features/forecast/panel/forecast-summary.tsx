@@ -244,7 +244,7 @@ export function ForecastHeading({
     return (
         <div className={`${styles.top} forecast-heading`}>
             <div className={styles.headingBlock}>
-                <h2 className={styles.dayTitle}>{dayLabel}</h2>
+                {dayLabel && <h2 className={styles.dayTitle}>{dayLabel}</h2>}
                 {deadlines.length > 0 && (
                     <div className={`${styles.deadlines} forecast-changes`}>
                         {deadlines.map((item) => (
@@ -298,13 +298,22 @@ export function UnifiedFigures({
     const hasFigures =
         model.primaryTotalMwh != null ||
         model.comparisons.length > 0 ||
-        showOther;
+        showOther ||
+        Boolean(updatedLabel);
 
     return (
         <>
             {hasFigures && (
                 <div className={`${styles.figs} day-totals`}>
-                    <div className={`${styles.figGroup} ${styles.figPrimary}`}>
+                    <div
+                        className={[
+                            styles.figGroup,
+                            styles.figPrimary,
+                            model.primaryTotalMwh != null && "day-total",
+                        ]
+                            .filter(Boolean)
+                            .join(" ")}
+                    >
                         <div className={styles.figLabel}>
                             {hasActiveCompare && (
                                 <i
@@ -320,9 +329,15 @@ export function UnifiedFigures({
                                 )}
                         </div>
                         {model.primaryTotalMwh != null && (
-                            <div className={`${styles.bigTotal} day-total`}>
-                                {format.hourly(model.primaryTotalMwh, units)}
-                                <small>{units.energy}</small>
+                            <div className={styles.bigTotal}>
+                                <strong>
+                                    {format.hourly(
+                                        model.primaryTotalMwh,
+                                        units,
+                                    )}
+                                    {"\u00a0"}
+                                    <small>{units.energy}</small>
+                                </strong>
                             </div>
                         )}
                     </div>

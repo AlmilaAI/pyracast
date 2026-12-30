@@ -473,7 +473,10 @@ export function ForecastChart({
                 className={styles.plotRow}
                 style={{ gridTemplateColumns: gridTemplate }}
             >
-                <div className={styles.yAxis} aria-hidden="true">
+                <div
+                    className={`${styles.yAxis} chart-values`}
+                    aria-hidden="true"
+                >
                     {values.toReversed().map((val) => (
                         <span key={val}>
                             {format.summary(val, {
@@ -482,7 +485,7 @@ export function ForecastChart({
                             })}
                         </span>
                     ))}
-                    <span className={styles.yAxisSpacer}>0</span>
+                    <div className={styles.yAxisSpacer}>0</div>
                 </div>
 
                 <div

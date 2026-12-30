@@ -59,18 +59,18 @@
 }
 
 .figs {
-    display: grid;
-    grid-auto-flow: column;
-    grid-template-rows: auto auto;
-    justify-content: start;
-    align-items: baseline;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-end;
     column-gap: var(--space-10-4);
-    row-gap: var(--space-0-5);
+    row-gap: var(--space-2);
     margin: var(--space-5) 0 var(--space-2);
 }
 
-.figGroup {
-    display: contents;
+.figGroup.figGroup {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-0-5);
 }
 
 .figLabel {
@@ -102,12 +102,18 @@
     color: var(--ink);
 }
 
+.bigTotal.bigTotal strong {
+    font-size: inherit;
+    font-weight: inherit;
+    letter-spacing: inherit;
+    line-height: inherit;
+}
+
 .bigTotal small {
     font-size: 15px;
     font-weight: 500;
     letter-spacing: 0;
     color: var(--muted);
-    margin-left: var(--space-1-25);
 }
 
 .cmpValues {
@@ -134,10 +140,10 @@
 }
 
 .sameBadge {
-    grid-row: 2;
     display: inline-flex;
     align-items: center;
     gap: var(--space-1-75);
+    padding-bottom: var(--space-1-5);
     font-size: 15px;
     color: var(--ink);
 }
@@ -706,7 +712,7 @@
         display: block;
         margin: var(--space-3-5) 0 var(--space-1);
     }
-    .figPrimary {
+    .figPrimary.figPrimary {
         display: block;
     }
     .bigTotal {

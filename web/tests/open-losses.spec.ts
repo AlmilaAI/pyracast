@@ -166,7 +166,17 @@ async function site(
                       outage_scenario: data.stopped
                           ? {
                                 status: "estimated",
-                                result: { ...result.result, energy_mwh: 0 },
+                                result: {
+                                    ...result.result,
+                                    energy_mwh: 0,
+                                    intervals: result.result!.intervals!.map(
+                                        (row) => ({
+                                            ...row,
+                                            energy_mwh: 0,
+                                            mean_power_mw: 0,
+                                        }),
+                                    ),
+                                },
                                 incidents: [],
                             }
                           : null,

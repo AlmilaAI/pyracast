@@ -608,7 +608,9 @@ for (const direction of [
             direction.from === 15
                 ? "15-minute production (MWh)"
                 : "Hourly production (MWh)";
-        await expect(page.locator(".chart-title")).toHaveText(initialHeading);
+        await expect(
+            page.getByRole("img", { name: initialHeading }),
+        ).toBeVisible();
         await expect(
             page.getByRole("button", { name: "Download Excel", exact: true }),
         ).toBeVisible();
@@ -665,7 +667,9 @@ for (const direction of [
             direction.to === 15
                 ? "15-minute production (MWh)"
                 : "Hourly production (MWh)";
-        await expect(page.locator(".chart-title")).toHaveText(nextHeading);
+        await expect(
+            page.getByRole("img", { name: nextHeading }),
+        ).toBeVisible();
         const download = page.waitForEvent("download");
         await page
             .getByRole("button", { name: "Download Excel", exact: true })
@@ -757,9 +761,9 @@ test("an open historical forecast refreshes without polling when /sites/ reports
 
     // Open a historical date (poll: false on /forecast/).
     await page.goto("/app/w/1/plants/11/forecast/?date=2026-10-01");
-    await expect(page.locator(".chart-title")).toHaveText(
-        "Hourly production (MWh)",
-    );
+    await expect(
+        page.getByRole("img", { name: "Hourly production (MWh)" }),
+    ).toBeVisible();
     expect(forecastReads).toHaveLength(1);
 
     // Server switches plant to 15 minutes; the next /sites/ poll triggers a fresh historical forecast read.
@@ -775,15 +779,15 @@ test("an open historical forecast refreshes without polling when /sites/ reports
     await sitesPoll;
     expect(sitesReads.length).toBeGreaterThan(readsBefore);
     expect(sitesReads.at(-1)).toBe(15);
-    await expect(page.locator(".chart-title")).toHaveText(
-        "15-minute production (MWh)",
-    );
+    await expect(
+        page.getByRole("img", { name: "15-minute production (MWh)" }),
+    ).toBeVisible();
     expect(forecastReads).toHaveLength(2);
     expect(forecastReads.every((r) => r.resolution === null)).toBe(true);
 
     // Navigating to a pre-QI day whose issue lacks "15" still renders as a genuine hourly fallback.
     await page.getByLabel("Day", { exact: true }).fill("2026-09-30");
-    await expect(page.locator(".chart-title")).toHaveText(
-        "Hourly production (MWh)",
-    );
+    await expect(
+        page.getByRole("img", { name: "Hourly production (MWh)" }),
+    ).toBeVisible();
 });
