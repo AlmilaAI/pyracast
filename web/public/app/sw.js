@@ -106,7 +106,7 @@ const TEXTS = {
             `${active} of ${count} inverter ${count === 1 ? "station" : "stations"} in service`,
         since: (detail, date) => `${detail} since ${date}`,
         forecastData: (time) => `Forecast data: ${time}`,
-        calculatedAfterwards: "Calculated afterwards",
+        calculatedAfterwards: "Model forecast",
         latestUsableProduction: (day) => `Latest usable production: ${day}`,
         latestUsableProductionStale:
             "The forecast is corrected with production up to that day. Until newer data arrives, it can become less accurate.",
@@ -235,7 +235,7 @@ const TEXTS = {
             `${count} inverter istasyonundan ${active} tanesi devrede`,
         since: (detail, date) => `${date} tarihinden beri ${detail}`,
         forecastData: (time) => `Tahmin verisi: ${time}`,
-        calculatedAfterwards: "Sonradan hesaplandı",
+        calculatedAfterwards: "Model tahmini",
         latestUsableProduction: (day) => `Son kullanılabilir üretim: ${day}`,
         latestUsableProductionStale:
             "Tahmin o tarihe kadarki üretimle düzeltiliyor. Yeni üretim verisi gelene kadar doğruluğu azalabilir.",

@@ -272,6 +272,16 @@ def _what_is_counted(
         yield FactRow(_("Production"), text("; ".join(named)))
     if data.beside == "plan":
         yield FactRow("KGÜP", text(_plan_text(data)))
+    if any(day_row.forecast_calculated_afterwards for day_row in data.days):
+        yield FactRow(
+            _("Model forecast"),
+            text(
+                _(
+                    "What would our model have forecast that day? "
+                    "Calculated with the previous day's weather forecasts."
+                )
+            ),
+        )
     if data.compared_intervals < data.daylight_intervals:
         yield FactRow(_("Not counted"), text(_left_out_text(data, is_quarter=is_quarter)))
     yield FactRow(_("Prepared on"), day(data.evaluated_at.astimezone(zone).date()))

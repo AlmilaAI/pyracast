@@ -93,7 +93,7 @@ class PeriodRow:
         line = (
             _("KGÜP (production plan) %(plan)s, KGÜP forecast %(ours)s MWh")
             if self.period.origin == Origin.ISSUED
-            else _("KGÜP (production plan) %(plan)s, recalculated forecast %(ours)s MWh")
+            else _("KGÜP (production plan) %(plan)s, model forecast %(ours)s MWh")
         )
         return line % {"plan": plan, "ours": ours}
 

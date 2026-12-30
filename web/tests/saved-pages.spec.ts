@@ -330,8 +330,8 @@ for (const readOn of ["2026-11-11", null]) {
 }
 
 for (const [language, mark] of [
-    ["en", "Calculated afterwards"],
-    ["tr", "Sonradan hesaplandı"],
+    ["en", "Model forecast"],
+    ["tr", "Model tahmini"],
 ] as const) {
     test(`a saved day says that its forecast was calculated afterwards (${language})`, async () => {
         const date = "2026-11-10";

@@ -636,6 +636,14 @@ def test_workbook_contains_daily_and_hourly_values_for_the_applied_range(
         )
         prepared_cell = about.cell(about.max_row, 2)
         assert isinstance(prepared_cell.value, datetime)
+        about_rows = dict(_rows(about)[1:])
+        assert about_rows[afterwards] == (
+            "Modelimiz o gün çalışsaydı ne tahmin ederdi? "  # noqa: RUF001 -- Turkish copy.
+            "Bir gün önceki hava tahminleriyle hesaplandı."  # noqa: RUF001 -- Turkish copy.
+            if language == "tr"
+            else "What would our model have forecast that day? "
+            "Calculated with the previous day's weather forecasts."
+        )
         assert isinstance(daily.cell(header_row_num + 1, 1).value, datetime)
         assert isinstance(daily.cell(header_row_num + 2, 2).value, datetime)
         assert hourly["A2"].is_date

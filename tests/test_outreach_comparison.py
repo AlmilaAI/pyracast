@@ -178,7 +178,7 @@ def test_mail_table_and_record_say_the_same_and_no_correction_changes_them(
     our_error = sum((error for _, error in errors), Decimal()) / len(errors)
     text = OutreachMail.objects.get().text
     assert f"KGÜP: {shown(plan_error)}" in text
-    assert f"Sonradan hesaplanan tahmin: {shown(our_error)}" in text
+    assert f"Model tahmini: {shown(our_error)}" in text
     assert "8 Ekim" in text
     assert text.index("Saat saat") < text.index("KGÜP") < text.index("Tabloyu göndereyim")
     block = frozen[0]["blocks"][0]

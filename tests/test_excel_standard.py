@@ -17,6 +17,7 @@ from django.utils import translation
 
 from pyracast.accounts.management.commands.check_mail import sample_workbook
 from pyracast.error_cost import Direction
+from pyracast.languages import Language
 from pyracast.notifications.workbook import build_workbook
 from pyracast.outreach.comparison_table import comparison_table
 from pyracast.outreach.figures import compare
@@ -70,9 +71,11 @@ from pyracast.plants.portfolio_types import (
 )
 from pyracast.plants.portfolio_workbook import portfolio_workbook
 from pyracast.plants.refused_rows_workbook import refused_rows_workbook
+from pyracast.xlsx.blind_trial import trial_workbook
 from tests.support.comparison_result import synthetic_result
 from tests.support.domain import NOW
 from tests.support.excel_standard import (
+    ALLOWED_TRIAL_FORMULAS,
     MAX_CELL_CHARS,
     ROOT,
     Profile,
@@ -701,6 +704,8 @@ def all_workbooks(
         path = work_dir / f"{kind.replace(':', '_')}.xlsx"
         path.write_bytes(builder())
         entries.append((kind, path.name, path, profile))
+    for language, sample_path in TRIAL_SAMPLES:
+        entries.append((f"static:trial:{language}", sample_path.name, sample_path, TRIAL_PROFILE))
     return entries, run_sdk_validator([e[2] for e in entries], work_dir / "validator")
 
 
@@ -920,3 +925,56 @@ def test_mail_outage_and_clock_change_variants_pass_the_standard_rules(tmp_path:
         paths.append(path)
     sdk_errors = run_sdk_validator(paths, tmp_path / "validator")
     assert all(not errs for errs in sdk_errors.values()), sdk_errors
+
+
+TRIAL_SAMPLES: tuple[tuple[Language, Path], ...] = (
+    ("en", ROOT / "web" / "public" / "samples" / "pyracast-30-day-trial.xlsx"),
+    ("tr", ROOT / "web" / "public" / "samples" / "pyracast-30-gun-deneme.xlsx"),
+)
+TRIAL_PROFILE = Profile(
+    font_sizes=frozenset({11.0, 12.0, 14.0}),
+    header_sheets=frozenset({1}),
+    repeat_header_sheets=frozenset({1}),
+    allow_formulas=True,
+    allowed_formulas=ALLOWED_TRIAL_FORMULAS,
+)
+
+
+def test_published_trial_workbooks_match_generator_and_pass_gate() -> None:
+    for language, sample_path in TRIAL_SAMPLES:
+        assert sample_path.is_file(), f"Missing published trial file: {sample_path}"
+        published = sample_path.read_bytes()
+        generated = trial_workbook(language)
+        assert published == generated, f"{sample_path.name} differs from trial_workbook"
+        assert evaluate_own_rules(published, TRIAL_PROFILE) == {}, sample_path.name
+        # The narrow return-hour formula profile must reject trial formulas.
+        return_hour_only = Profile(
+            font_sizes=frozenset({11.0, 12.0, 14.0}),
+            header_sheets=frozenset({1}),
+            repeat_header_sheets=frozenset({1}),
+            allow_formulas=True,
+        )
+        assert "text_cells_are_text" in evaluate_own_rules(published, return_hour_only)
+
+    # Disallowed formulas (volatile / IFERROR) and missing caches fail the trial profile.
+    en_bytes = TRIAL_SAMPLES[0][1].read_bytes()
+    with ZipFile(BytesIO(en_bytes)) as archive:
+        sheet1 = archive.read("xl/worksheets/sheet1.xml").decode()
+    volatile = rewrite_zip(
+        en_bytes,
+        {
+            "xl/worksheets/sheet1.xml": re.sub(
+                r"<f>\$K\$4</f>", "<f>TODAY()</f>", sheet1, count=1
+            ).encode()
+        },
+    )
+    assert "text_cells_are_text" in evaluate_own_rules(volatile, TRIAL_PROFILE)
+    missing_cache = rewrite_zip(
+        en_bytes,
+        {
+            "xl/worksheets/sheet1.xml": re.sub(
+                r"<f>\$K\$4</f><v>0</v>", "<f>$K$4</f><v/>", sheet1, count=1
+            ).encode()
+        },
+    )
+    assert "text_cells_are_text" in evaluate_own_rules(missing_cache, TRIAL_PROFILE)
