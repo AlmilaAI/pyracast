@@ -19,6 +19,7 @@ const price = z
 const snapshot = z.object({
     version: z.literal(1),
     month: z.string(),
+    checked: z.iso.datetime({ offset: true }),
     settled: z.boolean(),
     rows: z.array(z.tuple([price, price, z.enum(systemDirections).nullable()])),
 });
@@ -28,8 +29,16 @@ const marker = z.object({
 });
 const cache = new Map<
     string,
-    { stamp: string; digest: string; body: Omit<MarketMonth, "checked"> }
+    { stamp: string; digest: string; body: MarketMonth }
 >();
+
+function lastCheck(file: string) {
+    try {
+        return marker.parse(JSON.parse(readFileSync(file, "utf8")));
+    } catch {
+        return undefined;
+    }
+}
 
 export function monthResponse(month: string, now = new Date()) {
     const headers = { "Cache-Control": "private, no-store" };
@@ -46,10 +55,7 @@ export function monthResponse(month: string, now = new Date()) {
             process.env.PYRACAST_MARKET_RULES_DIR ?? "/market-rules",
             `month-${month}`,
         );
-        const { digest, checked } = marker.parse(
-            JSON.parse(readFileSync(base + ".check", "utf8")),
-        );
-        if (!fresh(checked, now.getTime())) throw new Error();
+        const check = lastCheck(base + ".check");
         const file = base + ".json";
         const stat = statSync(file, { bigint: true });
         if (stat.size > 100_000) throw new Error();
@@ -63,7 +69,14 @@ export function monthResponse(month: string, now = new Date()) {
         let cached = cache.get(month);
         if (cached?.stamp !== stamp) {
             const raw = readFileSync(file);
-            const data = snapshot.parse(JSON.parse(raw.toString()));
+            const { checksum, ...payload } = JSON.parse(raw.toString());
+            if (
+                createHash("sha256")
+                    .update(JSON.stringify(payload))
+                    .digest("hex") !== checksum
+            )
+                throw new Error();
+            const data = snapshot.parse(payload);
             if (
                 data.month !== month ||
                 data.rows.length !== daysInMonth(month) * 24
@@ -85,12 +98,26 @@ export function monthResponse(month: string, now = new Date()) {
             cached = {
                 stamp,
                 digest: createHash("sha256").update(raw).digest("hex"),
-                body: { month, rows: data.rows, settled: data.settled, rules },
+                body: {
+                    month,
+                    checked: data.checked,
+                    rows: data.rows,
+                    settled: data.settled,
+                    rules,
+                },
             };
             cache.set(month, cached);
         }
-        if (cached.digest !== digest) throw new Error();
-        return Response.json({ ...cached.body, checked }, { headers });
+        // A marker can extend only its own snapshot. A replacement is readable immediately.
+        const checked =
+            cached.digest === check?.digest
+                ? check.checked
+                : cached.body.checked;
+        if (!fresh(checked, now.getTime())) throw new Error();
+        return Response.json(
+            { ...cached.body, checked, servedAt: now.toISOString() },
+            { headers },
+        );
     } catch {
         return new Response(null, { status: 503, headers });
     }

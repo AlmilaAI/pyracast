@@ -5,6 +5,7 @@ from collections import defaultdict
 from datetime import date, datetime, timedelta
 from pathlib import Path
 
+from django.db import transaction
 from django.db.models import Count, Max, Value
 from django.db.models.functions import TruncMonth
 
@@ -29,8 +30,9 @@ def refresh_months(now: datetime) -> None:
     global _next_refresh
     if destination() is None or (_next_refresh and now < _next_refresh):
         return
-    _next_refresh = now + timedelta(minutes=5)
+    _next_refresh = now + timedelta(minutes=1)
     reconcile_months(now)
+    _next_refresh = now + timedelta(minutes=5)
 
 
 def _signatures(last: date) -> dict[date, dict[str, object]]:
@@ -57,10 +59,12 @@ def _signatures(last: date) -> dict[date, dict[str, object]]:
     return result
 
 
-def _snapshot(first: date, settled: bool) -> bytes:
+def _snapshot(first: date, eligible: bool, now: datetime) -> bytes:
     start = kgup_day_bounds(first)[0]
     stop = kgup_day_bounds(next_month_first(first))[0]
-    prices = read_market_prices(start, stop)
+    # Roll back a failed query without losing the shared read snapshot.
+    with transaction.atomic():
+        prices = read_market_prices(start, stop)
     rows = []
     hour = start
     while hour < stop:
@@ -77,36 +81,60 @@ def _snapshot(first: date, settled: bool) -> bytes:
             )
         )
         hour += timedelta(hours=1)
-    return json.dumps(
-        dict(version=1, month=first.strftime("%Y-%m"), settled=settled, rows=rows),
-        separators=(",", ":"),
-    ).encode()
+    data = dict(
+        version=1,
+        month=first.strftime("%Y-%m"),
+        settled=eligible and all(None not in row for row in rows),
+        rows=rows,
+        checked=now.isoformat(),
+    )
+    checksum = hashlib.sha256(json.dumps(data, separators=(",", ":")).encode()).hexdigest()
+    return json.dumps({**data, "checksum": checksum}, separators=(",", ":")).encode()
 
 
-def _unchanged(file: Path, check: Path, signature: str) -> str | None:
+def _previous(file: Path) -> tuple[str, str] | None:
     try:
-        record = json.loads(check.read_bytes())
-        if record["signature"] == signature:
-            digest = hashlib.sha256(file.read_bytes()).hexdigest()
-            if record["digest"] == digest:
-                return digest
+        record = json.loads(file.with_suffix(".check").read_bytes())
+        digest = hashlib.sha256(file.read_bytes()).hexdigest()
+        if record["digest"] == digest:
+            return record["signature"], digest
     except OSError, ValueError, TypeError, KeyError:
         pass
     return None
 
 
-def _publish(file: Path, first: date, now: datetime, series: object, settled: bool) -> None:
-    check = file.with_suffix(".check")
-    fingerprint = json.dumps([1, series, settled], sort_keys=True)
-    signature = hashlib.sha256(fingerprint.encode()).hexdigest()
-    digest = _unchanged(file, check, signature)
-    if not digest:
-        check.unlink(missing_ok=True)
-        content = _snapshot(first, settled)
-        replace_file(file, content)
-        digest = hashlib.sha256(content).hexdigest()
-    record = dict(signature=signature, digest=digest, checked=now.isoformat())
-    replace_file(check, json.dumps(record).encode())
+def _prepare(
+    months: dict[date, Path], now: datetime, force: bool, errors: list[Exception]
+) -> dict[Path, tuple[bytes | None, bytes]]:
+    today = now.astimezone(TIMEZONE).date()
+    previous = {} if force else {file: _previous(file) for file in months.values()}
+    pending = {}
+    with read_snapshot():
+        signatures = _signatures(today)
+        through = (
+            MarketPriceFeed.objects.filter(series=PriceSeries.SYSTEM_MARGINAL)
+            .values_list("settled_month", flat=True)
+            .first()
+        )
+        for first, file in months.items():
+            try:
+                eligible = bool(
+                    through and through >= first and today >= settlement_calendar(first).review_on
+                )
+                fingerprint = json.dumps([2, signatures.get(first), eligible], sort_keys=True)
+                signature = hashlib.sha256(fingerprint.encode()).hexdigest()
+                prior = previous.get(file)
+                content = None
+                if prior and prior[0] == signature:
+                    digest = prior[1]
+                else:
+                    content = _snapshot(first, eligible, now)
+                    digest = hashlib.sha256(content).hexdigest()
+                record = dict(signature=signature, digest=digest, checked=now.isoformat())
+                pending[file] = content, json.dumps(record).encode()
+            except Exception as exc:
+                errors.append(exc)
+    return pending
 
 
 def reconcile_months(now: datetime, *, force: bool = False) -> None:
@@ -120,31 +148,20 @@ def reconcile_months(now: datetime, *, force: bool = False) -> None:
     while first <= today:
         months[first] = root / f"month-{first:%Y-%m}.json"
         first = next_month_first(first)
-    errors = []
+    errors: list[Exception] = []
     with (root / ".months.lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         if force:
-            for marker in root.glob("month-*.check"):
-                marker.unlink()
             for old in root.glob("month-*.json"):
                 if old not in months.values():
                     old.unlink()
-        with read_snapshot():
-            signatures = _signatures(today)
-            through = (
-                MarketPriceFeed.objects.filter(series=PriceSeries.SYSTEM_MARGINAL)
-                .values_list("settled_month", flat=True)
-                .first()
-            )
-            for first, file in months.items():
-                try:
-                    settled = bool(
-                        through
-                        and through >= first
-                        and today >= settlement_calendar(first).review_on
-                    )
-                    _publish(file, first, now, signatures.get(first), settled)
-                except Exception as exc:
-                    errors.append(exc)
+                    old.with_suffix(".check").unlink(missing_ok=True)
+        for file, (content, marker) in _prepare(months, now, force, errors).items():
+            try:
+                if content is not None:
+                    replace_file(file, content)
+                replace_file(file.with_suffix(".check"), marker)
+            except OSError as exc:
+                errors.append(exc)
     if errors:
         raise ExceptionGroup("Market month publication failed", errors)

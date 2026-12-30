@@ -50,24 +50,37 @@ export function labels(language: Language) {
                 : tr
                   ? "Uzlaştırma kontrolü bekleniyor"
                   : "Settlement review pending",
-        status: (result: Result) =>
-            result.provisional
-                ? tr
-                    ? "Dengesizlik hesabı kesinleşmedi"
-                    : "Imbalance calculation not final"
-                : result.days.some((day) =>
-                        day.hours.some(
-                            (row) =>
-                                row.gaps.includes("rules") ||
-                                row.gaps.includes("quarter"),
-                        ),
-                    )
-                  ? tr
-                      ? "Saatlik kural eksik"
-                      : "Hourly rules incomplete"
-                  : tr
-                    ? "Dengesizlik kuralı kesin"
-                    : "Imbalance rule final",
+        status: (result: Result) => {
+            const messages = [];
+            const hasGap = (gap: "quarter" | "rules") =>
+                result.days.some((day) =>
+                    day.hours.some((hour) => hour.gaps.includes(gap)),
+                );
+            if (hasGap("quarter"))
+                messages.push(
+                    tr ? "15 dakikalık uzlaştırma" : "Quarter-hour settlement",
+                );
+            if (hasGap("rules"))
+                messages.push(
+                    tr ? "Saatlik kural eksik" : "Hourly rules incomplete",
+                );
+            if (result.imbalanceProvisional)
+                messages.push(
+                    tr
+                        ? "Dengesizlik hesabı kesinleşmedi"
+                        : "Imbalance calculation not final",
+                );
+            if (result.kupstProvisional)
+                messages.push(
+                    tr
+                        ? "KÜPST hesabı kesinleşmedi"
+                        : "KÜPST calculation not final",
+                );
+            return (
+                messages.join(" · ") ||
+                (tr ? "Hesaplama kuralları kesin" : "Calculation rules final")
+            );
+        },
         coverageText: (summary: Summary) =>
             `${summary.priced}/${summary.count} ${tr ? "saat" : "hours"}`,
     };

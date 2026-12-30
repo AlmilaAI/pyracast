@@ -305,6 +305,13 @@ test("hub has zero accessibility violations, zero horizontal overflow at 320/390
             ).toBeGreaterThanOrEqual(44);
         }
 
+        const actionX = async (id: string) =>
+            (await page.getByTestId(id).getByText("Hesapla →").boundingBox())!
+                .x;
+        expect(await actionX("hub-tool-deviation")).toBeCloseTo(
+            await actionX("hub-tool-kupst"),
+            0,
+        );
         if (viewport.width !== 320) {
             expect(await accessibilityViolations(page)).toEqual([]);
         }

@@ -1,5 +1,9 @@
 import Decimal from "big.js";
-import { imbalanceDecimals, imbalanceRules } from "@/lib/imbalance";
+import {
+    imbalanceDecimals,
+    imbalanceRules,
+    type SystemDirection,
+} from "@/lib/imbalance";
 import { kupstDecimals, kupstRules } from "@/lib/kupst";
 import type { MarketMonth } from "@/lib/market-month";
 import { ruleOn } from "@/lib/market-rules";
@@ -20,6 +24,8 @@ export type Hour = {
     clock: string;
     energy: Energy;
     gaps: Gap[];
+    imbalanceProvisional: boolean;
+    kupstProvisional: boolean;
     cost: Cost | null;
 };
 export type Summary = { priced: number; count: number; cost: Cost | null };
@@ -45,6 +51,57 @@ function summarize(hours: Hour[]): Summary {
 export const kurus = (value: Decimal) =>
     value.round(2, Decimal.roundHalfUp).toNumber();
 
+function hourRules(
+    rules: MarketMonth["rules"],
+    day: string,
+    plant: Plant,
+    direction: SystemDirection | null,
+) {
+    if (ruleOn(rules, "balancing.quarterHour", day))
+        return {
+            gap: "quarter",
+            imbalance: undefined,
+            deviation: undefined,
+            imbalanceProvisional: false,
+            kupstProvisional: false,
+        } as const;
+    const threshold = ruleOn(rules, "kupst.manyFaults", day);
+    const many =
+        plant.kind === "licensed" &&
+        !!threshold &&
+        plant.faults >= threshold.value;
+    const deviation = kupstRules(rules, plant.kind, many, day);
+    const imbalance = direction && imbalanceRules(rules, direction, day);
+    const missing =
+        !deviation ||
+        (plant.kind === "licensed" && !threshold) ||
+        (direction
+            ? !imbalance
+            : !ruleOn(rules, "imbalance.formula", day) ||
+              !ruleOn(rules, "market.priceFloor", day) ||
+              !ruleOn(rules, "market.priceCeiling", day));
+    const imbalanceProvisional = imbalance
+        ? Object.entries(imbalance).some(
+              ([name, rule]) => name !== "groupLimit" && rule.isFinal === false,
+          )
+        : [
+              "imbalance.formula",
+              "market.priceCeiling",
+              "market.priceFloor",
+          ].some((id) => ruleOn(rules, id, day)?.isFinal === false);
+    const kupstProvisional =
+        !!deviation &&
+        ((plant.kind === "licensed" && threshold?.isFinal === false) ||
+            Object.values(deviation).some((rule) => rule.isFinal === false));
+    return {
+        gap: missing ? "rules" : null,
+        imbalance,
+        deviation,
+        imbalanceProvisional,
+        kupstProvisional,
+    } as const;
+}
+
 function priceHour(
     market: MarketMonth,
     day: string,
@@ -55,14 +112,13 @@ function priceHour(
     const clock = String(index % 24).padStart(2, "0") + ":00";
     const [soldMwh, planMwh, producedMwh] = energy;
     const [dayAheadPrice, systemMarginalPrice, direction] = market.rows[index]!;
-    const { rules } = market;
-    const threshold = ruleOn(rules, "kupst.manyFaults", day);
-    const many =
-        plant.kind === "licensed" &&
-        !!threshold &&
-        plant.faults >= threshold.value;
-    const deviation = kupstRules(rules, plant.kind, many, day);
-    const imbalance = direction && imbalanceRules(rules, direction, day);
+    const {
+        gap,
+        imbalance,
+        deviation,
+        imbalanceProvisional,
+        kupstProvisional,
+    } = hourRules(market.rules, day, plant, direction);
     const gaps: Gap[] = [];
     if (soldMwh === null) gaps.push("sold");
     if (planMwh === null) gaps.push("plan");
@@ -75,17 +131,7 @@ function priceHour(
     if (outside(dayAheadPrice)) gaps.push("ptf");
     if (outside(systemMarginalPrice)) gaps.push("smf");
     if (!direction) gaps.push("direction");
-    if (ruleOn(rules, "balancing.quarterHour", day)) gaps.push("quarter");
-    else if (
-        !deviation ||
-        (plant.kind === "licensed" && !threshold) ||
-        (direction
-            ? !imbalance
-            : !ruleOn(rules, "imbalance.formula", day) ||
-              !ruleOn(rules, "market.priceFloor", day) ||
-              !ruleOn(rules, "market.priceCeiling", day))
-    )
-        gaps.push("rules");
+    if (gap) gaps.push(gap);
     let cost: Cost | null = null;
     if (
         !gaps.length &&
@@ -105,7 +151,15 @@ function priceHour(
         const kupst = kupstDecimals({ ...common, planMwh }, deviation).amount;
         cost = { loss, kupst, combined: loss.plus(kupst) };
     }
-    return { day, clock, energy, gaps, cost };
+    return {
+        day,
+        clock,
+        energy,
+        gaps,
+        cost,
+        imbalanceProvisional,
+        kupstProvisional,
+    };
 }
 
 export function calculate(
@@ -139,16 +193,18 @@ export function calculate(
         .filter((hour) => hour.cost)
         .sort((a, b) => b.cost!.combined.cmp(a.cost!.combined))
         .slice(0, 5);
-    const provisional = days.some(
-        ({ day }) =>
-            ruleOn(market.rules, "imbalance.formula", day)?.isFinal === false,
+    const imbalanceProvisional = hours.some(
+        (hour) => hour.imbalanceProvisional,
     );
+    const kupstProvisional = hours.some((hour) => hour.kupstProvisional);
     return {
         period,
         plant,
         checked: market.checked,
         settled: market.settled,
-        provisional,
+        provisional: imbalanceProvisional || kupstProvisional,
+        imbalanceProvisional,
+        kupstProvisional,
         days,
         highest,
         summary: summarize(hours),

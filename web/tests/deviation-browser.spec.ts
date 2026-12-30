@@ -13,6 +13,7 @@ function market(month: string) {
         month,
         rules: readBundle().ruleData.rules,
         checked: instant.toISOString(),
+        servedAt: instant.toISOString(),
         settled: false,
         rows: Array<PriceRow>(daysInMonth(month) * 24).fill([
             "1000",
@@ -288,4 +289,45 @@ test("a superseded file and a late market response cannot replace current entrie
         page.getByText("2026-06-02 02:00", { exact: true }),
     ).toBeVisible();
     await expect(page.locator("main output").first()).toHaveText("148.00 TL");
+});
+
+for (const offset of [-10, 25]) {
+    test(`market expiry ignores a device clock offset of ${offset} minutes`, async ({
+        page,
+    }) => {
+        await page.clock.setSystemTime(
+            new Date(instant.getTime() + offset * 60000),
+        );
+        await page.route("**/market-month/*/", (route) => {
+            const month = new URL(route.request().url()).pathname.split(
+                "/",
+            )[2]!;
+            return route.fulfill({ json: market(month) });
+        });
+        await page.goto(deviationPath.en);
+        await expect(page.getByText(/EPİAŞ Şeffaflık/)).toBeVisible();
+        await page.clock.fastForward(14 * 60000);
+        await expect(page.getByText(/EPİAŞ Şeffaflık/)).toBeVisible();
+        await page.clock.fastForward(61000);
+        await expect(page.getByRole("button", { name: "Retry" })).toBeVisible();
+    });
+}
+
+test("both mobile menus close on Escape and backdrop click", async ({
+    page,
+}) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    for (const path of Object.values(deviationPath)) {
+        await page.goto(path);
+        const menu = page.locator("header details[data-mobile-menu]");
+        const toggle = menu.locator("summary");
+        await toggle.click();
+        await expect(menu).toHaveAttribute("open", "");
+        await page.keyboard.press("Escape");
+        await expect(menu).not.toHaveAttribute("open", "");
+        await expect(toggle).toBeFocused();
+        await toggle.click();
+        await page.mouse.click(190, 810);
+        await expect(menu).not.toHaveAttribute("open", "");
+    }
 });

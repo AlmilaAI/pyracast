@@ -10,7 +10,7 @@
   and package publishing.
 - `deploy/content_sync.py`, `deploy/systemd/pyracast-content.timer`, `deploy/watchdog.py` —
   host atomic sync, rollback and freshness watchdog.
-- `scripts/setup-content-branch.sh` — initial `content` branch bootstrap.
+- `scripts/setup-content-branch.sh` — run with Bash to bootstrap `content`.
 
 ## Market rates
 
@@ -27,13 +27,13 @@ Operators confirm dated **Piyasa oranları** decisions by passkey. Corrections p
 
 ## Public price months
 
-Every five minutes except during restore holds, the dispatcher locks and reconciles
-atomic Istanbul month files on the rates volume. Separate `.check` files certify digest
-and check time. `/market-month/YYYY-MM/` reads files only, refusing damage or checks
-older than 15 minutes. Retry preserves entries.
+Except during restore holds, the dispatcher reconciles Istanbul months every five
+minutes, retrying failures after one. Each atomic file carries its checksum and check
+time. A matching `.check` renews freshness. `/market-month/YYYY-MM/` reads only files,
+rejecting corruption and checks older than 15 minutes. Retry preserves entries.
 
-Check dispatcher failures and `pyracast report_market_coverage`. Reconciliation repairs
-files. Release and restore rebuild rates and months via `pyracast publish_market_rules`
+Check dispatcher failures and `pyracast report_market_coverage`. Settlement review
+requires complete hourly coverage. Release and restore run `pyracast publish_market_rules`
 before reopening. Verify `/market-rules.json` against [dated limits](../MARKET.md#what-an-error-costs).
 
 ## How it works
@@ -73,5 +73,3 @@ before reopening. Verify `/market-rules.json` against [dated limits](../MARKET.m
 npm --prefix web run check:content
 npm --prefix web run content:impact -- --source <sourceId>
 ```
-
-Bootstrap a repository without the branch using `bash scripts/setup-content-branch.sh`.

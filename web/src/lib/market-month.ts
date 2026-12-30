@@ -17,7 +17,7 @@ export function daysInMonth(month: string) {
 }
 
 export const freshnessMs = 15 * 60_000;
-export const fresh = (checked: string, now = Date.now()) => {
+export const fresh = (checked: string, now: number) => {
     const age = now - Date.parse(checked);
     return age >= -60_000 && age < freshnessMs;
 };

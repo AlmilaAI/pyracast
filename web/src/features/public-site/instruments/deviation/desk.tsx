@@ -25,8 +25,9 @@ import {
 } from "./model";
 import styles from "./page.module.css";
 
+type ReadyMonth = MarketMonth & { expiresAt: number };
 type MarketState =
-    { state: "loading" | "error" } | { state: "ready"; market: MarketMonth };
+    { state: "loading" | "error" } | { state: "ready"; market: ReadyMonth };
 function useMarket(month: string) {
     const [state, set] = useState<MarketState>({ state: "loading" });
     const [attempt, retry] = useState(0);
@@ -35,24 +36,32 @@ function useMarket(month: string) {
         let timer: number | undefined;
         async function load() {
             try {
+                const requested = performance.now();
                 const response = await fetch("/market-month/" + month + "/", {
                     cache: "no-store",
                     signal: request.signal,
                 });
                 if (!response.ok) throw new Error();
-                const market: MarketMonth = await response.json();
+                const market: MarketMonth & { servedAt: string } =
+                    await response.json();
+                const served = Date.parse(market.servedAt);
+                const expiresAt =
+                    requested +
+                    freshnessMs -
+                    Math.max(0, served - Date.parse(market.checked));
                 if (request.signal.aborted) return;
                 if (
                     market.month !== month ||
-                    !fresh(market.checked) ||
+                    !fresh(market.checked, served) ||
+                    expiresAt <= performance.now() ||
                     market.rows.length !== daysInMonth(month) * 24 ||
                     !market.rules
                 )
                     throw new Error();
-                set({ state: "ready", market });
+                set({ state: "ready", market: { ...market, expiresAt } });
                 timer = window.setTimeout(
                     () => set({ state: "error" }),
-                    Date.parse(market.checked) + freshnessMs - Date.now(),
+                    expiresAt - performance.now(),
                 );
             } catch {
                 if (!request.signal.aborted) set({ state: "error" });
@@ -226,7 +235,7 @@ function Entry({
     language,
 }: {
     period: string;
-    market: MarketMonth | null;
+    market: ReadyMonth | null;
     language: Language;
 }) {
     const tr = language === "tr";
@@ -405,8 +414,12 @@ function Entry({
                     </label>
                 )}
             </div>
-            {result ? (
-                <Report result={result} language={language} />
+            {result && market ? (
+                <Report
+                    result={result}
+                    language={language}
+                    expiresAt={market.expiresAt}
+                />
             ) : (
                 <div className={styles.blank}>
                     {tr
@@ -418,7 +431,8 @@ function Entry({
     );
 }
 
-function Report({ result, language }: { result: Result; language: Language }) {
+type ReportProps = { result: Result; language: Language; expiresAt: number };
+function Report({ result, language, expiresAt }: ReportProps) {
     const t = labels(language);
     const tr = language === "tr";
     const { days, highest, summary } = result;
@@ -474,7 +488,11 @@ function Report({ result, language }: { result: Result; language: Language }) {
                 {total(summary)}
                 <p>{t.status(result)}</p>
             </div>
-            <Download result={result} language={language} />
+            <Download
+                result={result}
+                language={language}
+                expiresAt={expiresAt}
+            />
             {summary.priced < summary.count && (
                 <strong>
                     {t.gaps} · {summary.count - summary.priced}{" "}
@@ -529,13 +547,7 @@ function DayRows({
     );
 }
 
-function Download({
-    result,
-    language,
-}: {
-    result: Result;
-    language: Language;
-}) {
+function Download({ result, language, expiresAt }: ReportProps) {
     const [state, set] = useState<"ready" | "busy" | "failed">("ready");
     const active = useRef<Result | null>(null);
     useEffect(() => {
@@ -552,7 +564,7 @@ function Download({
                 import("./sheet"),
             ]);
             const blob = await workbookBlob(costSheet(result, language));
-            if (active.current === result && fresh(result.checked))
+            if (active.current === result && performance.now() < expiresAt)
                 saveFile(blob, `pyracast-${result.period}.xlsx`);
             set("ready");
         } catch {

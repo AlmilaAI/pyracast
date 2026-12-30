@@ -12,6 +12,7 @@ from django.test.utils import CaptureQueriesContext
 
 from pyracast.epias import TIMEZONE
 from pyracast.market_rules import months
+from pyracast.market_rules.error_cost_reads import read_market_prices
 from pyracast.market_rules.months import reconcile_months
 from pyracast.metering.market_price_models import MarketPrice, MarketPriceFeed, SystemDirection
 
@@ -99,15 +100,19 @@ def test_independent_publications_repair_and_retry(
     replace = Path.replace
 
     def interrupt(self: Path, target: Path) -> Path:
+        assert not connection.in_atomic_block
         if target == file:
+            assert check.exists()
             raise OSError("interrupted")
         return replace(self, target)
 
+    previous_check = check.read_bytes()
     with monkeypatch.context() as patch:
         patch.setattr(Path, "replace", interrupt)
-        with pytest.raises(ExceptionGroup):
-            reconcile_months(NOW)
-    assert not check.exists()
+        for force in (False, True):
+            with pytest.raises(ExceptionGroup):
+                reconcile_months(NOW, force=force)
+            assert check.read_bytes() == previous_check
     assert json.loads(file.read_bytes())["rows"][0][2] == "surplus"
     assert json.loads(dec.read_bytes())["rows"][0][0] == "72.000000"
     file.write_text("damaged")
@@ -125,7 +130,72 @@ def test_independent_publications_repair_and_retry(
         for future in futures:
             future.result(timeout=15)
     assert json.loads(file.read_bytes())["rows"][0] == ["0.000000", "24.000000", "balanced"]
-    assert json.loads(file.read_bytes())["settled"]
+    assert not json.loads(file.read_bytes())["settled"]
     file.write_text("{}")
     reconcile_months(NOW + timedelta(days=17))
     assert len(json.loads(file.read_bytes())["rows"]) == 720
+
+
+def test_settlement_requires_all_three_series_and_review(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(settings, "PYRACAST_MARKET_RULES_DIR", str(tmp_path))
+    feed = MarketPriceFeed.objects.create(series="system_marginal", available_at=NOW)
+    file = tmp_path / "month-2026-11.json"
+    after = NOW + timedelta(days=17)
+
+    def settled(now: datetime = after) -> bool:
+        reconcile_months(now)
+        return bool(json.loads(file.read_bytes())["settled"])
+
+    feed.settled_month = START.date()
+    feed.save()
+    assert not settled()
+    hours = [START + timedelta(hours=i) for i in range(720)]
+    MarketPrice.objects.bulk_create(
+        [
+            MarketPrice(starts_at=hour, series=series, price=0, publication=1, first_seen_at=NOW)
+            for hour in hours
+            for series in ("day_ahead", "system_marginal")
+        ]
+    )
+    SystemDirection.objects.bulk_create(
+        [
+            SystemDirection(starts_at=hour, direction="short", publication=1, first_seen_at=NOW)
+            for hour in hours[:-1]
+        ]
+    )
+    assert not settled()
+    SystemDirection.objects.create(
+        starts_at=hours[-1], direction="balanced", publication=1, first_seen_at=NOW
+    )
+    assert not settled(NOW)
+    feed.settled_month = None
+    feed.save()
+    assert not settled()
+    feed.settled_month = START.date()
+    feed.save()
+    assert settled()
+
+
+def test_one_failed_query_does_not_poison_other_months(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(settings, "PYRACAST_MARKET_RULES_DIR", str(tmp_path))
+    monkeypatch.setattr(months, "_next_refresh", None)
+
+    def interrupted(start: datetime, stop: datetime) -> object:
+        if start == START:
+            with connection.cursor() as cursor:
+                cursor.execute("SELECT 1 / 0")
+        return read_market_prices(start, stop)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(months, "read_market_prices", interrupted)
+        with pytest.raises(ExceptionGroup) as failure:
+            months.refresh_months(NOW)
+    assert len(failure.value.exceptions) == 1
+    assert (tmp_path / "month-2026-12.json").exists()
+    assert not (tmp_path / "month-2026-11.json").exists()
+    months.refresh_months(NOW + timedelta(minutes=1))
+    assert (tmp_path / "month-2026-11.json").exists()

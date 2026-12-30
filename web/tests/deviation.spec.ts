@@ -1,3 +1,5 @@
+import { labels } from "../src/features/public-site/instruments/deviation/copy";
+import { costSheet } from "../src/features/public-site/instruments/deviation/sheet";
 import { instant } from "./support/test";
 import { expect, test } from "@playwright/test";
 import { readBundle } from "../src/lib/content/store";
@@ -58,8 +60,12 @@ test("isolated register, month integrity, dates, freshness and rule-only updates
         createHash("sha256").update(raw).digest("hex");
     const month = "2025-04";
     const now = new Date("2025-05-01T05:00:00Z");
-    function save(data: unknown, checked = now) {
-        const raw = JSON.stringify(data);
+    function save(data: object, checked = now) {
+        const payload = { ...data, checked: checked.toISOString() };
+        const raw = JSON.stringify({
+            ...payload,
+            checksum: hash(JSON.stringify(payload)),
+        });
         writeFileSync(join(temp, "month-2025-04.json"), raw);
         writeFileSync(
             join(temp, "month-2025-04.check"),
@@ -91,6 +97,14 @@ test("isolated register, month integrity, dates, freshness and rule-only updates
         const response = get();
         expect(response.headers.get("Cache-Control")).toContain("no-store");
         const first: MarketMonth = await response.json();
+        writeFileSync(
+            join(temp, "month-2025-04.check"),
+            JSON.stringify({ digest: "old", checked: now.toISOString() }),
+        );
+        expect(get().status).toBe(200);
+        expect(await get().json()).toMatchObject({
+            servedAt: now.toISOString(),
+        });
         expect(first.rows[719]).toEqual(["0", null, null]);
         expect(
             imbalanceRules(first.rules, "deficit", "2025-04-04"),
@@ -133,7 +147,13 @@ test("isolated register, month integrity, dates, freshness and rule-only updates
         save(data, new Date(now.getTime() - 900001));
         expect(get().status).toBe(503);
         save(data);
-        writeFileSync(join(temp, "month-2025-04.json"), "{}");
+        const path = join(temp, "month-2025-04.json");
+        writeFileSync(
+            path,
+            readFileSync(path, "utf8").replace('"1000"', '"2000"'),
+        );
+        expect(get().status).toBe(503);
+        writeFileSync(path, "{}");
         expect(get().status).toBe(503);
     } finally {
         process.env.PYRACAST_MARKET_RULES_DIR = before;
@@ -314,4 +334,48 @@ test("plain, stepped, cap, surplus debt, fault tiers and independent rounding", 
         hour("2026-11-01", ["1", null, "2"], ["0", null, null]).days[0]!
             .hours[0]!.gaps,
     ).toEqual(["plan", "smf", "direction"]);
+});
+
+test("rule status follows the applicable direction, plant, tier and settlement interval", () => {
+    const sample = market("2026-11");
+    const run = (id: string, plant: Plant = normal) => {
+        const rules = structuredClone(book);
+        for (const rule of rules[id]!) rule.isFinal = false;
+        return calculate({ ...sample, rules }, "2026-11-01", plant, new Map());
+    };
+    for (const code of [
+        "market.priceCeiling",
+        "imbalance.k.deficit",
+        "imbalance.l.deficit",
+        "imbalance.lowPriceThreshold",
+    ]) {
+        const result = run(code);
+        expect(labels("en").status(result)).toBe(
+            "Imbalance calculation not final",
+        );
+        expect(costSheet(result, "tr").facts?.rows).toContainEqual([
+            "Kural",
+            "Dengesizlik hesabı kesinleşmedi",
+        ]);
+    }
+    for (const code of [
+        "kupst.coefficient.licensed",
+        "kupst.tolerance.licensed",
+        "kupst.manyFaults",
+    ]) {
+        expect(labels("en").status(run(code))).toContain(
+            "KÜPST calculation not final",
+        );
+        expect(
+            labels("en").status(run(code, { kind: "storage" })),
+        ).not.toContain("not final");
+    }
+    expect(run("imbalance.k.surplus").provisional).toBe(false);
+    expect(run("kupst.coefficient.licensedManyFaults").provisional).toBe(false);
+    const quarter = calculate(market("2028-02"), "2028-02", normal, new Map());
+    expect(labels("en").status(quarter)).toContain("Quarter-hour settlement");
+    expect(costSheet(quarter, "tr").facts?.rows).toContainEqual([
+        "Kural",
+        "15 dakikalık uzlaştırma",
+    ]);
 });

@@ -14,7 +14,6 @@ export function DeviationPage({ language }: { language: Language }) {
             language={language}
             currentPath={deviationPath[language]}
             page="guide"
-            includeMotion={false}
         >
             <main className={styles.page} id="main-content" tabIndex={-1}>
                 <h1>{deviationTitle[language]}</h1>
