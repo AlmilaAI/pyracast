@@ -6,6 +6,8 @@ import numpy as np
 import pytest
 
 from pyracast.forecast_method.contract import DayForecast, MeterHour, MethodInput
+from pyracast.forecast_method.method import _validated_inputs
+from pyracast.shared_correction import pass_base
 from pyracast.shared_correction.alike_hours import AlikeHours, Read
 from pyracast.shared_correction.base_record import BaseRecord, InverterAcInService
 from pyracast.shared_correction.centre_light import CentreWeather
@@ -202,7 +204,7 @@ def test_only_the_days_from_the_first_other_bit_on_are_computed_again() -> None:
     assert asked == [0, 3, 0]
 
 
-@pytest.mark.parametrize("other", ["start", "light"])
+@pytest.mark.parametrize("other", ["start", "light", "members"])
 def test_days_that_share_no_first_row_are_computed_anew(other: str) -> None:
     alike, asked = AlikeHours(), list[int]()
     days = np.arange("2026-12-01", "2026-12-05", dtype="datetime64[D]").astype("datetime64[s]")
@@ -219,15 +221,48 @@ def test_days_that_share_no_first_row_are_computed_anew(other: str) -> None:
         return result
 
     made(days, blocks.copy(), blocks.copy())
-    changed = blocks[1:].copy()
+    changed = np.ones((3, 5, 12 if other == "members" else 10))
     changed[0, 0, 0] = 3.0
-    if other == "start":
-        result = made(days[1:], changed, blocks[1:].copy())
-    else:
-        result = made(days[:3], changed, blocks[1:].copy())
+    result = made(days[1:] if other == "start" else days[:3], changed, blocks[1:].copy())
 
-    np.testing.assert_array_equal(result, [102.0, 100.0, 100.0])
+    total = changed[1].sum() + 50
+    np.testing.assert_array_equal(result, [total + 2, total, total])
     assert asked == [0, 0]
+
+
+def test_of_many_calculations_the_last_ones_asked_for_are_kept() -> None:
+    alike, asked = AlikeHours(most_names=2), list[int]()
+    starts, days = _hours(2)
+    values = np.ones(len(starts))
+    for name in ("first", "second", "first", "third", "first", "second"):
+        read = Read(starts, (values.copy(),))
+        alike.made(name, None, days, read, _running(values, asked))
+
+    # The second one made room for the third.
+    assert asked == [0] * 4
+
+
+def test_of_many_days_the_last_ones_asked_for_are_kept(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(pass_base, "_MOST_BASE_DAYS", 2)
+    shared, computed = PassBase(), list[bytes]()
+
+    def ask(key: bytes) -> None:
+        shared.day_result(key, lambda: computed.append(key))
+
+    for key in (b"first", b"second", b"first", b"third", b"first", b"second"):
+        ask(key)
+
+    assert computed == [b"first", b"second", b"third", b"second"]
+
+
+def test_a_day_without_any_weather_history_is_judged_as_alone() -> None:
+    case = _as_of(_plain(), PASS[1])
+    without = BaseCase(replace(case.inputs, history=()))
+    shared = PassBase()
+    _forecast(_as_of(_plain(), PASS[0]), PASS[0], shared)
+
+    assert shared.validated(without.inputs) == PassBase().validated(without.inputs)
+    assert shared.validated(without.inputs) == _validated_inputs(without.inputs)
 
 
 def test_a_result_that_rests_on_something_else_is_computed_anew() -> None:

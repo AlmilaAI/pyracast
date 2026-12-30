@@ -51,13 +51,11 @@ class PassBase(SharedBase):
         if checked_for != self._checked_for:
             self._checked_for, self._checked = checked_for, {}
         history = {(run.member, run.day): run for run in inputs.history}
-        if not history or len(history) < len(inputs.history):
-            return _validated_inputs(inputs)
-        first = min(day for _, day in history)
+        first = min((day for _, day in history), default=None)
 
         def is_checked(key: tuple[Member, date], run: MemberRun) -> bool:
             held = self._checked.get(key)
-            return held is not None and held.asked is run and run.day > first
+            return held is not None and held.asked is run and run.day != first
 
         unchecked = tuple(run for key, run in history.items() if not is_checked(key, run))
         valid, starts = _validated_inputs(replace(inputs, history=unchecked))

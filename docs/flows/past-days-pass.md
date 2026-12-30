@@ -17,7 +17,8 @@ figure as if each day were calculated alone.
 1. A job begins with the day it was sent for and goes on with the due days of its request, newest
    first, without waiting for a message, for up to `LAST_START`.
 2. Each day is claimed, checked again and committed by itself. The next one is reserved before the
-   commit, so that the place is not given away in between.
+   commit, so that the place is not given away in between, and given back where the pass has to end
+   during that commit.
 3. The claim gives way to live forecasts and the morning rest before every day. Every
    `LOOK_FOR_OTHER_WORK` the pass also ends for a file, a forecast update or a customer who comes
    first. A [kept past](kept-past.md) waits for its end.
@@ -32,8 +33,10 @@ figure as if each day were calculated alone.
   `Read`. Readings that cannot simply be cut shorter are read afresh (`_Meter.until`).
 - **The day's own centre runs are chosen for each day:** they follow the rule of a target, and later
   days remember another run of the same date.
-- **Two requests never share.** A reading stored, taken back or deleted between two days is read by
-  the next.
+- **Two requests never share.** What is stored, taken back or deleted between two days is read by
+  the next: `_meter_state` marks the readings, and `row_versions` the weather centres' runs by day,
+  of which only the changed days are read again. A run can be published before the request was made
+  and stored after it.
 - **Memory follows the plant's record**, not the number of days: one result a name.
 - **A crash loses the day in hand alone**, and a worker told to stop ends after it (`DRAINING`).
 

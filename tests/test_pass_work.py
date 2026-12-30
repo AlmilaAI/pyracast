@@ -10,9 +10,10 @@ from django.utils import timezone
 
 from pyracast.accounts.authorization import Member as WorkspaceMember
 from pyracast.forecast_method.contract import Member, Site
+from pyracast.incidents.models import PlantIncident
 from pyracast.incidents.operations import create_incidents
 from pyracast.local_time import local_day_bounds
-from pyracast.metering.models import EpiasConnection
+from pyracast.metering.models import EpiasConnection, MeterEdition, MeterWithdrawal
 from pyracast.method_forecasts.centre_weather import read_source
 from pyracast.method_forecasts.inputs import Prepared, SharedWork, prepare
 from pyracast.method_forecasts.pass_work import PassWork
@@ -20,18 +21,20 @@ from pyracast.method_forecasts.retrospective_runtime import past_weather_site
 from pyracast.openmeteo.access import Mode
 from pyracast.plants.capacity import Row
 from pyracast.plants.models import (
+    MeasurementBasis,
     Plant,
     PlantConfiguration,
     PlantMethodFacts,
     ProductionObservation,
 )
+from pyracast.regions.models import Region
 from pyracast.weather_centres.models import CentreRun
 from pyracast.weather_centres.runs import Source, ensemble_run, morning_run, weathernext_runs
 from tests.support.centre_weather import keep, stored_run
 from tests.support.domain import System
 from tests.support.method_issues import capacity_of, enroll, neutral_plant
 from tests.support.production_changes import provider
-from tests.support.provisional_measurements import acquisition
+from tests.support.provisional_measurements import acquisition, published_acquisition
 from tests.support.retrospective import DAY, NOW, held_run
 
 pytestmark = pytest.mark.django_db(transaction=True)
@@ -39,6 +42,7 @@ pytestmark = pytest.mark.django_db(transaction=True)
 ONE_DAY, HOUR = timedelta(days=1), timedelta(hours=1)
 FIRST = DAY - 14 * ONE_DAY
 PASS = tuple(DAY - offset * ONE_DAY for offset in range(5))
+CAPACITY = Row(1, FIRST, 70, 92, 10, 70)
 BRIGHT: list[str | None] = [str(max(0, 60 - 9 * abs(hour - 12))) for hour in range(24)]
 
 
@@ -105,7 +109,7 @@ def morning(day: date) -> datetime:
 def held(monkeypatch: pytest.MonkeyPatch) -> Held:
     system, plant = neutral_plant(monkeypatch)
     at = NOW - HOUR
-    enroll(system, plant, monkeypatch, at=at, rows=(Row(1, FIRST, 70, 92),), with_feed=False)
+    enroll(system, plant, monkeypatch, at=at, rows=(CAPACITY,), with_feed=False)
     facts = PlantMethodFacts.objects.create(
         plant=plant,
         revision=2,
@@ -158,6 +162,47 @@ def reading_over_midnight(held: Held) -> None:
     held.enter(morning(PASS[3]) - HOUR / 2, 5)
 
 
+def planned_stop_in_which_the_plant_ran(held: Held) -> None:
+    with pytest.MonkeyPatch.context() as clock:
+        clock.setattr(timezone, "now", lambda: morning(PASS[4]))
+        held.stop(morning(PASS[4]) + 9 * HOUR, morning(PASS[1]) + 14 * HOUR)
+    assert PlantIncident.objects.get().planned
+
+
+def published_from_a_later_day_on(held: Held) -> None:
+    source = held.configuration, held.connection
+    published_acquisition(source, PASS[3], NOW - HOUR, value="9", minute=5)
+
+
+def published_hour_taken_back(held: Held) -> None:
+    published_from_a_later_day_on(held)
+    edition = MeterEdition.objects.get()
+    MeterWithdrawal.objects.create(
+        edition=edition,
+        starts_at=edition.period_start + 11 * HOUR,
+        ends_at=edition.period_start + 12 * HOUR,
+        notice_reference="notice-790",
+        notice_sha256="c" * 64,
+        reason="Recalled by operator",
+        effective_at=NOW - HOUR,
+        recorded_by=held.system.admin,
+    )
+
+
+def inverter_output(held: Held) -> None:
+    basis = MeasurementBasis.AC_GENERATION
+    PlantConfiguration.objects.filter(pk=held.configuration.pk).update(measurement_basis=basis)
+    held.configuration.refresh_from_db()
+    for offset in range(14):
+        held.enter(morning(FIRST + offset * ONE_DAY) + 12 * HOUR, 30 + offset)
+
+
+def west_of_utc(held: Held) -> None:
+    """There a day ends after the first weather run of the next UTC day."""
+    Region.objects.filter(pk=held.plant.region_id).update(timezone="America/Sao_Paulo")
+    held.plant.region.refresh_from_db()
+
+
 def later_reading_of_one_day(held: Held) -> None:
     held.snapshot(PASS[4], ["7"] * 24, minute=5)
 
@@ -175,6 +220,11 @@ def damaged_day(held: Held) -> None:
         quarters_entered,
         hour_without_two_quarters,
         reading_over_midnight,
+        planned_stop_in_which_the_plant_ran,
+        published_from_a_later_day_on,
+        published_hour_taken_back,
+        inverter_output,
+        west_of_utc,
         later_reading_of_one_day,
         damaged_day,
     ],
@@ -196,6 +246,14 @@ def test_every_day_of_a_pass_reads_and_records_what_it_would_alone(
         assert together.inputs.history
         seen.add(str(alone.manifest["meter_sha256"]))
     assert len(seen) > 2
+
+
+def test_a_day_newer_than_the_last_one_reads_its_own_records(held: Held) -> None:
+    work = PassWork(held.plant.pk)
+    work.start()
+    for day in (PASS[2], PASS[0]):
+        work.next_day()
+        assert held.read(day, work) == held.read(day, None)
 
 
 def test_a_reading_stored_between_two_days_is_read_by_the_next(held: Held) -> None:

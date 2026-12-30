@@ -17,10 +17,8 @@ from django.db.models.functions import TruncHour
 from pyracast.epias import TIMEZONE
 from pyracast.forecast_method.contract import Member, MemberRun, MeterHour, Site
 from pyracast.forecast_method.weather_selection import RunSummary, hours_on
-from pyracast.incidents.evidence import IncidentEvidence, pinned_incidents
 from pyracast.metering.models import EpiasSnapshot, MeterWithdrawal
-from pyracast.plants.measurement_policy import MEASUREMENT_POLICY
-from pyracast.plants.measurements import MeterHourPolicy, PairedReadings
+from pyracast.plants.measurements import PairedReadings
 from pyracast.plants.models import PlantCapacity, ProductionObservation
 from pyracast.shared_correction.pass_base import PassBase
 from pyracast.update_clock import morning_reference
@@ -77,17 +75,10 @@ class _Meter:
 
     def until(self, window: MeterWindow) -> MeterRead | None:
         """None where the older window would not simply hold less, so that it is read itself."""
-        if window == self.window:
-            return self.read
-        if (window.start, window.cutoff) != (self.window.start, self.window.cutoff) or (
-            window.end > self.window.end
-        ):
+        if replace(window, end=self.window.end) != self.window or window.end > self.window.end:
             return None
         end, last_day = window.end, (window.end - _TICK).astimezone(TIMEZONE).date()
         if not self._is_cut_at_any_midnight or end.astimezone(TIMEZONE).time() != time.min:
-            return None
-        if any(row.starts_at < end and (row.ends_at or end) > end for row in self._plans):
-            # The readings of its later hours say which part of a planned stop took place.
             return None
         rows, _, evidence = self.read
         if evidence.snapshot_ids and not any(
@@ -114,22 +105,12 @@ class _Meter:
 
     @cached_property
     def _is_cut_at_any_midnight(self) -> bool:
+        """Whether no reading lies in two hours, and no snapshot fills withdrawn hours of another.
+        Each hour of a planned stop is judged by its own readings."""
         _, _, evidence = self.read
-        plain = (
-            self.asked.snapshot_ids is None
-            and self.asked.policy == MEASUREMENT_POLICY
-            and self.asked.meter_policy == MeterHourPolicy.COMPLETE_HOURS
-        )
-        if not plain or evidence.withdrawal_ids:
-            return False
         entered = ProductionObservation.objects.filter(plant_id=self.plant_id)
         within_an_hour = entered.filter(ends_at__lte=TruncHour("starts_at") + _HOUR)
-        return within_an_hour.count() == entered.count()
-
-    @cached_property
-    def _plans(self) -> tuple[IncidentEvidence, ...]:
-        revisions = list(self.asked.incident_revision_ids or ())
-        return tuple(row for row in pinned_incidents(self.plant_id, revisions) if row.planned)
+        return not evidence.withdrawal_ids and within_an_hour.count() == entered.count()
 
     @cached_property
     def _snapshots(self) -> dict[int, tuple[date, bool]]:
@@ -169,9 +150,10 @@ class _Catalogue:
     slot: datetime
     rows: tuple[RunSummary, ...]
 
-    def at(self, oldest: datetime, slot: datetime) -> tuple[RunSummary, ...] | None:
-        if oldest < self.oldest or slot > self.slot:
-            return None
+    def holds(self, oldest: datetime, slot: datetime) -> bool:
+        return self.oldest <= oldest and slot <= self.slot
+
+    def between(self, oldest: datetime, slot: datetime) -> tuple[RunSummary, ...]:
         return tuple(row for row in self.rows if oldest <= row.first_hour <= slot)
 
 
@@ -259,16 +241,12 @@ class PassWork(SharedWork):
     def visible_weather_snapshot(
         self, site: WeatherSite, *, as_of: datetime, weather_ids: list[int] | None = None
     ) -> tuple[RunSummary, ...]:
-        if weather_ids is not None:
-            return super().visible_weather_snapshot(site, as_of=as_of, weather_ids=weather_ids)
-        asked = (site.point, site.mode, as_of)
+        asked = (site.point, site.mode, as_of, weather_ids)
         oldest = oldest_visible_run(site)
         held = self._catalogue
-        if held is not None and held.asked == asked:
-            seen = held.at(oldest, site.slot)
-            if seen is not None:
-                return seen
-        rows = visible_weather_snapshot(site, as_of=as_of)
+        if held is not None and held.asked == asked and held.holds(oldest, site.slot):
+            return held.between(oldest, site.slot)
+        rows = visible_weather_snapshot(site, as_of=as_of, weather_ids=weather_ids)
         self._catalogue = _Catalogue(asked, oldest, site.slot, rows)
         # The choices rest on these rows.
         self._choices.clear()
@@ -277,9 +255,7 @@ class PassWork(SharedWork):
     def shared_weather(
         self, site: WeatherSite, *, as_of: datetime, weather_ids: list[int] | None = None
     ) -> tuple[tuple[RunSummary, ...], SharedWeather]:
-        if weather_ids is not None:
-            return super().shared_weather(site, as_of=as_of, weather_ids=weather_ids)
-        rows = self.visible_weather_snapshot(site, as_of=as_of)
+        rows = self.visible_weather_snapshot(site, as_of=as_of, weather_ids=weather_ids)
         zone, morning = site.plant.timezone, morning_reference(site.slot)
         weather = _PassWeather(
             site.plant.site,
