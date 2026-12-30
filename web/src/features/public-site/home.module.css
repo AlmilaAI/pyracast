@@ -12,7 +12,7 @@
 .hero {
     position: relative;
     isolation: isolate;
-    --strip: 152px;
+    --strip: 134px;
 }
 .canvas {
     position: absolute;
@@ -88,13 +88,13 @@
 .bar {
     background: var(--solar-strip, var(--forest));
     border-bottom: 1px solid var(--rule);
-    height: var(--strip);
+    min-height: var(--strip);
     display: grid;
 }
 .row {
     display: grid;
     grid-template-columns: auto 1fr auto;
-    grid-template-rows: auto auto auto;
+    grid-template-rows: auto auto;
     column-gap: 3%;
     row-gap: var(--space-1);
     align-items: center;
@@ -126,8 +126,7 @@
     font-weight: 650;
     cursor: pointer;
 }
-.rd [data-place] > span:first-child,
-.row > [data-physics-readout] {
+.rd [data-place] > span:first-child {
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
@@ -390,7 +389,7 @@
 .mnt,
 .choices {
     display: flex;
-    align-items: center;
+    align-items: stretch;
     gap: var(--space-1);
 }
 .mnt button,
@@ -401,11 +400,29 @@
     flex: 1;
     white-space: nowrap;
 }
+.mnt button {
+    position: relative;
+    flex: 1 0 auto;
+}
+.mnt .sr {
+    left: 50%;
+    top: 50%;
+}
+.rd button:focus-visible,
+.mnt button:focus-visible {
+    outline-color: var(--amber);
+}
 .choices button {
     padding: 0 var(--space-5);
 }
 .mnt [data-wide] {
     font-weight: 500;
+}
+.mnt [data-lead] {
+    margin-inline-start: var(--space-1-5);
+    font-size: max(0.75rem, 12px);
+    font-weight: 400;
+    color: var(--muted);
 }
 .choices [aria-pressed="true"] {
     color: var(--cream);
@@ -417,11 +434,8 @@
     background: var(--amber);
     border-color: var(--amber);
 }
-.row > [data-physics-readout] {
-    grid-column: 1/-1;
-    font-size: max(0.76rem, 12px);
-    line-height: 1.25;
-    color: var(--muted);
+.mnt [aria-pressed="true"] [data-lead] {
+    color: var(--teal-802);
 }
 .home h2 {
     font-size: clamp(2.2rem, 3.75vw, 4.1rem);
@@ -523,6 +537,22 @@
 .vision p {
     margin-top: var(--space-4);
 }
+@media (max-width: 1360px) {
+    .mnt button {
+        display: inline-flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: flex-start;
+        padding-block: var(--space-1-5);
+        line-height: 1.15;
+    }
+    .mnt:not(:has([data-lead])) button {
+        justify-content: center;
+    }
+    .mnt [data-lead] {
+        margin-inline-start: 0;
+    }
+}
 @media (max-width: 1160px) {
     .row {
         column-gap: 2%;
@@ -556,7 +586,7 @@
 }
 @media (max-width: 900px) {
     .hero {
-        --strip: 224px;
+        --strip: 188px;
     }
     .row {
         grid-template-columns: auto auto auto;
@@ -609,25 +639,23 @@
         margin-top: var(--space-3);
     }
     .hero {
-        --strip: 228px;
+        --strip: 192px;
+    }
+    .bar {
+        padding-block: var(--space-2);
     }
     .row {
         grid-template-columns: minmax(0, 1fr) auto;
-        grid-template-rows: 44px 96px 20px 32px;
+        grid-template-rows: minmax(44px, auto) 96px minmax(20px, auto);
         row-gap: var(--space-2);
         font-size: 0.86rem;
     }
-    .row > [data-physics-readout] {
-        white-space: normal;
-        overflow: visible;
-        text-overflow: clip;
-        line-height: 1.28;
-    }
     .rd {
-        gap: var(--space-1-5);
+        gap: var(--space-1);
+        flex-wrap: wrap;
     }
     .rd [data-place] {
-        max-width: 24vw;
+        max-width: clamp(72px, 21vw, 11em);
         padding: 0 var(--space-2);
         font-size: max(0.8rem, 12px);
     }
@@ -642,6 +670,7 @@
     .mnt {
         grid-column: 2;
         grid-row: 1;
+        align-self: start;
     }
     .rd button,
     .mnt button {
@@ -653,7 +682,7 @@
         font-size: max(0.76rem, 12px);
     }
     .rd time {
-        font-size: 1.18rem;
+        font-size: 1.08rem;
     }
     .axis {
         display: grid;
@@ -712,7 +741,9 @@
     }
     .mnt button {
         flex: 0 0 auto;
-        padding: 0 var(--space-2-5);
+        padding: var(--space-1-75) var(--space-2);
+        font-size: max(0.8125rem, 13px);
+        line-height: 1.12;
     }
     .home {
         font-size: 1rem;
@@ -740,17 +771,13 @@
     }
 }
 @media (max-width: 370px) {
-    .row > [data-physics-readout] {
-        margin-inline: calc(-1 * var(--space-2));
-        letter-spacing: -0.04em;
-    }
     .out small {
         align-self: center;
         line-height: 1.15;
     }
     .mnt button,
     .rd button {
-        padding: 0 var(--space-1-5);
+        padding-inline: var(--space-1-5);
     }
     .rd {
         gap: var(--space-1);

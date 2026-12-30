@@ -1217,6 +1217,7 @@ test("Ctrl+K indexes Comparison and eligible Error cost for active plant while r
     );
 
     const openSwitcher = async () => {
+        await expect(page.locator(".pyra-cmd-trigger")).toBeVisible();
         await page.keyboard.press("Control+k");
         const switcher = page.locator("dialog[data-quick-switcher]");
         await expect(switcher).toBeVisible();
@@ -1393,6 +1394,7 @@ test("Ctrl+K merges active plant latest revision after regime save even when /si
     );
 
     const openSwitcher = async () => {
+        await expect(page.locator(".pyra-cmd-trigger")).toBeVisible();
         await page.keyboard.press("Control+k");
         const switcher = page.locator("dialog[data-quick-switcher]");
         await expect(switcher).toBeVisible();
