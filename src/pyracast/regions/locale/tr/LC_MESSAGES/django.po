@@ -138,8 +138,8 @@ msgstr[1] "%(count)s gün boş kalır: canlı tahminleri kullanılamıyor"
 #, python-format
 msgid "%(count)s day stays. %(reason)s:"
 msgid_plural "%(count)s days stay. %(reason)s:"
-msgstr[0] "%(count)s gün kalır. %(reason)s:"
-msgstr[1] "%(count)s gün kalır. %(reason)s:"
+msgstr[0] "%(count)s gün silinmez. %(reason)s:"
+msgstr[1] "%(count)s gün silinmez. %(reason)s:"
 
 #, python-format
 msgid "%(count)s day was calculated by the present method."
@@ -1821,7 +1821,7 @@ msgid "Delete the draft"
 msgstr "Taslağı sil"
 
 msgid "Delete the estimate first"
-msgstr "Önce sonradan hesaplanan tahmin silinmeli"
+msgstr "Önce sonradan hesaplanan tahmini silin"
 
 #, python-format
 msgid "Delete the estimate of %(count)s day"
@@ -1848,8 +1848,7 @@ msgstr "Silinen santraller"
 
 msgid "Deleted. To calculate these days again, use “Only certain days”."
 msgstr ""
-"Silindi. Bu günleri yeniden hesaplamak için “Yalnız belirli günler”i "
-"kullanın."
+"Silindi. Bu günleri “Yalnız belirli günler” ile yeniden hesaplayabilirsiniz."
 
 msgid "Delivery"
 msgstr "Gönderim"

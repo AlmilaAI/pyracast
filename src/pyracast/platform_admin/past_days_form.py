@@ -6,7 +6,8 @@ from django.utils import formats
 from django.utils.translation import gettext as _
 from django.utils.translation import gettext_lazy, ngettext
 
-from pyracast.method_forecasts.retrospective import MAX_UNITS, Period
+from pyracast.method_forecasts import retrospective as selections
+from pyracast.method_forecasts.retrospective import Period
 
 DATE_FORMAT = "j M Y"
 
@@ -49,10 +50,14 @@ class PastDaysForm(forms.Form):
         if first is not None and last is not None:
             if first > last:
                 self.add_error("last_day", _("The last day must not be before the first day."))
-            elif (last - first).days + 1 > MAX_UNITS:
+            elif (last - first).days + 1 > selections.MAX_UNITS:
                 self.add_error(
                     "last_day",
-                    ngettext("Choose up to %(days)s day.", "Choose up to %(days)s days.", MAX_UNITS)
-                    % {"days": MAX_UNITS},
+                    ngettext(
+                        "Choose up to %(days)s day.",
+                        "Choose up to %(days)s days.",
+                        selections.MAX_UNITS,
+                    )
+                    % {"days": selections.MAX_UNITS},
                 )
         return values

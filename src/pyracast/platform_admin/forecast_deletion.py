@@ -192,7 +192,7 @@ class _Page:
     def choose_again(self, refusal: str = "") -> HttpResponse:
         if refusal:
             self.days.add_error(None, refusal)
-        return self.respond({"days_form": self.days}, 400)
+        return self.respond({"days_form": self.days}, 400 if self.days.is_bound else 200)
 
     def press(
         self, form: forms.Form, delete: Callable[[dict[str, Any]], RetrospectiveRequest | None]
@@ -234,7 +234,7 @@ def _open(
         raise Http404
     if (days := span(plant, timezone.now())) is None:
         return redirect(_page_url(region_id))
-    form = PastDaysForm(request.GET, period=_period(days))
+    form = PastDaysForm(request.GET or None, period=_period(days))
     page = _Page(request, site, title, plant, form)
     return page if form.is_valid() else page.choose_again()
 

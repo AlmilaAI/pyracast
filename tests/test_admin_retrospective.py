@@ -318,7 +318,7 @@ def test_the_form_is_available_until_every_day_is_saved(
     inputs = Controls(html).inputs
     if case == "all_held":
         assert "No days left to calculate." in html
-        assert "first_day" not in inputs
+        assert "expected_facts" not in inputs
         assert "Start calculation" not in html
         response = client.post(url, body(FIRST, FIRST, facts=facts))
         assert response.status_code == 302
@@ -891,7 +891,10 @@ def test_page_fragment_and_preview_do_not_add_queries_for_large_calculations(
                 if 'FROM "method_forecasts_retrospectiveunit"' in query["sql"]
             ]
             assert all(
-                any(marker in sql for marker in ("LIMIT ", "EXTRACT(", "not_computed"))
+                any(
+                    marker in sql
+                    for marker in ("LIMIT ", "EXTRACT(", "not_computed", "live_deleted")
+                )
                 for sql in unit_queries
             )
     assert counts[:3] == counts[3:]

@@ -158,6 +158,9 @@ PAGES = (
     ("workspace_retrospective", ("region_id",), 200),
     ("workspace_retrospective_progress", ("region_id",), 200),
     ("workspace_retrospective_preview", ("region_id",), 200),
+    # A plant without a past forecast has nothing to delete.
+    ("workspace_delete_estimates", ("region_id",), 302),
+    ("workspace_delete_live_forecasts", ("region_id",), 302),
     ("workspace_tenants", (), 200),
     ("workspace_tenant_new", (), 200),
     ("workspace_tenant", ("tenant_id",), 200),
