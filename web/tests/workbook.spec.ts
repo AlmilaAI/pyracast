@@ -22,6 +22,14 @@ import {
     unlicensed800KwUnits,
 } from "./support/workspace";
 
+import { costSheet } from "../src/features/public-site/instruments/deviation/sheet";
+import {
+    assumedPlant,
+    calculate,
+} from "../src/features/public-site/instruments/deviation/model";
+import { readBundle } from "../src/lib/content/store";
+import type { PriceRow } from "../src/lib/market-month";
+
 type Schemas = components["schemas"];
 type Day = {
     timezone: string;
@@ -632,3 +640,76 @@ for (const language of ["en", "tr"] as const) {
         );
     });
 }
+
+for (const language of ["en", "tr"] as const)
+    test(`deviation workbook round trip ${language}`, async () => {
+        const rows = Array<PriceRow>(744).fill(["1000", "1000", "deficit"]);
+        rows[1] = ["1000", null, "balanced"];
+        const result = calculate(
+            {
+                month: "2027-01",
+                settled: false,
+                checked: "2027-02-01T01:00:00Z",
+                rows,
+                rules: readBundle().ruleData.rules,
+            },
+            assumedPlant,
+            new Map([
+                [0, ["2", "3", "1"]],
+                [1, ["2", "2", "1"]],
+            ]),
+        );
+        const bytes = Buffer.from(
+            await (
+                await workbookBlob(costSheet(result, language))
+            ).arrayBuffer(),
+        );
+        const sample = `${samples}/deviation-${language}.xlsx`;
+        if (test.info().config.updateSnapshots === "all")
+            await writeFile(sample, bytes);
+        expect(parts(bytes)).toEqual(parts(await readFile(sample)));
+        const hours = await sheetRows(bytes);
+        expect(hours[0]).toEqual(
+            language === "tr"
+                ? [
+                      "Tarih",
+                      "Saat",
+                      "Satış (MWh)",
+                      "KGÜP (MWh)",
+                      "Üretim (MWh)",
+                      "Satıştan sapma (TL)",
+                      "Plandan sapma (TL)",
+                      "Toplam (TL)",
+                      "Eksik",
+                  ]
+                : [
+                      "Date",
+                      "Hour",
+                      "Sale (MWh)",
+                      "KGÜP (MWh)",
+                      "Output (MWh)",
+                      "Deviation from sale (TL)",
+                      "Deviation from plan (TL)",
+                      "Total (TL)",
+                      "Missing",
+                  ],
+        );
+        expect(hours[1]!.slice(2, 8)).toEqual([2, 3, 1, 60, 88, 148]);
+        expect(hours[2]!.slice(5)).toEqual([
+            null,
+            null,
+            null,
+            language === "tr" ? "SMF yayımlanmadı" : "SMF not published",
+        ]);
+        const facts = await sheetRows(bytes, 2);
+        expect(
+            facts.flatMap(([label, value]) =>
+                value === 148 ? [String(label).split(" · ")[0]] : [],
+            ),
+        ).toEqual(["2027-01", "2027-01-01"]);
+        expect(facts.flat()).toContain(
+            language === "tr"
+                ? "Dengesizlik hesabı kesinleşmedi"
+                : "Imbalance calculation not final",
+        );
+    });

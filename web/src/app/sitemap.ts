@@ -1,4 +1,5 @@
 import type { MetadataRoute } from "next";
+import { deviationPath, deviationLanguages } from "@/lib/deviation-metadata";
 import { languages } from "@/i18n/language";
 import dataSources from "@/features/public-site/data-sources.json";
 import { legalCopy } from "@/features/public-site/legal-copy";
@@ -98,6 +99,10 @@ export default function sitemap(): MetadataRoute.Sitemap {
         },
     }));
     const market = [
+        ...languages.map((language) => ({
+            url: siteOrigin + deviationPath[language],
+            alternates: { languages: deviationLanguages },
+        })),
         ...Object.values(marketPages).map(({ path, updated }) => ({
             url: `${siteOrigin}${path}`,
             lastModified: path === guideListPath ? indexUpdated : updated,

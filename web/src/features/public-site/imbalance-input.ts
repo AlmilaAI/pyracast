@@ -44,9 +44,9 @@ export function readImbalanceHour(
         if ("problem" in read) problems[field] = read.problem;
         else values[field] = read.value;
     }
-    if (rules && !problems.dayAheadPrice && !problems.systemMarginalPrice) {
+    if (rules) {
         for (const invalid of invalidPrices(values, rules, balanced))
-            problems[invalid] = "priceOutOfRange";
+            problems[invalid] ??= "priceOutOfRange";
     }
     return Object.keys(problems).length ? { problems } : { values };
 }

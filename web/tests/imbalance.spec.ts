@@ -600,6 +600,25 @@ test("imbalance input validation enforces legal price bounds and Turkish number 
             systemMarginalPrice: "priceOutOfRange",
         },
     });
+    // Each price is judged on its own, also while the other is still missing.
+    for (const [field, other] of [
+        ["systemMarginalPrice", "dayAheadPrice"],
+        ["dayAheadPrice", "systemMarginalPrice"],
+    ] as const)
+        expect(
+            readImbalanceHour(
+                {
+                    soldMwh: "10",
+                    producedMwh: "8",
+                    dayAheadPrice: "",
+                    systemMarginalPrice: "",
+                    [field]: "9999",
+                },
+                rules,
+            ),
+        ).toEqual({
+            problems: { [other]: "missing", [field]: "priceOutOfRange" },
+        });
 });
 
 const texts = (value: unknown): string[] =>
