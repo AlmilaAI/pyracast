@@ -1,6 +1,6 @@
 "use client";
 import type { PlantScope } from "@/lib/api";
-import { useApiQuery, type Loaded } from "@/lib/api/query";
+import { cadence, useApiQuery, type Loaded } from "@/lib/api/query";
 import { resourceState } from "@/ui/resource-state";
 import {
     comparisonForecastTotal,
@@ -28,6 +28,20 @@ export type PastDayComparison =
           resource: Pick<Loaded<Performance>, "error" | "retry">;
       };
 
+export const PERFORMANCE =
+    "/api/tenants/{tenant_id}/regions/{region_id}/plants/{plant_id}/performance/";
+
+export function pastDayRequest(
+    scope: PlantScope,
+    date: string,
+    forecastInterval: number,
+) {
+    return {
+        options: { path: scope, query: { start_date: date, end_date: date } },
+        cacheKey: [forecastInterval],
+    };
+}
+
 export function usePastDayComparison(
     scope: PlantScope,
     date: string,
@@ -35,14 +49,13 @@ export function usePastDayComparison(
     enabled: boolean,
     poll: number | false,
 ): Loaded<Performance> | undefined {
-    const resource = useApiQuery(
-        "/api/tenants/{tenant_id}/regions/{region_id}/plants/{plant_id}/performance/",
-        {
-            path: scope,
-            query: { start_date: date, end_date: date },
-        },
-        { enabled, poll, cacheKey: [forecastInterval] },
-    );
+    const { options, cacheKey } = pastDayRequest(scope, date, forecastInterval);
+    const resource = useApiQuery(PERFORMANCE, options, {
+        enabled,
+        poll,
+        staleTime: cadence.steady,
+        cacheKey,
+    });
     // A disabled query still hands out its stored answer; a chosen version must not be given it.
     return enabled ? resource : undefined;
 }

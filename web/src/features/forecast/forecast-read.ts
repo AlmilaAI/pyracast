@@ -12,7 +12,10 @@ export type ForecastRequest = {
     forecastId?: number;
 };
 
-export type ForecastQuery = ForecastRequest & { poll: PollCadence<Forecast> };
+export type ForecastQuery = ForecastRequest & {
+    poll: PollCadence<Forecast>;
+    staleTime?: number;
+};
 
 export function forecastRequest({
     scope,
@@ -33,9 +36,14 @@ export function forecastRequest({
 }
 
 export function useForecastRead(
-    { poll, ...request }: ForecastQuery,
+    { poll, staleTime, ...request }: ForecastQuery,
     enabled = true,
 ): Loaded<Forecast> {
     const { options, cacheKey } = forecastRequest(request);
-    return useApiQuery(FORECAST, options, { poll, enabled, cacheKey });
+    return useApiQuery(FORECAST, options, {
+        poll,
+        enabled,
+        staleTime,
+        cacheKey,
+    });
 }

@@ -124,6 +124,8 @@ type Polling<T = unknown> = {
     poll?: PollCadence<T>;
     enabled?: boolean;
     pauseAutomaticRefresh?: boolean;
+    // For how long a stored answer is shown without being read again; a change still reads it again.
+    staleTime?: number;
     cacheKey?: readonly unknown[];
 };
 
@@ -251,6 +253,7 @@ function useLoaded<T>(
         poll = false,
         enabled = true,
         pauseAutomaticRefresh = false,
+        staleTime,
     }: Omit<Polling<T>, "cacheKey">,
 ): Loaded<T> {
     const client = useQueryClient();
@@ -258,6 +261,7 @@ function useLoaded<T>(
         queryKey,
         enabled,
         queryFn,
+        ...(staleTime === undefined ? {} : { staleTime }),
         ...(pauseAutomaticRefresh
             ? { refetchOnWindowFocus: false, refetchOnReconnect: false }
             : {}),
@@ -357,6 +361,17 @@ export function prefetchList<P extends ListPath>(
     const query = listQuery(owner, path, options);
     if (client.getQueryState(query.queryKey)) return;
     void client.query<Stored<Answer<P, "get">>>(query).catch(() => {});
+}
+
+// Reads what a screen not shown yet will ask for, unless its answer is held; false when that failed.
+export function readAhead(
+    client: QueryClient,
+    read: ReadOptions<unknown>,
+): Promise<boolean> {
+    return client
+        .query<Stored<unknown>>({ ...read, staleTime: Infinity })
+        .then(() => true)
+        .catch(() => false);
 }
 
 export function readListOnce<P extends ListPath>(
