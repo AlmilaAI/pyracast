@@ -19,6 +19,7 @@ import {
 } from "./comparison-figures";
 import { MissingCell } from "./comparison-scores";
 import { HourToggle } from "./hour-toggle";
+import "./comparison.css";
 
 type Clock = (value: Instant) => string;
 type FlashState = { key: string; phase: "peak" | "fade" } | null;

@@ -33,6 +33,7 @@ import { ComparisonPeriod } from "./comparison-period";
 import { ErrorCard, ComparisonMonths, useCoverage } from "./comparison-scores";
 import { DailyComparison } from "./daily-comparison";
 import { ForecastTimeControl } from "./forecast-time";
+import "./comparison.css";
 
 function answerKey(data: Performance, forecastInterval: number) {
     return `${data.start_date}/${data.end_date}/${data.forecast_time ?? ""}/${displayUnitsKey(data.display_units)}/${forecastInterval}`;
