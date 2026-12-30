@@ -28,11 +28,14 @@ import {
     type StoredDraft,
 } from "./registration-draft";
 
-const TomorrowFile = dynamic(() =>
-    import("./tomorrow-file").then(
-        (module) => module.TomorrowFile,
-        sectionUnavailable,
-    ),
+const TomorrowFile = dynamic(
+    () =>
+        import("./tomorrow-file").then(
+            (module) => module.TomorrowFile,
+            sectionUnavailable,
+        ),
+    // Without a fallback of its own the whole page would wait for this code.
+    { loading: () => null },
 );
 const PlantOnboarding = dynamic(() =>
     import("./plant-onboarding").then(

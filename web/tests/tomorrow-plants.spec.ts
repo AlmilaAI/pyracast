@@ -665,6 +665,40 @@ test("without any forecast there is no file to offer", async ({ page }) => {
     await expect(page.getByRole("button", { name: FILE })).toHaveCount(0);
 });
 
+test("the plants stand on the page before the code of the download has arrived", async ({
+    page,
+}) => {
+    await serve(
+        page,
+        [site(11, "East"), site(12, "West")],
+        new Map<number, Reply>([
+            [11, forecast([4])],
+            [12, forecast([2])],
+        ]),
+    );
+    const released = Promise.withResolvers<void>();
+    let held = false;
+    await page.route("**/_next/static/**/*.js", async (route) => {
+        const response = await route.fetch();
+        const body = await response.text();
+        if (body.includes("portfolio-file")) {
+            held = true;
+            await released.promise;
+        }
+        await route.fulfill({ response, body });
+    });
+    await page.goto("/app/w/1/");
+    await expect(
+        page.getByRole("heading", { name: "Plants", level: 1 }),
+    ).toBeVisible();
+    await expect(line(page, "East")).toContainText("4.00 MWh");
+    await expect(line(page, "West")).toContainText("2.00 MWh");
+    expect(held).toBe(true);
+    await expect(page.getByRole("button", { name: FILE })).toHaveCount(0);
+    released.resolve();
+    await expect(page.getByRole("button", { name: FILE })).toBeEnabled();
+});
+
 test("all-plants tomorrow Excel stays disabled while a plant updates and marks a late or offline one", async ({
     page,
 }) => {
