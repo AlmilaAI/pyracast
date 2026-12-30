@@ -121,7 +121,7 @@ def _call(
     if not ptf.hours and decision.limit is not None:
         decision = Decision(None, "no complete final price day")
     if decision.limit is not None and (not ac or not isfinite(ac) or ac <= 0):
-        decision = Decision(None, "no panel-only inverter capacity")
+        decision = Decision(None, "no panel-only capacity")
     site = data.configurations[-1]
     light = (
         daylight_window(day, site.timezone, site.latitude, site.longitude).windows

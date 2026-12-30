@@ -6,7 +6,11 @@ from decimal import Decimal
 from enum import StrEnum
 from math import fsum, isfinite
 
+# Kept with every stop the rule expects; any change of the rule changes this name.
+RULE_VERSION = "price-stops-1"
 LAG = timedelta(days=2)
+# TL/MWh. No limit is learned from dearer hours, so none is ever above it.
+HIGHEST_LIMIT = 300
 
 
 class Pay(StrEnum):
@@ -112,7 +116,7 @@ class History:
             or row.day < self._first + LAG
             or not row.sun > 10
             or row.price is None
-            or not 0 <= row.price <= 300
+            or not 0 <= row.price <= HIGHEST_LIMIT
         ):
             return
         sample = Sample(row.day, row.price, Decimal(str(row.mwh)) <= _fraction(row.ac_mw))
