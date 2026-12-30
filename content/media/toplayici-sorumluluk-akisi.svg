@@ -49,7 +49,7 @@
   <text x="119" y="419" text-anchor="middle" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif" font-size="15.5" font-weight="700" fill="#11696d">GÖP ve GİP (EPİAŞ)</text>
   <text x="42" y="454" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif" font-size="14.5" font-weight="700" fill="#172f2a">G−1 12:30</text>
   <text x="42" y="472" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif" font-size="13.5" fill="#465c57">GÖP teklif kapanışı</text>
-  <text x="42" y="496" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif" font-size="14.5" font-weight="700" fill="#172f2a">G−1 17:00</text>
+  <text x="42" y="496" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif" font-size="14.5" font-weight="700" fill="#172f2a">Son iş günü 17:00</text>
   <text x="42" y="514" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif" font-size="13.5" fill="#465c57">İkili anlaşma onayı</text>
   <text x="42" y="538" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif" font-size="14.5" font-weight="700" fill="#172f2a">S−60 dk · GİP kapanış</text>
 
@@ -70,7 +70,7 @@
   <rect x="430" y="418" width="182" height="12" fill="#fae8c8" />
   <text x="521" y="419" text-anchor="middle" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif" font-size="15.5" font-weight="700" fill="#854f00">DBP (EPİAŞ · 2027)</text>
   <text x="444" y="454" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif" font-size="14.5" font-weight="700" fill="#854f00">Kural olarak ≤ 1 saat</text>
-  <text x="444" y="472" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif" font-size="13" fill="#5e3a00">Gece/tatil dâhil (md. 7/2 saklı)</text>
+  <text x="444" y="472" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif" font-size="13" fill="#5e3a00">Gece ve tatil dâhil</text>
   <text x="444" y="496" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif" font-size="14" font-weight="700" fill="#172f2a">≥ 30 MW / ≥ 50 MW</text>
   <text x="444" y="514" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif" font-size="13" fill="#465c57">Tesis / portföy değişimi</text>
   <text x="444" y="538" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif" font-size="12.5" font-weight="600" fill="#854f00">Eşik altı dâhilî bilgi + YEK-G</text>
