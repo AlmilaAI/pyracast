@@ -771,7 +771,11 @@ test("mobile 390px and desktop 1440px home keep layout, 15:30 plan, soft-snap, m
     expect(activeAnims).toBe(0);
 
     // Mobile buttons and menu toggle meet 44x44px target size.
-    for (const name of ["Now", "Fixed", "Tracker"]) {
+    for (const name of [
+        "Now",
+        "Fixed",
+        "Horizontal tracker, 17% more a year",
+    ]) {
         const box = (await page
             .getByRole("button", { name, exact: true })
             .boundingBox())!;
@@ -1173,7 +1177,7 @@ test("DayAxis and ComparisonExample use directionless 400ms settle-wash, preserv
     );
     let expectedStripCount = 2;
     let nightStripWashBg = "";
-    for (const buttonPattern of [/^Sabit/, /takipçi$/i] as const) {
+    for (const buttonPattern of [/^Sabit/, /takipçi/i] as const) {
         const label = String(buttonPattern);
         await strip.getByRole("button", { name: buttonPattern }).click();
         expectedStripCount += 1;
@@ -1371,14 +1375,14 @@ test("hero mount toggles, sunset label, and EN Write to us stay cleanly separate
     for (const [path, mobileButtons, desktopButtons, sunsetPattern] of [
         [
             "/",
-            ["Fixed", "Tracker"],
-            ["Fixed, 30° south", "Horizontal tracker"],
+            ["Fixed", "Horizontal tracker, 17% more a year"],
+            ["Fixed, 30° south", "Horizontal tracker, 17% more a year"],
             /Sunset\s+\d{2}:\d{2}/,
         ],
         [
             "/tr/",
-            ["Sabit", "Takipçi"],
-            ["Sabit, 30° güney", "Yatay takipçi"],
+            ["Sabit", "Yatay takipçi, yılda %17 fazla"],
+            ["Sabit, 30° güney", "Yatay takipçi, yılda %17 fazla"],
             /Gün batımı\s+\d{2}:\d{2}/,
         ],
     ] as const) {
@@ -1395,15 +1399,26 @@ test("hero mount toggles, sunset label, and EN Write to us stay cleanly separate
             const btn = page.getByRole("button", { name: label, exact: true });
             const metrics = await btn.evaluate((el) => {
                 const box = el.getBoundingClientRect();
-                const range = document.createRange();
-                range.selectNodeContents(el);
-                const text = range.getBoundingClientRect();
+                const rects = [...el.children]
+                    .filter((child) => {
+                        const s = getComputedStyle(child);
+                        return (
+                            s.display !== "none" && s.position !== "absolute"
+                        );
+                    })
+                    .map((child) => {
+                        const range = document.createRange();
+                        range.selectNodeContents(child);
+                        return range.getBoundingClientRect();
+                    });
+                const left = Math.min(...rects.map((r) => r.left));
+                const right = Math.max(...rects.map((r) => r.right));
                 return {
                     width: box.width,
                     height: box.height,
                     bottom: box.bottom,
-                    leftPad: text.left - box.left,
-                    rightPad: box.right - text.right,
+                    leftPad: left - box.left,
+                    rightPad: box.right - right,
                     scrollWidth: el.scrollWidth,
                     clientWidth: el.clientWidth,
                 };
@@ -1534,12 +1549,23 @@ test("hero mount toggles, sunset label, and EN Write to us stay cleanly separate
             const btn = page.getByRole("button", { name: label, exact: true });
             const pad = await btn.evaluate((el) => {
                 const box = el.getBoundingClientRect();
-                const range = document.createRange();
-                range.selectNodeContents(el);
-                const text = range.getBoundingClientRect();
+                const rects = [...el.children]
+                    .filter((child) => {
+                        const s = getComputedStyle(child);
+                        return (
+                            s.display !== "none" && s.position !== "absolute"
+                        );
+                    })
+                    .map((child) => {
+                        const range = document.createRange();
+                        range.selectNodeContents(child);
+                        return range.getBoundingClientRect();
+                    });
+                const left = Math.min(...rects.map((r) => r.left));
+                const right = Math.max(...rects.map((r) => r.right));
                 return {
-                    leftPad: text.left - box.left,
-                    rightPad: box.right - text.right,
+                    leftPad: left - box.left,
+                    rightPad: box.right - right,
                 };
             });
             expect(
@@ -1577,18 +1603,29 @@ test("hero mount toggles, sunset label, and EN Write to us stay cleanly separate
         "",
     );
     let max360Bottom = 0;
-    for (const label of ["Sabit", "Takipçi"] as const) {
+    for (const label of ["Sabit", "Yatay takipçi, yılda %17 fazla"] as const) {
         const metrics = await page
             .getByRole("button", { name: label, exact: true })
             .evaluate((el) => {
                 const box = el.getBoundingClientRect();
-                const range = document.createRange();
-                range.selectNodeContents(el);
-                const text = range.getBoundingClientRect();
+                const rects = [...el.children]
+                    .filter((child) => {
+                        const s = getComputedStyle(child);
+                        return (
+                            s.display !== "none" && s.position !== "absolute"
+                        );
+                    })
+                    .map((child) => {
+                        const range = document.createRange();
+                        range.selectNodeContents(child);
+                        return range.getBoundingClientRect();
+                    });
+                const left = Math.min(...rects.map((r) => r.left));
+                const right = Math.max(...rects.map((r) => r.right));
                 return {
                     bottom: box.bottom,
-                    leftPad: text.left - box.left,
-                    rightPad: box.right - text.right,
+                    leftPad: left - box.left,
+                    rightPad: box.right - right,
                     scrollWidth: el.scrollWidth,
                     clientWidth: el.clientWidth,
                 };
@@ -1717,7 +1754,7 @@ test("Cloudflare city headers, interactive city switcher, dual-curve ghost line,
         }),
     ).toBeVisible();
 
-    // Validated cf-ipcity opens directly on Şanlıurfa with dual-curve DayAxis and dynamic physics readout.
+    // Validated cf-ipcity opens directly on Şanlıurfa with dual-curve DayAxis and tracker yearly lead.
     const strip = page.locator("[data-solar-strip]");
     const cityBtn = strip.getByRole("button", { name: "Şanlıurfa" });
     await expect(cityBtn).toBeVisible();
@@ -1725,21 +1762,18 @@ test("Cloudflare city headers, interactive city switcher, dual-curve ghost line,
     await expect(tracker).toHaveAttribute("aria-pressed", "true");
     await expect(
         strip.locator("[data-solar-mount] button").first(),
-    ).toHaveAccessibleName("Yatay takipçi");
+    ).toHaveAccessibleName("Yatay takipçi, yılda %18 fazla");
+    await expect(tracker.locator("[data-lead]")).toHaveText("yılda +%18");
+    await expect(strip.locator("[data-physics-readout]")).toHaveCount(0);
     await expect(strip.locator("[data-active-curve='tracker']")).toHaveCount(1);
     await expect(strip.locator("[data-ghost-curve='fixed']")).toHaveCount(1);
-    const noonPhysics = await strip
-        .locator("[data-physics-readout]")
-        .textContent();
-    expect(noonPhysics).toContain("30° güney");
 
     await strip.getByRole("button", { name: "Sabit, 30° güney" }).click();
     await expect(strip.locator("[data-active-curve='fixed']")).toHaveCount(1);
     await expect(strip.locator("[data-ghost-curve='tracker']")).toHaveCount(1);
+    const noonFixed = await strip.locator(".figure").innerText();
     await strip.getByRole("slider").fill("510");
-    await expect(strip.locator("[data-physics-readout]")).not.toHaveText(
-        noonPhysics!,
-    );
+    await expect(strip.locator(".figure")).not.toHaveText(noonFixed);
 
     // Selecting a plant for sign-up, then switching the illustrative city in {place} ▾ keeps signup plant selection intact!
     const plant = plants.find((p) => p.province === "Konya")!;
@@ -1921,7 +1955,7 @@ test("normal-motion dusk polarity crossing switches ink and veil on the exact sa
     }
 });
 
-test("phone 320-390px evening preview and live night keep single-line MWh, non-overlapping controls, wrapped physics, and sunset/dawn/midnight coherence", async ({
+test("phone 320-390px evening preview and live night keep single-line MWh, non-overlapping controls, and sunset/dawn/midnight coherence", async ({
     page,
 }) => {
     await page.emulateMedia({ reducedMotion: "reduce" });
@@ -1933,13 +1967,13 @@ test("phone 320-390px evening preview and live night keep single-line MWh, non-o
         const strip = page.locator("[data-solar-strip]");
         await expect(strip).toBeVisible();
 
-        // Evening preview on phone: short summary "Yarın · örnek 10 MW", single-line MWh, non-overlapping pill vs Sabit.
+        // Evening preview on phone: short clear-sky summary, single-line MWh, non-overlapping pill vs Sabit.
         await expect(
             strip.locator("[data-solar-summary] [data-narrow]"),
         ).toBeVisible();
         await expect(
             strip.locator("[data-solar-summary] [data-narrow]"),
-        ).toHaveText("Yarın · örnek 10 MW");
+        ).toHaveText("Yarın · 10 MW, açık hava");
         await expect(
             strip.locator("[data-solar-summary] [data-wide]"),
         ).toBeHidden();
@@ -1949,16 +1983,14 @@ test("phone 320-390px evening preview and live night keep single-line MWh, non-o
             const mount = root.querySelector(
                 "[data-solar-mount]",
             ) as HTMLElement;
-            const phys = root.querySelector(
-                "[data-physics-readout]",
-            ) as HTMLElement;
             return {
                 figHeight: fig.getBoundingClientRect().height,
                 liveOverflow: liveBtn.scrollWidth - liveBtn.clientWidth,
                 gapToMount:
                     mount.getBoundingClientRect().left -
                     liveBtn.getBoundingClientRect().right,
-                physOverflow: phys.scrollWidth - phys.clientWidth,
+                hasReadout:
+                    root.querySelector("[data-physics-readout]") !== null,
             };
         });
         expect(
@@ -1973,10 +2005,9 @@ test("phone 320-390px evening preview and live night keep single-line MWh, non-o
             previewLayout.gapToMount,
             `${width}px preview gap to Sabit`,
         ).toBeGreaterThanOrEqual(2);
-        expect(
-            previewLayout.physOverflow,
-            `${width}px wrapped physics`,
-        ).toBeLessThanOrEqual(1);
+        expect(previewLayout.hasReadout, `${width}px no explanation line`).toBe(
+            false,
+        );
 
         // Switch to live night on phone: pill shows "Şimdi ☾" without running under Sabit.
         await strip.locator("[data-live]").click();
@@ -2169,7 +2200,7 @@ test("all home range controls and the city search identify their fields", async 
     ).toHaveAttribute("name", /.+/);
 });
 
-test("16:55 compares the displayed hour even after the instantaneous lead changes", async ({
+test("16:55 keeps tracker hourly output ahead of fixed without an explanation line", async ({
     page,
 }) => {
     await page.emulateMedia({ reducedMotion: "reduce" });
@@ -2177,16 +2208,14 @@ test("16:55 compares the displayed hour even after the instantaneous lead change
     await page.goto("/tr/");
     const strip = page.locator("[data-solar-strip]");
     await expect(strip.getByRole("slider")).toHaveValue("1015");
-    const caption = strip.locator("[data-physics-readout]");
+    await expect(strip.locator("[data-physics-readout]")).toHaveCount(0);
     const figure = strip.locator(".figure");
     await strip.getByRole("button", { name: "Yatay takipçi" }).click();
     const tracking = await figure.innerText();
-    await expect(caption).toContainText(/takipçi bu saatte daha fazla/i);
     await strip.getByRole("button", { name: /Sabit/ }).click();
     const fixed = await figure.innerText();
     const value = (label: string) => parseFloat(label.replace(",", "."));
     expect(value(tracking)).toBeGreaterThan(value(fixed));
-    await expect(caption).toContainText(/sabit panel bu saatte daha az/i);
 });
 
 for (const tr of [true, false]) {
@@ -2216,7 +2245,7 @@ for (const tr of [true, false]) {
         }
     });
 
-    test(`tomorrow at 07:30 shows a single-line total and winter comparison in ${tr ? "Turkish" : "English"}`, async ({
+    test(`tomorrow at 07:30 shows a single-line total and tracker yearly lead in ${tr ? "Turkish" : "English"}`, async ({
         page,
     }) => {
         await page.emulateMedia({ reducedMotion: "reduce" });
@@ -2229,21 +2258,14 @@ for (const tr of [true, false]) {
         const strip = page.locator("[data-solar-strip]");
         const slider = strip.getByRole("slider");
         await expect(slider).toHaveValue("720");
-        const caption = strip.locator("[data-physics-readout]");
-        await expect(caption).toContainText(tr ? /yılda.*%17/ : /17%.*year/i);
+        await expect(strip.locator("[data-physics-readout]")).toHaveCount(0);
+        await expect(strip.locator("[data-lead]")).toHaveText(
+            tr ? "yılda +%17" : "+17% a year",
+        );
         await slider.fill("450");
         await strip
             .getByRole("button", { name: tr ? /Sabit/ : /Fixed/ })
             .click();
-        await expect(caption).not.toContainText(
-            /Takipçi gece|Trackers lie flat/,
-        );
-        await expect(caption).toContainText(tr ? /yılda.*%17/ : /17%.*year/i);
-        await expect(caption).toContainText(
-            tr
-                ? "Güneşin en yüksek açısı 29°. Açık havada"
-                : "29°. In clear skies",
-        );
         await page.evaluate(() => document.fonts.ready);
         for (const [width, height] of [
             [320, 700],
@@ -2258,13 +2280,6 @@ for (const tr of [true, false]) {
             await expect(total).toHaveText(
                 tr ? "Yarın toplam 37,3 MWh" : "Tomorrow total 37.3 MWh",
             );
-            expect(
-                await caption.evaluate((el) => {
-                    const range = document.createRange();
-                    range.selectNodeContents(el);
-                    return range.getClientRects().length;
-                }),
-            ).toBeLessThanOrEqual(2);
             for (const part of [summary, total]) {
                 expect(
                     await part.evaluate((el) => {
@@ -2395,24 +2410,380 @@ test("the clock stays live before sunrise without sweeping backwards", async ({
     expect(await slider.inputValue()).toBe("455");
 });
 
-test("the English daytime preview leaves room for the winter caption on a 320px phone", async ({
+test("hero strip omits the explanation line and shows the tracker yearly lead across viewports, languages and polarities", async ({
     page,
 }) => {
-    await page.setViewportSize({ width: 320, height: 700 });
     await page.emulateMedia({ reducedMotion: "reduce" });
     await page.setExtraHTTPHeaders({
         "cf-ipcountry": "TR",
         "cf-ipcity": "Yozgat",
     });
+
+    const contrastRatio = (
+        fg: [number, number, number],
+        bg: [number, number, number],
+    ) => {
+        const lin = (c: number) => {
+            const s = c / 255;
+            return s <= 0.04045 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
+        };
+        const lum = ([r, g, b]: [number, number, number]) =>
+            0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b);
+        const [hi, lo] = [lum(fg), lum(bg)].sort((a, b) => b - a);
+        return (hi! + 0.05) / (lo! + 0.05);
+    };
+
+    const readStripMetrics = (strip: ReturnType<typeof page.locator>) =>
+        strip.evaluate((root) => {
+            const parseRgb = (css: string): [number, number, number] => {
+                const m = css.match(/\d+/g)!.map(Number);
+                return [m[0]!, m[1]!, m[2]!];
+            };
+            const firstLineRect = (btn: HTMLButtonElement) => {
+                const nameEl =
+                    btn.querySelector("[data-name]") ??
+                    [...btn.children].find((c) => {
+                        const s = getComputedStyle(c);
+                        return (
+                            s.display !== "none" &&
+                            s.position !== "absolute" &&
+                            !c.hasAttribute("data-lead")
+                        );
+                    })!;
+                const range = document.createRange();
+                range.selectNodeContents(nameEl);
+                const r = range.getBoundingClientRect();
+                return { top: r.top, bottom: r.bottom };
+            };
+            const buttons = root.querySelectorAll<HTMLButtonElement>(
+                "[data-solar-mount] button",
+            );
+            const [tBtn, fBtn] = [buttons[0]!, buttons[1]!];
+            const leadEl = tBtn.querySelector("[data-lead]") as HTMLElement;
+            const fig = root.querySelector("strong .figure") as HTMLElement;
+            const liveBtn = root.querySelector("[data-live]") as HTMLElement;
+            const tBox = tBtn.getBoundingClientRect();
+            const fBox = fBtn.getBoundingClientRect();
+            const figRange = document.createRange();
+            figRange.selectNodeContents(fig);
+            return {
+                scrollWidth: document.documentElement.scrollWidth,
+                tBox: { top: tBox.top, height: tBox.height, left: tBox.left },
+                fBox: { top: fBox.top, height: fBox.height },
+                tLine: firstLineRect(tBtn),
+                fLine: firstLineRect(fBtn),
+                btnFontSize: parseFloat(getComputedStyle(tBtn).fontSize),
+                leadFontSize: parseFloat(getComputedStyle(leadEl).fontSize),
+                figLines: figRange.getClientRects().length,
+                gapToMount: tBox.left - liveBtn.getBoundingClientRect().right,
+                tBg: parseRgb(getComputedStyle(tBtn).backgroundColor),
+                stripBg: parseRgb(getComputedStyle(root).backgroundColor),
+                leadColor: parseRgb(getComputedStyle(leadEl).color),
+            };
+        });
+
+    for (const [path, expectedName, leadText, clearSky, fixedName] of [
+        [
+            "/tr/",
+            "Yatay takipçi, yılda %16 fazla",
+            "yılda +%16",
+            "açık hava",
+            /^Sabit/,
+        ],
+        [
+            "/",
+            "Horizontal tracker, 16% more a year",
+            "+16% a year",
+            "clear sky",
+            /^Fixed/,
+        ],
+    ] as const) {
+        await page.clock.setFixedTime(new Date("2026-12-29T18:30:00Z"));
+        for (const [width, height] of [
+            [1440, 900],
+            [768, 900],
+            [390, 844],
+            [320, 700],
+        ] as const) {
+            await page.setViewportSize({ width, height });
+            await page.goto(path);
+            await expect(page.locator('[data-page="home"]')).toHaveAttribute(
+                "data-solar-ready",
+                "",
+            );
+            await page.evaluate(() => document.fonts.ready);
+
+            const strip = page.locator("[data-solar-strip]");
+            await expect(strip.locator("[data-physics-readout]")).toHaveCount(
+                0,
+            );
+            await expect(
+                strip.locator(
+                    width <= 740
+                        ? "[data-solar-summary] [data-narrow]"
+                        : "[data-solar-summary] [data-wide]",
+                ),
+            ).toContainText(clearSky);
+
+            const trackerBtn = strip
+                .locator("[data-solar-mount] button")
+                .first();
+            const fixedBtn = strip.locator("[data-solar-mount] button").nth(1);
+            await expect(trackerBtn).toHaveAccessibleName(expectedName);
+
+            const lead = trackerBtn.locator("[data-lead]");
+            await expect(lead).toBeVisible();
+            await expect(lead).toHaveText(leadText);
+
+            const metrics = await readStripMetrics(strip);
+            expect(metrics.scrollWidth, `${path} ${width}px overflow`).toBe(
+                width,
+            );
+            expect(
+                metrics.leadFontSize,
+                `${path} ${width}px lead >= 12px`,
+            ).toBeGreaterThanOrEqual(12);
+            expect(
+                metrics.leadFontSize,
+                `${path} ${width}px lead smaller than button name`,
+            ).toBeLessThan(metrics.btnFontSize);
+            expect(
+                Math.abs(metrics.tBox.height - metrics.fBox.height),
+                `${path} ${width}px same button height`,
+            ).toBeLessThanOrEqual(0.5);
+            expect(
+                Math.abs(metrics.tBox.top - metrics.fBox.top),
+                `${path} ${width}px aligned button row`,
+            ).toBeLessThanOrEqual(0.5);
+            expect(
+                Math.abs(metrics.tLine.bottom - metrics.fLine.bottom),
+                `${path} ${width}px shared first-line baseline`,
+            ).toBeLessThanOrEqual(0.5);
+            expect(metrics.figLines, `${path} ${width}px single-line MWh`).toBe(
+                1,
+            );
+            expect(
+                metrics.gapToMount,
+                `${path} ${width}px no overlap`,
+            ).toBeGreaterThanOrEqual(2);
+            expect(
+                contrastRatio(metrics.leadColor, metrics.tBg),
+                `${path} ${width}px pressed lead contrast`,
+            ).toBeGreaterThanOrEqual(4.5);
+
+            // Switch to fixed mount: zero layout jump and >= 4.5:1 unselected lead contrast.
+            await fixedBtn.click();
+            await expect(fixedBtn).toHaveAttribute("aria-pressed", "true");
+            await expect(
+                strip.getByRole("button", { name: fixedName }),
+            ).toHaveAttribute("aria-pressed", "true");
+            const afterToggle = await readStripMetrics(strip);
+            expect(
+                Math.abs(afterToggle.tBox.height - metrics.tBox.height),
+                `${path} ${width}px no height jump`,
+            ).toBeLessThanOrEqual(0.5);
+            expect(
+                Math.abs(afterToggle.tBox.top - metrics.tBox.top),
+                `${path} ${width}px no vertical jump`,
+            ).toBeLessThanOrEqual(0.5);
+            expect(
+                Math.abs(afterToggle.tBox.left - metrics.tBox.left),
+                `${path} ${width}px no horizontal jump`,
+            ).toBeLessThanOrEqual(0.5);
+            expect(
+                contrastRatio(afterToggle.leadColor, afterToggle.stripBg),
+                `${path} ${width}px unselected lead contrast`,
+            ).toBeGreaterThanOrEqual(4.5);
+
+            // Switch to live night (dark polarity): still no explanation line, contrast >= 4.5:1.
+            if (width === 1440 || width === 390) {
+                await strip.locator("[data-live]").click();
+                await expect(
+                    page.locator('[data-page="home"]'),
+                ).toHaveAttribute("data-polarity", "dark");
+                await expect(
+                    strip.locator("[data-physics-readout]"),
+                ).toHaveCount(0);
+                const dark = await readStripMetrics(strip);
+                expect(
+                    contrastRatio(dark.leadColor, dark.stripBg),
+                    `${path} ${width}px dark polarity lead contrast`,
+                ).toBeGreaterThanOrEqual(4.5);
+            }
+        }
+    }
+
+    // Polar night and polar day (Longyearbyen): no explanation line and yearly lead remains visible.
+    await page.setExtraHTTPHeaders({ "cf-ipcountry": "SJ" });
+    await page.setViewportSize({ width: 1440, height: 900 });
+    for (const iso of ["2026-12-21T12:00:00Z", "2026-06-21T00:30:00Z"]) {
+        await page.clock.setFixedTime(new Date(iso));
+        await page.goto("/");
+        await expect(page.locator('[data-page="home"]')).toHaveAttribute(
+            "data-solar-ready",
+            "",
+        );
+        const strip = page.locator("[data-solar-strip]");
+        await expect(strip.locator("[data-physics-readout]")).toHaveCount(0);
+        await expect(strip.locator("[data-lead]")).toHaveText("+39% a year");
+    }
+});
+
+test("320px phone keeps province retry visible without overlapping mount buttons in preview and live night", async ({
+    page,
+}) => {
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await page.setExtraHTTPHeaders({
+        "cf-ipcountry": "TR",
+        "cf-ipcity": "Kahramanmaras",
+    });
     await page.clock.setFixedTime(new Date("2026-12-29T18:30:00Z"));
-    await page.goto("/");
+    await page.setViewportSize({ width: 320, height: 700 });
+
+    await page.route("**/_next/static/chunks/*.js*", async (route) => {
+        const res = await route.fetch();
+        const body = await res.text();
+        if (body.includes("36.99") && body.includes("35.33")) {
+            await route.abort("failed");
+            return;
+        }
+        await route.fulfill({ response: res, body });
+    });
+
+    await page.goto("/tr/");
+    await expect(page.locator('[data-page="home"]')).toHaveAttribute(
+        "data-solar-ready",
+        "",
+    );
     await page.evaluate(() => document.fonts.ready);
+
+    const nonHubPlant = plants.find(
+        (p) =>
+            ![
+                "Konya",
+                "Şanlıurfa",
+                "Kayseri",
+                "Antalya",
+                "İzmir",
+                "Ankara",
+                "İstanbul",
+                "Van",
+            ].includes(p.province),
+    )!;
+    const finder = page.getByRole("combobox").first();
+    await finder.fill(nonHubPlant.eic);
+    await page.getByRole("option").first().click();
+
     const strip = page.locator("[data-solar-strip]");
-    const summary = strip.locator("[data-solar-summary]");
-    await expect(summary).toContainText("Tomorrow · 10 MW");
-    const box = (await summary.boundingBox())!;
-    const caption = (await strip
-        .locator("[data-physics-readout]")
-        .boundingBox())!;
-    expect(box.y + box.height).toBeLessThanOrEqual(caption.y);
+    const retryBtn = strip.locator("[data-retry-place]");
+    await expect(retryBtn).toBeVisible();
+    // Repeated failure keeps the retry control visible.
+    await retryBtn.click();
+    await expect(retryBtn).toBeVisible();
+
+    const checkNoOverlap = async (label: string) => {
+        const layout = await strip.evaluate((root) => {
+            const mount = root
+                .querySelector("[data-solar-mount]")!
+                .getBoundingClientRect();
+            const axis = root
+                .querySelector("input[type='range']")!
+                .parentElement!.getBoundingClientRect();
+            const controls = [
+                ...root.querySelectorAll<HTMLElement>(
+                    "[data-place], [data-retry-place], [data-live]",
+                ),
+            ].map((el) => el.getBoundingClientRect());
+            const overlaps = (a: DOMRect, b: DOMRect) =>
+                a.left < b.right - 0.5 &&
+                a.right > b.left + 0.5 &&
+                a.top < b.bottom - 0.5 &&
+                a.bottom > b.top + 0.5;
+            return {
+                scrollWidth: document.documentElement.scrollWidth,
+                mountOverlap: controls.some((r) => overlaps(r, mount)),
+                axisOverlap: controls.some((r) => overlaps(r, axis)),
+            };
+        });
+        expect(layout.scrollWidth, `${label} overflow`).toBe(320);
+        expect(layout.mountOverlap, `${label} mount overlap`).toBe(false);
+        expect(layout.axisOverlap, `${label} axis overlap`).toBe(false);
+    };
+
+    await checkNoOverlap("320px retry preview");
+    await strip.locator("[data-live]").click();
+    await expect(page.locator('[data-page="home"]')).toHaveAttribute(
+        "data-polarity",
+        "dark",
+    );
+    await checkNoOverlap("320px retry live night");
+});
+
+test("1240px evening preview keeps all four timeline labels separated with shared mount baseline and single-line MWh", async ({
+    page,
+}) => {
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await page.setExtraHTTPHeaders({
+        "cf-ipcountry": "TR",
+        "cf-ipcity": "Kahramanmaras",
+    });
+    await page.clock.setFixedTime(new Date("2026-12-29T18:30:00Z"));
+    await page.setViewportSize({ width: 1240, height: 900 });
+    await page.goto("/tr/");
+    await expect(page.locator('[data-page="home"]')).toHaveAttribute(
+        "data-solar-ready",
+        "",
+    );
+    await page.evaluate(() => document.fonts.ready);
+
+    const strip = page.locator("[data-solar-strip]");
+    const metrics = await strip.evaluate((root) => {
+        const axis = root.querySelector("input[type='range']")!.parentElement!;
+        const labels = [
+            ...axis.children[0]!.children,
+            ...axis.children[1]!.children,
+        ]
+            .map((el) => ({
+                text: el.textContent?.trim() ?? "",
+                rect: el.getBoundingClientRect(),
+            }))
+            .sort((a, b) => a.rect.left - b.rect.left);
+        const buttons = root.querySelectorAll<HTMLButtonElement>(
+            "[data-solar-mount] button",
+        );
+        const [tBtn, fBtn] = [buttons[0]!, buttons[1]!];
+        const lineBottom = (btn: HTMLButtonElement) => {
+            const range = document.createRange();
+            range.selectNodeContents(btn.querySelector("[data-name]")!);
+            return range.getBoundingClientRect().bottom;
+        };
+        const figRange = document.createRange();
+        figRange.selectNodeContents(root.querySelector("strong .figure")!);
+        return {
+            labelCount: labels.length,
+            gaps: labels.slice(1).map((cur, i) => ({
+                pair: `${labels[i]!.text} -> ${cur.text}`,
+                gap: cur.rect.left - labels[i]!.rect.right,
+            })),
+            heightDiff: Math.abs(
+                tBtn.getBoundingClientRect().height -
+                    fBtn.getBoundingClientRect().height,
+            ),
+            baselineDiff: Math.abs(lineBottom(tBtn) - lineBottom(fBtn)),
+            figLines: figRange.getClientRects().length,
+        };
+    });
+
+    expect(metrics.labelCount).toBe(4);
+    for (const { pair, gap } of metrics.gaps) {
+        expect(gap, `1240px gap (${pair})`).toBeGreaterThanOrEqual(4);
+    }
+    expect(metrics.heightDiff, "1240px same button height").toBeLessThanOrEqual(
+        0.5,
+    );
+    expect(
+        metrics.baselineDiff,
+        "1240px shared mount baseline",
+    ).toBeLessThanOrEqual(0.5);
+    expect(metrics.figLines, "1240px single-line MWh").toBe(1);
 });
