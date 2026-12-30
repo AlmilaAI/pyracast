@@ -38,7 +38,7 @@ def rows_alike(kept: Arrays, asked: Arrays) -> int:
     """How many rows from the first on hold the same bits in every array."""
     rows = min(len(kept[0]), len(asked[0]))
     for left, right in zip(kept, asked, strict=True):
-        if left.dtype != right.dtype or left.shape[1:] != right.shape[1:]:
+        if not rows or left.dtype != right.dtype or left.shape[1:] != right.shape[1:]:
             return 0
         if _is_same_memory(left, right):
             continue

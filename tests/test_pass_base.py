@@ -202,6 +202,34 @@ def test_only_the_days_from_the_first_other_bit_on_are_computed_again() -> None:
     assert asked == [0, 3, 0]
 
 
+@pytest.mark.parametrize("other", ["start", "light"])
+def test_days_that_share_no_first_row_are_computed_anew(other: str) -> None:
+    alike, asked = AlikeHours(), list[int]()
+    days = np.arange("2026-12-01", "2026-12-05", dtype="datetime64[D]").astype("datetime64[s]")
+    blocks = np.ones((len(days), 5, 10))
+
+    def made(starts: np.ndarray, first: np.ndarray, second: np.ndarray) -> np.ndarray:
+        def since(day: int) -> tuple[np.ndarray, ...]:
+            asked.append(day)
+            return (first[day:].sum(axis=(1, 2)) + second[day:].sum(axis=(1, 2)),)
+
+        read = Read(starts, (first, second))
+        index = np.arange(len(starts))
+        (result,) = alike.made("light", "plant", index, read, since, days=len(starts))
+        return result
+
+    made(days, blocks.copy(), blocks.copy())
+    changed = blocks[1:].copy()
+    changed[0, 0, 0] = 3.0
+    if other == "start":
+        result = made(days[1:], changed, blocks[1:].copy())
+    else:
+        result = made(days[:3], changed, blocks[1:].copy())
+
+    np.testing.assert_array_equal(result, [102.0, 100.0, 100.0])
+    assert asked == [0, 0]
+
+
 def test_a_result_that_rests_on_something_else_is_computed_anew() -> None:
     alike, asked = AlikeHours(), list[int]()
     starts, days = _hours(2)
