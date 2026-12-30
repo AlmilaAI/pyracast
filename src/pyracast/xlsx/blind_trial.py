@@ -16,7 +16,6 @@ from pyracast.languages import Language
 from pyracast.xlsx.styles import (
     DATE_FORMAT,
     DOC_BODY_FONT_SIZE,
-    DOC_NOTE_BG,
     DOC_TINT_BG,
     DOC_TITLE_FONT_SIZE,
     DOC_WHITE_BG,
@@ -64,6 +63,7 @@ class _Copy:
     hours_sheet: str
     first_day_label: str
     unit_label: str
+    paste_cue: str
     prompt_blank: str
     prompt_no_pairs: str
     prompt_invalid_setup: str
@@ -90,9 +90,7 @@ class _Copy:
     paired_hours_label: str
     paired_hours_note: str
     paired_days_label: str
-    paired_days_note: str
     paired_output_label: str
-    paired_output_note: str
     invalid_rows_label: str
     invalid_rows_alert: str
     chart_title: str
@@ -102,12 +100,6 @@ class _Copy:
     pyracast_col_base: str
     output_col_base: str
     skip_header: str
-    check_header: str
-    guide_header: str
-    guide_lines: tuple[str, str, str]
-    invalid_skip_flag: str
-    invalid_number_flag: str
-    skipped_label: str
 
 
 _COPY: dict[Language, _Copy] = {
@@ -117,6 +109,10 @@ _COPY: dict[Language, _Copy] = {
         hours_sheet="Saatler",
         first_day_label="İlk gün",
         unit_label="Birim (tüm sütunlar)",
+        paste_cue=(
+            "Saatler: gündüz değerlerini saat başlangıcına (04:00–20:00 UTC+3) göre yapıştırın. "
+            "Eksik saatleri boş bırakın."
+        ),
         prompt_blank="İlk günü girin, gündüz verilerini Saatler sayfasına yapıştırın.",
         prompt_no_pairs="Saatler sayfasına iki tahmini ve üretimi yapıştırın.",
         prompt_invalid_setup="Geçerli bir ilk gün (tarih) ve birim (MWh veya kWh) girin.",
@@ -143,28 +139,16 @@ _COPY: dict[Language, _Copy] = {
         paired_hours_label="Karşılaştırılan saat",
         paired_hours_note="Üç değerin de dolu olduğu, x dışındaki saatler",
         paired_days_label="Karşılaştırılan gün",
-        paired_days_note="En az bir karşılaştırılan saati olan günler",
         paired_output_label="Karşılaştırılan üretim (MWh)",
-        paired_output_note="Yalnızca karşılaştırılan saatlerin üretimi",
         invalid_rows_label="Hatalı satır (Saatler)",
-        invalid_rows_alert="Saatler sayfasında işaretlenen girişleri düzeltin",
+        invalid_rows_alert="Saatler'deki kırmızı hücreleri düzeltin",
         chart_title="Günlük toplam mutlak hata (MWh)",
         day_header="Gün",
-        hour_header="Saat (UTC+3)",
+        hour_header="Saat başlangıcı (UTC+3)",
         yours_col_base="Sizin tahmininiz",
         pyracast_col_base="Pyracast tahmini",
         output_col_base="Üretim",
         skip_header="Sayma (x)",
-        check_header="Kontrol",
-        guide_header="Nasıl yapıştırılır?",
-        guide_lines=(
-            "Gündüz değerlerini saatine göre yapıştırın. Eksik saatleri boş bırakın.",
-            "04:00–20:00: Türkiye gün ışığı saat başlangıçları (UTC+3; 08:00 = 08:00–09:00).",
-            "Bir saati iki taraftan da dışlamak için Sayma sütununa x yazın.",
-        ),
-        invalid_skip_flag="Geçersiz Sayma işareti",
-        invalid_number_flag="Geçersiz sayı",
-        skipped_label="Dışlandı",
     ),
     "en": _Copy(
         doc_title="30-day forecast comparison",
@@ -172,6 +156,10 @@ _COPY: dict[Language, _Copy] = {
         hours_sheet="Hours",
         first_day_label="First day",
         unit_label="Unit (all columns)",
+        paste_cue=(
+            "Hours: paste daylight values by hour start (04:00–20:00 UTC+3). "
+            "Leave missing hours blank."
+        ),
         prompt_blank="Enter the first day, then paste daylight values on the Hours sheet.",
         prompt_no_pairs="Paste both forecasts and output on the Hours sheet.",
         prompt_invalid_setup="Enter a valid first day (date) and unit (MWh or kWh).",
@@ -198,28 +186,16 @@ _COPY: dict[Language, _Copy] = {
         paired_hours_label="Paired hours",
         paired_hours_note="Hours with all three numbers and no x",
         paired_days_label="Paired days",
-        paired_days_note="Days with at least one paired hour",
         paired_output_label="Paired output (MWh)",
-        paired_output_note="Output summed over paired hours only",
         invalid_rows_label="Invalid rows (Hours)",
-        invalid_rows_alert="Fix flagged entries on the Hours sheet",
+        invalid_rows_alert="Fix red cells on the Hours sheet",
         chart_title="Daily total absolute error (MWh)",
         day_header="Day",
-        hour_header="Hour (UTC+3)",
+        hour_header="Hour start (UTC+3)",
         yours_col_base="Your forecast",
         pyracast_col_base="Pyracast forecast",
         output_col_base="Output",
         skip_header="Skip (x)",
-        check_header="Check",
-        guide_header="How to paste",
-        guide_lines=(
-            "Paste daylight values next to their hour. Leave missing hours blank.",
-            "04:00–20:00: Türkiye daylight hour starts (UTC+3; 08:00 = 08:00–09:00).",
-            "Type x in Skip to leave an hour out for both sides.",
-        ),
-        invalid_skip_flag="Invalid Skip mark",
-        invalid_number_flag="Invalid number",
-        skipped_label="Skipped",
     ),
 }
 
@@ -351,7 +327,7 @@ class _Formats:
                 "valign": "vcenter",
                 "border": 1,
                 "border_color": _BORDER_LIGHT,
-                "num_format": number_format(2),
+                "num_format": number_format(5),
             },
         )
         self.table_pct = _fmt(
@@ -361,7 +337,7 @@ class _Formats:
                 "valign": "vcenter",
                 "border": 1,
                 "border_color": _BORDER_LIGHT,
-                "num_format": number_format(1),
+                "num_format": number_format(2),
             },
         )
         self.table_int = _fmt(
@@ -392,12 +368,10 @@ class _Formats:
                 "bg_color": _ALERT_BG,
             },
         )
-        self.guide_note = _fmt(
+        self.paste_cue = _fmt(
             wb,
             {
-                "bg_color": DOC_NOTE_BG,
-                "border": 1,
-                "border_color": _BORDER_LIGHT,
+                "font_color": _MUTED_FG,
                 "align": "left",
                 "valign": "vcenter",
                 "text_wrap": True,
@@ -406,14 +380,13 @@ class _Formats:
         )
         self.helper_date = _fmt(wb, {"num_format": DATE_FORMAT})
         self.helper_int = _fmt(wb, {"num_format": number_format(0)})
-        self.helper_mwh = _fmt(wb, {"num_format": number_format(3)})
+        self.helper_mwh = _fmt(wb, {"num_format": number_format(5)})
         self.helper_text = _fmt(wb, {"num_format": TEXT_FORMAT})
 
         self.hour_day: dict[tuple[bool, bool], Any] = {}
         self.hour_time: dict[tuple[bool, bool], Any] = {}
         self.hour_input_num: dict[bool, Any] = {}
         self.hour_input_skip: dict[bool, Any] = {}
-        self.hour_check: dict[bool, Any] = {}
         for day_start in (False, True):
             top = 2 if day_start else 1
             top_color = HEADER_BG if day_start else _BORDER_LIGHT
@@ -467,16 +440,6 @@ class _Formats:
                     "valign": "vcenter",
                     "num_format": TEXT_FORMAT,
                     "locked": False,
-                    **base_border,
-                },
-            )
-            self.hour_check[day_start] = _fmt(
-                wb,
-                {
-                    "font_color": _MUTED_FG,
-                    "align": "center",
-                    "valign": "vcenter",
-                    "num_format": TEXT_FORMAT,
                     **base_border,
                 },
             )
@@ -536,7 +499,8 @@ def _write_results_sheet(wb: Any, copy: _Copy, fmts: _Formats) -> None:
         3,
         {"validate": "list", "source": list(UNIT_CHOICES), "error_type": "stop"},
     )
-    ws.set_row(3, 10)
+    ws.set_row(3, 24)
+    ws.merge_range(3, 0, 3, 3, copy.paste_cue, fmts.paste_cue)
 
     ws.set_row(4, 38)
     ws.merge_range(4, 0, 4, 3, "", fmts.verdict)
@@ -615,16 +579,16 @@ def _write_results_sheet(wb: Any, copy: _Copy, fmts: _Formats) -> None:
     ws.set_row(13, 22)
     ws.write_string(13, 0, copy.paired_days_label, fmts.table_label)
     ws.write_formula(13, 1, f'=$K$10&" / {TRIAL_DAYS}"', fmts.table_text_right, f"0 / {TRIAL_DAYS}")
-    ws.merge_range(13, 2, 13, 3, copy.paired_days_note, fmts.table_note)
+    ws.merge_range(13, 2, 13, 3, "", fmts.table_note)
 
     ws.set_row(14, 22)
     ws.write_string(14, 0, copy.paired_output_label, fmts.table_label)
     ws.write_formula(
         14, 1, f'=IF($K$4>0,$K$7/1000000,"{MISSING_DISPLAY}")', fmts.table_mwh, MISSING_DISPLAY
     )
-    ws.merge_range(14, 2, 14, 3, copy.paired_output_note, fmts.table_note)
+    ws.merge_range(14, 2, 14, 3, "", fmts.table_note)
 
-    ws.set_row(15, 22)
+    ws.set_row(15, 24)
     ws.write_string(15, 0, copy.invalid_rows_label, fmts.table_label)
     ws.write_formula(15, 1, "=$K$9", fmts.table_int, 0)
     ws.merge_range(15, 2, 15, 3, "", fmts.table_note)
@@ -683,7 +647,7 @@ def _write_results_sheet(wb: Any, copy: _Copy, fmts: _Formats) -> None:
         0,
     )
     ws.write_formula(
-        8, 10, f"=SUM({h_ref}!$M${HOURS_FIRST_ROW}:$M${HOURS_LAST_ROW})", fmts.helper_int, 0
+        8, 10, f"=SUM({h_ref}!$K${HOURS_FIRST_ROW}:$K${HOURS_LAST_ROW})", fmts.helper_int, 0
     )
     ws.write_formula(9, 10, "=SUM($T$2:$T$31)", fmts.helper_int, 0)
 
@@ -698,10 +662,10 @@ def _write_results_sheet(wb: Any, copy: _Copy, fmts: _Formats) -> None:
         start_r = HOURS_FIRST_ROW + d_idx * HOURS_PER_DAY
         end_r = start_r + HOURS_PER_DAY - 1
         ws.write_formula(row, 11, f"=IF($K$1>0,$K$1+{d_idx},NA())", fmts.helper_date, "#N/A")
-        ws.write_formula(row, 12, f"=SUM({h_ref}!$I${start_r}:$I${end_r})", fmts.helper_int, 0)
-        ws.write_formula(row, 13, f"=SUM({h_ref}!$J${start_r}:$J${end_r})", fmts.helper_int, 0)
-        ws.write_formula(row, 14, f"=SUM({h_ref}!$K${start_r}:$K${end_r})", fmts.helper_int, 0)
-        ws.write_formula(row, 15, f"=SUM({h_ref}!$L${start_r}:$L${end_r})", fmts.helper_int, 0)
+        ws.write_formula(row, 12, f"=SUM({h_ref}!$G${start_r}:$G${end_r})", fmts.helper_int, 0)
+        ws.write_formula(row, 13, f"=SUM({h_ref}!$H${start_r}:$H${end_r})", fmts.helper_int, 0)
+        ws.write_formula(row, 14, f"=SUM({h_ref}!$I${start_r}:$I${end_r})", fmts.helper_int, 0)
+        ws.write_formula(row, 15, f"=SUM({h_ref}!$J${start_r}:$J${end_r})", fmts.helper_int, 0)
         ws.write_formula(row, 16, f"=IF(M{n}>0,N{n}/1000000,NA())", fmts.helper_mwh, "#N/A")
         ws.write_formula(row, 17, f"=IF(M{n}>0,O{n}/1000000,NA())", fmts.helper_mwh, "#N/A")
         ws.write_formula(
@@ -831,14 +795,8 @@ def _write_hours_sheet(wb: Any, copy: _Copy, fmts: _Formats) -> None:
         f"{copy.output_col_base} (MWh)",
     )
     ws.write_string(0, 5, copy.skip_header, fmts.styles.header(align="center"))
-    ws.write_string(0, 6, copy.check_header, fmts.styles.header(align="center"))
-    ws.write_string(0, 7, copy.guide_header, fmts.styles.header(align="left"))
     for idx, heading in enumerate(("S", "Y_Wh", "P_Wh", "O_Wh", "Inv")):
-        ws.write_string(0, 8 + idx, heading, fmts.styles.header(align="right"))
-
-    for idx, line in enumerate(copy.guide_lines):
-        top_r = 1 + idx * 2
-        ws.merge_range(top_r, 7, top_r + 1, 7, line, fmts.guide_note)
+        ws.write_string(0, 6 + idx, heading, fmts.styles.header(align="right"))
 
     for d_idx in range(TRIAL_DAYS):
         odd_day = bool(d_idx % 2)
@@ -867,17 +825,6 @@ def _write_hours_sheet(wb: Any, copy: _Copy, fmts: _Formats) -> None:
             ws.write_formula(
                 row,
                 6,
-                f'=IF(IF(ISERROR({f_ref}),1,IF(OR(TRIM({f_ref})="",TRIM({f_ref})="x"),0,1))=1,'
-                f'"{copy.invalid_skip_flag}",'
-                f"IF({_invalid_num_expr(c_ref)}+{_invalid_num_expr(d_ref)}+"
-                f'{_invalid_num_expr(e_ref)}>0,"{copy.invalid_number_flag}",'
-                f'IF(TRIM({f_ref})="x","{copy.skipped_label}","{MISSING_DISPLAY}")))',
-                fmts.hour_check[day_start],
-                MISSING_DISPLAY,
-            )
-            ws.write_formula(
-                row,
-                8,
                 f"=IF({r_ref}!$K$3=0,0,"
                 f"IF(ISERROR({f_ref}),0,"
                 f'IF(TRIM({f_ref})<>"",0,'
@@ -891,53 +838,67 @@ def _write_hours_sheet(wb: Any, copy: _Copy, fmts: _Formats) -> None:
             )
             ws.write_formula(
                 row,
+                7,
+                f"=IF(G{n}=1,ABS(ROUND({c_ref}*{r_ref}!$K$2,0)-ROUND({e_ref}*{r_ref}!$K$2,0)),0)",
+                fmts.helper_int,
+                0,
+            )
+            ws.write_formula(
+                row,
+                8,
+                f"=IF(G{n}=1,ABS(ROUND({d_ref}*{r_ref}!$K$2,0)-ROUND({e_ref}*{r_ref}!$K$2,0)),0)",
+                fmts.helper_int,
+                0,
+            )
+            ws.write_formula(
+                row,
                 9,
-                f"=IF(I{n}=1,ABS(ROUND({c_ref}*{r_ref}!$K$2,0)-ROUND({e_ref}*{r_ref}!$K$2,0)),0)",
+                f"=IF(G{n}=1,ROUND({e_ref}*{r_ref}!$K$2,0),0)",
                 fmts.helper_int,
                 0,
             )
             ws.write_formula(
                 row,
                 10,
-                f"=IF(I{n}=1,ABS(ROUND({d_ref}*{r_ref}!$K$2,0)-ROUND({e_ref}*{r_ref}!$K$2,0)),0)",
-                fmts.helper_int,
-                0,
-            )
-            ws.write_formula(
-                row,
-                11,
-                f"=IF(I{n}=1,ROUND({e_ref}*{r_ref}!$K$2,0),0)",
-                fmts.helper_int,
-                0,
-            )
-            ws.write_formula(
-                row,
-                12,
-                f'=IF(OR(G{n}="{MISSING_DISPLAY}",G{n}="{copy.skipped_label}"),0,1)',
+                f"=IF(IF(ISERROR({f_ref}),1,"
+                f'IF(OR(TRIM({f_ref})="",TRIM({f_ref})="x"),0,1))+'
+                f"{_invalid_num_expr(c_ref)}+{_invalid_num_expr(d_ref)}+"
+                f"{_invalid_num_expr(e_ref)}>0,1,0)",
                 fmts.helper_int,
                 0,
             )
 
     ws.conditional_format(
         1,
-        6,
+        2,
         HOURS_LAST_ROW - 1,
-        6,
+        4,
         {
             "type": "formula",
-            "criteria": f'=AND(G2<>"{MISSING_DISPLAY}",G2<>"{copy.skipped_label}")',
+            "criteria": '=IF(ISERROR(C2),TRUE,IF(C2="",FALSE,IF(ISNUMBER(C2),C2<0,TRUE)))',
+            "format": fmts.alert,
+        },
+    )
+    ws.conditional_format(
+        1,
+        5,
+        HOURS_LAST_ROW - 1,
+        5,
+        {
+            "type": "formula",
+            "criteria": '=IF(ISERROR(F2),TRUE,NOT(OR(TRIM(F2)="",TRIM(F2)="x")))',
             "format": fmts.alert,
         },
     )
 
-    visible_widths = (14.0, 14.0, 22.0, 22.0, 16.0, 12.0, 22.0, 38.0)
+    visible_widths = (14.0, 17.0, 22.0, 22.0, 16.0, 12.0)
     for col, width in enumerate(visible_widths):
         ws.set_column(col, col, width)
-    for col in range(8, 13):
+    for col in range(6, 11):
         ws.set_column(col, col, 12.0, None, {"hidden": True})
 
     ws.freeze_panes(1, 0)
-    ws.autofilter(0, 0, HOURS_LAST_ROW - 1, 6)
+    ws.autofilter(0, 0, HOURS_LAST_ROW - 1, 5)
     ws.protect(
         "",
         {

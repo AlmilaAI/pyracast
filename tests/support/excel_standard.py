@@ -84,8 +84,8 @@ ALLOWED_TRIAL_FORMULAS: tuple[re.Pattern[str], ...] = (
     ),
     re.compile(r"^IF\(AND\(\$K\$1>0,\$K\$2>0\),1,0\)$"),
     re.compile(r"^SUM\(\$[MNOPT]\$2:\$[MNOPT]\$31\)$"),
-    re.compile(rf"^SUM\({_TRIAL_HOURS}!\$[IJKL]\$\d+:\$[IJKL]\$\d+\)$"),
-    re.compile(rf"^SUM\({_TRIAL_HOURS}!\$M\$2:\$M\$511\)$"),
+    re.compile(rf"^SUM\({_TRIAL_HOURS}!\$[GHIJ]\$\d+:\$[GHIJ]\$\d+\)$"),
+    re.compile(rf"^SUM\({_TRIAL_HOURS}!\$K\$2:\$K\$511\)$"),
     re.compile(
         r"^IF\(OR\(\$K\$4=0,\$K\$5=\$K\$6\),0,"
         r"IF\(\$K\$6<\$K\$5,"
@@ -124,14 +124,6 @@ ALLOWED_TRIAL_FORMULAS: tuple[re.Pattern[str], ...] = (
     ),
     re.compile(rf'^IF\({_TRIAL_RESULTS}!\$K\$1>0,{_TRIAL_RESULTS}!\$K\$1\+\d+,"—"\)$'),
     re.compile(
-        r"^IF\(IF\(ISERROR\(INDEX\(\$F\$1:\$F\$512,(?P<r>\d+)\)\),1,"
-        rf'IF\(OR\(TRIM\({_TRIAL_IDX_F}\)="",TRIM\({_TRIAL_IDX_F}\)="x"\),0,1\)\)=1,'
-        rf"{_TRIAL_STR},"
-        rf"IF\({_trial_idx_num_check('C')}\+{_trial_idx_num_check('D')}\+"
-        rf"{_trial_idx_num_check('E')}>0,{_TRIAL_STR},"
-        rf'IF\(TRIM\({_TRIAL_IDX_F}\)="x",{_TRIAL_STR},"—"\)\)\)$'
-    ),
-    re.compile(
         rf"^IF\({_TRIAL_RESULTS}!\$K\$3=0,0,"
         r"IF\(ISERROR\(INDEX\(\$F\$1:\$F\$512,(?P<r>\d+)\)\),0,"
         rf'IF\(TRIM\({_TRIAL_IDX_F}\)<>"",0,'
@@ -141,11 +133,16 @@ ALLOWED_TRIAL_FORMULAS: tuple[re.Pattern[str], ...] = (
         rf"IF\(AND\({_TRIAL_IDX_C}>=0,{_TRIAL_IDX_D}>=0,{_TRIAL_IDX_E}>=0\),1,0\),0\)\)\)\)\)\)\)$"
     ),
     re.compile(
-        rf"^IF\(I(?P<r>\d+)=1,ABS\(ROUND\(INDEX\(\$[CD]\$1:\$[CD]\$512,(?P=r)\)\*{_TRIAL_RESULTS}!\$K\$2,0\)-"
+        rf"^IF\(G(?P<r>\d+)=1,ABS\(ROUND\(INDEX\(\$[CD]\$1:\$[CD]\$512,(?P=r)\)\*{_TRIAL_RESULTS}!\$K\$2,0\)-"
         rf"ROUND\({_TRIAL_IDX_E}\*{_TRIAL_RESULTS}!\$K\$2,0\)\),0\)$"
     ),
-    re.compile(rf"^IF\(I(?P<r>\d+)=1,ROUND\({_TRIAL_IDX_E}\*{_TRIAL_RESULTS}!\$K\$2,0\),0\)$"),
-    re.compile(rf'^IF\(OR\(G(?P<r>\d+)="—",G(?P=r)={_TRIAL_STR}\),0,1\)$'),
+    re.compile(rf"^IF\(G(?P<r>\d+)=1,ROUND\({_TRIAL_IDX_E}\*{_TRIAL_RESULTS}!\$K\$2,0\),0\)$"),
+    re.compile(
+        r"^IF\(IF\(ISERROR\(INDEX\(\$F\$1:\$F\$512,(?P<r>\d+)\)\),1,"
+        rf'IF\(OR\(TRIM\({_TRIAL_IDX_F}\)="",TRIM\({_TRIAL_IDX_F}\)="x"\),0,1\)\)\+'
+        rf"{_trial_idx_num_check('C')}\+{_trial_idx_num_check('D')}\+"
+        rf"{_trial_idx_num_check('E')}>0,1,0\)$"
+    ),
 )
 
 

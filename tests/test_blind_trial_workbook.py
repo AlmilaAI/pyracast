@@ -174,6 +174,17 @@ def test_blank_templates_structure_protection_chart_and_empty_caches(tmp_path: P
             assert plot_vis.attrib.get("val") == "0"
             assert disp_blanks is not None
             assert disp_blanks.attrib.get("val") == "gap"
+            hours_root = ET.fromstring(archive.read("xl/worksheets/sheet2.xml"))  # noqa: S314
+            hidden_cols: set[int] = set()
+            visible_cols: set[int] = set()
+            for col_el in hours_root.findall(f".//{SS}col"):
+                col_range = range(int(col_el.attrib["min"]), int(col_el.attrib["max"]) + 1)
+                if col_el.attrib.get("hidden") == "1":
+                    hidden_cols.update(col_range)
+                else:
+                    visible_cols.update(col_range)
+            assert visible_cols == {1, 2, 3, 4, 5, 6}
+            assert hidden_cols == {7, 8, 9, 10, 11}
 
         wb_val = load_workbook(BytesIO(raw), data_only=True)
         r_name, h_name = _SHEETS[language]
@@ -196,6 +207,11 @@ def test_blank_templates_structure_protection_chart_and_empty_caches(tmp_path: P
         assert r_ws["B14"].value == f"0 / {TRIAL_DAYS}"
         assert r_ws["B15"].value == MISSING_DISPLAY
         assert r_ws["B16"].value == 0
+        assert r_ws["A4"].value is not None
+        assert "04:00–20:00 UTC+3" in str(r_ws["A4"].value)
+        assert r_ws["C13"].value is not None
+        assert r_ws["C14"].value in (None, "")
+        assert r_ws["C15"].value in (None, "")
         assert r_ws["Q2"].value == "#N/A"
         assert r_ws["R31"].value == "#N/A"
         assert r_ws.protection.sheet is True
@@ -203,13 +219,23 @@ def test_blank_templates_structure_protection_chart_and_empty_caches(tmp_path: P
         assert r_ws["D3"].protection.locked is False
         assert r_ws["A5"].protection.locked is True
 
-        # 510 rows = 30 days x 17 hours (04:00 through 20:00 inclusive).
+        # 510 rows = 30 days x 17 hours (04:00 through 20:00 inclusive), 6 visible columns A:F.
+        assert h_ws["B1"].value == (
+            "Hour start (UTC+3)" if language == "en" else "Saat başlangıcı (UTC+3)"
+        )
+        assert h_ws["F1"].value == ("Skip (x)" if language == "en" else "Sayma (x)")
+        assert h_ws["G1"].value == "S"
+        assert h_ws["L1"].value is None
+        assert h_ws.auto_filter.ref == f"A1:F{1 + TOTAL_HOURS}"
+        cf_sqrefs = {str(cf.sqref) for cf in h_ws.conditional_formatting}
+        assert cf_sqrefs == {f"C2:E{1 + TOTAL_HOURS}", f"F2:F{1 + TOTAL_HOURS}"}
         assert h_ws["B2"].value == time(FIRST_DAYLIGHT_HOUR, 0)
         assert h_ws[f"B{1 + HOURS_PER_DAY}"].value == time(LAST_DAYLIGHT_HOUR, 0)
         assert h_ws[f"B{1 + TOTAL_HOURS}"].value == time(LAST_DAYLIGHT_HOUR, 0)
         assert h_ws[f"B{2 + TOTAL_HOURS}"].value is None
         assert h_ws["A2"].value == MISSING_DISPLAY
-        assert h_ws["G2"].value == MISSING_DISPLAY
+        assert h_ws["G2"].value == 0
+        assert h_ws["K2"].value == 0
         assert h_ws.protection.sheet is True
         assert h_ws.protection.sort is True  # OOXML sort=True means sorting is blocked.
         assert h_ws["A2"].protection.locked is True
@@ -263,7 +289,9 @@ def test_hand_check_30_day_fixture_in_mwh_and_kwh(
     assert f"({unit})" in str(h_ws["C1"].value)
     assert f"({unit})" in str(h_ws["D1"].value)
     assert f"({unit})" in str(h_ws["E1"].value)
-    assert h_ws[f"G{_hour_row(0, 18)}"].value == ("Skipped" if language == "en" else "Dışlandı")
+    assert h_ws[f"G{_hour_row(0, 8)}"].value == 1
+    assert h_ws[f"G{_hour_row(0, 18)}"].value == 0
+    assert h_ws[f"K{_hour_row(0, 18)}"].value == 0
 
     # Mutating one forecast cell changes totals and verdict live upon recalculation.
     if language == "en" and unit == "MWh":
@@ -460,15 +488,15 @@ def test_invalid_pastes_and_invalid_setup_are_flagged_without_corrupting_scores(
     assert r_re["B8"].value == pytest.approx(1.0)
     assert r_re["C8"].value == pytest.approx(0.5)
     assert r_re["B16"].value == 4
-    assert r_re["C16"].value == "Fix flagged entries on the Hours sheet"
+    assert r_re["C16"].value == "Fix red cells on the Hours sheet"
     assert r_re["A5"].value == "Pyracast had 50% less error"
-    assert h_re[f"G{ok_r}"].value == MISSING_DISPLAY
-    assert h_re[f"G{neg_r}"].value == "Invalid number"
-    assert h_re[f"G{txt_r}"].value == "Invalid number"
-    assert h_re[f"G{err_r}"].value == "Invalid number"
-    assert h_re[f"G{mark_r}"].value == "Invalid Skip mark"
+    assert h_re[f"K{ok_r}"].value == 0
+    assert h_re[f"K{neg_r}"].value == 1
+    assert h_re[f"K{txt_r}"].value == 1
+    assert h_re[f"K{err_r}"].value == 1
+    assert h_re[f"K{mark_r}"].value == 1
 
-    # Turkish alert copy directs the user to fix flagged entries, not the locked Check column.
+    # Turkish alert copy directs the user to fix red-highlighted cells on the Hours sheet.
     wb_tr_inv = load_workbook(_sample_path("tr"))
     cast(Worksheet, wb_tr_inv["Sonuç"])["B3"] = date(2027, 4, 1)
     ht_inv = cast(Worksheet, wb_tr_inv["Saatler"])
@@ -480,7 +508,7 @@ def test_invalid_pastes_and_invalid_setup_are_flagged_without_corrupting_scores(
         load_workbook(_recalc_in_libreoffice(p_tr_inv, tmp_path), data_only=True)["Sonuç"],
     )
     assert r_tr_inv["B16"].value == 1
-    assert r_tr_inv["C16"].value == "Saatler sayfasında işaretlenen girişleri düzeltin"
+    assert r_tr_inv["C16"].value == "Saatler'deki kırmızı hücreleri düzeltin"
 
     # Invalid first day (text, fractional/23:59:59 timestamp, YYYYMMDD, overflow) and invalid unit.
     for label, first_day_val, unit_val in (
@@ -526,8 +554,7 @@ def test_invalid_pastes_and_invalid_setup_are_flagged_without_corrupting_scores(
     assert rm_re["B13"].value == 1
 
 
-def test_cut_and_paste_inside_protected_hours_sheet_never_shifts_formulas(tmp_path: Path) -> None:
-    """Real LibreOffice UNO moveRange across interior and boundary rows preserves scoring."""
+def _require_uno() -> tuple[Path, str]:
     sys_python = Path("/usr/bin/python3")
     soffice = shutil.which("soffice")
     if soffice is None or not sys_python.is_file():
@@ -540,6 +567,12 @@ def test_cut_and_paste_inside_protected_hours_sheet_never_shifts_formulas(tmp_pa
     )
     if probe.returncode != 0:
         pytest.skip("python3-uno is not installed in /usr/bin/python3")
+    return sys_python, soffice
+
+
+def test_cut_and_paste_inside_protected_hours_sheet_never_shifts_formulas(tmp_path: Path) -> None:
+    """Real LibreOffice UNO moveRange across interior and boundary rows preserves scoring."""
+    sys_python, soffice = _require_uno()
 
     target = tmp_path / "cut_paste_tr.xlsx"
     target.write_bytes(_sample_path("tr").read_bytes())
@@ -640,4 +673,124 @@ finally:
         capture_output=True,
         text=True,
         timeout=90,
+    )
+
+
+def test_kwh_displayed_totals_and_shares_match_winner_via_uno(tmp_path: Path) -> None:
+    """Displayed strings (UNO getString) distinguish small kWh totals and shares for both files."""
+    sys_python, soffice = _require_uno()
+    samples = {
+        "en": str(tmp_path / "disp_en.xlsx"),
+        "tr": str(tmp_path / "disp_tr.xlsx"),
+    }
+    for lang, dst in samples.items():
+        Path(dst).write_bytes(_sample_path(cast(Language, lang)).read_bytes())
+
+    script = f"""
+import socket, subprocess, time
+from pathlib import Path
+import uno
+
+samples = {samples!r}
+sheets = {{"en": ("Results", "Hours"), "tr": ("Sonuç", "Saatler")}}
+prof = Path({str(tmp_path / "uno_disp_prof")!r})
+s = socket.socket()
+s.bind(("127.0.0.1", 0))
+port = s.getsockname()[1]
+s.close()
+proc = subprocess.Popen(
+    [
+        {soffice!r}, "--headless", "--norestore", "--nolockcheck",
+        f"-env:UserInstallation=file://{{prof}}",
+        f"--accept=socket,host=127.0.0.1,port={{port}};urp;StarOffice.ComponentContext",
+    ],
+    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+)
+def norm(text: str) -> str:
+    return text.replace("\\u00a0", "").replace(",", ".")
+
+try:
+    local_ctx = uno.getComponentContext()
+    resolver = local_ctx.ServiceManager.createInstanceWithContext(
+        "com.sun.star.bridge.UnoUrlResolver", local_ctx
+    )
+    ctx = None
+    for _ in range(50):
+        try:
+            ctx = resolver.resolve(
+                f"uno:socket,host=127.0.0.1,port={{port}};urp;StarOffice.ComponentContext"
+            )
+            break
+        except Exception:
+            time.sleep(0.2)
+    assert ctx is not None, "could not connect to LibreOffice UNO"
+    desktop = ctx.ServiceManager.createInstanceWithContext("com.sun.star.frame.Desktop", ctx)
+
+    for lang, path_str in samples.items():
+        r_name, h_name = sheets[lang]
+        doc = desktop.loadComponentFromURL(Path(path_str).as_uri(), "_blank", 0, ())
+        try:
+            r_ws = doc.Sheets.getByName(r_name)
+            h_ws = doc.Sheets.getByName(h_name)
+            r_ws.getCellRangeByName("B3").setValue(46419)
+            r_ws.getCellRangeByName("D3").setString("kWh")
+
+            # Single-hour kWh cases including smallest 0.01 kWh increment from display_units.
+            single_cases = (
+                ((12.0, 11.0, 10.0), ("0.00200", "0.00100", "0.01000", "20.00", "10.00")),
+                ((3.0, 2.0, 1.0), ("0.00200", "0.00100", "0.00100", "200.00", "100.00")),
+                ((0.03, 0.02, 0.01), ("0.00002", "0.00001", "0.00001", "200.00", "100.00")),
+            )
+            verdict_50 = (
+                "Pyracast had 50% less error" if lang == "en" else "Pyracast %50 daha az hata yaptı"
+            )
+            for (y_val, p_val, o_val), exp in single_cases:
+                h_ws.getCellRangeByName("C10").setValue(y_val)
+                h_ws.getCellRangeByName("D10").setValue(p_val)
+                h_ws.getCellRangeByName("E10").setValue(o_val)
+                doc.calculateAll()
+                got = tuple(
+                    norm(r_ws.getCellRangeByName(addr).getString())
+                    for addr in ("B8", "C8", "B15", "B9", "C9")
+                )
+                assert got == exp, (lang, (y_val, p_val, o_val), got, exp)
+                assert got[0] != got[1], (lang, got)
+                assert r_ws.getCellRangeByName("A5").getString() == verdict_50
+
+            # Clear C10:E10 and run full 30-day kWh trial (0.600 vs 0.599 MWh, 6.67% vs 6.66%).
+            h_ws.getCellRangeByName("C10:E10").clearContents(1 + 2 + 4)
+            outputs = (10.0, 20.0, 30.0, 40.0, 50.0, 50.0, 40.0, 30.0, 20.0, 10.0)
+            for d_idx in range(30):
+                for h_off, out_kwh in enumerate(outputs):
+                    row = 2 + d_idx * 17 + (8 + h_off - 4)
+                    y_kwh = out_kwh + 2.0
+                    p_kwh = out_kwh + (1.0 if d_idx == 0 and h_off == 0 else 2.0)
+                    h_ws.getCellRangeByName(f"C{{row}}").setValue(y_kwh)
+                    h_ws.getCellRangeByName(f"D{{row}}").setValue(p_kwh)
+                    h_ws.getCellRangeByName(f"E{{row}}").setValue(out_kwh)
+            doc.calculateAll()
+            got_full = tuple(
+                norm(r_ws.getCellRangeByName(addr).getString())
+                for addr in ("B8", "C8", "B15", "B9", "C9")
+            )
+            exp_full = ("0.60000", "0.59900", "9.00000", "6.67", "6.66")
+            assert got_full == exp_full, (lang, got_full, exp_full)
+            verdict_02 = (
+                "Pyracast had 0.2% less error"
+                if lang == "en"
+                else "Pyracast %0,2 daha az hata yaptı"
+            )
+            assert r_ws.getCellRangeByName("A5").getString() == verdict_02
+        finally:
+            doc.close(True)
+finally:
+    proc.terminate()
+    proc.wait(timeout=10)
+"""
+    subprocess.run(  # noqa: S603 -- verifies LibreOffice UNO displayed strings for kWh totals
+        [str(sys_python), "-c", script],
+        check=True,
+        capture_output=True,
+        text=True,
+        timeout=120,
     )

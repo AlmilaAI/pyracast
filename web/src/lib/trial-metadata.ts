@@ -15,13 +15,13 @@ export const trialSamples = {
 export const trialPreviews = {
     en: {
         src: "/solar/trial-results-en.webp",
-        width: 1071,
-        height: 1002,
+        width: 1072,
+        height: 1032,
     },
     tr: {
         src: "/solar/trial-results-tr.webp",
-        width: 1071,
-        height: 1002,
+        width: 1072,
+        height: 1032,
     },
 } as const satisfies Record<
     Language,
