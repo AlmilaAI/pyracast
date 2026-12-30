@@ -26,12 +26,12 @@ from pyracast.method_forecasts.as_issued_reads import (
     span_truth,
 )
 from pyracast.method_forecasts.as_issued_scores import Meter
-from pyracast.method_forecasts.morning_reads import MorningForecastDay, morning_forecast_days
+from pyracast.method_forecasts.kgup_reads import KgupDay, kgup_forecast_days
 from pyracast.method_forecasts.stored_light import stored_satellite_light
 from pyracast.outreach.figures import Hour as OutreachHour
 from pyracast.outreach.figures import PowerOut
 from pyracast.outreach.moved_output import stands_an_hour_off
-from pyracast.outreach.pack_copy import CUTOFF_LOCAL, KGUP_DEADLINE_LOCAL, format_tr_period
+from pyracast.outreach.pack_copy import format_tr_period
 from pyracast.outreach.pack_guardrails import (
     MIN_DAY_COVERAGE_SHARE,
     MIN_PAIRED_HOURS_SHARE,
@@ -70,6 +70,8 @@ _ORIGIN_MAP: dict[str, ForecastOrigin] = {
     "live_late": ForecastOrigin.LIVE_LATE,
     "recalculated": ForecastOrigin.RECALCULATED,
     "missing": ForecastOrigin.MISSING,
+    "invalid_forecast": ForecastOrigin.INVALID,
+    "provisional_forecast": ForecastOrigin.PROVISIONAL,
 }
 
 
@@ -440,6 +442,12 @@ def _left_out_reason(
         return "late_forecast"
     if forecast_origin == ForecastOrigin.RECALCULATED:
         return "recalculated_forecast"
+    if forecast_origin in (ForecastOrigin.INVALID, ForecastOrigin.PROVISIONAL):
+        return (
+            "invalid_forecast"
+            if forecast_origin == ForecastOrigin.INVALID
+            else "provisional_forecast"
+        )
     if forecast is None:
         return "no_forecast"
     return None
@@ -479,9 +487,7 @@ def read_period_snapshot(
             all_days_have_capacity = False
 
     truth = span_truth(plant, first_day, last_day, now)
-    forecasts: Mapping[date, MorningForecastDay] = morning_forecast_days(
-        plant.pk, first_day, last_day, now
-    )
+    forecasts: Mapping[date, KgupDay] = kgup_forecast_days(plant, first_day, last_day, now)
 
     has_settlement = bool(truth.meters.settlement)
     has_provisional = bool(truth.meters.provisional)
@@ -526,7 +532,7 @@ def read_period_snapshot(
             actual = as_decimal(raw_actual) if raw_actual is not None else None
             raw_plan = plan_map.get(start)
             plan = as_decimal(raw_plan) if raw_plan is not None else None
-            raw_fc = day_fc.forecast.get(start) if origin == ForecastOrigin.LIVE_ON_TIME else None
+            raw_fc = ev.forecast.get(start) if origin == ForecastOrigin.LIVE_ON_TIME else None
             forecast = as_decimal(raw_fc) if raw_fc is not None else None
 
             outages = truth.outages_in(active_meter, start)
@@ -666,8 +672,6 @@ def read_period_snapshot(
         live_late_days=live_late_days,
         recalculated_days=recalculated_days,
         missing_forecast_days=missing_days,
-        cutoff_local=CUTOFF_LOCAL,
-        kgup_deadline_local=KGUP_DEADLINE_LOCAL,
     )
     return PeriodSnapshot(
         hours=tuple(hours),

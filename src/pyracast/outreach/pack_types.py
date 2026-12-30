@@ -6,7 +6,7 @@ from typing import Literal
 
 from pyracast.settlement_calendar import SettlementCalendar as SettlementCalendar
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 
 type PackFormat = Literal["html", "json", "xlsx"]
 type YieldBasis = Literal["ac", "dc"]
@@ -44,6 +44,8 @@ class MeterStatus(StrEnum):
 
 class ForecastOrigin(StrEnum):
     LIVE_ON_TIME = "LIVE_ON_TIME"
+    INVALID = "INVALID"
+    PROVISIONAL = "PROVISIONAL"
     LIVE_LATE = "LIVE_LATE"
     RECALCULATED = "RECALCULATED"
     MISSING = "MISSING"
@@ -251,8 +253,6 @@ class ProvenanceSummary:
     live_late_days: int
     recalculated_days: int
     missing_forecast_days: int
-    cutoff_local: str
-    kgup_deadline_local: str
 
 
 @dataclass(frozen=True, slots=True)

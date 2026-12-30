@@ -448,7 +448,7 @@ def test_the_plant_list_leads_with_customers_and_filters_by_who_sees_a_plant(
     listed = client.get(url).context["plants"]
 
     assert [(plant.id, str(plant.seen_by)) for plant in listed] == [
-        (mailed.region_id, "Daily email goes out"),
+        (mailed.region_id, "Forecast email active"),
         (visible.region_id, "Customer can open it"),
         (silent.region_id, "Only Pyracast"),
     ]

@@ -180,7 +180,7 @@ test("the keyboard turns the plant from daylight to night without an opening und
     await expect(
         page
             .locator("#comparison dl > div")
-            .filter({ hasText: "Gerçek üretim" })
+            .filter({ hasText: "Üretim" })
             .locator("dd"),
     ).toHaveText("0,0 MWh");
     await page.getByRole("button", { name: "Açık gün" }).click();
@@ -331,7 +331,7 @@ test("the comparison follows the pointer, click and keys through misses and outa
     const range = page.getByRole("slider", { name: "Karşılaştırma saati" });
     await expect(range).toHaveAttribute(
         "aria-valuetext",
-        "13:00–14:00, Tahmin 6,9 MWh, Gerçek üretim 2,1 MWh, İlk KGÜP 7,4 MWh",
+        "13:00–14:00, KGÜP tahmini 6,9 MWh, Üretim 2,1 MWh, KGÜP 7,4 MWh",
     );
     await range.scrollIntoViewIfNeeded();
     const { x, y, width, height } = (await range.boundingBox())!;
@@ -340,13 +340,13 @@ test("the comparison follows the pointer, click and keys through misses and outa
     await page.mouse.down();
     await expect(range).toHaveAttribute(
         "aria-valuetext",
-        /13:00–14:00, Tahmin 6,9 MWh, Gerçek üretim 2,1 MWh/,
+        /13:00–14:00, KGÜP tahmini 6,9 MWh, Üretim 2,1 MWh/,
     );
     await page.mouse.move(x + hourX(5), y + height / 2, { steps: 5 });
     await page.mouse.up();
     await expect(range).toHaveAttribute(
         "aria-valuetext",
-        /10:00–11:00, Tahmin 2,4 MWh, Gerçek üretim 2,2 MWh/,
+        /10:00–11:00, KGÜP tahmini 2,4 MWh, Üretim 2,2 MWh/,
     );
     await range.click({ position: { x: hourX(7), y: height / 2 } });
     await page.getByRole("button", { name: "Arızalı gün" }).click();
@@ -357,7 +357,7 @@ test("the comparison follows the pointer, click and keys through misses and outa
     await range.press("ArrowRight");
     await expect(range).toHaveAttribute(
         "aria-valuetext",
-        /13:00–14:00, Girişten önceki tahmin 8,0 MWh, Gerçek üretim 0,0 MWh, İlk KGÜP 7,6 MWh/,
+        /13:00–14:00, Girişten önceki tahmin 8,0 MWh, Üretim 0,0 MWh, KGÜP 7,6 MWh/,
     );
     await expect(page.getByText("Giriş 14:10")).toBeVisible();
     await page.getByRole("button", { name: "Açık gün" }).click();
@@ -418,7 +418,7 @@ test.describe("touch", () => {
         await axis.tap({ position: { x: 12, y: 24 } });
         await expect(axis).toHaveAttribute(
             "aria-valuetext",
-            /^05:00–06:00, Forecast 0.0 MWh/,
+            /^05:00–06:00, KGÜP forecast 0.0 MWh/,
         );
         await page.getByRole("button", { name: "Outage", exact: true }).tap();
         await expect(
@@ -1208,7 +1208,7 @@ test("DayAxis and ComparisonExample use directionless 400ms settle-wash, preserv
     await page.mouse.up();
     await expect(compRange).toHaveAttribute(
         "aria-valuetext",
-        /18:00–19:00, Tahmin 0,1 MWh/,
+        /18:00–19:00, KGÜP tahmini 0,1 MWh/,
     );
     await expect
         .poll(async () => (await washEvents("comparison")).length)
@@ -1216,7 +1216,7 @@ test("DayAxis and ComparisonExample use directionless 400ms settle-wash, preserv
     await page.getByRole("button", { name: "Açık gün" }).click();
     await expect(compRange).toHaveAttribute(
         "aria-valuetext",
-        /18:00–19:00, Tahmin 0,1 MWh/,
+        /18:00–19:00, KGÜP tahmini 0,1 MWh/,
     );
     expect(await washEvents("comparison")).toHaveLength(1);
     await page.getByRole("button", { name: "Bulutlu gün" }).click();
@@ -1233,7 +1233,7 @@ test("DayAxis and ComparisonExample use directionless 400ms settle-wash, preserv
     await page.mouse.up();
     await expect(compRange).toHaveAttribute(
         "aria-valuetext",
-        /12:00–13:00, Tahmin 7,3 MWh/,
+        /12:00–13:00, KGÜP tahmini 7,3 MWh/,
     );
     await expect
         .poll(async () => (await washEvents("comparison")).length)
@@ -1242,7 +1242,7 @@ test("DayAxis and ComparisonExample use directionless 400ms settle-wash, preserv
     await page.keyboard.press("ArrowRight");
     await expect(compRange).toHaveAttribute(
         "aria-valuetext",
-        /13:00–14:00, Tahmin 6,9 MWh/,
+        /13:00–14:00, KGÜP tahmini 6,9 MWh/,
     );
     await expect
         .poll(async () => (await washEvents("comparison")).length)
@@ -1259,7 +1259,7 @@ test("DayAxis and ComparisonExample use directionless 400ms settle-wash, preserv
     await page.mouse.up();
     await expect(compRange).toHaveAttribute(
         "aria-valuetext",
-        /10:00–11:00, Tahmin 2,4 MWh/,
+        /10:00–11:00, KGÜP tahmini 2,4 MWh/,
     );
     await expect
         .poll(async () => (await washEvents("comparison")).length)
@@ -1267,7 +1267,7 @@ test("DayAxis and ComparisonExample use directionless 400ms settle-wash, preserv
     await page.getByRole("button", { name: "Açık gün" }).click();
     await expect(compRange).toHaveAttribute(
         "aria-valuetext",
-        /10:00–11:00, Tahmin 6,3 MWh/,
+        /10:00–11:00, KGÜP tahmini 6,3 MWh/,
     );
     await expect
         .poll(async () => (await washEvents("comparison")).length)
