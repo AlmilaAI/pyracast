@@ -312,8 +312,6 @@ def past_days(
     choice: MarketChoice = "plan",
     snapshot: tuple[dict[date, Overlays], KnownOutages] | None = None,
 ) -> dict[date, PastDay]:
-    if not days:
-        return {}
     if snapshot is None and found.has_incidents:
         snapshot = known_by_day(plant, days, plans.known_by, production)
     overlays, known = snapshot or ({}, KnownOutages())
