@@ -160,11 +160,17 @@ def names_the_firm(offer: Offer, tenant: Tenant) -> bool:
     return name_key(tenant.name) in (name_key(offer.legal_name), name_key(offer.mail.firm_name))
 
 
+def _with_names(offers: QuerySet[Offer]) -> QuerySet[Offer]:
+    """With the mail and the plant that tell whom an offer concerns, without their large columns."""
+    heavy = (*MAIL_BODY, "plant__forecast_update_progress")
+    return offers.select_related("mail", "plant").defer(*heavy).order_by("pk")
+
+
 def _concerns_registered(offer: Offer, plant: Plant) -> bool:
     """`concern_one_plant` for an offer without a registered plant and a plant that has its name."""
     if names_the_firm(offer, plant.region.tenant):
         return True
-    of_the_plant = Offer.objects.filter(plant=plant).select_related("mail")
+    of_the_plant = _with_names(Offer.objects.filter(plant=plant))
     return not offer.mail.of_workspace and any(
         concern_one_plant(offer, other) for other in of_the_plant
     )
@@ -183,7 +189,11 @@ def matching_plants(offer: Offer, *, in_the_bin: bool = False) -> list[Plant]:
     if offer.plant is not None:
         return [offer.plant]
     there = Q(region__purge_started_at=None) if in_the_bin else active_region("region__")
-    plants = Plant.objects.filter(there, _ever_approved()).select_related("region__tenant")
+    plants = (
+        Plant.objects.filter(there, _ever_approved())
+        .select_related("region__tenant")
+        .only("name", "region__tenant__name")
+    )
     return [
         plant
         for plant in plants
@@ -199,7 +209,7 @@ def _offers_for(region: Region, offers: QuerySet[Offer]) -> list[Offer]:
     in_the_bin = region.deleted_at is not None
     return [
         offer
-        for offer in offers.select_related("mail", "plant").order_by("pk")
+        for offer in _with_names(offers)
         if region.pk in regions_of(offer, in_the_bin=in_the_bin)
     ]
 
@@ -217,7 +227,7 @@ def accepted_offers_of_company(tenant_id: int, day: date) -> list[Offer]:
     covering = Offer.objects.alias(covered_to=COVERED_UNTIL).filter(
         state=OfferState.ACCEPTED, covered_to__gte=day, mail__tenant_id=tenant_id
     )
-    return list(covering.select_related("mail", "plant").order_by("pk"))
+    return list(_with_names(covering))
 
 
 def ends_at(offer: Offer) -> datetime:
