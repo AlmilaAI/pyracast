@@ -5369,16 +5369,6 @@
                         "description": "* `15` - 15\n* `60` - 60"
                     },
                     {
-                        "in": "query",
-                        "name": "selection_mode",
-                        "schema": {
-                            "enum": ["auto", "best"],
-                            "type": "string",
-                            "minLength": 1
-                        },
-                        "description": "* `auto` - auto\n* `best` - best"
-                    },
-                    {
                         "in": "path",
                         "name": "tenant_id",
                         "schema": {
@@ -5642,16 +5632,6 @@
                         "description": "* `15` - 15\n* `60` - 60"
                     },
                     {
-                        "in": "query",
-                        "name": "selection_mode",
-                        "schema": {
-                            "enum": ["auto", "best"],
-                            "type": "string",
-                            "minLength": 1
-                        },
-                        "description": "* `auto` - auto\n* `best` - best"
-                    },
-                    {
                         "in": "path",
                         "name": "tenant_id",
                         "schema": {
@@ -5814,16 +5794,6 @@
                             "pattern": "^\\d+(,\\d+){0,2}$",
                             "minLength": 1
                         }
-                    },
-                    {
-                        "in": "query",
-                        "name": "selection_mode",
-                        "schema": {
-                            "enum": ["auto", "best"],
-                            "type": "string",
-                            "minLength": 1
-                        },
-                        "description": "* `auto` - auto\n* `best` - best"
                     },
                     {
                         "in": "path",
@@ -7824,12 +7794,14 @@
                     },
                     {
                         "in": "query",
-                        "name": "forecast_time",
+                        "name": "gate",
                         "schema": {
+                            "enum": ["sale", "plan", "intraday"],
                             "type": "string",
-                            "pattern": "^(?:[01][0-9]|2[0-3]):[0-5][0-9](?![\\s\\S])",
+                            "default": "plan",
                             "minLength": 1
-                        }
+                        },
+                        "description": "The market decision whose forecast is compared. One that these days do not offer is answered with `plan`.\n\n* `sale` - sale\n* `plan` - plan\n* `intraday` - intraday"
                     },
                     {
                         "in": "path",
@@ -7958,12 +7930,14 @@
                     },
                     {
                         "in": "query",
-                        "name": "forecast_time",
+                        "name": "gate",
                         "schema": {
+                            "enum": ["sale", "plan", "intraday"],
                             "type": "string",
-                            "pattern": "^(?:[01][0-9]|2[0-3]):[0-5][0-9](?![\\s\\S])",
+                            "default": "plan",
                             "minLength": 1
-                        }
+                        },
+                        "description": "The market decision whose forecast is compared. One that these days do not offer is answered with `plan`.\n\n* `sale` - sale\n* `plan` - plan\n* `intraday` - intraday"
                     },
                     {
                         "in": "path",
@@ -12000,6 +11974,11 @@
                 },
                 "required": ["code", "id", "state"]
             },
+            "ComparedBesideEnum": {
+                "enum": ["plan", "plan_forecast"],
+                "type": "string",
+                "description": "* `plan` - plan\n* `plan_forecast` - plan_forecast"
+            },
             "ComparisonIntervalMinutesEnum": {
                 "enum": [15, 60],
                 "type": "integer",
@@ -12114,6 +12093,12 @@
             "DayErrorCostOutput": {
                 "type": "object",
                 "properties": {
+                    "compared_basis": {
+                        "$ref": "#/components/schemas/ProductionBasisEnum"
+                    },
+                    "excluded_basis": {
+                        "$ref": "#/components/schemas/ProductionBasisEnum"
+                    },
                     "date": {
                         "type": "string",
                         "format": "date"
@@ -12196,6 +12181,7 @@
                     }
                 },
                 "required": [
+                    "compared_basis",
                     "compared_difference",
                     "compared_forecast",
                     "compared_forecast_imbalance_open",
@@ -12203,6 +12189,7 @@
                     "compared_plan",
                     "compared_plan_imbalance_open",
                     "date",
+                    "excluded_basis",
                     "forecast_calculated_afterwards",
                     "forecast_slot_at",
                     "hours",
@@ -12633,6 +12620,12 @@
             "ErrorCostOutput": {
                 "type": "object",
                 "properties": {
+                    "compared_basis": {
+                        "$ref": "#/components/schemas/ProductionBasisEnum"
+                    },
+                    "excluded_basis": {
+                        "$ref": "#/components/schemas/ProductionBasisEnum"
+                    },
                     "tenant_id": {
                         "type": "integer"
                     },
@@ -12747,6 +12740,18 @@
                             "$ref": "#/components/schemas/BillingSegmentOutput"
                         }
                     },
+                    "compared_billing": {
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/components/schemas/BillingSegmentOutput"
+                        }
+                    },
+                    "excluded_billing": {
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/components/schemas/BillingSegmentOutput"
+                        }
+                    },
                     "has_fixed_support": {
                         "type": "boolean"
                     },
@@ -12785,6 +12790,8 @@
                     "any_rate_not_final",
                     "billing_segments",
                     "calculated_afterwards_days",
+                    "compared_basis",
+                    "compared_billing",
                     "compared_days",
                     "compared_difference",
                     "compared_forecast",
@@ -12796,6 +12803,8 @@
                     "display_units",
                     "end_date",
                     "evaluated_at",
+                    "excluded_basis",
+                    "excluded_billing",
                     "fault_surcharge_segments",
                     "has_fixed_support",
                     "is_partial_month",
@@ -13485,6 +13494,11 @@
                 "enum": [15, 60],
                 "type": "integer",
                 "description": "* `15` - 15\n* `60` - 60"
+            },
+            "ForecastNameEnum": {
+                "enum": ["sale", "plan", "intraday", "model", "forecast"],
+                "type": "string",
+                "description": "* `sale` - sale\n* `plan` - plan\n* `intraday` - intraday\n* `model` - model\n* `forecast` - forecast"
             },
             "ForecastOptionOutput": {
                 "type": "object",
@@ -15382,6 +15396,11 @@
                 },
                 "required": ["token"]
             },
+            "MarketChoiceEnum": {
+                "enum": ["sale", "plan", "intraday"],
+                "type": "string",
+                "description": "* `sale` - sale\n* `plan` - plan\n* `intraday` - intraday"
+            },
             "MarketCodeOutput": {
                 "type": "object",
                 "properties": {
@@ -16626,9 +16645,31 @@
             "PerformanceDay": {
                 "type": "object",
                 "properties": {
+                    "evidence": {
+                        "$ref": "#/components/schemas/ScoreEvidenceOutput"
+                    },
+                    "worst_forecast": {
+                        "allOf": [
+                            {
+                                "$ref": "#/components/schemas/WorstIntervalOutput"
+                            }
+                        ],
+                        "nullable": true
+                    },
+                    "worst_plan": {
+                        "allOf": [
+                            {
+                                "$ref": "#/components/schemas/WorstIntervalOutput"
+                            }
+                        ],
+                        "nullable": true
+                    },
                     "date": {
                         "type": "string",
                         "format": "date"
+                    },
+                    "forecast_name": {
+                        "$ref": "#/components/schemas/ForecastNameEnum"
                     },
                     "reason": {
                         "nullable": true,
@@ -16741,10 +16782,12 @@
                     "assumed_state",
                     "compared_intervals",
                     "date",
+                    "evidence",
                     "forecast_calculated_afterwards",
                     "forecast_error_average_mwh",
                     "forecast_error_share",
                     "forecast_error_total_mwh",
+                    "forecast_name",
                     "forecast_slot_at",
                     "forecast_updated_at",
                     "hours",
@@ -16757,14 +16800,14 @@
                     "provisional_production",
                     "provisional_record_days",
                     "reason",
-                    "score_intervals"
+                    "score_intervals",
+                    "worst_forecast",
+                    "worst_plan"
                 ]
             },
             "PerformanceDayReasonEnum": {
                 "enum": [
                     "forecast_not_available",
-                    "no_forecast_at_time",
-                    "no_forecast_before_1530",
                     "invalid_forecast_data",
                     "incomplete_or_invalid_day",
                     "production_not_in_yet",
@@ -16773,7 +16816,7 @@
                     "curtailed"
                 ],
                 "type": "string",
-                "description": "* `forecast_not_available` - Forecast Not Available\n* `no_forecast_at_time` - No Forecast At Time\n* `no_forecast_before_1530` - No Forecast Before 1530\n* `invalid_forecast_data` - Invalid Forecast Data\n* `incomplete_or_invalid_day` - Incomplete Or Invalid Day\n* `production_not_in_yet` - Production Not In Yet\n* `forecast_update_failed` - Forecast Update Failed\n* `forecast_updating` - Forecast Updating\n* `curtailed` - Curtailed"
+                "description": "* `forecast_not_available` - Forecast Not Available\n* `invalid_forecast_data` - Invalid Forecast Data\n* `incomplete_or_invalid_day` - Incomplete Or Invalid Day\n* `production_not_in_yet` - Production Not In Yet\n* `forecast_update_failed` - Forecast Update Failed\n* `forecast_updating` - Forecast Updating\n* `curtailed` - Curtailed"
             },
             "PerformanceHour": {
                 "type": "object",
@@ -16873,6 +16916,9 @@
                     "compared_intervals": {
                         "type": "integer"
                     },
+                    "forecast_name": {
+                        "$ref": "#/components/schemas/ForecastNameEnum"
+                    },
                     "plan_state": {
                         "$ref": "#/components/schemas/PlanComparisonStateEnum"
                     },
@@ -16904,6 +16950,7 @@
                     "daylight_intervals",
                     "end_date",
                     "forecast_error_share",
+                    "forecast_name",
                     "lower_error",
                     "plan_error_share",
                     "plan_state",
@@ -16934,6 +16981,9 @@
                     "compared_intervals": {
                         "type": "integer"
                     },
+                    "forecast_name": {
+                        "$ref": "#/components/schemas/ForecastNameEnum"
+                    },
                     "plan_state": {
                         "$ref": "#/components/schemas/PlanComparisonStateEnum"
                     },
@@ -16957,6 +17007,9 @@
                                 "$ref": "#/components/schemas/NullEnum"
                             }
                         ]
+                    },
+                    "evidence": {
+                        "$ref": "#/components/schemas/ScoreEvidenceOutput"
                     },
                     "tenant_id": {
                         "type": "integer"
@@ -16991,17 +17044,35 @@
                         "type": "string",
                         "format": "date-time"
                     },
-                    "forecast_times": {
+                    "gate": {
+                        "nullable": true,
+                        "description": "The choice that is answered, null where there is none to make.\n\n* `sale` - sale\n* `plan` - plan\n* `intraday` - intraday",
+                        "oneOf": [
+                            {
+                                "$ref": "#/components/schemas/MarketChoiceEnum"
+                            },
+                            {
+                                "$ref": "#/components/schemas/NullEnum"
+                            }
+                        ]
+                    },
+                    "gates": {
                         "type": "array",
                         "items": {
-                            "type": "string",
-                            "pattern": "^(?:[01][0-9]|2[0-3]):[0-5][0-9](?![\\s\\S])"
+                            "$ref": "#/components/schemas/MarketChoiceEnum"
                         }
                     },
-                    "forecast_time": {
-                        "type": "string",
+                    "beside": {
                         "nullable": true,
-                        "pattern": "^(?:[01][0-9]|2[0-3]):[0-5][0-9](?![\\s\\S])"
+                        "description": "What every plan field and `lower_error: plan` hold: the filed plan, or our own forecast that stood when the plan was due.\n\n* `plan` - plan\n* `plan_forecast` - plan_forecast",
+                        "oneOf": [
+                            {
+                                "$ref": "#/components/schemas/ComparedBesideEnum"
+                            },
+                            {
+                                "$ref": "#/components/schemas/NullEnum"
+                            }
+                        ]
                     },
                     "comparison_interval_minutes": {
                         "$ref": "#/components/schemas/ComparisonIntervalMinutesEnum"
@@ -17047,6 +17118,7 @@
                 },
                 "required": [
                     "all_provisional",
+                    "beside",
                     "compared_days",
                     "compared_intervals",
                     "comparison_interval_minutes",
@@ -17056,13 +17128,15 @@
                     "display_units",
                     "end_date",
                     "evaluated_at",
+                    "evidence",
                     "first_daily_forecast_date",
                     "first_forecast_date",
                     "forecast_error_average_mwh",
                     "forecast_error_share",
                     "forecast_error_total_mwh",
-                    "forecast_time",
-                    "forecast_times",
+                    "forecast_name",
+                    "gate",
+                    "gates",
                     "lower_error",
                     "months",
                     "plan_error_average_mwh",
@@ -17093,9 +17167,9 @@
                 "required": ["ends_at", "starts_at"]
             },
             "PlanComparisonStateEnum": {
-                "enum": ["none", "paired", "missing", "late"],
+                "enum": ["none", "paired", "missing"],
                 "type": "string",
-                "description": "* `none` - none\n* `paired` - paired\n* `missing` - missing\n* `late` - late"
+                "description": "* `none` - none\n* `paired` - paired\n* `missing` - missing"
             },
             "PlanDeadlinesOutput": {
                 "type": "object",
@@ -20957,6 +21031,31 @@
                 "type": "string",
                 "description": "* `market` - Market\n* `yekdem` - YEKDEM\n* `yeka` - YEKA\n* `unlicensed_purchase` - Unlicensed surplus purchase\n* `other` - Other"
             },
+            "ScoreEvidenceOutput": {
+                "type": "object",
+                "properties": {
+                    "provisional": {
+                        "$ref": "#/components/schemas/ProvisionalProductionEnum"
+                    },
+                    "calculated_afterwards_days": {
+                        "type": "integer"
+                    },
+                    "gap_mwh": {
+                        "type": "number",
+                        "format": "double",
+                        "nullable": true
+                    },
+                    "per_interval": {
+                        "type": "boolean"
+                    }
+                },
+                "required": [
+                    "calculated_afterwards_days",
+                    "gap_mwh",
+                    "per_interval",
+                    "provisional"
+                ]
+            },
             "SeenAllOutput": {
                 "type": "object",
                 "properties": {
@@ -20967,14 +21066,14 @@
                 "required": ["marked"]
             },
             "SelectionModeEnum": {
-                "enum": ["auto", "best", "manual"],
+                "enum": ["auto", "manual"],
                 "type": "string",
-                "description": "* `auto` - auto\n* `best` - best\n* `manual` - manual"
+                "description": "* `auto` - auto\n* `manual` - manual"
             },
             "SelectionRuleEnum": {
-                "enum": ["closest_to_production", "latest"],
+                "enum": ["before_deadline", "latest"],
                 "type": "string",
-                "description": "* `closest_to_production` - closest_to_production\n* `latest` - latest"
+                "description": "* `before_deadline` - before_deadline\n* `latest` - latest"
             },
             "SellerKindEnum": {
                 "enum": [
@@ -22156,6 +22255,19 @@
                 "enum": ["admin", "viewer"],
                 "type": "string",
                 "description": "* `admin` - Administrator\n* `viewer` - Viewer"
+            },
+            "WorstIntervalOutput": {
+                "type": "object",
+                "properties": {
+                    "start": {
+                        "type": "string",
+                        "format": "date-time"
+                    },
+                    "ties": {
+                        "type": "integer"
+                    }
+                },
+                "required": ["start", "ties"]
             },
             "ZeroExportDeviceEnum": {
                 "enum": ["no", "yes", "not_sure"],

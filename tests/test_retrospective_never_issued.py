@@ -70,16 +70,15 @@ def test_estimates_during_live_history_preserve_comparison_saved_days_and_both_e
 
     def answers() -> tuple[bytes, ...]:
         comparisons = []
-        for period, chosen in product((10, 90), (None, "09:50")):
+        for period, gate in product((10, 90), ("plan", "intraday")):
             answer = _api_answer(
                 read,
                 "performance",
                 issue_queries=3,
                 start_date=local_day(-period).isoformat(),
                 end_date=local_day(-1).isoformat(),
-                **({"forecast_time": chosen} if chosen else {}),
+                gate=gate,
             )
-            assert set(json.loads(answer)["forecast_times"]) == {"08:50", "09:50"}
             comparisons.append(answer)
         email = prepared_message(delivery.pk, send)
         message = json.loads(email)

@@ -15,10 +15,13 @@ import {
     useComparisonReason,
 } from "./comparison-day";
 import {
+    dayProvisional,
     planIsComparedForecast,
+    scoredIntervals,
     type ComparisonDayData,
     type Performance,
 } from "./comparison-figures";
+import { useComparisonNames } from "./comparison-names";
 import { ShareCells } from "./comparison-scores";
 
 const PAGE_SIZE = 30;
@@ -43,8 +46,6 @@ function revealHeading(heading: HTMLHeadingElement | null, focus: boolean) {
 export function DailyComparison({
     scope,
     data,
-    markProvisional,
-    markCalculatedAfterwards,
     caption,
     selectedDay,
     onChooseDay,
@@ -52,8 +53,6 @@ export function DailyComparison({
 }: {
     scope: PlantScope;
     data: Performance;
-    markProvisional: boolean;
-    markCalculatedAfterwards: boolean;
     caption: string;
     selectedDay?: string;
     onChooseDay: (day: string) => void;
@@ -61,6 +60,7 @@ export function DailyComparison({
 }) {
     const t = useTranslations("ForecastPerformance");
     const reason = useComparisonReason();
+    const names = useComparisonNames();
     const tableId = useId();
     const heading = useRef<HTMLHeadingElement>(null);
     const reveal = useRef<{ day: string; focus: boolean } | null>(null);
@@ -155,8 +155,22 @@ export function DailyComparison({
         onCloseDay();
     }
 
+    function inSummary(day: ComparisonDayData) {
+        if (data.plan_state === "paired") return day.plan_state === "paired";
+        return data.forecast_error_total_mwh == null
+            ? scoredIntervals(day) > 0
+            : day.compared_intervals > 0;
+    }
+
+    function forecastNote({ forecast_name: name }: ComparisonDayData) {
+        const headed = data.forecast_name;
+        return name !== headed && (name === "model" || headed === "model")
+            ? names.forecast(name)
+            : undefined;
+    }
+
     function comparedPart(day: ComparisonDayData) {
-        const compared = day.score_intervals ?? day.compared_intervals;
+        const compared = scoredIntervals(day);
         const total = day.hours.length;
         if (compared === 0 || compared >= total) return undefined;
         return t(quarterly ? "compared_quarters" : "compared_hours", {
@@ -166,10 +180,10 @@ export function DailyComparison({
     }
 
     function rowCells(day: ComparisonDayData) {
-        if (!(day.score_intervals ?? day.compared_intervals)) {
+        if (!scoredIntervals(day)) {
             return (
                 <td colSpan={showPlan ? 2 : 1} className="fine">
-                    {reason(day.reason)}
+                    {reason(day.reason, day.forecast_name)}
                 </td>
             );
         }
@@ -181,7 +195,7 @@ export function DailyComparison({
             <section className="comparison-list">
                 <h3>{label}</h3>
                 {pageCount > 1 && (
-                    <div className="comparison-pages">
+                    <div className="toolbar comparison-pages">
                         <p className="fine" role="status">
                             {t("daily_page", {
                                 first: offset + 1,
@@ -224,8 +238,14 @@ export function DailyComparison({
                         <thead>
                             <tr>
                                 <th scope="col">{t("date")}</th>
-                                <th scope="col">{t("pyracast")}</th>
-                                {showPlan && <th scope="col">{t("kgup")}</th>}
+                                <th scope="col">
+                                    {names.forecast(data.forecast_name)}
+                                </th>
+                                {showPlan && (
+                                    <th scope="col">
+                                        {names.beside(data.beside)}
+                                    </th>
+                                )}
                             </tr>
                         </thead>
                         <tbody>
@@ -233,19 +253,20 @@ export function DailyComparison({
                                 const openable = day.hours.length > 0;
                                 const active =
                                     openable && day.date === activeDate;
-                                const provisional =
-                                    markProvisional &&
-                                    day.provisional_production !== "none";
+                                const summarized = inSummary(day);
                                 const dateCell = (
                                     <>
                                         <ComparisonDate
                                             date={day.date}
                                             includeYear={includeYear}
-                                            provisional={provisional}
-                                            calculatedAfterwards={
-                                                markCalculatedAfterwards &&
-                                                day.forecast_calculated_afterwards
+                                            provisional={
+                                                summarized &&
+                                                data.evidence.provisional ===
+                                                    "all"
+                                                    ? "none"
+                                                    : dayProvisional(day)
                                             }
+                                            forecastName={forecastNote(day)}
                                             provisionalForecast={
                                                 day.provisional_record_days !=
                                                 null
@@ -314,6 +335,7 @@ export function DailyComparison({
                 <ComparisonDay
                     scope={scope}
                     day={selected}
+                    beside={data.beside}
                     intervalMinutes={data.comparison_interval_minutes}
                     timezone={data.timezone}
                     heading={heading}

@@ -133,6 +133,7 @@ export function PastDayHours({
                         <HourlyComparison
                             key={state.day.date}
                             day={state.day}
+                            beside={state.data.beside}
                             intervalMinutes={
                                 state.data.comparison_interval_minutes
                             }

@@ -89,10 +89,26 @@ class StyleRegistry:
             {"num_format": TEXT_FORMAT, **_layout(align, indent, wrap=True)},
         )
 
-    def number(self, decimals: int, *, align: str = "right", indent: int = 0) -> Any:
+    def link(self, *, align: str, indent: int) -> Any:
         return self._get(
-            ("number", decimals, align, indent),
-            {"num_format": number_format(decimals), **_layout(align, indent)},
+            ("link", align, indent),
+            {
+                "num_format": TEXT_FORMAT,
+                "underline": 1,
+                "font_color": HEADER_BG,
+                **_layout(align, indent, wrap=True),
+            },
+        )
+
+    def number(
+        self, decimals: int, *, align: str = "right", indent: int = 0, signed: bool = False
+    ) -> Any:
+        pattern = number_format(decimals)
+        if signed:
+            pattern = f"+{pattern};-{pattern};{pattern}"
+        return self._get(
+            ("number", pattern, align, indent),
+            {"num_format": pattern, **_layout(align, indent)},
         )
 
     def day(self, *, align: str = "left", indent: int = 0) -> Any:

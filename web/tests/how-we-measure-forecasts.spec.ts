@@ -169,7 +169,7 @@ test("how-we-measure-forecasts is SSR-readable without JavaScript, indexable, an
             "Sales reports use one KGÜP forecast per day.",
         );
         await expect(page.locator("#cutoff-discipline")).toContainText(
-            "That choice happens after production is known",
+            "The clock chooses the forecast, never the result.",
         );
         await expect(page.locator("#live-vs-replay")).toContainText(
             "Model forecast: What would our model have forecast that day?",
@@ -593,7 +593,7 @@ test("Forecast-Freeze scrubber enforces gate-lock invariance, zero-lookahead cli
     expect(cspViolations).toEqual([]);
 });
 
-test("how-we-measure-forecasts distinguishes filing, publication and automatic Comparison", async ({
+test("how-we-measure-forecasts distinguishes filing, publication and Comparison", async ({
     page,
 }) => {
     await page.goto(methodologyPath);
@@ -613,9 +613,9 @@ test("how-we-measure-forecasts distinguishes filing, publication and automatic C
     ).toContainText("protocol sealed for that study");
 
     const comparisonBullet = await section
-        .locator("li", { hasText: "Automatic Comparison in the app:" })
+        .locator("li", { hasText: "Comparison in the app" })
         .innerText();
-    expect(comparisonBullet).toContain("D-1 15:30");
-    expect(comparisonBullet).toContain("after production is known");
-    expect(comparisonBullet).toContain("differ from the KGÜP forecast");
+    expect(comparisonBullet).toContain("shows the KGÜP forecast by default");
+    expect(comparisonBullet).toContain("before 12:30 the day before");
+    expect(comparisonBullet).toContain("an hour before each delivery hour");
 });

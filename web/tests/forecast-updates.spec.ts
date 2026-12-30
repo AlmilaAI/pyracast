@@ -458,7 +458,7 @@ test.describe("Forecast update copy and offline contracts", () => {
         await expect(rows.nth(0)).toContainText("0.000");
         await expect(rows.nth(0).locator("th")).toContainText("Outage");
         await expect(rows.nth(0).locator("td").last()).toContainText("1.500");
-        await expect(rows.nth(1).locator("td").last()).toHaveText("+1.000");
+        await expect(rows.nth(1).locator("td").last()).toHaveText("−1.000");
     });
 
     for (const role of ["admin", "viewer"] as const) {

@@ -97,7 +97,7 @@ def without_false_zeros(
     energy = {
         hour: float(measured)
         for day, row in production.items()
-        for hour in _hours_of(day, zone)
+        for hour in hours_of_day(day, zone)
         if (measured := actual_interval_decimal(row.slots, hour, hour + _HOUR)[0]) is not None
     }
     spans = false_zero_spans(runs, plant_capacity(plant)[1], zone, energy)
@@ -118,7 +118,7 @@ def without_false_zeros(
     }
 
 
-def _hours_of(day: date, zone: str) -> Iterator[datetime]:
+def hours_of_day(day: date, zone: str) -> Iterator[datetime]:
     start, end = local_day_bounds(day, zone)
     return (start + index * _HOUR for index in range((end - start) // _HOUR))
 

@@ -1355,9 +1355,6 @@ msgstr "Şimdiki saati veya daha önceki bir saati seçin."
 msgid "Choose one of this day's forecast times."
 msgstr "Bu günün tahmin saatlerinden birini seçin."
 
-msgid "Choose one of this range's forecast times."
-msgstr "Bu tarih aralığının tahmin saatlerinden birini seçin."
-
 msgid "Choose the panel mounting."
 msgstr "Panel montajını seçin."
 
