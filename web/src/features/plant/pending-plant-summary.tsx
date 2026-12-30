@@ -23,7 +23,7 @@ import { FirstEmailAtApproval } from "./first-email-at-approval";
 import { ForecastNoticeLine } from "./forecast-notice-line";
 import { UnlicensedMeteringChecklist } from "./unlicensed-metering-checklist";
 import {
-    asksForFile,
+    asksForFileNow,
     formatForecastReason,
     sufficientFileRequest,
 } from "./forecast-notice";
@@ -410,18 +410,20 @@ export function PendingPlantSummary({
                             </Fragment>
                         );
                     })}
-                    {canWrite && reasons.some(asksForFile) && (
-                        <p>
-                            <AppLink
-                                href={routes.productionImport(
-                                    scope.tenant_id,
-                                    scope.region_id,
-                                )}
-                            >
-                                {config("forecastNotice.upload_file")}
-                            </AppLink>
-                        </p>
-                    )}
+                    {canWrite &&
+                        !plant.readings_unavailable &&
+                        reasons.some(asksForFileNow) && (
+                            <p>
+                                <AppLink
+                                    href={routes.productionImport(
+                                        scope.tenant_id,
+                                        scope.region_id,
+                                    )}
+                                >
+                                    {config("forecastNotice.upload_file")}
+                                </AppLink>
+                            </p>
+                        )}
                 </Notice>
             )}
             {!reasons.some(

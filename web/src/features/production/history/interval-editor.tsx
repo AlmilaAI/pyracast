@@ -5,7 +5,8 @@ import {
     ambiguousThousandsDot,
     formatEnergyUnitEquivalent,
 } from "@/lib/format/number";
-import { localHourBounds } from "@/lib/format/time";
+import { localHourBounds, plantDay } from "@/lib/format/time";
+import { useFormat } from "@/lib/format/use-format";
 import { QUALITIES, qualityOf, revertOutcome } from "@/lib/production";
 import type { Vocabulary } from "@/lib/vocabulary";
 import { UnconfirmedError } from "@/lib/api/errors";
@@ -76,6 +77,7 @@ export function IntervalEditor({
     const proposals = useTranslations("ChangeRequests");
     const configText = useTranslations("PlantConfiguration");
     const locale = useLocale();
+    const format = useFormat();
     const units = usePlantUnits();
     const label = useLabel();
     const revertText = useRevertOutcomeText(units);
@@ -127,15 +129,17 @@ export function IntervalEditor({
     // A failure ends the editor's writes until an edit or a reload, unless a write is still outstanding.
     const blocked =
         saving || (canManage && editor.status === "failed" && !editor.attempt);
+    const day = format.longDay(plantDay(timezone, 0, new Date(row.starts_at)));
     const interval = intervalLabel(row);
     const energyLabel =
         row.other_basis_observations.length > 0 && basis
             ? t("edit_energy_basis", {
+                  day,
                   interval,
                   unit: editor.unit,
                   basis: label("MeasurementBasis", basis),
               })
-            : t("edit_energy", { interval, unit: editor.unit });
+            : t("edit_energy", { day, interval, unit: editor.unit });
     const outcome = revertOutcome(editor.revertEffective, row);
     const consequenceId = useId();
     const rowDuration = Date.parse(row.ends_at) - Date.parse(row.starts_at);
@@ -197,6 +201,11 @@ export function IntervalEditor({
                         form: editor.unit,
                     })}
                 </Notice>
+            )}
+            {(!canSet || inGroupFlow) && (
+                <p className="fine">
+                    {day} · {inGroupFlow ? groupHourLabel : interval}
+                </p>
             )}
             {canSet && !inGroupFlow && (
                 <>

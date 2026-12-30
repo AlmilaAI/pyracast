@@ -265,6 +265,7 @@ CUSTOMER_FIELDS = {
     "acknowledgement_status",
     "acknowledgement_status_label",
     "estimated_impact_mwh",
+    "is_revision_author",
     "last_acknowledged_revision",
     "revision_acknowledged",
     "action",

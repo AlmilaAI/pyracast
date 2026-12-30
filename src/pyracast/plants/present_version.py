@@ -45,7 +45,8 @@ def reserve() -> Q:
     return Q(diagnostics__has_key=RESERVE_FOR)
 
 
-def holding(issues: QuerySet[MethodIssue]) -> QuerySet[MethodIssue]:
+def issued_the_morning_before(issues: QuerySet[MethodIssue]) -> QuerySet[MethodIssue]:
+    """Live forecasts made in time for their day, by whichever version and reserves too."""
     local_slot = Func(
         F("plant__region__timezone"),
         F("slot_at"),
@@ -53,11 +54,13 @@ def holding(issues: QuerySet[MethodIssue]) -> QuerySet[MethodIssue]:
         output_field=DateTimeField(),
     )
     return issues.alias(local_slot=local_slot).filter(
-        ~of_another_version(),
-        ~reserve(),
         of_the_morning(),
         origin=MethodIssueOrigin.LIVE,
         status=MethodIssueStatus.ISSUED,
         issued_at__lt=F("cutoff_at"),
         local_slot__gte=F("target_date") - timedelta(days=1),
     )
+
+
+def holding(issues: QuerySet[MethodIssue]) -> QuerySet[MethodIssue]:
+    return issued_the_morning_before(issues).filter(~of_another_version(), ~reserve())

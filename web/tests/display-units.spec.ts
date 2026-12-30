@@ -622,8 +622,9 @@ for (const { language, width, height } of MATRIX) {
         await editBtn.click();
         const energyInput = page.getByLabel(
             tr
-                ? /gerçekleşen üretim \(kWh\)/i
-                : /Actual production for .* \(kWh\)/,
+                ? "9 Kasım 2026 · 11:00–12:00 · Üretim (kWh)"
+                : "Actual production for 11:00–12:00 (kWh) · 9 November 2026",
+            { exact: true },
         );
         await expect(energyInput).toHaveValue(tr ? "123,456" : "123.456");
         await expect(
@@ -781,7 +782,10 @@ test("production editor in Turkish sends 1200 kWh after choosing the whole-numbe
 
     await page.goto("/app/w/1/plants/11/production/?date=2026-11-09");
     await page.getByRole("button", { name: /11:00.*düzenle/i }).click();
-    const energyInput = page.getByLabel(/gerçekleşen üretim \(kWh\)/i);
+    const energyInput = page.getByLabel(
+        "9 Kasım 2026 · 11:00–12:00 · Üretim (kWh)",
+        { exact: true },
+    );
     await expect(energyInput).toHaveValue("123,456");
 
     await energyInput.fill("1.200");
@@ -2689,7 +2693,10 @@ test("separator prompts format both choices with fixed decimals on 30 kW TR and 
 
     await page.goto("/app/w/1/plants/11/production/?date=2026-11-09");
     await page.getByRole("button", { name: /11:00.*düzenle/i }).click();
-    const inputTr = page.getByLabel(/gerçekleşen üretim \(kWh\)/i);
+    const inputTr = page.getByLabel(
+        "9 Kasım 2026 · 11:00–12:00 · Üretim (kWh)",
+        { exact: true },
+    );
     await expect(inputTr).toHaveValue("24,0");
     await inputTr.fill("24,45");
     await page.getByRole("button", { name: "Kaydet", exact: true }).click();

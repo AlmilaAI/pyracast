@@ -749,7 +749,7 @@ export async function mockApi(
                 incident_id: 1,
                 revision: 1,
                 acknowledgement_status: "pending",
-                acknowledgement_status_label: "Not seen yet",
+                acknowledgement_status_label: "No one has marked this seen yet",
             });
         else if (path.endsWith("/outage-acknowledgements/") && method === "GET")
             data = answer("WorkspaceOutageAcknowledgementPage", paged([]));

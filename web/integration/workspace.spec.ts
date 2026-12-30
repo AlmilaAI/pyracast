@@ -476,12 +476,17 @@ test("a customer manages one plant site through the real API", async ({
             exact: true,
         }),
     });
+    const historyDay = new Intl.DateTimeFormat("en-GB", {
+        dateStyle: "long",
+        timeZone: "UTC",
+    }).format(new Date(process.env.BROWSER_HISTORY_DATE!));
+    const energyLabel = `Actual production for 10:00–11:00 (MWh) · ${historyDay}`;
     async function saveProduction(value: string) {
         await editedHour
             .getByRole("button", { name: "Edit 10:00–11:00", exact: true })
             .click();
         await page
-            .getByLabel("Actual production for 10:00–11:00 (MWh)", {
+            .getByLabel(energyLabel, {
                 exact: true,
             })
             .fill(value);
@@ -493,7 +498,7 @@ test("a customer manages one plant site through the real API", async ({
         await page.getByRole("button", { name: "Save", exact: true }).click();
         expect((await saved).status()).toBe(200);
         await expect(
-            page.getByLabel("Actual production for 10:00–11:00 (MWh)", {
+            page.getByLabel(energyLabel, {
                 exact: true,
             }),
         ).toHaveCount(0);

@@ -24,6 +24,7 @@ import {
 } from "@/lib/leave-guard";
 import type { components } from "@/lib/schema";
 import { useSessionClock } from "@/lib/session-client";
+import { DateField } from "@/ui/date-field";
 import { SkeletonRows } from "@/ui/skeleton";
 import { Notice, ReadFailed, RefreshFailed, Tag, type Tone } from "@/ui/ui";
 import {
@@ -513,32 +514,30 @@ function PortfolioDownloadsSection({
                 </p>
             )}
             <div className="pe-controls">
-                <div className="field">
-                    <label htmlFor={dateInputId}>{t("dateLabel")}</label>
-                    <input
-                        ref={dateRef}
-                        id={dateInputId}
-                        type="date"
-                        className="pe-date-input"
-                        min={bounds.min}
-                        max={bounds.max}
-                        value={deliveryDate}
-                        disabled={busy || isEmpty}
-                        aria-invalid={dateError ? true : undefined}
-                        aria-describedby={dateError ? dateErrorId : undefined}
-                        onChange={(event) => {
-                            setDeliveryDate(event.target.value);
-                            setDateError(null);
-                            setDownloadError(null);
-                            setDownloadStarted(false);
-                        }}
-                    />
+                <DateField
+                    ref={dateRef}
+                    id={dateInputId}
+                    label={t("dateLabel")}
+                    className="pe-date-input"
+                    min={bounds.min}
+                    max={bounds.max}
+                    value={deliveryDate}
+                    disabled={busy || isEmpty}
+                    invalid={Boolean(dateError)}
+                    describedBy={dateError ? dateErrorId : undefined}
+                    onChange={(event) => {
+                        setDeliveryDate(event.target.value);
+                        setDateError(null);
+                        setDownloadError(null);
+                        setDownloadStarted(false);
+                    }}
+                >
                     {dateError && (
                         <span className="field-error" id={dateErrorId}>
                             {dateError}
                         </span>
                     )}
-                </div>
+                </DateField>
                 <div className="pe-actions">
                     <button
                         type="button"

@@ -9,7 +9,7 @@
     </ul>
   {% endif %}
   {% if not renewal.left and not renewal.running and not renewal.missing %}
-    <p>{% if one_plant or renewal.tried %}{% translate "No forecast of an earlier method is left." %}{% else %}{% translate "No plant has a forecast of an earlier method." %}{% endif %}</p>
+    <p>{% if one_plant or renewal.tried %}{% translate "No day is left to renew." %}{% else %}{% translate "No plant has a day to renew." %}{% endif %}</p>
   {% endif %}
   {% if renewal.renewed %}<p>{% blocktranslate count count=renewal.renewed %}{{ count }} day was calculated by the present method.{% plural %}{{ count }} days were calculated by the present method.{% endblocktranslate %}</p>{% endif %}
   {% if renewal.kept %}<p>{% blocktranslate count count=renewal.kept.count with reasons=renewal.kept.reasons %}{{ count }} day could not be renewed and keeps its earlier forecast: {{ reasons }}.{% plural %}{{ count }} days could not be renewed and keep their earlier forecast: {{ reasons }}.{% endblocktranslate %}</p>{% endif %}

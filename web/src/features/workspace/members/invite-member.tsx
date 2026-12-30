@@ -38,6 +38,7 @@ export function InviteMember({ tenantId }: { tenantId: number }) {
                     name="email"
                     type="email"
                     autoComplete="email"
+                    hint={t("inviteScope")}
                     maxLength={254}
                     required
                 />

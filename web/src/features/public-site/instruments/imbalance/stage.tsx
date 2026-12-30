@@ -2,6 +2,7 @@
 import { PriceSources } from "@/features/public-site/price-sources";
 import { priceMessage } from "@/lib/content/price-message";
 
+import { deviationPath } from "@/lib/deviation-metadata";
 import { decimal, percent } from "@/lib/content/figures";
 import { formatDay } from "@/lib/format/time";
 import {
@@ -115,6 +116,9 @@ export function Stage(props: StageProps) {
                     {amountOf(view.cost)}
                 </strong>
             </ResultStrip>
+            <a href={deviationPath.tr}>
+                Günlük ve aylık sapma maliyetini hesapla →
+            </a>
         </form>
     );
 }

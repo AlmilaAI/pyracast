@@ -2877,7 +2877,7 @@
         200,
         {
           "acknowledgement_status": "pending",
-          "acknowledgement_status_label": "Not seen yet",
+          "acknowledgement_status_label": "No one has marked this seen yet",
           "count": 0,
           "incident_id": 1,
           "next": null,
@@ -7048,7 +7048,7 @@
         200,
         {
           "acknowledgement_status": "pending",
-          "acknowledgement_status_label": "Not seen yet",
+          "acknowledgement_status_label": "No one has marked this seen yet",
           "count": 0,
           "incident_id": 1,
           "next": null,

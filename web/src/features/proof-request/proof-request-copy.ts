@@ -78,13 +78,18 @@ export function formatRetryWait(language: Language, seconds: number): string {
     }).format(value);
 }
 
+export const firstComparisonMonth = {
+    tr: "Ocak 2027",
+    en: "January 2027",
+} as const;
+
 export const proofRequestCopy: Readonly<Record<Language, ProofRequestCopy>> = {
     tr: {
         backHome: "Ana sayfaya dön",
         eyebrow: "Özel karşılaştırma",
         title: "Santraliniz için özel karşılaştırma isteyin",
         intro: "KGÜP tahminini ve EPİAŞ’ın yayımladığı KGÜP’ünüzü aynı saatlerin üretimiyle tek sayfada karşılaştırırız.",
-        timing: "İlk karşılaştırmalar Ocak 2027 içindir ve uzlaştırma kesinleşince, en erken 16 Şubat 2027'de hazırlanır.",
+        timing: `İlk karşılaştırmalar ${firstComparisonMonth.tr} içindir ve uzlaştırma kesinleşince, en erken 16 Şubat 2027'de hazırlanır.`,
         languageNote: null,
         plantNameLabel: "Santral adı",
         plantNameHint: "Piyasa kodu girseniz de santral adını yazın.",
@@ -160,7 +165,7 @@ export const proofRequestCopy: Readonly<Record<Language, ProofRequestCopy>> = {
         eyebrow: "Private comparison",
         title: "Request a private plant comparison",
         intro: "Compare our KGÜP forecast and your KGÜP (production plan) as published by EPİAŞ with output for the same hours on one page.",
-        timing: "The first comparisons cover January 2027 and are prepared once settlement is final, on 16 February 2027 at the earliest.",
+        timing: `The first comparisons cover ${firstComparisonMonth.en} and are prepared once settlement is final, on 16 February 2027 at the earliest.`,
         languageNote: "The comparison report is prepared in Turkish.",
         plantNameLabel: "Plant name",
         plantNameHint:

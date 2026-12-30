@@ -285,12 +285,24 @@ def _preview_context(form: RetrospectiveForm, selection: Selection) -> dict[str,
         return {"size_state": "invalid", "size_line": str(next(iter(form.errors.values()))[0])}
     values = form.cleaned_data
     size = selections.selection_preview(selection, values["first_day"], values["last_day"])
-    if not size.to_calculate:
+    if not size.to_calculate and not size.stay_empty:
         return {"size_state": "saved", "size_line": _("All selected results are already saved.")}
-    count = _("To calculate: %(count)s") % {"count": size.to_calculate}
+    parts = []
+    if size.to_calculate:
+        parts.append(_("To calculate: %(count)s") % {"count": size.to_calculate})
+    if size.stay_empty:
+        parts.append(
+            ngettext(
+                "%(count)s day stays empty: its live forecast cannot be used",
+                "%(count)s days stay empty: their live forecasts cannot be used",
+                size.stay_empty,
+            )
+            % {"count": size.stay_empty}
+        )
     if size.saved:
-        count += " " + _("(%(count)s already saved)") % {"count": size.saved}
-    parts = [count]
+        parts[0] += " " + _("(%(count)s already saved)") % {"count": size.saved}
+    if not size.to_calculate:
+        return {"size_state": "empty", "size_line": f"{parts[0]}."}
     if size.refused_before:
         parts.append(_("%(count)s failed before") % {"count": size.refused_before})
     duration = duration_label(rounded_minutes(DAY_TAKES * size.to_calculate))

@@ -238,12 +238,15 @@ def test_desk_acknowledgement_idempotency_localization_and_immutability(
     assert item["plant_name"] == "Anatolia PV"
     assert item["planned"] is True
     assert item["acknowledgement_status"] == AcknowledgementStatus.PENDING
-    assert item["acknowledgement_status_label"] == "Henüz görülmedi"
+    assert item["acknowledgement_status_label"] == "Henüz kimse \u2018Gördüm\u2019 demedi"
     assert item["acknowledgement"] is None
     assert item["last_acknowledged_revision"] is None
 
     pending_en = viewer_client.get(_list_url(system, "scope=pending"), HTTP_ACCEPT_LANGUAGE="en")
-    assert pending_en.json()["results"][0]["acknowledgement_status_label"] == "Not seen yet"
+    assert (
+        pending_en.json()["results"][0]["acknowledgement_status_label"]
+        == "No one has marked this seen yet"
+    )
 
     # Viewer (trading desk) records "Gördüm" -> 10.0 MWh impact snapshot.
     first_resp = viewer_client.post(
@@ -1751,6 +1754,7 @@ def test_outage_rows_show_only_current_receipt(monkeypatch: pytest.MonkeyPatch) 
         "revision_acknowledged": 2,
         "acknowledged_by": {"name": "Ece Yilmaz"},
         "acknowledged_at": ack_v2.acknowledged_at.isoformat().replace("+00:00", "Z"),
+        "is_revision_author": False,
     }
 
     assert by_id[ended_now.pk]["acknowledgement_status"] == AcknowledgementStatus.PENDING
@@ -2289,3 +2293,272 @@ def test_receipt_summary_query_budget(monkeypatch: pytest.MonkeyPatch) -> None:
         counts[size] = sum("incidentacknowledgement" in stmt.lower() for stmt in captured)
 
     assert counts == {1: 1, 10: 1, 50: 1}
+
+
+def test_is_revision_author_tracks_revision_writer_and_pending_labels_match_explicit_receipt(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from uuid import uuid4
+
+    from pyracast.change_requests.models import IncidentChangeAction
+    from pyracast.change_requests.operations import approve_request, submit_incident
+    from pyracast.incidents.operations import move_end_from_production
+
+    system, plant, _ = _make_plant_and_facts(monkeypatch)
+    system.member.first_name = "Deniz"
+    system.member.last_name = "Kaya"
+    system.member.save(update_fields=["first_name", "last_name"])
+
+    same_name_viewer = User.objects.create_user(
+        username="same-name-viewer",
+        first_name="Deniz",
+        last_name="Kaya",
+        email="deniz2@example.com",
+    )
+    Membership.objects.create(
+        tenant=system.tenant, user=same_name_viewer, role=WorkspaceRole.VIEWER
+    )
+
+    author_client = Client()
+    author_client.force_login(system.member)
+    same_name_client = Client()
+    same_name_client.force_login(same_name_viewer)
+
+    day_start = local_day_bounds(TOMORROW, system.region.timezone)[0]
+
+    # 1. Pending labels use explicit receipt wording in TR and EN.
+    outage_self = create_incident(
+        Member(system.member),
+        system.tenant.pk,
+        system.region.pk,
+        plant.pk,
+        kind=IncidentKind.INVERTER,
+        title="Self-acked outage",
+        notes="",
+        starts_at=day_start + 9 * HOUR,
+        ends_at=day_start + 10 * HOUR,
+        effect=OutageEffect.PLANT_STOPPED,
+        stations_out=[],
+        available_dc_mw=None,
+    )
+    pending_tr = author_client.get(_list_url(system, "scope=pending"), HTTP_ACCEPT_LANGUAGE="tr")
+    assert pending_tr.json()["results"][0]["acknowledgement_status_label"] == (
+        "Henüz kimse \u2018Gördüm\u2019 demedi"
+    )
+    pending_en = author_client.get(_list_url(system, "scope=pending"), HTTP_ACCEPT_LANGUAGE="en")
+    assert pending_en.json()["results"][0]["acknowledgement_status_label"] == (
+        "No one has marked this seen yet"
+    )
+
+    # Author acknowledges rev 1 -> is_revision_author=True, clears pending, idempotent for viewer.
+    ack_self = author_client.post(
+        _ack_url(system, plant, outage_self.pk),
+        {"expected_revision": 1},
+        content_type="application/json",
+    )
+    assert ack_self.status_code == 200
+    assert ack_self.json()["is_revision_author"] is True
+    assert author_client.get(_list_url(system, "scope=pending")).json()["count"] == 0
+
+    retry_by_viewer = same_name_client.post(
+        _ack_url(system, plant, outage_self.pk),
+        {"expected_revision": 1},
+        content_type="application/json",
+    )
+    assert retry_by_viewer.status_code == 200
+    assert retry_by_viewer.json()["is_revision_author"] is True
+
+    # Outage list, workspace summary (scope=all), and history all expose is_revision_author=True.
+    list_row = next(
+        row
+        for row in author_client.get(_outages_url(system, plant)).json()["results"]
+        if row["id"] == outage_self.pk
+    )
+    assert list_row["acknowledgement"]["is_revision_author"] is True
+    summary_row = next(
+        row
+        for row in author_client.get(_list_url(system, "scope=all")).json()["results"]
+        if row["incident_id"] == outage_self.pk
+    )
+    assert summary_row["acknowledgement"]["is_revision_author"] is True
+    hist_self = author_client.get(_history_url(system, plant, outage_self.pk)).json()
+    assert hist_self["results"][0]["is_revision_author"] is True
+
+    # 2. Direct edit by another human actor (support editing visit):
+    # original creator acking rev 2 is NOT the revision author.
+    support_client, visit = operator_in_visit(system.tenant)
+    editing_on(support_client, visit)
+    headers = support_headers(support_client, visit)
+    edit_resp = support_client.put(
+        f"{_outages_url(system, plant)}{outage_self.pk}/",
+        {
+            "expected_revision": 1,
+            "kind": IncidentKind.INVERTER,
+            "title": "Edited by support operator",
+            "notes": "",
+            "starts_at": (day_start + 9 * HOUR).isoformat(),
+            "ends_at": (day_start + 11 * HOUR).isoformat(),
+            "effect": OutageEffect.PLANT_STOPPED,
+            "stations_out": [],
+            "available_dc_mw": None,
+        },
+        content_type="application/json",
+        headers=headers,
+    )
+    assert edit_resp.status_code == 200, edit_resp.content
+    ack_v2 = author_client.post(
+        _ack_url(system, plant, outage_self.pk),
+        {"expected_revision": 2},
+        content_type="application/json",
+    )
+    assert ack_v2.status_code == 200
+    assert ack_v2.json()["is_revision_author"] is False
+    hist_after_edit = author_client.get(_history_url(system, plant, outage_self.pk)).json()
+    assert [
+        (r["revision_acknowledged"], r["is_revision_author"]) for r in hist_after_edit["results"]
+    ] == [
+        (2, False),
+        (1, True),
+    ]
+
+    # 3. Different person with the exact same display name is NOT revision author.
+    outage_same_name = create_incident(
+        Member(system.member),
+        system.tenant.pk,
+        system.region.pk,
+        plant.pk,
+        kind=IncidentKind.INVERTER,
+        title="Same-name check",
+        notes="",
+        starts_at=day_start + 12 * HOUR,
+        ends_at=day_start + 13 * HOUR,
+        effect=OutageEffect.PLANT_STOPPED,
+        stations_out=[],
+        available_dc_mw=None,
+    )
+    ack_same_name = same_name_client.post(
+        _ack_url(system, plant, outage_same_name.pk),
+        {"expected_revision": 1},
+        content_type="application/json",
+    )
+    assert ack_same_name.status_code == 200
+    assert ack_same_name.json()["acknowledged_by"] == {"name": "Deniz Kaya"}
+    assert ack_same_name.json()["is_revision_author"] is False
+
+    # 4. Approved proposal: approving admin saved the revision, not the viewer who proposed it.
+    proposal_a = submit_incident(
+        Member(same_name_viewer),
+        system.tenant.pk,
+        system.region.pk,
+        plant.pk,
+        action=IncidentChangeAction.CREATE,
+        idempotency_key=uuid4(),
+        values={
+            "kind": IncidentKind.MAINTENANCE,
+            "title": "Proposed outage A",
+            "notes": "",
+            "starts_at": day_start + 14 * HOUR,
+            "ends_at": day_start + 15 * HOUR,
+            "effect": OutageEffect.PLANT_STOPPED,
+            "stations_out": [],
+            "available_dc_mw": None,
+            "grid_limit_mw": None,
+        },
+    )
+    detail_a = author_client.get(
+        f"/api/tenants/{system.tenant.pk}/change-requests/{proposal_a.pk}/"
+    ).json()
+    approved_a = approve_request(
+        Member(system.member),
+        system.tenant.pk,
+        proposal_a.pk,
+        review_fingerprint=detail_a["review_fingerprint"],
+    )
+    assert approved_a.incident_change.applied_revision is not None
+    proposed_id_a = approved_a.incident_change.applied_revision.incident_id
+    ack_by_proposer = same_name_client.post(
+        _ack_url(system, plant, proposed_id_a),
+        {"expected_revision": 1},
+        content_type="application/json",
+    )
+    assert ack_by_proposer.status_code == 200
+    assert ack_by_proposer.json()["is_revision_author"] is False
+
+    proposal_b = submit_incident(
+        Member(same_name_viewer),
+        system.tenant.pk,
+        system.region.pk,
+        plant.pk,
+        action=IncidentChangeAction.CREATE,
+        idempotency_key=uuid4(),
+        values={
+            "kind": IncidentKind.MAINTENANCE,
+            "title": "Proposed outage B",
+            "notes": "",
+            "starts_at": day_start + 15 * HOUR,
+            "ends_at": day_start + 16 * HOUR,
+            "effect": OutageEffect.PLANT_STOPPED,
+            "stations_out": [],
+            "available_dc_mw": None,
+            "grid_limit_mw": None,
+        },
+    )
+    detail_b = author_client.get(
+        f"/api/tenants/{system.tenant.pk}/change-requests/{proposal_b.pk}/"
+    ).json()
+    approved_b = approve_request(
+        Member(system.member),
+        system.tenant.pk,
+        proposal_b.pk,
+        review_fingerprint=detail_b["review_fingerprint"],
+    )
+    assert approved_b.incident_change.applied_revision is not None
+    proposed_id_b = approved_b.incident_change.applied_revision.incident_id
+    ack_by_approver = author_client.post(
+        _ack_url(system, plant, proposed_id_b),
+        {"expected_revision": 1},
+        content_type="application/json",
+    )
+    assert ack_by_approver.status_code == 200
+    assert ack_by_approver.json()["is_revision_author"] is True
+
+    # 5. Automatic/system revision has no human actor -> is_revision_author is always False.
+    outage_sys = create_incident(
+        Member(system.member),
+        system.tenant.pk,
+        system.region.pk,
+        plant.pk,
+        kind=IncidentKind.INVERTER,
+        title="System updated outage",
+        notes="",
+        starts_at=NOW - 2 * HOUR,
+        ends_at=NOW + 2 * HOUR,
+        effect=OutageEffect.PLANT_STOPPED,
+        stations_out=[],
+        available_dc_mw=None,
+    )
+    with transaction.atomic():
+        locked = PlantIncident.objects.select_for_update().get(pk=outage_sys.pk)
+        move_end_from_production(plant, locked, None)
+    ack_sys = author_client.post(
+        _ack_url(system, plant, outage_sys.pk),
+        {"expected_revision": 2},
+        content_type="application/json",
+    )
+    assert ack_sys.status_code == 200
+    assert ack_sys.json()["is_revision_author"] is False
+
+    # 6. Support visit can read is_revision_author but cannot acknowledge.
+    support_list = support_client.get(_outages_url(system, plant), headers=headers)
+    assert support_list.status_code == 200
+    support_row = next(row for row in support_list.json()["results"] if row["id"] == proposed_id_b)
+    assert support_row["acknowledgement"]["is_revision_author"] is True
+    assert (
+        support_client.post(
+            _ack_url(system, plant, outage_sys.pk),
+            {"expected_revision": 2},
+            content_type="application/json",
+            headers=headers,
+        ).status_code
+        == 403
+    )

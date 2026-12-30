@@ -77,22 +77,32 @@ function reasonText(
             return gatheringText(config, reason, canWrite);
         case "no_production_data": {
             const remedy = reason.remedy;
+            const inReview =
+                surface === "pending" && canWrite && !reason.after_approval;
             switch (remedy) {
                 case "production_file":
                     return config(
-                        !canWrite
-                            ? "forecastNotice.no_production_data_file_readonly"
-                            : !reason.after_approval
-                              ? surface === "portfolio"
-                                  ? "forecastNotice.no_production_data_file_direct"
-                                  : "forecastNotice.no_production_data"
-                              : surface === "registration"
-                                ? "forecastNotice.no_production_data_file_after_sending"
-                                : "forecastNotice.no_production_data_file_after_approval",
+                        `forecastNotice.no_production_data${
+                            !canWrite
+                                ? "_file_readonly"
+                                : !reason.after_approval
+                                  ? inReview
+                                      ? "_file_in_review"
+                                      : surface === "portfolio"
+                                        ? "_file_direct"
+                                        : ""
+                                  : surface === "registration"
+                                    ? "_file_after_sending"
+                                    : "_file_after_approval"
+                        }`,
                     );
                 case "production_file_or_market_code":
                 case null:
                 case "market_code":
+                    if (remedy === "production_file_or_market_code" && inReview)
+                        return config(
+                            "forecastNotice.no_production_data_either_in_review",
+                        );
                     if (!canWrite || direct)
                         return config(
                             `forecastNotice.no_production_data_${remedy === "market_code" ? remedy : "either"}${canWrite ? "_direct" : "_readonly"}`,
@@ -158,10 +168,13 @@ function reasonText(
     return config(`forecastNotice.${reason.code}`);
 }
 
-export const asksForFile = ({ code, remedy }: ForecastReason) =>
+const asksForFile = ({ code, remedy }: ForecastReason) =>
     code === "no_production_data" &&
     (remedy === "production_file" ||
         remedy === "production_file_or_market_code");
+
+export const asksForFileNow = (reason: ForecastReason) =>
+    asksForFile(reason) && !reason.after_approval;
 
 /** Whether a new plant's production comes by file, asked for or already received. */
 export const takesFile = (reason: ForecastReason) =>

@@ -1485,7 +1485,7 @@ export interface components {
             name: string;
         };
         /**
-         * @description * `pending` - Not seen yet
+         * @description * `pending` - No one has marked this seen yet
          *     * `acknowledged` - Seen
          *     * `stale` - Changed since seen
          * @enum {string}
@@ -2869,6 +2869,7 @@ export interface components {
             /** Format: date-time */
             acknowledged_at: string;
             acknowledged_by: components["schemas"]["AcknowledgedByOutput"];
+            is_revision_author: boolean;
             /** Format: double */
             estimated_impact_mwh: number | null;
         };
@@ -2982,6 +2983,7 @@ export interface components {
             acknowledged_by: components["schemas"]["AcknowledgedByOutput"];
             /** Format: date-time */
             acknowledged_at: string;
+            is_revision_author: boolean;
         };
         IncidentListOutput: {
             readonly id: number;
@@ -3593,6 +3595,7 @@ export interface components {
             /** Format: date-time */
             acknowledged_at: string;
             acknowledged_by: components["schemas"]["AcknowledgedByOutput"];
+            is_revision_author: boolean;
             /** Format: double */
             estimated_impact_mwh: number | null;
             kind: components["schemas"]["IncidentKindEnum"];
