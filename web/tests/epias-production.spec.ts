@@ -4323,6 +4323,9 @@ test("expands quarter-hour rows under read-only hours, prefills stored precision
         .click();
     await expect.poll(() => previews.length).toBe(1);
     await expect(page.locator(".production-row-editor")).toContainText("1,500");
+    await expect(page.locator(".production-row-editor")).toContainText(
+        "9 November 2026",
+    );
     await page
         .getByRole("button", {
             name: "Remove 4 values for 08:00–09:00",

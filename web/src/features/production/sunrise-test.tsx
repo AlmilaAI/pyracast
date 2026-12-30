@@ -28,16 +28,9 @@ export function SunriseTest({
 }) {
     const t = useTranslations("ProductionImport");
     const format = useFormat();
-    const warnings = job.review.warnings;
     const a = useMemo(
-        () =>
-            evaluateDaylightSample(
-                sample,
-                edge ?? "start",
-                warnings ?? [],
-                job.timezone,
-            ),
-        [sample, edge, warnings, job.timezone],
+        () => evaluateDaylightSample(sample, edge ?? "start", job.timezone),
+        [sample, edge, job.timezone],
     );
     if (!a) return null;
 

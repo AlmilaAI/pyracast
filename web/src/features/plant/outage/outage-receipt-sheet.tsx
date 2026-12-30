@@ -159,6 +159,7 @@ function ReceiptStatusBanner({
     currentAck,
     closedOutage,
     revisionMismatch,
+    unverified,
     timezone,
     ackBannerRef,
 }: {
@@ -166,6 +167,7 @@ function ReceiptStatusBanner({
     currentAck: AcknowledgementRecord | null;
     closedOutage: boolean;
     revisionMismatch: boolean;
+    unverified: boolean;
     timezone: string;
     ackBannerRef: RefObject<HTMLDivElement | null>;
 }) {
@@ -208,6 +210,8 @@ function ReceiptStatusBanner({
         );
     }
 
+    if (unverified) return null;
+
     if (closedOutage) {
         return (
             <p className="fine" data-ack-status="closed">
@@ -233,9 +237,11 @@ function ReceiptStatusBanner({
 
 function AckErrorBanner({
     ackState,
+    refreshing,
     onRefresh,
 }: {
     ackState: AckActionState;
+    refreshing: boolean;
     onRefresh?: () => void;
 }) {
     const t = useTranslations("OutageReceipt");
@@ -263,6 +269,7 @@ function AckErrorBanner({
                     <button
                         type="button"
                         className="button secondary"
+                        disabled={refreshing}
                         onClick={onRefresh}
                     >
                         {t("refreshOutage")}
@@ -272,6 +279,33 @@ function AckErrorBanner({
         );
     }
     return null;
+}
+
+function RefreshErrorBanner({
+    error,
+    refreshing,
+    retryLabel,
+    onRetry,
+}: {
+    error: string | undefined;
+    refreshing: boolean;
+    retryLabel: string;
+    onRetry: () => void;
+}) {
+    if (!error) return null;
+    return (
+        <div className="notice error" role="alert">
+            <p>{error}</p>
+            <button
+                type="button"
+                className="button secondary"
+                disabled={refreshing}
+                onClick={onRetry}
+            >
+                {retryLabel}
+            </button>
+        </div>
+    );
 }
 
 function ReceiptHistoryList({
@@ -427,6 +461,7 @@ export function OutageReceiptSheet({
     const [cardState, setCardState] = useState<"idle" | "busy" | "failed">(
         "idle",
     );
+    const [refreshing, setRefreshing] = useState(false);
 
     const history = useApiQuery(HISTORY_PATH, {
         path: { ...scope, incident_id: outage.id },
@@ -497,11 +532,12 @@ export function OutageReceiptSheet({
         sending ||
         scopedAck.status === "conflict" ||
         scopedAck.status === "forbidden";
-    const shareBlocked =
-        sending ||
-        revisionMismatch ||
+    const unverified =
+        refreshing ||
+        Boolean(history.error) ||
         scopedAck.status === "uncertain" ||
         scopedAck.status === "conflict";
+    const shareBlocked = sending || revisionMismatch || unverified;
 
     async function handleAcknowledge() {
         if (!showAckButton || ackDisabled) return;
@@ -598,11 +634,33 @@ export function OutageReceiptSheet({
         }
     }
 
-    const handleRefreshAll = () => {
-        setAckState({ status: "idle" });
+    async function handleRefreshAll() {
+        if (refreshing) return;
+        const expectedRevision = outage.revision;
+        setRefreshing(true);
         onReload?.();
-        void history.reload().catch(() => {});
-    };
+        try {
+            const refreshed = await history.reload();
+            if (refreshed.revision !== expectedRevision) return;
+            if (
+                refreshed.acknowledgement_status === "acknowledged" &&
+                refreshed.results[0]?.revision_acknowledged === expectedRevision
+            ) {
+                setAckState({
+                    status: "confirmed",
+                    revision: expectedRevision,
+                    ack: refreshed.results[0],
+                });
+                queueMicrotask(() => ackBannerRef.current?.focus());
+            } else {
+                setAckState({ status: "idle" });
+            }
+        } catch {
+            // Keep unverified state and surface history.error so sharing stays blocked until verified.
+        } finally {
+            setRefreshing(false);
+        }
+    }
 
     return (
         <dialog
@@ -673,13 +731,22 @@ export function OutageReceiptSheet({
                             currentAck={currentAck}
                             closedOutage={closedOutage}
                             revisionMismatch={revisionMismatch}
+                            unverified={unverified}
                             timezone={timezone}
                             ackBannerRef={ackBannerRef}
                         />
 
                         <AckErrorBanner
                             ackState={scopedAck}
-                            onRefresh={handleRefreshAll}
+                            refreshing={refreshing}
+                            onRefresh={() => void handleRefreshAll()}
+                        />
+
+                        <RefreshErrorBanner
+                            error={history.error}
+                            refreshing={refreshing}
+                            retryLabel={common("retry")}
+                            onRetry={() => void handleRefreshAll()}
                         />
 
                         <div className="pyra-sheet-actions">

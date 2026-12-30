@@ -120,7 +120,7 @@ test.describe("Sunrise Test evaluation model", () => {
             nightNoise: 0.05, // 0.5% of 10 MW peak -> below 1.5% noise floor
             peakMw: 10,
         });
-        const noisyRes = evaluateDaylightSample(noisy, "start", [], ANKARA.tz);
+        const noisyRes = evaluateDaylightSample(noisy, "start", ANKARA.tz);
         expect(noisyRes).not.toBeNull();
         expect(noisyRes!.status).toBe("aligned");
         expect(noisyRes!.darkCount).toBe(0);
@@ -133,12 +133,7 @@ test.describe("Sunrise Test evaluation model", () => {
             peakMw: 0.2,
             nightNoise: 0.019,
         });
-        const standbyRes = evaluateDaylightSample(
-            standby,
-            "start",
-            [],
-            ANKARA.tz,
-        );
+        const standbyRes = evaluateDaylightSample(standby, "start", ANKARA.tz);
         expect(standbyRes).not.toBeNull();
         expect(standbyRes!.status).toBe("aligned");
         expect(standbyRes!.darkCount).toBe(0);
@@ -153,16 +148,11 @@ test.describe("Sunrise Test evaluation model", () => {
             endMin: 1190,
             baseEdge: "start",
         });
-        const asStart = evaluateDaylightSample(plusOne, "start", [], ANKARA.tz);
+        const asStart = evaluateDaylightSample(plusOne, "start", ANKARA.tz);
         expect(asStart!.status).toBe("wrong_edge");
         expect(asStart!.darkCount).toBeGreaterThan(0);
 
-        const flippedToEnd = evaluateDaylightSample(
-            plusOne,
-            "end",
-            [],
-            ANKARA.tz,
-        );
+        const flippedToEnd = evaluateDaylightSample(plusOne, "end", ANKARA.tz);
         expect(flippedToEnd!.status).toBe("aligned");
         expect(flippedToEnd!.darkCount).toBe(0);
 
@@ -175,14 +165,13 @@ test.describe("Sunrise Test evaluation model", () => {
             endMin: 1180,
             baseEdge: "end",
         });
-        const asEnd = evaluateDaylightSample(minusOne, "end", [], ANKARA.tz);
+        const asEnd = evaluateDaylightSample(minusOne, "end", ANKARA.tz);
         expect(asEnd!.status).toBe("wrong_edge");
         expect(asEnd!.darkCount).toBeGreaterThan(0);
 
         const flippedToStart = evaluateDaylightSample(
             minusOne,
             "start",
-            [],
             ANKARA.tz,
         );
         expect(flippedToStart!.status).toBe("aligned");
@@ -198,7 +187,6 @@ test.describe("Sunrise Test evaluation model", () => {
                 shiftMinutes: 0,
             }),
             "start",
-            [],
             ANKARA.tz,
         );
         expect(aligned!.status).toBe("aligned");
@@ -212,12 +200,12 @@ test.describe("Sunrise Test evaluation model", () => {
             endMin: 1200,
             extraPoints: { 1215: 2.0 },
         });
-        expect(
-            evaluateDaylightSample(flip15, "start", [], ANKARA.tz)!.status,
-        ).toBe("wrong_edge");
-        expect(
-            evaluateDaylightSample(flip15, "end", [], ANKARA.tz)!.status,
-        ).toBe("aligned");
+        expect(evaluateDaylightSample(flip15, "start", ANKARA.tz)!.status).toBe(
+            "wrong_edge",
+        );
+        expect(evaluateDaylightSample(flip15, "end", ANKARA.tz)!.status).toBe(
+            "aligned",
+        );
 
         // Full +60m shift on 15-min data cannot be fixed by a 15-min edge toggle
         const shift60 = buildSample({
@@ -230,51 +218,39 @@ test.describe("Sunrise Test evaluation model", () => {
             extraPoints: { 1185: 2.2, 1200: 1.8, 1215: 1.2 },
         });
         expect(
-            evaluateDaylightSample(shift60, "start", [], ANKARA.tz)!.status,
+            evaluateDaylightSample(shift60, "start", ANKARA.tz)!.status,
         ).toBe("shifted");
-        expect(
-            evaluateDaylightSample(shift60, "end", [], ANKARA.tz)!.status,
-        ).toBe("shifted");
+        expect(evaluateDaylightSample(shift60, "end", ANKARA.tz)!.status).toBe(
+            "shifted",
+        );
     });
 
-    test("midnight generation stays shifted across edge flips and server warnings override local aligned", () => {
+    test("midnight generation stays shifted across edge flips and aligned sample day stays aligned", () => {
         const midnightLeak = buildSample({
             startMin: 420,
             endMin: 1080,
             extraPoints: { 0: 3 }, // 3 MW at 00:00 stays dark even if shifted to 23:00 prev day
         });
         expect(
-            evaluateDaylightSample(midnightLeak, "start", [], ANKARA.tz)!
-                .status,
+            evaluateDaylightSample(midnightLeak, "start", ANKARA.tz)!.status,
         ).toBe("shifted");
         expect(
-            evaluateDaylightSample(midnightLeak, "end", [], ANKARA.tz)!.status,
+            evaluateDaylightSample(midnightLeak, "end", ANKARA.tz)!.status,
         ).toBe("shifted");
 
         const aligned = buildSample({ startMin: 540, endMin: 1020 });
         expect(
-            evaluateDaylightSample(
-                aligned,
-                "start",
-                ["sun_offset_warning"],
-                ANKARA.tz,
-            )!.status,
-        ).toBe("shifted");
-        expect(
-            evaluateDaylightSample(
-                aligned,
-                "start",
-                ["timestamp_edge_sun_mismatch"],
-                ANKARA.tz,
-            )!.status,
-        ).toBe("wrong_edge");
+            evaluateDaylightSample(aligned, "start", ANKARA.tz)!.status,
+        ).toBe("aligned");
+        expect(evaluateDaylightSample(aligned, "end", ANKARA.tz)!.status).toBe(
+            "aligned",
+        );
     });
 
     test("Berlin 23h spring-forward and 25h fall-back days place local hour ticks on exact DST fractions", () => {
         const spring = evaluateDaylightSample(
             berlinDstSample("2026-03-29", 23, "+01:00"),
             "start",
-            [],
             BERLIN.tz,
         );
         expect(spring!.status).toBe("aligned");
@@ -286,7 +262,6 @@ test.describe("Sunrise Test evaluation model", () => {
         const fall = evaluateDaylightSample(
             berlinDstSample("2026-10-25", 25, "+02:00"),
             "start",
-            [],
             BERLIN.tz,
         );
         expect(fall!.status).toBe("aligned");
@@ -566,7 +541,12 @@ test.describe("Sunrise Test in ProductionImport UI", () => {
         await openPlant(page, "Production");
         const card = page.getByTestId("sunrise-test");
         const readings = page.getByTestId("timestamp-edge-readings");
-        await expect(card).toHaveAttribute("data-sunrise-status", "wrong_edge");
+        // Sample day has zero dark bars, so the one-day chart stays aligned while the file-wide recommendation lives in EdgeReadings.
+        await expect(card).toHaveAttribute("data-sunrise-status", "aligned");
+        await expect(card.locator("figcaption")).toContainText("fits daylight");
+        await expect(
+            readings.getByRole("button", { name: /The end of the interval/ }),
+        ).toContainText("Closer to daylight");
         // Single set of edge controls lives in the two-readings panel, not duplicated inside the chart.
         await expect(card.getByRole("button")).toHaveCount(0);
         await expect(readings.getByRole("button")).toHaveCount(2);

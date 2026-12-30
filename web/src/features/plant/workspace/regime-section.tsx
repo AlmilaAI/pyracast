@@ -677,7 +677,10 @@ function RegimeRowCard({
                         </Tag>
                     )}
                 </Fact>
-                <SavedSchemeFacts row={row} phase={phase} />
+                <SavedSchemeFacts
+                    row={row}
+                    phase={row.licence_kind === "unlicensed" ? phase : null}
+                />
                 {row.licence_kind === "unlicensed" && (
                     <>
                         {phase && (
@@ -1054,22 +1057,14 @@ function RegimeEditor({
                                 />
                             )}
                         </div>
-                        {form.mode === "correct" &&
-                            baseRow?.scheme &&
-                            !(
-                                baseRow.scheme === "unlicensed_purchase" &&
-                                baseRow.purchase_start
-                            ) && (
-                                <dl
-                                    className="capacity-layout-facts"
-                                    data-regime-saved-scheme=""
-                                >
-                                    <SavedSchemeFacts
-                                        row={baseRow}
-                                        phase={null}
-                                    />
-                                </dl>
-                            )}
+                        {form.mode === "correct" && baseRow?.scheme && (
+                            <dl
+                                className="capacity-layout-facts"
+                                data-regime-saved-scheme=""
+                            >
+                                <SavedSchemeFacts row={baseRow} phase={null} />
+                            </dl>
+                        )}
                         <div className="form-footer">
                             <button
                                 type="button"

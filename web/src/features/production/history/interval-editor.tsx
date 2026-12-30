@@ -202,9 +202,9 @@ export function IntervalEditor({
                     })}
                 </Notice>
             )}
-            {!canSet && !inGroupFlow && (
+            {(!canSet || inGroupFlow) && (
                 <p className="fine">
-                    {day} · {interval}
+                    {day} · {inGroupFlow ? groupHourLabel : interval}
                 </p>
             )}
             {canSet && !inGroupFlow && (

@@ -2344,13 +2344,36 @@ for (const lang of ["tr", "en"] as const) {
         );
         await expect(cards.nth(4)).not.toContainText(tr ? "Bitiş" : "Ends");
 
-        // Row 6 (unlicensed with purchase_start): shows purchasePeriod, does NOT repeat unlicensed_purchase
+        // Row 6 (unlicensed with purchase_start): card shows purchasePeriod without repeating scheme,
+        // while opening the correction editor displays the saved unlicensed purchase scheme & end date.
         await expect(cards.nth(5)).toContainText(
             tr ? "10 yıllık alım dönemi" : "10-year purchase period",
         );
         await expect(cards.nth(5)).not.toContainText(
             tr ? "Lisanssız alım garantisi" : "Unlicensed surplus purchase",
         );
+        await cards
+            .nth(5)
+            .getByRole("button", {
+                name: tr ? "Bu kaydı düzelt" : "Fix this entry",
+                exact: true,
+            })
+            .click();
+        const unlicensedSavedScheme = page.locator(
+            "[data-regime-saved-scheme]",
+        );
+        await expect(unlicensedSavedScheme).toContainText(
+            tr ? "Lisanssız alım garantisi" : "Unlicensed surplus purchase",
+        );
+        await expect(unlicensedSavedScheme).not.toContainText(
+            tr ? "Bitiş" : "Ends",
+        );
+        await page
+            .getByRole("button", {
+                name: tr ? "Vazgeç" : "Cancel",
+                exact: true,
+            })
+            .click();
 
         // Open correction editor on row 1 -> shows read-only scheme & end, refreshes on 409 conflict, posts no scheme fields.
         await cards

@@ -1273,11 +1273,44 @@ test("outage receipt sheet marks revision author in EN/TR, carries author marker
                 readText: () => Promise.resolve(copied),
             },
         });
+        const calls: Array<{
+            text: string;
+            x: number;
+            y: number;
+            width: number;
+            height: number;
+            textWidth: number;
+        }> = [];
+        const origFillText = Reflect.get<CanvasRenderingContext2D, "fillText">(
+            CanvasRenderingContext2D.prototype,
+            "fillText",
+        );
+        CanvasRenderingContext2D.prototype.fillText = function (
+            text: string,
+            x: number,
+            y: number,
+            maxWidth?: number,
+        ) {
+            calls.push({
+                text,
+                x,
+                y,
+                width: this.canvas.width,
+                height: this.canvas.height,
+                textWidth: this.measureText(text).width,
+            });
+            return origFillText.call(this, text, x, y, maxWidth);
+        };
+        (
+            window as unknown as {
+                __drawnCardCalls: typeof calls;
+            }
+        ).__drawnCardCalls = calls;
     });
 
     await setupPortfolioWorkspace(page, { language: "en", role: "admin" });
     const longAuthor =
-        "Abdurrahman Kılıçdaroğlu-Karahanoğulları (Vardiya Sorumlusu)";
+        "very.long.operations.dispatcher.and.shift.supervisor@solar-portfolio-example-trading.test";
     await page.route("**/api/**/plants/*/outages/", (route) =>
         route.fulfill({
             json: answer("IncidentPage", {
@@ -1372,4 +1405,145 @@ test("outage receipt sheet marks revision author in EN/TR, carries author marker
     expect(download.suggestedFilename()).toMatch(/\.png$/);
     const pngPath = await download.path();
     expect(pngPath).toBeTruthy();
+
+    const drawn = await page.evaluate(
+        () =>
+            (
+                window as unknown as {
+                    __drawnCardCalls: Array<{
+                        text: string;
+                        x: number;
+                        y: number;
+                        width: number;
+                        height: number;
+                        textWidth: number;
+                    }>;
+                }
+            ).__drawnCardCalls,
+    );
+    const joined = drawn.map((entry) => entry.text).join(" ");
+    const compact = joined.replace(/\s+/g, "");
+    expect(compact).toContain(longAuthor);
+    expect(joined).toContain("(Recorded this revision)");
+    expect(joined).toContain("10:24");
+    expect(joined).toContain("Confirming receipt does not file KGÜP or DBP.");
+    expect(joined).not.toContain("…");
+    for (const call of drawn) {
+        expect(call.y).toBeGreaterThan(0);
+        expect(call.y).toBeLessThan(call.height);
+        expect(call.x + call.textWidth).toBeLessThanOrEqual(call.width - 36);
+    }
+});
+
+test("failed outage receipt refresh keeps sharing blocked and surfaces retry until verified", async ({
+    page,
+}) => {
+    await setupPortfolioWorkspace(page, { language: "en", role: "admin" });
+    const outageRow = makeOutageRow({
+        id: 205,
+        revision: 1,
+        title: "Grid feeder trip",
+        acknowledgement_status: "pending",
+        acknowledgement: null,
+    });
+    let historyMode: "pending" | "fail" | "acked" = "pending";
+    await page.route("**/api/**/plants/*/outages/", (route) =>
+        route.fulfill({
+            json: answer("IncidentPage", {
+                ...paged([outageRow]),
+                can_propose: false,
+                proposal_unavailable_reason: "admin_edits_directly",
+            }),
+        }),
+    );
+    await page.route(
+        "**/api/**/plants/*/outages/205/acknowledgements/**",
+        (route) => {
+            if (historyMode === "fail") {
+                return route.fulfill({
+                    status: 503,
+                    json: { message: "Temporary outage service error" },
+                });
+            }
+            if (historyMode === "acked") {
+                return route.fulfill({
+                    json: {
+                        ...paged([
+                            {
+                                incident_id: 205,
+                                revision_acknowledged: 1,
+                                acknowledged_at: "2027-01-05T08:00:00Z",
+                                acknowledged_by: { name: "Deniz Kaya" },
+                                is_revision_author: false,
+                                estimated_impact_mwh: 4.5,
+                                kind: "inverter",
+                                title: "Grid feeder trip",
+                                notes: "",
+                                effect: "plant_stopped",
+                                starts_at: "2027-01-05T07:00:00Z",
+                                ends_at: null,
+                                planned: false,
+                                stations_out: [],
+                                available_dc_mw: null,
+                                grid_limit_mw: null,
+                            },
+                        ]),
+                        incident_id: 205,
+                        revision: 1,
+                        acknowledgement_status: "acknowledged",
+                        acknowledgement_status_label: "Seen",
+                    },
+                });
+            }
+            return route.fulfill({
+                json: {
+                    ...paged([]),
+                    incident_id: 205,
+                    revision: 1,
+                    acknowledgement_status: "pending",
+                    acknowledgement_status_label:
+                        "No one has marked this seen yet",
+                },
+            });
+        },
+    );
+    await page.route("**/api/**/plants/*/outages/205/acknowledge/", (route) => {
+        historyMode = "fail";
+        return route.abort("failed");
+    });
+
+    await page.goto(`${plantPath}/outages/`);
+    await page
+        .locator('button[data-opens="receipt"][data-outage="205"]')
+        .click();
+    const sheet = page.locator('dialog[data-outage-receipt-sheet="205"]');
+    await expect(sheet).toBeVisible();
+
+    const copyBtn = sheet.getByRole("button", { name: "Copy handoff text" });
+    const pngBtn = sheet.getByRole("button", { name: "Summary PNG" });
+    await expect(copyBtn).toBeEnabled();
+
+    // Mark seen drops mid-flight and automatic follow-up refresh also fails.
+    await sheet.getByRole("button", { name: "Seen", exact: true }).click();
+    await expect(copyBtn).toBeDisabled();
+    await expect(pngBtn).toBeDisabled();
+    await expect(sheet.locator('[data-ack-status="pending"]')).toHaveCount(0);
+
+    // Clicking Refresh list while backend still fails MUST keep sharing blocked and show failure + retry.
+    await sheet.getByRole("button", { name: "Refresh list" }).click();
+    await expect(copyBtn).toBeDisabled();
+    await expect(pngBtn).toBeDisabled();
+    await expect(sheet.locator('[data-ack-status="pending"]')).toHaveCount(0);
+    await expect(
+        sheet.getByText("Something went wrong. Try again."),
+    ).toBeVisible();
+
+    // Once the refresh succeeds with the recorded acknowledgement, sheet confirms it and unlocks sharing.
+    historyMode = "acked";
+    await sheet.getByRole("button", { name: "Try again" }).click();
+    await expect(
+        sheet.locator('[data-ack-status="acknowledged"]'),
+    ).toContainText("Deniz Kaya");
+    await expect(copyBtn).toBeEnabled();
+    await expect(pngBtn).toBeEnabled();
 });

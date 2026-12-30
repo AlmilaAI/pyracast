@@ -52,7 +52,7 @@ const findings = [
 type Action =
     | { kind: "idle" | "uploading" | "posting" | "downloading" }
     | { kind: "error"; text: string }
-    | { kind: "stale"; version: number };
+    | { kind: "stale"; jobId: number; version: number };
 
 function useReasons() {
     const locale = useLocale();
@@ -782,7 +782,13 @@ export function ProductionImport({
     const reveal = useRef(0);
     const inFlight = useRef(false);
     const [action, setAction] = useState<Action>({ kind: "idle" });
-    const reading = useApiQuery(importsPath, { path: scope });
+    const [verifying, setVerifying] = useState(false);
+    const working = BUSY.has(action.kind);
+    const reading = useApiQuery(
+        importsPath,
+        { path: scope },
+        { pauseAutomaticRefresh: working || verifying },
+    );
     const { active, latest } = reading.data ?? {};
     const job = active ?? (String(latest?.id) === hidden ? null : latest);
     const reviewing = job?.status === "review";
@@ -792,8 +798,9 @@ export function ProductionImport({
     const previous = useRef<number | null>(null);
     const changed = useEffectEvent(onChanged);
     const reload = useEffectEvent(() => reading.retry());
-    const working = BUSY.has(action.kind);
-    const polling = Boolean(active && !reviewing && !held && !working);
+    const polling = Boolean(
+        active && !reviewing && !held && !working && !verifying,
+    );
     useEffect(() => {
         if (!reading.loading && !historyLoading)
             focusFragmentTarget("production-import");
@@ -814,12 +821,18 @@ export function ProductionImport({
             changed();
         previous.current = active?.id ?? null;
     }, [active, latest]);
-    function report(error: unknown, staleVersion?: number) {
+    async function report(
+        error: unknown,
+        staleTarget?: { jobId: number; version: number },
+    ) {
         const code = error instanceof ApiError ? error.code : null;
         setAction(
-            code === "production_import_stale_review" &&
-                staleVersion !== undefined
-                ? { kind: "stale", version: staleVersion }
+            code === "production_import_stale_review" && staleTarget
+                ? {
+                      kind: "stale",
+                      jobId: staleTarget.jobId,
+                      version: staleTarget.version,
+                  }
                 : {
                       kind: "error",
                       text:
@@ -828,14 +841,24 @@ export function ProductionImport({
                               : displayMessage(error, t("failed")),
                   },
         );
-        reading.retry();
+        setVerifying(true);
+        try {
+            await reading.reload();
+        } catch {
+            // reading.error keeps confirmation disabled until a fresh read succeeds.
+        } finally {
+            setVerifying(false);
+        }
     }
     async function apply(
         request: () => Promise<Job>,
         {
             uploading = false,
-            staleVersion,
-        }: { uploading?: boolean; staleVersion?: number } = {},
+            staleTarget,
+        }: {
+            uploading?: boolean;
+            staleTarget?: { jobId: number; version: number };
+        } = {},
     ) {
         if (inFlight.current) return;
         inFlight.current = true;
@@ -851,7 +874,7 @@ export function ProductionImport({
             setAction({ kind: "idle" });
             if (awaitsApproval) onChanged();
         } catch (error) {
-            report(error, staleVersion);
+            await report(error, staleTarget);
         } finally {
             inFlight.current = false;
         }
@@ -885,7 +908,7 @@ export function ProductionImport({
             saveFile(blob, plantFilename(plant.name, t("file")));
             setAction({ kind: "idle" });
         } catch (error) {
-            report(error);
+            void report(error);
         }
     }
     const path = job?.id ? { ...scope, job_id: job.id } : null;
@@ -973,7 +996,10 @@ export function ProductionImport({
                 </div>
             )}
             {(action.kind === "error" ||
-                (action.kind === "stale" && reviewing)) && (
+                (action.kind === "stale" &&
+                    reviewing &&
+                    action.jobId === job?.id &&
+                    action.version === job?.review_version)) && (
                 <p role="alert" className="notice error">
                     {action.kind === "stale" ? t("stale") : action.text}
                 </p>
@@ -1012,8 +1038,10 @@ export function ProductionImport({
                                 write={write}
                                 disabled={
                                     working ||
+                                    verifying ||
                                     Boolean(reading.error) ||
                                     (action.kind === "stale" &&
+                                        action.jobId === job.id &&
                                         action.version === job.review_version)
                                 }
                                 submit={(answers) =>
@@ -1031,7 +1059,12 @@ export function ProductionImport({
                                                     },
                                                 },
                                             ),
-                                        { staleVersion: job.review_version },
+                                        {
+                                            staleTarget: {
+                                                jobId: job.id,
+                                                version: job.review_version,
+                                            },
+                                        },
                                     )
                                 }
                                 addSensorsOnly={() =>
@@ -1045,7 +1078,12 @@ export function ProductionImport({
                                                     sensors_only: true,
                                                 },
                                             }),
-                                        { staleVersion: job.review_version },
+                                        {
+                                            staleTarget: {
+                                                jobId: job.id,
+                                                version: job.review_version,
+                                            },
+                                        },
                                     )
                                 }
                             >

@@ -71,16 +71,13 @@ function wrapLines(
     return lines;
 }
 
-function drawLines(
+function drawMeasuredLines(
     ctx: CanvasRenderingContext2D,
-    text: string,
+    lines: readonly string[],
     x: number,
     y: number,
-    maxWidth: number,
     lineHeight: number,
-    maxLines: number,
 ): number {
-    const lines = wrapLines(ctx, text, maxWidth, maxLines);
     for (const [row, line] of lines.entries()) {
         ctx.fillText(line, x, y + row * lineHeight);
     }
@@ -96,6 +93,8 @@ export async function downloadOutageShareCard(
     const mctx = measureCanvas.getContext("2d");
     if (!mctx) throw new Error("Canvas 2D unavailable.");
 
+    mctx.font = "600 22px system-ui, -apple-system, sans-serif";
+    const plantLines = wrapLines(mctx, content.plantName, width - 80, 1);
     mctx.font = "700 28px system-ui, -apple-system, sans-serif";
     const titleLines = wrapLines(mctx, content.title, width - 80, 2);
     mctx.font = "500 20px system-ui, -apple-system, sans-serif";
@@ -104,10 +103,21 @@ export async function downloadOutageShareCard(
         ? wrapLines(mctx, content.deadline, width - 80, 2)
         : [];
     const impactLines = wrapLines(mctx, content.impact, width - 80, 2);
+    // Never truncate receipt status, name, author marker, timestamp, or filing boundary warning.
     mctx.font = "600 20px system-ui, -apple-system, sans-serif";
-    const receiptLines = wrapLines(mctx, content.receipt, width - 112, 3);
+    const receiptLines = wrapLines(
+        mctx,
+        content.receipt,
+        width - 112,
+        Number.POSITIVE_INFINITY,
+    );
     mctx.font = "400 16px system-ui, -apple-system, sans-serif";
-    const boundaryLines = wrapLines(mctx, content.boundary, width - 80, 3);
+    const boundaryLines = wrapLines(
+        mctx,
+        content.boundary,
+        width - 80,
+        Number.POSITIVE_INFINITY,
+    );
 
     const receiptBoxHeight = Math.max(54, receiptLines.length * 28 + 24);
     const contentBottom =
@@ -139,36 +149,36 @@ export async function downloadOutageShareCard(
 
     ctx.fillStyle = workbookColours.headerText;
     ctx.font = "600 22px system-ui, -apple-system, sans-serif";
-    drawLines(ctx, content.plantName, 40, 52, width - 80, 28, 1);
+    drawMeasuredLines(ctx, plantLines, 40, 52, 28);
 
     ctx.fillStyle = brand.forest;
     ctx.font = "700 28px system-ui, -apple-system, sans-serif";
-    let y = drawLines(ctx, content.title, 40, 134, width - 80, 36, 2);
+    let y = drawMeasuredLines(ctx, titleLines, 40, 134, 36);
 
     ctx.font = "500 20px system-ui, -apple-system, sans-serif";
     y += 14;
-    y = drawLines(ctx, content.period, 40, y, width - 80, 30, 2);
+    y = drawMeasuredLines(ctx, periodLines, 40, y, 30);
 
-    if (content.deadline) {
+    if (deadlineLines.length) {
         ctx.fillStyle = brandProperties["--amber-755"];
         y += 8;
-        y = drawLines(ctx, content.deadline, 40, y, width - 80, 30, 2);
+        y = drawMeasuredLines(ctx, deadlineLines, 40, y, 30);
     }
 
     ctx.fillStyle = brand.forest;
     y += 12;
-    y = drawLines(ctx, content.impact, 40, y, width - 80, 30, 2);
+    y = drawMeasuredLines(ctx, impactLines, 40, y, 30);
 
     ctx.fillStyle = brandProperties["--teal-65"];
     ctx.fillRect(40, y + 8, width - 80, receiptBoxHeight);
     ctx.fillStyle = brandProperties["--teal-824"];
     ctx.font = "600 20px system-ui, -apple-system, sans-serif";
-    drawLines(ctx, content.receipt, 56, y + 40, width - 112, 28, 3);
+    drawMeasuredLines(ctx, receiptLines, 56, y + 40, 28);
 
     ctx.fillStyle = brandProperties["--forest-822"];
     ctx.font = "400 16px system-ui, -apple-system, sans-serif";
     const boundaryStartY = height - 20 - (boundaryLines.length - 1) * 22;
-    drawLines(ctx, content.boundary, 40, boundaryStartY, width - 80, 22, 3);
+    drawMeasuredLines(ctx, boundaryLines, 40, boundaryStartY, 22);
 
     const blob = await new Promise<Blob | null>((resolve) =>
         canvas.toBlob(resolve, "image/png"),

@@ -1617,3 +1617,180 @@ for (const lang of ["tr", "en"] as const) {
         await expect(confirmBtn).toHaveCount(0);
     });
 }
+
+test("late GET cannot revert fresh review version, network failure locks confirm until verified, and 409 scopes lock to job id", async ({
+    page,
+}) => {
+    await signIn(page, { language: "en" });
+    await serveProduction(page, []);
+
+    const makeReview = (
+        id: number,
+        review_version: number,
+        edge: "start" | "end",
+        offset: number,
+        status = "review",
+    ) => ({
+        id,
+        status,
+        file_name: `meter-${id}.xlsx`,
+        file_unit: "kW",
+        interval_minutes: 15,
+        measurement_basis: "net_export",
+        timezone: "Europe/Istanbul",
+        display_units: unlicensed800KwUnits,
+        review_version,
+        has_refused_rows: false,
+        finished_at: null,
+        stop_reason: "",
+        progress: {},
+        review: {
+            questions: [],
+            column: "Generation",
+            timestamp_edge: edge,
+            column_options: [
+                {
+                    column: "Generation",
+                    fits_capacity: true,
+                    unit_choices: ["kW"],
+                    inferred_unit: "kW",
+                    example_producing_row: {
+                        raw: "12:00",
+                        start: "12:00–12:15",
+                        end: "11:45–12:00",
+                        value: "400",
+                    },
+                },
+            ],
+            period: {
+                first_day: "2026-01-01",
+                last_day: "2026-12-31",
+                days: 365,
+            },
+            writable: 96,
+            unchanged: 0,
+            displaced_typed: 0,
+            displaced_imported: 0,
+            displaced_earlier_entered: 0,
+            displaced_meter: 0,
+            refused: 0,
+            offset_minutes: offset,
+            findings: {},
+            samples: [],
+            warnings: edge === "start" ? ["timestamp_edge_sun_mismatch"] : [],
+        },
+    });
+
+    let active = makeReview(10, 2, "start", 45);
+    let holdNextGet = false;
+    let releaseHeldGet: () => void = () => {};
+    let heldGetStarted = false;
+    let failNextAnswers: "network" | "stale" | null = null;
+    let nextGetJob: ReturnType<typeof makeReview> | null = null;
+    const confirmed: Array<{ url: string; body: Record<string, unknown> }> = [];
+
+    await page.route("**/production/imports/**", async (route) => {
+        const url = route.request().url();
+        if (url.endsWith("/answers/")) {
+            if (failNextAnswers === "network") {
+                failNextAnswers = null;
+                return route.abort("failed");
+            }
+            if (failNextAnswers === "stale") {
+                failNextAnswers = null;
+                if (nextGetJob) {
+                    active = nextGetJob;
+                    nextGetJob = null;
+                }
+                return route.fulfill({
+                    status: 409,
+                    json: {
+                        code: "production_import_stale_review",
+                        message: "Stale review",
+                    },
+                });
+            }
+            active = makeReview(10, 3, "end", 30);
+            return route.fulfill({ json: active });
+        }
+        if (url.endsWith("/confirm/")) {
+            confirmed.push({
+                url,
+                body: route.request().postDataJSON() as Record<string, unknown>,
+            });
+            active = makeReview(
+                active.id,
+                active.review_version,
+                "end",
+                0,
+                "queued",
+            );
+            return route.fulfill({ json: active });
+        }
+        if (holdNextGet) {
+            holdNextGet = false;
+            const snapshot = active;
+            heldGetStarted = true;
+            await new Promise<void>((resolve) => {
+                releaseHeldGet = resolve;
+            });
+            return route.fulfill({ json: { active: snapshot, latest: null } });
+        }
+        return route.fulfill({ json: { active, latest: null } });
+    });
+
+    await openPlant(page, "Production");
+    const readings = page.getByTestId("timestamp-edge-readings");
+    const endBtn = readings.getByRole("button", { name: /11:45–12:00/ });
+    const startBtn = readings.getByRole("button", { name: /12:00–12:15/ });
+    const confirmBtn = page.getByRole("button", {
+        name: "Confirm upload",
+        exact: true,
+    });
+    await expect(startBtn).toHaveAttribute("aria-pressed", "true");
+
+    // 1. Start a delayed GET carrying version 2 via reconnect refetch, then succeed with answers/ returning version 3, then finish delayed GET.
+    await page.waitForTimeout(2100);
+    holdNextGet = true;
+    await page.evaluate(() => {
+        window.dispatchEvent(new Event("offline"));
+        window.dispatchEvent(new Event("online"));
+    });
+    await expect.poll(() => heldGetStarted).toBe(true);
+
+    await endBtn.click();
+    await expect(endBtn).toHaveAttribute("aria-pressed", "true");
+    await expect(page.getByTestId("import-daylight-offset")).toContainText(
+        "+30",
+    );
+
+    releaseHeldGet();
+    await page.waitForTimeout(150);
+    await expect(endBtn).toHaveAttribute("aria-pressed", "true");
+    await expect(page.getByTestId("import-daylight-offset")).toContainText(
+        "+30",
+    );
+
+    // 2. Network error on answers/ holds confirmation disabled while post-error reload is in flight.
+    failNextAnswers = "network";
+    holdNextGet = true;
+    heldGetStarted = false;
+    await startBtn.click();
+    await expect.poll(() => heldGetStarted).toBe(true);
+    await expect(confirmBtn).toBeDisabled();
+    releaseHeldGet();
+    await expect(confirmBtn).toBeEnabled();
+
+    // 3. 409 on job 10 version 3 must NOT lock a replacement job 11 that also starts at version 3.
+    failNextAnswers = "stale";
+    nextGetJob = makeReview(11, 3, "end", 0);
+    await startBtn.click();
+    await expect(page.locator("#production-import")).toContainText(
+        "meter-11.xlsx",
+    );
+    await expect(confirmBtn).toBeEnabled();
+    await confirmBtn.click();
+    await expect.poll(() => confirmed.length).toBe(1);
+    expect(confirmed[0]?.url).toContain("/imports/11/confirm/");
+    expect(confirmed[0]?.body).toEqual({ review_version: 3 });
+});

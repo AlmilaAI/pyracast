@@ -134,7 +134,6 @@ function buildTicks(
 export function evaluateDaylightSample(
     sample: DaylightSample,
     activeEdge: TimestampEdge,
-    warnings: readonly string[],
     timeZone: string,
 ): SunriseEvaluation | null {
     const d0 = Date.parse(sample.day_start);
@@ -177,12 +176,9 @@ export function evaluateDaylightSample(
         tail,
     );
 
+    // Scope the one-day chart verdict strictly to the sample day's own readings; file-wide warnings live outside the chart.
     let status: SunriseStatus = "aligned";
-    if (warnings.includes("timestamp_edge_sun_mismatch")) {
-        status = "wrong_edge";
-    } else if (warnings.includes("sun_offset_warning")) {
-        status = "shifted";
-    } else if (cur.significant) {
+    if (cur.significant) {
         const alt: TimestampEdge = activeEdge === "start" ? "end" : "start";
         status =
             !sample.explicit &&
