@@ -1015,6 +1015,10 @@ def test_clean_settled_internal_st1_plant_generates_consistent_evidence_html_jso
     assert wb.sheetnames == ["Özet", "Saatler"]
     summary = {row[0]: row[1] for row in wb["Özet"].iter_rows(min_row=2, values_only=True)}
     assert (
+        summary["Hata"]
+        == "Saatlik üretim ile KGÜP tahmini veya KGÜP arasındaki farkın mutlak değeri"
+    )
+    assert (
         Decimal(str(summary["Ortalama saatlik hata, KGÜP tahmini (MWh)"])).quantize(
             Decimal("0.001")
         )
@@ -1318,6 +1322,9 @@ def test_cfo_trial_pack_breakeven_settlement_protocol_and_formats(
     assert trial_pack_filename(review).endswith(".xlsx")
     wb = openpyxl.load_workbook(io.BytesIO(wb_bytes))
     assert wb.sheetnames == ["Özet", "Saatler"]
+
+    summary = {row[0]: row[1] for row in wb["Özet"].iter_rows(min_row=2, values_only=True)}
+    assert "Kullanılabilir tahmin yok (gün)" in summary
 
     # Unknown annual energy omits breakeven honestly.
     unknown_energy = build_trial_pack(

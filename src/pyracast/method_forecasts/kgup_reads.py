@@ -2,7 +2,7 @@
 
 from collections import defaultdict
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date, datetime, timedelta
 from functools import partial
 from typing import Literal
@@ -13,11 +13,11 @@ from pyracast.incidents.evidence import (
     plant_incident_revisions,
     select_incidents_from_revisions,
 )
+from pyracast.incidents.models import IncidentRevision
 from pyracast.local_time import local_day_bounds
 from pyracast.method_forecasts.as_issued_reads import publication_times
 from pyracast.method_forecasts.other_figure import current_outage_figure
-from pyracast.plants.compared_hours import decimal_interval_values
-from pyracast.plants.comparison_figure import comparison_figure
+from pyracast.plants.comparison_figure import comparison_figure, parse_figure_intervals
 from pyracast.plants.forecast_selection import ForecastOption
 from pyracast.plants.incident_forecasts import load_counted_losses
 from pyracast.plants.issued_forecasts import (
@@ -61,13 +61,14 @@ class _Round:
     issue_id: int
     shown: datetime
     version_id: int | None = None
+    late: bool = False
 
 
 def _rounds(
     issues: Sequence[MethodIssue], shown: Mapping[int, datetime], now: datetime
-) -> tuple[dict[date, list[_Round]], dict[date, datetime]]:
+) -> dict[date, list[_Round]]:
     eligible: defaultdict[date, list[_Round]] = defaultdict(list)
-    late: dict[date, datetime] = {}
+    late: dict[date, list[_Round]] = {}
     for issue in issues:
         day = issue.target_date
         published = shown.get(issue.pk)
@@ -79,8 +80,9 @@ def _rounds(
         if ready < plan_submission_deadline(day):
             eligible[day].append(_Round(issue.pk, ready))
         elif ready.astimezone(MARKET_ZONE).date() < day:
-            late.setdefault(day, ready)
-    return dict(eligible), late
+            late.setdefault(day, [_Round(issue.pk, ready, late=True)])
+    # Only classify a late round when the desk had no pre-filing publication.
+    return late | dict(eligible)
 
 
 def _standing(
@@ -89,30 +91,34 @@ def _standing(
     # Rank rounds before looking at revisions. Only trial copy checks need replaced figures.
     if not copies:
         rounds = {day: rows[:1] for day, rows in rounds.items()}
-    days = {row.issue_id: day for day, rows in rounds.items() for row in rows}
+    deadlines = {
+        row.issue_id: local_day_bounds(day, MARKET_ZONE.key)[0]
+        if row.late
+        else plan_submission_deadline(day)
+        for day, rows in rounds.items()
+        for row in rows
+    }
     revisions = (
         MethodIssueVersion.objects.filter(
-            plant_id=plant_id, issue_id__in=days, committed_at__lte=now
+            plant_id=plant_id, issue_id__in=deadlines, committed_at__lte=now
         )
         .order_by("issue_id", "-version_number")
         .values_list("issue_id", "pk", "committed_at")
     )
     versions: defaultdict[int, list[tuple[int, datetime]]] = defaultdict(list)
     for issue_id, pk, committed in revisions:
-        if (copies or issue_id not in versions) and committed < plan_submission_deadline(
-            days[issue_id]
-        ):
+        if (copies or issue_id not in versions) and committed < deadlines[issue_id]:
             versions[issue_id].append((pk, committed))
     result: dict[date, list[_Round]] = {}
     for day, rows in rounds.items():
         options: list[_Round] = []
         for row in rows:
             options.extend(
-                _Round(row.issue_id, max(row.shown, committed), pk)
+                replace(row, shown=max(row.shown, committed), version_id=pk)
                 for pk, committed in versions[row.issue_id]
             )
             options.append(row)
-        result[day] = options if copies else options[:1]
+        result[day] = options if copies and not rows[0].late else options[:1]
     return result
 
 
@@ -143,7 +149,10 @@ def _option(
         )
         if stored.reason is not None:
             return None
-    intervals = decimal_interval_values(figure.intervals)
+    parsed = parse_figure_intervals(
+        plant.pk, issue.target_date, figure, target_minutes=60, context="kgup_forecast"
+    )
+    intervals = {key: value for key, value in parsed.items() if value is not None}
     if not intervals:
         return None
     return ForecastOption(
@@ -162,25 +171,36 @@ def _issued_day(
     rounds: Sequence[_Round],
     bases: Mapping[int, MethodIssue],
     versions: Mapping[int, MethodIssueVersion],
-    incidents: tuple[IncidentEvidence, ...] | None,
+    revisions: Mapping[int, Sequence[IncidentRevision]],
     limit: datetime,
     recalculated: bool,
 ) -> KgupDay:
     chosen = rounds[0]
     day = bases[chosen.issue_id].target_date
+    start, end = local_day_bounds(day, MARKET_ZONE.key)
     options: list[ForecastOption] = []
     for row in rounds:
         issue = bases[row.issue_id]
         version = versions[row.version_id] if row.version_id is not None else None
         if provisional_record_days(issue, version) is not None:
-            if not options:
+            if row is chosen:
                 return KgupDay(day, "provisional_forecast", recalculated, chosen.shown)
             continue
-        option = _option(plant, issue, version, incidents, limit)
+        # The standing figure includes changes until filing. A replaced figure
+        # must still match a plan copied before those changes.
+        at = limit if row is chosen and not row.late else row.shown
+        incidents = (
+            select_incidents_from_revisions(revisions, start, end, at)
+            if revisions and not row.late
+            else None
+        )
+        option = _option(plant, issue, version, incidents, at)
         if option is not None:
             options.append(option)
-        elif not options:
+        elif row is chosen:
             return KgupDay(day, "invalid_forecast", recalculated, chosen.shown)
+    if chosen.late:
+        return KgupDay(day, "live_late", recalculated, chosen.shown)
     return KgupDay(day, "live_on_time", recalculated, chosen.shown, options[0], tuple(options[1:]))
 
 
@@ -197,8 +217,8 @@ def kgup_forecast_days(
         == row.target_date - timedelta(days=1)
     ]
     shown = publication_times(plant.pk, issues, require_evidence=True)
-    eligible, late = _rounds(issues, shown, now)
-    standing = _standing(plant.pk, eligible, now, check_copies)
+    rounds = _rounds(issues, shown, now)
+    standing = _standing(plant.pk, rounds, now, check_copies)
     recalculated = set(
         MethodIssue.objects.filter(
             plant=plant,
@@ -224,13 +244,8 @@ def kgup_forecast_days(
         day = first + timedelta(days=offset)
         recalc = day in recalculated
         if day not in standing:
-            status: Status = "live_late" if day in late else "recalculated" if recalc else "missing"
-            days[day] = KgupDay(day, status, recalc, late.get(day))
+            days[day] = KgupDay(day, "recalculated" if recalc else "missing", recalc)
             continue
         limit = min(now, plan_submission_deadline(day) - datetime.resolution)
-        start, end = local_day_bounds(day, MARKET_ZONE.key)
-        incidents = (
-            select_incidents_from_revisions(revisions, start, end, limit) if revisions else None
-        )
-        days[day] = _issued_day(plant, standing[day], bases, versions, incidents, limit, recalc)
+        days[day] = _issued_day(plant, standing[day], bases, versions, revisions, limit, recalc)
     return days

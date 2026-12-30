@@ -185,7 +185,7 @@ def evidence_pack_workbook(pack: EvidencePack) -> bytes:
         ),
         FactRow(
             "Hata",
-            text("Saatlik üretim ile tahmin veya ilk plan arasındaki farkın mutlak değeri"),
+            text("Saatlik üretim ile KGÜP tahmini veya KGÜP arasındaki farkın mutlak değeri"),
         ),
         FactRow("Ölçümün durumu", text(METER_STATUS_LABELS[pack.provenance.meter_status])),
         FactRow(
@@ -236,7 +236,7 @@ def trial_pack_workbook(pack: TrialPack) -> bytes:
         FactRow("Tahmin beklenen gün", integer(tr.expected_days)),
         FactRow("Zamanında (gün)", integer(tr.on_time_days)),
         FactRow("Geç (gün)", integer(tr.late_days)),
-        FactRow("Canlı tahmin yok (gün)", integer(tr.missed_days)),
+        FactRow("Kullanılabilir tahmin yok (gün)", integer(tr.missed_days)),
         FactRow("Sonradan hesaplanan gün sayısı", integer(tr.recalculated_days)),
         FactRow("Bildirilen duruş (saat)", integer(tr.declared_stop_hours)),
         FactRow("Karşılaştırılan saat", integer(tr.paired_hours)),

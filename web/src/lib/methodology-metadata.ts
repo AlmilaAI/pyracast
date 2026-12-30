@@ -121,9 +121,9 @@ export function methodologyStructuredGraph() {
             },
             {
                 "@type": "WebApplication",
-                name: "Forecast-Freeze Scrubber",
+                name: "From forecast updates to output",
                 description:
-                    "Interactive timeline demonstrating how a day-ahead solar forecast freezes at market gate closure while delivery-day metered output unfolds.",
+                    "Compare output with the KGÜP forecast, the last forecast before 15:30 Istanbul time on the previous day. The live forecast keeps updating as inputs change.",
                 url,
                 inLanguage: "en",
                 applicationCategory: "UtilitiesApplication",

@@ -599,3 +599,14 @@ def test_one_station_of_ten_is_a_tenth_and_a_limit_has_no_size() -> None:
 
 def test_the_plants_day_has_a_noon() -> None:
     assert output(12) == max(map(output, range(24)))
+
+
+def test_old_draft_keeps_its_original_forecast_label(series_reads: SeriesReads) -> None:
+    statement = freeze(recalculated_plant(series_reads)).statement
+    for block in statement["blocks"]:
+        block.pop("forecast_label", None)
+    context = {"comparison": statement}
+    assert f"Pyracast: {statement['blocks'][0]['ours']}" in render_to_string(
+        "mail/comparison.txt", context
+    )
+    assert ">Pyracast</td>" in render_to_string("mail/comparison.html", context)

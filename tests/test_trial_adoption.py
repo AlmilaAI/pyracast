@@ -858,3 +858,80 @@ def test_filing_rejects_incompatible_issues_without_filling_invalid_hours(
     read.system.region.timezone = "Europe/Berlin"
     read.system.region.save(update_fields=("timezone",))
     assert kgup_forecast_days(read.plant, day, day, NOW)[day].status == "missing"
+
+
+def test_copy_candidates_keep_the_outages_known_when_each_was_shown(
+    series_reads: SeriesReads, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    read = series_reads
+    day = local_day(-1)
+    noon = _local(-1, time(12))
+    operator = _platform_admin()
+    _open_trial(read, operator, started_at=_local(-8, time(8)))
+    meter_source(read.plant, read.system.member)
+    mapping = official_mapping(read, MeasurementBasis.NET_EXPORT)
+    early = _published_issue(read, -1, power_mw=20)
+    official_day(read, mapping, -1, energy=_hourly_plan_from_issue(early))
+    _add_version(early, version_number=1, committed_at=_local(-2, time(11)), scale=0.8)
+    monkeypatch.setattr(timezone, "now", lambda: _local(-2, time(13)))
+    stop = incident(read.system, read.plant, noon, noon + HOUR)
+    at = _local(-2, time(14))
+    _published_issue(read, -1, slot_at=at, issued_at=at, power_mw=40)
+    # Cancellation after filing allows the copied hour to be scored.
+    monkeypatch.setattr(timezone, "now", lambda: _local(-2, time(16)))
+    finish_incident(
+        WorkspaceMember(read.system.member),
+        read.system.tenant.pk,
+        read.system.region.pk,
+        read.plant.pk,
+        incident_id=stop.pk,
+        expected_revision=stop.revision,
+        cancel=True,
+    )
+    result = kgup_forecast_days(read.plant, day, day, NOW, check_copies=True)[day]
+    assert result.forecast[noon] == 0
+    assert [
+        option.intervals[noon, noon + HOUR] for option in result.alternatives if option.intervals
+    ] == [16, 20]
+    report = trial_adoption(Platform(operator), read.system.tenant.pk, read.plant.pk, now=NOW)
+    assert report.windows["7"].exact_other_prefiling_match_days == 1
+    assert report.windows["7"].possible_contamination
+
+
+@pytest.mark.parametrize("hour", [14, 16])
+def test_negative_hour_invalidates_the_forecast_even_with_a_positive_total(
+    series_reads: SeriesReads, hour: int
+) -> None:
+    day = local_day(-1)
+    at = _local(-2, time(hour))
+    issue = _published_issue(series_reads, -1, slot_at=at, issued_at=at)
+    assert issue.payloads
+    payload = issue.payloads["60"]
+    assert payload["daylight"]["energy_mwh"] > 0
+    payload["intervals"][12]["energy_mwh"] = -2.5
+    stored_again(issue, payloads=issue.payloads)
+    result = kgup_forecast_days(series_reads.plant, day, day, NOW)[day]
+    assert result.status == "invalid_forecast"
+    assert result.forecast == {}
+
+
+def test_late_only_revision_is_classified_but_never_offered_for_copy_checks(
+    series_reads: SeriesReads,
+) -> None:
+    day = local_day(-1)
+    gate = _local(-2, time(15, 30))
+    issue = _published_issue(series_reads, -1, slot_at=gate, issued_at=gate)
+    _add_version(issue, version_number=1, committed_at=gate + HOUR, scale=0.8, record_days=13)
+    _add_version(issue, version_number=2, committed_at=_local(-1, time(0)), scale=0.7)
+
+    def read(at: datetime) -> KgupDay:
+        return kgup_forecast_days(series_reads.plant, day, day, at, check_copies=True)[day]
+
+    late = read(gate)
+    assert late.status == "live_late"
+    assert late.selected is None
+    assert not late.alternatives
+    provisional = read(NOW)
+    assert provisional.status == "provisional_forecast"
+    assert provisional.selected is None
+    assert not provisional.alternatives

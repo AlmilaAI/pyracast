@@ -257,9 +257,13 @@ test("how-we-measure-forecasts is SSR-readable without JavaScript, indexable, an
         expect(graph.some((node) => node["@type"] === "TechArticle")).toBe(
             true,
         );
-        expect(graph.some((node) => node["@type"] === "WebApplication")).toBe(
-            true,
+        const timeline = graph.find(
+            (node) => node["@type"] === "WebApplication",
         );
+        expect(timeline.name).toBe("From forecast updates to output");
+        expect(timeline.description).toContain("KGÜP forecast");
+        expect(timeline.description).toContain("15:30");
+        expect(timeline.description).toContain("live forecast keeps updating");
         expect(graph.some((node) => node["@type"] === "BreadcrumbList")).toBe(
             true,
         );
