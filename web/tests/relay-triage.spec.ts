@@ -48,7 +48,7 @@ function makePendingItem(overrides: Partial<PendingItem> = {}): PendingItem {
         available_dc_mw: null,
         grid_limit_mw: null,
         acknowledgement_status: "pending",
-        acknowledgement_status_label: "Henüz görülmedi",
+        acknowledgement_status_label: "Henüz kimse ‘Gördüm’ demedi",
         acknowledgement: null,
         last_acknowledged_revision: null,
         ...overrides,
@@ -178,6 +178,7 @@ test("receipt and pending-outage pure models enforce revision and Europe/Istanbu
                     revision_acknowledged: 2,
                     acknowledged_by: { name: "Deniz Kaya" },
                     acknowledged_at: "2027-01-05T07:24:00Z",
+                    is_revision_author: false,
                 },
             }),
         ),
@@ -185,6 +186,7 @@ test("receipt and pending-outage pure models enforce revision and Europe/Istanbu
         kind: "acknowledged",
         name: "Deniz Kaya",
         acknowledgedAt: "2027-01-05T07:24:00Z",
+        isRevisionAuthor: false,
     });
     // Mismatched revision must never leak actor name/time.
     expect(
@@ -196,6 +198,7 @@ test("receipt and pending-outage pure models enforce revision and Europe/Istanbu
                     revision_acknowledged: 2,
                     acknowledged_by: { name: "Old Actor" },
                     acknowledged_at: "2027-01-05T07:24:00Z",
+                    is_revision_author: true,
                 },
             }),
         ),
@@ -210,6 +213,7 @@ test("receipt and pending-outage pure models enforce revision and Europe/Istanbu
                     revision_acknowledged: 2,
                     acknowledged_by: { name: "Old Actor" },
                     acknowledged_at: "2027-01-05T07:24:00Z",
+                    is_revision_author: false,
                 },
             }),
         ),
@@ -220,7 +224,7 @@ test("receipt and pending-outage pure models enforce revision and Europe/Istanbu
     };
     delete (omittedAck as { acknowledgement?: unknown }).acknowledgement;
     expect(outageCardReceipt(omittedAck)).toEqual({ kind: "unavailable" });
-    // Preserved verified receipt survives when an outage leaves the list during workflow.
+    // Preserved verified receipt survives when an outage leaves the list during workflow, including author flag.
     expect(
         outageCardReceipt({
             ...makeOutageRow({
@@ -230,6 +234,7 @@ test("receipt and pending-outage pure models enforce revision and Europe/Istanbu
                     revision_acknowledged: 2,
                     acknowledged_by: { name: "Deniz Kaya" },
                     acknowledged_at: "2027-01-05T07:24:00Z",
+                    is_revision_author: true,
                 },
             }),
         }),
@@ -237,6 +242,7 @@ test("receipt and pending-outage pure models enforce revision and Europe/Istanbu
         kind: "acknowledged",
         name: "Deniz Kaya",
         acknowledgedAt: "2027-01-05T07:24:00Z",
+        isRevisionAuthor: true,
     });
 
     // 2. Pending outages model: region_id !== plant_id, day buckets, midnight ms, pagination
@@ -313,7 +319,7 @@ test("outage cards show only current-revision receipt status without per-card hi
                 incident_id: 1,
                 revision: 1,
                 acknowledgement_status: "pending",
-                acknowledgement_status_label: "Henüz görülmedi",
+                acknowledgement_status_label: "Henüz kimse ‘Gördüm’ demedi",
             },
         });
     });
@@ -342,6 +348,7 @@ test("outage cards show only current-revision receipt status without per-card hi
                 revision_acknowledged: 3,
                 acknowledged_by: { name: "Deniz Kaya" },
                 acknowledged_at: "2027-01-05T07:24:00Z", // 10:24 Istanbul
+                is_revision_author: false,
             },
         }),
         makeOutageRow({
@@ -356,6 +363,7 @@ test("outage cards show only current-revision receipt status without per-card hi
                 revision_acknowledged: 1,
                 acknowledged_by: { name: "Ece Yılmaz" },
                 acknowledged_at: "2027-01-05T06:15:00Z", // 09:15 Istanbul
+                is_revision_author: true,
             },
         }),
         makeOutageRow({
@@ -377,6 +385,7 @@ test("outage cards show only current-revision receipt status without per-card hi
                 revision_acknowledged: 2,
                 acknowledged_by: { name: "Eski Kişi" },
                 acknowledged_at: "2027-01-05T06:00:00Z",
+                is_revision_author: false,
             },
         }),
         makeOutageRow({
@@ -405,7 +414,7 @@ test("outage cards show only current-revision receipt status without per-card hi
     await expect(pendingCard).toBeVisible();
     await expect(
         pendingCard.locator('[data-outage-receipt-status="pending"]'),
-    ).toHaveText("Henüz görülmedi");
+    ).toHaveText("Henüz kimse ‘Gördüm’ demedi");
 
     const staleCard = page.locator("#outage-102");
     await expect(
@@ -415,14 +424,16 @@ test("outage cards show only current-revision receipt status without per-card hi
     const ackedCard = page.locator("#outage-103");
     await expect(
         ackedCard.locator('[data-outage-receipt-status="acknowledged"]'),
-    ).toHaveText("Görüldü · Deniz Kaya · 10:24");
+    ).toHaveText("Görüldü · Deniz Kaya · 5 Ocak 2027, 10:24");
 
     const resolvedAckedCard = page.locator("#outage-104");
     await expect(
         resolvedAckedCard.locator(
             '[data-outage-receipt-status="acknowledged"]',
         ),
-    ).toHaveText("Görüldü · Ece Yılmaz · 09:15");
+    ).toHaveText(
+        "Görüldü · Ece Yılmaz (Bu sürümü kaydeden) · 5 Ocak 2027, 09:15",
+    );
 
     const resolvedUnackedCard = page.locator("#outage-105");
     await expect(resolvedUnackedCard).toBeVisible();
@@ -825,6 +836,7 @@ test("receipt refresh and self acknowledgement update card and preloaded portfol
         revision_acknowledged: 2,
         acknowledged_at: "2027-01-05T07:24:00Z", // 10:24 Istanbul
         acknowledged_by: { name: "Ada Test" },
+        is_revision_author: id === 78,
         estimated_impact_mwh: 4.5,
     });
 
@@ -845,6 +857,7 @@ test("receipt refresh and self acknowledgement update card and preloaded portfol
                                   revision_acknowledged: 2,
                                   acknowledged_by: { name: "Ada Test" },
                                   acknowledged_at: "2027-01-05T07:24:00Z",
+                                  is_revision_author: false,
                               }
                             : null,
                     }),
@@ -860,6 +873,7 @@ test("receipt refresh and self acknowledgement update card and preloaded portfol
                                   revision_acknowledged: 2,
                                   acknowledged_by: { name: "Ada Test" },
                                   acknowledged_at: "2027-01-05T07:24:00Z",
+                                  is_revision_author: true,
                               }
                             : null,
                     }),
@@ -932,7 +946,7 @@ test("receipt refresh and self acknowledgement update card and preloaded portfol
                         : "pending",
                     acknowledgement_status_label: isAcked
                         ? "Görüldü"
-                        : "Henüz görülmedi",
+                        : "Henüz kimse ‘Gördüm’ demedi",
                 },
             });
         },
@@ -962,7 +976,7 @@ test("receipt refresh and self acknowledgement update card and preloaded portfol
     const card77 = page.locator("#outage-77");
     await expect(
         card77.locator('[data-outage-receipt-status="pending"]'),
-    ).toHaveText("Henüz görülmedi");
+    ).toHaveText("Henüz kimse ‘Gördüm’ demedi");
     await page
         .locator('button[data-opens="receipt"][data-outage="77"]')
         .click();
@@ -978,17 +992,18 @@ test("receipt refresh and self acknowledgement update card and preloaded portfol
     await expect(banner77).toContainText("Görüldü");
     await expect(banner77).not.toContainText("Masa gördü");
     await expect(banner77).toContainText("Ada Test");
+    await expect(banner77).not.toContainText("Bu sürümü kaydeden");
     await sheet77.getByRole("button", { name: "Kapat" }).click();
     await expect.poll(() => listRequests).toBeGreaterThan(beforeUncertain);
     await expect(
         card77.locator('[data-outage-receipt-status="acknowledged"]'),
-    ).toHaveText("Görüldü · Ada Test · 10:24");
+    ).toHaveText("Görüldü · Ada Test · 5 Ocak 2027, 10:24");
 
-    // 2. Normal 200 POST on #78 updates card #78 and triggers workspace cache invalidation.
+    // 2. Normal 200 POST on #78 (author's own receipt) marks "Bu sürümü kaydeden" in sheet and card.
     const card78 = page.locator("#outage-78");
     await expect(
         card78.locator('[data-outage-receipt-status="pending"]'),
-    ).toHaveText("Henüz görülmedi");
+    ).toHaveText("Henüz kimse ‘Gördüm’ demedi");
     await page
         .locator('button[data-opens="receipt"][data-outage="78"]')
         .click();
@@ -998,12 +1013,14 @@ test("receipt refresh and self acknowledgement update card and preloaded portfol
     await sheet78.getByRole("button", { name: "Gördüm", exact: true }).click();
     await expect(
         sheet78.locator('[data-ack-status="acknowledged"]'),
-    ).toContainText("Ada Test");
+    ).toContainText("Ada Test (Bu sürümü kaydeden)");
     await sheet78.getByRole("button", { name: "Kapat" }).click();
     await expect.poll(() => listRequests).toBeGreaterThan(beforeNormal);
     await expect(
         card78.locator('[data-outage-receipt-status="acknowledged"]'),
-    ).toHaveText("Görüldü · Ada Test · 10:24");
+    ).toHaveText(
+        "Görüldü · Ada Test (Bu sürümü kaydeden) · 5 Ocak 2027, 10:24",
+    );
 
     // 3. Return to the preloaded Portfolio via in-app sidebar navigation (NOT page.goto) -> strip is gone!
     await page
@@ -1214,7 +1231,7 @@ test("support pending handoff stays read-only even with editing enabled", async 
                     incident_id: 91,
                     revision: 1,
                     acknowledgement_status: "pending",
-                    acknowledgement_status_label: "Henüz görülmedi",
+                    acknowledgement_status_label: "Henüz kimse ‘Gördüm’ demedi",
                 },
             }),
     );
@@ -1227,7 +1244,7 @@ test("support pending handoff stays read-only even with editing enabled", async 
     const card = page.locator("#outage-91");
     await expect(
         card.locator('[data-outage-receipt-status="pending"]'),
-    ).toHaveText("Henüz görülmedi");
+    ).toHaveText("Henüz kimse ‘Gördüm’ demedi");
 
     await page
         .locator('button[data-opens="receipt"][data-outage="91"]')
@@ -1239,4 +1256,120 @@ test("support pending handoff stays read-only even with editing enabled", async 
         sheet.getByRole("button", { name: "Gördüm", exact: true }),
     ).toHaveCount(0);
     expect(await accessibilityViolations(page)).toEqual([]);
+});
+
+test("outage receipt sheet marks revision author in EN/TR, carries author marker into share text, and exports long-name PNG without clipping", async ({
+    page,
+}) => {
+    await page.addInitScript(() => {
+        let copied = "";
+        Object.defineProperty(navigator, "clipboard", {
+            configurable: true,
+            value: {
+                writeText: (text: string) => {
+                    copied = text;
+                    return Promise.resolve();
+                },
+                readText: () => Promise.resolve(copied),
+            },
+        });
+    });
+
+    await setupPortfolioWorkspace(page, { language: "en", role: "admin" });
+    const longAuthor =
+        "Abdurrahman Kılıçdaroğlu-Karahanoğulları (Vardiya Sorumlusu)";
+    await page.route("**/api/**/plants/*/outages/", (route) =>
+        route.fulfill({
+            json: answer("IncidentPage", {
+                ...paged([
+                    makeOutageRow({
+                        id: 201,
+                        revision: 1,
+                        title: "Pending transformer check",
+                        acknowledgement_status: "pending",
+                        acknowledgement: null,
+                    }),
+                    makeOutageRow({
+                        id: 202,
+                        revision: 2,
+                        title: "Author-confirmed outage",
+                        acknowledgement_status: "acknowledged",
+                        acknowledgement: {
+                            revision_acknowledged: 2,
+                            acknowledged_by: { name: longAuthor },
+                            acknowledged_at: "2027-01-05T07:24:00Z",
+                            is_revision_author: true,
+                        },
+                    }),
+                ]),
+                can_propose: false,
+                proposal_unavailable_reason: "admin_edits_directly",
+            }),
+        }),
+    );
+    await page.route(
+        "**/api/**/plants/*/outages/202/acknowledgements/**",
+        (route) =>
+            route.fulfill({
+                json: {
+                    ...paged([
+                        {
+                            incident_id: 202,
+                            revision_acknowledged: 2,
+                            acknowledged_at: "2027-01-05T07:24:00Z",
+                            acknowledged_by: { name: longAuthor },
+                            is_revision_author: true,
+                            estimated_impact_mwh: 8.2,
+                            kind: "inverter",
+                            title: "Author-confirmed outage",
+                            notes: "",
+                            effect: "plant_stopped",
+                            starts_at: "2027-01-05T07:00:00Z",
+                            ends_at: "2027-01-05T11:00:00Z",
+                            planned: false,
+                            stations_out: [],
+                            available_dc_mw: null,
+                            grid_limit_mw: null,
+                        },
+                    ]),
+                    incident_id: 202,
+                    revision: 2,
+                    acknowledgement_status: "acknowledged",
+                    acknowledgement_status_label: "Seen",
+                },
+            }),
+    );
+
+    await page.goto(`${plantPath}/outages/`);
+    await expect(
+        page
+            .locator("#outage-201")
+            .locator('[data-outage-receipt-status="pending"]'),
+    ).toHaveText("No one has marked this seen yet");
+    await expect(
+        page
+            .locator("#outage-202")
+            .locator('[data-outage-receipt-status="acknowledged"]'),
+    ).toContainText(`${longAuthor} (Recorded this revision)`);
+
+    await page
+        .locator('button[data-opens="receipt"][data-outage="202"]')
+        .click();
+    const sheet = page.locator('dialog[data-outage-receipt-sheet="202"]');
+    await expect(sheet).toBeVisible();
+    await expect(
+        sheet.locator('[data-ack-status="acknowledged"]'),
+    ).toContainText(`${longAuthor} (Recorded this revision)`);
+
+    await sheet.getByRole("button", { name: "Copy handoff text" }).click();
+    const copied = await page.evaluate(() => navigator.clipboard.readText());
+    expect(copied).toContain(`${longAuthor} (Recorded this revision)`);
+    expect(copied).toContain("Confirming receipt does not file KGÜP or DBP.");
+
+    const downloadPromise = page.waitForEvent("download");
+    await sheet.getByRole("button", { name: "Summary PNG" }).click();
+    const download = await downloadPromise;
+    expect(download.suggestedFilename()).toMatch(/\.png$/);
+    const pngPath = await download.path();
+    expect(pngPath).toBeTruthy();
 });

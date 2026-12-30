@@ -516,6 +516,57 @@ function ChoiceSelect<T extends string>({
     );
 }
 
+function SavedSchemeFacts({
+    row,
+    phase,
+}: {
+    row: RegimeRow;
+    phase: ReturnType<typeof purchasePhase>;
+}) {
+    const t = useTranslations("PlantRegime");
+    const onboarding = useTranslations("PlantOnboarding");
+    const format = useFormat();
+    const label = useLabel();
+
+    if (!row.scheme) return null;
+    if (row.scheme === "unlicensed_purchase" && phase) return null;
+
+    const isMarket = row.scheme === "market";
+    const schemeTitle = isMarket
+        ? onboarding("schemeLabel")
+        : row.scheme === "unlicensed_purchase"
+          ? onboarding("schemeLabel")
+          : t("supportScheme");
+    const schemeValue =
+        row.scheme === "market" ||
+        row.scheme === "yekdem" ||
+        row.scheme === "yeka" ||
+        row.scheme === "other"
+            ? onboarding(`schemeOption.${row.scheme}`)
+            : t("unlicensedPurchase");
+
+    return (
+        <>
+            <Fact label={schemeTitle} className="capacity-period">
+                <span>{schemeValue}</span>
+                {row.field_sources.scheme === "assumed" && (
+                    <Tag tone="neutral">{label("ValueSource", "assumed")}</Tag>
+                )}
+            </Fact>
+            {row.scheme_ends_on && (
+                <Fact label={t("schemeEndsOn")} className="capacity-period">
+                    <span>{format.longDay(row.scheme_ends_on)}</span>
+                    {row.field_sources.scheme_ends_on === "assumed" && (
+                        <Tag tone="neutral">
+                            {label("ValueSource", "assumed")}
+                        </Tag>
+                    )}
+                </Fact>
+            )}
+        </>
+    );
+}
+
 function RegimeRowCard({
     row,
     today,
@@ -626,6 +677,7 @@ function RegimeRowCard({
                         </Tag>
                     )}
                 </Fact>
+                <SavedSchemeFacts row={row} phase={phase} />
                 {row.licence_kind === "unlicensed" && (
                     <>
                         {phase && (
@@ -674,6 +726,7 @@ function RegimeEditor({
     onConflict: (plant: Plant) => void;
 }) {
     const t = useTranslations("PlantRegime");
+    const onboarding = useTranslations("PlantOnboarding");
     const common = useTranslations("Common");
     const format = useFormat();
     const label = useLabel();
@@ -738,6 +791,18 @@ function RegimeEditor({
         const unset = t("notSet");
         const tri = (v: boolean | null) =>
             t(v === true ? "yes" : v === false ? "no" : "notKnown");
+        const schemeText = (r: RegimeRow) => {
+            if (!r.scheme) return unset;
+            if (
+                r.scheme === "market" ||
+                r.scheme === "yekdem" ||
+                r.scheme === "yeka" ||
+                r.scheme === "other"
+            ) {
+                return onboarding(`schemeOption.${r.scheme}`);
+            }
+            return t("unlicensedPurchase");
+        };
         const entries: [string, string, (r: RegimeRow) => string][] = [
             ["first_day", t("appliesFrom"), (r) => format.longDay(r.first_day)],
             [
@@ -752,6 +817,13 @@ function RegimeEditor({
                 t("gridLevel"),
                 (r) =>
                     r.grid_level ? label("GridLevel", r.grid_level) : unset,
+            ],
+            ["scheme", t("supportScheme"), schemeText],
+            [
+                "scheme_ends_on",
+                t("schemeEndsOn"),
+                (r) =>
+                    r.scheme_ends_on ? format.longDay(r.scheme_ends_on) : unset,
             ],
             [
                 "feeds_consumer_at_connection_point",
@@ -982,6 +1054,22 @@ function RegimeEditor({
                                 />
                             )}
                         </div>
+                        {form.mode === "correct" &&
+                            baseRow?.scheme &&
+                            !(
+                                baseRow.scheme === "unlicensed_purchase" &&
+                                baseRow.purchase_start
+                            ) && (
+                                <dl
+                                    className="capacity-layout-facts"
+                                    data-regime-saved-scheme=""
+                                >
+                                    <SavedSchemeFacts
+                                        row={baseRow}
+                                        phase={null}
+                                    />
+                                </dl>
+                            )}
                         <div className="form-footer">
                             <button
                                 type="button"

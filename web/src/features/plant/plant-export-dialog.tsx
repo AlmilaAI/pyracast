@@ -13,8 +13,8 @@ import { displayMessage } from "@/lib/api/errors";
 import { plantDay, shiftDay } from "@/lib/format/time";
 import { exportStem } from "@/lib/identity";
 import { downloadServerWorkbook } from "@/lib/server-export";
+import { useDateEcho } from "@/ui/date-echo";
 import { useExportPlant } from "@/ui/export-plant";
-import { ControlField } from "@/ui/form";
 import { RadioGroup } from "@/ui/radio-group";
 import {
     EARLIEST_EXPORT_DATE,
@@ -123,6 +123,23 @@ export function PlantExportDialog({
         ["custom", t("custom")],
     ];
 
+    const startEcho = useDateEcho(custom.start);
+    const endEcho = useDateEcho(custom.end);
+    const startDescribedBy =
+        [
+            problem?.field === "start" ? `${id}-error` : "",
+            startEcho ? `${id}-start-date` : "",
+        ]
+            .filter(Boolean)
+            .join(" ") || undefined;
+    const endDescribedBy =
+        [
+            problem?.field === "end" ? `${id}-error` : "",
+            endEcho ? `${id}-end-date` : "",
+        ]
+            .filter(Boolean)
+            .join(" ") || undefined;
+
     return (
         <dialog
             ref={dialog}
@@ -154,8 +171,12 @@ export function PlantExportDialog({
                 />
                 {preset === "custom" && (
                     <div className={styles.dates}>
-                        <ControlField label={t("startDate")}>
+                        <div className="field">
+                            <label htmlFor={`${id}-start`}>
+                                {t("startDate")}
+                            </label>
                             <input
+                                id={`${id}-start`}
                                 type="date"
                                 ref={startInput}
                                 required
@@ -165,11 +186,7 @@ export function PlantExportDialog({
                                 aria-invalid={
                                     problem?.field === "start" || undefined
                                 }
-                                aria-describedby={
-                                    problem?.field === "start"
-                                        ? `${id}-error`
-                                        : undefined
-                                }
+                                aria-describedby={startDescribedBy}
                                 onChange={(event) => {
                                     setCustom({
                                         ...custom,
@@ -178,9 +195,19 @@ export function PlantExportDialog({
                                     setProblem(undefined);
                                 }}
                             />
-                        </ControlField>
-                        <ControlField label={t("endDate")}>
+                            {startEcho && (
+                                <span
+                                    className="field-hint field-date-echo"
+                                    id={`${id}-start-date`}
+                                >
+                                    {startEcho}
+                                </span>
+                            )}
+                        </div>
+                        <div className="field">
+                            <label htmlFor={`${id}-end`}>{t("endDate")}</label>
                             <input
+                                id={`${id}-end`}
                                 type="date"
                                 ref={endInput}
                                 required
@@ -190,11 +217,7 @@ export function PlantExportDialog({
                                 aria-invalid={
                                     problem?.field === "end" || undefined
                                 }
-                                aria-describedby={
-                                    problem?.field === "end"
-                                        ? `${id}-error`
-                                        : undefined
-                                }
+                                aria-describedby={endDescribedBy}
                                 onChange={(event) => {
                                     setCustom({
                                         ...custom,
@@ -203,7 +226,15 @@ export function PlantExportDialog({
                                     setProblem(undefined);
                                 }}
                             />
-                        </ControlField>
+                            {endEcho && (
+                                <span
+                                    className="field-hint field-date-echo"
+                                    id={`${id}-end-date`}
+                                >
+                                    {endEcho}
+                                </span>
+                            )}
+                        </div>
                     </div>
                 )}
                 {problem && (

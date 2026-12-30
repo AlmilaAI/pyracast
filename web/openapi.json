@@ -10976,7 +10976,7 @@
             "AcknowledgementStatusEnum": {
                 "enum": ["pending", "acknowledged", "stale"],
                 "type": "string",
-                "description": "* `pending` - Not seen yet\n* `acknowledged` - Seen\n* `stale` - Changed since seen"
+                "description": "* `pending` - No one has marked this seen yet\n* `acknowledged` - Seen\n* `stale` - Changed since seen"
             },
             "AddedAddressOutput": {
                 "type": "object",
@@ -13980,6 +13980,9 @@
                     "acknowledged_by": {
                         "$ref": "#/components/schemas/AcknowledgedByOutput"
                     },
+                    "is_revision_author": {
+                        "type": "boolean"
+                    },
                     "estimated_impact_mwh": {
                         "type": "number",
                         "format": "double",
@@ -13991,6 +13994,7 @@
                     "acknowledged_by",
                     "estimated_impact_mwh",
                     "incident_id",
+                    "is_revision_author",
                     "revision_acknowledged"
                 ]
             },
@@ -14286,11 +14290,15 @@
                     "acknowledged_at": {
                         "type": "string",
                         "format": "date-time"
+                    },
+                    "is_revision_author": {
+                        "type": "boolean"
                     }
                 },
                 "required": [
                     "acknowledged_at",
                     "acknowledged_by",
+                    "is_revision_author",
                     "revision_acknowledged"
                 ]
             },
@@ -15794,6 +15802,9 @@
                     "acknowledged_by": {
                         "$ref": "#/components/schemas/AcknowledgedByOutput"
                     },
+                    "is_revision_author": {
+                        "type": "boolean"
+                    },
                     "estimated_impact_mwh": {
                         "type": "number",
                         "format": "double",
@@ -15849,6 +15860,7 @@
                     "estimated_impact_mwh",
                     "grid_limit_mw",
                     "incident_id",
+                    "is_revision_author",
                     "kind",
                     "notes",
                     "planned",

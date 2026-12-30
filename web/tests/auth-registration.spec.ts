@@ -1726,19 +1726,23 @@ test("sign-up uses DM Sans, shows time-free onboarding steps at 390px and 1440px
         ]) {
             await page.setViewportSize(viewport);
             await page.goto("/app/?signup=1");
+            const story = page.locator(".auth-story");
+            await expect(
+                story.getByRole("heading", { name: heading, exact: true }),
+            ).toBeVisible();
             await page.evaluate(() => document.fonts.ready);
 
             const fontFamily = await page
                 .locator(".auth-page")
                 .evaluate((el) => getComputedStyle(el).fontFamily);
             expect(fontFamily).toMatch(/\bDM\b/);
-
-            const story = page.locator(".auth-story");
-            await expect(
-                story.getByRole("heading", { name: heading, exact: true }),
-            ).toBeVisible();
             const steps = story.locator(".auth-steps li");
             await expect(steps).toHaveCount(4);
+            await expect(steps.nth(2)).toHaveText(
+                lang === "tr"
+                    ? "İnceleme sürerken üretim dosyanızı yükleyebilirsiniz"
+                    : "You can upload your production file while the plant is under review",
+            );
             const stepsText = await story.innerText();
             expect(stepsText).not.toMatch(inventedTimePattern);
 

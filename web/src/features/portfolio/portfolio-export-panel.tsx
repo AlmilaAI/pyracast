@@ -24,6 +24,7 @@ import {
 } from "@/lib/leave-guard";
 import type { components } from "@/lib/schema";
 import { useSessionClock } from "@/lib/session-client";
+import { useDateEcho } from "@/ui/date-echo";
 import { SkeletonRows } from "@/ui/skeleton";
 import { Notice, ReadFailed, RefreshFailed, Tag, type Tone } from "@/ui/ui";
 import {
@@ -497,6 +498,13 @@ function PortfolioDownloadsSection({
         }
     }
 
+    const dateEcho = useDateEcho(deliveryDate);
+    const dateEchoId = `${dateInputId}-date`;
+    const dateDescribedBy =
+        [dateError ? dateErrorId : "", dateEcho ? dateEchoId : ""]
+            .filter(Boolean)
+            .join(" ") || undefined;
+
     return (
         <div className="pe-section" data-portfolio-downloads="">
             <div className="pe-head">
@@ -525,7 +533,7 @@ function PortfolioDownloadsSection({
                         value={deliveryDate}
                         disabled={busy || isEmpty}
                         aria-invalid={dateError ? true : undefined}
-                        aria-describedby={dateError ? dateErrorId : undefined}
+                        aria-describedby={dateDescribedBy}
                         onChange={(event) => {
                             setDeliveryDate(event.target.value);
                             setDateError(null);
@@ -533,6 +541,14 @@ function PortfolioDownloadsSection({
                             setDownloadStarted(false);
                         }}
                     />
+                    {dateEcho && (
+                        <span
+                            className="field-hint field-date-echo"
+                            id={dateEchoId}
+                        >
+                            {dateEcho}
+                        </span>
+                    )}
                     {dateError && (
                         <span className="field-error" id={dateErrorId}>
                             {dateError}

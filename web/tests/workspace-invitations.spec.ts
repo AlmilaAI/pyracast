@@ -1,10 +1,12 @@
 import { test, expect, type Page } from "./support/test";
 import {
+    accountWith,
     answer,
     firstAccount,
     invitationPreview,
     mockApi,
     paged,
+    sessionIdentity,
     tenantRow,
     type AccountState,
 } from "./support/workspace";
@@ -462,4 +464,61 @@ for (const [language, rolePrefix, roleText, inviterPrefix, inviterLabel] of [
         await expect(details.locator("p")).toHaveCount(2);
         await expect(details).not.toContainText(rolePrefix);
         await expect(details).not.toContainText(inviterPrefix);
+    });
+
+for (const [language, emailLabel, expectedScope] of [
+    [
+        "tr",
+        "E-posta adresi",
+        "Üye bu çalışma alanındaki tüm santralleri görür; üretim ve kesinti değişikliklerini yöneticinin onayına sunar. Yalnızca tahmin e-postası alacaksa ilgili santralde Ayarlar → Tahmin e-postası bölümüne ekleyin.",
+    ],
+    [
+        "en",
+        "Email address",
+        "Members see all plants in this workspace and submit output and outage changes for admin approval. For forecast emails only, add them under the relevant plant's Settings → Forecast email.",
+    ],
+] as const)
+    test(`member invite form shows workspace scope and forecast-email path before sending (${language})`, async ({
+        page,
+    }) => {
+        const account = await mockApi(page);
+        account.current = accountWith({ language_preference: language });
+        await page.route("**/api/session/", (route) =>
+            route.fulfill({
+                json: { ...sessionIdentity(account.current), language },
+            }),
+        );
+        await page.route("**/api/tenants/", (route) =>
+            route.fulfill({
+                json: paged([
+                    tenantRow({
+                        id: 1,
+                        name: "Sunfield Energy",
+                        role: "admin",
+                    }),
+                ]),
+            }),
+        );
+        await page.route("**/api/tenants/1/members/", (route) =>
+            route.fulfill({
+                json: answer("WorkspaceMembersOutput", {
+                    members: [
+                        { id: 1, email: "owner@example.test", role: "admin" },
+                    ],
+                    plants_at_recipient_limit: 0,
+                }),
+            }),
+        );
+        await page.route("**/api/tenants/1/invitations/", (route) =>
+            route.fulfill({
+                json: answer("WorkspaceInvitationsOutput", { invitations: [] }),
+            }),
+        );
+
+        await page.goto("/app/w/1/members/");
+        const emailField = page.getByLabel(emailLabel, { exact: true });
+        await expect(emailField).toBeVisible();
+        const describedBy = await emailField.getAttribute("aria-describedby");
+        expect(describedBy).toBeTruthy();
+        await expect(page.locator(`#${describedBy}`)).toHaveText(expectedScope);
     });

@@ -2203,3 +2203,191 @@ for (const kind of ["licensed", "unlicensed"] as const) {
         ).toBeVisible();
     });
 }
+
+for (const lang of ["tr", "en"] as const) {
+    test(`regime rows and correction editor show saved scheme and end date without repeating unlicensed purchasePhase or posting scheme fields (${lang})`, async ({
+        page,
+    }) => {
+        const tr = lang === "tr";
+        await page.clock.setFixedTime(new Date("2026-08-01T09:00:00Z"));
+        const rows: MockRegimeRow[] = [
+            {
+                ...licensedRow,
+                entry: 1,
+                state: "past",
+                first_day: "2024-01-01",
+                scheme: "yekdem",
+                scheme_ends_on: "2028-12-31",
+                warnings: [],
+            },
+            {
+                ...licensedRow,
+                entry: 2,
+                state: "current",
+                first_day: "2026-01-01",
+                scheme: "yeka",
+                scheme_ends_on: null,
+                warnings: [],
+            },
+            {
+                ...licensedRow,
+                entry: 3,
+                state: "planned",
+                first_day: "2027-01-01",
+                scheme: "market",
+                scheme_ends_on: null,
+                warnings: [],
+            },
+            {
+                ...licensedRow,
+                entry: 4,
+                state: "planned",
+                first_day: "2028-01-01",
+                scheme: "other",
+                scheme_ends_on: "2031-06-30",
+                warnings: [],
+            },
+            {
+                ...licensedRow,
+                entry: 5,
+                state: "planned",
+                first_day: "2029-01-01",
+                scheme: null,
+                scheme_ends_on: null,
+                warnings: [],
+            },
+            {
+                ...unlicensedRow,
+                entry: 6,
+                state: "planned",
+                first_day: "2030-01-01",
+                purchase_start: "2024-06-01",
+                scheme: "unlicensed_purchase",
+                scheme_ends_on: null,
+            },
+        ];
+
+        const posted: Record<string, unknown>[] = [];
+        let conflictOnce = true;
+        const state = await setupWorkspace(page, {
+            language: lang,
+            regime: { revision: 1, rows },
+        });
+        await page.route("**/plants/21/regime/", (route) => {
+            const body = route.request().postDataJSON() as Record<
+                string,
+                unknown
+            >;
+            posted.push(body);
+            if (conflictOnce) {
+                conflictOnce = false;
+                const updatedRows = rows.map((row) =>
+                    row.entry === 1
+                        ? { ...row, scheme_ends_on: "2029-12-31" }
+                        : row,
+                );
+                const current = {
+                    ...state.getPlant(),
+                    regime: { revision: 2, rows: updatedRows },
+                };
+                state.setPlant(current);
+                return route.fulfill({
+                    status: 409,
+                    json: {
+                        code: "regime_entry_changed",
+                        message: "Changed",
+                        current,
+                    },
+                });
+            }
+            const saved = {
+                ...state.getPlant(),
+                regime: { revision: 3, rows: state.getPlant().regime!.rows },
+            };
+            state.setPlant(saved);
+            return route.fulfill({ json: saved });
+        });
+
+        await page.goto(SALES_URL);
+        const cards = page.locator("article.capacity-layout");
+        await expect(cards).toHaveCount(6);
+
+        // Row 1 (past): YEKDEM + 31 December 2028
+        await expect(cards.nth(0)).toContainText(
+            tr ? "Destek mekanizması" : "Support scheme",
+        );
+        await expect(cards.nth(0)).toContainText("YEKDEM");
+        await expect(cards.nth(0)).toContainText(
+            tr ? "31 Aralık 2028" : "31 December 2028",
+        );
+
+        // Row 2 (current): YEKA, no inferred end
+        await expect(cards.nth(1)).toContainText("YEKA");
+        await expect(cards.nth(1)).not.toContainText(tr ? "Bitiş" : "Ends");
+
+        // Row 3 (planned): market is a sale type, NOT support scheme
+        await expect(cards.nth(2)).toContainText(tr ? "Satış" : "Sales");
+        await expect(cards.nth(2)).toContainText(tr ? "Piyasa" : "Market");
+        await expect(cards.nth(2)).not.toContainText(
+            tr ? "Destek mekanizması" : "Support scheme",
+        );
+
+        // Row 4 (planned): other + 30 June 2031
+        await expect(cards.nth(3)).toContainText(tr ? "Diğer" : "Other");
+        await expect(cards.nth(3)).toContainText(
+            tr ? "30 Haziran 2031" : "30 June 2031",
+        );
+
+        // Row 5 (planned): missing scheme -> no scheme or end
+        await expect(cards.nth(4)).not.toContainText(
+            tr ? "Destek mekanizması" : "Support scheme",
+        );
+        await expect(cards.nth(4)).not.toContainText(tr ? "Bitiş" : "Ends");
+
+        // Row 6 (unlicensed with purchase_start): shows purchasePeriod, does NOT repeat unlicensed_purchase
+        await expect(cards.nth(5)).toContainText(
+            tr ? "10 yıllık alım dönemi" : "10-year purchase period",
+        );
+        await expect(cards.nth(5)).not.toContainText(
+            tr ? "Lisanssız alım garantisi" : "Unlicensed surplus purchase",
+        );
+
+        // Open correction editor on row 1 -> shows read-only scheme & end, refreshes on 409 conflict, posts no scheme fields.
+        await cards
+            .nth(0)
+            .getByRole("button", {
+                name: tr ? "Bu kaydı düzelt" : "Fix this entry",
+                exact: true,
+            })
+            .click();
+        const savedScheme = page.locator("[data-regime-saved-scheme]");
+        await expect(savedScheme).toContainText("YEKDEM");
+        await expect(savedScheme).toContainText(
+            tr ? "31 Aralık 2028" : "31 December 2028",
+        );
+
+        await page
+            .getByRole("button", {
+                name: tr
+                    ? "Lisans ve satış bilgilerini kaydet"
+                    : "Save licence and sales",
+            })
+            .click();
+        await expect(savedScheme).toContainText(
+            tr ? "31 Aralık 2029" : "31 December 2029",
+        );
+
+        await page
+            .getByRole("button", {
+                name: tr
+                    ? "Lisans ve satış bilgilerini kaydet"
+                    : "Save licence and sales",
+            })
+            .click();
+        await expect.poll(() => posted.length).toBe(2);
+        for (const body of posted) {
+            expect("scheme" in body).toBe(false);
+            expect("scheme_ends_on" in body).toBe(false);
+        }
+    });
+}

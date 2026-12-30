@@ -778,7 +778,8 @@ details + .toolbar {
 .field-hint {
     color: var(--muted);
 }
-.field-equivalent {
+.field-equivalent,
+.field-date-echo {
     color: var(--ink);
     font-weight: 500;
 }
@@ -1381,7 +1382,7 @@ button.capacity-row:hover {
 }
 .archive-date-nav {
     display: flex;
-    align-items: stretch;
+    align-items: start;
     gap: var(--space-2);
     flex: 0 1 360px;
     min-width: 0;
@@ -1393,6 +1394,7 @@ button.capacity-row:hover {
 }
 .archive-date-nav > .button {
     flex: 0 0 44px;
+    min-height: 44px;
     padding: var(--space-2-5);
 }
 .section-heading .button-group > details {
@@ -1754,7 +1756,79 @@ details details {
 .import-counts dd {
     font-weight: 600;
 }
-.import-counts > div,
+.import-counts > div {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) max-content;
+    align-items: start;
+    gap: var(--space-2);
+    padding-block: var(--space-2);
+    border-bottom: 1px solid var(--line);
+    font-variant-numeric: tabular-nums;
+}
+.import-counts dt {
+    min-width: 0;
+}
+.import-counts dd {
+    white-space: nowrap;
+    text-align: right;
+}
+.import-edge-readings {
+    background: var(--white);
+    font-variant-numeric: tabular-nums;
+}
+.import-edge-question {
+    margin: 0;
+    font-weight: 600;
+}
+.import-edge-options {
+    display: grid;
+    gap: var(--space-2);
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 13rem), 1fr));
+}
+.import-edge-option {
+    display: grid;
+    gap: var(--space-1);
+    align-content: start;
+    min-height: 44px;
+    padding: var(--space-2-5) var(--space-3);
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    background: var(--surface);
+    color: var(--ink);
+    text-align: left;
+    font: inherit;
+    cursor: pointer;
+}
+.import-edge-option:disabled {
+    opacity: 0.6;
+    cursor: default;
+}
+.import-edge-option.is-readonly {
+    cursor: default;
+}
+.import-edge-option.is-selected {
+    border-color: var(--forest);
+    background: var(--teal-65);
+}
+.import-edge-option.is-recommended {
+    border-color: var(--amber-684);
+}
+.import-edge-range {
+    font-size: 15px;
+    color: var(--ink);
+}
+.import-edge-meaning {
+    font-size: 13px;
+    color: var(--muted);
+}
+.import-edge-state {
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--forest);
+}
+.import-edge-state.is-recommended {
+    color: var(--amber-755);
+}
 .import-sample {
     display: flex;
     justify-content: space-between;
@@ -2680,27 +2754,36 @@ details details {
     }
 }
 @media (max-width: 900px) {
+    .sidebar {
+        position: static;
+        inset: 0 0 auto;
+        width: 100%;
+        padding: var(--space-0-75) var(--space-2-5);
+        display: grid;
+        grid-template-columns: auto minmax(0, 1fr) 44px 44px;
+        row-gap: var(--space-1);
+        column-gap: var(--space-1-5);
+        border-right: 0;
+        border-bottom: 1px solid var(--line);
+    }
+    .sidebar .sidebar-brand {
+        grid-column: 1;
+        grid-row: 1;
+        align-self: center;
+        width: 24px;
+        height: 26px;
+        overflow: hidden;
+    }
+    .sidebar .brand {
+        display: block;
+        width: 133px;
+        height: 26px;
+    }
     .sidebar .workspace-switcher {
         grid-column: 2;
         grid-row: 1;
         align-self: center;
         min-width: 0;
-    }
-    .sidebar {
-        position: static;
-        inset: 0 0 auto;
-        width: 100%;
-        padding: var(--space-2-5) var(--space-3-5) var(--space-2);
-        display: grid;
-        grid-template-columns: auto minmax(0, 1fr) 44px;
-        gap: var(--space-2);
-        border-right: 0;
-        border-bottom: 1px solid var(--line);
-    }
-    .sidebar .brand {
-        width: 133px;
-        height: 26px;
-        align-self: center;
     }
     .workspace-label,
     .sidebar .avatar,
@@ -2709,10 +2792,13 @@ details details {
     }
     .tenant-select {
         align-self: center;
+        width: 100%;
     }
     .tenant-select select {
-        padding: var(--space-2) var(--space-1-25);
-        font-size: 12px;
+        min-height: 44px;
+        padding: 0 var(--space-2);
+        font-size: 13px;
+        text-overflow: ellipsis;
     }
     .sidebar nav {
         grid-column: 1/-1;
@@ -2724,15 +2810,26 @@ details details {
     .sidebar nav button,
     .sidebar nav a {
         flex: 1 1 auto;
+        min-width: 0;
         justify-content: center;
+        align-items: center;
+        flex-wrap: wrap;
         text-align: center;
-        padding: var(--space-1-5) var(--space-1-75);
-        font-size: 13px;
-        line-height: 1.2;
+        padding: var(--space-0-75) var(--space-1-25);
+        font-size: 12px;
+        line-height: 1.15;
         min-height: 44px;
+        white-space: normal;
+        overflow-wrap: break-word;
+    }
+    .sidebar nav .inbox-badge {
+        margin-left: var(--space-1);
+        padding: var(--space-0-25) var(--space-1-25);
+        font-size: 11px;
+        line-height: 1.15;
     }
     .user-box {
-        grid-column: 3;
+        grid-column: 4;
         grid-row: 1;
         margin: 0;
         padding: 0;
@@ -2740,13 +2837,14 @@ details details {
     }
     .user-box button {
         width: 44px;
+        min-height: 44px;
     }
     .main-wrap,
     .support-confirmation {
         margin: 0;
     }
     .main-wrap {
-        min-height: calc(100dvh - 110px);
+        min-height: calc(100dvh - 100px);
     }
     main#main {
         padding: var(--space-5) var(--space-4) var(--space-9);
@@ -2879,17 +2977,17 @@ details details {
         margin: 0;
     }
     .sidebar {
-        padding: var(--space-3) var(--space-4) var(--space-2-5);
+        padding: var(--space-0-75) var(--space-2-5);
     }
     .tenant-select select {
-        padding: var(--space-2-5) var(--space-3);
-        font-size: 14px;
+        padding: 0 var(--space-2);
+        font-size: 13px;
     }
     .sidebar nav {
         grid-row: 2;
     }
     .user-box {
-        grid-column: 3;
+        grid-column: 4;
     }
     .tabs {
         gap: var(--space-1-5);
@@ -2961,10 +3059,9 @@ details details {
 }
 @media (max-width: 360px) {
     .sidebar {
-        padding-inline: var(--space-2-5);
-        gap: var(--space-1-5);
+        padding-inline: var(--space-2);
+        column-gap: var(--space-1);
     }
-    .sidebar .brand,
     .auth-story .brand {
         width: 123px;
         height: 24px;

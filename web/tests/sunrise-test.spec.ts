@@ -513,7 +513,9 @@ test.describe("Sunrise Test in ProductionImport UI", () => {
             timeout: 10_000,
         });
         await expect(
-            card.getByRole("button", { name: "The end of the interval" }),
+            page
+                .getByTestId("timestamp-edge-readings")
+                .getByRole("button", { name: /The end of the interval/ }),
         ).toHaveAttribute("aria-pressed", "true");
     });
 
@@ -563,10 +565,14 @@ test.describe("Sunrise Test in ProductionImport UI", () => {
 
         await openPlant(page, "Production");
         const card = page.getByTestId("sunrise-test");
+        const readings = page.getByTestId("timestamp-edge-readings");
         await expect(card).toHaveAttribute("data-sunrise-status", "wrong_edge");
+        // Single set of edge controls lives in the two-readings panel, not duplicated inside the chart.
+        await expect(card.getByRole("button")).toHaveCount(0);
+        await expect(readings.getByRole("button")).toHaveCount(2);
 
-        await card
-            .getByRole("button", { name: "The end of the interval" })
+        await readings
+            .getByRole("button", { name: /The end of the interval/ })
             .click();
         await expect
             .poll(() => posted)
@@ -575,7 +581,7 @@ test.describe("Sunrise Test in ProductionImport UI", () => {
             timeout: 10_000,
         });
         await expect(
-            card.getByRole("button", { name: "The end of the interval" }),
+            readings.getByRole("button", { name: /The end of the interval/ }),
         ).toHaveAttribute("aria-pressed", "true");
     });
 
@@ -600,6 +606,9 @@ test.describe("Sunrise Test in ProductionImport UI", () => {
         await expect(card).toBeVisible();
         await expect(card).toHaveAttribute("data-sunrise-status", "aligned");
         await expect(card.getByRole("button")).toHaveCount(0);
+        await expect(page.getByTestId("timestamp-edge-readings")).toHaveCount(
+            0,
+        );
 
         // Absent daylight_sample (e.g. battery plant / polar day / unanswered column)
         active = reviewJob(94, "storage.csv", {
@@ -614,6 +623,7 @@ test.describe("Sunrise Test in ProductionImport UI", () => {
             page.getByRole("heading", { name: "Review file" }),
         ).toBeVisible();
         await expect(card).toHaveCount(0);
+        await expect(page.getByTestId("timestamp-edge-readings")).toBeVisible();
     });
 
     test("open non-edge questions suppress direct edge submit so unsaved answers stay intact", async ({

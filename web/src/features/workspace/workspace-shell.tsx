@@ -346,7 +346,9 @@ function Shell({
                 />
             )}
             <aside className="sidebar">
-                <Brand surface="dark" />
+                <div className="sidebar-brand">
+                    <Brand surface="dark" />
+                </div>
                 {!user.is_platform_account && (
                     <>
                         <div className="workspace-label">{t("workspace")}</div>
@@ -399,14 +401,37 @@ function Shell({
                 <button
                     type="button"
                     className="pyra-cmd-trigger"
+                    title={t("quickSwitch")}
                     aria-keyshortcuts="Control+K Meta+K"
                     onClick={(event) => {
                         switcherOpenerRef.current = event.currentTarget;
                         setSwitcherOpen(true);
                     }}
                 >
-                    <span>{t("quickSwitch")}</span>
-                    <kbd className="pyra-cmd-kbd">Ctrl+K</kbd>
+                    <span className="pyra-cmd-trigger-main">
+                        <svg
+                            className="pyra-cmd-icon"
+                            width="18"
+                            height="18"
+                            viewBox="0 0 20 20"
+                            fill="none"
+                            stroke="currentColor"
+                            strokeWidth="2"
+                            strokeLinecap="round"
+                            strokeLinejoin="round"
+                            aria-hidden="true"
+                            focusable="false"
+                        >
+                            <circle cx="9" cy="9" r="5.5" />
+                            <path d="M13.5 13.5L17 17" />
+                        </svg>
+                        <span className="pyra-cmd-label">
+                            {t("quickSwitch")}
+                        </span>
+                    </span>
+                    <kbd className="pyra-cmd-kbd" aria-hidden="true">
+                        Ctrl+K
+                    </kbd>
                 </button>
                 <nav aria-label={t("navigation")}>
                     {!visit && user.can_admin && (

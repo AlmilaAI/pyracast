@@ -7,7 +7,8 @@ import {
     type RefObject,
     type SubmitEvent,
 } from "react";
-import { ControlField, Select } from "@/ui/form";
+import { useDateEcho } from "@/ui/date-echo";
+import { Select } from "@/ui/form";
 import { shiftDay, shiftYear } from "@/lib/format/time";
 import { useFormat } from "@/lib/format/use-format";
 
@@ -195,6 +196,9 @@ export function ComparisonPeriod({
         choose(values);
     }
 
+    const startEcho = useDateEcho(values.start);
+    const endEcho = useDateEcho(values.end);
+
     return (
         <div
             className="comparison-period"
@@ -254,45 +258,65 @@ export function ComparisonPeriod({
                         onSubmit={apply}
                         noValidate
                     >
-                        {(["start", "end"] as const).map((field) => (
-                            <ControlField
-                                key={field}
-                                label={t(
-                                    field === "start"
-                                        ? "start_date"
-                                        : "end_date",
-                                )}
-                            >
-                                <input
-                                    type="date"
-                                    ref={
-                                        field === "start"
-                                            ? startInput
-                                            : endInput
-                                    }
-                                    required
-                                    value={values[field]}
-                                    max={latest}
-                                    aria-invalid={
-                                        problem?.field === field || undefined
-                                    }
-                                    aria-describedby={
-                                        problem?.field === field
-                                            ? `${fieldsId}-error`
-                                            : `${fieldsId}-limit`
-                                    }
-                                    onChange={(event) =>
-                                        setDraft({
-                                            key,
-                                            period: {
-                                                ...values,
-                                                [field]: event.target.value,
-                                            },
-                                        })
-                                    }
-                                />
-                            </ControlField>
-                        ))}
+                        {(["start", "end"] as const).map((field) => {
+                            const echo =
+                                field === "start" ? startEcho : endEcho;
+                            const inputId = `${fieldsId}-${field}`;
+                            const echoId = `${inputId}-date`;
+                            const baseDesc =
+                                problem?.field === field
+                                    ? `${fieldsId}-error`
+                                    : `${fieldsId}-limit`;
+                            return (
+                                <div key={field} className="field">
+                                    <label htmlFor={inputId}>
+                                        {t(
+                                            field === "start"
+                                                ? "start_date"
+                                                : "end_date",
+                                        )}
+                                    </label>
+                                    <input
+                                        id={inputId}
+                                        type="date"
+                                        ref={
+                                            field === "start"
+                                                ? startInput
+                                                : endInput
+                                        }
+                                        required
+                                        value={values[field]}
+                                        max={latest}
+                                        aria-invalid={
+                                            problem?.field === field ||
+                                            undefined
+                                        }
+                                        aria-describedby={
+                                            echo
+                                                ? `${echoId} ${baseDesc}`
+                                                : baseDesc
+                                        }
+                                        onChange={(event) =>
+                                            setDraft({
+                                                key,
+                                                period: {
+                                                    ...values,
+                                                    [field]: event.target.value,
+                                                },
+                                            })
+                                        }
+                                    />
+                                    {echo && (
+                                        <span
+                                            className="field-hint field-date-echo"
+                                            id={echoId}
+                                        >
+                                            {echo}
+                                        </span>
+                                    )}
+                                </div>
+                            );
+                        })}
                         <div className="button-group">
                             <button className="button" type="submit">
                                 {t("load_performance")}

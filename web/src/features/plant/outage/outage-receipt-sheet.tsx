@@ -122,6 +122,38 @@ function formatDeadline(
     return null;
 }
 
+function formatReceiptLine(
+    ack: AcknowledgementRecord,
+    timezone: string,
+    format: ReturnType<typeof useFormat>,
+    t: ReturnType<typeof useTranslations<"OutageReceipt">>,
+): string {
+    return t(ack.is_revision_author ? "seenByAuthorAt" : "seenByAt", {
+        name: ack.acknowledged_by.name,
+        time: format.time(ack.acknowledged_at, timezone),
+    });
+}
+
+function receiptSummaryText({
+    currentAck,
+    closedOutage,
+    status,
+    timezone,
+    format,
+    t,
+}: {
+    currentAck: AcknowledgementRecord | null;
+    closedOutage: boolean;
+    status: AcknowledgementStatus;
+    timezone: string;
+    format: ReturnType<typeof useFormat>;
+    t: ReturnType<typeof useTranslations<"OutageReceipt">>;
+}): string {
+    if (currentAck) return formatReceiptLine(currentAck, timezone, format, t);
+    if (closedOutage) return t("closedNoAck");
+    return status === "stale" ? t("staleShort") : t("pendingShort");
+}
+
 function ReceiptStatusBanner({
     status,
     currentAck,
@@ -163,14 +195,13 @@ function ReceiptStatusBanner({
                 <CheckIcon />
                 <div>
                     <strong>{t("acknowledgedTitle")}</strong>
-                    <p className="fine">
-                        {t("seenByAt", {
-                            name: currentAck.acknowledged_by.name,
-                            time: format.time(
-                                currentAck.acknowledged_at,
-                                timezone,
-                            ),
-                        })}
+                    <p
+                        className="fine"
+                        data-revision-author={
+                            currentAck.is_revision_author ? "true" : undefined
+                        }
+                    >
+                        {formatReceiptLine(currentAck, timezone, format, t)}
                     </p>
                 </div>
             </div>
@@ -262,13 +293,12 @@ function ReceiptHistoryList({
                 {entries.map((entry) => (
                     <li
                         key={`${entry.revision_acknowledged}-${entry.acknowledged_at}`}
+                        data-revision-author={
+                            entry.is_revision_author ? "true" : undefined
+                        }
                     >
                         v{entry.revision_acknowledged} ·{" "}
-                        {t("seenByAt", {
-                            name: entry.acknowledged_by.name,
-                            time: format.time(entry.acknowledged_at, timezone),
-                        })}{" "}
-                        ·{" "}
+                        {formatReceiptLine(entry, timezone, format, t)} ·{" "}
                         {formatImpactLoss(
                             entry.estimated_impact_mwh,
                             format,
@@ -446,19 +476,18 @@ export function OutageReceiptSheet({
         units,
         t("impactUnknown"),
     );
-    const receiptSummary = currentAck
-        ? t("seenByAt", {
-              name: currentAck.acknowledged_by.name,
-              time: format.time(currentAck.acknowledged_at, timezone),
-          })
-        : status === "stale"
-          ? t("staleShort")
-          : t("pendingShort");
-
     const closedOutage =
         outage.status === "cancelled" ||
         outage.status === "resolved" ||
         scopedAck.status === "closed";
+    const receiptSummary = receiptSummaryText({
+        currentAck,
+        closedOutage,
+        status,
+        timezone,
+        format,
+        t,
+    });
     const showAckButton =
         isPersonalMember &&
         !closedOutage &&

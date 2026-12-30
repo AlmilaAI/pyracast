@@ -4,11 +4,11 @@
         "/": 645091,
         "/tr": 645091,
         "/app": 678228,
-        "/app/w/[tenantId]": 736500,
+        "/app/w/[tenantId]": 740000,
         "/app/w/[tenantId]/inbox": 731543,
         "/app/w/[tenantId]/members": 705217,
         "/app/w/[tenantId]/trash": 700299,
-        "/app/w/[tenantId]/plants/[siteId]/[section]": 766500
+        "/app/w/[tenantId]/plants/[siteId]/[section]": 770000
     },
     "onDemand": {
         "PendingPlantSummary": 7854,
@@ -42,7 +42,7 @@
         "turkish": 115050,
         "CityPicker": 2635
     },
-    "otherOnDemand": 154418,
+    "otherOnDemand": 156000,
     "instruments": {
         "guideShell": { "scriptGzip": 174520, "cssGzip": 20747 },
         "routes": [

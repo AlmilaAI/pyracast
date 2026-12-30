@@ -575,3 +575,73 @@ def test_the_refused_rows_have_a_download_limit_of_their_own(
 
     assert statuses == [200] * 20 + [429]
     assert client.get(root).status_code == 200
+
+
+def test_switching_timestamp_edge_increments_version_refuses_stale_and_writes_only_on_fresh_confirm(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client, root = open_files(monkeypatch)
+    lines = ["time,kW"]
+    for day in (1, 2, 3):
+        for step in range(96):
+            power = 9500 if 41 <= step < 70 else 0
+            lines.append(f"2026-10-{day:02d} {step // 4:02d}:{step % 4 * 15:02d},{power}")
+    job = send(client, root, "\n".join(lines).encode())
+    path = f"{root}{job['id']}/"
+    deliver(job["id"])
+
+    # Answer initial timestamp_edge question with "start" -> produces mismatch warning.
+    first_answer = client.post(
+        path + "answers/",
+        {"review_version": 1, "timestamp_edge": "start"},
+        content_type="application/json",
+    )
+    assert first_answer.status_code == 200
+    deliver(job["id"])
+    first_review = client.get(path).json()
+    assert first_review["status"] == "review"
+    assert first_review["review_version"] == 2
+    assert first_review["review"]["timestamp_edge"] == "start"
+    assert "timestamp_edge_sun_mismatch" in first_review["review"]["warnings"]
+    assert not ProductionObservation.objects.exists()
+
+    # One-tap switch posts only timestamp_edge and review_version; stale version returns 409.
+    switch = client.post(
+        path + "answers/",
+        {"review_version": 2, "timestamp_edge": "end"},
+        content_type="application/json",
+    )
+    assert switch.status_code == 200
+    assert switch.json()["review_version"] == 3
+    assert switch.json()["status"] == "uploaded"
+
+    # Double-tap or stale confirm on version 2 is rejected with 409 and writes zero rows.
+    for action, body in (
+        ("answers/", {"review_version": 2, "timestamp_edge": "end"}),
+        ("confirm/", {"review_version": 2}),
+    ):
+        stale = client.post(path + action, body, content_type="application/json")
+        assert stale.status_code == 409
+    assert not ProductionObservation.objects.exists()
+
+    # Reanalysis produces fresh version 3 with updated edge and reduced offset; still zero rows.
+    deliver(job["id"])
+    second_review = client.get(path).json()
+    assert second_review["status"] == "review"
+    assert second_review["review_version"] == 3
+    assert second_review["review"]["timestamp_edge"] == "end"
+    assert abs(second_review["review"]["offset_minutes"]) < abs(
+        first_review["review"]["offset_minutes"]
+    )
+    assert not ProductionObservation.objects.exists()
+
+    # Separate confirm of fresh version 3 writes readings.
+    confirm = client.post(
+        path + "confirm/",
+        {"review_version": 3},
+        content_type="application/json",
+    )
+    assert confirm.status_code == 200
+    deliver(job["id"])
+    assert client.get(path).json()["status"] == "succeeded"
+    assert ProductionObservation.objects.exists()

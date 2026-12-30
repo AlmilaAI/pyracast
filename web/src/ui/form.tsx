@@ -26,6 +26,7 @@ import {
     useSubmissionGuard,
     type Submission,
 } from "@/lib/leave-guard";
+import { useDateEcho } from "./date-echo";
 import { useAnnounce } from "./live-region";
 import { Notice } from "./ui";
 import { useCanManageWorkspace } from "./workspace-access";
@@ -232,6 +233,7 @@ export function Field({
     warningHint,
     feedback,
     onChange,
+    ref,
     ...input
 }: {
     label: string;
@@ -268,14 +270,52 @@ export function Field({
     onPaste?: ClipboardEventHandler<HTMLInputElement>;
     ref?: Ref<HTMLInputElement>;
 }) {
+    const isDate = type === "date" || type === "datetime-local";
+    const uncontrolled = isDate && input.value === undefined;
+    const [uncontrolledValue, setUncontrolledValue] = useState<string>(() =>
+        typeof input.defaultValue === "string" ? input.defaultValue : "",
+    );
+    const inputRef = useRef<HTMLInputElement | null>(null);
+    useEffect(() => {
+        if (!uncontrolled) return;
+        const form = inputRef.current?.form;
+        if (!form) return;
+        const onReset = () => {
+            queueMicrotask(() => {
+                if (inputRef.current)
+                    setUncontrolledValue(inputRef.current.value);
+            });
+        };
+        form.addEventListener("reset", onReset);
+        return () => form.removeEventListener("reset", onReset);
+    }, [uncontrolled]);
+    const dateEcho = useDateEcho(
+        isDate ? (input.value ?? uncontrolledValue) : undefined,
+    );
     const control = useControl(name, hint, feedback);
+    const dateEchoId = dateEcho ? `${control.id}-date` : undefined;
+    const ariaDescribedBy = describedBy(
+        control.props["aria-describedby"],
+        dateEchoId,
+    );
+    const assignRef = (node: HTMLInputElement | null) => {
+        inputRef.current = node;
+        if (typeof ref === "function") ref(node);
+        else if (ref) ref.current = node;
+    };
     const inputEl = (
         <input
             {...input}
             {...control.props}
+            ref={assignRef}
+            aria-describedby={ariaDescribedBy}
             type={type}
             required={required}
-            onChange={onChange}
+            onChange={(event) => {
+                if (uncontrolled)
+                    setUncontrolledValue(event.currentTarget.value);
+                onChange?.(event);
+            }}
         />
     );
     return (
@@ -288,6 +328,11 @@ export function Field({
                 </div>
             ) : (
                 inputEl
+            )}
+            {dateEcho && (
+                <span className="field-hint field-date-echo" id={dateEchoId}>
+                    {dateEcho}
+                </span>
             )}
             <Messages
                 id={control.id}

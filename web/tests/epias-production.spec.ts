@@ -1715,7 +1715,7 @@ test("Turkish production at 320px keeps native corrections, decimal commas and i
         .getByRole("button", { name: "13:30–14:30 aralığını düzenle" })
         .click();
     await page
-        .getByLabel("13:30–14:30 aralığında gerçekleşen üretim (MWh)")
+        .getByLabel("9 Kasım 2026 · 13:30–14:30 · Üretim (MWh)")
         .fill("0,75");
     await expect(
         page.getByRole("combobox", { name: "Durum", exact: true }),
@@ -3882,7 +3882,7 @@ test("row holding another basis labels missing current values and the editor fie
         .click();
     await expect(
         page.getByLabel(
-            "Actual production for 09:00–10:00 (MWh) — Inverter output",
+            "Actual production for 09:00–10:00 (MWh) — Inverter output · 9 November 2026",
             { exact: true },
         ),
     ).toBeVisible();
@@ -3892,9 +3892,12 @@ test("row holding another basis labels missing current values and the editor fie
         .getByRole("button", { name: "Edit 10:00–11:00", exact: true })
         .click();
     await expect(
-        page.getByLabel("Actual production for 10:00–11:00 (MWh)", {
-            exact: true,
-        }),
+        page.getByLabel(
+            "Actual production for 10:00–11:00 (MWh) · 9 November 2026",
+            {
+                exact: true,
+            },
+        ),
     ).toBeVisible();
     await page.getByRole("button", { name: "Cancel", exact: true }).click();
 
@@ -3933,7 +3936,7 @@ test("row holding another basis labels missing current values and the editor fie
         .click();
     await expect(
         page.getByLabel(
-            "09:00–10:00 aralığında gerçekleşen üretim (MWh) — İnverter çıkışındaki üretim",
+            "9 Kasım 2026 · 09:00–10:00 · Üretim (MWh) — İnverter çıkışındaki üretim",
             { exact: true },
         ),
     ).toBeVisible();
