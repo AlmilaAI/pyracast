@@ -1590,9 +1590,6 @@ msgstr "Geçiş anahtarınızla onaylayın, ardından düğmeye yeniden basın."
 msgid "Confirm with your passkey, then start the visit again."
 msgstr "Geçiş anahtarınızla onaylayın, ardından ziyareti yeniden başlatın."
 
-msgid "Confirm with your passkey."
-msgstr "Geçiş anahtarınızla onaylayın."
-
 msgid "Confirm your identity to see progress."
 msgstr "İlerlemeyi görmek için kimliğinizi doğrulayın."
 

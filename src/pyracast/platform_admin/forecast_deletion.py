@@ -279,7 +279,9 @@ def delete_live_forecasts_page(
     def delete(values: dict[str, Any]) -> RetrospectiveRequest | None:
         if proof is None:
             raise DomainError(
-                ErrorCode.PASSKEY_REQUIRED, _("Confirm with your passkey."), status=403
+                ErrorCode.PASSKEY_REQUIRED,
+                _("Confirm with your passkey, then press the button again."),
+                status=403,
             )
         return delete_live_forecasts(
             Platform(cast(User, request.user)),

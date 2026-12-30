@@ -13,8 +13,8 @@ past days, and why those days stay empty.
 ## How it works
 
 1. **Estimates:** one confirmation after a count of the days that stay empty and of those whose
-   readers then see a live forecast, by the readers' own rule (`issue_options`). Live and shadow
-   rows stay.
+   readers are then shown a live forecast, by the readers' own rule (`judged_by`). Live and
+   shadow rows stay.
 2. **Live forecasts:** the plant's name, who asked and a fresh passkey. A day keeps its live
    forecast while an estimate stands beside it, while a filed plan was copied from it or while an
    email that names it is open. Sent emails stay and lose the link.
