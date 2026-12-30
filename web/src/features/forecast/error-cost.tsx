@@ -217,8 +217,8 @@ function DayList({
             <div className="error-cost-days-list">
                 <div className="error-cost-days-header" aria-hidden="true">
                     <span>{t("col_day")}</span>
-                    {showPlan && <span>{t("col_plan")}</span>}
-                    <span>{t("col_forecast")}</span>
+                    {showPlan && <span>{t("plan_short")}</span>}
+                    <span>{t("forecast_short")}</span>
                     {showPlan && <span>{t("col_diff")}</span>}
                     <span />
                 </div>
@@ -259,7 +259,7 @@ function DayList({
                                     {showPlan && (
                                         <span className="error-cost-num error-cost-day-val">
                                             <span className="error-cost-mobile-label">
-                                                {t("col_plan")}
+                                                {t("plan_short")}
                                             </span>
                                             {planStr != null ? (
                                                 formatWholeTl(
@@ -273,7 +273,7 @@ function DayList({
                                     )}
                                     <span className="error-cost-num error-cost-day-val">
                                         <span className="error-cost-mobile-label">
-                                            {t("col_forecast")}
+                                            {t("forecast_short")}
                                         </span>
                                         {formatWholeTl(wholeTl(fcStr), locale)}
                                     </span>

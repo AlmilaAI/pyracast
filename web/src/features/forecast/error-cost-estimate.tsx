@@ -61,14 +61,14 @@ function CostFigures({
             <dl className="error-cost-rows">
                 {showPlan && plan != null && (
                     <div className="error-cost-row">
-                        <dt>{t("by_plan")}</dt>
+                        <dt>{t("plan_short")}</dt>
                         <dd className="error-cost-num">
                             {formatWholeTl(wholeTl(plan), locale)}
                         </dd>
                     </div>
                 )}
                 <div className="error-cost-row">
-                    <dt>{t("by_forecast")}</dt>
+                    <dt>{t("forecast_short")}</dt>
                     <dd className="error-cost-num">
                         {formatWholeTl(wholeTl(forecast), locale)}
                     </dd>
@@ -271,13 +271,11 @@ export function CostEstimate({
                     </p>
                     {afterwards > 0 && (
                         <p className="fine">
-                            {day
-                                ? t("day_calculated_afterwards")
-                                : afterwards === days
-                                  ? t("calculated_afterwards_all")
-                                  : t("calculated_afterwards_some", {
-                                        count: afterwards,
-                                    })}
+                            {afterwards === days
+                                ? t("calculated_afterwards_all")
+                                : t("calculated_afterwards_some", {
+                                      count: afterwards,
+                                  })}
                         </p>
                     )}
                     <ScopeNote
