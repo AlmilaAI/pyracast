@@ -235,15 +235,26 @@ function settle(
     };
 }
 
+const unitOf = (
+    hour: ImbalanceHour,
+    rules: ImbalanceRules,
+    producedMwh: number,
+) =>
+    imbalanceOfHour(
+        { ...hour, producedMwh, soldMwh: 1, inGroup: false },
+        rules,
+    );
+
 // What one missing and one surplus MWh of this hour would lose.
 export function perUnit(hour: ImbalanceHour, rules: ImbalanceRules) {
-    const one = (producedMwh: number) =>
-        imbalanceOfHour(
-            { ...hour, producedMwh, soldMwh: 1, inGroup: false },
-            rules,
-        ).netLoss;
-    return { short: one(0), long: one(2) };
+    return {
+        short: unitOf(hour, rules, 0).netLoss,
+        long: unitOf(hour, rules, 2).netLoss,
+    };
 }
+
+const openAmount = (settlement: ReturnType<typeof imbalanceOfHour>) =>
+    settlement.netLoss !== null && settlement.open;
 
 const readyReach = 0.3;
 const readyMoneyPerMwh = 600;
@@ -499,23 +510,6 @@ function isExample(
     );
 }
 
-// While the stepped formula is provisional, the plain text may still apply.
-function plainRules(rules: ImbalanceRules): ImbalanceRules | undefined {
-    const { formula } = rules;
-    if (formula.formula !== "stepped" || formula.isFinal !== false) return;
-    return {
-        ...rules,
-        lowPriceThreshold: undefined,
-        lowPriceBase: undefined,
-        ceilingStep: undefined,
-    };
-}
-
-const differs = (a: number | null, b: number | null) =>
-    a === null || b === null
-        ? a !== b
-        : Math.round(a * 100) !== Math.round(b * 100);
-
 const sum = (a: number | null, b: number | null) =>
     a === null || b === null ? null : Number((a + b).toFixed(9));
 
@@ -527,31 +521,23 @@ function billAt(
     { loss: lossKnown, cost: costKnown }: { loss: boolean; cost: boolean },
 ) {
     const result = settle(book, day, plant, hour);
-    const { settlement, charge, rules } = result;
+    const { settlement, charge } = result;
     const loss = lossKnown && sells(plant) ? settlement.netLoss : null;
     const cost = costKnown && charge ? charge.amount : null;
     // What a group member pays on the group's behalf is not the plant's bill.
     const totalOf = (loss: number | null) =>
         settlement.inGroup ? null : sum(loss, cost);
     const total = totalOf(loss);
-    const plain = lossKnown && sells(plant) ? plainRules(rules) : undefined;
-    const plainLoss = plain ? imbalanceOfHour(hour, plain).netLoss : null;
-    // The other official reading, only where it changes the money.
-    const other =
-        plain && differs(loss, plainLoss)
-            ? { loss: plainLoss, total: totalOf(plainLoss), rules: plain }
-            : null;
     // The one figure that stands for this bill on a button.
-    const amountOf = (loss: number | null, total: number | null) =>
-        !sells(plant) ? cost : settlement.inGroup ? loss : total;
+    const amount = !sells(plant) ? cost : settlement.inGroup ? loss : total;
     return {
         ...result,
         loss,
         cost,
         total,
-        other,
-        amount: amountOf(loss, total),
-        otherAmount: other && amountOf(other.loss, other.total),
+        amount,
+        // The word stands beside an amount that holds an open imbalance.
+        open: loss !== null && openAmount(settlement),
     };
 }
 
@@ -596,8 +582,7 @@ function ruleChoices(book: MarketRuleBook, state: State) {
                 year,
                 pressed: year === chosen,
                 amount: bill ? bill.amount : null,
-                otherAmount: bill ? bill.otherAmount : null,
-                differs: !!bill?.other,
+                open: !!bill?.open && bill.amount !== null,
             },
         ];
     });
@@ -625,8 +610,6 @@ export function viewOf(book: MarketRuleBook, state: State) {
     const seller = sells(plant);
     const texts = textsOf(state);
     const unit = perUnit(read.hour, bill.rules);
-    const plain = plainRules(bill.rules);
-    const otherUnit = plain && perUnit(read.hour, plain);
     return {
         ...bill,
         example: isExample(state, texts),
@@ -654,12 +637,11 @@ export function viewOf(book: MarketRuleBook, state: State) {
         frame,
         corrected,
         unit,
-        otherUnit,
-        // Which shown figures the two 2027 texts disagree on, at the kuruş.
+        // Which shown figures the official texts leave open.
         unconfirmed: {
-            hour: !!bill.other,
-            short: !!otherUnit && differs(unit.short, otherUnit.short),
-            long: !!otherUnit && differs(unit.long, otherUnit.long),
+            hour: bill.open,
+            short: openAmount(unitOf(read.hour, bill.rules, 0)),
+            long: openAmount(unitOf(read.hour, bill.rules, 2)),
         },
         shown: mine ? ("own" as const) : hour === noon ? day : null,
         hasOwn: mine || !!own,

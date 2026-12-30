@@ -2,8 +2,6 @@ import type { PriceLimits } from "@/lib/market-rules";
 import { decimal } from "@/lib/content/figures";
 
 export const priceIssue = {
-    ambiguous_ceiling:
-        "Açığa hangi tavan fiyatın uygulanacağı belirsiz. Dengesizlik bedeli hesaplanamadı.",
     price_out_of_range: "Piyasa fiyatı sınır dışında. Fiyatları kontrol edin.",
 };
 

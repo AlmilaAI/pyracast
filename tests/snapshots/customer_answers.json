@@ -1685,7 +1685,10 @@
               },
               "not_calculated_hours": 12,
               "outage_hours": 0,
-              "provisional_production": false
+              "provisional_production": false,
+              "no_forecast_imbalance_open": false,
+              "compared_plan_imbalance_open": false,
+              "compared_forecast_imbalance_open": false
             },
             {
               "compared_basis": "none",
@@ -1705,7 +1708,10 @@
               },
               "not_calculated_hours": 12,
               "outage_hours": 0,
-              "provisional_production": false
+              "provisional_production": false,
+              "no_forecast_imbalance_open": false,
+              "compared_plan_imbalance_open": false,
+              "compared_forecast_imbalance_open": false
             },
             {
               "compared_basis": "none",
@@ -1725,7 +1731,10 @@
               },
               "not_calculated_hours": 11,
               "outage_hours": 0,
-              "provisional_production": false
+              "provisional_production": false,
+              "no_forecast_imbalance_open": false,
+              "compared_plan_imbalance_open": false,
+              "compared_forecast_imbalance_open": false
             },
             {
               "compared_basis": "none",
@@ -1745,7 +1754,10 @@
               },
               "not_calculated_hours": 11,
               "outage_hours": 0,
-              "provisional_production": false
+              "provisional_production": false,
+              "no_forecast_imbalance_open": false,
+              "compared_plan_imbalance_open": false,
+              "compared_forecast_imbalance_open": false
             },
             {
               "compared_basis": "none",
@@ -1765,7 +1777,10 @@
               },
               "not_calculated_hours": 11,
               "outage_hours": 0,
-              "provisional_production": false
+              "provisional_production": false,
+              "no_forecast_imbalance_open": false,
+              "compared_plan_imbalance_open": false,
+              "compared_forecast_imbalance_open": false
             },
             {
               "compared_basis": "none",
@@ -1785,7 +1800,10 @@
               },
               "not_calculated_hours": 11,
               "outage_hours": 0,
-              "provisional_production": false
+              "provisional_production": false,
+              "no_forecast_imbalance_open": false,
+              "compared_plan_imbalance_open": false,
+              "compared_forecast_imbalance_open": false
             },
             {
               "compared_basis": "none",
@@ -1805,7 +1823,10 @@
               },
               "not_calculated_hours": 11,
               "outage_hours": 0,
-              "provisional_production": false
+              "provisional_production": false,
+              "no_forecast_imbalance_open": false,
+              "compared_plan_imbalance_open": false,
+              "compared_forecast_imbalance_open": false
             },
             {
               "compared_basis": "none",
@@ -1825,7 +1846,10 @@
               },
               "not_calculated_hours": 11,
               "outage_hours": 0,
-              "provisional_production": false
+              "provisional_production": false,
+              "no_forecast_imbalance_open": false,
+              "compared_plan_imbalance_open": false,
+              "compared_forecast_imbalance_open": false
             }
           ],
           "display_units": {
@@ -1853,7 +1877,6 @@
             }
           ],
           "has_fixed_support": false,
-          "imbalance_not_final_year": null,
           "is_partial_month": true,
           "month": "2026-11",
           "month_end": "2026-11-30",
@@ -2096,7 +2119,10 @@
           "start_date": "2026-11-01",
           "tenant_id": 1,
           "timezone": "Europe/Istanbul",
-          "workspace_name": "Tenant"
+          "workspace_name": "Tenant",
+          "no_forecast_imbalance_open": false,
+          "compared_plan_imbalance_open": false,
+          "compared_forecast_imbalance_open": false
         }
       ],
       "/api/tenants/1/regions/1/plants/1/error-cost/export/": [
@@ -5872,7 +5898,10 @@
               },
               "not_calculated_hours": 12,
               "outage_hours": 0,
-              "provisional_production": false
+              "provisional_production": false,
+              "no_forecast_imbalance_open": false,
+              "compared_plan_imbalance_open": false,
+              "compared_forecast_imbalance_open": false
             },
             {
               "compared_basis": "none",
@@ -5892,7 +5921,10 @@
               },
               "not_calculated_hours": 12,
               "outage_hours": 0,
-              "provisional_production": false
+              "provisional_production": false,
+              "no_forecast_imbalance_open": false,
+              "compared_plan_imbalance_open": false,
+              "compared_forecast_imbalance_open": false
             },
             {
               "compared_basis": "none",
@@ -5912,7 +5944,10 @@
               },
               "not_calculated_hours": 11,
               "outage_hours": 0,
-              "provisional_production": false
+              "provisional_production": false,
+              "no_forecast_imbalance_open": false,
+              "compared_plan_imbalance_open": false,
+              "compared_forecast_imbalance_open": false
             },
             {
               "compared_basis": "none",
@@ -5932,7 +5967,10 @@
               },
               "not_calculated_hours": 11,
               "outage_hours": 0,
-              "provisional_production": false
+              "provisional_production": false,
+              "no_forecast_imbalance_open": false,
+              "compared_plan_imbalance_open": false,
+              "compared_forecast_imbalance_open": false
             },
             {
               "compared_basis": "none",
@@ -5952,7 +5990,10 @@
               },
               "not_calculated_hours": 11,
               "outage_hours": 0,
-              "provisional_production": false
+              "provisional_production": false,
+              "no_forecast_imbalance_open": false,
+              "compared_plan_imbalance_open": false,
+              "compared_forecast_imbalance_open": false
             },
             {
               "compared_basis": "none",
@@ -5972,7 +6013,10 @@
               },
               "not_calculated_hours": 11,
               "outage_hours": 0,
-              "provisional_production": false
+              "provisional_production": false,
+              "no_forecast_imbalance_open": false,
+              "compared_plan_imbalance_open": false,
+              "compared_forecast_imbalance_open": false
             },
             {
               "compared_basis": "none",
@@ -5992,7 +6036,10 @@
               },
               "not_calculated_hours": 11,
               "outage_hours": 0,
-              "provisional_production": false
+              "provisional_production": false,
+              "no_forecast_imbalance_open": false,
+              "compared_plan_imbalance_open": false,
+              "compared_forecast_imbalance_open": false
             },
             {
               "compared_basis": "none",
@@ -6012,7 +6059,10 @@
               },
               "not_calculated_hours": 11,
               "outage_hours": 0,
-              "provisional_production": false
+              "provisional_production": false,
+              "no_forecast_imbalance_open": false,
+              "compared_plan_imbalance_open": false,
+              "compared_forecast_imbalance_open": false
             }
           ],
           "display_units": {
@@ -6040,7 +6090,6 @@
             }
           ],
           "has_fixed_support": false,
-          "imbalance_not_final_year": null,
           "is_partial_month": true,
           "month": "2026-11",
           "month_end": "2026-11-30",
@@ -6283,7 +6332,10 @@
           "start_date": "2026-11-01",
           "tenant_id": 1,
           "timezone": "Europe/Istanbul",
-          "workspace_name": "Tenant"
+          "workspace_name": "Tenant",
+          "no_forecast_imbalance_open": false,
+          "compared_plan_imbalance_open": false,
+          "compared_forecast_imbalance_open": false
         }
       ],
       "/api/tenants/1/regions/1/plants/1/error-cost/export/": [

@@ -1663,7 +1663,6 @@ class HourErrorCostOutput(serializers.Serializer[Any]):
             "grid_outage",
             "missing_output",
             "missing_plan",
-            "ambiguous_ceiling",
             "price_out_of_range",
             "missing_price",
         ),
@@ -1680,6 +1679,7 @@ class HourErrorCostOutput(serializers.Serializer[Any]):
     forecast_imbalance_tl = serializers.CharField(allow_null=True)
     forecast_kupst_tl = serializers.CharField(allow_null=True)
     provisional_production = serializers.BooleanField()
+    imbalance_open = serializers.BooleanField()
 
 
 class DayErrorCostOutput(serializers.Serializer[Any]):
@@ -1695,6 +1695,9 @@ class DayErrorCostOutput(serializers.Serializer[Any]):
     compared_forecast = ErrorCostPairOutput(allow_null=True)
     compared_difference = ErrorCostPairOutput(allow_null=True)
     no_forecast_plan = ErrorCostPairOutput(allow_null=True)
+    compared_plan_imbalance_open = serializers.BooleanField()
+    compared_forecast_imbalance_open = serializers.BooleanField()
+    no_forecast_imbalance_open = serializers.BooleanField()
     forecast_slot_at = serializers.DateTimeField(allow_null=True)
     forecast_calculated_afterwards = serializers.BooleanField()
     provisional_production = serializers.BooleanField()
@@ -1735,7 +1738,9 @@ class ErrorCostOutput(serializers.Serializer[Any]):
     compared_billing = BillingSegmentOutput(many=True)
     excluded_billing = BillingSegmentOutput(many=True)
     has_fixed_support = serializers.BooleanField()
-    imbalance_not_final_year = serializers.IntegerField(allow_null=True)
+    compared_plan_imbalance_open = serializers.BooleanField()
+    compared_forecast_imbalance_open = serializers.BooleanField()
+    no_forecast_imbalance_open = serializers.BooleanField()
     any_rate_not_final = serializers.BooleanField()
     fault_surcharge_segments = FaultSurchargeSegmentOutput(many=True)
     rates_used = MonthRateNoteOutput(many=True)

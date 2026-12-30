@@ -23,6 +23,7 @@ type Case = Record<
     loss?: string;
     kupst?: string;
     reason?: string;
+    open?: boolean;
 };
 
 const { cases } = JSON.parse(
@@ -65,6 +66,7 @@ function priced(hour: Case) {
         ...kupst,
         settled: isPaid ? 0 - result.epiasAmount : result.epiasAmount,
         loss: result.netLoss,
+        open: result.open || undefined,
     };
 }
 
@@ -79,6 +81,7 @@ test("every shared hour costs what the law says", () => {
             loss: amount(hour.loss),
             kupst: amount(hour.kupst),
             reason: hour.reason,
+            open: hour.open,
         });
 });
 
@@ -117,11 +120,16 @@ test("the imbalance page's own calculation passes the shared hours", () => {
         const open = openLink(link, book, start);
         const view = open && viewOf(book, reduce(book, start, open));
         expect(
-            { loss: view?.loss ?? null, kupst: view?.cost ?? null },
+            {
+                loss: view?.loss ?? null,
+                kupst: view?.cost ?? null,
+                open: view?.unconfirmed.hour ?? false,
+            },
             hour.id,
         ).toEqual({
             loss: hour.loss === undefined ? null : Number(hour.loss),
             kupst: hour.kupst === undefined ? null : Number(hour.kupst),
+            open: hour.open ?? false,
         });
     }
 });

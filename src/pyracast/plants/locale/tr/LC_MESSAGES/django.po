@@ -784,6 +784,9 @@ msgstr "Üretim yok"
 msgid "No-forecast hours"
 msgstr "Tahmini olmayan saatler"
 
+msgid "No-forecast imbalance"
+msgstr "Tahminsiz saatlerin dengesizliği"
+
 msgid "No-forecast plan KÜPST (TL)"
 msgstr "Tahminsiz plan KÜPST (TL)"
 
@@ -1203,9 +1206,6 @@ msgstr "Geçici AC güç sınırı (MW)"
 
 msgid "The first version filed for the day"
 msgstr "Gün için girilen ilk sürüm"
-
-msgid "The imbalance calculation for %(year)d is not final."
-msgstr "Dengesizlik hesabı %(year)d için kesinleşmedi."
 
 msgid ""
 "The panel power or export limit from %(date)s is below this inverter "
