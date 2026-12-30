@@ -271,8 +271,8 @@ def _mounting_label(mounting: str | None) -> str | None:
         return None
     return {
         "fixed": _("Fixed"),
-        "tracking": _("Tracking"),
-        "dual_axis": _("Dual-axis"),
+        "tracking": _("Single-axis tracking"),
+        "dual_axis": _("Dual-axis tracking"),
         "multiple_arrays": _("Multiple arrays"),
         "other": _("Other"),
     }.get(mounting, mounting)

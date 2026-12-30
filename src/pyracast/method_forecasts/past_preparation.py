@@ -11,7 +11,7 @@ from pyracast.db import read_snapshot
 from pyracast.forecast_method.contract import Member
 from pyracast.forecast_method.levels import MIN_METER_DAYS
 from pyracast.openmeteo.access import Mode
-from pyracast.plants.capacity import latest_capacity
+from pyracast.plants.capacity import capacity_rows, latest_capacity
 from pyracast.plants.models import Plant, PlantConfiguration
 from pyracast.plants.morning_work import issuable_plant
 from pyracast.shared_correction.centre_base import ENSEMBLE, WEATHERNEXT
@@ -27,6 +27,7 @@ from pyracast.update_clock import MORNING_UTC
 
 from . import issue, kept_past
 from .assemble import WeatherSelection
+from .calculation import shared_fit_applies
 from .gate import horizons
 from .inputs import (
     DayCalculations,
@@ -149,14 +150,19 @@ def _read(plant_id: int, now: datetime) -> list[tuple[Candidate, Prepared, tuple
             {tomorrow - DAY: _TODAY},
         )
         selected_days: list[tuple[date, Prepared, tuple[DayMembers, ...]]] = []
+        rows = capacity_rows(site.capacity)
         for group in groups:
+            eligible = [day for day in group if shared_fit_applies(rows, day)]
+            if not eligible:
+                continue
+            # Preserve the original call window for the eligible days' meter cutoffs.
             prepared = prepare(
                 site, now, {}, target_days=tuple(group), meter_known_by=renewal, shared=shared
             )
-            for day, members in group.items():
+            for day in eligible:
                 selected = for_target(prepared, day)
                 selected.centre(day, OPEN_BLEND_V7)
-                selected_days.append((day, selected, members))
+                selected_days.append((day, selected, group[day]))
         candidates = Candidate.of_group(
             site,
             tuple((day, selected) for day, selected, _ in selected_days),

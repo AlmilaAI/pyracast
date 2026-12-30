@@ -223,6 +223,29 @@ def test_agrees_with_public_record_approves_in_one_press_and_audits_comparison()
     assert all(entry["status"] == "agrees" for entry in pr["compared"].values())
 
 
+@pytest.mark.parametrize("card", ["dual_axis", "tracker"])
+def test_public_dual_axis_record_compares_kind_without_direction(
+    monkeypatch: pytest.MonkeyPatch, card: str
+) -> None:
+    catalog = load_known_plants()
+    record = replace(catalog.by_eic[HAMAL_EIC], mount_card="dual_axis", direction=None)
+    adjusted = replace(catalog, by_eic=MappingProxyType({**catalog.by_eic, HAMAL_EIC: record}))
+    monkeypatch.setattr("pyracast.plants.known_plants.review.load_known_plants", lambda: adjusted)
+    system = make_system(label="dual")
+    region, _ = _register_short_way(system, _hamal_payload(mount_card=card, direction=None))
+    client, _ = verified_admin()
+    url = reverse("admin:workspace_plant", args=(region.pk,))
+    page = client.get(url, headers={"Accept-Language": "en"})
+    assert ("Agrees with the public record" in page.content.decode()) == (card == "dual_axis")
+    assert "Dual-axis tracker" in page.content.decode()
+    if card == "dual_axis":
+        fields = form_fields(page.content, "approve")
+        response = client.post(url, {**fields, "action": "approve"})
+        assert response.status_code == 302
+        region.refresh_from_db()
+        assert region.status == RegionStatus.APPROVED
+
+
 def test_tracker_plant_agrees_with_public_record() -> None:
     system = make_system(label="tracker")
     region, _ = _register_short_way(

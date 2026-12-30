@@ -11,7 +11,7 @@ from pyracast.forecast_method.contract import Member
 from pyracast.plants.morning_work import issuable_plant
 from pyracast.shared_correction.centre_base import ENSEMBLE, MET_OFFICE, WEATHERNEXT
 from pyracast.shared_correction.centre_version import DayMembers
-from pyracast.update_clock import in_bid_closing_quiet, in_morning_protection
+from pyracast.update_clock import MORNING_UTC, in_bid_closing_quiet, in_morning_protection
 
 from . import kept_past
 from .kept_past import FULL_LOOKS, ZONE, members_key, storage
@@ -95,6 +95,18 @@ FROM plants_plant p JOIN regions_region r ON p.region_id=r.id
 WHERE r.status='approved' AND r.approved_revision=r.revision AND r.deleted_at IS NULL
   AND r.timezone='Europe/Istanbul' AND p.current_configuration_id IS NOT NULL
   AND (%(late)s OR p.id IN (SELECT plant_id FROM whole))
+  -- Tomorrow is the queue key for three dates. Skip only when none can use a fit.
+  AND NOT EXISTS (
+    SELECT 1 FROM plants_plantcapacityrow l
+    WHERE l.capacity_id=(SELECT id FROM plants_plantcapacity WHERE plant_id=p.id
+        AND recorded_at<=%(as_of)s ORDER BY revision DESC LIMIT 1)
+      AND l.first_day<=%(tomorrow)s::date+1
+      AND (l.first_day>%(today)s OR l.first_day=(
+          SELECT max(first_day) FROM plants_plantcapacityrow
+          WHERE capacity_id=l.capacity_id AND first_day<=%(today)s))
+    HAVING count(*)>0 AND bool_and(EXISTS (
+        SELECT FROM plants_plantcapacityarray a WHERE a.row_id=l.id AND a.mount='dual_axis'))
+  )
   AND (%(look)s OR p.id IN (SELECT plant_id FROM changes)
     OR EXISTS (SELECT FROM weather_centres_centrerun
                WHERE day<=%(today)s AND (
@@ -130,6 +142,7 @@ def fleet_look(now: datetime, previous: datetime | None) -> None:
         cursor.execute(
             _WAKE,
             {
+                "as_of": max(now, datetime.combine(today, MORNING_UTC)),
                 "today": today,
                 "yesterday": today - DAY,
                 "tomorrow": today + DAY,

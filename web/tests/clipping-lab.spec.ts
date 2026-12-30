@@ -382,6 +382,21 @@ test.describe("CDP touch arbitration on clipping-lab cloud DragRange", () => {
             const box = (await cloudRange.boundingBox())!;
             const x = box.x + box.width * at;
             const y = box.y + box.height / 2;
+            // The vertical fling can outlast touchEnd and pause between compositor updates.
+            const fling =
+                Math.abs(dy) > Math.abs(dx)
+                    ? await page.evaluateHandle(() => {
+                          const end = Promise.withResolvers<void>();
+                          document.addEventListener(
+                              "scrollend",
+                              () => end.resolve(),
+                              {
+                                  once: true,
+                              },
+                          );
+                          return end;
+                      })
+                    : null;
             await cdp.send("Input.dispatchTouchEvent", {
                 type: "touchStart",
                 touchPoints: [{ x, y }],
@@ -398,6 +413,10 @@ test.describe("CDP touch arbitration on clipping-lab cloud DragRange", () => {
                 type: "touchEnd",
                 touchPoints: [],
             });
+            if (fling) {
+                await fling.evaluate((end) => end.promise);
+                await fling.dispose();
+            }
             return startScroll;
         }
 
@@ -409,6 +428,7 @@ test.describe("CDP touch arbitration on clipping-lab cloud DragRange", () => {
 
         const beforeHorizontal = await swipe(0.5, -90, 2);
         await expect(cloudRange).not.toHaveValue("12.5");
+        await settleScroll();
         expect(
             Math.abs(
                 (await page.evaluate(() => window.scrollY)) - beforeHorizontal,

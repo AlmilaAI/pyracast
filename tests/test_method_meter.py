@@ -20,7 +20,7 @@ from pyracast.method_forecasts.inputs import (
     recorded_inputs_match,
 )
 from pyracast.openmeteo.access import Mode
-from pyracast.plants.capacity import Correct, Row, capacity_rows
+from pyracast.plants.capacity import Correct, Row, assumed_array_for_mounting, capacity_rows
 from pyracast.plants.measurement_policy import LEGACY_MEASUREMENT_POLICY
 from pyracast.plants.measurements import (
     select_measurements,
@@ -1109,6 +1109,39 @@ def test_first_shifted_day_only_affects_a_target_that_can_read_it(
     assert dark.meter == clean.meter
 
 
+@pytest.mark.parametrize("mounting", ["tracking", "dual_axis"])
+def test_stopped_and_late_readings_do_not_change_the_learning_record(
+    method_meter: tuple[System, PlantConfiguration, WeatherSite],
+    monkeypatch: pytest.MonkeyPatch,
+    mounting: str,
+) -> None:
+    from django.db import transaction
+
+    from pyracast.method_forecasts.standing_hours import LeftOut
+
+    system, configuration, site = method_meter
+    monkeypatch.setattr(timezone, "now", lambda: SLOT - HOUR)
+    arrays = (assumed_array_for_mounting(mounting),)
+    rows = tuple(replace(row, arrays=arrays) for row in capacity_rows(site.capacity))
+    site = replace(
+        site, capacity=enrol_capacity(configuration.plant, system.admin, SLOT - HOUR, rows)
+    )
+    interval(configuration, PAIR_START - HOUR, 4, duration=HOUR)
+    stopped = LeftOut(((PAIR_START, PAIR_START + HOUR),))
+    records = []
+    for energy in (0, 15):
+        with transaction.atomic():
+            interval(configuration, PAIR_START, energy, duration=HOUR)
+            with monkeypatch.context() as after_slot:
+                after_slot.setattr(timezone, "now", lambda: SLOT + HOUR)
+                interval(configuration, PAIR_START + HOUR, energy, duration=HOUR)
+            selected = prepare(site, SLOT, {}, recorded_left_out=stopped)
+            assert selected.meter == (MeterHour(PAIR_START - HOUR, 4),)
+            records.append((selected.manifest["meter_sha256"], selected.unlearnt_hours))
+            transaction.set_rollback(True)
+    assert records[0] == records[1]
+
+
 def test_a_stop_keeps_its_age_digest_on_replay_without_a_clock_exclusion(
     monkeypatch: pytest.MonkeyPatch,
     method_meter: tuple[System, PlantConfiguration, WeatherSite],
@@ -1264,13 +1297,24 @@ def test_provisional_clock_only_removes_surviving_rt_and_replays_the_winning_his
 
 
 @pytest.mark.parametrize(
-    ("tier", "fallback"), [(0, True), (1, False), (1, True), (2, False), (2, True), (None, False)]
+    ("tier", "fallback", "dual"),
+    [
+        (0, True, False),
+        (1, False, False),
+        (1, True, False),
+        (2, False, False),
+        (2, True, False),
+        (None, False, False),
+        (2, False, True),
+        (2, True, True),
+    ],
 )
 def test_each_tier_uses_ordinary_readings_only_if_the_mask_costs_the_issue(
     monkeypatch: pytest.MonkeyPatch,
     method_meter: tuple[System, PlantConfiguration, WeatherSite],
     tier: int | None,
     fallback: bool,
+    dual: bool,
 ) -> None:
     from pyracast.method_forecasts import issue
     from pyracast.method_forecasts.inputs import ordinary_history
@@ -1280,6 +1324,12 @@ def test_each_tier_uses_ordinary_readings_only_if_the_mask_costs_the_issue(
     source = configuration, provider(system, configuration.plant)
     _shifted_week(source)
     site = _solar_only(site)
+    if dual:
+        arrays = (assumed_array_for_mounting("dual_axis"),)
+        rows = tuple(replace(row, arrays=arrays) for row in capacity_rows(site.capacity))
+        site = replace(
+            site, capacity=enrol_capacity(configuration.plant, system.admin, SLOT - HOUR, rows)
+        )
     chosen = prepare(site, SLOT, {})
     ordinary = ordinary_history(chosen)
     assert len(ordinary.meter) - len(chosen.meter) == 24
@@ -1315,6 +1365,10 @@ def test_each_tier_uses_ordinary_readings_only_if_the_mask_costs_the_issue(
             assert result.status == "issued"
             assert result.version == winner.version
             assert result.inputs["calculation"]["corrected"] == winner.corrected
+        if dual:
+            assert result.diagnostics["correction_withheld"] == "dual_axis"
+            assert "reserve_for" not in result.diagnostics
+            assert "centre_runs" not in result.inputs
         pin = result.inputs["provisional_clock"]
         assert pin["fallback"] == fallback
         assert bool(pin["applied"]) != fallback

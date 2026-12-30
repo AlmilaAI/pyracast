@@ -125,6 +125,10 @@ def test_single_predicate_governs_all_undated_method_readers(
             ],
         ),
         (
+            "dual_axis",
+            [{"dc_share": "1", "placement": "ground", "mount": "dual_axis"}],
+        ),
+        (
             "custom_single_axis",
             [{**_tracker_array(), "gcr": "0.4"}],
         ),
@@ -145,10 +149,6 @@ def test_single_predicate_governs_all_undated_method_readers(
         assert plant.pk in _served_candidates([plant.pk]), label
 
     unserved_layouts: list[tuple[str, list[dict[str, str]]]] = [
-        (
-            "dual_axis",
-            [{"dc_share": "1", "placement": "ground", "mount": "dual_axis"}],
-        ),
         (
             "other",
             [

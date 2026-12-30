@@ -138,6 +138,32 @@ def test_a_locked_past_is_woken_and_chosen_at_the_next_turn(
     assert reserve_background_candidate(candidate, now)
 
 
+@pytest.mark.parametrize(("transition", "future"), [(False, False), (True, False), (False, True)])
+def test_past_work_skips_dual_days_without_losing_an_adjacent_tracker(
+    morning: Morning, *, transition: bool, future: bool
+) -> None:
+    from pyracast.plants.capacity import Row, assumed_array_for_mounting, record_capacity
+    from pyracast.plants.models import CapacityOrigin
+    from tests.support.method_issues import HISTORY_FROM, TRACKING_ARRAYS, capacity_of
+    from tests.support.morning import AFTER
+
+    rows = [Row(1, HISTORY_FROM, 76, 100, arrays=(assumed_array_for_mounting("dual_axis"),))]
+    if transition:
+        rows.append(Row(2, AFTER, 76, 100, arrays=TRACKING_ARRAYS))
+    record_capacity(
+        morning.plant,
+        tuple(rows),
+        actor=morning.system.admin,
+        origin=CapacityOrigin.PLATFORM,
+        recorded_at=REFERENCE + timedelta(days=1 if future else -1),
+        revision=capacity_of(morning.plant).revision + 1,
+    )
+    past_schedule.fleet_look(REFERENCE, None)
+    assert KeptPast.objects.filter(plant=morning.plant, due_at=REFERENCE).exists() is (
+        transition or future
+    )
+
+
 def test_one_statement_wakes_five_hundred_and_ten_plants(morning: Morning) -> None:
     _add_plants(morning, 509)
     early = REFERENCE.replace(hour=2, minute=0)

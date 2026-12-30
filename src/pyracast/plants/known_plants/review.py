@@ -97,7 +97,7 @@ def _entry_mounting(arrays: Sequence[CapacityArray]) -> tuple[str, str | None]:
                     return card, name
             return card, f"{a.azimuth:g}°"
         if a.mount == MountKind.DUAL_AXIS:
-            return MountKind.DUAL_AXIS.value, None
+            return MountCard.DUAL_AXIS.value, None
         if a.mount == MountKind.OTHER:
             return MountCard.OTHER.value, a.other_description or None
     if len(arrays) == 2 and all(
@@ -294,8 +294,8 @@ def _check_mounting(k: KnownPlantFacts, s: _Submitted) -> ComparedFact:
     card, direction = _entry_mounting(s.row.arrays) if s.row else ("none", None)
     if k.mount_card is None:
         status: FactStatus = "missing_in_record"
-    elif k.mount_card == MountCard.TRACKER.value:
-        status = _status(False, card == MountCard.TRACKER.value)
+    elif k.mount_card in (MountCard.TRACKER, MountCard.DUAL_AXIS):
+        status = _status(False, card == k.mount_card)
     elif card != k.mount_card:
         status = "differs"
     else:

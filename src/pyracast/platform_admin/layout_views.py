@@ -118,7 +118,7 @@ def _draft_not_forecast_yet(  # noqa: C901
                 or backtrack not in ("yes", "no")
             ):
                 return True
-        else:
+        elif mount != MountKind.DUAL_AXIS:
             return True
     other_rows = [row for row in all_rows if row.entry != target.entry]
     return bool(other_rows and layout_refusal(other_rows, measurement_basis) is not None)

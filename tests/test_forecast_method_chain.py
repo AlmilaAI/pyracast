@@ -10,6 +10,7 @@ import numpy.typing as npt
 import pytest
 
 from pyracast.forecast_method import sun
+from pyracast.forecast_method.contract import DualAxisMount
 from tests.support.open_blend import base_output, fixed_weather_inputs, one_layout, with_layouts
 
 if TYPE_CHECKING:
@@ -652,6 +653,79 @@ def test_two_identical_halves_issue_the_days_of_one_whole_array() -> None:
         for split, single in zip(halves_day.hours, one_day.hours, strict=True):
             assert (split.start, split.source) == (single.start, single.source)
             assert split.power_mw == pytest.approx(single.power_mw, rel=0, abs=1e-9)
+
+
+def test_dual_axis_points_through_the_stroke_and_parks_at_the_horizon() -> None:
+    from pyracast.forecast_method.irradiance import mount_plane
+
+    eps = 1e-7
+    z = np.array([0, eps, 60 - eps, 60, 60 + eps, 90 - eps, 90, 90 + eps, 180])
+    sun_az = np.array([180, 360 - eps, eps, 120, 0, 270, 10, 80, 140])
+    plane = mount_plane(DualAxisMount(), z, sun_az)
+    np.testing.assert_array_equal(plane.tilt, [0, eps, 60 - eps, 60, 60, 60, 0, 0, 0])
+    np.testing.assert_array_equal(plane.azimuth, [90, 360 - eps, eps, 120, 0, 270, 90, 90, 90])
+    np.testing.assert_allclose(
+        plane.projection[:6], np.cos(np.deg2rad(np.maximum(0, z[:6] - 60))), atol=1e-14, rtol=0
+    )
+
+
+def test_dual_axis_keeps_wind_missingness_and_polar_daylight_distinct() -> None:
+    from pyracast.forecast_method.contract import HourlyWeather, Site
+
+    starts = np.array(["2025-06-21T00", "2025-06-21T12", "2025-12-21T12"], dtype="datetime64[s]")
+    climate = HourlyWeather(
+        starts,
+        np.full(3, 600.0),
+        np.full(3, 700.0),
+        np.full(3, 100.0),
+        np.full(3, 12.0),
+        np.ones(3),
+    )
+    tracker = replace(_live_tracker(), mount=DualAxisMount())
+    for latitude, lit in [(79, [True, True, False]), (-79, [False, False, True])]:
+        site = Site(latitude, 0, 10)
+        powers = _alone(site, tracker, np.ones(3), climate).power_mw
+        np.testing.assert_array_equal((powers > 0).all(axis=1), lit)
+        np.testing.assert_array_equal(powers[~np.array(lit)], 0.0)
+        wind = replace(climate, wind_ms=np.full(3, 40.0))
+        np.testing.assert_array_equal(_alone(site, tracker, np.ones(3), wind).power_mw, powers)
+        missing = replace(climate, ghi=np.full(3, np.nan))
+        assert np.isnan(_alone(site, tracker, np.ones(3), missing).power_mw[lit]).all()
+
+
+def test_dual_axis_base_learns_from_eligible_readings_only() -> None:
+    inputs = _year_of_history(100, replace(_live_tracker(), mount=DualAxisMount()))
+    expected = base_output(inputs).days[0]
+    assert expected.status == "issued"
+    lower = tuple(replace(hour, energy_mwh=hour.energy_mwh * 0.8) for hour in inputs.meter)
+    reduced = base_output(replace(inputs, meter=lower)).days[0]
+    assert reduced.status == "issued"
+    assert reduced.hours != expected.hours
+
+    late = tuple(
+        replace(hour, start=hour.start + timedelta(days=1), energy_mwh=0.0)
+        for hour in inputs.meter[-24:]
+    )
+    with pytest.raises(ValueError, match="Meter hour ends after the slot"):
+        base_output(replace(inputs, meter=inputs.meter + late))
+
+
+def test_dual_axis_and_fixed_shares_combine_before_the_cap() -> None:
+    east = replace(_fixed(35, 90), dc_share=0.6)
+    dual = replace(_live_tracker(), mount=DualAxisMount(), dc_share=0.4)
+    inputs = _year_of_history(40, east, dual)
+    output, calls = _chain_calls(inputs)
+    assert all(day.status == "issued" for day in output.days)
+    powers = [hour.power_mw for day in output.days for hour in day.hours]
+    assert 40 in powers
+    assert all(power is not None and 0 <= power <= 40 for power in powers)
+    for _, weather, result in calls:
+        _assert_sum(
+            result,
+            *_arrays_alone(
+                inputs.plant.site, (east, dual), np.full(len(weather.starts), 100.0), weather
+            ),
+        )
 
 
 def test_an_unsupported_mount_never_reaches_a_plane(daytime_weather: HourlyWeather) -> None:

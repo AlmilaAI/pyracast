@@ -293,14 +293,11 @@ msgstr "Belge veya kayıt numarası"
 msgid "Does the plant hold a generation licence?"
 msgstr "Santralin üretim lisansı var mı?"
 
-msgid "Dual-axis"
-msgstr "Çift eksenli takip"
-
 msgid "Dual-axis tracker"
 msgstr "Çift eksenli takip"
 
-msgid "Dual-axis tracker is not modelled yet."
-msgstr "Çift eksenli takip henüz modellenmiyor."
+msgid "Dual-axis tracking"
+msgstr "Çift eksenli takip"
 
 msgid "EIC code changed"
 msgstr "EIC kodu değişti"
@@ -786,9 +783,6 @@ msgstr "Çatıda"
 msgid "On land, fixed"
 msgstr "Arazide, sabit"
 
-msgid "On land, sun-tracking"
-msgstr "Arazide, güneşi izleyen"
-
 msgid "Only an unlicensed regime row can have its grid level corrected."
 msgstr ""
 "Yalnızca lisanssız bir kayıt satırının şebeke seviyesi düzeltilebilir."
@@ -1094,6 +1088,9 @@ msgstr "Açık"
 msgid "Single-axis tracker"
 msgstr "Tek eksenli takip"
 
+msgid "Single-axis tracking"
+msgstr "Tek eksenli takip"
+
 msgid "Size"
 msgstr "Büyüklük"
 
@@ -1256,9 +1253,6 @@ msgstr "Panellerin toplam gücü (DC, MWp)"
 
 msgid "Trackers turned steep"
 msgstr "Takip sistemi dik konuma alınır"
-
-msgid "Tracking"
-msgstr "Tek eksenli takip"
 
 msgid "Tractor"
 msgstr "Traktör"

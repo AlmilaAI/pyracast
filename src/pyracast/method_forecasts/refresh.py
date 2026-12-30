@@ -18,6 +18,7 @@ from pyracast.update_clock import (
 from pyracast.weather_centres.runs import bid_run
 
 from .assemble import canonical_json
+from .calculation import DUAL_AXIS
 from .centre_weather import sources_of
 from .clock_evidence import excluded_starts
 
@@ -49,6 +50,7 @@ def recorded(inputs: dict[str, Any]) -> dict[str, Run]:
 class Shown:
     reference: datetime
     inputs: dict[str, Any]
+    correction_withheld: str | None = None
 
 
 @dataclass(frozen=True)
@@ -96,6 +98,9 @@ def newer_for_day(
     withdrawn: set[int] | None = None,
     bid_known: bool = False,
 ) -> Change:
+    if calculated is None and shown.correction_withheld == DUAL_AXIS:
+        weather = {key: run for key, run in weather.items() if key in Member}
+        bid_known = True
     old = recorded(shown.inputs)
     taken_back = _withdrawn_sources(shown.inputs, old, withdrawn or set())
     # A withdrawn run can be issued again for the same start.
