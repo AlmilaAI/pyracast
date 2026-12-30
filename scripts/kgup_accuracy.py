@@ -29,6 +29,8 @@ SETTLED = "settlement_injection"
 GROUPS = ("yekdem", "other")
 TOTAL = "total"
 FEWEST_PLANTS = 5
+# The market's first prices come at 13:30 and may still change; these are final (docs/MARKET.md).
+FINAL_PRICES_OUT = time(14)
 WH_PER_KWH = 1000
 # Local days have no other length: Türkiye keeps one offset all year.
 HOURS = 24
@@ -73,7 +75,8 @@ class Day:
     issue: int
     issued_at: datetime
     knew_outage: bool
-    called_stop: bool
+    # For each low-price stop laid on the forecast, when the final prices of the day were out.
+    stop_prices_known_at: tuple[datetime, ...]
     learned_settled: bool
     weather_proven: bool
     meter: str | None
@@ -90,6 +93,14 @@ type PlantDays = Mapping[int, Mapping[date, Day]]
 
 
 @dataclass(frozen=True)
+class Export:
+    exported_on: date
+    # Every plant the export has to hold, with the day its rows begin.
+    first_days: Mapping[int, date]
+    plants: PlantDays
+
+
+@dataclass(frozen=True)
 class Forecasts:
     """What all forecasts of one export have in common, from the facts of its rows."""
 
@@ -101,14 +112,6 @@ class Forecasts:
     low_price_stops: bool
     learned_from_settled_output: bool
     weather_arrival_proven: bool
-
-
-@dataclass(frozen=True)
-class Edition:
-    """What stands behind one public file; only its private evidence holds it."""
-
-    groups: Mapping[int, str]
-    plants: PlantSums
 
 
 @dataclass
@@ -195,7 +198,7 @@ def _day(row: Mapping[str, Any]) -> Day:
         issue=row["issue"],
         issued_at=_instant(row["issued_at"]),
         knew_outage=bool(row["outages"]),
-        called_stop=bool(row["stops"]),
+        stop_prices_known_at=tuple(_instant(stop["prices_known_at"]) for stop in row["stops"]),
         learned_settled=row["learned_settled"],
         weather_proven=row["weather_proven"],
         meter=row["meter"],
@@ -205,36 +208,76 @@ def _day(row: Mapping[str, Any]) -> Day:
     )
 
 
-def read_export(path: Path) -> tuple[date, PlantDays]:
-    """The local day of the export and its plant-days."""
+def read_export(path: Path) -> Export:
     plants: dict[int, dict[date, Day]] = defaultdict(dict)
     try:
         export = json.loads(path.read_text(encoding="utf-8"))
         exported_on = _instant(export["exported_at"]).astimezone(ISTANBUL).date()
+        first_days = {
+            int(number): date.fromisoformat(day) for number, day in export["first_days"].items()
+        }
         for row in export["days"]:
             number, day = row["plant"], date.fromisoformat(row["day"])
             if day in plants[number]:
                 raise RefusedInputError(f"plant {number} has {day} twice")
             plants[number][day] = _day(row)
-    except (KeyError, TypeError, json.JSONDecodeError) as error:
+    except (AttributeError, KeyError, TypeError, json.JSONDecodeError) as error:
         raise RefusedInputError(f"the export cannot be read: {error!r}") from error
-    return exported_on, plants
+    return Export(exported_on, first_days, plants)
+
+
+def _incomplete(number: int, first: date | None, last: date, days: Iterable[date]) -> list[str]:
+    if first is None:
+        return [f"plant {number} has no first day"]
+    got = set(days)
+    expected = {first + timedelta(days=n) for n in range(max((last - first).days, 0) + 1)}
+    found = []
+    if lacking := sorted(expected - got):
+        count = f"{len(lacking)} day{'s' if len(lacking) > 1 else ''}"
+        found.append(f"plant {number} lacks {count} from {lacking[0]}")
+    if got - expected:
+        found.append(f"plant {number} has days before {first}")
+    return found
+
+
+def check_complete(export: Export, roster: Iterable[int]) -> None:
+    """Names every plant and day that is missing: left out silently they would change the result."""
+    expected = set(roster)
+    last = max((day for days in export.plants.values() for day in days), default=date.min)
+    problems = [
+        f"plant {number} is not on the roster"
+        for number in sorted((export.first_days.keys() | export.plants.keys()) - expected)
+    ]
+    for number in sorted(expected):
+        first, days = export.first_days.get(number), export.plants.get(number, {})
+        problems += _incomplete(number, first, last, days)
+    if problems:
+        raise RefusedInputError("the export is not complete: " + "; ".join(problems))
+
+
+def _on_the_day_before(day: date, instant: datetime, earliest: time) -> bool:
+    """Whether it lies on the day before delivery, from `earliest` until plans were due."""
+    local = instant.astimezone(ISTANBUL)
+    return local.date() == day - timedelta(days=1) and earliest <= local.time() < PLAN_DEADLINE
 
 
 def forecasts(plants: PlantDays) -> Forecasts:
     """Refuses days of several methods or rounds, which a half-finished renewal would leave."""
     records = [(day, record) for days in plants.values() for day, record in days.items()]
     methods = {record.method for _, record in records}
-    slots = {(day, record.slot.astimezone(ISTANBUL)) for day, record in records}
-    rounds = {slot.time() for _, slot in slots}
+    rounds = {record.slot.astimezone(ISTANBUL).time() for _, record in records}
     if len(methods) != 1 or len(rounds) != 1:
         raise RefusedInputError(f"mixed forecasts: {sorted(methods)}, {sorted(map(str, rounds))}")
     [method], [at] = methods, rounds
-    if any(slot.date() != day - timedelta(days=1) for day, slot in slots) or at >= PLAN_DEADLINE:
+    if not all(_on_the_day_before(day, record.slot, time.min) for day, record in records):
         raise RefusedInputError("a forecast is not from before the plan of its day was due")
-    stops = any(record.called_stop for _, record in records)
-    if stops and at < PRICES_FINAL:
-        raise RefusedInputError("a stop was called before the prices were final")
+    # Apart from the round: a stop may be laid on a forecast made with the weather of the morning.
+    stops = [(day, known_at) for day, record in records for known_at in record.stop_prices_known_at]
+    for day, known_at in stops:
+        if not _on_the_day_before(day, known_at, FINAL_PRICES_OUT):
+            raise RefusedInputError(
+                f"the final prices of a stop on {day} were not known in time: {known_at}"
+            )
     if len({record.issue for _, record in records}) != len(records):
         raise RefusedInputError("one forecast stands for two days")
     return Forecasts(
@@ -243,7 +286,7 @@ def forecasts(plants: PlantDays) -> Forecasts:
         first_issued_at=min(record.issued_at for _, record in records),
         last_issued_at=max(record.issued_at for _, record in records),
         recorded_outages=any(record.knew_outage for _, record in records),
-        low_price_stops=stops,
+        low_price_stops=bool(stops),
         learned_from_settled_output=any(record.learned_settled for _, record in records),
         weather_arrival_proven=all(record.weather_proven for _, record in records),
     )
@@ -281,13 +324,8 @@ def _paired(day: Day, hours: Iterable[int]) -> Sums:
 
 def tally(days: PlantDays, plants: Mapping[int, Plant]) -> Tally:
     result = Tally(defaultdict(lambda: defaultdict(Sums)), defaultdict(set), 0, Counter())
-    last = max((day for plant_days in days.values() for day in plant_days), default=date.min)
     for number, plant_days in days.items():
-        if number not in plants:
-            raise RefusedInputError(f"plant {number} is not on the roster")
         light = _light_hours(plants[number].site, plant_days)
-        if (last - min(plant_days)).days + 1 != len(plant_days):
-            raise RefusedInputError(f"plant {number} lacks days after its first")
         for day, record in plant_days.items():
             for name, series in record.series.items():
                 result.gaps[name] += sum(hour not in series for hour in light[day])
@@ -338,11 +376,7 @@ def _cell(chosen: Sequence[tuple[Plant, Sums]]) -> dict[str, float]:
 
 
 def small_groups(compared: PlantSums, plants: Mapping[int, Plant]) -> list[str]:
-    """Published or subtractable sums that rest on fewer than five plants.
-
-    All plants minus one group is the other group, and any period minus others is a set of months:
-    every sum that can be reached holds at least one whole month of one group.
-    """
+    """Published figures of fewer than five plants, too few to say something about a group."""
     periods = {period for sums in compared.values() for period in sums}
     counts = {
         f"{group} {period}": len(_members(compared, plants, group, period))
@@ -350,26 +384,6 @@ def small_groups(compared: PlantSums, plants: Mapping[int, Plant]) -> list[str]:
         for period in sorted(periods)
     }
     return [f"{label}: {count}" for label, count in counts.items() if count < FEWEST_PLANTS]
-
-
-def _by_cell(edition: Edition) -> dict[tuple[str, str], dict[int, Sums]]:
-    cells: dict[tuple[str, str], dict[int, Sums]] = defaultdict(dict)
-    for number, periods in edition.plants.items():
-        for period, sums in periods.items():
-            cells[edition.groups[number], period][number] = sums
-    return cells
-
-
-def small_changes(now: Edition, before: Edition) -> list[str]:
-    """Cells whose difference from the published edition would rest on one to four plants."""
-    new, old = _by_cell(now), _by_cell(before)
-    found = []
-    for group, period in sorted(new.keys() | old.keys()):
-        ours, theirs = new.get((group, period), {}), old.get((group, period), {})
-        changed = sum(ours.get(n) != theirs.get(n) for n in ours.keys() | theirs.keys())
-        if 0 < changed < FEWEST_PLANTS:
-            found.append(f"{group} {period} since the last edition: {changed}")
-    return found
 
 
 def _check_year(days: Iterable[date], year: int) -> None:
@@ -413,40 +427,25 @@ def _write(path: Path, content: object) -> None:
     path.write_text(text, encoding="utf-8", newline="\n")
 
 
-def _read_edition(evidence: Path) -> Edition:
-    stored = json.loads(evidence.read_text(encoding="utf-8"))
-    return Edition(
-        {int(number): group for number, group in stored["groups"].items()},
-        {
-            int(number): {period: Sums(**sums) for period, sums in periods.items()}
-            for number, periods in stored["plants"].items()
-        },
-    )
-
-
 def main(arguments: Sequence[str] | None = None) -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--export", type=Path, required=True, help="plant-days with their facts")
     parser.add_argument("--roster", type=Path, required=True, help="plants with place and AC power")
     parser.add_argument("--excluded", type=Path, required=True, help="plants left out, by stage")
     parser.add_argument("--yek-list", type=Path, required=True, help="final YEK list of EPDK, xlsx")
-    parser.add_argument("--previous", type=Path, help="private evidence of the published edition")
     parser.add_argument("--evidence", type=Path, required=True, help="private, never in git")
     parser.add_argument("--out", type=Path, required=True)
     options = parser.parse_args(arguments)
 
     yek_list = read_yek_list(options.yek_list)
     plants = read_roster(options.roster, yek_list.codes)
-    exported_on, days = read_export(options.export)
-    common = forecasts(days)
-    result = tally(days, plants)
+    export = read_export(options.export)
+    check_complete(export, plants)
+    common = forecasts(export.plants)
+    result = tally(export.plants, plants)
     _check_year(result.days[TOTAL], yek_list.year)
-    edition = Edition({n: plant.group for n, plant in sorted(plants.items())}, result.plants)
-    unsafe = small_groups(result.plants, plants)
-    if options.previous is not None:
-        unsafe += small_changes(edition, _read_edition(options.previous))
-    if unsafe:
-        raise RefusedInputError("fewer than five plants behind: " + "; ".join(unsafe))
+    if too_small := small_groups(result.plants, plants):
+        raise RefusedInputError("fewer than five plants: " + "; ".join(too_small))
     with options.excluded.open(encoding="utf-8", newline="") as stream:
         left_out = sum(row["stage"] == "candidate" for row in csv.DictReader(stream))
     _write(
@@ -468,7 +467,8 @@ def main(arguments: Sequence[str] | None = None) -> None:
                 )
             },
             "left_out": dict(sorted(result.gaps.items())),
-            "groups": edition.groups,
+            "never_compared": sorted(plants.keys() - result.plants.keys()),
+            "groups": {number: plant.group for number, plant in sorted(plants.items())},
             "plants": {
                 number: {period: asdict(sums) for period, sums in sorted(periods.items())}
                 for number, periods in sorted(result.plants.items())
@@ -478,7 +478,7 @@ def main(arguments: Sequence[str] | None = None) -> None:
     _write(
         options.out,
         {
-            "calculated_on": exported_on.isoformat(),
+            "calculated_on": export.exported_on.isoformat(),
             "method": common.method,
             "after_prices": common.round >= PRICES_FINAL,
             "low_price_stops": common.low_price_stops,

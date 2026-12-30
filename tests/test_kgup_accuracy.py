@@ -39,6 +39,11 @@ def slot_of(day: str, at: str = "15:05") -> str:
     return f"{date.fromisoformat(day) - timedelta(days=1)}T{at}:00+03:00"
 
 
+def stop(day: str, at: str = "14:00") -> dict[str, Any]:
+    """A stop called on a day, and when on the day before its final prices were out."""
+    return {"id": 8, "hours": [12], "prices_known_at": slot_of(day, at)}
+
+
 def row(
     number: int,
     day: str,
@@ -94,6 +99,7 @@ class Inputs:
     def __init__(self, folder: Path) -> None:
         self.folder = folder
         self.rows = invented_rows()
+        self.first_days = {number: JUNE[-1] if number == 11 else MAY for number in AC_MW}
         self.ac_mw = dict(AC_MW)
         self.eic = {number: f"40W-INVENTED-{number:03}" for number in AC_MW}
         self.listed = [self.eic[number] for number in (1, 2, 3, 4, 5, 11)]
@@ -103,9 +109,15 @@ class Inputs:
         self.out = folder / "public.json"
         self.evidence = folder / "evidence.json"
 
-    def run(self, *extra: str) -> dict[str, Any]:
+    def run(self) -> dict[str, Any]:
         (self.folder / "export.json").write_text(
-            json.dumps({"exported_at": self.exported_at, "days": self.rows})
+            json.dumps(
+                {
+                    "exported_at": self.exported_at,
+                    "first_days": self.first_days,
+                    "days": self.rows,
+                }
+            )
         )
         with (self.folder / "roster.csv").open("w", newline="") as stream:
             writer = csv.writer(stream)
@@ -131,7 +143,7 @@ class Inputs:
                     for part in (f"--{name}", f"{self.folder / file}")
                 ),
                 *("--yek-list", f"{self.folder / 'list.xlsx'}"),
-                *("--evidence", f"{self.evidence}", "--out", f"{self.out}", *extra),
+                *("--evidence", f"{self.evidence}", "--out", f"{self.out}"),
             ]
         )
         published: dict[str, Any] = json.loads(self.out.read_text(encoding="utf-8"))
@@ -150,15 +162,19 @@ def test_figures_equal_the_case_counted_by_hand(inputs: Inputs) -> None:
     # Shares: plant 1 has 9 MWh / (2 h x 10 MW) = 0.45 in May, 0 in June and 9 / (32 x 10) =
     # 0.028125 over both, which no mean of the months gives; plants 2 to 5 have 1 / 20 = 0.05.
     entry = inputs.rows[0]
-    entry["outages"], entry["stops"] = [7], [8]
+    entry["outages"], entry["stops"] = [7], [stop(MAY)]
     entry["learned_settled"], entry["weather_proven"] = True, False
     inputs.run()
     assert inputs.out.read_text(encoding="utf-8") == FIXTURE.read_text(encoding="utf-8")
 
 
 def test_another_period_needs_no_change_of_code(inputs: Inputs) -> None:
+    def earlier(day: str) -> str:
+        return f"{date.fromisoformat(day) - timedelta(days=92)}"
+
+    inputs.first_days = {number: earlier(day) for number, day in inputs.first_days.items()}
     for entry in inputs.rows:
-        entry["day"] = f"{date.fromisoformat(entry['day']) - timedelta(days=92)}"
+        entry["day"] = earlier(entry["day"])
         entry["slot"] = slot_of(entry["day"], "12:20")
         entry["method"] = "invented-v2"
     published = inputs.run()
@@ -173,7 +189,7 @@ def test_another_period_needs_no_change_of_code(inputs: Inputs) -> None:
     ("fact", "value", "shown"),
     [
         ("outages", [7], "recorded_outages"),
-        ("stops", [8], "low_price_stops"),
+        ("stops", [stop(MAY)], "low_price_stops"),
         ("learned_settled", True, "learned_from_settled_output"),
         ("weather_proven", False, "weather_arrival_proven"),
     ],
@@ -189,16 +205,26 @@ def test_one_day_decides_what_the_page_must_say(
     }
     published = inputs.run()
     assert {name: published[name] for name in facts} == facts
-    inputs.rows[3][fact] = value
+    inputs.rows[0][fact] = value
     published = inputs.run()
     assert {name: published[name] for name in facts} == facts | {shown: not facts[shown]}
 
 
+@pytest.mark.parametrize("known_at", ["14:00", "15:29"])
+def test_a_stop_may_be_laid_on_a_forecast_with_older_weather(inputs: Inputs, known_at: str) -> None:
+    every_slot("08:40")(inputs)
+    inputs.rows[0]["stops"] = [stop(MAY, known_at)]
+    published = inputs.run()
+    assert published["low_price_stops"] is True
+    assert published["after_prices"] is False
+
+
 def test_gaps_are_counted_in_the_private_evidence_only(inputs: Inputs) -> None:
     published = inputs.run()
-    left_out = json.loads(inputs.evidence.read_text())["left_out"]
-    assert left_out["plan"] > left_out["model"] > 0
-    assert not {"left_out", "groups", "forecasts", "sha256"} & published.keys()
+    evidence = json.loads(inputs.evidence.read_text())
+    assert evidence["left_out"]["plan"] > evidence["left_out"]["model"] > 0
+    assert evidence["never_compared"] == [11]
+    assert not (evidence.keys() - {"plants"}) & published.keys()
 
 
 def test_the_same_input_gives_the_same_bytes(inputs: Inputs) -> None:
@@ -212,42 +238,28 @@ def test_the_same_input_gives_the_same_bytes(inputs: Inputs) -> None:
     )
 
 
-def drop_plant_ten(inputs: Inputs) -> None:
-    inputs.rows = [entry for entry in inputs.rows if entry["plant"] != 10]
-
-
-def drop_plant_ten_in_june(inputs: Inputs) -> None:
+def test_a_month_of_four_plants_is_refused(inputs: Inputs) -> None:
     for entry in inputs.rows:
         if entry["plant"] == 10 and entry["day"] in JUNE:
             entry["plan"] = hours({})
-
-
-@pytest.mark.parametrize("change", [drop_plant_ten, drop_plant_ten_in_june])
-def test_a_sum_of_four_plants_is_refused(inputs: Inputs, change: Change) -> None:
-    # Four plants outside the list would stand alone as all plants minus YEKDEM.
-    change(inputs)
-    with pytest.raises(ValueError, match=r"other 2099-06: 4"):
+    with pytest.raises(ValueError, match=r"fewer than five plants: other 2099-06: 4$"):
         inputs.run()
     assert not inputs.out.exists()
     assert not inputs.evidence.exists()
 
 
-@pytest.mark.parametrize(("changed", "allowed"), [(0, True), (1, False), (4, False), (5, True)])
-def test_a_new_edition_may_not_give_away_four_plants(
-    inputs: Inputs, changed: int, allowed: bool
-) -> None:
-    inputs.run()
-    before = inputs.folder / "before.json"
-    inputs.evidence.rename(before)
-    inputs.out.unlink()
-    for entry in inputs.rows:
-        if entry["plant"] in range(1, changed + 1) and entry["day"] == MAY:
-            entry["model"] = hours({12: 7000})
-    if allowed:
-        inputs.run("--previous", f"{before}")
-        return
-    with pytest.raises(ValueError, match=rf"yekdem 2099-05 since the last edition: {changed}"):
-        inputs.run("--previous", f"{before}")
+def test_everything_missing_is_named_at_once(inputs: Inputs) -> None:
+    # Without plant 6, a tie, the model would be closer at every plant outside the list.
+    inputs.rows = [
+        entry
+        for entry in inputs.rows
+        if entry["plant"] != 6 and (entry["plant"], entry["day"]) != (2, JUNE[4])
+    ]
+    with pytest.raises(
+        ValueError,
+        match=r"plant 2 lacks 1 day from 2099-06-05; plant 6 lacks 31 days from 2099-05-31$",
+    ):
+        inputs.run()
     assert not inputs.out.exists()
 
 
@@ -255,8 +267,21 @@ def twice(inputs: Inputs) -> None:
     inputs.rows.append(inputs.rows[0])
 
 
-def day_missing(inputs: Inputs) -> None:
-    inputs.rows = [entry for entry in inputs.rows if entry["day"] != JUNE[4]]
+def first_day(number: int, day: str | None) -> Change:
+    def change(inputs: Inputs) -> None:
+        inputs.first_days.pop(number, None)
+        if day:
+            inputs.first_days[number] = day
+
+    return change
+
+
+def off_the_roster(inputs: Inputs) -> None:
+    del inputs.ac_mw[1]
+
+
+def without_first_days(inputs: Inputs) -> None:
+    inputs.first_days = {}
 
 
 def fact(name: str, value: object) -> Change:
@@ -279,11 +304,6 @@ def every_slot(at: str) -> Change:
             entry["slot"] = slot_of(entry["day"], at)
 
     return change
-
-
-def stop_before_prices(inputs: Inputs) -> None:
-    every_slot("12:20")(inputs)
-    inputs.rows[0]["stops"] = [8]
 
 
 def one_issue_twice(inputs: Inputs) -> None:
@@ -325,8 +345,12 @@ def other_list(inputs: Inputs) -> None:
 
 REFUSED: dict[str, tuple[Change, str]] = {
     "day twice": (twice, "twice"),
-    "day missing": (day_missing, "lacks days"),
-    "unknown plant": (fact("plant", 99), "not on the roster"),
+    "plant off the roster": (off_the_roster, "plant 1 is not on the roster"),
+    "plant nobody expected": (first_day(1, None), "plant 1 has no first day"),
+    "no first days": (without_first_days, "plant 1 has no first day; plant 2 has"),
+    "day before the first": (first_day(1, JUNE[0]), "plant 1 has days before 2099-06-01"),
+    "first day after the last": (first_day(12, "2099-07-01"), "plant 12 is not on the roster"),
+    "begins after the export ends": (first_day(11, "2099-07-01"), "plant 11 lacks 1 day from"),
     "two methods": (fact("method", "invented-v0"), "mixed forecasts"),
     "no method": (no_fact("method"), "cannot be read: KeyError\\('method'"),
     "empty method": (fact("method", ""), "does not name its forecast"),
@@ -339,7 +363,10 @@ REFUSED: dict[str, tuple[Change, str]] = {
     "no word on outages": (fact("outages", None), "what its forecast knew"),
     "no word on stops": (fact("stops", None), "what its forecast knew"),
     "no word on learning": (fact("learned_settled", None), "what its forecast knew"),
-    "stop before the prices": (stop_before_prices, "before the prices were final"),
+    "stop at first prices": (fact("stops", [stop(MAY, "13:59")]), "prices of a stop on 2099-05-31"),
+    "stop after the plan was due": (fact("stops", [stop(MAY, "15:30")]), "prices of a stop"),
+    "stop from another day's prices": (fact("stops", [stop(JUNE[0])]), "prices of a stop"),
+    "stop without the time of its prices": (fact("stops", [{"id": 8}]), "cannot be read"),
     "no word on weather": (fact("weather_proven", None), "what its forecast knew"),
     "weather fact missing": (no_fact("weather_proven"), "cannot be read"),
     "23 hours": (fact("model", [0] * 23), "24 hours"),
