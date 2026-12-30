@@ -57,14 +57,14 @@ export function validateSecurityTxt(
         const colon = line.indexOf(":");
         if (colon <= 0)
             throw new Error(`Malformed line in security.txt: "${rawLine}".`);
-        const name = line.slice(0, colon).trim();
+        const name = line.slice(0, colon).trim().toLowerCase();
         const value = line.slice(colon + 1).trim();
         const existing = fields.get(name) ?? [];
         existing.push(value);
         fields.set(name, existing);
     }
 
-    const expiresValues = fields.get("Expires") ?? [];
+    const expiresValues = fields.get("expires") ?? [];
     if (expiresValues.length === 0)
         throw new Error("Missing Expires field in security.txt.");
     if (expiresValues.length > 1)
@@ -86,13 +86,13 @@ export function validateSecurityTxt(
         );
     }
 
-    const contacts = fields.get("Contact") ?? [];
+    const contacts = fields.get("contact") ?? [];
     if (!contacts.includes(options.expectedContact))
         throw new Error(
             `Expected Contact "${options.expectedContact}" in security.txt, found: ${contacts.join(", ") || "(none)"}.`,
         );
 
-    const canonicals = fields.get("Canonical") ?? [];
+    const canonicals = fields.get("canonical") ?? [];
     if (
         canonicals.length !== 1 ||
         canonicals[0] !== options.expectedCanonical
@@ -103,7 +103,7 @@ export function validateSecurityTxt(
     }
 
     const expectedLanguages = options.expectedLanguages ?? "tr, en";
-    const languages = fields.get("Preferred-Languages") ?? [];
+    const languages = fields.get("preferred-languages") ?? [];
     if (languages.length !== 1 || languages[0] !== expectedLanguages) {
         throw new Error(
             `Expected Preferred-Languages "${expectedLanguages}" in security.txt, found: ${languages.join(", ") || "(none)"}.`,

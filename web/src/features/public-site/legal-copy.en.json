@@ -422,12 +422,6 @@
         "title": "Contact",
         "intro": "Who operates Pyracast, where it is hosted and how to reach us.",
         "updated": "2026-12-30",
-        "summaryTitle": "In short",
-        "summary": [
-            "Pyracast is operated by {name} ({address}, {country}).",
-            "Write to {email} for support, privacy requests or legal notices.",
-            "The application and database are hosted on Google Cloud in Belgium."
-        ],
         "sections": [
             {
                 "id": "operator",

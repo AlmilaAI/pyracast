@@ -136,6 +136,8 @@ test("security.txt is served directly with RFC 9116 fields, revalidating cache, 
     for (const invalidBody of [
         `Contact: mailto:${contactEmail}\nPreferred-Languages: tr, en\nCanonical: ${expectedCanonical}\n`,
         `${fixedBody}\nExpires: 2027-06-30T00:00:00Z\n`,
+        `${fixedBody}\nexpires: 2027-06-30T00:00:00Z\n`,
+        `${fixedBody}\nEXPIRES: 2027-06-30T00:00:00Z\n`,
         fixedBody.replace("2027-06-30T00:00:00Z", "2027-02-30T00:00:00Z"),
         fixedBody.replace("2027-06-30T00:00:00Z", "2027-06-30T03:00:00+03:00"),
         fixedBody.replace("2027-06-30T00:00:00Z", "2028-07-01T00:00:00Z"),

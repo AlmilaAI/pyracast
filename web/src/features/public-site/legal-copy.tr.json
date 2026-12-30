@@ -422,12 +422,6 @@
         "title": "İletişim",
         "intro": "Pyracast'i işleten kişi, barındırma bilgileri ve bize ulaşabileceğiniz kanallar.",
         "updated": "2026-12-30",
-        "summaryTitle": "Kısaca",
-        "summary": [
-            "Pyracast'i {name} ({address}, {country}) işletir.",
-            "Destek, gizlilik başvuruları ve yasal bildirimler için {email} adresine yazabilirsiniz.",
-            "Uygulama ve veritabanı Belçika'daki Google Cloud sunucusunda barındırılır."
-        ],
         "sections": [
             {
                 "id": "operator",

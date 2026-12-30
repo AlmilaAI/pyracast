@@ -53,22 +53,13 @@
     text-decoration: underline;
     text-underline-offset: 3px;
 }
-.contactDirectNote a {
-    color: var(--article-link);
-    text-decoration: underline;
-    text-underline-offset: 3px;
-}
 .contactSection {
     margin-top: var(--space-10);
 }
 .contactSection h2 {
     font-size: 1.35rem;
     letter-spacing: -0.025em;
-    margin-bottom: var(--space-3);
-}
-.contactDirectNote {
-    font-size: 0.94rem;
-    margin-bottom: var(--space-5);
+    margin-bottom: var(--space-4);
 }
 .contactDraftGrid {
     display: grid;

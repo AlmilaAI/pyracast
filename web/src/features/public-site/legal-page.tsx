@@ -144,11 +144,6 @@ function ContactOpening({
             </div>
             <section className={styles.contactSection}>
                 <h2>{copy.draftsTitle}</h2>
-                <p className={styles.contactDirectNote}>
-                    {copy.directNotePrefix}
-                    <ContactEmail />
-                    {copy.directNoteSuffix}
-                </p>
                 <div className={styles.contactDraftGrid}>
                     {copy.drafts.map((draft) => (
                         <article
@@ -213,19 +208,22 @@ export function LegalPage({
                 kind === "contact" ? (
                     <ContactOpening language={language} operator={operator} />
                 ) : (
-                    <aside
-                        className={styles.legalSummary}
-                        aria-label={summaryTitle}
-                    >
-                        <h2>{summaryTitle}</h2>
-                        <ul>
-                            {summary.map((line) => (
-                                <li key={line}>
-                                    <ContactText text={line} />
-                                </li>
-                            ))}
-                        </ul>
-                    </aside>
+                    summary &&
+                    summaryTitle && (
+                        <aside
+                            className={styles.legalSummary}
+                            aria-label={summaryTitle}
+                        >
+                            <h2>{summaryTitle}</h2>
+                            <ul>
+                                {summary.map((line) => (
+                                    <li key={line}>
+                                        <ContactText text={line} />
+                                    </li>
+                                ))}
+                            </ul>
+                        </aside>
+                    )
                 )
             }
             sections={sections.map((section) => ({

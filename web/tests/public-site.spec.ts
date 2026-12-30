@@ -752,6 +752,16 @@ test("the legal pages keep app names, avoid legalese and placeholders, and revea
             { label: "Vergi numarası", value: "1234567890" },
         ]),
     );
+    const blankPhoneContact = legalCopy("tr", "contact", { phone: "   " });
+    expect(blankPhoneContact.operator.phone).toBeUndefined();
+    expect(
+        blankPhoneContact.sections
+            .find(({ id }) => id === "operator")!
+            .facts!.map((fact) => fact.label),
+    ).not.toContain("Telefon");
+    expect(legalCopy("tr", "contact").summary).toBeUndefined();
+    expect(legalCopy("en", "contact").summary).toBeUndefined();
+    expect(legalCopy("tr", "privacy").summary?.length).toBeGreaterThan(0);
 });
 
 test("public footers link legal and EN discovery pages in both languages", async ({
@@ -1305,7 +1315,23 @@ test("contact pages open with operator lead, six RFC 6068 mailto drafts, practic
                 page
                     .locator("main address")
                     .getByRole("link", { name: "info@pyracast.app" }),
+            ).toHaveCount(1);
+            await expect(
+                page
+                    .locator("main address")
+                    .getByRole("link", { name: "info@pyracast.app" }),
             ).toBeVisible();
+            await expect(
+                page.locator('main a[href="mailto:info@pyracast.app"]'),
+            ).toHaveCount(4);
+            for (const addressLink of await page
+                .locator("main address a")
+                .all()) {
+                expect(
+                    (await addressLink.boundingBox())!.height,
+                    `${route} address link height at ${viewport.width}px`,
+                ).toBeGreaterThanOrEqual(44);
+            }
             expect(
                 await page.evaluate(
                     () =>

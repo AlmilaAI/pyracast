@@ -18,8 +18,6 @@ export type ContactCopy = Readonly<{
     leadPrefix: string;
     leadSuffix: string;
     draftsTitle: string;
-    directNotePrefix: string;
-    directNoteSuffix: string;
     drafts: readonly ContactDraft[];
     practicesTitle: string;
     practices: readonly ContactPractice[];
@@ -30,8 +28,6 @@ export const contactCopy: Readonly<Record<PublicLanguage, ContactCopy>> = {
         leadPrefix: "Pyracast’i ",
         leadSuffix: " işletir.",
         draftsTitle: "Bize yazın",
-        directNotePrefix: "E-posta uygulamanız açılmazsa doğrudan ",
-        directNoteSuffix: " adresine yazabilirsiniz.",
         drafts: [
             {
                 id: "talk",
@@ -64,7 +60,7 @@ export const contactCopy: Readonly<Record<PublicLanguage, ContactCopy>> = {
         practices: [
             {
                 label: "Destek erişimi",
-                detail: "Uygulama içindeki çalışma alanı destek ziyaretleri süre sınırlıdır; ziyaret, okumalar ve değişiklikler kaydedilir.",
+                detail: "Uygulama içindeki çalışma alanı destek ziyaretleri süre sınırlıdır; ziyaret, ziyaret başına her kaynak ve santral için ilk başarılı okuma ve yapılan değişiklikler kaydedilir.",
             },
             {
                 label: "İki adımlı giriş",
@@ -84,8 +80,6 @@ export const contactCopy: Readonly<Record<PublicLanguage, ContactCopy>> = {
         leadPrefix: "Pyracast is operated by ",
         leadSuffix: ".",
         draftsTitle: "Write to us",
-        directNotePrefix: "If your mail app does not open, write directly to ",
-        directNoteSuffix: ".",
         drafts: [
             {
                 id: "talk",
@@ -118,7 +112,7 @@ export const contactCopy: Readonly<Record<PublicLanguage, ContactCopy>> = {
         practices: [
             {
                 label: "Support access",
-                detail: "In-app workspace support visits are time-limited; visits, reads, and changes are recorded.",
+                detail: "In-app workspace support visits are time-limited; each visit, the first successful read per resource and plant during a visit, and changes are recorded.",
             },
             {
                 label: "Two-step sign-in",
