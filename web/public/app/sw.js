@@ -609,10 +609,9 @@ function addressOf(url) {
             site,
             kind: plant[3] === "production" ? "production" : "forecast",
             forecast:
-                forecast === "best" ||
-                (forecast !== null &&
-                    /^[1-9]\d*$/.test(forecast) &&
-                    isId(Number(forecast))),
+                forecast !== null &&
+                /^[1-9]\d*$/.test(forecast) &&
+                isId(Number(forecast)),
             date: isDate(date) ? date : undefined,
         };
     return {

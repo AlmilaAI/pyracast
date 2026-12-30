@@ -160,9 +160,7 @@ export async function mockRetrospectiveForecast(
     );
     return routeHourlyForecast(page, (query) => {
         const date = query.get("date") ?? retrospectiveDate;
-        return query.get("selection_mode") === "best"
-            ? missingForecast(date)
-            : retrospectiveForecast(date, 60, powers);
+        return retrospectiveForecast(date, 60, powers);
     });
 }
 
@@ -234,8 +232,6 @@ export function comparisonHour(
 export function methodComparison() {
     return answer("PerformanceOutput", {
         timezone: region.timezone,
-        forecast_time: null,
-        forecast_times: ["09:50", "08:50"],
         start_date: "2026-11-10",
         end_date: methodDate,
         comparison_interval_minutes: 60,
@@ -288,7 +284,14 @@ export function methodComparison() {
 }
 
 export function hourlyComparison(): HourlyAnswer {
-    const base = methodComparison();
+    // Named again by what a spec changes: see `answer`.
+    const {
+        gate: _gate,
+        gates: _gates,
+        beside: _beside,
+        forecast_name: _name,
+        ...base
+    } = methodComparison();
     const earlier = "2026-11-10";
     const hours = [
         [1, null],
@@ -402,10 +405,7 @@ export async function mockHourlyComparison(
         const query = new URL(route.request().url()).searchParams;
         requests.push(query);
         return route.fulfill({
-            json: {
-                ...respond(query),
-                forecast_time: query.get("forecast_time"),
-            },
+            json: answer("PerformanceOutput", respond(query)),
         });
     });
     return requests;

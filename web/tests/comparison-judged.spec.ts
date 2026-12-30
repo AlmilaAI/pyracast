@@ -16,6 +16,7 @@ function day(date: string, slot: string) {
     return {
         date,
         reason: null,
+        forecast_name: "plan" as const,
         forecast_slot_at: slot,
         provisional_production: "none" as const,
         plan_state: "paired" as const,
@@ -44,6 +45,7 @@ function record(query: URLSearchParams) {
     const days = [
         {
             ...day(estimated, "2026-11-30T05:40:00Z"),
+            forecast_name: "model" as const,
             forecast_calculated_afterwards: true,
         },
         day(live, "2026-12-01T05:40:00Z"),
@@ -74,6 +76,11 @@ function record(query: URLSearchParams) {
         daylight_intervals: 6 * days.length,
         compared_intervals: 5 * days.length,
         plan_state: "paired" as const,
+        beside: "plan" as const,
+        forecast_name:
+            days[0]!.date === estimated
+                ? ("forecast" as const)
+                : ("plan" as const),
         forecast_error_total_mwh: 7 * days.length,
         forecast_error_average_mwh: 1.4,
         plan_error_total_mwh: 12.8 * days.length,
@@ -91,11 +98,9 @@ for (const { language, copy } of [
             daily: "Daily forecasts since 2 Dec",
             whole: "Whole record",
             wholeCoverage:
-                "Common hours · 3 days · 15 of 18 hours · calculated afterwards up to 1 Dec 2026",
+                "Common hours · 3 days · 15 of 18 hours · 1 day model forecast",
             dailyCoverage: "Common hours · 2 days · 10 of 12 hours",
-            plan: "First KGÜP",
-            slot: "Forecast time: 2 Dec 2026, 08:40",
-            update: "Updated: 14:12",
+            rows: [/KGÜP forecast.*Pyracast/, /KGÜP.*EPİAŞ/],
             stations: "In service: 23/28 stations, 107.18 MWp (since 2 Dec)",
             match: "KGÜP matches our rounded 08:40 forecast in all 5 compared hours.",
         },
@@ -107,11 +112,9 @@ for (const { language, copy } of [
             daily: "Günlük tahmin (2 Ara ve sonrası)",
             whole: "Tüm kayıt",
             wholeCoverage:
-                "Ortak saatler · 3 gün · 18 saatten 15 saat · 1 Aralık 2026 tarihine kadar sonradan hesaplandı",
+                "Ortak saatler · 3 gün · 18 saatten 15 saat · 1 gün model tahmini",
             dailyCoverage: "Ortak saatler · 2 gün · 12 saatten 10 saat",
-            plan: "İlk KGÜP",
-            slot: "Tahmin saati: 2 Aralık 2026, 08:40",
-            update: "Güncellendi: 14:12",
+            rows: [/KGÜP tahmini.*Pyracast/, /KGÜP.*EPİAŞ/],
             stations:
                 "Devrede: 23/28 istasyon, 107,18 MWp (2 Ara tarihinden beri)",
             match: "KGÜP, karşılaştırılan 5 saatin tümünde yuvarlanmış 08:40 tahminimizle aynı.",
@@ -139,10 +142,10 @@ for (const { language, copy } of [
                 copy.daily,
             );
             await expect(
-                page
-                    .locator(".comparison-range-overview")
-                    .getByRole("rowheader", { name: copy.plan, exact: true }),
-            ).toBeVisible();
+                page.locator(
+                    ".comparison-range-overview .comparison-error-card tbody th",
+                ),
+            ).toHaveText(copy.rows);
 
             const heading = page.locator(".comparison-day-heading");
             const opened = page.locator(".comparison-day");
@@ -152,10 +155,7 @@ for (const { language, copy } of [
                     .filter({ has: page.locator(`[datetime="${date}"]`) })
                     .click();
             await open(updated);
-            await expect(heading.locator("> .fine")).toHaveText([
-                copy.slot,
-                copy.update,
-            ]);
+            await expect(heading.locator("> .fine")).toHaveCount(0);
             await expect(opened.getByText(copy.stations)).toBeVisible();
             await expect(opened.getByText(copy.match)).toBeVisible();
             expect(
@@ -166,9 +166,7 @@ for (const { language, copy } of [
             await page.goto(
                 `${page0}&start=${live}&end=${updated}&day=${live}`,
             );
-            await expect(heading.locator("> .fine")).toHaveText([
-                copy.slot.replace("2 ", "1 "),
-            ]);
+            await expect(heading.locator("> .fine")).toHaveCount(0);
             await expect(
                 opened.getByText(copy.stations.split(":")[0]!),
             ).toHaveCount(0);

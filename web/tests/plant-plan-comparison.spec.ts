@@ -72,11 +72,8 @@ async function checkWidths(
 for (const language of ["en", "tr"] as const) {
     const tr = language === "tr";
     const errorTitle = tr ? "Saatlik hata (MWh)" : "Hourly error (MWh)";
-    const daysTitle = tr ? "Hata / üretim" : "Error / production";
+    const daysTitle = tr ? "Hata / üretim" : "Error / output";
     const hoursTitle = tr ? "Saatler (MWh)" : "Hours (MWh)";
-    const smallNumbersNote = tr
-        ? "Küçük sayılar: gerçekleşenden fark. Kalın: daha yakın."
-        : "Small numbers: difference from the actual. Bold: closer.";
     const backLabel = tr ? "Günlere dön" : "Back to days";
     const previousLabel = tr ? "Önceki gün" : "Previous day";
     const nextLabel = tr ? "Sonraki gün" : "Next day";
@@ -177,7 +174,9 @@ for (const language of ["en", "tr"] as const) {
         ).toBeVisible();
         const list = page.locator(".comparison-list-table");
         await expect(list.getByRole("columnheader")).toHaveText(
-            tr ? ["Tarih", "Pyracast", "KGÜP"] : ["Date", "Pyracast", "KGÜP"],
+            tr
+                ? ["Tarih", "KGÜP tahmini", "KGÜP"]
+                : ["Date", "KGÜP forecast", "KGÜP"],
         );
         await expect(
             page.locator(".comparison-day .archive-date-nav"),
@@ -218,18 +217,23 @@ for (const language of ["en", "tr"] as const) {
             dayCard.locator("tbody tr").nth(0).locator("th .sr-only"),
         ).toHaveCount(0);
 
-        // Open Hours table shows 4 columns, one muted note under heading, and no repeated row Difference label.
+        // Open Hours table shows 4 columns, names the small figures in the headings and repeats no Difference label.
         await expect(
             page.getByRole("heading", { name: hoursTitle, exact: true }),
         ).toBeVisible();
         await expect(
             page.locator(".comparison-hours-section > p.fine"),
-        ).toHaveText(smallNumbersNote);
+        ).toHaveCount(0);
         const hourly = page.locator(".comparison-hours");
         await expect(hourly.getByRole("columnheader")).toHaveText(
             tr
-                ? ["Saat", "Gerçekleşen", "Pyracast", "KGÜP"]
-                : ["Hour", "Actual", "Pyracast", "KGÜP"],
+                ? ["Saat", "Üretim", "KGÜP tahminifark", "KGÜPfark"]
+                : [
+                      "Hour",
+                      "Output",
+                      "KGÜP forecastdifference",
+                      "KGÜPdifference",
+                  ],
         );
         await expect(
             hourly.locator("tbody th .comparison-hour-difference"),
@@ -302,7 +306,9 @@ for (const language of ["en", "tr"] as const) {
         // Phone list has zero aria-current, and fits 320 & 390 px without inner scroll.
         const list = page.locator(".comparison-list-table");
         await expect(list.getByRole("columnheader")).toHaveText(
-            tr ? ["Tarih", "Pyracast", "KGÜP"] : ["Date", "Pyracast", "KGÜP"],
+            tr
+                ? ["Tarih", "KGÜP tahmini", "KGÜP"]
+                : ["Date", "KGÜP forecast", "KGÜP"],
         );
         await expect(list.locator("[aria-current]")).toHaveCount(0);
         await checkWidths(page, [320, 390]);
@@ -518,11 +524,12 @@ for (const language of ["en", "tr"] as const) {
         ).toContainText("—");
     });
 
-    test(`plan day without pre-15:30 forecast still shows open KGÜP hours with inline reason in ${language}`, async ({
+    test(`plan day without a forecast before filing still shows open KGÜP hours with inline reason in ${language}`, async ({
         page,
     }) => {
         const noBefore1530 = {
-            ...missingPerformanceDay(date, "no_forecast_before_1530"),
+            ...missingPerformanceDay(date, "forecast_not_available"),
+            forecast_name: "plan" as const,
             score_intervals: 1,
             plan_error_share: 0.227,
             plan_error_total_mwh: 2.27,
@@ -553,10 +560,9 @@ for (const language of ["en", "tr"] as const) {
         await page.clock.setFixedTime(new Date("2026-12-04T12:00:00Z"));
         await page.goto(`${comparison}&start=${date}&end=${date}`);
         await expect(
-            page.getByText(
-                tr ? "15:30 öncesi tahmin yok" : "No forecast before 15:30",
-                { exact: true },
-            ),
+            page.getByText(tr ? "KGÜP tahmini yok" : "No KGÜP forecast", {
+                exact: true,
+            }),
         ).toBeVisible();
         const errors = page.locator(".comparison-error-card tbody td");
         await expect(errors).toHaveText(
@@ -692,8 +698,8 @@ for (const language of ["en", "tr"] as const) {
         await expect(listRows.nth(0).locator("strong")).toHaveCount(0);
         const dayCard = page.locator(".comparison-day .comparison-error-card");
         await expect(dayCard.locator("tbody tr th")).toHaveText([
-            "Pyracast",
-            tr ? "İlk KGÜP" : "First KGÜP",
+            tr ? /KGÜP tahmini.*Pyracast/ : /KGÜP forecast.*Pyracast/,
+            /KGÜP.*EPİAŞ/,
         ]);
         await expect(dayCard.locator("tbody tr td:last-child")).toHaveText(
             tr ? ["%15,5", "%15,4"] : ["15.5%", "15.4%"],

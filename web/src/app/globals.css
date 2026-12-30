@@ -1126,13 +1126,44 @@ button.capacity-row:hover {
     width: 100%;
     min-width: 0;
 }
-.comparison-time {
-    flex: 0 1 180px;
-    width: 100%;
-    min-width: 0;
+.market-choice {
+    align-items: stretch;
+    flex-wrap: nowrap;
+    gap: 0;
 }
-.comparison-time .forecast-time {
-    width: 100%;
+.market-choice .button {
+    flex: 1 1 auto;
+    flex-direction: column;
+    justify-content: center;
+    gap: 0;
+    min-width: 0;
+    min-height: 46px;
+    padding: var(--space-1) var(--space-3);
+    border-radius: 0;
+    line-height: 1.25;
+    white-space: normal;
+    text-align: center;
+}
+.market-choice .button:first-child {
+    border-start-start-radius: 10px;
+    border-end-start-radius: 10px;
+}
+.market-choice .button:last-child {
+    border-start-end-radius: 10px;
+    border-end-end-radius: 10px;
+}
+.market-choice .button + .button {
+    margin-inline-start: calc(-1 * var(--space-0-25));
+}
+.market-choice .button[aria-pressed="true"],
+.market-choice .button:focus-visible {
+    z-index: 1;
+}
+.market-choice small,
+.comparison-maker {
+    color: var(--muted);
+    font-size: 12px;
+    font-weight: 400;
 }
 .comparison-filters .field {
     margin: 0;
@@ -1363,10 +1394,21 @@ button.capacity-row:hover {
         grid-template-columns: minmax(0, 1fr) auto;
     }
     .comparison-range {
+        grid-column: 1;
+    }
+    .market-choice {
         grid-column: 1 / -1;
+        order: 1;
+    }
+    .day-choice.market-choice .button {
+        flex-basis: 0;
+        padding-inline: var(--space-1);
     }
     .comparison-export {
         grid-column: 2;
+    }
+    .comparison-export-error {
+        order: 1;
     }
     .comparison-custom .field,
     .comparison-custom > .button-group {

@@ -22,7 +22,7 @@ const labels = {
     en: {
         errorTitle: "Hourly error (MWh)",
         hours: "Hours (MWh)",
-        days: "Error / production",
+        days: "Error / output",
         back: "Back to days",
         waiting: "Production not in yet",
         noForecast: "No forecast",
@@ -32,8 +32,6 @@ const labels = {
         provisional: "Provisional production",
         provisionalForecast: "Provisional forecast",
         outage: "Outage",
-        smallNumbers:
-            "Small numbers: difference from the actual. Bold: closer.",
         lowerError: "lower error",
     },
     tr: {
@@ -49,7 +47,6 @@ const labels = {
         provisional: "Geçici üretim",
         provisionalForecast: "Geçici tahmin",
         outage: "Kesinti",
-        smallNumbers: "Küçük sayılar: gerçekleşenden fark. Kalın: daha yakın.",
         lowerError: "daha az hata",
     },
 } as const;
@@ -281,7 +278,7 @@ for (const language of ["en", "tr"] as const) {
         // Keyboard Tab order reaches Download Excel then row buttons with ::after outline.
         const excel = page.getByRole("button", { name: copy.export });
         const rowButtons = page.locator(".comparison-list-table tbody button");
-        await page.locator(".comparison-time select").focus();
+        await page.getByLabel(tr ? "Tarih aralığı" : "Date range").focus();
         await page.keyboard.press("Tab");
         await expect(excel).toBeFocused();
         await page.keyboard.press("Tab");
@@ -439,8 +436,18 @@ for (const language of ["en", "tr"] as const) {
             const listRows = page.locator(".comparison-list-table tbody tr");
             await expect(listRows.nth(0).locator("th .fine")).toHaveText(
                 tr
-                    ? ["3/4 saat", "Tahmin güncellenemedi.", "· Kesinti"]
-                    : ["3 of 4 hours", "Forecast update failed.", "· Outage"],
+                    ? [
+                          "3/4 saat",
+                          "Model tahmini",
+                          "Tahmin güncellenemedi.",
+                          "· Kesinti",
+                      ]
+                    : [
+                          "3 of 4 hours",
+                          "Model forecast",
+                          "Forecast update failed.",
+                          "· Outage",
+                      ],
             );
             await expect(
                 listRows.nth(0).locator("td").nth(0).locator("strong"),
@@ -463,11 +470,11 @@ for (const language of ["en", "tr"] as const) {
                     : ["3.00", "7.5%", "6.00", "15.0%"],
             );
 
-            // Open hourly table: one muted note explains small numbers; no repeated Fark/Difference in rows;
+            // Open hourly table: no note; no repeated Fark/Difference in rows;
             // hour 3 has Kesinti/Outage; hour 4 has —.
             await expect(
                 page.locator(".comparison-hours-section > p.fine"),
-            ).toHaveText(copy.smallNumbers);
+            ).toHaveCount(0);
             const hourRows = page.locator(".comparison-hours tbody tr");
             await expect(hourRows).toHaveCount(4);
             await expect(
@@ -806,7 +813,7 @@ for (const language of ["en", "tr"] as const) {
         await expect(scores).toHaveText(tr ? ["50", "%3,1"] : ["50", "3.1%"]);
         await expect(
             page.locator(".comparison-list-table thead th"),
-        ).toHaveText(tr ? ["Tarih", "Pyracast"] : ["Date", "Pyracast"]);
+        ).toHaveText(tr ? ["Tarih", "Tahmin"] : ["Date", "Forecast"]);
         expect(
             await page.evaluate(() => document.documentElement.scrollWidth),
         ).toBeLessThanOrEqual(390);

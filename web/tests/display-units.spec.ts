@@ -394,8 +394,6 @@ for (const { language, width, height } of MATRIX) {
                     start_date: "2026-11-08",
                     end_date: "2026-11-09",
                     evaluated_at: "2026-11-10T10:00:00Z",
-                    forecast_times: [],
-                    forecast_time: null,
                     comparison_interval_minutes: 60,
                     requested_days: 2,
                     compared_days: 2,
@@ -486,7 +484,7 @@ for (const { language, width, height } of MATRIX) {
         await expect(rangeCard).toContainText(tr ? "%1,8" : "1.8%");
         const dailySection = page.locator("section.comparison-list");
         await expect(dailySection).toContainText(
-            tr ? "Hata / üretim" : "Error / production",
+            tr ? "Hata / üretim" : "Error / output",
         );
         await expect(dailySection).not.toContainText("MWh");
         await expect(rangeCard).not.toContainText(/\bkW\b/);
@@ -1466,8 +1464,6 @@ test("P11c live Comparison precision transition suppresses stale rounded figures
         start_date: "2026-11-09",
         end_date: "2026-11-09",
         evaluated_at: "2026-11-10T10:00:00Z",
-        forecast_times: [],
-        forecast_time: null,
         comparison_interval_minutes: 60 as const,
         requested_days: 1,
         compared_days: 1,
@@ -1769,8 +1765,6 @@ test("R3/V2 comparison bounds mismatch recovery when /sites/ lags behind /perfor
                 start_date: "2026-11-09",
                 end_date: "2026-11-09",
                 evaluated_at: "2026-11-10T10:00:00Z",
-                forecast_times: [],
-                forecast_time: null,
                 comparison_interval_minutes: 60,
                 requested_days: 1,
                 compared_days: 1,
@@ -1856,8 +1850,6 @@ test("comparison mismatch recovery surfaces performance read failures before rec
         start_date: "2026-11-09",
         end_date: "2026-11-09",
         evaluated_at: "2026-11-10T10:00:00Z",
-        forecast_times: [],
-        forecast_time: null,
         comparison_interval_minutes: 60,
         requested_days: 1,
         compared_days: 1,

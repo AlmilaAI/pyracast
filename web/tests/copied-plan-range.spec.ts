@@ -62,13 +62,13 @@ function range(ownDays: number) {
 for (const { language, plan, allDays, someDays } of [
     {
         language: "en",
-        plan: "First KGÜP",
+        plan: "KGÜP",
         allDays: "KGÜP matches the rounded Pyracast forecast on 3 of 3 days.",
         someDays: "KGÜP matches the rounded Pyracast forecast on 2 of 3 days.",
     },
     {
         language: "tr",
-        plan: "İlk KGÜP",
+        plan: "KGÜP",
         allDays:
             "KGÜP, 3 günün 3 gününde yuvarlanmış Pyracast tahminiyle aynı.",
         someDays:
@@ -91,8 +91,8 @@ for (const { language, plan, allDays, someDays } of [
 
             await page.goto(address);
             await expect(overview.getByRole("rowheader")).toHaveText([
-                "Pyracast",
-                plan,
+                /Pyracast/,
+                /EPİAŞ/,
             ]);
             await expect(marked).toHaveCount(0);
             await expect(overview.getByText(allDays)).toBeVisible();
@@ -108,7 +108,7 @@ for (const { language, plan, allDays, someDays } of [
             await page.goto(address);
             await expect(overview.getByText(someDays)).toBeVisible();
             await expect(
-                overview.getByRole("rowheader", { name: plan, exact: true }),
+                overview.getByRole("rowheader", { name: `${plan} EPİAŞ` }),
             ).toBeVisible();
             await expect(marked).toHaveCount(1);
             await expect(marked).toContainText("Pyracast");

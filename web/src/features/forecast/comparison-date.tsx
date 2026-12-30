@@ -22,7 +22,7 @@ export function ComparisonDate({
     date,
     includeYear,
     provisional,
-    calculatedAfterwards,
+    modelForecast,
     provisionalForecast,
     sameAsForecast,
     comparedPart,
@@ -30,7 +30,7 @@ export function ComparisonDate({
     date: string;
     includeYear: boolean;
     provisional: boolean;
-    calculatedAfterwards: boolean;
+    modelForecast: boolean;
     provisionalForecast: boolean;
     sameAsForecast: boolean;
     comparedPart?: string;
@@ -53,9 +53,7 @@ export function ComparisonDate({
         <>
             <time dateTime={date}>{label}</time>
             {provisional && <span className="fine"> {t("provisional")}</span>}
-            {calculatedAfterwards && (
-                <div className="fine">{t("calculated_afterwards")}</div>
-            )}
+            {modelForecast && <div className="fine">{t("names.model")}</div>}
             {comparedPart && <div className="fine">{comparedPart}</div>}
             {sameAsForecast && (
                 <div className="fine">{t("same_as_forecast")}</div>

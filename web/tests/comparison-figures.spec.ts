@@ -1,8 +1,8 @@
 import { expect, test } from "@playwright/test";
 import {
-    calculatedAfterwardsRange,
     comparedQuarterHours,
     comparisonForecastTotal,
+    modelForecastDays,
     provisionalRange,
     type ComparisonDayData,
 } from "../src/features/forecast/comparison-figures";
@@ -71,45 +71,25 @@ test("provisional production in the middle, on every day or nowhere names no fir
     ).toEqual({ kind: "none" });
 });
 
-test("days calculated afterwards are said once up to the last of them", () => {
-    const forecast = (
-        date: string,
-        calculatedAfterwards: boolean,
+test("only the days that count are counted as model forecasts", () => {
+    const day = (
+        forecast_name: ComparisonDayData["forecast_name"],
+        plan_state: ComparisonDayData["plan_state"],
+        compared_intervals = 1,
     ): ComparisonDayData => ({
         ...base,
-        date,
-        forecast_slot_at: `${date}T05:40:00Z`,
-        forecast_calculated_afterwards: calculatedAfterwards,
+        forecast_name,
+        plan_state,
+        compared_intervals,
     });
-    const [first, second, third] = ["2026-11-08", "2026-11-09", "2026-11-10"];
-    const withoutForecast = missingPerformanceDay(
-        "2026-11-11",
-        "forecast_not_available",
-    );
-    expect(
-        calculatedAfterwardsRange([
-            forecast(first, true),
-            forecast(second, true),
-            forecast(third, false),
-        ]),
-    ).toEqual({ kind: "until", date: second });
-    expect(
-        calculatedAfterwardsRange([
-            forecast(first, true),
-            forecast(second, true),
-            withoutForecast,
-        ]),
-    ).toEqual({ kind: "all" });
-    expect(
-        calculatedAfterwardsRange([
-            forecast(first, true),
-            forecast(second, false),
-            forecast(third, true),
-        ]),
-    ).toEqual({ kind: "scattered" });
-    expect(
-        calculatedAfterwardsRange([forecast(first, false), withoutForecast]),
-    ).toEqual({ kind: "none" });
+    const days = [
+        day("model", "paired"),
+        day("model", "missing"),
+        day("model", "missing", 0),
+        day("plan", "paired"),
+    ];
+    expect(modelForecastDays({ days, plan_state: "paired" })).toBe(1);
+    expect(modelForecastDays({ days, plan_state: "missing" })).toBe(2);
 });
 
 test("an hour adds up its daylight quarters and keeps a missing one and a stopped one apart", () => {

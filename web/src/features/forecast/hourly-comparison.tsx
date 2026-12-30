@@ -16,7 +16,9 @@ import {
     comparedQuarterHours,
     type ComparisonDayData,
     type ComparisonInterval,
+    type Performance,
 } from "./comparison-figures";
+import { useComparisonNames } from "./comparison-names";
 import { MissingCell } from "./comparison-scores";
 import { HourToggle } from "./hour-toggle";
 import { worstScoredInterval, type WorstInterval } from "./worst-interval";
@@ -286,6 +288,7 @@ function QuarterHourRows({
 
 type HourlyComparisonProps = {
     day: ComparisonDayData;
+    beside: Performance["beside"];
     intervalMinutes: number;
     timezone: string;
     headingLevel: "h3" | "h4";
@@ -293,6 +296,7 @@ type HourlyComparisonProps = {
 
 function HourlyComparisonBody({
     day,
+    beside,
     intervalMinutes,
     timezone,
     headingLevel,
@@ -300,6 +304,7 @@ function HourlyComparisonBody({
     const t = useTranslations("ForecastPerformance");
     const format = useFormat();
     const units = usePlantUnits();
+    const names = useComparisonNames();
     const Heading = headingLevel;
     const rows = day.hours;
     const groups =
@@ -396,8 +401,10 @@ function HourlyComparisonBody({
                   time: planMatch.forecast_time,
                   count: day.compared_intervals,
               });
-    const hasDifferences = rows.some(
-        (row) => row.forecast_error_mwh != null || row.plan_error_mwh != null,
+    const small = showPlanColumns && (
+        <span className="comparison-hour-difference">
+            {t("small_difference")}
+        </span>
     );
     const label = t("hours_heading", { unit: units.energy });
     const clock = format.intervals(
@@ -431,15 +438,6 @@ function HourlyComparisonBody({
             {planMatchText && (
                 <p className="comparison-plan-match">{planMatchText}</p>
             )}
-            {hasDifferences && (
-                <p className="fine">
-                    {t(
-                        showPlanColumns
-                            ? "small_numbers_note"
-                            : "difference_note",
-                    )}
-                </p>
-            )}
             {worst && (
                 <WorstJumpBanner
                     worst={worst}
@@ -457,9 +455,15 @@ function HourlyComparisonBody({
                         <tr>
                             <th scope="col">{t("hour")}</th>
                             <th scope="col">{t("actual")}</th>
-                            <th scope="col">{t("pyracast")}</th>
                             <th scope="col">
-                                {showPlanColumns ? t("kgup") : t("difference")}
+                                {names.forecast(day.forecast_name)}
+                                {small}
+                            </th>
+                            <th scope="col">
+                                {showPlanColumns
+                                    ? names.beside(beside)
+                                    : t("difference")}
+                                {small}
                             </th>
                         </tr>
                     </thead>

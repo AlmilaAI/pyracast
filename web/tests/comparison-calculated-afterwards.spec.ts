@@ -10,27 +10,29 @@ import { expect, test } from "./support/test";
 
 const first = "2026-11-09";
 const second = "2026-11-10";
+const dates = [first, second, methodDate];
 const range = `${plantPath}/production/?view=comparison&start=${first}&end=${methodDate}`;
 const words = {
     en: {
-        mark: "Calculated afterwards",
-        time: "Forecast time:",
+        model: "Model forecast",
+        live: "Forecast",
         days: "3 days · 3 hours",
-        until: "calculated afterwards up to 10 Nov 2026",
+        counted: (count: number) =>
+            `${count} ${count === 1 ? "day" : "days"} model forecast`,
         provisional: "production provisional since 11 Nov 2026",
         back: "Back to days",
     },
     tr: {
-        mark: "Sonradan hesaplandı",
-        time: "Tahmin saati:",
+        model: "Model tahmini",
+        live: "Tahmin",
         days: "3 gün · 3 saat",
-        until: "10 Kasım 2026 tarihine kadar sonradan hesaplandı",
+        counted: (count: number) => `${count} gün model tahmini`,
         provisional: "11 Kasım 2026 tarihinden beri üretim geçici",
         back: "Günlere dön",
     },
 } as const;
 
-function comparedDays(calculatedAfterwards: readonly string[]) {
+function comparedDays(modelDays: readonly string[]) {
     const base = hourlyComparison();
     return {
         ...base,
@@ -39,11 +41,16 @@ function comparedDays(calculatedAfterwards: readonly string[]) {
         requested_days: 3,
         compared_days: 3,
         compared_intervals: 3,
-        days: [first, second, methodDate].map((date) => ({
+        forecast_name:
+            modelDays.length === 3 ? ("model" as const) : ("forecast" as const),
+        days: dates.map((date) => ({
             ...base.days[1]!,
             date,
+            forecast_name: modelDays.includes(date)
+                ? ("model" as const)
+                : ("forecast" as const),
             forecast_slot_at: "2026-11-08T05:40:00Z",
-            forecast_calculated_afterwards: calculatedAfterwards.includes(date),
+            forecast_calculated_afterwards: modelDays.includes(date),
             provisional_production:
                 date === methodDate ? ("all" as const) : ("none" as const),
             compared_intervals: 1,
@@ -54,60 +61,49 @@ function comparedDays(calculatedAfterwards: readonly string[]) {
 
 for (const language of ["en", "tr"] as const) {
     const copy = words[language];
-    for (const { name, days, line, rows } of [
-        { name: "no day", days: [], line: [], rows: 0 },
-        {
-            name: "every day",
-            days: [first, second, methodDate],
-            line: [copy.mark],
-            rows: 0,
-        },
-        {
-            name: "the days up to one",
-            days: [first, second],
-            line: [copy.until],
-            rows: 0,
-        },
-        {
-            name: "a day between live ones",
-            days: [second],
-            line: [],
-            rows: 1,
-        },
-    ]) {
-        test(`Comparison marks ${name} as calculated afterwards in ${language}`, async ({
+    for (const days of [[], [second], [first, second], dates]) {
+        test(`Comparison names ${days.length} of 3 days model forecasts in ${language}`, async ({
             page,
         }) => {
             await mockHourlyComparison(page, language, "viewer", () =>
                 comparedDays(days),
             );
+            const every = days.length === dates.length;
+            const mixed = days.length > 0 && !every;
             for (const width of [390, 1280]) {
                 await page.setViewportSize({ width, height: 844 });
                 await page.goto(range);
                 await expect(page.locator(".comparison-coverage")).toHaveText(
-                    [copy.days, ...line, copy.provisional].join(" · "),
+                    [
+                        copy.days,
+                        ...(mixed ? [copy.counted(days.length)] : []),
+                        copy.provisional,
+                    ].join(" · "),
                 );
+                await expect(
+                    page.locator(".comparison-list-table thead th").nth(1),
+                ).toHaveText(every ? copy.model : copy.live);
                 await expect(
                     page
                         .locator(".comparison-list-table tbody")
-                        .getByText(copy.mark),
-                ).toHaveCount(rows);
-                const heading = page.locator(".comparison-day-heading");
-                for (const date of [first, second, methodDate]) {
+                        .getByText(copy.model),
+                ).toHaveCount(mixed ? days.length : 0);
+                for (const date of dates) {
                     await page
                         .locator(".comparison-date-button")
                         .filter({ has: page.locator(`[datetime="${date}"]`) })
                         .click();
+                    const opened = page.locator(".comparison-day");
                     await expect(
-                        heading.locator(`h3 [datetime="${date}"]`),
+                        opened.locator(`h3 [datetime="${date}"]`),
                     ).toBeVisible();
-                    const afterwards = days.includes(date);
-                    await expect(heading.locator(".tag")).toHaveText(
-                        afterwards ? [copy.mark] : [],
-                    );
-                    await expect(heading.getByText(copy.time)).toHaveCount(
-                        afterwards ? 0 : 1,
-                    );
+                    const name = days.includes(date) ? copy.model : copy.live;
+                    await expect(
+                        opened.locator(".comparison-error-card tbody th"),
+                    ).toContainText(name);
+                    await expect(
+                        opened.locator(".comparison-hours thead th").nth(2),
+                    ).toHaveText(name);
                     if (width === 390)
                         await page
                             .getByRole("button", { name: copy.back })

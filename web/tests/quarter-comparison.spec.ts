@@ -214,10 +214,10 @@ for (const language of ["en", "tr"] as const) {
         await page.goto(`${comparison}&start=2026-11-10&end=${methodDate}`);
         await expect(
             page.locator(".comparison-list-table thead th"),
-        ).toHaveText(tr ? ["Tarih", "Pyracast"] : ["Date", "Pyracast"]);
+        ).toHaveText(tr ? ["Tarih", "Tahmin"] : ["Date", "Forecast"]);
         await expect(
             page.locator(".comparison-list").getByRole("heading"),
-        ).toHaveText(tr ? "Hata / üretim" : "Error / production");
+        ).toHaveText(tr ? "Hata / üretim" : "Error / output");
         await expect(page.locator(".comparison-coverage")).toHaveText(
             tr ? "2 gün · 8 çeyrek saat" : "2 days · 8 quarter hours",
         );
@@ -357,15 +357,6 @@ for (const language of ["en", "tr"] as const) {
             number("50.0"),
             number("+10.0"),
         ]);
-        await expect(
-            page.getByText(
-                tr
-                    ? "Fark: tahmin − gerçekleşen."
-                    : "Difference: forecast − actual.",
-                { exact: true },
-            ),
-        ).toBeVisible();
-
         const hour = page.getByRole("button", { name: "10:00–11:00" });
         await hour.click();
         await expect(hour).toHaveAttribute("aria-expanded", "true");

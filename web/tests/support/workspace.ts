@@ -89,10 +89,45 @@ const DISPLAY_UNIT_SCHEMAS = new Set<keyof Schemas>([
     "PlantDaysOutput",
 ]);
 
+type Named = Pick<
+    Mock<Schemas["PerformanceDay"]>,
+    "forecast_name" | "plan_state" | "forecast_calculated_afterwards"
+>;
+
+const nameOf = (score: Named) =>
+    score.forecast_calculated_afterwards
+        ? ("model" as const)
+        : (score.plan_state ?? "none") === "none"
+          ? ("forecast" as const)
+          : ("plan" as const);
+
+/** The names of a comparison without a market choice, where a spec does not set its own. */
+function namedComparison(
+    value: Mock<Schemas["PerformanceOutput"]>,
+): Mock<Schemas["PerformanceOutput"]> {
+    const { days, months } = value;
+    const named = <T extends Named>(score: T) => ({
+        forecast_name: nameOf(score),
+        ...score,
+    });
+    return {
+        gate: null,
+        gates: [],
+        beside: nameOf(value) === "plan" ? "plan" : null,
+        ...named(value),
+        ...(days && { days: days.map(named) }),
+        ...(months && { months: months.map(named) }),
+    };
+}
+
 export const answer = <K extends keyof Schemas>(
     schema: K,
     value: Mock<Schemas[K]>,
 ): Mock<Schemas[K]> => {
+    if (schema === "PerformanceOutput")
+        value = namedComparison(
+            value as Mock<Schemas["PerformanceOutput"]>,
+        ) as Mock<Schemas[K]>;
     if (
         DISPLAY_UNIT_SCHEMAS.has(schema) &&
         value &&
@@ -114,6 +149,7 @@ export function missingPerformanceDay(
     return {
         date,
         reason,
+        forecast_name: "forecast",
         forecast_slot_at: null,
         forecast_updated_at: null,
         forecast_calculated_afterwards: false,

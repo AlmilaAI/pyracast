@@ -79,23 +79,8 @@ export function comparedQuarterHours(
     }));
 }
 
-export type MarkedRange =
-    | { kind: "none" | "all" | "scattered" }
-    | { kind: "since" | "until"; date: string };
-
-/** Where the marked days lie: since a day up to the last one, or from the first one until a day. */
-function markedRange(
-    days: readonly ComparisonDayData[],
-    isMarked: (day: ComparisonDayData) => boolean,
-    direction: "since" | "until",
-): MarkedRange {
-    const ordered = direction === "since" ? days : days.toReversed();
-    const index = ordered.findIndex(isMarked);
-    const edge = ordered[index];
-    if (!edge) return { kind: "none" };
-    if (!ordered.slice(index).every(isMarked)) return { kind: "scattered" };
-    return index === 0 ? { kind: "all" } : { kind: direction, date: edge.date };
-}
+type MarkedRange =
+    { kind: "none" | "all" | "scattered" } | { kind: "since"; date: string };
 
 const isProvisional = (day: ComparisonDayData) =>
     day.provisional_production !== "none";
@@ -108,15 +93,24 @@ export function provisionalRange(
             isProvisional(day) ||
             day.hours.some((hour) => hour.actual_energy_mwh != null),
     );
-    return markedRange(produced, isProvisional, "since");
+    const index = produced.findIndex(isProvisional);
+    const first = produced[index];
+    if (!first) return { kind: "none" };
+    if (!produced.slice(index).every(isProvisional))
+        return { kind: "scattered" };
+    return index === 0 ? { kind: "all" } : { kind: "since", date: first.date };
 }
 
-export function calculatedAfterwardsRange(
-    days: readonly ComparisonDayData[],
-): MarkedRange {
-    return markedRange(
-        days.filter((day) => day.forecast_slot_at != null),
-        (day) => day.forecast_calculated_afterwards,
-        "until",
-    );
+/** Of the days the period counts, those with a model forecast. */
+export function modelForecastDays({
+    days,
+    plan_state,
+}: Pick<Performance, "days" | "plan_state">) {
+    return days.filter(
+        (day) =>
+            day.forecast_name === "model" &&
+            (plan_state === "paired"
+                ? day.plan_state === "paired"
+                : day.compared_intervals > 0),
+    ).length;
 }

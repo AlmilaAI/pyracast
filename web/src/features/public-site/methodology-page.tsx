@@ -269,24 +269,15 @@ export function MethodologyPage() {
                                         protocol.
                                     </li>
                                     <li>
-                                        <strong>
-                                            Automatic Comparison in the app:
-                                        </strong>{" "}
-                                        When multiple eligible live forecasts
-                                        qualify (made before delivery-day first
-                                        daylight, and strictly before D-1 15:30
-                                        when paired with an official Turkish
-                                        schedule), automatic Comparison can
-                                        choose the one with the smallest
-                                        absolute error against measured output
-                                        on common scored intervals. That choice
-                                        happens after production is known. For
-                                        example, in our home-page 13:00 demo,
-                                        6.9 MWh forecast against 2.1 MWh output
-                                        misses by 4.8 MWh; the screen ranks
-                                        candidates on the sum across scored
-                                        intervals. It can differ from the KGÜP
-                                        forecast.
+                                        <strong>Comparison in the app</strong>{" "}
+                                        shows the KGÜP forecast by default. A
+                                        plant can also choose its day-ahead
+                                        forecast, the last one before 12:30 the
+                                        day before, or its intraday forecast,
+                                        the last one an hour before each
+                                        delivery hour. The clock chooses the
+                                        forecast, never the result. Recorded
+                                        outages are applied to it.
                                     </li>
                                     <li>
                                         <strong>

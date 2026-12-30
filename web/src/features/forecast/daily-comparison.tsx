@@ -19,6 +19,7 @@ import {
     type ComparisonDayData,
     type Performance,
 } from "./comparison-figures";
+import { useComparisonNames } from "./comparison-names";
 import { ShareCells } from "./comparison-scores";
 
 const PAGE_SIZE = 30;
@@ -44,7 +45,6 @@ export function DailyComparison({
     scope,
     data,
     markProvisional,
-    markCalculatedAfterwards,
     caption,
     selectedDay,
     onChooseDay,
@@ -53,7 +53,6 @@ export function DailyComparison({
     scope: PlantScope;
     data: Performance;
     markProvisional: boolean;
-    markCalculatedAfterwards: boolean;
     caption: string;
     selectedDay?: string;
     onChooseDay: (day: string) => void;
@@ -61,6 +60,7 @@ export function DailyComparison({
 }) {
     const t = useTranslations("ForecastPerformance");
     const reason = useComparisonReason();
+    const names = useComparisonNames();
     const tableId = useId();
     const heading = useRef<HTMLHeadingElement>(null);
     const reveal = useRef<{ day: string; focus: boolean } | null>(null);
@@ -169,7 +169,7 @@ export function DailyComparison({
         if (!(day.score_intervals ?? day.compared_intervals)) {
             return (
                 <td colSpan={showPlan ? 2 : 1} className="fine">
-                    {reason(day.reason)}
+                    {reason(day.reason, day.forecast_name)}
                 </td>
             );
         }
@@ -224,8 +224,14 @@ export function DailyComparison({
                         <thead>
                             <tr>
                                 <th scope="col">{t("date")}</th>
-                                <th scope="col">{t("pyracast")}</th>
-                                {showPlan && <th scope="col">{t("kgup")}</th>}
+                                <th scope="col">
+                                    {names.forecast(data.forecast_name)}
+                                </th>
+                                {showPlan && (
+                                    <th scope="col">
+                                        {names.beside(data.beside)}
+                                    </th>
+                                )}
                             </tr>
                         </thead>
                         <tbody>
@@ -242,9 +248,10 @@ export function DailyComparison({
                                             date={day.date}
                                             includeYear={includeYear}
                                             provisional={provisional}
-                                            calculatedAfterwards={
-                                                markCalculatedAfterwards &&
-                                                day.forecast_calculated_afterwards
+                                            modelForecast={
+                                                data.forecast_name !==
+                                                    "model" &&
+                                                day.forecast_name === "model"
                                             }
                                             provisionalForecast={
                                                 day.provisional_record_days !=
@@ -314,6 +321,7 @@ export function DailyComparison({
                 <ComparisonDay
                     scope={scope}
                     day={selected}
+                    beside={data.beside}
                     intervalMinutes={data.comparison_interval_minutes}
                     timezone={data.timezone}
                     heading={heading}
