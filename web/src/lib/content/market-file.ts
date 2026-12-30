@@ -15,6 +15,41 @@ export const isRate = (code: string) =>
         code,
     );
 
+// Every rate this version calculates with, with its unit in src/pyracast/market_rules/catalog.py.
+const knownRates = new Map<string, MarketRule["unit"] | "choice">([
+    ["imbalance.formula", "choice"],
+    ["imbalance.lowPriceThreshold", "TL/MWh"],
+    ["imbalance.lowPriceBase", "TL/MWh"],
+    ["imbalance.ceilingStep", "ratio"],
+    ["imbalance.groupLimit", "ratio"],
+    ["imbalance.k.deficit", "ratio"],
+    ["imbalance.l.deficit", "ratio"],
+    ["imbalance.k.surplus", "ratio"],
+    ["imbalance.l.surplus", "ratio"],
+    ["imbalance.k.balanced", "ratio"],
+    ["imbalance.l.balanced", "ratio"],
+    ["market.priceFloor", "TL/MWh"],
+    ["market.priceCeiling", "TL/MWh"],
+    ["yekdem.solarJ", "ratio"],
+    ["balancing.quarterHour", "minutes"],
+    ["kupst.priceFloor", "TL/MWh"],
+    ["kupst.tolerance.licensed", "ratio"],
+    ["kupst.coefficient.licensed", "ratio"],
+    ["kupst.manyFaults", "count"],
+    ["kupst.coefficient.licensedManyFaults", "ratio"],
+    ["kupst.tolerance.storage", "ratio"],
+    ["kupst.coefficient.storage", "ratio"],
+    ["kupst.tolerance.unlicensedTransmission", "ratio"],
+    ["kupst.coefficient.unlicensedTransmission", "ratio"],
+    ["kupst.tolerance.unlicensedDistribution", "ratio"],
+    ["kupst.coefficient.unlicensedDistribution", "ratio"],
+    ["kupst.coefficient.aggregatorGroup", "ratio"],
+    ["kupst.tolerance.wind", "ratio"],
+    ["kupst.tolerance.consumptionOfCategories", "ratio"],
+    ["kupst.tolerance.otherConsumption", "ratio"],
+    ["kupst.coefficient.consumption", "ratio"],
+]);
+
 const day = z.string().refine(isIsoDay);
 const decision = z.object({
     firstDay: day,
@@ -26,13 +61,7 @@ const decision = z.object({
     }),
     article: z.string().min(1),
     isFinal: z.boolean(),
-    values: z.record(
-        z.string().refine(isRate),
-        z.tuple([
-            z.string().nullable(),
-            z.enum(["ratio", "count", "minutes", "TL/MWh", "choice"]),
-        ]),
-    ),
+    values: z.record(z.string(), z.tuple([z.string().nullable(), z.string()])),
 });
 const snapshot = z.object({
     revision: z.int().positive(),
@@ -40,11 +69,35 @@ const snapshot = z.object({
     decisions: z.array(decision).min(1),
 });
 
+function meaning(
+    code: string,
+    raw: string,
+    printed: string,
+): Pick<MarketRule, "formula" | "unit" | "value"> | null {
+    const unit = knownRates.get(code);
+    if (!unit || unit !== printed) throw new Error("Invalid unit");
+    if (unit === "choice") {
+        if (raw === "plain") return { formula: raw, value: 0, unit: "count" };
+        if (raw === "stepped") return { formula: raw, value: 1, unit: "count" };
+        return null;
+    }
+    if (
+        !/^\d{1,8}(?:\.\d{1,6})?$/.test(raw) ||
+        (unit === "ratio" && Number(raw) > 1)
+    )
+        throw new Error("Invalid rate");
+    return { value: Number(raw), unit };
+}
+
+// The file can come from a newer release. A rate this one does not know is skipped, a formula it does
+// not know ends the known one. A known rate that cannot be read refuses the file: without it an
+// amount could be wrong instead of missing.
 export function marketRates(input: unknown): MarketRuleBook {
     const { decisions, checksum } = snapshot.parse(input);
     if (
-        createHash("sha256").update(JSON.stringify(decisions)).digest("hex") !==
-        checksum
+        createHash("sha256")
+            .update(JSON.stringify((input as { decisions: unknown }).decisions))
+            .digest("hex") !== checksum
     )
         throw new Error("Damaged market register");
     const lines = new Map<string, Map<string, MarketRule | null>>();
@@ -57,40 +110,24 @@ export function marketRates(input: unknown): MarketRuleBook {
         values,
     } of decisions) {
         for (const [code, [raw, unit]] of Object.entries(values)) {
+            if (!knownRates.has(code)) continue;
             const dates =
                 lines.get(code) ?? new Map<string, MarketRule | null>();
             lines.set(code, dates);
-            if (raw === null) {
-                dates.set(firstDay, null);
-                continue;
-            }
-            const citation = {
-                validFrom: firstDay,
-                market: "TR" as const,
-                sourceId,
-                source,
-                article,
-                isFinal,
-                appliesTo: code,
-            };
-            if (code === "imbalance.formula") {
-                if (unit !== "choice" || (raw !== "plain" && raw !== "stepped"))
-                    throw new Error("Unknown imbalance formula");
-                dates.set(firstDay, {
-                    ...citation,
-                    formula: raw,
-                    value: raw === "plain" ? 0 : 1,
-                    unit: "count",
-                });
-            } else {
-                if (
-                    unit === "choice" ||
-                    !/^\d{1,8}(?:\.\d{1,6})?$/.test(raw) ||
-                    (unit === "ratio" && Number(raw) > 1)
-                )
-                    throw new Error("Invalid rate");
-                dates.set(firstDay, { ...citation, value: Number(raw), unit });
-            }
+            const read = raw === null ? null : meaning(code, raw, unit);
+            dates.set(
+                firstDay,
+                read && {
+                    validFrom: firstDay,
+                    market: "TR" as const,
+                    sourceId,
+                    source,
+                    article,
+                    isFinal,
+                    appliesTo: code,
+                    ...read,
+                },
+            );
         }
     }
     const rules: MarketRuleBook = {};
