@@ -119,7 +119,6 @@ from .clock_evidence import ClockMask, Sun, clock_mask
 from .gate import HOUR, cycle_at, history_candidates, horizons, slot_day
 from .models import RetrospectiveRequest
 from .part_out import LossesOnDays
-from .price_stops import days_with_limit
 from .standing_hours import LeftOut, stood_hours, without_hours
 
 # Recorded together; an issue made before them holds neither and reads outages by receipt time.
@@ -753,6 +752,9 @@ class SharedWork:
 
     def has_price_limit(self, plant: Plant, day: date, known_at: datetime) -> bool:
         """Whether the plant would be called on the day at a low price."""
+        # The method itself loads without the market rules that the prices are checked against.
+        from .price_stops import days_with_limit
+
         key = plant.pk, known_at, day
         if key not in self._price_limits:
             days = [day - n * timedelta(days=1) for n in range(self.price_limits_read)]

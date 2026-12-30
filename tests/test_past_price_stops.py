@@ -17,7 +17,7 @@ from pyracast.background.failures import BACK_OFF, Deferrals
 from pyracast.incidents.evidence import select_incidents
 from pyracast.incidents.models import IncidentRevision, PlantIncident
 from pyracast.incidents.operations import create_incidents, finish_incident
-from pyracast.method_forecasts import inputs, price_stop_past, price_stop_runtime
+from pyracast.method_forecasts import price_stop_past, price_stop_runtime, price_stops
 from pyracast.method_forecasts.forecast_update_scope import assess_plant_calls
 from pyracast.method_forecasts.inputs import Prepared, prepare, recorded_call
 from pyracast.method_forecasts.price_stop_past import enter_past_price_stops
@@ -366,7 +366,7 @@ def test_stops_teach_the_forecast_that_no_limit_protects(
 
     # What was made is read again as it was, whatever the rule would say by now.
     issue = live(facts, 7, prepared)
-    monkeypatch.setattr(inputs, "days_with_limit", MagicMock(side_effect=AssertionError))
+    monkeypatch.setattr(price_stops, "days_with_limit", MagicMock(side_effect=AssertionError))
     assert standing(recorded_call(issue).prepare()) == learnt
 
 
