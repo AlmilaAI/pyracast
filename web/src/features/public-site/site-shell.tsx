@@ -66,18 +66,22 @@ function languageSwitch(
             target,
         };
     }
+    if (languageHref) {
+        return {
+            href: languageHref,
+            label: target === "tr" ? "Türkçe" : "English",
+            target,
+        };
+    }
     if (translatedPages.has(page)) {
         return {
-            href:
-                languageHref ??
-                `${publicPath(target, page as PublicPage)}?language=${target}`,
+            href: `${publicPath(target, page as PublicPage)}?language=${target}`,
             label: target === "tr" ? "Türkçe" : "English",
             target,
         };
     }
     return {
-        href:
-            languageHref ?? `${publicPath(target, "home")}?language=${target}`,
+        href: `${publicPath(target, "home")}?language=${target}`,
         label: target === "tr" ? "Türkçe ana sayfa" : "English homepage",
         target,
     };

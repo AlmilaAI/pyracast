@@ -1,0 +1,15 @@
+{
+    "title": "30 gün yan yana görün",
+    "intro": "Sizin tahmininizi ve Pyracast tahminini kendi Excel dosyanızda karşılaştırın. Veri paylaşmazsınız.",
+    "downloadLabel": "Excel dosyasını indirin",
+    "step1": "Sizin tahmininizi, Pyracast tahminini ve üretimi saatine göre yapıştırın.",
+    "step2": "Sonuç sayfasında toplam hatayı, daha yakın günleri ve grafiği görün.",
+    "step3Prefix": "Deneme istemek için ",
+    "step3Link": "iletişime geçin",
+    "step3Suffix": ".",
+    "fairness": "İki tahminin de aynı saatten önce elinizde olan hâlini kullanın.",
+    "guideTrLabel": "Nasıl ölçüyoruz?",
+    "guideFallbackLabel": "Nasıl ölçüyoruz? (İngilizce)",
+    "previewCaption": "Örnek Sonuç sayfası (sentetik veri).",
+    "previewAlt": "Sentetik verilerle doldurulmuş Sonuç sayfası: toplam mutlak hata, üretime oranı, daha yakın olunan günler ve 30 günlük grafik."
+}
