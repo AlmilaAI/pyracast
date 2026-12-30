@@ -285,13 +285,11 @@ export function methodComparison() {
 
 export function hourlyComparison(): HourlyAnswer {
     // Named again by what a spec changes: see `answer`.
-    const {
-        gate: _gate,
-        gates: _gates,
-        beside: _beside,
-        forecast_name: _name,
-        ...base
-    } = methodComparison();
+    const base: Mock<Schemas["PerformanceOutput"]> = { ...methodComparison() };
+    delete base.gate;
+    delete base.gates;
+    delete base.beside;
+    delete base.forecast_name;
     const earlier = "2026-11-10";
     const hours = [
         [1, null],

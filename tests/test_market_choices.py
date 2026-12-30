@@ -493,4 +493,5 @@ def test_many_days_of_many_rounds_cost_no_more_queries_than_one(
             )
         assert (shown.gate, shown.compared_days) == (gate, -offsets[0])
         counts.append(len(captured))
-    assert counts[0] == counts[1] <= 8
+    # A plant with a filed plan reads its links and its hours besides what every plant reads.
+    assert counts[0] == counts[1] <= 9
