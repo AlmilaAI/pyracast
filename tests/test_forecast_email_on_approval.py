@@ -5,7 +5,7 @@ from typing import Any
 
 import pytest
 from allauth.account.models import EmailAddress
-from django.conf import LazySettings
+from django.conf import LazySettings, settings
 from django.core.mail import EmailMultiAlternatives
 from django.test import Client, override_settings
 from django.urls import reverse
@@ -523,3 +523,59 @@ def test_a_later_approval_mail_tells_the_state_of_the_forecast_email(
     assert "switched on" not in message.body
     assert ("Choose who receives the forecast email." in message.body) is creator_left
     assert ("There is nothing for you to do." in message.body) is not creator_left
+    html = str(message.alternatives[0][0])
+    approval_target = (
+        f"{settings.PYRACAST_PUBLIC_ORIGIN}/app/w/{system.tenant.pk}"
+        f"/plants/{system.region.pk}/forecast/?from=approval"
+    )
+    if creator_left:
+        assert f'<a href="{approval_target}"' in html
+        assert "settings/?view=reminders" in message.body
+        assert approval_target not in message.body
+    else:
+        assert f"Open plant: {approval_target}" in message.body
+        assert f'href="{approval_target}"' in html
+        assert "<h1 " in html
+        assert f'<a href="{approval_target}"' not in html.split("</h1>", 1)[0]
+
+
+@override_settings(PYRACAST_PUBLIC_ORIGIN=ORIGIN)
+def test_approval_html_title_escapes_plant_name_and_preserves_blocked_forecast_link(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    system = registered(language="en")
+    plant = Plant.objects.get(region=system.region)
+    plant.name = "A & <B> Solar"
+    plant.save(update_fields=["name"])
+    approve(system)
+
+    # Task-only approval links the HTML title; plain text keeps only the task URL.
+    monkeypatch.setattr(event_messages, "plant_forecast_reasons", lambda _p: ())
+    mail_row = OutboundMail.objects.get(kind=OutboundMailKind.PLANT_APPROVED)
+    message = compose_event_mail(mail_row)
+    assert isinstance(message, EmailMultiAlternatives)
+    approval_link = (
+        f"{ORIGIN}/app/w/{system.tenant.pk}/plants/{system.region.pk}/forecast/?from=approval"
+    )
+    html = str(message.alternatives[0][0])
+    expected_link = (
+        f'<a href="{approval_link}" style="color:#172b36;text-decoration:underline;">'
+        "A &amp; &lt;B&gt; Solar is approved</a>"
+    )
+    assert expected_link in html
+    assert approval_link not in message.body
+    assert message.body.count("https://") == 1
+
+    # Blocked forecast explanation preserves plain forecast/ destination without approval hint.
+    monkeypatch.setattr(
+        event_messages,
+        "plant_forecast_reasons",
+        lambda _p: (
+            ForecastReason(ForecastWaitCode.EXPORT_LIMIT_ZERO, first_day=date(2026, 1, 1)),
+        ),
+    )
+    blocked = compose_event_mail(mail_row)
+    assert isinstance(blocked, EmailMultiAlternatives)
+    assert "?from=approval" not in blocked.body
+    assert "?from=approval" not in str(blocked.alternatives[0][0])
+    assert f"{ORIGIN}/app/w/{system.tenant.pk}/plants/{system.region.pk}/forecast/" in blocked.body

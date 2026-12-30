@@ -7,6 +7,7 @@ from typing import IO, Any
 import xlsxwriter
 from xlsxwriter.utility import xl_col_to_name
 
+from pyracast.brand import MARK_PNG_PIXELS, mark_png
 from pyracast.xlsx.model import (
     EXCEL_EPOCH_YEAR,
     CellValue,
@@ -51,6 +52,7 @@ from pyracast.xlsx.widths import (
 
 _PAPER_A4 = 9
 _MAX_INLINE_LIST_CHARS = 255
+_DOC_MARK_PX = 18
 
 
 def _sheet_ref(name: str) -> str:
@@ -547,6 +549,24 @@ def _write_document_block(
     return row_idx
 
 
+def _insert_document_mark(sheet: Any, row_idx: int) -> None:
+    scale = _DOC_MARK_PX / MARK_PNG_PIXELS
+    sheet.insert_image(
+        row_idx,
+        0,
+        "pyracast-mark.png",
+        {
+            "image_data": BytesIO(mark_png()),
+            "x_offset": 0,
+            "y_offset": 1,
+            "x_scale": scale,
+            "y_scale": scale,
+            "object_position": 2,
+            "decorative": True,
+        },
+    )
+
+
 def _write_document_sheet(
     wb: Any, spec: DocumentSheet, name: str, styles: StyleRegistry, used_names: set[str]
 ) -> None:
@@ -570,6 +590,9 @@ def _write_document_sheet(
     for subtitle in spec.subtitles:
         _write_doc_row(sheet, row_idx, [(TextCell(subtitle), full)], widths, styles)
         row_idx += 1
+
+    if spec.controls is not None or spec.sections:
+        _insert_document_mark(sheet, row_idx)
 
     lookup: _LookupContext | None = None
     if spec.controls is not None:
