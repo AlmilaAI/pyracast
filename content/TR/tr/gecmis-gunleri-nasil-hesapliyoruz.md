@@ -103,16 +103,14 @@ B gününe 14 gece saatini katarsanız 22 saatlik MAE 0,55 MWh/saat ({example:cl
 
 Yeni hava verisi, sayaç okuması veya duruş kaydı geldikçe tahmin yenilenir. Böylece aynı gün için birçok tahmin oluşur. Geçmiş günlerde ikisini ayrı adlarla gösteririz:
 
-- **KGÜP tahmini:** Bir gün önce saat {rule:plan.firstNotice}'dan önceki son tahminimizdir. İlk KGÜP en geç o saatte bildirilir. Gerçek üretim o anda bilinmez.
+- **KGÜP tahmini:** Bir gün önce saat {rule:plan.firstNotice}'dan önceki son tahminimizdir. Santralin ilk üretim planı (KGÜP) en geç o saatte bildirilir. Gerçek üretim o anda bilinmez.
 - **Model tahmini:** Modelimiz o gün çalışsaydı ne tahmin ederdi? Bunu bir gün önceki hava tahminleriyle hesaplarız. Santrali yeni bağladığınızda eski günler bu adı taşır. Hesap için o günden önce 60 kullanılabilir üretim günü gerekir.
 
-Yayımladığımız puanda ikisini toplamayız, puanın hangisine ait olduğunu yazarız. Karşılaştırma ekranında seçtiğiniz dönem ikisini birden içerebilir. Hangi günlerin model tahmini olduğunu orada görürsünüz.
-
-Karşılaştırma ekranındaki otomatik seçim üretim belli olduktan sonra yapılır. Uygun tahminler içinden üretime en yakın çıkanı gösterir. Bu yüzden hatası KGÜP tahmininin hatasından düşük olabilir.
+Yayımladığımız puanda ikisini birleştirmeyiz, puanın hangisine ait olduğunu yazarız. Karşılaştırma ekranında seçtiğiniz dönem ikisini birden içerebilir. Hangi günlerin model tahmini olduğunu orada görürsünüz.
 
 KGÜP'ü EPİAŞ'ta yayımlanan santralde tahmini ve ilk KGÜP'ü aynı gün ışığı saatlerinin üretimiyle karşılaştırırız. {rule:plan.firstNotice} ve sonrasında yenilenen tahmini KGÜP ile kıyaslamayız. KGÜP'ü olmayan santralde tahmini yalnız üretimle karşılaştırırız.
 
-Duruş kaydı veya sayaç verisi sonradan düzeltilirse geçmiş günlerin değerleri değişebilir. Teklif anındaki tahmini birebir sınamak için o saatte indirdiğiniz dosyayı saklayın.
+Duruş, kurulu güç veya sayaç kaydı sonradan düzeltilirse geçmiş günlerin değerleri değişebilir. Teklif anındaki tahmini birebir sınamak için o saatte indirdiğiniz dosyayı saklayın.
 
 {% source rule="plan.firstNotice" /%}
 
@@ -149,7 +147,7 @@ Tahmin hizmetini satın almadan önce sağlayıcıyı kendi santralinizde canlı
 Aşağıdaki kurallarda [EnergyBench](https://energybench.live/methodology.html) kesim disiplininden yararlandık. Deneme önerileri için de [IEA Wind Task 36 Bölüm 2](https://iea-wind.org/wp-content/uploads/2022/06/IEAWind_Task36_Recommended_Practice_Part2_2nd_Edition_public.pdf) belgesine baktık.
 
 1. **Aynı santral, aynı dönem:** Sağlayıcıları farklı aylarda veya farklı sahalarda kıyaslamayın. Herkes aynı gün başlasın, aynı gün bitirsin.
-2. **Tek ortak kesim saati:** Bütün sağlayıcılar yarının tahminini aynı kapıdan önce teslim etsin. Kapıyı baştan seçin: ya {rule:market.dayAheadOfferClose} GÖP ya {rule:plan.firstNotice} KGÜP. Dosyaları kapı anında siz arşivleyin. Geç gelen veya sonradan yenilenen tahmini puana almayın.
+2. **Tek ortak kesim saati:** Bütün sağlayıcılar yarının tahminini aynı kapıdan önce teslim etsin. Kapıyı baştan seçin: ya {rule:market.dayAheadOfferClose} gün öncesi piyasası (GÖP) ya {rule:plan.firstNotice} KGÜP. Dosyaları kapı anında siz arşivleyin. Geç gelen veya sonradan yenilenen tahmini puana almayın.
 3. **Eğitim ayrı, deneme ayrı:** Geçmiş üretim verisini deneme başlamadan paylaşın. Deneme günleri canlı tahmin edilsin, kimse sonucu önceden görmesin.
 4. **Herkes için aynı saatler:** Bir sağlayıcı zor bir günde tahmin göndermezse o günü herkesin puanından çıkarın. Kimin kaç gün göndermediğini ve teslim oranını ayrıca yazın. Kısıtlı ve arızalı saatlerin kuralını baştan koyun, herkese aynısını uygulayın.
 5. **En kötü günler:** Dönem ortalamasıyla yetinmeyin. En çok sapılan birkaç günün saatlik hatalarını yan yana koyun. Tahminlerin hangi saatlerde ayrıştığını orada görürsünüz.
