@@ -5,7 +5,13 @@ from collections.abc import Mapping, Sequence
 from datetime import UTC, date, datetime, time, timedelta
 
 from pyracast.epias import TIMEZONE as MARKET_ZONE
-from pyracast.error_cost import Direction, HourPrices, deviation_cost, imbalance_cost
+from pyracast.error_cost import (
+    Direction,
+    HourPrices,
+    deviation_cost,
+    imbalance_cost,
+    imbalance_open,
+)
 from pyracast.market_rules.error_cost_reads import read_day_rates, read_market_prices
 from pyracast.outreach.pack_metrics import TWO_DECIMALS, ZERO, round_decimal
 from pyracast.outreach.pack_types import CostScenarioTotals, CostSummary, PackHour
@@ -81,7 +87,6 @@ def evaluate_paired_costs(
             plan=None,
             delta_tl=None,
             any_rate_not_final=False,
-            non_final_year=None,
             quarter_hour_unsupported=False,
             has_fixed_support=has_fixed_support,
         )
@@ -97,6 +102,7 @@ def evaluate_paired_costs(
     priced_days: set[date] = set()
     unpriced: Counter[str] = Counter()
     fc_imb = fc_kupst = plan_imb = plan_kupst = ZERO
+    fc_open = plan_open = False
 
     for hour in paired:
         day_rate = rates_by_day[hour.day]
@@ -145,8 +151,10 @@ def evaluate_paired_costs(
         fc_kupst += deviation_cost(actual, forecast, hour_price, day_rate.deviation_terms)
         plan_imb += plan_cost
         plan_kupst += deviation_cost(actual, plan, hour_price, day_rate.deviation_terms)
+        fc_open |= imbalance_open(actual - forecast, hour_price, imb_terms)
+        plan_open |= imbalance_open(actual - plan, hour_price, imb_terms)
 
-    any_rate_not_final, non_final_year = _provisional(priced_days, rates_by_day)
+    any_rate_not_final = _provisional(priced_days, rates_by_day)
 
     if priced_hours == 0:
         return CostSummary(
@@ -158,7 +166,6 @@ def evaluate_paired_costs(
             plan=None,
             delta_tl=None,
             any_rate_not_final=False,
-            non_final_year=None,
             quarter_hour_unsupported=quarter_hour_all,
             has_fixed_support=has_fixed_support,
         )
@@ -167,11 +174,13 @@ def evaluate_paired_costs(
         imbalance_tl=round_decimal(fc_imb, TWO_DECIMALS),
         kupst_tl=round_decimal(fc_kupst, TWO_DECIMALS),
         total_tl=round_decimal(fc_imb + fc_kupst, TWO_DECIMALS),
+        imbalance_open=fc_open,
     )
     plan_totals = CostScenarioTotals(
         imbalance_tl=round_decimal(plan_imb, TWO_DECIMALS),
         kupst_tl=round_decimal(plan_kupst, TWO_DECIMALS),
         total_tl=round_decimal(plan_imb + plan_kupst, TWO_DECIMALS),
+        imbalance_open=plan_open,
     )
     delta_tl = round_decimal(
         (fc_imb + fc_kupst) - (plan_imb + plan_kupst),
@@ -186,22 +195,15 @@ def evaluate_paired_costs(
         plan=plan_totals,
         delta_tl=delta_tl,
         any_rate_not_final=any_rate_not_final,
-        non_final_year=non_final_year,
         quarter_hour_unsupported=quarter_hour_all,
         has_fixed_support=has_fixed_support,
     )
 
 
-def _provisional(
-    priced_days: set[date], rates_by_day: Mapping[date, ErrorCostDayRates]
-) -> tuple[bool, int | None]:
-    any_rate_not_final = False
-    non_final_year: int | None = None
-    for day in sorted(priced_days):
-        for rule in rates_by_day[day].used_rules:
-            if not rule.is_final:
-                any_rate_not_final = True
-                if rule.code == "imbalance.formula" and non_final_year is None:
-                    non_final_year = day.year
-
-    return any_rate_not_final, non_final_year
+def _provisional(priced_days: set[date], rates_by_day: Mapping[date, ErrorCostDayRates]) -> bool:
+    # The formula's standing shows beside the amounts it leaves open.
+    return any(
+        not rule.is_final and rule.code != "imbalance.formula"
+        for day in priced_days
+        for rule in rates_by_day[day].used_rules
+    )

@@ -234,11 +234,10 @@ test("the figures of extreme prices follow the rules of the chosen day", async (
     await smf.fill("4500");
     await direction.selectOption("deficit");
     await expect(loss(page)).toHaveText(lira("540"));
-    await expect(texts(page)).toHaveCount(0);
     await ptf.fill("2450");
     await smf.fill("3200");
     await expect(loss(page)).not.toHaveText(lira("540"));
-    await expect(form(page)).not.toContainText("İki resmî metin");
+    await expect(form(page)).not.toContainText("kesinleşmedi");
 });
 
 test("a balancing group pays outside its limit and shows no total", async ({
@@ -729,8 +728,6 @@ const rules = (page: Page) =>
     form(page).getByRole("group", { name: /^Kurallar/ });
 const year = (page: Page, name: string) =>
     rules(page).getByRole("button", { name: new RegExp(`^${name}`) });
-const texts = (page: Page) =>
-    form(page).getByRole("table", { name: /İki resmî metin/ });
 const ptfField = (page: Page) => field(page, "Gün öncesi fiyatı (PTF, TL/MWh)");
 const smfField = (page: Page) => field(page, "Sistem fiyatı (SMF, TL/MWh)");
 
@@ -793,7 +790,6 @@ test("another year's rules price the same hour with the same prices", async ({
     );
     await year(page, "2027").click();
     await expect(total(page)).toHaveText(lira("2.076"));
-    await expect(texts(page)).toHaveCount(0);
     await expect(form(page)).not.toContainText("kesinleşmedi");
 
     // A day picked anew is priced by its own rules.
@@ -801,34 +797,26 @@ test("another year's rules price the same hour with the same prices", async ({
     await expect(form(page)).toContainText("Kurallar: 13 Aralık 2026");
 });
 
-test("the two 2027 texts stand side by side only where their money differs", async ({
+test("an open 2027 amount is one amount with the word beside it", async ({
     page,
 }) => {
     await openAt(page, "2026-12-30T12:00:00+03:00");
     await day(page, "20 Aralık").click();
     await expect(loss(page)).toHaveText(lira("206"));
+    await expect(form(page)).not.toContainText("kesinleşmedi");
     await year(page, "2027").click();
     await expect(loss(page)).toHaveText(lira("206"));
-    await expect(texts(page).getByRole("row")).toHaveText([
-        /Metin/,
-        /^Eşikli\s*206\sTL/,
-        /^Eşiksiz\s*0\sTL/,
-    ]);
-    await expect(
-        texts(page).getByRole("link", { name: "Eşikli" }),
-    ).toHaveAttribute("href", /20251229-1\.htm$/);
-    await expect(
-        texts(page).getByRole("link", { name: "Eşiksiz" }),
-    ).toHaveAttribute("href", /20250121-3\.htm$/);
-    await expect(year(page, "2027")).toContainText(/eşikli .*eşiksiz /);
-    await expect(year(page, "2026")).not.toContainText("eşik");
+    await expect(year(page, "2027")).toContainText("kesinleşmedi");
+    await expect(year(page, "2026")).not.toContainText("kesinleşmedi");
+    await expect(form(page).locator("#tutar")).toContainText("kesinleşmedi");
+    await expect(form(page)).not.toContainText("eşik");
 
     await settings(page);
     await ptfField(page).fill("0,00");
     const direction = form(page).getByLabel("Sistem yönü");
     await direction.selectOption("deficit");
     await year(page, "2026").click();
-    await expect(texts(page)).toHaveCount(0);
+    await expect(form(page)).not.toContainText("kesinleşmedi");
     await expect(direction).toHaveValue("deficit");
     await expect(assumptions(page)).toContainText(
         /20 Aralık 2026 · .*fiyat varsayımı/,
@@ -978,19 +966,27 @@ const chosenIn = (state: ReturnType<typeof seenOn>) => {
 const allYears = [2025, 2026, 2027];
 
 test("the hour's own year holds its own day whatever is chosen and whatever today is", () => {
-    for (const today of ["2026-12-30", "2027-01-01", "2028-02-29"]) {
-        // The ceiling rose on 4 April 2026, after this hour.
-        let state = seenOn(bundleRules, today, "2026-03-15", 3400);
+    // The ceiling rose after both hours, on 5 April 2025 and 4 April 2026.
+    for (const [today, hourDay] of [
+        "2026-12-30",
+        "2027-01-01",
+        "2028-02-29",
+    ].flatMap((today) => [
+        [today, "2025-12-01"],
+        [today, "2026-03-15"],
+    ])) {
+        let state = seenOn(bundleRules, today!, hourDay!, 3000);
         const before = chosenIn(state);
-        expect(before.ruleDate, today).toBe("2026-03-15");
+        expect(before.ruleDate, today).toBe(hourDay);
         expect(before.years, today).toEqual(allYears);
-        for (const year of [2025, 2027, 2026]) {
+        const own = Number(hourDay!.slice(0, 4));
+        for (const year of [2025, 2027, 2026, own]) {
             state = reduce(bundleRules, state, { type: "rules", year });
             const after = chosenIn(state);
             expect(after.years, today).toEqual(allYears);
             expect(after.own!.amount, today).toBe(before.own!.amount);
         }
-        expect(chosenIn(state).ruleDate, today).toBe("2026-03-15");
+        expect(chosenIn(state).ruleDate, today).toBe(hourDay);
     }
 });
 
@@ -1022,17 +1018,18 @@ test("an old link's rule day counts only by its year and is written back as one"
     }
 });
 
-test("a provisional plain formula is still named as not final", () => {
+test("a provisional plain formula marks its amount, not the page", () => {
     const book = structuredClone(bundleRules);
     const row = book["imbalance.formula"]!.find(
         ({ validFrom }) => validFrom === "2027-01-01",
     )!;
     row.formula = "plain";
     const view = viewOf(book, seenOn(book, "2027-01-02", "2027-01-01", 120));
-    expect(noticesOf(view)).toContain("Dengesizlik hesabı kesinleşmedi.");
+    expect(view.unconfirmed.hour).toBe(true);
+    expect(noticesOf(view)).not.toContain("Dengesizlik hesabı kesinleşmedi.");
 });
 
-test("each figure says it is not final only where the two 2027 texts disagree on it", async ({
+test("each figure says it is not final only where the outcome is open", async ({
     page,
 }) => {
     await openAt(page, "2026-12-30T12:00:00+03:00");
@@ -1040,36 +1037,35 @@ test("each figure says it is not final only where the two 2027 texts disagree on
     await settings(page);
     await ptfField(page).fill("50");
     await smfField(page).fill("500");
-    // The missing unit and this hour agree; only the surplus unit differs.
+    // The missing unit and this hour are settled; the surplus unit is open.
     await expect(form(page)).toContainText(
-        /1\sMWh eksik 480\sTL, 1\sMWh fazla 153\sTL \(kesinleşmedi; eşiksiz 1,50\sTL\)/,
+        /1\sMWh eksik 480\sTL, 1\sMWh fazla 153\sTL \(kesinleşmedi\)/,
     );
-    await expect(price(page)).not.toContainText("kesinleşmedi");
+    await expect(price(page)).not.toContainText("Kesinleşmedi");
     await expect(year(page, "2027")).not.toContainText("kesinleşmedi");
 
     await smfField(page).fill("50");
     await form(page).getByLabel("Sistem yönü").selectOption("surplus");
     await made(page).fill("12");
-    await expect(price(page)).toContainText("kesinleşmedi");
+    await expect(price(page)).toContainText("Kesinleşmedi");
     await expect(year(page, "2027")).toContainText("kesinleşmedi");
     await compare(page).click();
     await expect(compare(page).locator("..")).toContainText(
-        /Eşikli metin \(kesinleşmedi\): Bildirimde bu 2\sMWh için 212\sTL borç/,
+        /Kesinleşmedi: Bildirimde bu 2\sMWh için 212\sTL borç/,
     );
 
-    // A ruler without an amount is not called unconfirmed.
     await ptfField(page).fill("6000");
     await smfField(page).fill("5000");
     await made(page).fill("10");
-    await expect(price(page)).not.toContainText("kesinleşmedi");
+    await expect(price(page)).not.toContainText("Kesinleşmedi");
+    // A shortage at the balancing limit, with PTF not higher, is open.
     await smfField(page).fill("6000");
-    await expect(price(page)).not.toContainText("kesinleşmedi");
+    await expect(price(page)).toContainText("Kesinleşmedi");
 
-    // Only the plain text prices this shortage, and the comparison says so.
     await ptfField(page).fill("7500");
     await made(page).fill("8");
     await expect(compare(page).locator("..")).toContainText(
-        "Eşikli metin (kesinleşmedi): Açığa hangi tavan",
+        "Kesinleşmedi: Bildirimde",
     );
 });
 
@@ -1273,7 +1269,7 @@ test("imbalance desktop bill reserves visible space on both sides of the plus in
     ).toBeGreaterThanOrEqual(28);
 });
 
-test("January prices distinguish an ambiguous shortage from balanced settlement", async ({
+test("January prices step at the day-ahead limit and settle a balanced hour", async ({
     page,
 }) => {
     await page.goto(guide.path);
@@ -1287,13 +1283,8 @@ test("January prices distinguish an ambiguous shortage from balanced settlement"
     ).toHaveAttribute("href", /epias\.com\.tr/);
     await ptf.fill("7500");
     await smf.fill("6000");
-    await expect(loss(page)).toHaveText("—");
-    await expect(form(page)).toContainText("Açığa hangi tavan");
-    await expect(texts(page).getByRole("row")).toHaveText([
-        /Metin/,
-        /^Eşikli\s*—/,
-        /^Eşiksiz\s*450\sTL\s*900\sTL/,
-    ]);
+    await expect(loss(page)).toHaveText(lira("1.222,50"));
+    await expect(form(page).locator("#tutar")).toContainText("kesinleşmedi");
     await expect(form(page).getByRole("status", { name: "KÜPST" })).toHaveText(
         lira("450"),
     );

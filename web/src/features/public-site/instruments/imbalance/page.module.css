@@ -426,30 +426,6 @@
     font-size: clamp(0.75rem, 3.8vw, 0.95rem);
     white-space: normal;
 }
-.texts.texts {
-    min-width: 0;
-    width: 100%;
-    margin: var(--space-2) 0 0;
-    font-size: 0.9rem;
-    font-variant-numeric: tabular-nums;
-    border-collapse: collapse;
-}
-.texts.texts caption {
-    padding: 0;
-    text-align: left;
-    font-size: inherit;
-    font-weight: 600;
-}
-.texts.texts :is(th, td) {
-    padding: var(--space-1) var(--space-2) var(--space-1) 0;
-    text-align: left;
-    background: none;
-}
-.texts a {
-    color: var(--article-link);
-    text-decoration: underline;
-    text-underline-offset: 3px;
-}
 .line.line {
     margin-top: var(--space-3);
     color: var(--ink);

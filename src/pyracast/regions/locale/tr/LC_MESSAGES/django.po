@@ -8443,9 +8443,6 @@ msgstr "Ne olacak"
 msgid "When should it leave?"
 msgstr "Ne zaman gitsin?"
 
-msgid "Which ceiling applies to the shortage is unclear"
-msgstr "Açığa hangi tavanın uygulanacağı belirsiz"
-
 msgid "Which company first?"
 msgstr "Önce hangi firma?"
 

@@ -12168,6 +12168,12 @@
                         ],
                         "nullable": true
                     },
+                    "compared_imbalance_open": {
+                        "type": "boolean"
+                    },
+                    "no_forecast_imbalance_open": {
+                        "type": "boolean"
+                    },
                     "forecast_slot_at": {
                         "type": "string",
                         "format": "date-time",
@@ -12190,12 +12196,14 @@
                     "compared_difference",
                     "compared_forecast",
                     "compared_hours",
+                    "compared_imbalance_open",
                     "compared_plan",
                     "date",
                     "forecast_calculated_afterwards",
                     "forecast_slot_at",
                     "hours",
                     "no_forecast_hours",
+                    "no_forecast_imbalance_open",
                     "no_forecast_plan",
                     "not_calculated_by_reason",
                     "not_calculated_hours",
@@ -12738,9 +12746,11 @@
                     "has_fixed_support": {
                         "type": "boolean"
                     },
-                    "imbalance_not_final_year": {
-                        "type": "integer",
-                        "nullable": true
+                    "compared_imbalance_open": {
+                        "type": "boolean"
+                    },
+                    "no_forecast_imbalance_open": {
+                        "type": "boolean"
                     },
                     "any_rate_not_final": {
                         "type": "boolean"
@@ -12772,6 +12782,7 @@
                     "compared_difference",
                     "compared_forecast",
                     "compared_hours",
+                    "compared_imbalance_open",
                     "compared_plan",
                     "days",
                     "display_units",
@@ -12779,11 +12790,11 @@
                     "evaluated_at",
                     "fault_surcharge_segments",
                     "has_fixed_support",
-                    "imbalance_not_final_year",
                     "is_partial_month",
                     "month",
                     "month_end",
                     "no_forecast_hours",
+                    "no_forecast_imbalance_open",
                     "no_forecast_plan",
                     "not_calculated_by_reason",
                     "not_calculated_hours",
@@ -13879,6 +13890,9 @@
                     },
                     "provisional_production": {
                         "type": "boolean"
+                    },
+                    "imbalance_open": {
+                        "type": "boolean"
                     }
                 },
                 "required": [
@@ -13889,6 +13903,7 @@
                     "forecast_imbalance_tl",
                     "forecast_kupst_tl",
                     "group",
+                    "imbalance_open",
                     "outage",
                     "plan_imbalance_tl",
                     "plan_kupst_tl",
@@ -13913,12 +13928,11 @@
                     "grid_outage",
                     "missing_output",
                     "missing_plan",
-                    "ambiguous_ceiling",
                     "price_out_of_range",
                     "missing_price"
                 ],
                 "type": "string",
-                "description": "* `quarter_hour` - quarter_hour\n* `rate_missing` - rate_missing\n* `curtailed` - curtailed\n* `grid_outage` - grid_outage\n* `missing_output` - missing_output\n* `missing_plan` - missing_plan\n* `ambiguous_ceiling` - ambiguous_ceiling\n* `price_out_of_range` - price_out_of_range\n* `missing_price` - missing_price"
+                "description": "* `quarter_hour` - quarter_hour\n* `rate_missing` - rate_missing\n* `curtailed` - curtailed\n* `grid_outage` - grid_outage\n* `missing_output` - missing_output\n* `missing_plan` - missing_plan\n* `price_out_of_range` - price_out_of_range\n* `missing_price` - missing_price"
             },
             "ImportAnswersInput": {
                 "type": "object",

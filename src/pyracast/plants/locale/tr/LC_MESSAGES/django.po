@@ -1175,9 +1175,6 @@ msgstr "Geçici AC güç sınırı (MW)"
 msgid "The first version filed for the day"
 msgstr "Gün için girilen ilk sürüm"
 
-msgid "The imbalance calculation for %(year)d is not final."
-msgstr "Dengesizlik hesabı %(year)d için kesinleşmedi."
-
 msgid ""
 "The panel power or export limit from %(date)s is below this inverter "
 "capacity. Write to us so that we can record the inverter capacity of that "
@@ -1381,3 +1378,6 @@ msgstr "firmanız"
 
 msgid "your counterparty"
 msgstr "karşı taraf"
+
+msgid "No-forecast imbalance"
+msgstr "Tahminsiz saatlerin dengesizliği"

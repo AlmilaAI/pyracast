@@ -546,10 +546,10 @@ def test_delivery_limits_and_settlement_at_istanbul_midnight() -> None:
             135 if day.year == 2027 else 81
         )
         assert imbalance_cost(Decimal(7), Decimal(8), prices, terms) == (
-            "ambiguous_ceiling" if day.year == 2027 else Decimal("508.50")
+            Decimal("611.25" if day.year == 2027 else "508.50")
         )
         assert shortage_price(prices, terms) == (
-            "ambiguous_ceiling" if day.year == 2027 else Decimal("5008.50")
+            Decimal("8111.25" if day.year == 2027 else "5008.50")
         )
         for a, b in [(ptf + Decimal(".01"), smf), (ptf, smf + Decimal(".01")), (-1, 0)]:
             invalid = HourPrices(Decimal(str(a)), Decimal(str(b)), prices.direction)
@@ -606,10 +606,10 @@ def test_delivery_changes_inheritance_and_reversed_caps() -> None:
         assert not day_rates({k: v for k, v in lines.items() if k != code}, first).complete
 
 
-def test_split_prices_only_stop_a_billed_stepped_shortage(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_split_limits_step_at_the_day_ahead_limit_only(monkeypatch: pytest.MonkeyPatch) -> None:
     from dataclasses import replace
 
-    from pyracast.error_cost import imbalance_cost, shortage_price
+    from pyracast.error_cost import imbalance_cost, imbalance_open, shortage_price
     from pyracast.market_rules.rates import day_rates
 
     day = date(2027, 1, 1)
@@ -618,14 +618,24 @@ def test_split_prices_only_stop_a_billed_stepped_shortage(monkeypatch: pytest.Mo
     assert terms
     stepped = terms[Direction.SHORT]
     plain = replace(stepped, steps=None)
-    for a, b in [(7500, 6000), (7500, 5900), (5900, 6000), (6000, 5900), (6000, 6000)]:
+    for a, b, price in [
+        (7500, 6000, "8347.5"),
+        (7500, 5900, "8347.5"),
+        (5900, 6000, "6360"),
+        (6000, 5900, "6360"),
+        (6000, 6000, "6360"),
+    ]:
         hour = HourPrices(Decimal(a), Decimal(b), Direction.SHORT)
-        assert imbalance_cost(Decimal(7), Decimal(8), hour, stepped) == "ambiguous_ceiling"
+        assert imbalance_cost(Decimal(7), Decimal(8), hour, stepped) == Decimal(price) - a
         assert imbalance_cost(Decimal(8), Decimal(8), hour, stepped) == 0
         assert imbalance_cost(Decimal(9), Decimal(8), hour, stepped) == a - min(a, b) * Decimal(
             "0.97"
         )
         assert shortage_price(hour, plain) == max(a, b) * Decimal("1.06")
+        assert not imbalance_open(Decimal(0), hour, stepped)
+        assert not imbalance_open(Decimal(-1), hour, replace(stepped, provisional=False))
+        # A provisional plain formula is open as a whole.
+        assert imbalance_open(Decimal(-1), hour, plain)
     for high in ["5999.999999", "6000.000001", "6100", "6500", "7499.999999"]:
         price = Decimal(high)
         hour = HourPrices(price, min(price, Decimal(6000)), Direction.SHORT)
@@ -646,7 +656,9 @@ def test_split_prices_only_stop_a_billed_stepped_shortage(monkeypatch: pytest.Mo
         == "price_out_of_range"
     )
     monkeypatch.setattr(preview, "month_prices", lambda start, stop: [peak])
-    assert preview.preview(rates, rates, "imbalance", day) == "ambiguous_ceiling"
+    effect = preview.preview(rates, rates, "imbalance", day)
+    assert isinstance(effect, preview.Effect)
+    assert (effect.hours, effect.changed) == (1, 0)
     assert imbalance_cost(Decimal(7), Decimal(8), peak, plain) == 450
     assert shortage_price(peak, plain) == 7950
 

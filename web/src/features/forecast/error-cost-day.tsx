@@ -47,6 +47,9 @@ function GroupNote({ hour }: { hour: ErrorCostHour }) {
                 <span className="error-cost-tag">{t("group_outage")}</span>
             )}
             {note && <span className="error-cost-tag">{note}</span>}
+            {hour.imbalance_open && (
+                <span className="error-cost-tag">{t("not_final_tag")}</span>
+            )}
         </>
     );
 }
@@ -292,21 +295,31 @@ export function ErrorCostDayView({
                 <dl className="error-cost-rows">
                     {(
                         [
-                            [t("by_plan"), showPlan ? day.compared_plan : null],
-                            [t("by_forecast"), day.compared_forecast],
+                            [
+                                t("by_plan"),
+                                showPlan ? day.compared_plan : null,
+                                day.compared_imbalance_open,
+                            ],
+                            [
+                                t("by_forecast"),
+                                day.compared_forecast,
+                                day.compared_imbalance_open,
+                            ],
                             [
                                 t("col_diff"),
                                 showPlan ? day.compared_difference : null,
+                                day.compared_imbalance_open,
                             ],
                             [
                                 t("plan_only", {
                                     count: day.no_forecast_hours,
                                 }),
                                 showPlan ? day.no_forecast_plan : null,
+                                day.no_forecast_imbalance_open,
                             ],
                         ] as const
                     ).map(
-                        ([label, pair]) =>
+                        ([label, pair, open]) =>
                             pair && (
                                 <div className="error-cost-row" key={label}>
                                     <dt>{label}</dt>
@@ -321,6 +334,7 @@ export function ErrorCostDayView({
                                                 locale,
                                             ),
                                         })}
+                                        {open && ` · ${t("not_final_tag")}`}
                                     </dd>
                                 </div>
                             ),

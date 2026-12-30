@@ -1895,17 +1895,18 @@ def test_january_delivery_revisions_reach_the_cost_screen_and_numeric_sheet(
     body = read.read("error-cost", **month)
     hours = body["days"][0]["hours"]
     rows = {datetime.fromisoformat(h["start"]).astimezone(TIMEZONE).hour: h for h in hours}
-    assert rows[12]["reason"] == "ambiguous_ceiling"
-    assert rows[12]["plan_imbalance_tl"] is None
-    assert rows[12]["forecast_imbalance_tl"] is None
+    assert rows[12]["reason"] is None
+    assert rows[12]["imbalance_open"] is True
+    assert rows[13]["imbalance_open"] is False
+    assert rows[12]["plan_imbalance_tl"] == "611.25"
+    assert rows[12]["forecast_imbalance_tl"] == "1860.00"
     assert rows[12]["plan_kupst_tl"] == "75.00"
     assert rows[12]["forecast_kupst_tl"] == "135.00"
     assert rows[13]["plan_imbalance_tl"] == "1860.00"
     assert rows[14]["reason"] == "price_out_of_range"
     assert rows[14]["ptf"] == "7500.01"
-    assert body["compared_hours"] == len(hours) - 2
-    assert body["not_calculated_by_reason"]["ambiguous_ceiling"] == 1
-    assert body["imbalance_not_final_year"] == 2027
+    assert body["compared_hours"] == len(hours) - 1
+    assert body["compared_imbalance_open"] is True
     limits = {row["code"]: row["decision_title"] for row in body["rates_used"]}
     assert limits["market.priceCeiling"].startswith("15201 ")
     assert limits["market.balancingPriceCeiling"] == limits["market.priceCeiling"]
@@ -1916,8 +1917,9 @@ def test_january_delivery_revisions_reach_the_cost_screen_and_numeric_sheet(
     sheet = load_workbook(BytesIO(response.content), data_only=True).worksheets[1]
     exported = [r for r in sheet.iter_rows(min_row=2, values_only=True) if r[9:11] == (7500, 6000)]
     assert len(exported) == 2
-    assert exported[0][4] == "Which ceiling applies to the shortage is unclear"
-    assert exported[0][12:14] == (None, 75)
+    assert (exported[0][4], exported[0][-1]) == (None, "Not final")
+    assert exported[0][12:14] == (611.25, 75)
+    assert exported[1][-1] is None
     assert exported[1][12] == 1860
     other = Client()
     other.force_login(make_system(label="another").member)

@@ -60,10 +60,12 @@ export type ImbalanceSettlement = Quantities & {
     epiasAmount: number;
     dayAheadAmount: number;
     netLoss: number;
+    // The official texts leave this amount open.
+    open: boolean;
 };
 
 type Unpriced = Quantities & {
-    pricingCase: "ambiguous_ceiling" | "price_out_of_range";
+    pricingCase: "price_out_of_range";
     netLoss: null;
 };
 
@@ -93,6 +95,28 @@ export function imbalanceRules(
     if (formula.formula === "plain") return common;
     if (lowPriceThreshold && lowPriceBase && ceilingStep)
         return { ...common, lowPriceThreshold, lowPriceBase, ceilingStep };
+}
+
+// Where a formula that is not final leaves the amount of an imbalance open.
+function isOpen(
+    short: boolean,
+    {
+        dayAheadPrice: ptf,
+        systemMarginalPrice: smf,
+    }: Pick<ImbalanceHour, "dayAheadPrice" | "systemMarginalPrice">,
+    rules: ImbalanceRules,
+) {
+    const { formula, lowPriceThreshold } = rules;
+    if (formula.isFinal !== false) return false;
+    if (formula.formula === "plain" || !lowPriceThreshold) return true;
+    const threshold = lowPriceThreshold.value;
+    if (!short) return Math.min(ptf, smf) < threshold;
+    // The last case: which of the two ceilings the step means is not said.
+    return (
+        Math.max(ptf, smf) < threshold ||
+        ptf === rules.priceCeiling.value ||
+        (smf === rules.balancingPriceCeiling.value && ptf <= smf)
+    );
 }
 
 // DUY art. 110(1)-(2) (RG 29.12.2025-33122 art. 17) and art. 111(3)-(5) (RG 17.12.2024-32755).
@@ -149,6 +173,7 @@ export function imbalanceOfHour(
             epiasAmount: 0,
             dayAheadAmount: 0,
             netLoss: 0,
+            open: false,
         };
     }
 
@@ -163,17 +188,7 @@ export function imbalanceOfHour(
 
     if (kind === "negative") {
         const highest = Math.max(ptf, smf);
-        const balancing = rules.balancingPriceCeiling.value;
-        if (
-            rules.ceilingStep &&
-            (highest === ceiling || highest === balancing)
-        ) {
-            if (ceiling !== balancing)
-                return {
-                    ...quantities,
-                    pricingCase: "ambiguous_ceiling",
-                    netLoss: null,
-                };
+        if (rules.ceilingStep && highest === ceiling) {
             pricingCase = "negativeCeiling";
             base = new Decimal(ceiling).times(
                 new Decimal(1).plus(rules.ceilingStep.value),
@@ -225,6 +240,7 @@ export function imbalanceOfHour(
         epiasAmount: amount.toNumber(),
         dayAheadAmount: sale.toNumber(),
         netLoss,
+        open: isOpen(kind === "negative", hour, rules),
     };
 }
 

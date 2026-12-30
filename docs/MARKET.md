@@ -104,16 +104,13 @@ Hourly. A = injection less offtake since 1 Nov 2026 (before, and always for unli
 
 Distribution pooling and exemptions began 1 Nov 2026, others 1 Jan. Groups give no discount. Enter rates, start and article in [Piyasa oranları](flows/publishing.md#market-rates).
 
-**Imbalance**, output against what was **sold**:
+**Imbalance** [IMB], output against what was **sold**; same for 2027:
+- Short pays max(V, PTF, SMF) × (1+k); at the day-ahead cap, cap × 1.05 × (1+k).
+- Surplus earns min(PTF, SMF) × (1−l); below V it pays B₀ × (1+l).
 
-| | 2026 [IMB] | 2027 gazetted, **unconfirmed** [IMB27] |
-|---|---|---|
-| Short pays | max(V, PTF, SMF) × (1+k); at the price cap, cap × 1.05 × (1+k) | max(PTF, SMF) × (1+k) |
-| Surplus earns | min(PTF, SMF) × (1−l); below V it pays B₀ × (1+l) | min(PTF, SMF) × (1−l) |
+Plain [IMB27] is unused. Cite [EPDK's 5 December 2026 text](https://www.epdk.gov.tr/Detay/DownloadDocument?id=LJSDjh5r4hM%3D), not mevzuat.gov.tr. Mark “kesinleşmedi”: short with PTF and SMF below V, PTF at its cap, or SMF at its cap and PTF not higher; surplus with either below V. Unnamed step cap: day-ahead 60% likely, higher price's market 35%. Recheck 1 January (intraday cap 7,725?), 11 and 15 February.
 
-Show both 2027 texts as “kesinleşmedi”. Consolidated [DUY] 110(1)–(2) prints the steps; [IMB27] 13, 20(b) set the plain formula from 2027. [DEC5] 5 postpones balancing only. Verify January extremes. V = 100 (150 until 31 October 2026), B₀ = 100 TL/MWh. Short k/l 0.06/0.03, long 0.03/0.06. Offer limits by delivery day, TL/MWh [CAP]. Floor 0. Common ceiling from 2024-07-01: 3,000; 2025-04-05: 3,400; 2026-04-04: 4,500. From 2027-01-01 [15201 art. 1](https://www.epias.com.tr/tum-duyurular/piyasa-duyurulari/elektrik/dgp/azami-fiyat-limitinin-gun-oncesi-piyasasi-icin-7-500-tl-mwh-ve-dengeleme-guc-piyasasi-icin-6-000-tl-mwh-olarak-belirlenmesine-iliskin-kurul-karari/) sets PTF 7,500, balancing offers 6,000. Balanced SMF equals final PTF [DUY] 109(1)(c), even above 6,000.
-
-[IMB] 17 formula (17) tests max(PTF,SMF) = AFL, naming no market even after RG 2026/10/20261019-2.pdf art. 22: withhold stepped shortages at equality to either ceiling.
+V = 100 (150 until 31 October 2026), B₀ = 100 TL/MWh. Short k/l 0.06/0.03, long 0.03/0.06, balanced 0.03/0.03. Offer limits by delivery day, TL/MWh [CAP]. Floor 0. Common ceiling from 2024-07-01: 3,000; 2025-04-05: 3,400; 2026-04-04: 4,500. From 2027-01-01 [15201 art. 1](https://www.epias.com.tr/tum-duyurular/piyasa-duyurulari/elektrik/dgp/azami-fiyat-limitinin-gun-oncesi-piyasasi-icin-7-500-tl-mwh-ve-dengeleme-guc-piyasasi-icin-6-000-tl-mwh-olarak-belirlenmesine-iliskin-kurul-karari/) sets PTF 7,500, balancing offers 6,000. Balanced SMF equals final PTF [DUY] 109(1)(c), even above 6,000.
 
 Balance groups net opposite hourly errors up to 5% of each member’s volume (4.9% from 2027 [GRP]; max of output/sales excluding purchases/withdrawals); parties settle remainders individually [DUY] 111(3)-(5). Aggregators excluded.
 
@@ -122,7 +119,7 @@ Balance groups net opposite hourly errors up to 5% of each member’s volume (4.
 - A reduction instruction applies, or system long with PTF or SMF < V.
 
 No KGÜP version is named. Our cautious reading: 15:30 plan ([YEK] 4(1)(ğ), reported as balancing starts).
-Open: does a correction up to H−30 [DUY] 69(1) protect support? Recheck V under the plain formula. Verify each site’s price switch in its contract or [issuer record](https://kap.org.tr/tr/api/file/download/4028328d9e2771a0019e5b04c87023c0#page=107); tender-based dates can differ a day.
+Open: does a correction up to H−30 [DUY] 69(1) protect support? Verify each site’s price switch in its contract or [issuer record](https://kap.org.tr/tr/api/file/download/4028328d9e2771a0019e5b04c87023c0#page=107); tender-based dates can differ a day.
 
 ## Sources
 RG = resmigazete.gov.tr/eskiler/; M = mevzuat.gov.tr consolidated text, by number.

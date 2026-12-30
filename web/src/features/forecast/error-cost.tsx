@@ -61,8 +61,10 @@ function CostSummaryCard({
     difference,
     locale,
     showPlan,
+    open,
 }: {
     title: string;
+    open?: boolean;
     plan: string | null;
     forecast: string;
     difference?: string | null;
@@ -73,6 +75,7 @@ function CostSummaryCard({
     return (
         <section className="comparison-score error-cost-card">
             <h3>{title}</h3>
+            {open && <p className="fine">{t("not_final_tag")}</p>}
             <dl className="error-cost-rows">
                 {showPlan && plan != null && (
                     <div className="error-cost-row">
@@ -254,12 +257,14 @@ function HowCalculated({
                                                 )
                                             </span>
                                         )}
-                                        {!note.is_final && (
-                                            <span className="fine">
-                                                {" "}
-                                                · {t("not_final_tag")}
-                                            </span>
-                                        )}
+                                        {!note.is_final &&
+                                            note.code !==
+                                                "imbalance.formula" && (
+                                                <span className="fine">
+                                                    {" "}
+                                                    · {t("not_final_tag")}
+                                                </span>
+                                            )}
                                         <div className="fine">
                                             <a
                                                 href={note.gazette_url}
@@ -382,6 +387,13 @@ function DayList({
                                         · {t("group_outage")}
                                     </small>
                                 )}
+                                {metric === "imbalance" &&
+                                    day.compared_imbalance_open && (
+                                        <small className="fine">
+                                            {" "}
+                                            · {t("not_final_tag")}
+                                        </small>
+                                    )}
                             </span>
                             {hasComparison ? (
                                 <>
@@ -450,6 +462,9 @@ function DayList({
                                             ),
                                             locale,
                                         )}
+                                        {metric === "imbalance" &&
+                                            day.no_forecast_imbalance_open &&
+                                            ` · ${t("not_final_tag")}`}
                                     </>
                                 )}
                             </span>
@@ -466,7 +481,6 @@ const NOT_CALCULATED_ORDER = [
     "missing_plan",
     "missing_price",
     "price_out_of_range",
-    "ambiguous_ceiling",
     "curtailed",
     "grid_outage",
     "rate_missing",
@@ -507,6 +521,8 @@ function ExcludedHoursSection({
                         {showPlan && loaded.no_forecast_plan && (
                             <span className="error-cost-num">
                                 {formatPair(loaded.no_forecast_plan)}
+                                {loaded.no_forecast_imbalance_open &&
+                                    ` · ${t("not_final_tag")}`}
                             </span>
                         )}
                     </li>
@@ -599,14 +615,6 @@ function ErrorCostMonthBody({
                 )}
             </p>
 
-            {loaded.imbalance_not_final_year != null && (
-                <Notice>
-                    {t("imbalance_not_final", {
-                        year: loaded.imbalance_not_final_year,
-                    })}
-                </Notice>
-            )}
-
             {loaded.compared_hours > 0 && loaded.compared_forecast != null ? (
                 <>
                     <div className="error-cost-cards">
@@ -619,6 +627,7 @@ function ErrorCostMonthBody({
                             }
                             locale={locale}
                             showPlan={showPlan}
+                            open={loaded.compared_imbalance_open}
                         />
                         <CostSummaryCard
                             title={t("kupst_title")}

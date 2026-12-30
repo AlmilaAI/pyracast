@@ -46,6 +46,7 @@ function makeHour(
         forecast_imbalance_tl: "325.00",
         forecast_kupst_tl: "0.00",
         provisional_production: false,
+        imbalance_open: false,
         ...overrides,
     };
 }
@@ -65,6 +66,8 @@ function makeDay(
         compared_forecast: { imbalance_tl: "2322.00", kupst_tl: "410.00" },
         compared_difference: { imbalance_tl: "-886.00", kupst_tl: "-130.00" },
         no_forecast_plan: null,
+        compared_imbalance_open: false,
+        no_forecast_imbalance_open: false,
         forecast_slot_at: "2026-11-29T05:40:00Z",
         forecast_calculated_afterwards: true,
         provisional_production: false,
@@ -141,7 +144,8 @@ function baseErrorCost(
             },
         ],
         has_fixed_support: true,
-        imbalance_not_final_year: null,
+        compared_imbalance_open: false,
+        no_forecast_imbalance_open: false,
         any_rate_not_final: false,
         fault_surcharge_segments: [
             {
@@ -319,6 +323,8 @@ test("outage marks never double the plan-only charge", async ({ page }) => {
                 compared_plan: null,
                 compared_forecast: null,
                 compared_difference: null,
+                compared_imbalance_open: false,
+                no_forecast_imbalance_open: false,
                 no_forecast_plan: {
                     imbalance_tl: "6500.00",
                     kupst_tl: "500.00",
@@ -820,7 +826,7 @@ test("error-cost renders unsupported, missing-rate, unpublished 2027, billing, a
             end_date: "2026-09-30",
             production_basis: "settled",
             plan_mode: "unpublished_2027",
-            imbalance_not_final_year: 2027,
+            compared_imbalance_open: true,
             compared_plan: null,
             compared_difference: null,
             has_fixed_support: true,
@@ -1046,7 +1052,7 @@ test("error-cost renders unsupported, missing-rate, unpublished 2027, billing, a
     await expect(page.getByText(/depends on your contract/i)).toBeVisible();
 });
 
-test("a January gap retains the published prices and both hourly deviation charges", async ({
+test("a January open hour keeps the published prices and marks its amounts", async ({
     page,
 }) => {
     const day = "2027-01-01";
@@ -1060,10 +1066,9 @@ test("a January gap retains the published prices and both hourly deviation charg
     const hours = [
         makeHour(12, {
             ...price,
-            group: "not_calculated",
-            reason: "ambiguous_ceiling",
-            plan_imbalance_tl: null,
-            forecast_imbalance_tl: null,
+            imbalance_open: true,
+            plan_imbalance_tl: "611.25",
+            forecast_imbalance_tl: "1860.00",
             forecast_kupst_tl: "135.00",
         }),
         makeHour(13, {
@@ -1079,9 +1084,8 @@ test("a January gap retains the published prices and both hourly deviation charg
         end: hour.end.replace("2026-11-30", day),
     }));
     const totals = {
-        compared_hours: 1,
-        not_calculated_hours: 1,
-        not_calculated_by_reason: { ambiguous_ceiling: 1 },
+        compared_hours: 2,
+        compared_imbalance_open: true,
         compared_plan: { imbalance_tl: "1860.00", kupst_tl: "75.00" },
         compared_forecast: { imbalance_tl: "5580.00", kupst_tl: "885.00" },
         compared_difference: { imbalance_tl: "3720.00", kupst_tl: "810.00" },
@@ -1103,7 +1107,7 @@ test("a January gap retains the published prices and both hourly deviation charg
         .getByRole("button", { name: /1 Ocak/ })
         .first()
         .click();
-    const reason = "Açığa hangi tavanın uygulanacağı belirsiz";
+    const reason = "kesinleşmedi";
     const card = page.locator("details").filter({ hasText: reason }).last();
     await card.locator("summary").click();
     for (const text of ["7.500,00", "6.000,00", "75", "135"])

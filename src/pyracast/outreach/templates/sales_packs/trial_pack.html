@@ -105,11 +105,11 @@
     <table>
       <thead><tr><th scope="col">Senaryo</th><th scope="col" class="num">Dengesizlik (TL)</th><th scope="col" class="num">Sapma bedeli (TL)</th><th scope="col" class="num">{{ costs.total_column }}</th></tr></thead>
       <tbody>
-        <tr><td>KGÜP tahmini</td><td class="num">{{ costs.forecast_imbalance }}</td><td class="num">{{ costs.forecast_kupst }}</td><td class="num"><strong>{{ costs.forecast_total }}</strong></td></tr>
-        <tr><td>KGÜP</td><td class="num">{{ costs.plan_imbalance }}</td><td class="num">{{ costs.plan_kupst }}</td><td class="num">{{ costs.plan_total }}</td></tr>
+        <tr><td>KGÜP tahmini</td><td class="num">{{ costs.forecast_imbalance }}{% if costs.forecast_open %}<br><small>kesinleşmedi</small>{% endif %}</td><td class="num">{{ costs.forecast_kupst }}</td><td class="num"><strong>{{ costs.forecast_total }}{% if costs.forecast_open %}<br><small>kesinleşmedi</small>{% endif %}</strong></td></tr>
+        <tr><td>KGÜP</td><td class="num">{{ costs.plan_imbalance }}{% if costs.plan_open %}<br><small>kesinleşmedi</small>{% endif %}</td><td class="num">{{ costs.plan_kupst }}</td><td class="num">{{ costs.plan_total }}{% if costs.plan_open %}<br><small>kesinleşmedi</small>{% endif %}</td></tr>
       </tbody>
     </table>
-    <p class="muted">Tahmini hata maliyeti farkı (KGÜP tahmini − KGÜP): <strong>{{ costs.delta }} TL</strong>. {% if costs.partial_note %}{{ costs.partial_note }}{% endif %} {{ costs.caveat }}</p>
+    <p class="muted">Tahmini hata maliyeti farkı (KGÜP tahmini − KGÜP): <strong>{{ costs.delta }} TL</strong>{% if costs.forecast_open or costs.plan_open %} (kesinleşmedi){% endif %}. {% if costs.partial_note %}{{ costs.partial_note }}{% endif %} {{ costs.caveat }}</p>
     {% if costs.non_final_note %}<p class="muted">{{ costs.non_final_note }}</p>{% endif %}
   </div>
   {% endif %}

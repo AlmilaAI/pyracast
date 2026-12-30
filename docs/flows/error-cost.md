@@ -25,7 +25,7 @@ against first-filed KGÜP plans ([MARKET.md](../MARKET.md)).
 ## Must hold
 
 - Resolve offer limits by Istanbul delivery day, even on D−1. Absent or ended SMF limits inherit that day's PTF ceiling and source. Preserve raw revisions. Check out-of-range prices and the balanced exception in [MARKET.md](../MARKET.md#what-an-error-costs).
-- A stepped shortage with ambiguous AFL excludes the pair once. Keep hourly KÜPST separate. Totals include only common priced hours and stay absent without any.
+- Amounts the official texts leave open (`imbalance_open`, [rule](../MARKET.md)) are priced and marked on the hour and on each total holding one. Totals include only common priced hours and stay absent without any.
 
 - **Unpriced hours and settlement guard:** missing output, first plan, price, direction or rate
   leaves the hour unpriced; only priced hours determine the output basis, and missing readings

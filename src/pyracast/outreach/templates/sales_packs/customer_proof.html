@@ -112,12 +112,12 @@
         <table>
           <thead><tr><th scope="col">Bedel (TL)</th><th scope="col">{{ proof.source_basis.forecast_label|default:"Pyracast tahmini" }}</th><th scope="col">KGÜP</th></tr></thead>
           <tbody>
-            <tr><th scope="row">Dengesizlik</th><td>{{ proof.costs.forecast.imbalance_tl|floatformat:"2g" }}</td><td>{{ proof.costs.plan.imbalance_tl|floatformat:"2g" }}</td></tr>
+            <tr><th scope="row">Dengesizlik</th><td>{{ proof.costs.forecast.imbalance_tl|floatformat:"2g" }}{% if proof.costs.forecast.imbalance_open %}<br><small>kesinleşmedi</small>{% endif %}</td><td>{{ proof.costs.plan.imbalance_tl|floatformat:"2g" }}{% if proof.costs.plan.imbalance_open %}<br><small>kesinleşmedi</small>{% endif %}</td></tr>
             <tr><th scope="row">Sapma (KÜPST)</th><td>{{ proof.costs.forecast.kupst_tl|floatformat:"2g" }}</td><td>{{ proof.costs.plan.kupst_tl|floatformat:"2g" }}</td></tr>
-            <tr class="total"><th scope="row">{% if proof.costs.is_partial %}Ara toplam{% else %}Toplam{% endif %}</th><td>{{ proof.costs.forecast.total_tl|floatformat:"2g" }}</td><td>{{ proof.costs.plan.total_tl|floatformat:"2g" }}</td></tr>
+            <tr class="total"><th scope="row">{% if proof.costs.is_partial %}Ara toplam{% else %}Toplam{% endif %}</th><td>{{ proof.costs.forecast.total_tl|floatformat:"2g" }}{% if proof.costs.forecast.imbalance_open %}<br><small>kesinleşmedi</small>{% endif %}</td><td>{{ proof.costs.plan.total_tl|floatformat:"2g" }}{% if proof.costs.plan.imbalance_open %}<br><small>kesinleşmedi</small>{% endif %}</td></tr>
           </tbody>
         </table>
-        <p>Tahmini maliyet farkı ({{ proof.source_basis.forecast_label|default:"Pyracast tahmini" }} − KGÜP) <strong>{{ cost_delta_sign }}{{ proof.costs.forecast_minus_plan_tl|floatformat:"2g" }} TL</strong>.</p>
+        <p>Tahmini maliyet farkı ({{ proof.source_basis.forecast_label|default:"Pyracast tahmini" }} − KGÜP) <strong>{{ cost_delta_sign }}{{ proof.costs.forecast_minus_plan_tl|floatformat:"2g" }} TL</strong>{% if proof.costs.forecast.imbalance_open or proof.costs.plan.imbalance_open %} (kesinleşmedi){% endif %}.</p>
         <p>{{ proof.costs.caveat }}</p>
       {% else %}
         <p>{{ proof.costs.unavailable_note }}</p>

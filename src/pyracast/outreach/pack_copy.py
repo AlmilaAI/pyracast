@@ -143,7 +143,6 @@ LEFT_OUT_LABELS: dict[str, str] = {
     "late_forecast": "KGÜP bildirim süresine yetişmeyen tahmin",
     "recalculated_forecast": "Model tahmini",
     "unverified_meter": "Ölçüm doğrulanamadı",
-    "ambiguous_ceiling": "Açık için hangi tavanın uygulanacağı belirsiz",
     "price_out_of_range": "Piyasa fiyatı sınır dışında, kontrol gerekiyor",
     "missing_price": "Piyasa fiyatı yok",
     "missing_direction": "Sistem yönü bilinmiyor",
@@ -251,12 +250,7 @@ def vat_note(vat_included: bool) -> str:
     return "KDV dahil" if vat_included else "KDV hariç"
 
 
-def non_final_rate_note(year: int | None) -> str:
-    if year is not None:
-        return (
-            f"{year} için kullandığımız bazı piyasa oranları henüz kesinleşmedi. "
-            "Oranlar değişirse tahmini hata maliyeti de değişebilir."
-        )
+def non_final_rate_note() -> str:
     return (
         "Hesapta kullandığımız bazı piyasa oranları henüz kesinleşmedi. "
         "Oranlar değişirse tahmini hata maliyeti de değişebilir."
