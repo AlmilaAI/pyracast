@@ -29,6 +29,7 @@ from pyracast.method_forecasts import price_stop_runtime
 from pyracast.method_forecasts.as_issued_reads import span_candidates
 from pyracast.method_forecasts.price_stop_runtime import enter_price_stops, price_awaited
 from pyracast.method_forecasts.price_stops import price_stop_calls
+from pyracast.method_forecasts.runtime import lock_plant_for_forecast
 from pyracast.plants.day_overlays import known_by_day
 from pyracast.plants.measurements import select_configuration_meter
 from pyracast.plants.models import Plant, PlantConfiguration, RegimeOrigin
@@ -605,7 +606,7 @@ def test_a_plant_deleted_while_the_system_works_is_left_as_it_is(
     if hides:
         step(clock, PRICED)
         pays(plant, system, "other", PRICED, 2)
-    lock = price_stop_runtime.lock_plant_for_forecast
+    lock = lock_plant_for_forecast
 
     def deleted_first(*args: Any, **values: Any) -> Any:
         trash_region(Member(system.member), system.tenant.pk, system.region.pk)
