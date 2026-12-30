@@ -2086,9 +2086,9 @@ test("phone 320-390px evening preview and live night keep single-line MWh, non-o
     // Midnight rollover (29 Dec 23:59 -> 30 Dec 00:00) after scrubbing tomorrow keeps 30 Aralık (never "31 Aralık").
     await page.clock.setFixedTime(new Date("2026-12-29T20:59:00Z")); // 23:59 TRT
     await page.goto("/tr/");
-    // The server renders its own day; scrub only after the page has taken over the browser's clock.
-    await expect(page.locator("[data-solar-summary]")).toContainText(
-        "30 Aralık · örnek 10 MW",
+    await expect(page.locator('[data-page="home"]')).toHaveAttribute(
+        "data-solar-ready",
+        "",
     );
     const slider = page.getByRole("slider").first();
     await slider.fill("840");
@@ -2096,6 +2096,7 @@ test("phone 320-390px evening preview and live night keep single-line MWh, non-o
         "30 Aralık · örnek 10 MW",
     );
     await page.clock.runFor(90_000); // crosses 00:00 TRT into 30 Dec
+    await expect(slider).toHaveValue("840");
     await expect(page.locator("[data-solar-summary]")).toContainText(
         "30 Aralık · örnek 10 MW",
     );
