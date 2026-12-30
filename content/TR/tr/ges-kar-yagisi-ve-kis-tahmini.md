@@ -118,7 +118,7 @@ Kış sabahı iki farklı maliyeti birbirine karıştırmayın. Biri satış poz
 
 Kış sabahı dış bir portalda sıfır görmek, santralin durduğunu tek başına kanıtlamaz. EPİAŞ Şeffaflık Platformundaki gerçek zamanlı üretim verisi geçicidir. Haberleşme gecikmesi nedeniyle ilk okumada sıfır görünen saatler sonradan pozitife dönebilir.
 
-14968 sayılı Kurul Kararı eki listede (sıra 66) santral bazında saatlik üretim verisi yer alır. Bu veri 1 Ocak 2027'den itibaren teslim günü (G) yayımlanma kapsamındadır. Yine de bu takvim, verinin {rule:market.dayAheadOfferClose} GÖP kapısından önce eksiksiz ulaşacağını garanti etmez.
+14968 sayılı Kurul Kararı eki listede (sıra 66) santral bazında saatlik üretim verisi yer alır. Karara göre bu veri 1 Ocak 2027'den itibaren teslim günü (G) yayımlanır. Yine de bu takvim, verinin {rule:market.dayAheadOfferClose} GÖP kapısından önce eksiksiz ulaşacağını garanti etmez.
 
 Kar veya sis şüphesinde dış portala değil, kendi inverter sisteminize ve saha kamerasına bakın. Trafo köşkü sayacını da kontrol edin. Santral çalışıyorken sıfır yazan saatleri ayrıca kaydedin.
 

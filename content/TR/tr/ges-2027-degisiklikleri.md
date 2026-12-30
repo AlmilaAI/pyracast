@@ -191,7 +191,7 @@ Temmuz–aralık bildirimlerini ocak sonuna, ocak–haziran bildirimlerini temmu
 
 ## Yapılacaklar {% #yapilacaklar %}
 
-- Piyasa katılımcısı olan lisanslı santral: EKYS'de DBP kullanıcınız yoksa hemen tanımlayın. Canlı DBP erişiminizi doğrulayın.
+- Piyasa katılımcısı olan lisanslı santral: EKYS'de DBP kullanıcınız yoksa hemen tanımlayın ve canlı sisteme girebildiğinizi deneyin.
 - Toplayıcıdaki santral: arızayı kimin, kime, kaç dakikada haber vereceğini yazılı belirleyin.
 - DSG üyesi: aşan kısmın size nasıl yansıtıldığını sözleşmenizden kontrol edin.
 - Dağıtıma bağlı, {rule:unlicensed.scadaThreshold} ve üzeri lisanssız GES: {before:unlicensed.scadaPenaltyStart} gününe kadar uzaktan izleme, açma ve kapamayı çalıştırın.
