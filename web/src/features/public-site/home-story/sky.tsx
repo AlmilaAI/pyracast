@@ -37,13 +37,30 @@ export function Stage({
             if (travel.offsetHeight) section.scrollIntoView({ block: "end" });
             else document.getElementById("hour-cost")?.scrollIntoView();
         }
+        let onBill = false;
+        const reader = new IntersectionObserver(
+            (entries) => {
+                onBill = entries.at(-1)!.intersectionRatio >= 0.5;
+            },
+            { threshold: 0.5 },
+        );
+        reader.observe(document.getElementById("hour-cost")!);
         section.dataset.ready = "";
+        let sticky = travel.offsetHeight > 0;
+        // Only a switch between stacked and sticky loses the reader's place.
+        // Resize events run before observers report the new layout.
+        function keepBill() {
+            const was = sticky;
+            sticky = travel.offsetHeight > 0;
+            if (sticky !== was && onBill) followFragment();
+        }
         window.addEventListener("hashchange", followFragment);
-        window.addEventListener("resize", followFragment);
+        window.addEventListener("resize", keepBill);
         followFragment();
         return () => {
             window.removeEventListener("hashchange", followFragment);
-            window.removeEventListener("resize", followFragment);
+            window.removeEventListener("resize", keepBill);
+            reader.disconnect();
             observer.disconnect();
             delete section.dataset.ready;
         };

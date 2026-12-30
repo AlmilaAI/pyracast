@@ -515,6 +515,49 @@ test("the field is static and the sticky scene only starts after hydration", asy
     );
 });
 
+test("a height change never moves a reader away from where they are", async ({
+    page,
+}) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    const settle = () =>
+        page.evaluate(
+            () =>
+                new Promise<number>((done) =>
+                    requestAnimationFrame(() =>
+                        requestAnimationFrame(() => done(window.scrollY)),
+                    ),
+                ),
+        );
+    for (const path of ["/tr/", "/"]) {
+        await page.goto(path + "#hour-cost");
+        const bill = page.locator("#hour-cost");
+        await expect(
+            bill.getByRole("button", { name: /^09:00/ }),
+        ).toBeVisible();
+        await expect(bill.getByRole("heading")).toBeInViewport({ ratio: 1 });
+        const end = await settle();
+        // The opening, then partway through the bill as a phone's toolbar moves.
+        for (const place of [0, end - 100]) {
+            await page.evaluate((top) => window.scrollTo(0, top), place);
+            const before = await settle();
+            await page.setViewportSize({ width: 390, height: 820 });
+            expect(await settle(), path).toBe(before);
+            await page.setViewportSize({ width: 390, height: 844 });
+            expect(await settle(), path).toBe(before);
+        }
+        // Nor does a change of layout, once the bill is left behind.
+        await page.evaluate(() => window.scrollTo(0, 0));
+        await settle();
+        for (const size of [
+            { width: 1080, height: 2160 },
+            { width: 390, height: 844 },
+        ]) {
+            await page.setViewportSize(size);
+            expect(await settle(), path).toBe(0);
+        }
+    }
+});
+
 test("tall windows stack all chapters and keep the bill reachable across resizes", async ({
     page,
 }) => {
