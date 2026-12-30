@@ -1,6 +1,6 @@
 # Solar plants as their people see them
 
-Read before designing a screen, a record or a mail. Hours, duties and the cost of an error: [MARKET.md](MARKET.md). Read 28 December 2026. (?) = common practice, not surveyed.
+Read before designing a screen, a record or a mail. Hours, duties and the cost of an error: [MARKET.md](MARKET.md). Read 31 December 2026. (?) = common practice, not surveyed.
 
 ## What one more MWh earns
 Stopping incentives need meter evidence.
@@ -13,9 +13,10 @@ Stopping incentives need meter evidence.
 | Private contract | By contract; hourly amounts are notified | If tied to PTF |
 | Through an aggregator | As its own scheme; how they share it is private | As its scheme |
 | Unlicensed, first ten years | Saved purchase, then a set price for the surplus, up to a yearly limit; a zero-export site earns nothing for exports [LÜY] 5, 23, 26 | No |
-| Unlicensed, after ten years | Own use saves purchases. Since 13 June 2026 eligible exports after hourly netting earn min(PTF, 90% YEK rounded to two decimals) less applicable fee [11415] art. 2, [14681] | Exports below fee |
+| Unlicensed, after ten years | Own use saves purchases. Since 13 June 2026 eligible exports after hourly netting earn min(PTF, 90% YEK rounded to two decimals) less applicable fee [11415] art. 2, [14681]. Behind a separate meter EPDK sets the saleable share each year: all of it in 2026 and 2027 [15199] | Exports below fee |
 
-- Licensed transmission in 2026 [14204] costs 109.68 + 60.71 = 170.39 TL/MWh injected. Verify 2027 tariffs and observed stopping separately.
+- Licensed transmission costs per MWh injected (use + operation): 2026 109.68 + 60.71 = 170.39 TL [14204]; 2027 176.13 + 97.49 = 273.62 TL [15223], besides a yearly charge per MW by region. Expect market-paid plants to stop at higher prices from January; the learned limit follows only their own stops.
+- Unlicensed plants in operation pay a yearly fee, half-yearly by the last working day of July and December, for the months in operation [LÜY] 36(2). 2027, network operator + incumbent supplier [15217-6, 7]: up to 50 kW none; 250 kW 12,039 + 8,610 TL; 5 MW 24,077 + 17,220 TL; above 48,151 + 34,438 TL.
 - When a plant paid a fixed price stands at a price of zero, look for an instruction or a fault first: stopping for the price would cost it money. Where support is on no public record, ask the office: "Piyasa fiyatı sıfırken santrali durdurursanız gelir kaybeder misiniz?"
 - A blank support end is unknown and counts as supported. EPİAŞ's hourly supported solar total (service 5.245) shows a plant's first month, for GES-4 often months before the tender estimate.
 - Show the cost of an error as the plant's own only where the plant carries it. Promise an unlicensed owner neither market savings nor that an error is free.
@@ -84,7 +85,7 @@ The person who enters an outage is often not the one who files the plan: name wh
 
 ## Sources
 M = mevzuat.gov.tr consolidated text, by number; RG = resmigazete.gov.tr/eskiler/.
-- [YEK] M 18907. [LÜY] M 31502. [LIC] M 18985. [7667] RG 2018/02/20180206-7.pdf. [11415] RG 2026/06/20260613-3.pdf. [14681] RG 2026/06/20260620-22.pdf p.6 LÜ-2. [14204] RG 2025/12/20251231M6-13.pdf p.16
+- [YEK] M 18907. [LÜY] M 31502. [LIC] M 18985. [7667] RG 2018/02/20180206-7.pdf. [11415] RG 2026/06/20260613-3.pdf. [14681] RG 2026/06/20260620-22.pdf p.6 LÜ-2. [14204] RG 2025/12/20251231M6-13.pdf p.16. [15199], [15217], [15223] RG 2026/12/20261231-25.pdf pp. 1, 13–14, 24
 - [YEKA] M 22923, 14(2); tender papers on enerji.gov.tr
 
 ## Dual-axis declarations
