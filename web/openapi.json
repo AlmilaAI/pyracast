@@ -13943,10 +13943,12 @@
                     "grid_outage",
                     "missing_output",
                     "missing_plan",
+                    "ambiguous_ceiling",
+                    "price_out_of_range",
                     "missing_price"
                 ],
                 "type": "string",
-                "description": "* `quarter_hour` - quarter_hour\n* `rate_missing` - rate_missing\n* `curtailed` - curtailed\n* `grid_outage` - grid_outage\n* `missing_output` - missing_output\n* `missing_plan` - missing_plan\n* `missing_price` - missing_price"
+                "description": "* `quarter_hour` - quarter_hour\n* `rate_missing` - rate_missing\n* `curtailed` - curtailed\n* `grid_outage` - grid_outage\n* `missing_output` - missing_output\n* `missing_plan` - missing_plan\n* `ambiguous_ceiling` - ambiguous_ceiling\n* `price_out_of_range` - price_out_of_range\n* `missing_price` - missing_price"
             },
             "ImportAnswersInput": {
                 "type": "object",

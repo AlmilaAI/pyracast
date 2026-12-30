@@ -8,7 +8,7 @@ import {
     type KupstRules,
     type PlantKind,
 } from "@/lib/kupst";
-import { ruleOn, type MarketRuleBook } from "@/lib/market-rules";
+import { invalidPrice, type MarketRuleBook } from "@/lib/market-rules";
 import type { SystemDirection } from "@/lib/imbalance";
 import {
     countsConsumption,
@@ -104,7 +104,7 @@ export type Action =
     | { type: "show"; show: State["show"] }
     | { type: "open"; own: Own; plant: Plant };
 
-export function exampleEnergy(hour: number, { mode, centre }: Cloud) {
+function exampleEnergy(hour: number, { mode, centre }: Cloud) {
     const peak = clearSky[hour - firstHour] ?? 0;
     const shaded = (at: number) =>
         Number(
@@ -410,7 +410,11 @@ function moved(state: State, action: Action): State {
             return edited(
                 state,
                 action.field,
-                formatInputNumber(Number(action.value.toFixed(2))),
+                formatInputNumber(
+                    action.field === "dayAheadPrice"
+                        ? action.value
+                        : Number(action.value.toFixed(2)),
+                ),
             );
         case "day":
             return changeDay(state, action);
@@ -526,19 +530,6 @@ function hourLabel(state: State, picked: number) {
         : hourSpan(picked);
 }
 
-function pricesInBounds(book: MarketRuleBook, day: string, charge: Charge) {
-    const floor = ruleOn(book, "market.priceFloor", day)?.value;
-    const ceiling = ruleOn(book, "market.priceCeiling", day)?.value;
-    return (
-        floor !== undefined &&
-        ceiling !== undefined &&
-        charge.dayAheadPrice >= floor &&
-        charge.dayAheadPrice <= ceiling &&
-        charge.systemMarginalPrice >= floor &&
-        charge.systemMarginalPrice <= ceiling
-    );
-}
-
 export function viewOf(book: MarketRuleBook, state: State) {
     const day = activeDay(state);
     const { kind, faults } = state.plant;
@@ -546,20 +537,39 @@ export function viewOf(book: MarketRuleBook, state: State) {
     const rules = kupstRules(book, kind, faults, day)!;
     const current = currentHour(state);
     const { columns, picked, charges } = columnsOf(state, rules);
-    const read = readHour(current.text, kind);
+    const market = current.typedPrices
+        ? undefined
+        : current.prices?.find(({ hour }) => hour === picked);
+    const direction = market?.direction ?? current.direction;
+    const read = readHour(
+        current.text,
+        kind,
+        rules.limits,
+        direction === "balanced",
+    );
     const problems: Partial<Record<HourField, InputProblem>> =
         "problems" in read ? read.problems : {};
     const charge = columns.find(({ id }) => id === picked)!.charge!;
     const netDraw =
         !countsConsumption(kind) && charges.some((c) => c.producedMwh < 0);
-    const market = current.typedPrices
-        ? undefined
-        : current.prices?.find(({ hour }) => hour === picked);
-    const direction = market?.direction ?? current.direction;
+    const badRow =
+        state.show === "own"
+            ? -1
+            : charges.findIndex((charge, index) => {
+                  const hour =
+                      state.show === "example" ? index + firstHour : index;
+                  const balanced =
+                      !current.typedPrices &&
+                      current.prices?.find((row) => row.hour === hour)
+                          ?.direction === "balanced";
+                  return !!invalidPrice(charge, rules.limits, balanced);
+              });
+    const badField =
+        badRow < 0 ? undefined : invalidPrice(charges[badRow]!, rules.limits);
     const canUsePrice =
         current.priced && !netDraw && state.requestedDay === undefined;
-    const priced = canUsePrice && !state.pending;
     const stale = current.priced && Object.keys(problems).length > 0;
+    const priced = canUsePrice && !state.pending && !stale && !badField;
     const whole = state.show !== "sheet" || state.sheet!.hours.length === 24;
     return {
         ...state,
@@ -580,10 +590,11 @@ export function viewOf(book: MarketRuleBook, state: State) {
         text: current.text,
         problems,
         typedPrices: current.typedPrices,
-        canUsePrice: canUsePrice && !stale,
+        badRow,
+        badField,
+        canUsePrice: canUsePrice && !stale && !badField,
         priced,
         netDraw,
-        // The last figures that could be read stay on screen while one is typed.
         stale,
         label: hourLabel(state, picked),
         dayPrices: current.prices,
@@ -591,11 +602,7 @@ export function viewOf(book: MarketRuleBook, state: State) {
             state.show === "sheet" ? (state.sheet!.priceSource ?? null) : null,
         direction,
         canOpenImbalance:
-            whole &&
-            priced &&
-            !stale &&
-            pricesInBounds(book, day, charge) &&
-            !kind.startsWith("unlicensed"),
+            whole && priced && !stale && !kind.startsWith("unlicensed"),
         total: Number(charges.reduce((sum, c) => sum + c.amount, 0).toFixed(9)),
         whole,
         // The sun is up between these hours on the longest day.
@@ -634,7 +641,11 @@ function frameOf(book: MarketRuleBook, state: State): Frame {
         energyTop: (energy || 1) * 1.04,
         moneyTop: scaleTop(most(charges.map((c) => c.amount)), readyMoney),
         reach: miss <= 0.35 ? 0.4 : Math.max(1, miss * 1.1),
-        priceTop: scaleTop(charge.price, readyPrice),
+        priceTop: Math.max(
+            rules.limits.priceCeiling.value,
+            rules.limits.balancingPriceCeiling.value,
+            scaleTop(charge.price, readyPrice),
+        ),
     };
 }
 
@@ -706,7 +717,15 @@ export function openLink(
         !canPriceKupst(book, day, kind, faults === "1" && kind === "licensed")
     )
         return null;
-    const read = readHour(text, kind);
+    let read = readHour(text, kind);
+    if (
+        "problems" in read &&
+        Object.values(read.problems).includes("priceOutOfRange")
+    )
+        read = readHour(
+            { ...text, dayAheadPrice: "0", systemMarginalPrice: "0" },
+            kind,
+        );
     if (!("hour" in read)) return null;
     return {
         type: "open",
@@ -773,4 +792,27 @@ export function imbalanceFields({
         dayAheadPrice,
         systemMarginalPrice,
     };
+}
+
+export function samplePaste(prices: readonly MarketHour[] | null): string {
+    const twoCol = Boolean(prices?.length);
+    return Array.from({ length: 24 }, (_, h) => {
+        const { planMwh, producedMwh } = exampleEnergy(h, {
+            mode: "surprise",
+            centre: noon,
+        });
+        return (twoCol ? [planMwh, producedMwh] : [planMwh, producedMwh, 0, 0])
+            .map(formatInputNumber)
+            .join("\t");
+    }).join("\n");
+}
+
+export function selectedRow(hours: Hour[], rules: KupstRules) {
+    const costs = hours.map((hour) => kupstOfHour(hour, rules).amount);
+    const max = Math.max(...costs);
+    if (max > 0) return costs.indexOf(max);
+    return Math.max(
+        0,
+        hours.findIndex((hour) => hour.planMwh !== 0 || hour.producedMwh !== 0),
+    );
 }

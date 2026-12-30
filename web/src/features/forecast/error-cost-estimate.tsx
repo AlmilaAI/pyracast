@@ -151,6 +151,8 @@ const NOT_CALCULATED_ORDER = [
     "missing_output",
     "missing_plan",
     "missing_price",
+    "price_out_of_range",
+    "ambiguous_ceiling",
     "curtailed",
     "grid_outage",
     "rate_missing",

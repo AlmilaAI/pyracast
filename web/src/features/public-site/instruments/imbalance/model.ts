@@ -59,6 +59,7 @@ type Entries = {
 };
 type SavedHour = Pick<State, "moment" | "day2026" | "known2026">;
 export type State = Entries & {
+    requestedDay?: string;
     ready: ReadyPrices;
     own: SavedHour | null;
     day2026: string;
@@ -74,6 +75,7 @@ export type Action =
           value: number;
       }
     | { type: "settle" }
+    | { type: "requestDay"; day: string }
     | { type: "ready"; day: string }
     | { type: "own" }
     | { type: "ruleYear"; year: 2026 | 2027 }
@@ -130,6 +132,7 @@ function readTexts(
             ? texts
             : { ...texts, dayAheadPrice: "0", systemMarginalPrice: "0" },
         rules,
+        moment.direction === "balanced",
     );
     const plan = readNumber(texts.planMwh);
     const problems: Problems = "problems" in input ? input.problems : {};
@@ -226,7 +229,9 @@ function frameOf(book: MarketRuleBook, { moment, plant, read }: State): Frame {
             producedMwh: at,
         });
         return [
-            sells(plant) ? settlement.netLoss : 0,
+            ...(sells(plant) && settlement.netLoss !== null
+                ? [settlement.netLoss]
+                : []),
             charge ? charge.amount : 0,
         ];
     });
@@ -298,13 +303,19 @@ function show(state: State, next: Moment | SavedHour): State {
 function moved(state: State, action: Action): State {
     const { moment } = state;
     switch (action.type) {
+        case "requestDay":
+            return { ...state, requestedDay: action.day };
         case "field":
             return withField(state, action.field, action.value);
         case "pull":
             return withField(
                 state,
                 action.field,
-                formatInputNumber(Number(action.value.toFixed(2))),
+                formatInputNumber(
+                    action.field === "systemMarginalPrice"
+                        ? action.value
+                        : Number(action.value.toFixed(2)),
+                ),
             );
         case "ready":
             return show(
@@ -397,7 +408,14 @@ export function reduce(
     state: State,
     action: Action,
 ): State {
+    if (
+        action.type === "day" &&
+        action.hour === undefined &&
+        action.day !== state.requestedDay
+    )
+        return state;
     const next = moved(state, action);
+
     const in2026 =
         next.moment.day >= "2026-01-01" && next.moment.day < "2027-01-01";
     const day2026 = in2026 ? next.moment.day : next.day2026;
@@ -405,6 +423,11 @@ export function reduce(
     const { reading } = readTexts(next, rulesAt(book, next.moment.day)!);
     const read = {
         ...next,
+        requestedDay: ["day", "open", "own", "ready", "ruleYear"].includes(
+            action.type,
+        )
+            ? undefined
+            : next.requestedDay,
         day2026,
         known2026,
         read: reading ?? state.read,
@@ -458,40 +481,38 @@ function isExample(
     );
 }
 
-export function viewOf(book: MarketRuleBook, state: State) {
-    const { moment, read, plant, frame, own, corrected } = state;
-    const { day, hour, known, mine } = moment;
-    const { problems, reading } = readTexts(state, rulesAt(book, day)!);
-    const equal =
-        read.priced &&
-        !known &&
-        read.hour.dayAheadPrice === read.hour.systemMarginalPrice;
-    const needsDirection = equal && !moment.direction;
-    const priced = read.priced && !needsDirection;
-    const result = settle(book, day, plant, read.hour);
+function compareYears(
+    book: MarketRuleBook,
+    state: State,
+    result: ReturnType<typeof settle>,
+    priced: boolean,
+    texts: ReturnType<typeof textsOf>,
+) {
+    const { plant, moment, read } = state;
+    const { day } = moment;
     const seller = sells(plant);
-    const { settlement, charge } = result;
-    const loss = priced && seller ? settlement.netLoss : null;
-    const cost = read.priced && charge ? charge.amount : null;
-    const total =
-        loss === null || cost === null || settlement.inGroup
-            ? null
-            : Number((loss + cost).toFixed(9));
     const is2027 = day >= "2027-01-01";
-    const comparable = day >= "2026-01-01";
+
     const otherDay = is2027 ? state.day2026 : "2027-01-01";
-    const otherRules = comparable ? rulesAt(book, otherDay) : undefined;
-    const texts = textsOf(state);
+    const otherRules =
+        day >= "2026-01-01" ? rulesAt(book, otherDay) : undefined;
+
     const billed = (r: ReturnType<typeof settle>) =>
         !seller
             ? (r.charge?.amount ?? null)
-            : r.settlement.netLoss +
-              (r.settlement.inGroup ? 0 : (r.charge?.amount ?? 0));
+            : r.settlement.netLoss === null
+              ? null
+              : r.settlement.netLoss +
+                (r.settlement.inGroup ? 0 : (r.charge?.amount ?? 0));
     const other =
         priced &&
-        !Object.keys(problems).length &&
         otherRules &&
-        "values" in readImbalanceHour(texts, otherRules) &&
+        "values" in
+            readImbalanceHour(
+                texts,
+                otherRules,
+                moment.direction === "balanced",
+            ) &&
         canPriceImbalance(book, "2027-01-01") &&
         canPriceImbalance(book, otherDay)
             ? billed(settle(book, otherDay, plant, read.hour))
@@ -501,15 +522,49 @@ export function viewOf(book: MarketRuleBook, state: State) {
         now !== null && other !== null
             ? Number((is2027 ? now - other : other - now).toFixed(9))
             : null;
+    return { is2027, yearDelta };
+}
+
+export function viewOf(book: MarketRuleBook, state: State) {
+    const { moment, read, plant, frame, own, corrected } = state;
+    const { day, hour, known, mine } = moment;
+    const { problems, reading: valid } = readTexts(state, rulesAt(book, day)!);
+    const reading = state.requestedDay === undefined ? valid : undefined;
+    const ptf = readNumber(moment.prices.dayAheadPrice);
+    const smf = readNumber(moment.prices.systemMarginalPrice);
+    const equal =
+        !known && "value" in ptf && "value" in smf && ptf.value === smf.value;
+    const needsDirection = equal && !moment.direction;
+    const priced = !!reading?.priced && !needsDirection;
+    const result = settle(book, day, plant, read.hour);
+    const seller = sells(plant);
+    const { settlement, charge } = result;
+    const loss = priced && seller ? settlement.netLoss : null;
+    const cost = reading?.priced && charge ? charge.amount : null;
+    const total =
+        loss === null || cost === null || settlement.inGroup
+            ? null
+            : Number((loss + cost).toFixed(9));
+    const texts = textsOf(state);
+    const { is2027, yearDelta } = compareYears(
+        book,
+        state,
+        result,
+        priced,
+        texts,
+    );
     return {
         ...result,
         example: isExample(state, texts),
         equal,
         needsDirection,
+        direction: moment.direction ?? read.hour.direction,
         day,
+        requestedDay: state.requestedDay,
         day2026: state.day2026,
         is2027,
         yearDelta,
+        showYears: yearDelta !== null,
         hour,
         label: hourSpan(hour),
         // The sun is up between these hours on the longest day.
@@ -518,7 +573,6 @@ export function viewOf(book: MarketRuleBook, state: State) {
             : hoursBetween(Math.min(5, hour), Math.max(20, hour)),
         texts,
         problems,
-        // The last figures that could be read stay on screen while one is typed.
         stale: !reading,
         priced,
         known: !!known,
@@ -594,11 +648,14 @@ export function openLink(
             inGroup: text("group") === "1",
         },
     } as const;
-    const { reading } = readTexts(
+    const { reading, problems } = readTexts(
         { ...open, corrected: {} },
         rulesAt(book, day)!,
     );
-    return reading?.priced ? open : null;
+    return reading?.priced ||
+        Object.values(problems).includes("priceOutOfRange")
+        ? open
+        : null;
 }
 
 export function linkFields({

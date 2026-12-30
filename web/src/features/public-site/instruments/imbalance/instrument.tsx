@@ -5,6 +5,7 @@ import { canPriceImbalance } from "@/lib/imbalance";
 import { formatDay, formatShortDay, shiftDay } from "@/lib/format/time";
 import {
     gateRuleIds,
+    imbalanceRequiredRuleIds,
     imbalanceCalculatorRuleIds,
     kupstCalculatorRuleIds,
     type MarketRuleBook,
@@ -130,7 +131,7 @@ export default async function Instrument({
             examples={readyDays.filter(({ id }) =>
                 canPriceImbalance(rules, id),
             )}
-            days={hourlyDays(rules, "market.priceCeiling")}
+            days={hourlyDays(rules, imbalanceRequiredRuleIds)}
             source={{ title, url }}
             period={`${formatDay("tr", period.from)} – ${formatDay("tr", period.through)}`}
             kgupPath={guide && kgupPath}

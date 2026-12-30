@@ -232,7 +232,9 @@ def test_fresh_build_on_secondary_alias_matches_catalog_and_seeds_without_touchi
                 Entry(row, {v.code: v.choice or v.number for v in row.rates.order_by("pk")})
             )
             for row in MarketDecision.objects.using(alias).order_by("pk")
-        ] == register["decisions"]
+        ] == register["decisions"] + json.loads(
+            Path("src/pyracast/market_rules/migrations/price_limits.json").read_text()
+        )
 
         with db.cursor() as cursor:
             for table in db.introspection.table_names():

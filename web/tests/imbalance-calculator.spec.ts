@@ -228,7 +228,7 @@ test("the figures of extreme prices follow the rules of the chosen day", async (
     await expect(loss(page)).toHaveText("—");
     await smf.fill("4500");
     await direction.selectOption("deficit");
-    await expect(loss(page)).toHaveText(lira("1.017"));
+    await expect(loss(page)).toHaveText(lira("540"));
     await expect(form(page)).toContainText("Dengesizlik hesabı kesinleşmedi.");
     await ptf.fill("2450");
     await smf.fill("3200");
@@ -339,7 +339,7 @@ test("the plant and its plan change the KÜPST and a plant that cannot sell sees
     await expect(cost(page)).not.toHaveText("—");
 });
 
-test("unclear numbers and foreign dates are explained and the last figures stay", async ({
+test("unclear numbers and foreign dates are explained without a stale total", async ({
     page,
 }) => {
     await page.goto(guide.path);
@@ -348,7 +348,7 @@ test("unclear numbers and foreign dates are explained and the last figures stay"
     await ptf.fill("2.500");
     await expect(ptf).toHaveAccessibleDescription(/Nokta binlik mi/);
     await expect(stale(page)).toBeVisible();
-    await expect(loss(page)).toHaveText(lira("1.884"));
+    await expect(loss(page)).toHaveText("—");
     await ptf.fill("5000");
     await expect(ptf).toHaveAccessibleDescription(/0 ile 4\.500 TL\/MWh/);
     await ptf.fill("2450");
@@ -359,9 +359,9 @@ test("unclear numbers and foreign dates are explained and the last figures stay"
     const date = form(page).getByLabel("Tarih");
     await date.fill("2028-01-01");
     await expect(date).toHaveAccessibleDescription(
-        /5 Nisan 2025 – 31 Aralık 2027 arasında bir gün seçin/,
+        /1 Ocak 2025 – 31 Aralık 2027 arasında bir gün seçin/,
     );
-    await expect(loss(page)).toHaveText(lira("1.884"));
+    await expect(loss(page)).toHaveText("—");
 });
 
 test("a date brings its prices and the reader's own hour stays one press away", async ({
@@ -505,6 +505,7 @@ test("a shared hour opens as it was sent and a broken link opens the example", a
     const requests: string[] = [];
     await page.goto(guide.path);
     await page.waitForLoadState("networkidle");
+    await page.evaluate(() => document.fonts.ready);
     page.on("request", (request) => requests.push(request.url()));
     await day(page, "13 Aralık").click();
     await made(page).fill("11,5");
@@ -1018,4 +1019,51 @@ test("returning from 2027 at another hour reads that hour's own prices", async (
         "14",
     );
     await expect(total(page)).toHaveText(lira("1.392,46"));
+});
+
+test("January prices distinguish an ambiguous shortage from balanced settlement", async ({
+    page,
+}) => {
+    await page.goto(guide.path);
+    await settings(page);
+    const ptf = field(page, "Gün öncesi fiyatı (PTF, TL/MWh)");
+    const smf = field(page, "Sistem fiyatı (SMF, TL/MWh)");
+    await form(page).getByLabel("Tarih").fill("2027-01-01");
+    await expect(ptf).toHaveValue("");
+    await expect(
+        form(page).getByRole("link", { name: /15201/ }),
+    ).toHaveAttribute("href", /epias\.com\.tr/);
+    await ptf.fill("7500");
+    await smf.fill("6000");
+    await expect(loss(page)).toHaveText("—");
+    await expect(form(page)).toContainText("Açığa hangi tavan");
+    await expect(form(page).getByRole("status", { name: "KÜPST" })).toHaveText(
+        lira("450"),
+    );
+    const slider = price(page).getByRole("slider", { name: /SMF/ });
+    await expect(slider).toHaveAttribute("max", "6000");
+    await slider.scrollIntoViewIfNeeded();
+    const { width, height } = (await slider.boundingBox())!;
+    await slider.click({ position: { x: 1, y: height / 2 } });
+    await expect(smf).toHaveValue("0");
+    await slider.click({ position: { x: width - 1, y: height / 2 } });
+    await expect(smf).toHaveValue("6000");
+    await slider.press("Home");
+    await expect(smf).toHaveValue("0");
+    await slider.press("End");
+    await expect(smf).toHaveValue("6000");
+    await ptf.fill("6500");
+    await expect(loss(page)).toHaveText(lira("390"));
+    await smf.fill("6000,01");
+    await expect(smf).toHaveAccessibleDescription(/SMF için 0 ile 6\.000/);
+    await expect(loss(page)).toHaveText("—");
+    await ptf.fill("7000");
+    await smf.fill("7000");
+    await expect(loss(page)).toHaveText("—");
+    await form(page).getByLabel("Sistem yönü").selectOption("balanced");
+    await expect(loss(page)).toHaveText(lira("420"));
+    await expect(price(page)).toContainText("Dengede SMF = PTF");
+    await form(page).getByLabel("Sistem yönü").selectOption("deficit");
+    await expect(loss(page)).toHaveText("—");
+    await expect(total(page)).toHaveCount(0);
 });
