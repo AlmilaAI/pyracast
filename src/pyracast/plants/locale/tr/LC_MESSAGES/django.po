@@ -616,6 +616,15 @@ msgstr ""
 msgid "KGÜP (%(unit)s)"
 msgstr "KGÜP (%(unit)s)"
 
+msgid ""
+"KGÜP matches the rounded Pyracast forecast on %(copied)d of %(days)d days."
+msgstr ""
+"KGÜP, %(days)d günün %(copied)d gününde yuvarlanmış Pyracast tahminiyle "
+"aynı."
+
+msgid "KGÜP matches the rounded Pyracast forecast on the only day compared."
+msgstr "KGÜP, karşılaştırılan tek günde yuvarlanmış Pyracast tahminiyle aynı."
+
 msgid "KGÜP − actual (%(unit)s)"
 msgstr "KGÜP − gerçekleşen (%(unit)s)"
 
@@ -688,9 +697,6 @@ msgstr "Piyasa (EIC) kodu"
 
 msgid "Market rates for this period have not been announced."
 msgstr "Bu dönemin oranı henüz açıklanmadı."
-
-msgid "Match after rounding to KGÜP precision"
-msgstr "KGÜP hassasiyetine yuvarlanınca eşleşiyor"
 
 msgid "Measurement basis"
 msgstr "Ölçüm noktası"
@@ -1052,22 +1058,11 @@ msgstr "Robot"
 msgid "Roof"
 msgstr "Çatı"
 
-msgid ""
-"Rounded to the precision of the filed plan, the Pyracast forecast matches "
-"KGÜP on %(copied)d of %(days)d days."
-msgstr ""
-"KGÜP hassasiyetine yuvarlanan Pyracast tahmini %(days)d günün %(copied)d "
-"gününde planla eşleşiyor."
-
-msgid ""
-"Rounded to the precision of the filed plan, the Pyracast forecast matches "
-"KGÜP on the only day compared."
-msgstr ""
-"KGÜP hassasiyetine yuvarlanan Pyracast tahmini karşılaştırılan tek günde "
-"planla eşleşiyor."
-
 msgid "SMF (TL/MWh)"
 msgstr "SMF (TL/MWh)"
+
+msgid "Same when rounded"
+msgstr "Yuvarlanınca aynı"
 
 msgid "Save evidence"
 msgstr "Belgeyi kaydet"

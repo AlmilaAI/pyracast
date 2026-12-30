@@ -1425,8 +1425,7 @@ def test_comparison_workbook_covers_outage_status_late_plan_and_partial_copied_p
         facts = _about_facts(partial_wb["About"])
         assert facts["KGÜP"] == (
             "The first version filed for the day. "
-            "Rounded to the precision of the filed plan, "
-            "the Pyracast forecast matches KGÜP on 1 of 2 days."
+            "KGÜP matches the rounded Pyracast forecast on 1 of 2 days."
         )
     finally:
         partial_wb.close()
