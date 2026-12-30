@@ -192,6 +192,7 @@ function buildSheet(
     kinds: readonly ColumnKind[],
     header: readonly string[],
     rows: readonly (readonly SheetCell[])[],
+    notice?: string,
 ): XlsxSheet<FileContent> {
     assertSheetName(name);
     for (const title of header) assertText(title);
@@ -222,6 +223,29 @@ function buildSheet(
         ...(indentOf(i) ? { indent: 1 } : {}),
         height,
     }));
+    const columnSpan = Math.min(4, widths.length);
+    const noticeWidth = widths.slice(0, columnSpan).reduce((a, b) => a + b, 0);
+    const leading: CellObject[][] = notice
+        ? [
+              [
+                  {
+                      type: String,
+                      value: assertText(notice),
+                      format: "@",
+                      wrap: true,
+                      columnSpan,
+                      height: Math.min(
+                          MAX_ROW_HEIGHT,
+                          wrappedLines(notice, Math.floor(noticeWidth * 0.8)) *
+                              18 +
+                              10,
+                      ),
+                      alignVertical: "center",
+                      backgroundColor: workbookColours.noticeFill,
+                  },
+              ],
+          ]
+        : [];
     const totalWidth = widths.reduce((sum, width) => sum + width, 0);
     return {
         sheet: name,
@@ -230,6 +254,7 @@ function buildSheet(
         ...(totalWidth > LANDSCAPE_WIDTH ? { orientation: "landscape" } : {}),
         data: [
             titles,
+            ...leading,
             ...rows.map((row) =>
                 row.map((cell, i) => written(cell, kinds[i]!, indentOf(i))),
             ),
@@ -239,13 +264,21 @@ function buildSheet(
 
 export function workbookBlob(sheet: Sheet): Promise<Blob> {
     const sheets = [
-        buildSheet(sheet.name, sheet.columns, sheet.header, sheet.rows),
+        buildSheet(
+            sheet.name,
+            sheet.columns,
+            sheet.header,
+            sheet.rows,
+            sheet.notice,
+        ),
     ];
     if (sheet.facts) {
         const { name, header, rows } = sheet.facts;
         if (name.toLocaleLowerCase("en") === sheet.name.toLocaleLowerCase("en"))
             throw new Error(`Duplicate sheet name: ${name}`);
-        sheets.push(buildSheet(name, ["text", "value"], header, rows));
+        sheets.push(
+            buildSheet(name, ["text", "value"], header, rows, sheet.notice),
+        );
     }
     return writeExcelFile(sheets, {
         fontFamily: "Arial",

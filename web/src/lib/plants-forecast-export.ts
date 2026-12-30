@@ -19,6 +19,11 @@ import {
     type PlantRef,
 } from "./exports";
 import { roundedEnergy, unscaleDecimal } from "./format/number";
+import {
+    forecastGroups,
+    keepForecastEdge,
+    listedForecastHours,
+} from "./forecast-groups";
 import { workspaceStem } from "./identity";
 
 export type PlantHours = {
@@ -29,6 +34,7 @@ export type PlantHours = {
     dayTotalMwh?: number | null;
     provisional?: boolean;
     previous?: boolean;
+    period?: readonly [number, number];
 };
 
 type EnergyCell = { kind: "number"; value: number; decimals: number };
@@ -58,38 +64,11 @@ function summedCell(cells: readonly (EnergyCell | ExportText)[]): ExportCell {
     return { kind: "number", value: roundedEnergy(sum, 1, decimals), decimals };
 }
 
-const MEASUREMENT_BASES: readonly ExportBasis[] = [
-    "net_export",
-    "ac_generation",
-];
-
-type PlantSummaryEntry = {
-    index: number;
-    item: PlantHours;
-    total: number | null;
-    decimals: number;
-};
-
 function totalMarks(plants: readonly PlantHours[]) {
     const provisional = plants.some((item) => item.provisional);
     const previous = plants.some((item) => item.previous);
     // The sum says what any of its columns says.
     return `${provisional ? "provisional_" : ""}${previous ? "previous_" : ""}` as const;
-}
-
-function summarizePlantGroup(entries: readonly PlantSummaryEntry[]) {
-    let combinedMwh = 0;
-    let totalDecimals = 0;
-    let complete = entries.length > 0;
-    for (const entry of entries) {
-        if (entry.total === null) {
-            complete = false;
-            continue;
-        }
-        combinedMwh += entry.total;
-        totalDecimals = Math.max(totalDecimals, entry.decimals);
-    }
-    return { complete, combinedMwh, totalDecimals };
 }
 
 /**
@@ -99,7 +78,7 @@ function summarizePlantGroup(entries: readonly PlantSummaryEntry[]) {
  */
 export function plantsForecastExport(
     workspace: Pick<PlantRef, "tenantId" | "workspaceName" | "timezone">,
-    date: string,
+    deliveryDates: string | readonly string[],
     plants: readonly PlantHours[],
     file: string,
 ): ExportFile {
@@ -127,17 +106,17 @@ export function plantsForecastExport(
             const hour = forecasts[index]!.get(start);
             return (
                 hour?.energy_mwh == null ||
-                hour.without_outage_mwh == null ||
-                energyCell(hour.without_outage_mwh, displayUnits, units)
-                    .value !== 0
+                keepForecastEdge(hour.without_outage_mwh, displayUnits)
             );
         });
     const byTime = [...sunlit.values()].sort(
         (a, b) => Date.parse(a.start) - Date.parse(b.start),
     );
-    const first = Math.max(0, byTime.findIndex(isListed));
-    const last = byTime.findLastIndex(isListed);
-    const listed = byTime.slice(first, last < 0 ? undefined : last + 1);
+    const listed = listedForecastHours(
+        byTime,
+        (hour) => Date.parse(hour.start),
+        isListed,
+    );
     const rows = listed.map(({ start, end }): Row => ({
         start,
         end,
@@ -148,7 +127,7 @@ export function plantsForecastExport(
                 : energyCell(energy, displayUnits, units);
         }),
     }));
-    const entries: PlantSummaryEntry[] = plants.map((item, index) => {
+    const entries = plants.map((item, index) => {
         const total =
             typeof item.hours === "string"
                 ? null
@@ -165,31 +144,27 @@ export function plantsForecastExport(
             item.displayUnits.scale === units.scale
                 ? item.displayUnits.summary_decimals
                 : item.displayUnits.summary_decimals + 3;
-        return { index, item, total, decimals };
+        return { ...item, dayTotalMwh: total, decimals };
     });
-    const knownBases = MEASUREMENT_BASES.filter((basis) =>
-        plants.some((item) => item.measurementBasis === basis),
-    );
-    const hasUnknownBasis = plants.some(
-        (item) =>
-            item.measurementBasis !== "net_export" &&
-            item.measurementBasis !== "ac_generation",
-    );
-    const mixedBasis = knownBases.length > 1;
-    const uncertainBasis = hasUnknownBasis;
-    const showPlantBasis =
-        mixedBasis || (knownBases.length > 0 && hasUnknownBasis);
+    const { groups, unknown, showPlantBasis } = forecastGroups(entries);
     const plantLabel = (item: PlantHours) =>
         showPlantBasis && item.measurementBasis
             ? { plant: item.name, basis: item.measurementBasis }
             : { plant: item.name };
 
+    const dates =
+        typeof deliveryDates === "string" ? [deliveryDates] : deliveryDates;
+    const date = dates[0]!;
     const facts: ExportFact[] = [
         ["workspace", workspace.workspaceName],
-        ["date", { kind: "day", day: date }],
+        [
+            "date",
+            dates.length > 1 ? dates.join(" / ") : { kind: "day", day: date },
+        ],
         ["time_zone", timeZoneCell(workspace.timezone, { date })],
     ];
-    for (const { item, total, decimals } of entries) {
+    for (const item of entries) {
+        const { dayTotalMwh: total, decimals } = item;
         if (total === null) continue;
         facts.push([
             plantLabel(item),
@@ -198,56 +173,34 @@ export function plantsForecastExport(
     }
 
     const totalColumns: Column<Row>[] = [];
-    if (mixedBasis) {
-        for (const basis of knownBases) {
-            const subset = entries.filter(
-                ({ item }) => item.measurementBasis === basis,
-            );
-            const columnKey =
-                `all_plants_${totalMarks(subset.map(({ item }) => item))}mwh` as const;
-            const header = { basis, column: columnKey };
-            totalColumns.push([
-                header,
-                "number",
-                (row) =>
-                    uncertainBasis
-                        ? null
-                        : summedCell(
-                              subset.map(({ index }) => row.cells[index]!),
-                          ),
-            ]);
-            if (!uncertainBasis) {
-                const { complete, combinedMwh, totalDecimals } =
-                    summarizePlantGroup(subset);
-                if (complete)
-                    facts.push([
-                        header,
-                        measuredCell(combinedMwh, units.scale, totalDecimals),
-                    ]);
-            }
-        }
-    } else {
-        const marks = totalMarks(plants);
-        const totalColumn = `all_plants_${marks}mwh` as const;
-        const totalFact = `all_plants_${marks}total` as const;
+    for (const { basis, entries: subset, daily } of groups) {
+        const members = subset.map(({ item }) => item);
+        const marks = totalMarks(members);
+        const column = `all_plants_${marks}mwh` as const;
+        const header = basis ? { basis, column } : column;
         totalColumns.push([
-            totalColumn,
+            header,
             "number",
-            (row) => (uncertainBasis ? null : summedCell(row.cells)),
+            (row) =>
+                unknown
+                    ? null
+                    : summedCell(subset.map(({ index }) => row.cells[index]!)),
         ]);
-        if (!uncertainBasis) {
-            const { complete, combinedMwh, totalDecimals } =
-                summarizePlantGroup(entries);
-            if (complete)
-                facts.push([
-                    totalFact,
-                    measuredCell(combinedMwh, units.scale, totalDecimals),
-                ]);
+        if (daily) {
+            const sum = members.reduce(
+                (total, item) => total + item.dayTotalMwh!,
+                0,
+            );
+            const decimals = Math.max(...members.map((item) => item.decimals));
+            facts.push([
+                basis ? { basis, column } : `all_plants_${marks}total`,
+                measuredCell(sum, units.scale, decimals),
+            ]);
         }
     }
 
     return table<Row>(
-        exportFilename(workspaceStem(workspace), date, file),
+        exportFilename(workspaceStem(workspace), ...dates, file),
         "all_plants",
         [
             ...dayTimeColumns<Row>(

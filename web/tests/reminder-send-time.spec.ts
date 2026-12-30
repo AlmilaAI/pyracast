@@ -191,9 +191,16 @@ for (const language of ["en", "tr"] as const) {
         await time.selectOption("16:00");
 
         await expect(page.getByText(words.noMore)).toHaveCount(1);
-        await expect(day).toHaveAccessibleName(
-            `${words.allDay} ${words.dayChanges}`,
-        );
+        await expect(day).toHaveAccessibleName(words.allDay);
+        await expect(page.getByText(words.dayChanges)).toHaveCount(0);
+        await expect(
+            page.getByText(
+                language === "en"
+                    ? "If the forecast changes significantly"
+                    : "Tahmin belirgin değişirse",
+                { exact: true },
+            ),
+        ).toBeVisible();
         await noOverflow(page);
         expect(await accessibilityViolations(page)).toEqual([]);
         const saved = page.waitForRequest(

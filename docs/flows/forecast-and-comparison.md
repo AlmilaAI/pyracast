@@ -37,7 +37,11 @@ outages known then. Omit provisional comparisons.
 Count every nonzero difference and show the largest signed move. Market lots affect
 highlighting only. Group quarters hourly from plant-local midnight.
 Keep positive plans outside daylight. Mark omitted daylight hours missing.
-Never fill gaps from another source or infer equality from partial coverage.
+Never borrow values or infer equality from partial coverage.
+Copy requires 24 complete local forecast or trial hours. Zero-fill only confirmed night gaps.
+Link the first patterned gap to its cell. Serialize clipboard writes across selections.
+Excel or trial conflicts block copying and downloading the rejected selection and stamp
+even after refresh failure. Unavailable trials alone leave base plans eligible.
 Filing plants see [standard deadlines](../MARKET.md#clock) even without a forecast.
 PYS alone announces a bid extension.
 On delivery day, show the next visible hour’s latest cutoff.
@@ -58,5 +62,5 @@ Advance `as_of` from request start. Polls cannot reopen deadlines.
 
 ## Check
 
-Run `tests/test_forecast_reference.py`, `tests/test_filed_plan_confirmation.py` and
-`web/tests/app-interact.spec.ts` for selection, withdrawal, quarters and midnight rollover.
+Run `tests/test_forecast_reference.py`, `tests/test_filed_plan_confirmation.py`,
+`web/tests/app-interact.spec.ts` and `web/tests/return-hour-trial.spec.ts`.

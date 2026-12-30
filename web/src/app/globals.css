@@ -1648,12 +1648,34 @@ button.capacity-row:hover {
     border-width: 1px;
     border-bottom-width: 0;
 }
-.chart-column.missing {
-    background: linear-gradient(
-        to top,
-        var(--neutral-251) 3px,
-        transparent 3px
+.chart.quarter .chart-column.missing::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+}
+.chart.quarter .chart-column.missing::after,
+.chart-column.missing,
+.gap-key i {
+    background: repeating-linear-gradient(
+        45deg,
+        transparent 0 4px,
+        var(--amber-755) 4px 6px
     );
+}
+.gap-key {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-1);
+    margin-inline-start: var(--space-2);
+}
+.gap-key i {
+    width: 14px;
+    height: 14px;
+}
+.forecast-interval-table td:focus {
+    outline: 2px solid var(--amber-755);
+    outline-offset: -2px;
 }
 .chart-axis {
     grid-column: 2;
