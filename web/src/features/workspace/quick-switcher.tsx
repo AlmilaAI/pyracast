@@ -66,6 +66,7 @@ export function WorkspaceQuickSwitcher({
     const dialogRef = useRef<HTMLDialogElement>(null);
     const inputRef = useRef<HTMLInputElement>(null);
     const pressedOutside = useRef(false);
+    const closedRef = useRef(false);
     const [query, setQuery] = useState("");
     const [selectedId, setSelectedId] = useState<string | null>(null);
 
@@ -157,10 +158,16 @@ export function WorkspaceQuickSwitcher({
             ?.scrollIntoView({ block: "nearest" });
     }, [activeOptionId]);
 
+    const finishClose = () => {
+        if (closedRef.current) return;
+        closedRef.current = true;
+        onClose();
+    };
+
     const closeDialog = () => {
         const dialog = dialogRef.current;
         if (dialog?.open) dialog.close();
-        else onClose();
+        finishClose();
     };
 
     function handleKeyDown(event: KeyboardEvent<HTMLInputElement>) {
@@ -200,7 +207,7 @@ export function WorkspaceQuickSwitcher({
                 event.preventDefault();
                 closeDialog();
             }}
-            onClose={onClose}
+            onClose={finishClose}
             onPointerDown={(event) => {
                 const dialog = dialogRef.current;
                 pressedOutside.current = dialog
