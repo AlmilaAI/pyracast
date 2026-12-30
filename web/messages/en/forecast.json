@@ -96,7 +96,12 @@
         "time_interval": "Time",
         "forecast": "Forecast",
         "_data_unavailable_not_zero": "— means no value.",
-        "average_power": " Average power: {power} {unit}."
+        "average_power": " Average power: {power} {unit}.",
+        "current": "Current",
+        "sent": "Emailed",
+        "plan": "First KGÜP",
+        "morning": "Morning",
+        "difference": "Difference"
     },
     "ForecastPerformance": {
         "production_comparison": "Comparison",
@@ -513,53 +518,15 @@
         "plan_only": "Plan only ({count} h)",
         "outage_count": "{count} hours with outages."
     },
-    "MarketClock": {
-        "title": "Market-clock delta",
-        "loading": "Loading market-clock comparison…",
-        "loadFailed": "Could not load the market-clock comparison.",
-        "empty": "No daylight hours to compare for this day.",
-        "gatesLabel": "Market gates",
-        "gateOpen": "open",
-        "gateClosed": "closed",
-        "gates": {
-            "gop": "DAM",
-            "kgup": "KGÜP",
-            "lastPlan": "Last plan"
-        },
-        "nonStandardSchedule": "Non-standard market schedule applies on this date.",
-        "morningStamp": "09:00 baseline ({time})",
-        "noMorningStamp": "No 09:00 baseline",
-        "latestStamp": "Latest {time}",
-        "verifiedAt": "Checked {time}",
-        "movedSummary": "{count, plural, one {# hour changed} other {# hours changed}} · total {delta}",
-        "partialMovedSummary": "{count, plural, one {# hour changed} other {# hours changed}} · partial delta {delta} ({missing, plural, one {# hour missing baseline} other {# hours missing baseline}})",
-        "unchangedSummary": "No change since the 09:00 forecast.",
-        "missingMorningSummary": "No 09:00 baseline on record; showing latest forecast hours.",
-        "showUnchanged": "Show {count, plural, one {# unchanged hour} other {# unchanged hours}}",
-        "showRemaining": "Show {count, plural, one {# other hour} other {# other hours}}",
-        "hideUnchanged": "Hide other hours",
-        "h30Badge": "H-30 {time} · {state}",
-        "columns": {
-            "hour": "Hour",
-            "morning": "09:00 ({unit})",
-            "latest": "Latest ({unit})",
-            "delta": "Delta",
-            "cause": "Cause",
-            "h30": "Plan gate"
-        },
-        "causes": {
-            "weather_update": "Weather update",
-            "outage_edit": "Outage record",
-            "export_limit": "Export limit",
-            "both": "Multiple causes",
-            "unchanged": "Unchanged",
-            "missing_morning": "No 09:00 baseline"
-        },
-        "unavailable": {
-            "configuration_unavailable": "Plant configuration is not ready yet.",
-            "forecast_unavailable": "No issued forecast to compare for this day.",
-            "forecasts_off": "Forecasts are turned off for this plant.",
-            "forecasts_off_since": "Forecasts have been turned off since {day}."
-        }
+    "ForecastChanges": {
+        "sentChanged": "Against the emailed forecast ({time}): {count, plural, one {# hour changed} other {# hours changed}}, most at {hour}, {delta} {unit}",
+        "morningChanged": "Against the morning forecast ({time}): {count, plural, one {# hour changed} other {# hours changed}}, most at {hour}, {delta} {unit}",
+        "planChanged": "Against the first production plan (KGÜP): {count, plural, one {# hour differs} other {# hours differ}}, most at {hour}, {delta} {unit}",
+        "sentSame": "Same as the emailed forecast ({time})",
+        "morningSame": "Same as the morning forecast ({time})",
+        "planSame": "Same as the first production plan (KGÜP)",
+        "sale": "Day-ahead bids, standard close: {time}",
+        "filing": "Production plan (KGÜP) market deadline: {time}",
+        "revision": "KGÜP update for {hour}: by {time} at the latest"
     }
 }

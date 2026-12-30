@@ -18,3 +18,7 @@
         flex-basis: 100%;
     }
 }
+
+.comparisonLink {
+    margin-bottom: var(--space-3);
+}

@@ -33,26 +33,6 @@
     min-height: 72px;
 }
 
-.clockCard {
-    position: relative;
-    overflow: hidden;
-    display: flex;
-    flex-direction: column;
-    gap: var(--space-3);
-    min-height: 168px;
-    padding: var(--space-4);
-    border: 1px solid var(--line);
-    border-radius: 12px;
-    background: var(--white);
-    box-sizing: border-box;
-}
-
-.pills {
-    display: flex;
-    flex-wrap: wrap;
-    gap: var(--space-2);
-}
-
 .bar {
     position: relative;
     overflow: hidden;
@@ -62,28 +42,12 @@
     background: var(--cream-45);
 }
 
-.barTitle {
-    width: 42%;
-    height: 18px;
-}
-
-.barPill {
-    width: 112px;
-    height: 26px;
-    border-radius: 999px;
-}
-
 .barWide {
     width: 72%;
 }
 
 .barShort {
     width: 28%;
-}
-
-.barFull {
-    width: 100%;
-    height: 36px;
 }
 
 @keyframes shimmer {
