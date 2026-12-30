@@ -36,6 +36,7 @@ from pyracast.plants.models import (
 from pyracast.plants.operations import set_plant_forecast_interval
 from pyracast.plants.performance import plant_production_comparison, production_comparison
 from pyracast.plants.plan_source import plan_submission_deadline
+from pyracast.plants.production import daylight_window as daylight_of_production
 from pyracast.plants.regime import InitialRegime, declare_initial_regime
 from pyracast.solar import daylight_window
 from pyracast.stored_data import DamagedStoredDataError
@@ -840,19 +841,17 @@ def test_a_quarter_plant_marks_the_hour_that_earned_nothing_once(series_reads: S
 
 
 def test_a_second_read_of_the_same_days_works_out_no_sunrise_again(
-    series_reads: SeriesReads, monkeypatch: pytest.MonkeyPatch
+    series_reads: SeriesReads,
 ) -> None:
     read = series_reads
     for offset in (-2, -1):
         read.meter(offset)
         read.issue(offset)
     first = read.compare(-2, -1)
-    monkeypatch.setattr(
-        "pyracast.plants.production.daylight_window",
-        lambda *_args: pytest.fail("the sun over these days is known"),
-    )
+    worked_out = daylight_of_production.cache_info().misses
 
     assert read.compare(-2, -1) == first
+    assert daylight_of_production.cache_info().misses == worked_out
 
 
 def test_quarter_plant_compares_at_quarters_without_x4_and_preserves_hourly_fallbacks(

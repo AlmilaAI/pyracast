@@ -11,6 +11,7 @@ from django.core.exceptions import ValidationError
 from django.utils import timezone
 from django.utils.translation import gettext
 
+from pyracast import solar
 from pyracast.accounts.authorization import Authority
 from pyracast.errors import UNEXPECTED
 from pyracast.local_time import local_day_bounds
@@ -32,14 +33,11 @@ from pyracast.plants.measurements import (
 )
 from pyracast.plants.models import Plant, PlantConfiguration, ProductionObservation
 from pyracast.plants.operations import configuration_is_current
-from pyracast.solar import Daylight, TimeWindows, daylight_window
+from pyracast.solar import TimeWindows
 from pyracast.stored_data import stored_data
 
-
 # The sun over a place and day never changes. The bound holds a year of eleven plants.
-@lru_cache(maxsize=4096)
-def _daylight(day: date, zone: str, latitude: float, longitude: float) -> Daylight:
-    return daylight_window(day, zone, latitude, longitude)
+daylight_window = lru_cache(maxsize=4096)(solar.daylight_window)
 
 
 def _coverage(rows: list[Measurement], start: datetime, end: datetime) -> bool:
@@ -277,7 +275,7 @@ def native_production_days(
         rows = [
             row for row in rows_by_day.get(day, ()) if row.starts_at >= start and row.ends_at <= end
         ]
-        daylight = _daylight(day, zone, location.latitude, location.longitude)
+        daylight = daylight_window(day, zone, location.latitude, location.longitude)
         total, complete = _day_values(rows, start, end, daylight.windows)
         days.append(
             NativeProductionDay(
@@ -369,7 +367,7 @@ def production_history(
     day = start_date
     while day <= end_date:
         location = configuration or plant.region
-        daylight = _daylight(day, zone, location.latitude, location.longitude)
+        daylight = daylight_window(day, zone, location.latitude, location.longitude)
         cursor, day_end = local_day_bounds(day, zone)
         day_rows = [
             row
