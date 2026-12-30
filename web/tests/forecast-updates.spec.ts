@@ -207,7 +207,7 @@ test.describe("Forecast update copy and offline contracts", () => {
         });
 
         await page.goto(`${plantPath}/forecast/?date=2026-11-10`);
-        await expect(page.locator(".day-totals")).toContainText("18.50");
+        await expect(page.locator(".day-totals")).toContainText("18.500");
         await expect(
             page.getByRole("button", { name: /Show the .* forecast/ }),
         ).toHaveCount(0);
@@ -258,9 +258,7 @@ test.describe("Forecast update copy and offline contracts", () => {
 
         const dateInput = page.getByLabel("Day", { exact: true });
         await dateInput.fill("2026-11-13");
-        await expect(
-            page.locator(".tag", { hasText: "Updated 13:30" }),
-        ).toBeVisible();
+        await expect(page.getByText("Updated 13:30")).toBeVisible();
         await expect(page.getByText(/^Prepared /)).toHaveCount(0);
         await expect(
             page.getByRole("button", {
@@ -269,7 +267,7 @@ test.describe("Forecast update copy and offline contracts", () => {
         ).toHaveCount(0);
 
         await dateInput.fill("2026-11-11");
-        await expect(page.locator(".section-heading .fine").first()).toHaveText(
+        await expect(page.locator(".forecast-heading h2")).toHaveText(
             "Today, Wednesday 11 November",
         );
         const retryNotice = page.locator(".notice.warning").filter({
@@ -359,13 +357,13 @@ test.describe("Forecast update copy and offline contracts", () => {
 
         // A failed update on a past day retains the year and zero-power values.
         await dateInput.fill("2025-11-11");
-        await expect(page.locator(".section-heading .fine").first()).toHaveText(
+        await expect(page.locator(".forecast-heading h2")).toHaveText(
             "Tuesday 11 November 2025",
         );
         await expect(page.locator(".notice.warning")).toHaveText(
             "Could not update; showing the 08:40 forecast.",
         );
-        await expect(page.locator(".day-totals")).toContainText("0.00");
+        await expect(page.locator(".day-totals")).toContainText("0.000");
     });
 
     test("failed update owns the displayed time and a pending second update keeps the last committed time", async ({
@@ -402,10 +400,8 @@ test.describe("Forecast update copy and offline contracts", () => {
         ).toHaveCount(0);
 
         await page.getByLabel("Day", { exact: true }).fill("2026-11-13");
-        await expect(page.locator(".day-totals .tag")).toHaveText([
-            "Updated 10:15",
-            "Updating",
-        ]);
+        await expect(page.getByText("Updated 10:15")).toBeVisible();
+        await expect(page.locator(".tag")).toHaveText(["Updating"]);
         await expect(page.getByText(/^Prepared /)).toHaveCount(0);
         await expect(
             page.getByRole("button", {

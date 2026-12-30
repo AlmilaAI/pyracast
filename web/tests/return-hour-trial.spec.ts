@@ -238,10 +238,7 @@ async function setupPage(
         return r.fulfill({ status: res.status ?? 200, json: res.json });
     });
     await page.goto(`/app/w/1/plants/11/forecast/?date=${date}`);
-    const title = lang === "tr" ? "Üretim tahmini" : "Production forecast";
-    await expect(
-        page.getByRole("heading", { name: title, exact: true }),
-    ).toBeVisible();
+    await expect(page.locator("section.panel h2").first()).toBeVisible();
     return { returnHoursCalls, forecastCalls };
 }
 
@@ -302,7 +299,7 @@ browserTest(
             page.getByText("Deneme 15,00 MWh · Yalnızca siz görürsünüz."),
         ).toBeVisible();
         await expect(
-            page.getByRole("columnheader", { name: "Deneme (MWh)" }),
+            page.getByRole("columnheader", { name: "Deneme" }),
         ).toBeVisible();
 
         // Copy button explicitly names trial and copies the server's 24-hour trial column.
@@ -327,8 +324,8 @@ browserTest(
         expect(await accessibilityViolations(page)).toEqual([]);
 
         // Leaving the day drops the trial immediately.
-        await page.getByRole("button", { name: "Önceki gün" }).click();
-        await page.getByRole("button", { name: "Sonraki gün" }).click();
+        await page.getByRole("button", { name: "Bugün", exact: true }).click();
+        await page.getByRole("button", { name: "Yarın", exact: true }).click();
         await expect(toggle).toHaveAttribute("aria-expanded", "false");
         await expect(
             page.getByRole("button", { name: "24 saati kopyala (MWh)" }),

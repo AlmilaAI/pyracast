@@ -534,9 +534,7 @@ const parityScreens: ParityScreen[] = [
     {
         name: "Forecast",
         path: `${site}forecast/?date=2026-11-11`,
-        ready: (language) =>
-            (language === "en" ? enForecast : trForecast).Forecast
-                .electrical_generation,
+        ready: (language) => (language === "tr" ? /11 Kasım/ : /11 November/),
     },
     {
         name: "Comparison",

@@ -7,8 +7,9 @@ import { sectionUnavailable } from "@/lib/on-demand";
 import { LossQuestions } from "../loss-questions";
 import type { ReturnOutcome } from "../outage/loss-placement";
 import { cadence, useApiList, type Loaded } from "@/lib/api/query";
-import { routes, type PlantAddress } from "@/lib/routes";
+import type { PlantAddress } from "@/lib/routes";
 import type { components } from "@/lib/schema";
+import { DayNav } from "@/ui/day-nav";
 import { clampDate, dateBounds } from "@/features/forecast/date-bounds";
 import { DayChoice } from "@/features/forecast/day-choice";
 import {
@@ -21,8 +22,6 @@ import type { Performance } from "@/features/forecast/comparison-figures";
 import { usePastDayComparison } from "@/features/forecast/past-day-comparison";
 import { plantDay } from "@/lib/format/time";
 import { useFormat } from "@/lib/format/use-format";
-import { AppLink } from "@/ui/app-link";
-import { DayNav } from "@/ui/day-nav";
 import { Notice } from "@/ui/ui";
 import { PlantForecast } from "./forecast-reading";
 import { StopNotice } from "../stop-notice";
@@ -55,6 +54,7 @@ export function ForecastSection({
     show,
     replaceCurrent,
     onChanged,
+    onOpenExport,
     navigationPending,
 }: {
     scope: PlantScope;
@@ -68,6 +68,7 @@ export function ForecastSection({
     show: (next: PlantAddress) => void;
     replaceCurrent: (next: PlantAddress) => boolean;
     onChanged: () => Promise<unknown>;
+    onOpenExport?: () => void;
     navigationPending: boolean;
 }) {
     const t = useTranslations("PlantWorkspace");
@@ -199,15 +200,31 @@ export function ForecastSection({
     }
     return (
         <>
-            <div className="forecast-controls">
+            <div className={`forecast-controls ${styles.dayRow}`}>
                 <DayChoice date={date} today={today} onSelect={selectDay} />
-                <DayNav
-                    date={date}
-                    stepFrom={baseDay}
-                    first={bounds.min}
-                    last={bounds.max}
-                    onSelect={selectDay}
-                />
+                <div className={styles.datePicker}>
+                    <svg
+                        className={styles.mobileCalIcon}
+                        width="18"
+                        height="18"
+                        viewBox="0 0 18 18"
+                        fill="none"
+                        stroke="currentColor"
+                        strokeWidth="1.5"
+                        strokeLinecap="round"
+                        aria-hidden="true"
+                    >
+                        <rect x="2.5" y="3.5" width="13" height="12" rx="2" />
+                        <path d="M2.5 7.5h13M6 1.8v3M12 1.8v3" />
+                    </svg>
+                    <DayNav
+                        date={date}
+                        stepFrom={baseDay}
+                        first={bounds.min}
+                        last={bounds.max}
+                        onSelect={selectDay}
+                    />
+                </div>
                 {isPast && times.length >= 2 && (
                     <ForecastTimeControl
                         choices={choices}
@@ -226,43 +243,23 @@ export function ForecastSection({
                     })}
                 </Notice>
             ) : (
-                <>
-                    {isPast && (
-                        <div className={styles.comparisonLink}>
-                            <AppLink
-                                className="button secondary"
-                                href={routes.plant(
-                                    scope.tenant_id,
-                                    scope.region_id,
-                                    "production",
-                                    {
-                                        view: "comparison",
-                                        start: date,
-                                        end: date,
-                                    },
-                                )}
-                            >
-                                {t("openComparison")}
-                            </AppLink>
-                        </div>
-                    )}
-                    <ForecastWithLosses
-                        ask={date >= today}
-                        scope={scope}
-                        timezone={timezone}
-                        productionFromFiles={productionFromFiles}
-                        onChanged={handleChanged}
-                        comparison={comparison}
-                        key={`${date}-${forecastId}-${best}-${configurationId}-${forecastInterval}`}
-                        resource={
-                            refused && navigationPending
-                                ? { ...shown, data: undefined }
-                                : forgetChoice
-                                  ? undefined
-                                  : shown
-                        }
-                    />
-                </>
+                <ForecastWithLosses
+                    ask={date >= today}
+                    scope={scope}
+                    timezone={timezone}
+                    productionFromFiles={productionFromFiles}
+                    onChanged={handleChanged}
+                    onOpenExport={onOpenExport}
+                    comparison={comparison}
+                    key={`${date}-${forecastId}-${best}-${configurationId}-${forecastInterval}`}
+                    resource={
+                        refused && navigationPending
+                            ? { ...shown, data: undefined }
+                            : forgetChoice
+                              ? undefined
+                              : shown
+                    }
+                />
             )}
         </>
     );
@@ -274,6 +271,7 @@ function ForecastWithLosses({
     timezone,
     productionFromFiles,
     onChanged,
+    onOpenExport,
     resource,
     comparison,
 }: {
@@ -282,6 +280,7 @@ function ForecastWithLosses({
     timezone: string;
     productionFromFiles: boolean;
     onChanged: () => Promise<unknown>;
+    onOpenExport?: () => void;
     resource?: Loaded<Forecast>;
     comparison?: Loaded<Performance>;
 }) {
@@ -296,6 +295,7 @@ function ForecastWithLosses({
             resource={resource}
             comparison={comparison}
             productionFromFiles={productionFromFiles}
+            onOpenExport={onOpenExport}
             afterTotal={
                 ask && (
                     <>

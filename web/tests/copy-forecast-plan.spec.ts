@@ -142,10 +142,7 @@ async function openForecast(
         r.fulfill({ json: body }),
     );
     await page.goto(`/app/w/1/plants/11/forecast/?date=${date}`);
-    const title = lang === "tr" ? "Üretim tahmini" : "Production forecast";
-    await expect(
-        page.getByRole("heading", { name: title, exact: true }),
-    ).toBeVisible();
+    await expect(page.locator("section.panel h2").first()).toBeVisible();
 }
 
 browserTest(

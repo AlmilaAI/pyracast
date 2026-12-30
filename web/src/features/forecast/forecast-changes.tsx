@@ -1,73 +1,21 @@
 "use client";
 import { useLocale, useTranslations } from "next-intl";
-import { useEffect, useEffectEvent, useState } from "react";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
 import type { Forecast } from "@/lib/api";
-import { roundedEnergy, scaleDecimal } from "@/lib/format/number";
-import {
-    fromPlantDay,
-    plantDay,
-    shiftDay,
-    turkishClockLocative,
-} from "@/lib/format/time";
+import { turkishClockDative, turkishClockLocative } from "@/lib/format/time";
 import { useFormat } from "@/lib/format/use-format";
-import { usePlantUnits, type DisplayUnits } from "@/ui/plant-units";
-import type { ForecastInterval } from "./forecast-intervals";
 
-type Deadlines = NonNullable<Forecast["plan_deadlines"]>;
-type Reference = NonNullable<Forecast["reference"]>;
-type Hour = Pick<ForecastInterval, "start" | "energy_mwh">;
-type Difference = {
-    previous: number | null;
-    delta: number | null;
-    changed: boolean;
-};
-export type HourChanges = {
-    column: "sent" | "plan" | "morning" | null;
-    differences: Map<number, Difference>;
-    closedThrough: number;
+export type Deadlines = NonNullable<Forecast["plan_deadlines"]>;
+
+export type DeadlineItem = {
+    kind: "sale" | "filing" | "intraday_open" | "revision" | "intraday";
+    label: string;
+    value: string;
 };
 
-function compare(hours: Hour[], reference: Reference, units: DisplayUnits) {
-    const values = new Map(
-        reference.hours.map((row) => [Date.parse(row.start), row]),
-    );
-    const differences = new Map<number, Difference>();
-    let largest: { start: number; delta: number } | undefined;
-    // Subtract whole display steps so floating-point noise cannot break ties or lot thresholds.
-    const { scale, hourly_decimals: decimals } = units;
-    const factor = 10 ** decimals;
-    const steps = (mwh: number) =>
-        Math.round(roundedEnergy(mwh, scale, decimals) * factor);
-    let count = 0;
-    let missing = false;
-    for (const row of hours) {
-        const start = Date.parse(row.start);
-        const match = values.get(start);
-        const previous = match?.energy_mwh ?? null;
-        const delta =
-            previous == null ||
-            row.energy_mwh == null ||
-            match?.delta_mwh == null
-                ? null
-                : (steps(row.energy_mwh) - steps(previous)) / (factor * scale);
-        if (delta == null) missing = true;
-        else if (delta) {
-            count++;
-            if (!largest || Math.abs(delta) > Math.abs(largest.delta))
-                largest = { start, delta };
-        }
-        differences.set(start, { previous, delta, changed: false });
-    }
-    // Only de-emphasize small moves when a market lot or more changed elsewhere.
-    const filterLots =
-        units.scale === 1 && largest && Math.abs(largest.delta) >= 0.1;
-    for (const item of differences.values()) {
-        if (item.delta && (!filterLots || Math.abs(item.delta) >= 0.1)) {
-            item.changed = true;
-        }
-    }
-    return { differences, largest, count, missing };
-}
+const HOUR_MS = 3_600_000;
+const POST_GATE_RETRY_LIMIT = 3;
+const POST_GATE_RETRY_MS = [2_000, 4_000, 8_000] as const;
 
 function serverTimeNow({ asOf, sentAt }: { asOf: string; sentAt: number }) {
     const server = Date.parse(asOf);
@@ -76,159 +24,274 @@ function serverTimeNow({ asOf, sentAt }: { asOf: string; sentAt: number }) {
         : Date.now();
 }
 
-function useDeadlineClock(
+export function useDeadlineClock(
     asOf: string,
     sentAt: number,
     gates: Deadlines | null | undefined,
     expires: number,
     refresh?: () => void,
+    hourStarts: readonly number[] = [],
 ) {
     // Include the whole request in elapsed time so a slow response cannot extend a deadline.
-    // Keep the first request when polling returns the same snapshot.
+    // Keep the first request when polling returns the same snapshot; never move backwards.
     const [anchor, setAnchor] = useState({ asOf, sentAt });
-    if (anchor.asOf !== asOf) setAnchor({ asOf, sentAt });
+    const anchorMs = Date.parse(anchor.asOf);
+    const nextMs = Date.parse(asOf);
+    if (
+        anchor.asOf !== asOf &&
+        (!Number.isFinite(anchorMs) ||
+            !Number.isFinite(nextMs) ||
+            nextMs >= anchorMs)
+    ) {
+        setAnchor({ asOf, sentAt });
+    }
     const [now, setNow] = useState(() => serverTimeNow(anchor));
-    const lastTime = useEffectEvent(() => now);
+    const highWater = useRef(now);
+    const retryState = useRef<{
+        planMs: number;
+        attempts: number;
+        inFlight: boolean;
+    }>({ planMs: 0, attempts: 0, inFlight: false });
     const reload = useEffectEvent(() => refresh?.());
+    const hoursKey = hourStarts.join("|");
+
     useEffect(() => {
-        const initial = Math.max(lastTime(), serverTimeNow(anchor));
-        const started = performance.now();
-        const read = () => initial + (performance.now() - started);
-        if (!gates) {
-            const delay = expires - initial;
-            if (delay > 0) {
-                const end = setTimeout(() => setNow(read()), Math.ceil(delay));
-                return () => clearTimeout(end);
+        const serverMs = Date.parse(anchor.asOf);
+        const initial = Math.max(highWater.current, serverTimeNow(anchor));
+        highWater.current = initial;
+        const wallStart = Date.now();
+        const monoStart = performance.now();
+        const read = () => {
+            // Advance by the greater of wall-clock and monotonic elapsed time so sleep/wake resyncs
+            // immediately while a backwards wall-clock adjustment cannot reopen closed gates.
+            const elapsed = Math.max(
+                Math.max(0, Date.now() - wallStart),
+                Math.max(0, performance.now() - monoStart),
+            );
+            const current = Math.max(highWater.current, initial + elapsed);
+            highWater.current = current;
+            return current;
+        };
+
+        const plan = gates ? Date.parse(gates.plan) : NaN;
+        if (Number.isFinite(plan)) {
+            if (retryState.current.planMs !== plan) {
+                retryState.current = {
+                    planMs: plan,
+                    attempts: 0,
+                    inFlight: false,
+                };
+            } else if (Number.isFinite(serverMs) && serverMs >= plan) {
+                retryState.current = {
+                    planMs: plan,
+                    attempts: 0,
+                    inFlight: false,
+                };
+            } else {
+                retryState.current.inFlight = false;
             }
-            return;
         }
-        const sale = Date.parse(gates.sale);
-        const plan = Date.parse(gates.plan);
-        const day = Date.parse(gates.day_start);
-        const hour = 3600000;
-        const lead = gates.revision_minutes * 60000;
-        let timer: ReturnType<typeof setTimeout>;
-        let previous = initial;
+
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        let retryTimer: ReturnType<typeof setTimeout> | undefined;
+
+        function maybeRefreshAcrossGate(current: number) {
+            if (
+                !Number.isFinite(plan) ||
+                !Number.isFinite(serverMs) ||
+                serverMs >= plan ||
+                current < plan
+            ) {
+                return;
+            }
+            const state = retryState.current;
+            if (state.inFlight || state.attempts >= POST_GATE_RETRY_LIMIT) {
+                return;
+            }
+            const delay =
+                state.attempts === 0
+                    ? 0
+                    : POST_GATE_RETRY_MS[
+                          Math.min(
+                              state.attempts - 1,
+                              POST_GATE_RETRY_MS.length - 1,
+                          )
+                      ]!;
+            state.inFlight = true;
+            state.attempts += 1;
+            if (delay === 0) {
+                reload();
+            } else {
+                clearTimeout(retryTimer);
+                retryTimer = setTimeout(() => {
+                    reload();
+                }, delay);
+            }
+        }
+
         function tick() {
             clearTimeout(timer);
-            if (document.hidden) return;
             const current = read();
             setNow(current);
-            if (previous < plan && current >= plan) reload();
-            previous = current;
-            const nextHour =
-                day + (Math.floor((current + lead - day) / hour) + 1) * hour;
-            const next = [
+            maybeRefreshAcrossGate(current);
+            if (document.hidden) return;
+            if (!gates) {
+                if (expires > current) {
+                    timer = setTimeout(tick, Math.ceil(expires - current));
+                }
+                return;
+            }
+            const sale = Date.parse(gates.sale);
+            const intradayOpen = Date.parse(gates.intraday_open);
+            const day = Date.parse(gates.day_start);
+            const endOfDay = day + 24 * HOUR_MS;
+            const revLead = gates.revision_minutes * 60_000;
+            const intraLead = gates.intraday_minutes * 60_000;
+            const candidates: number[] = [
                 sale,
                 plan,
+                intradayOpen,
                 day,
-                nextHour - lead,
-                day + 24 * hour,
-            ].find((at) => at > current && at <= day + 24 * hour);
-            if (next) timer = setTimeout(tick, next - current);
+                endOfDay,
+            ];
+            const parsedHours = hoursKey ? hoursKey.split("|").map(Number) : [];
+            for (const start of parsedHours) {
+                candidates.push(
+                    start - revLead,
+                    start - intraLead,
+                    start + HOUR_MS,
+                );
+            }
+            if (
+                parsedHours.length === 0 &&
+                current >= day &&
+                current < endOfDay
+            ) {
+                const nextRev =
+                    day +
+                    (Math.floor((current + revLead - day) / HOUR_MS) + 1) *
+                        HOUR_MS -
+                    revLead;
+                const nextIntra =
+                    day +
+                    (Math.floor((current + intraLead - day) / HOUR_MS) + 1) *
+                        HOUR_MS -
+                    intraLead;
+                candidates.push(nextRev, nextIntra);
+            }
+            const next = candidates
+                .filter(
+                    (at) =>
+                        Number.isFinite(at) && at > current && at <= endOfDay,
+                )
+                .sort((a, b) => a - b)[0];
+            if (next != null) {
+                timer = setTimeout(
+                    tick,
+                    Math.max(1, Math.ceil(next - current)),
+                );
+            }
         }
+
         tick();
-        document.addEventListener("visibilitychange", tick);
+        const wake = () => {
+            if (!document.hidden) tick();
+        };
+        document.addEventListener("visibilitychange", wake);
+        window.addEventListener("focus", wake);
         return () => {
             clearTimeout(timer);
-            document.removeEventListener("visibilitychange", tick);
+            clearTimeout(retryTimer);
+            document.removeEventListener("visibilitychange", wake);
+            window.removeEventListener("focus", wake);
         };
-    }, [anchor, gates, expires]);
+    }, [anchor, gates, expires, hoursKey]);
+
     return now;
 }
 
-export function useForecastChanges(
-    forecast: Forecast,
-    sentAt: number,
-    hours: Hour[],
-    hasDaylightGap: boolean,
-    refresh?: () => void,
-) {
+export function useBuiltDeadlines({
+    enabled,
+    gates,
+    now,
+    hourStarts,
+    zone,
+}: {
+    enabled: boolean;
+    gates: Deadlines | null | undefined;
+    now: number;
+    hourStarts: readonly number[];
+    zone: string;
+}): DeadlineItem[] {
     const locale = useLocale();
     const t = useTranslations("ForecastChanges");
-    const units = usePlantUnits();
     const format = useFormat();
-    const gates = forecast.plan_deadlines;
-    const zone = forecast.timezone;
-    const expires =
-        !gates && forecast.reference
-            ? Date.parse(fromPlantDay(shiftDay(forecast.date, 1), zone) ?? "")
-            : 0;
-    const now = useDeadlineClock(
-        forecast.as_of,
-        sentAt,
-        gates,
-        expires,
-        refresh,
-    );
+    if (!enabled || !gates) return [];
+    const sale = Date.parse(gates.sale);
+    const plan = Date.parse(gates.plan);
+    const intradayOpen = Date.parse(gates.intraday_open);
+    const dayStart = Date.parse(gates.day_start);
+    const isTr = locale === "tr";
     const clock = (at: string | number) => format.clock(at, zone);
-    const today = plantDay(zone, 0, new Date(now));
-    const live =
-        forecast.date >= today &&
-        forecast.date <= plantDay(zone, 1, new Date(now));
-    const reference =
-        live && forecast.provisional_record_days == null
-            ? forecast.reference
-            : null;
-    const table: HourChanges = {
-        column: null,
-        differences: new Map(),
-        closedThrough: -Infinity,
-    };
-    let deadline: string | undefined;
-    if (live && gates) {
-        const lead = gates.revision_minutes * 60000;
-        table.closedThrough = now + lead;
-        if (now < Date.parse(gates.sale))
-            deadline = t("sale", { time: clock(gates.sale) });
-        else if (now < Date.parse(gates.plan))
-            deadline = t("filing", { time: clock(gates.plan) });
-        else if (now >= Date.parse(gates.day_start)) {
-            const first = hours.find(
-                (row) => Date.parse(row.start) > table.closedThrough,
-            );
-            if (first)
-                deadline = t("revision", {
-                    hour: clock(first.start),
-                    time: clock(Date.parse(first.start) - lead),
-                });
+    const dative = (hhmm: string) =>
+        isTr ? hhmm + turkishClockDative(hhmm) : hhmm;
+    const locative = (hhmm: string) =>
+        isTr ? hhmm + turkishClockLocative(hhmm) : hhmm;
+
+    if (now < sale) {
+        return [
+            {
+                kind: "sale",
+                label: t("saleLabel"),
+                value: t("saleValue", { time: dative(clock(gates.sale)) }),
+            },
+        ];
+    }
+    if (now < plan) {
+        return [
+            {
+                kind: "filing",
+                label: t("filingLabel"),
+                value: t("filingValue", { time: dative(clock(gates.plan)) }),
+            },
+        ];
+    }
+    if (now < intradayOpen) {
+        return [
+            {
+                kind: "intraday_open",
+                label: t("intradayOpenLabel"),
+                value: t("intradayOpenValue", {
+                    time: locative(clock(gates.intraday_open)),
+                }),
+            },
+        ];
+    }
+
+    const revLead = gates.revision_minutes * 60_000;
+    const intraLead = gates.intraday_minutes * 60_000;
+    const items: DeadlineItem[] = [];
+    const nextRev = hourStarts.find((start) => start - revLead > now);
+    if (nextRev != null) {
+        items.push({
+            kind: "revision",
+            label: t("revisionLabel", { hour: clock(nextRev) }),
+            value: t("revisionValue", {
+                time: dative(clock(nextRev - revLead)),
+            }),
+        });
+    }
+    if (now >= dayStart) {
+        const nextIntra = hourStarts.find((start) => start - intraLead > now);
+        if (nextIntra != null) {
+            items.push({
+                kind: "intraday",
+                label: t("intradayLabel", { hour: clock(nextIntra) }),
+                value: t("intradayValue", {
+                    time: dative(clock(nextIntra - intraLead)),
+                }),
+            });
         }
     }
-    let summary: string | undefined;
-    if (reference && hours.length) {
-        const kind =
-            reference.kind === "confirmed" || reference.kind === "published"
-                ? "plan"
-                : reference.kind;
-        const { differences, largest, count, missing } = compare(
-            hours,
-            reference,
-            units,
-        );
-        const time = clock(reference.at);
-        if (largest) {
-            table.column = kind;
-            table.differences = differences;
-            const amount = scaleDecimal(largest.delta, units.scale);
-            const hour = clock(largest.start);
-            summary = t(`${kind}Changed`, {
-                time,
-                count,
-                hour:
-                    locale === "tr" ? hour + turkishClockLocative(hour) : hour,
-                delta:
-                    (amount < 0 ? "−" : "+") +
-                    format.recorded(Math.abs(amount)),
-                unit: units.energy,
-            });
-        } else if (!missing && !hasDaylightGap)
-            summary = t(`${kind}Same`, { time });
-    }
-    const line = (summary || deadline) && (
-        <div className="forecast-changes">
-            {summary && <strong>{summary}</strong>}
-            {deadline && <span>{deadline}</span>}
-        </div>
-    );
-    return { line, table };
+    return items;
 }

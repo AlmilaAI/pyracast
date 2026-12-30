@@ -1,7 +1,10 @@
 import logging
-from datetime import date, datetime
+from dataclasses import replace
+from datetime import UTC, date, datetime, timedelta
 
 from pyracast.background.failures import limited_read
+from pyracast.incidents.evidence import every_false_zeros
+from pyracast.local_time import local_day_bounds
 from pyracast.method_forecasts.issue_basis import safe_latest_usable_production_day
 from pyracast.method_forecasts.production_record import (
     METERED,
@@ -14,13 +17,58 @@ from pyracast.method_forecasts.readiness import (
     forecast_wait_reasons,
     shown_forecast_reasons,
 )
+from pyracast.plants.compared_hours import actual_interval_evidence
+from pyracast.plants.day_overlays import without_false_zeros
 from pyracast.plants.history import OutlookReadings
 from pyracast.plants.issue_choice import Chosen
 from pyracast.plants.models import Plant
+from pyracast.plants.production import native_production_days, plant_today
 
 UNAVAILABLE = OutlookReadings(unavailable=True)
+HOUR = timedelta(hours=1)
 
 logger = logging.getLogger(__name__)
+
+
+def _today_actual_hours(
+    plant: Plant, day: date, now: datetime, shown: Chosen | None
+) -> tuple[dict[str, object], ...]:
+    production = native_production_days(plant, day, day, now)
+    if not production.days:
+        return ()
+    day_row = production.days[0]
+    runs = every_false_zeros(plant.pk, now)
+    if runs:
+        overlays = {day: shown.known.stops} if shown is not None and shown.known.stops else {}
+        day_row = without_false_zeros(plant, {day: day_row}, runs, overlays)[day]
+    norm_slots = tuple(
+        replace(
+            slot,
+            starts_at=slot.starts_at.astimezone(UTC),
+            ends_at=slot.ends_at.astimezone(UTC),
+        )
+        for slot in day_row.slots
+    )
+    day_start, day_end = local_day_bounds(day, plant.region.timezone)
+    cursor = day_start.astimezone(UTC)
+    end_utc = day_end.astimezone(UTC)
+    now_utc = now.astimezone(UTC)
+    hours: list[dict[str, object]] = []
+    while cursor < end_utc:
+        next_hour = cursor + HOUR
+        if next_hour <= now_utc:
+            actual, provisional, _ = actual_interval_evidence(norm_slots, cursor, next_hour)
+            if actual is not None:
+                hours.append(
+                    {
+                        "start": cursor,
+                        "end": next_hour,
+                        "energy_mwh": float(actual),
+                        "provisional": provisional,
+                    }
+                )
+        cursor = next_hour
+    return tuple(hours)
 
 
 def outlook_readings(
@@ -28,6 +76,7 @@ def outlook_readings(
 ) -> OutlookReadings:
     """Call it outside a transaction: once a read fails or takes too long, no other is tried."""
     issue = shown.issue if shown else None
+    is_today = target_date == plant_today(plant, now)
     if issue is None and not coming:
         return OutlookReadings()
     record = production_record(plant, now) if coming and issue else METERED
@@ -35,8 +84,12 @@ def outlook_readings(
         return UNAVAILABLE
 
     def read() -> OutlookReadings:
+        actual_hours = _today_actual_hours(plant, target_date, now, shown) if is_today else ()
         if shown is None or issue is None:
-            return OutlookReadings(forecast_reasons=forecast_wait_reasons(plant, now, target_date))
+            return OutlookReadings(
+                forecast_reasons=forecast_wait_reasons(plant, now, target_date),
+                actual_hours=actual_hours,
+            )
         by_upload = record.source is RecordSource.UPLOAD
         return OutlookReadings(
             latest_usable_day=safe_latest_usable_production_day(issue, shown.version),
@@ -45,6 +98,7 @@ def outlook_readings(
             and files_not_counted_yet(now).filter(plant=plant).exists(),
             old_production_day=record.old_day,
             forecast_reasons=shown_forecast_reasons(issue, shown.version) if coming else (),
+            actual_hours=actual_hours,
         )
 
     return limited_read(

@@ -137,10 +137,12 @@ async function setupWorkspace(
 }
 
 function comparisonDay(
-    kind: "sent" | "morning" | "confirmed",
+    kind: "kgup_forecast" | "published" | "confirmed" | null,
     moved: boolean,
     quarter = false,
     date = TARGET_DAY,
+    asOf = "2027-01-05T13:10:00Z", // 16:10 Istanbul, after G = 15:30
+    inverterCapacityMw: number | null = 10,
 ) {
     const start = Date.parse(date + "T06:00:00Z");
     const at = (hour: number) => new Date(start + hour * 3600000).toISOString();
@@ -154,16 +156,20 @@ function comparisonDay(
             mean_power_mw: value,
         })),
     );
+    const isToday = date === "2027-01-05";
     return {
         date,
         timezone: region.timezone,
         freshness: "fresh",
         configuration_id: 31,
         forecast_reasons: [],
-        as_of: NOW_ISO,
+        as_of: asOf,
+        kgup_eligible: true,
+        inverter_capacity_mw: inverterCapacityMw,
+        actual_hours: [],
         issue: {
-            slot_at: "2027-01-05T07:00:00Z",
-            issued_at: "2027-01-05T07:12:00Z",
+            slot_at: "2027-01-05T12:00:00Z",
+            issued_at: "2027-01-05T12:12:00Z",
         },
         result: {
             complete: true,
@@ -171,57 +177,69 @@ function comparisonDay(
             intervals,
             energy_mwh: 35.6,
         },
-        reference: {
-            kind,
-            at:
-                kind === "morning"
-                    ? "2027-01-05T05:52:00Z"
-                    : "2027-01-05T06:03:00Z",
-            hours: energy.map((v, i) => ({
-                start: at(i),
-                delta_mwh: moved && i === 5 ? -1.2 : moved && i === 6 ? 1.2 : 0,
-                energy_mwh:
-                    moved && i === 5 ? v + 1.2 : moved && i === 6 ? v - 1.2 : v,
-            })),
-        },
+        reference:
+            kind === null
+                ? null
+                : {
+                      kind,
+                      at: "2027-01-05T12:15:00Z",
+                      hours: energy.map((v, i) => ({
+                          start: at(i),
+                          delta_mwh:
+                              moved && i === 5
+                                  ? -1.2
+                                  : moved && i === 6
+                                    ? 1.2
+                                    : 0,
+                          energy_mwh:
+                              moved && i === 5
+                                  ? v + 1.2
+                                  : moved && i === 6
+                                    ? v - 1.2
+                                    : v,
+                      })),
+                  },
         plan_deadlines: {
-            sale: "2027-01-05T09:30:00Z",
-            plan: "2027-01-05T12:30:00Z",
-            day_start:
-                date === TARGET_DAY
-                    ? "2027-01-05T21:00:00Z"
-                    : "2027-01-04T21:00:00Z",
+            sale: isToday ? "2027-01-04T09:30:00Z" : "2027-01-05T09:30:00Z",
+            plan: isToday ? "2027-01-04T12:30:00Z" : "2027-01-05T12:30:00Z",
+            intraday_open: isToday
+                ? "2027-01-04T15:00:00Z"
+                : "2027-01-05T15:00:00Z",
+            day_start: isToday
+                ? "2027-01-04T21:00:00Z"
+                : "2027-01-05T21:00:00Z",
             revision_minutes: 30,
+            intraday_minutes: 60,
         },
     };
 }
 
-test("Forecast counts opposite changes once per hour and compares above expanded quarters", async ({
+test("Forecast shows largest open diff jump, compares above expanded quarters, and fits 390 px", async ({
     page,
 }) => {
     await setupWorkspace(page);
+    await page.clock.setFixedTime(new Date("2027-01-05T13:10:00Z"));
     await page.route("**/plants/21/forecast/?**", (route) =>
-        route.fulfill({ json: comparisonDay("sent", true, true) }),
+        route.fulfill({ json: comparisonDay("kgup_forecast", true, true) }),
     );
     await page.goto(`${plantPath}/forecast/?date=${TARGET_DAY}`);
-    await expect(
-        page.getByText(
-            /E-postadaki tahmine göre \(09:03\).*2 saat değişti.*14:00'te −1,2/,
-        ),
-    ).toBeVisible();
+    const jump = page.getByRole("button", { name: /En büyük fark · 14:00/ });
+    await expect(jump).toBeVisible();
+    await expect(jump).toContainText("−1,200");
+    await expect(page.locator(".day-totals")).toContainText("KGÜP tahmini");
+    await expect(page.locator(".day-totals")).toContainText("15:30");
+
     const table = page.locator(".forecast-interval-table");
     await expect(
-        table.getByRole("columnheader", { name: /E-posta/ }),
+        table.getByRole("columnheader", { name: "KGÜP tahmini" }),
     ).toBeVisible();
     const hour = table
         .getByRole("row")
         .filter({ has: page.getByRole("button", { name: /14:00/ }) })
         .last();
-    await expect(hour).toContainText("−1,20");
-    await expect(hour.locator("td").last()).toHaveCSS("font-weight", "600");
-    await expect(
-        table.locator("tbody tr").first().locator("td").last(),
-    ).toHaveCSS("font-weight", "400");
+    await expect(hour).toContainText("−1,200");
+    await jump.click();
+    await expect(hour).toHaveAttribute("data-focused", "true");
     await hour.getByRole("button").click();
     await expect(table.locator(".forecast-quarter-row")).toHaveCount(4);
     expect(
@@ -232,11 +250,11 @@ test("Forecast counts opposite changes once per hour and compares above expanded
     ).toBe(0);
 });
 
-test("Forecast keeps the two day-ahead deadlines while no forecast is ready", async ({
+test("Forecast keeps day-ahead deadlines while no forecast is ready", async ({
     page,
 }) => {
     await setupWorkspace(page, { language: "en", clockMode: "install" });
-    const day = comparisonDay("morning", false);
+    const day = comparisonDay(null, false, false, TARGET_DAY, NOW_ISO);
     await page.route("**/plants/21/forecast/?**", (route) =>
         route.fulfill({
             json: {
@@ -252,133 +270,175 @@ test("Forecast keeps the two day-ahead deadlines while no forecast is ready", as
     const missing = page.getByText("No forecast for this day.");
     await expect(missing).toBeVisible();
     const line = page.locator(".forecast-changes");
-    await expect(line).toHaveText("Day-ahead bids, standard close: 12:30");
+    await expect(line).toHaveText("Day-ahead offers: until 12:30");
     await page.clock.fastForward("02:10:00");
-    await expect(line).toHaveText(
-        "Production plan (KGÜP) market deadline: 15:30",
-    );
+    await expect(line).toHaveText("KGÜP filing: until 15:30");
+    await page.clock.fastForward("03:00:00");
+    await expect(line).toHaveText("Intraday market: opens at 18:00");
     await page.clock.fastForward("03:00:00");
     await expect(line).toHaveCount(0);
-    await page.clock.fastForward("08:31:00");
     await expect(missing).toBeVisible();
-    await expect(line).toHaveCount(0);
 });
 
-test("Forecast names the two day-ahead deadlines in Turkish", async ({
+test("Forecast names day-ahead deadlines in Turkish and shows current alone before 15:30", async ({
     page,
 }) => {
     await setupWorkspace(page, { clockMode: "install" });
-    const day = comparisonDay("sent", true);
+    const day = comparisonDay(
+        "kgup_forecast",
+        true,
+        false,
+        TARGET_DAY,
+        NOW_ISO,
+    );
     await page.route("**/plants/21/forecast/?**", (route) =>
         route.fulfill({ json: day }),
     );
     await page.goto(`${plantPath}/forecast/?date=${TARGET_DAY}`);
-    const deadline = page.locator(".forecast-changes span");
-    await expect(deadline).toHaveText(
-        "Gün öncesi teklifleri, standart kapanış: 12:30",
-    );
+    const deadline = page.locator(".forecast-changes p");
+    await expect(deadline).toHaveText("Gün öncesi teklifi: 12:30'a kadar");
+    // Before 15:30, current forecast stands alone (no KGÜP forecast comparison or jump button).
+    await expect(page.locator(".day-totals")).toContainText("Tahmin");
+    await expect(page.locator(".day-totals")).not.toContainText("KGÜP tahmini");
+    await expect(
+        page.getByRole("button", { name: /En büyük fark/ }),
+    ).toHaveCount(0);
     await page.clock.fastForward("02:50:00");
-    await expect(deadline).toHaveText("Piyasaya KGÜP bildirimi: 15:30’a kadar");
+    await expect(deadline).toHaveText("KGÜP bildirimi: 15:30'a kadar");
 });
 
-test("Forecast names the latest KGÜP update for the next visible hour in Turkish", async ({
+test("Forecast shows both KGÜP revision (H-30) and intraday cutoff (H-60) on delivery day D in Turkish", async ({
     page,
 }) => {
     await setupWorkspace(page);
-    const day = comparisonDay("confirmed", true, false, "2027-01-05");
-    day.plan_deadlines.sale = "2027-01-04T09:30:00Z";
-    day.plan_deadlines.plan = "2027-01-04T12:30:00Z";
+    const day = comparisonDay(
+        "published",
+        true,
+        false,
+        "2027-01-05",
+        "2027-01-05T07:00:00Z", // 10:00 Istanbul
+    );
+    await page.clock.setFixedTime(new Date("2027-01-05T07:00:00Z"));
     await page.route("**/plants/21/forecast/?**", (route) =>
         route.fulfill({ json: day }),
     );
     await page.goto(`${plantPath}/forecast/?date=${day.date}`);
     await expect(
-        page.getByText("11:00 için KGÜP güncellemesi: en geç 10:30"),
+        page.getByText("11:00 için KGÜP değişikliği: 10:30'a kadar"),
     ).toBeVisible();
+    await expect(
+        page.getByText("12:00 için gün içi işlem: 11:00'e kadar"),
+    ).toBeVisible();
+    await expect(page.locator(".day-totals")).toContainText("EPİAŞ");
 });
 
-test("Forecast keeps a single live deadline through the two closings and midnight", async ({
+test("Forecast steps through 12:30, 15:30, 18:00, midnight, and both hour gates on D", async ({
     page,
 }) => {
     await setupWorkspace(page, { language: "en", clockMode: "install" });
-    const data = comparisonDay("morning", false);
+    const data = comparisonDay(
+        "kgup_forecast",
+        false,
+        false,
+        TARGET_DAY,
+        NOW_ISO,
+    );
     await page.route("**/plants/21/forecast/?**", (route) =>
         route.fulfill({ json: data }),
     );
     await page.goto(`${plantPath}/forecast/?date=${TARGET_DAY}`);
-    await expect(
-        page.getByText("Same as the morning forecast (08:52)"),
-    ).toBeVisible();
-    await expect(page.getByText(/Day-ahead bid.*12:30/)).toBeVisible();
+    await expect(page.getByText("Day-ahead offers: until 12:30")).toBeVisible();
     await expect(
         page.getByRole("columnheader", { name: /Difference/ }),
     ).toHaveCount(0);
     await page.clock.fastForward("02:10:00");
-    await expect(page.getByText(/Production plan .*15:30/)).toBeVisible();
+    await expect(page.getByText("KGÜP filing: until 15:30")).toBeVisible();
     await page.clock.fastForward("03:00:00");
-    await expect(page.getByText(/Production plan .*15:30/)).toHaveCount(0);
-    await page.clock.fastForward("08:31:00");
     await expect(
-        page.getByText(/KGÜP update for 09:00: by 08:30 at the latest/),
+        page.getByText("Intraday market: opens at 18:00"),
     ).toBeVisible();
-    await page.clock.fastForward("08:30:00");
+    await expect(page.getByText("Same as KGÜP forecast")).toBeVisible();
+    await page.clock.fastForward("02:35:00");
     await expect(
-        page.getByText(/KGÜP update for 10:00: by 09:30 at the latest/),
+        page.getByText("KGÜP change for 09:00: until 08:30"),
+    ).toBeVisible();
+    await page.clock.fastForward("06:00:00");
+    await expect(
+        page.getByText("Intraday trade for 09:00: until 08:00"),
     ).toBeVisible();
 });
 
-test("Forecast keeps filing closed after a slow response and a later poll", async ({
+test("Forecast keeps filing closed after a slow first response across G and rejects stale pre-G polls", async ({
     page,
 }) => {
     await setupWorkspace(page, { language: "en", clockMode: "install" });
-    const day = comparisonDay("morning", false);
-    day.as_of = "2027-01-05T12:29:58Z";
-    await page.clock.setSystemTime(new Date(day.as_of));
-    let first = true;
+    const preGate = comparisonDay(
+        null,
+        false,
+        false,
+        TARGET_DAY,
+        "2027-01-05T12:29:58Z",
+    );
+    const postGate = comparisonDay(
+        "kgup_forecast",
+        true,
+        false,
+        TARGET_DAY,
+        "2027-01-05T12:30:02Z",
+    );
+    await page.clock.setSystemTime(new Date("2027-01-05T12:29:58Z"));
+    let count = 0;
     await page.route("**/plants/21/forecast/?**", async (route) => {
-        if (first) {
-            first = false;
+        count += 1;
+        if (count === 1) {
             await page.clock.fastForward(5000);
-            return route.fulfill({ json: day });
+            return route.fulfill({ json: preGate });
         }
-        const next = comparisonDay("morning", true);
-        next.as_of = "2027-01-05T12:29:59Z";
-        return route.fulfill({ json: next });
+        if (count === 2) {
+            return route.fulfill({ json: postGate });
+        }
+        // Stale older response must not reopen gate or overwrite newer state.
+        return route.fulfill({ json: preGate });
     });
     await page.goto(`${plantPath}/forecast/?date=${TARGET_DAY}`);
-    await expect(page.getByText(/Same as the morning forecast/)).toBeVisible();
-    const line = page.locator(".forecast-changes");
-    expect(await line.innerText()).not.toContain("15:30");
+    await expect(
+        page.getByRole("button", { name: /Largest difference · 14:00/ }),
+    ).toBeVisible();
+    await expect(page.getByText(/KGÜP filing/)).toHaveCount(0);
+    await expect(
+        page.getByText("Intraday market: opens at 18:00"),
+    ).toBeVisible();
     await page.clock.fastForward(120_000);
     await expect(
-        page.getByText(/2 hours changed, most at 14:00/),
+        page.getByRole("button", { name: /Largest difference · 14:00/ }),
     ).toBeVisible();
-    expect(await line.innerText()).not.toContain("15:30");
+    await expect(page.getByText(/KGÜP filing/)).toHaveCount(0);
 });
 
 test("Forecast closes a revision hour while a slow response is in flight", async ({
     page,
 }) => {
     await setupWorkspace(page, { language: "en", clockMode: "install" });
-    const day = comparisonDay("confirmed", true, false, "2027-01-05");
-    day.as_of = "2027-01-05T07:29:58Z";
-    day.plan_deadlines.sale = "2027-01-04T09:30:00Z";
-    day.plan_deadlines.plan = "2027-01-04T12:30:00Z";
+    const day = comparisonDay(
+        "confirmed",
+        true,
+        false,
+        "2027-01-05",
+        "2027-01-05T07:29:58Z",
+    );
     await page.clock.setSystemTime(new Date(day.as_of));
     await page.route("**/plants/21/forecast/?**", async (route) => {
         await page.clock.fastForward(5000);
         await route.fulfill({ json: day });
     });
     await page.goto(`${plantPath}/forecast/?date=${day.date}`);
+    await expect(page.locator(".day-totals")).toContainText("Confirmed");
     await expect(
-        page.getByText(/Against the first production plan/),
+        page.getByText("KGÜP change for 12:00: until 11:30"),
     ).toBeVisible();
-    expect(await page.locator(".forecast-changes").innerText()).toMatch(
-        /KGÜP update for 12:00: by 11:30 at the latest/,
-    );
     const table = page.getByRole("table", { name: "Hourly values" });
     await expect(
-        table.getByRole("row").filter({ hasText: "11:00–12:00" }),
+        table.getByRole("row").filter({ hasText: "11:00" }),
     ).toHaveAttribute("data-closed", "true");
 });
 
@@ -387,46 +447,56 @@ test("Forecast respects a closed filing deadline when the device is two minutes 
 }) => {
     await setupWorkspace(page, { language: "en" });
     await page.clock.setFixedTime(new Date("2027-01-05T12:29:00Z"));
-    const day = comparisonDay("confirmed", true);
-    day.as_of = "2027-01-05T12:31:00Z";
+    const day = comparisonDay(
+        "confirmed",
+        true,
+        false,
+        TARGET_DAY,
+        "2027-01-05T12:31:00Z",
+    );
     await page.route("**/plants/21/forecast/?**", (route) =>
         route.fulfill({ json: day }),
     );
     await page.goto(`${plantPath}/forecast/?date=${TARGET_DAY}`);
+    await expect(page.locator(".day-totals")).toContainText("Confirmed");
+    await expect(page.getByText(/KGÜP filing/)).toHaveCount(0);
     await expect(
-        page.getByText(/Against the first production plan/),
+        page.getByText("Intraday market: opens at 18:00"),
     ).toBeVisible();
-    await expect(page.getByText(/Production plan .*15:30/)).toHaveCount(0);
 });
 
-test("Forecast advances the revision cutoff from server time despite a slow device", async ({
+test("Forecast advances revision and intraday cutoffs from server time despite a slow device", async ({
     page,
 }) => {
     await setupWorkspace(page, { language: "en", clockMode: "install" });
-    const day = comparisonDay("confirmed", true, false, "2027-01-05");
-    day.as_of = "2027-01-05T07:30:00Z";
-    day.plan_deadlines.sale = "2027-01-04T09:30:00Z";
-    day.plan_deadlines.plan = "2027-01-04T12:30:00Z";
+    const day = comparisonDay(
+        "confirmed",
+        true,
+        false,
+        "2027-01-05",
+        "2027-01-05T07:30:00Z",
+    );
     await page.route("**/plants/21/forecast/?**", (route) =>
         route.fulfill({ json: day }),
     );
     await page.goto(`${plantPath}/forecast/?date=${day.date}`);
     await expect(
-        page.getByText(/KGÜP update for 12:00: by 11:30 at the latest/),
+        page.getByText("KGÜP change for 12:00: until 11:30"),
     ).toBeVisible();
     const table = page.getByRole("table", { name: "Hourly values" });
-    const closed = table.getByRole("row").filter({ hasText: "11:00–12:00" });
-    await expect(closed).toHaveAttribute("data-closed", "true");
+    await expect(
+        table.getByRole("row").filter({ hasText: "11:00" }),
+    ).toHaveAttribute("data-closed", "true");
     await page.clock.fastForward("01:00:00");
     await expect(
-        page.getByText(/KGÜP update for 13:00: by 12:30 at the latest/),
+        page.getByText("KGÜP change for 13:00: until 12:30"),
     ).toBeVisible();
     await expect(
-        table.getByRole("row").filter({ hasText: "12:00–13:00" }),
+        table.getByRole("row").filter({ hasText: "12:00" }),
     ).toHaveAttribute("data-closed", "true");
 });
 
-test("Forecast shows the first plan in the same table and leaves past days to Comparison", async ({
+test("Forecast shows published KGÜP with EPİAŞ source tag and hides market info on unlicensed", async ({
     page,
 }) => {
     await setupWorkspace(page);
@@ -437,78 +507,56 @@ test("Forecast shows the first plan in the same table and leaves past days to Co
     });
     await page.route("**/plants/21/forecast/?**", (route) =>
         new URL(route.request().url()).searchParams.get("date") === TARGET_DAY
-            ? route.fulfill({ json: comparisonDay("confirmed", true) })
+            ? route.fulfill({ json: comparisonDay("published", true) })
             : route.fallback(),
     );
     await page.goto(`${plantPath}/forecast/?date=${TARGET_DAY}`);
+    await expect(page.locator(".day-totals")).toContainText("KGÜP");
+    await expect(page.locator(".day-totals")).toContainText("EPİAŞ");
     await expect(
-        page.getByText(/İlk üretim planına .*2 saat farklı/),
-    ).toBeVisible();
-    await expect(
-        page.getByRole("columnheader", { name: /İlk KGÜP/ }),
+        page.getByRole("columnheader", { name: "KGÜP" }),
     ).toBeVisible();
     await page.getByRole("button", { name: "Dün", exact: true }).click();
     await expect(
         page.getByRole("link", { name: "Karşılaştırmada aç", exact: true }),
     ).toBeVisible();
-    await expect(page.getByText(/İlk üretim planına/)).toHaveCount(0);
     expect(oldRequests).toBe(0);
-});
 
-test("Forecast keeps a lost daylight hour and a small site's kWh change", async ({
-    page,
-}) => {
-    await setupWorkspace(page, { language: "en", units: unlicensed30KwUnits });
-    const day = comparisonDay("sent", false);
-    const intervals = day.result.intervals.map((row, index) => ({
-        ...row,
-        energy_mwh: index ? 0.010051 : 0,
-        mean_power_mw: index ? 0.010051 : 0,
-    }));
-    const hours = day.reference.hours.map((row, index) => ({
-        ...row,
-        delta_mwh: index === 0 ? -0.0042 : index === 4 ? null : 0,
-        energy_mwh: index === 0 ? 0.0042 : index === 4 ? null : 0.010051,
-    }));
-    Object.assign(hours[1]!, { energy_mwh: 0.010049, delta_mwh: 0.000002 });
+    // Unlicensed plant sees Forecast alone with no KGÜP, deadlines, or Copy 24h.
+    await setupWorkspace(page, { language: "tr", units: unlicensed30KwUnits });
+    const roofDay = comparisonDay(
+        null,
+        false,
+        false,
+        TARGET_DAY,
+        "2027-01-05T13:10:00Z",
+        null,
+    );
+    roofDay.kgup_eligible = false;
+    roofDay.plan_deadlines = null as never;
     await page.route("**/plants/21/forecast/?**", (route) =>
-        route.fulfill({
-            json: {
-                ...day,
-                plan_deadlines: null,
-                result: { ...day.result, intervals, energy_mwh: 0.080408 },
-                reference: { ...day.reference, hours },
-            },
-        }),
+        route.fulfill({ json: roofDay }),
     );
     await page.goto(`${plantPath}/forecast/?date=${TARGET_DAY}`);
+    await expect(page.locator(".day-totals")).toContainText("Tahmin");
+    await expect(page.locator("section.panel")).not.toContainText("KGÜP");
+    await expect(page.locator(".forecast-changes")).toHaveCount(0);
     await expect(
-        page.getByText(/2 hours changed, most at 09:00, −4\.2\s*kWh/),
-    ).toBeVisible();
-    const table = page.getByRole("table", { name: "Hourly values" });
-    const small = table.getByRole("row").filter({ hasText: "10:00–11:00" });
-    await expect(small.getByRole("cell")).toContainText([
-        "10.0",
-        "10.1",
-        "+0.1",
-    ]);
-    await expect(small).toHaveAttribute("data-changed", "true");
-    await expect(
-        table.getByRole("row").filter({ hasText: "13:00–14:00" }),
-    ).toContainText("—");
-    await expect(page.getByText(/Day-ahead bid/)).toHaveCount(0);
+        page.getByRole("button", { name: /24 saati kopyala/ }),
+    ).toHaveCount(0);
 });
 
-test("Forecast does not claim equality when the morning lacks the first daylight hour", async ({
+test("Forecast does not claim equality when reference lacks a daylight hour", async ({
     page,
 }) => {
     await setupWorkspace(page, { language: "en" });
-    const day = comparisonDay("morning", false);
+    await page.clock.setFixedTime(new Date("2027-01-05T13:10:00Z"));
+    const day = comparisonDay("kgup_forecast", false);
     Object.assign(day.result.intervals[0]!, {
         energy_mwh: 0,
         mean_power_mw: 0,
     });
-    Object.assign(day.reference.hours[0]!, {
+    Object.assign(day.reference!.hours[0]!, {
         energy_mwh: null,
         delta_mwh: null,
     });
@@ -516,8 +564,10 @@ test("Forecast does not claim equality when the morning lacks the first daylight
         route.fulfill({ json: day }),
     );
     await page.goto(`${plantPath}/forecast/?date=${TARGET_DAY}`);
-    await expect(page.getByText(/Day-ahead bid.*12:30/)).toBeVisible();
-    await expect(page.getByText(/Same as the morning forecast/)).toHaveCount(0);
+    await expect(page.getByText("Same as KGÜP forecast")).toHaveCount(0);
+    await expect(
+        page.getByRole("columnheader", { name: "KGÜP forecast" }),
+    ).toBeVisible();
 });
 
 for (const moved of [false, true]) {
@@ -525,7 +575,8 @@ for (const moved of [false, true]) {
         page,
     }) => {
         await setupWorkspace(page, { language: "en" });
-        const day = comparisonDay("morning", moved);
+        await page.clock.setFixedTime(new Date("2027-01-05T13:10:00Z"));
+        const day = comparisonDay("kgup_forecast", moved);
         const intervals = day.result.intervals;
         const daylight = {
             windows: [
@@ -533,7 +584,7 @@ for (const moved of [false, true]) {
             ],
         };
         intervals.pop();
-        Object.assign(day.reference.hours.at(-1)!, {
+        Object.assign(day.reference!.hours.at(-1)!, {
             energy_mwh: null,
             delta_mwh: null,
         });
@@ -552,16 +603,17 @@ for (const moved of [false, true]) {
             }),
         );
         await page.goto(`${plantPath}/forecast/?date=${TARGET_DAY}`);
-        await expect(page.getByText(/Day-ahead bid.*12:30/)).toBeVisible();
-        await expect(
-            page.getByText(/Same as the morning forecast/),
-        ).toHaveCount(0);
-        if (moved)
-            await expect(page.getByText(/2 hours changed/)).toBeVisible();
+        await expect(page.getByText("Same as KGÜP forecast")).toHaveCount(0);
+        if (moved) {
+            await expect(
+                page.getByRole("button", {
+                    name: /Largest difference · 14:00/,
+                }),
+            ).toBeVisible();
+        }
         const table = page.getByRole("table", { name: "Hourly values" });
-        const gap = table.getByRole("row").filter({ hasText: "17:00–18:00" });
+        const gap = table.getByRole("row").filter({ hasText: "17:00" });
         await expect(gap).toContainText("—");
-        if (moved) await expect(gap.locator("td").last()).toHaveText("—");
     });
 }
 
@@ -571,7 +623,8 @@ for (const quarter of [false, true]) {
             page,
         }) => {
             await setupWorkspace(page, { language: "en" });
-            const day = comparisonDay("morning", false, quarter);
+            await page.clock.setFixedTime(new Date("2027-01-05T13:10:00Z"));
+            const day = comparisonDay("kgup_forecast", false, quarter);
             const rows = day.result.intervals;
             const daylight = {
                 windows: [{ start: rows[0]!.start, end: rows.at(-1)!.end }],
@@ -584,7 +637,7 @@ for (const quarter of [false, true]) {
                     mean_power_mw: null,
                     complete: false,
                 });
-            day.reference.hours.splice(first ? 0 : -1, 1);
+            day.reference!.hours.splice(first ? 0 : -1, 1);
             await page.route("**/plants/21/forecast/?**", (route) =>
                 route.fulfill({
                     json: {
@@ -599,10 +652,9 @@ for (const quarter of [false, true]) {
                 }),
             );
             await page.goto(`${plantPath}/forecast/?date=${TARGET_DAY}`);
-            await expect(page.getByText(/Day-ahead bid.*12:30/)).toBeVisible();
-            await expect(
-                page.getByText(/Same as the morning forecast/),
-            ).toHaveCount(0);
+            await expect(page.getByText("Same as KGÜP forecast")).toHaveCount(
+                0,
+            );
             const table = page.getByRole("table", { name: "Hourly values" });
             await expect(
                 table
@@ -628,7 +680,10 @@ for (const quarter of [false, true]) {
             if (row.start < sunrise)
                 Object.assign(row, { energy_mwh: 0, mean_power_mw: 0 });
         }
-        Object.assign(day.reference.hours[0]!, { delta_mwh: -1.5 });
+        Object.assign(day.reference!.hours[0]!, {
+            energy_mwh: 1.5,
+            delta_mwh: -1.5,
+        });
         await page.route("**/plants/21/forecast/?**", (route) =>
             route.fulfill({
                 json: {
@@ -644,127 +699,127 @@ for (const quarter of [false, true]) {
         );
         await page.goto(`${plantPath}/forecast/?date=${TARGET_DAY}`);
         await expect(
-            page.getByText(/1 hour differs, most at 09:00, −1.5/),
-        ).toBeVisible();
+            page.getByRole("button", { name: /Largest difference · 09:00/ }),
+        ).toContainText("−1.500");
         await expect(
-            page.locator(".forecast-interval-table tr[data-changed]"),
+            page.locator(".forecast-interval-table tr[data-actionable]"),
         ).toContainText("09:00");
     });
 }
 
 function roundingDay(crossesBoundary: boolean) {
-    const day = comparisonDay("sent", false);
+    const day = comparisonDay("kgup_forecast", false);
     const values = crossesBoundary ? [4.0006, 3.9996] : [3.9996];
     for (const [i, value] of values.entries()) {
         const hour = day.result.intervals[i]!;
         hour.energy_mwh = hour.mean_power_mw = value;
-        day.reference.hours[i]!.energy_mwh = 4.0004;
-        day.reference.hours[i]!.delta_mwh = value === 4.0006 ? 0.0002 : -0.0008;
+        day.reference!.hours[i]!.energy_mwh = 4.0004;
+        day.reference!.hours[i]!.delta_mwh =
+            value === 4.0006 ? 0.0002 : -0.0008;
     }
     day.result.energy_mwh = crossesBoundary ? 38.3002 : 38.0996;
     return day;
 }
 
-test("Forecast reports equality when both hourly values round to 4.000", async ({
+test("Forecast collapses equal live columns when hourly values round to 4.000", async ({
     page,
 }) => {
     await setupWorkspace(page, { language: "en" });
+    await page.clock.setFixedTime(new Date("2027-01-05T13:10:00Z"));
     await page.route("**/plants/21/forecast/?**", (route) =>
         route.fulfill({ json: roundingDay(false) }),
     );
     await page.goto(`${plantPath}/forecast/?date=${TARGET_DAY}`);
-    await expect(page.getByText(/Same as the emailed forecast/)).toBeVisible();
+    await expect(page.getByText("Same as KGÜP forecast")).toBeVisible();
     await expect(
         page.getByRole("columnheader", { name: /Difference/ }),
     ).toHaveCount(0);
 });
 
-test("Forecast subtracts displayed hourly values across a rounding boundary", async ({
+test("Forecast subtracts displayed hourly values across a rounding boundary and checks moment 4 and example.json signs", async ({
     page,
 }) => {
     await setupWorkspace(page, { language: "en" });
-    await page.route("**/plants/21/forecast/?**", (route) =>
-        route.fulfill({ json: roundingDay(true) }),
-    );
-    await page.goto(`${plantPath}/forecast/?date=${TARGET_DAY}`);
-    await expect(
-        page.getByText(/1 hour changed, most at 09:00, \+0\.001\s*MWh/),
-    ).toBeVisible();
-    const table = page.getByRole("table", { name: "Hourly values" });
-    const row = (time: string) =>
-        table.getByRole("row").filter({ hasText: time }).getByRole("cell");
-    await expect(row("09:00–10:00")).toContainText([
-        "4.000",
-        "4.001",
-        "+0.001",
-    ]);
-    await expect(row("10:00–11:00")).toContainText(["4.000", "4.000"]);
-    await expect(row("10:00–11:00").last()).toHaveText("0.000");
-});
+    await page.clock.setFixedTime(new Date("2027-01-05T13:10:00Z"));
+    const day = roundingDay(true);
+    // Moment 4 check at 14:00 (index 5): 4.985 - 6.200 = -1.215 MWh.
+    day.result.intervals[5]!.energy_mwh = 4.985;
+    day.reference!.hours[5]!.energy_mwh = 6.2;
+    day.reference!.hours[5]!.delta_mwh = -1.215;
+    // LIVEFC1/ask/example.json check at 15:00 (index 6): 7.360 - 5.766313 = +1.594 MWh at 3 decimals.
+    day.result.intervals[6]!.energy_mwh = 7.36;
+    day.reference!.hours[6]!.energy_mwh = 5.766313;
+    day.reference!.hours[6]!.delta_mwh = 7.36 - 5.766313;
 
-for (const [previous, current, difference, highlights] of [
-    [1.00049, 1.09951, "+0.100", 1],
-    [1.00051, 1.09953, "+0.099", 2],
-] as const) {
-    test(`Forecast uses the displayed ${difference} MWh move for lot emphasis`, async ({
-        page,
-    }) => {
-        await setupWorkspace(page, { language: "en" });
-        const day = comparisonDay("sent", false);
-        Object.assign(day.result.intervals[0]!, {
-            energy_mwh: current,
-            mean_power_mw: current,
-        });
-        day.result.energy_mwh = 34.1 + current;
-        Object.assign(day.reference.hours[0]!, {
-            energy_mwh: previous,
-            delta_mwh: 0.09902,
-        });
-        Object.assign(day.reference.hours[1]!, {
-            energy_mwh: 3.755,
-            delta_mwh: 0.045,
-        });
-        await page.route("**/plants/21/forecast/?**", (route) =>
-            route.fulfill({ json: day }),
-        );
-        await page.goto(`${plantPath}/forecast/?date=${TARGET_DAY}`);
-        await expect(
-            page.getByText(/2 hours changed, most at 09:00/),
-        ).toBeVisible();
-        const table = page.getByRole("table", { name: "Hourly values" });
-        const largest = table
-            .getByRole("row")
-            .filter({ hasText: "09:00–10:00" });
-        await expect(largest).toContainText(difference);
-        await expect(largest).toHaveAttribute("data-changed", "true");
-        await expect(table.locator("tr[data-changed]")).toHaveCount(highlights);
-    });
-}
-
-test("Forecast counts all moves but highlights only the two lot-sized changes", async ({
-    page,
-}) => {
-    await setupWorkspace(page, { language: "en" });
-    const day = comparisonDay("morning", true);
-    day.reference.hours[0]!.energy_mwh = 1.45;
-    day.reference.hours[0]!.delta_mwh = 0.05;
     await page.route("**/plants/21/forecast/?**", (route) =>
         route.fulfill({ json: day }),
     );
     await page.goto(`${plantPath}/forecast/?date=${TARGET_DAY}`);
-    await expect(
-        page.getByText(/3 hours changed, most at 14:00/),
-    ).toBeVisible();
     const table = page.getByRole("table", { name: "Hourly values" });
+    const row = (time: string) =>
+        table.getByRole("row").filter({ hasText: time }).getByRole("cell");
+    await expect(row("09:00")).toContainText(["4.001", "4.000", "+0.001"]);
+    await expect(row("10:00")).toContainText(["4.000", "4.000", "0.000"]);
+    await expect(row("14:00")).toContainText(["4.985", "6.200", "−1.215"]);
+    await expect(row("15:00")).toContainText(["7.360", "5.766", "+1.594"]);
     await expect(
-        table.getByRole("row").filter({ hasText: "09:00–10:00" }),
-    ).toContainText("+0.050");
-    const highlighted = table.locator("tr[data-changed]");
-    await expect(highlighted).toHaveCount(2);
-    await expect(highlighted).toContainText(["14:00–15:00", "15:00–16:00"]);
+        page.getByRole("button", { name: /Largest difference · 15:00/ }),
+    ).toContainText("+1.594");
+});
+
+test("Forecast applies AC amber threshold max(0.1, 0.05*AC), omits highlight when AC unknown, and renders today output bars", async ({
+    page,
+}) => {
+    await setupWorkspace(page, { language: "en" });
+    await page.clock.setFixedTime(new Date("2027-01-05T07:20:00Z")); // 10:20 Istanbul on D
+    // 10 MW AC -> threshold = 0.500 MWh. 14:00 has -0.500 (actionable), 15:00 has +0.499 (below threshold).
+    const day = comparisonDay(
+        "published",
+        false,
+        false,
+        "2027-01-05",
+        "2027-01-05T07:20:00Z",
+        10,
+    );
+    day.result.intervals[5]!.energy_mwh = 5.2;
+    day.reference!.hours[5]!.energy_mwh = 5.7;
+    day.reference!.hours[5]!.delta_mwh = -0.5;
+    day.result.intervals[6]!.energy_mwh = 4.699;
+    day.reference!.hours[6]!.energy_mwh = 4.2;
+    day.reference!.hours[6]!.delta_mwh = 0.499;
+    // Finished hour 09:00-10:00 has provisional output reading.
+    day.actual_hours = [
+        {
+            start: "2027-01-05T06:00:00Z",
+            end: "2027-01-05T07:00:00Z",
+            energy_mwh: 1.65,
+            provisional: true,
+        },
+    ] as never;
+
+    await page.route("**/plants/21/forecast/?**", (route) =>
+        route.fulfill({ json: day }),
+    );
+    await page.goto(`${plantPath}/forecast/?date=2027-01-05`);
+    const table = page.getByRole("table", { name: "Hourly values" });
+    const highlighted = table.locator("tr[data-actionable]");
+    await expect(highlighted).toHaveCount(1);
+    await expect(highlighted).toContainText("14:00");
+    await expect(page.getByText(/Output \(Provisional output\)/)).toBeVisible();
     expect(
         await accessibilityViolations(page, ".forecast-interval-table"),
     ).toEqual([]);
+
+    // When inverter AC capacity is unknown, omit the amber highlight while keeping jump button.
+    const unknownAc = { ...day, inverter_capacity_mw: null };
+    await page.route("**/plants/21/forecast/?**", (route) =>
+        route.fulfill({ json: unknownAc }),
+    );
+    await page.reload();
+    await expect(table.locator("tr[data-actionable]")).toHaveCount(0);
+    await expect(
+        page.getByRole("button", { name: /Largest difference · 14:00/ }),
+    ).toBeVisible();
 });
 
 test("RELAY1 sheet lets viewer confirm Gördüm, keeps button mounted with aria-busy during POST, formats non-negative loss magnitude, and restores focus", async ({

@@ -24,7 +24,6 @@ from pyracast.plants.issue_choice import Chosen, chosen_days
 from pyracast.plants.issued_forecasts import call_updates
 from pyracast.plants.method_outlook import (
     DayOutagesReader,
-    MorningForecast,
     OtherFigureReader,
     OutageReplay,
     ReturnHoursAvailableReader,
@@ -86,6 +85,7 @@ class OutlookReadings:
     has_confirmed_file: bool = False
     old_production_day: date | None = None
     forecast_reasons: Sequence[object] = ()
+    actual_hours: Sequence[Mapping[str, Any]] = ()
 
 
 class OutlookReadingsReader(Protocol):
@@ -160,7 +160,7 @@ def plant_outlook(
     forecast_id: int | None = None,
     mode: RequestedMode = "auto",
     comparison: Callable[
-        [Plant, date, datetime, Mapping[str, Any] | None, Collection[int], MorningForecast | None],
+        [Plant, date, date, datetime, Mapping[str, Any] | None],
         dict[str, object],
     ]
     | None = None,
@@ -211,7 +211,6 @@ def plant_outlook(
             return _closed_day(plant, target_date, now, expected_stamp=expected_stamp)
         with stored_data("plant", plant.pk, target_date, "outlook"):
             lazy_pending = pending_for(plant, now, (target_date,), pending_calls)
-            compare = comparison is not None and (target_date - today).days in (0, 1)
             selections = chosen_days(
                 plant,
                 target_date,
@@ -223,7 +222,6 @@ def plant_outlook(
                 extra_pending_calls=lazy_pending,
                 replay=replay,
                 include_retrospective=mode == "auto" and forecast_id is None,
-                include_morning=compare,
             )
             chosen = selections[target_date]
             known = chosen.known
@@ -246,16 +244,14 @@ def plant_outlook(
             acted, outlook["figure_stamp"] = _display_figure(
                 chosen, outlook, requested, expected_stamp
             )
-            if comparison and compare and (target_date > today or acted):
-                options = chosen.selection.options if chosen.selection else ()
+            if comparison is not None:
                 outlook.update(
                     comparison(
                         plant,
                         target_date,
+                        today,
                         now,
                         acted if outlook.get("provisional_record_days") is None else None,
-                        [option.forecast_id for option in options],
-                        chosen.morning,
                     )
                 )
             flags = acted.get("quality_flags", ()) if acted else ()
@@ -540,6 +536,7 @@ def _add_readings(outlook: dict[str, Any], readings: OutlookReadings) -> None:
         has_confirmed_file=readings.has_confirmed_file,
         old_production_day=readings.old_production_day,
         forecast_reasons=readings.forecast_reasons,
+        actual_hours=list(readings.actual_hours),
     )
     basis = (outlook["retrospective"] or outlook)["forecast_basis"]
     if basis is not None:

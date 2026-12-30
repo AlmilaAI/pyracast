@@ -108,8 +108,12 @@ for (const width of [320, 390]) {
             }),
         ).toBeVisible();
         await expect(page.locator("section.panel .tag")).toHaveCount(0);
-        await expect(page.getByRole("cell", { name: /^07:00–/ })).toBeVisible();
-        await expect(page.getByRole("cell", { name: /^10:30–/ })).toBeVisible();
+        await expect(
+            page.getByRole("rowheader", { name: /^07:00/ }),
+        ).toBeVisible();
+        await expect(
+            page.getByRole("rowheader", { name: /^10:30/ }),
+        ).toBeVisible();
         await expect(page.getByText(/^Forecast update /)).toHaveCount(0);
         const downloadPromise = page.waitForEvent("download");
         await page

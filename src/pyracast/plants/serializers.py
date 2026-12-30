@@ -1415,7 +1415,7 @@ class ReferenceHourOutput(serializers.Serializer[dict[str, Any]]):
 
 
 class ForecastReferenceOutput(serializers.Serializer[dict[str, Any]]):
-    kind = serializers.ChoiceField(choices=("morning", "sent", "confirmed", "published"))
+    kind = serializers.ChoiceField(choices=("kgup_forecast", "confirmed", "published"))
     at = serializers.DateTimeField()
     hours = ReferenceHourOutput(many=True)
 
@@ -1423,13 +1423,25 @@ class ForecastReferenceOutput(serializers.Serializer[dict[str, Any]]):
 class PlanDeadlinesOutput(serializers.Serializer[dict[str, Any]]):
     sale = serializers.DateTimeField()
     plan = serializers.DateTimeField()
+    intraday_open = serializers.DateTimeField()
     day_start = serializers.DateTimeField()
     revision_minutes = serializers.IntegerField()
+    intraday_minutes = serializers.IntegerField()
+
+
+class ActualHourOutput(serializers.Serializer[dict[str, Any]]):
+    start = serializers.DateTimeField()
+    end = serializers.DateTimeField()
+    energy_mwh = serializers.FloatField()
+    provisional = serializers.BooleanField()
 
 
 class PlantForecastOutput(SelectedForecastEnvelope):
+    kgup_eligible = serializers.BooleanField(default=False)
+    inverter_capacity_mw = serializers.FloatField(allow_null=True, default=None)
     reference = ForecastReferenceOutput(allow_null=True, default=None)
     plan_deadlines = PlanDeadlinesOutput(allow_null=True, default=None)
+    actual_hours = ActualHourOutput(many=True, default=list)
     tenant_id = serializers.IntegerField()
     workspace_name = serializers.CharField()
     region_id = serializers.IntegerField()

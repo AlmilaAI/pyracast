@@ -321,7 +321,7 @@ export function PlantWorkspace({
                         <button
                             ref={exportButtonRef}
                             type="button"
-                            className="button secondary"
+                            className={`button secondary${tab === "forecast" ? " forecast-tab-export-button" : ""}`}
                             disabled={offline}
                             onClick={() => setExportOpen(true)}
                         >
@@ -409,6 +409,7 @@ export function PlantWorkspace({
                             ) : (
                                 <ForecastSection
                                     onChanged={changed}
+                                    onOpenExport={() => setExportOpen(true)}
                                     scope={scope}
                                     timezone={timezone}
                                     configurationId={configuration?.id}

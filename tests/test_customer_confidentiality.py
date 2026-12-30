@@ -248,6 +248,7 @@ CUSTOMER_FIELDS = {
     "support_changed_at",
     "terms_to_accept",
     "actual_energy_mwh",
+    "actual_hours",
     "actual_mwh",
     "acknowledged_at",
     "acknowledged_by",
@@ -280,6 +281,9 @@ CUSTOMER_FIELDS = {
     "misses_open_hours",
     "delta_mwh",
     "at",
+    "intraday_minutes",
+    "intraday_open",
+    "kgup_eligible",
     "plan",
     "plan_deadlines",
     "reference",
@@ -1250,6 +1254,13 @@ def test_customer_surfaces_never_name_a_provider(series_reads: SeriesReads) -> N
             content = catalog.read_text(encoding="utf-8")
             surface = f"web/messages/{language}/{catalog.name}"
             data = json.loads(content)
+            # Forecast explicitly shows "EPİAŞ" beside the published KGÜP
+            # (never on confirmed plans or APIs).
+            if catalog.name == "forecast.json" and isinstance(data.get("Forecast"), dict):
+                forecast_section = dict(data["Forecast"])
+                if forecast_section.get("publishedSource") == "EPİAŞ":
+                    forecast_section.pop("publishedSource")
+                data = {**data, "Forecast": forecast_section}
             if disclosures := _confidentiality_hits(
                 content, set(_keys(data)), set(_json_strings(data)), surface
             ):

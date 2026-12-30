@@ -348,7 +348,9 @@ for (const language of ["en", "tr"] as const)
             for (const counts of [null, preliminary(0)]) {
                 await show([{ ...history, progress: counts }], plain);
                 await expect(
-                    page.locator("section.panel .section-heading p:not(.fine)"),
+                    page.locator(
+                        "section.panel .forecast-heading p:not(.fine)",
+                    ),
                 ).not.toContainText(/\b0\b/);
             }
         });
@@ -483,7 +485,7 @@ for (const language of ["en", "tr"] as const)
                 "href",
                 "/app/w/1/plants/11/production/#production-import",
             );
-            const lines = page.locator("section.panel .section-heading p");
+            const lines = page.locator("section.panel .forecast-heading p");
             await expect(
                 lines.filter({ hasText: fileLength(tr) }),
             ).toBeVisible();

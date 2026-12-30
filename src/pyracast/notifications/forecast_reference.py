@@ -1,6 +1,6 @@
-from collections.abc import Collection, Iterator, Mapping
+from collections.abc import Mapping
 from dataclasses import dataclass
-from datetime import date, datetime, timedelta
+from datetime import UTC, date, datetime, time, timedelta
 from decimal import Decimal
 from typing import Any, cast
 
@@ -11,28 +11,17 @@ from pyracast.epias import TIMEZONE
 from pyracast.incidents.evidence import decode_instant
 from pyracast.local_time import local_day_bounds
 from pyracast.metering.official_schedules import official_schedule_rows
-from pyracast.method_forecasts.other_figure import current_outage_figure
-from pyracast.notifications.models import NotificationDelivery, NotificationDeliveryStatus
-from pyracast.notifications.presentation import day_from_payloads, figure, hourly_decimal_values
-from pyracast.plants.capacity import in_force
+from pyracast.method_forecasts.kgup_reads import kgup_forecast_days
+from pyracast.plants.capacity import in_force, plant_capacity
 from pyracast.plants.compared_hours import aggregate_decimal_intervals, decimal_interval_values
 from pyracast.plants.filed_plan import active_filed_plan_confirmations
-from pyracast.plants.incident_forecasts import KnownOutages, known_outages
-from pyracast.plants.method_outlook import (
-    MorningForecast,
-    overlay_method_figure,
-    provisional_record_days,
-    result_to_act_on,
-)
-from pyracast.plants.models import Plant
-from pyracast.plants.plan_source import (
-    MarketGate,
-    files_plan,
-    gate_window,
-    plan_submission_deadline,
-)
+from pyracast.plants.models import LicenceKind, Plant
+from pyracast.plants.plan_source import MarketGate, gate_window, plan_submission_deadline
 from pyracast.plants.regime import plant_regime
-from pyracast.stored_data import DamagedStoredDataError, decoding, log_fault
+
+INTRADAY_OPEN_CLOCK = time(18)
+REVISION_MINUTES = 30
+INTRADAY_MINUTES = 60
 
 
 @dataclass(frozen=True)
@@ -64,6 +53,34 @@ class Reference:
             return None
         return {"kind": self.kind, "at": self.at, "hours": rows}
 
+    def raw_hours(self) -> dict[str, object]:
+        return {
+            "kind": self.kind,
+            "at": self.at,
+            "hours": [
+                {"start": start, "energy_mwh": self.hours[start], "delta_mwh": None}
+                for start in sorted(self.hours)
+            ],
+        }
+
+
+def _kgup_eligible(plant: Plant, day: date) -> bool:
+    """Licensed or unrecorded-regime plants in Europe/Istanbul; unlicensed plants are always
+    excluded on the Forecast screen, even when connected at transmission or behind an aggregator."""
+    if plant.region.timezone != TIMEZONE.key:
+        return False
+    regime = plant_regime(plant)
+    if not regime:
+        return True
+    row = in_force(regime[1], day)
+    return row is not None and row.licence_kind == LicenceKind.LICENSED
+
+
+def _inverter_capacity_mw(plant: Plant, day: date) -> float | None:
+    capacities = plant_capacity(plant)[1]
+    row = in_force(capacities, day)
+    return row.inverter_capacity_mw if row is not None else None
+
 
 def _daylight_hours(start: datetime, end: datetime, figure: Mapping[str, Any]) -> set[datetime]:
     hour = timedelta(hours=1)
@@ -86,55 +103,17 @@ def _hours(figure: Mapping[str, Any], day_start: datetime) -> dict[datetime, Dec
     return {start: energy for (start, _), energy in hourly.items()}
 
 
-def _mail(
-    plant: Plant, day: date, now: datetime, issue_ids: Collection[int], *, today: bool
-) -> ArraySubquery:
-    issue = "today_issue" if today else "method_issue"
-    side = "today" if today else "tomorrow"
-
-    slot = 0 if today else 1
-    payload = f"prepared_message__report_context__days__{slot}"
-    sent = NotificationDelivery.objects.filter(
-        schedule__region_id=plant.region_id,
-        status=NotificationDeliveryStatus.SENT,
-        sent_at__lte=now,
-        prepared_at__lte=now,
-        transmit_started_at__lte=now,
-        **{
-            "region_revision": plant.region.approved_revision,
-            f"{issue}_id__in": issue_ids,
-            f"{payload}__date": day.isoformat(),
-            f"{side}_served_minutes__isnull": False,
-        },
-    ).order_by()
-    return ArraySubquery(
-        sent.values(
-            pin=JSONObject(
-                at="sent_at",
-                delivery="pk",
-                report=payload,
-                issue=issue,
-                version=f"{issue}_version",
-                minutes=f"{side}_served_minutes",
-            )
-        )
-    )
-
-
-def _pins(
-    plant: Plant, day: date, now: datetime, basis: str, issue_ids: Collection[int], *, plan: bool
+def _plan_pins(
+    plant: Plant, day: date, now: datetime, basis: str, *, include_published: bool
 ) -> dict[str, Any]:
     start, end = local_day_bounds(day, plant.region.timezone)
-    fields = {"ahead": _mail(plant, day, now, issue_ids, today=False)}
-    if now >= start:
-        fields["today"] = _mail(plant, day, now, issue_ids, today=True)
-    if plan:
-        confirmed = (
-            active_filed_plan_confirmations(plant, day, day, known_by=now)
-            .filter(measurement_basis=basis)
-            .order_by("hours__starts_at")
-        )
-        fields["confirmed"] = ArraySubquery(
+    confirmed = (
+        active_filed_plan_confirmations(plant, day, day, known_by=now)
+        .filter(measurement_basis=basis, hours__starts_at__isnull=False)
+        .order_by("hours__starts_at")
+    )
+    fields: dict[str, Any] = {
+        "confirmed": ArraySubquery(
             confirmed.values(
                 row=JSONObject(
                     start="hours__starts_at",
@@ -143,143 +122,100 @@ def _pins(
                 )
             )
         )
-        if now >= start:
-            published = official_schedule_rows(plant, start, end, known_by=now).filter(
-                active_basis=basis, matches_meter=True
-            )
-            fields["published"] = ArraySubquery(
-                published.values(
-                    row=JSONObject(
-                        start="interval_start",
-                        energy_mwh="planned_mwh",
-                        at="snapshot__retrieved_at",
-                        snapshot="snapshot_id",
-                    )
+    }
+    if include_published:
+        published = official_schedule_rows(plant, start, end, known_by=now).filter(
+            active_basis=basis, matches_meter=True
+        )
+        fields["published"] = ArraySubquery(
+            published.values(
+                row=JSONObject(
+                    start="interval_start",
+                    energy_mwh="planned_mwh",
+                    at="snapshot__retrieved_at",
+                    snapshot="snapshot_id",
                 )
             )
+        )
     return cast(dict[str, Any], Plant.objects.filter(pk=plant.pk).values(**fields).get())
 
 
-def _emailed(day: date, zone: str, pin: Mapping[str, Any]) -> Reference | None:
-    # The frozen report includes the losses actually applied at preparation, even
-    # when the outage read failed and the email had to use the issue as stored.
-    row = pin["report"]
-    if row["issue_id"] != pin["issue"] or row["version_id"] != pin["version"]:
+def _reference_from_rows(kind: str, rows: Any) -> Reference | None:
+    if not rows:
         return None
-    report = day_from_payloads(
-        day,
-        row["normal"],
-        row["outage"],
-        outage_status=row["outage_status"],
-        report_interval=pin["minutes"],
-        timezone=zone,
-    )
-    values = hourly_decimal_values(report, figure(report))
+    if len({row.get("snapshot") for row in rows}) != 1:
+        return None
     return Reference(
-        "sent", decode_instant(pin["at"]), {start: value for (start, _), value in values.items()}
+        kind,
+        decode_instant(rows[0]["at"]),
+        {decode_instant(row["start"]): Decimal(str(row["energy_mwh"])) for row in rows},
     )
 
 
-def _morning(plant: Plant, source: MorningForecast) -> Reference | None:
-    issue, version = source.issue, source.version
-    if provisional_record_days(issue, version) is not None:
-        return None
-    known = KnownOutages(losses=())
-    start, end = local_day_bounds(issue.target_date, plant.region.timezone)
-    if source.has_incidents:
-        known = known_outages(plant.pk, start, end, source.ready_at)
-    normal, _, scenario = overlay_method_figure(
-        plant,
-        issue,
-        60,
-        source.ready_at,
-        known.stops,
-        version=version,
-        replay=current_outage_figure,
-        losses=known.losses,
-    )
-    return Reference("morning", source.ready_at, _hours(result_to_act_on(normal, scenario), start))
-
-
-def _references(
-    plant: Plant,
-    day: date,
-    now: datetime,
-    basis: str,
-    issue_ids: Collection[int],
-    morning: MorningForecast | None,
-    *,
-    plan: bool,
-) -> Iterator[Reference]:
-    pins = _pins(plant, day, now, basis, issue_ids, plan=plan)
+def _select_live_source(plant: Plant, day: date, now: datetime, basis: str) -> Reference | None:
+    pins = _plan_pins(plant, day, now, basis, include_published=True)
     for kind in ("confirmed", "published"):
-        hours = pins.get(kind)
-        if hours and len({row.get("snapshot") for row in hours}) == 1:
-            yield Reference(
-                kind,
-                decode_instant(hours[0]["at"]),
-                {decode_instant(row["start"]): Decimal(str(row["energy_mwh"])) for row in hours},
-            )
-    mails = [*pins.get("today", ()), *pins["ahead"]]
-    for pin in sorted(
-        mails, key=lambda row: (decode_instant(row["at"]), row["delivery"]), reverse=True
+        selected = _reference_from_rows(kind, pins.get(kind))
+        if selected is not None:
+            return selected
+    kgup = kgup_forecast_days(plant, day, day, now)[day]
+    if (
+        kgup.status == "live_on_time"
+        and kgup.selected is not None
+        and kgup.selected.intervals
+        and kgup.available_at is not None
     ):
-        try:
-            with decoding("notification_delivery", pin["delivery"]):
-                sent = _emailed(day, plant.region.timezone, pin)
-        except DamagedStoredDataError as damage:
-            log_fault("plant", plant.pk, day, "forecast_reference", damage)
-            continue
-        if sent:
-            yield sent
-    if morning:
-        try:
-            early = _morning(plant, morning)
-        except DamagedStoredDataError as damage:
-            log_fault("plant", plant.pk, day, "forecast_reference", damage)
-            return
-        if early:
-            yield early
+        return Reference(
+            "kgup_forecast",
+            kgup.available_at,
+            {start: value for (start, _), value in kgup.selected.intervals.items()},
+        )
+    return None
 
 
 def forecast_comparison(
     plant: Plant,
     day: date,
+    today: date,
     now: datetime,
     figure: Mapping[str, Any] | None,
-    issue_ids: Collection[int],
-    morning: MorningForecast | None,
 ) -> dict[str, object]:
-    regime = plant_regime(plant)
-    row = in_force(regime[1], day) if regime else None
-    filing = (not regime or row is not None) and files_plan(plant.region.timezone, row)
+    eligible = _kgup_eligible(plant, day)
     deadline = plan_submission_deadline(day)
     config = plant.current_configuration
-    reference = None
-    if config and figure:
-        start, end = local_day_bounds(day, plant.region.timezone)
-        current = _hours(figure, start)
-        daylight = _daylight_hours(start, end, figure)
-        for candidate in _references(
-            plant,
-            day,
-            now,
-            config.measurement_basis,
-            issue_ids,
-            morning,
-            plan=filing and now >= deadline,
-        ):
-            reference = candidate.against(current, daylight)
-            if reference is not None:
-                break
-    return {
-        "plan_deadlines": {
+    offset = (day - today).days
+    reference: dict[str, object] | None = None
+    if eligible and config:
+        if day < today:
+            pins = _plan_pins(plant, day, now, config.measurement_basis, include_published=False)
+            confirmed = _reference_from_rows("confirmed", pins.get("confirmed"))
+            if confirmed is not None:
+                reference = confirmed.raw_hours()
+        elif offset in (0, 1) and figure is not None and now >= deadline:
+            # Select one source before comparing so gaps never admit another source.
+            candidate = _select_live_source(plant, day, now, config.measurement_basis)
+            if candidate is not None:
+                start, end = local_day_bounds(day, plant.region.timezone)
+                reference = candidate.against(
+                    _hours(figure, start), _daylight_hours(start, end, figure)
+                )
+    deadlines = (
+        {
             "sale": gate_window(MarketGate.SALE, day).deadline,
             "plan": deadline,
+            "intraday_open": datetime.combine(
+                day - timedelta(days=1), INTRADAY_OPEN_CLOCK, TIMEZONE
+            ).astimezone(UTC),
             "day_start": local_day_bounds(day, TIMEZONE.key)[0],
-            "revision_minutes": 30,
+            "revision_minutes": REVISION_MINUTES,
+            "intraday_minutes": INTRADAY_MINUTES,
         }
-        if filing
-        else None,
+        if eligible and offset in (0, 1)
+        else None
+    )
+    return {
+        "kgup_eligible": eligible,
+        "inverter_capacity_mw": _inverter_capacity_mw(plant, day),
+        "plan_deadlines": deadlines,
         "reference": reference,
     }

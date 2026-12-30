@@ -1963,6 +1963,9 @@ details details {
     color: var(--muted);
 }
 @media (width < 640px) {
+    .forecast-tab-export-button {
+        display: none;
+    }
     .forecast-interval-table.has-changes :is(th, td) {
         padding-inline: var(--space-1);
         font-size: 13px;

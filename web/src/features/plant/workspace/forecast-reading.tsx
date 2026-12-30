@@ -1,6 +1,6 @@
 "use client";
 import dynamic from "next/dynamic";
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { useTranslations } from "next-intl";
 import type { Forecast } from "@/lib/api";
 import type { Loaded } from "@/lib/api/query";
@@ -18,16 +18,84 @@ const LastMailNotice = dynamic(
     { loading: () => null },
 );
 
+function forecastViewKey(forecast: Forecast) {
+    return `${forecast.plant_id}|${forecast.date}|${forecast.selection?.mode ?? ""}|${forecast.selection?.forecast_id ?? ""}|${forecast.result?.resolution_minutes ?? ""}`;
+}
+
+function FreshForecastPanel({
+    forecast,
+    sentAt,
+    retrying,
+    refreshing,
+    readFailed,
+    productionFromFiles,
+    afterTotal,
+    comparison,
+    onRefresh,
+    onOpenExport,
+}: {
+    forecast: Forecast;
+    sentAt: number;
+    retrying: boolean;
+    refreshing: boolean;
+    readFailed: boolean;
+    productionFromFiles: boolean;
+    afterTotal?: ReactNode;
+    comparison?: Loaded<Performance>;
+    onRefresh?: () => void;
+    onOpenExport?: () => void;
+}) {
+    // Stale polls with an older server as_of cannot overwrite newer state or reopen gates.
+    const key = forecastViewKey(forecast);
+    const [latest, setLatest] = useState<{
+        key: string;
+        forecast: Forecast;
+        sentAt: number;
+    }>({ key, forecast, sentAt });
+    const incomingMs = Date.parse(forecast.as_of);
+    const storedMs = Date.parse(latest.forecast.as_of);
+    const shouldReplace =
+        latest.key !== key ||
+        !Number.isFinite(storedMs) ||
+        !Number.isFinite(incomingMs) ||
+        incomingMs >= storedMs;
+    if (shouldReplace && latest.forecast !== forecast) {
+        setLatest({ key, forecast, sentAt });
+    }
+    const shown = shouldReplace ? forecast : latest.forecast;
+    const shownSentAt = shouldReplace ? sentAt : latest.sentAt;
+
+    return (
+        <>
+            {shown.last_mail && <LastMailNotice lastMail={shown.last_mail} />}
+            <ForecastPanel
+                forecast={shown}
+                sentAt={shownSentAt}
+                retrying={retrying}
+                refreshing={refreshing}
+                readFailed={readFailed}
+                productionFromFiles={productionFromFiles}
+                afterTotal={afterTotal}
+                comparison={comparison}
+                onRefresh={onRefresh}
+                onOpenExport={onOpenExport}
+            />
+        </>
+    );
+}
+
 export function PlantForecast({
     resource,
     comparison,
     productionFromFiles = false,
     afterTotal,
+    onOpenExport,
 }: {
     resource?: Loaded<Forecast>;
     comparison?: Loaded<Performance>;
     productionFromFiles?: boolean;
     afterTotal?: ReactNode;
+    onOpenExport?: () => void;
 }) {
     const t = useTranslations("PlantWorkspace");
     const loading = t("loadingGeneration");
@@ -36,22 +104,18 @@ export function PlantForecast({
             {resource ? (
                 <Resource resource={resource} loading={loading}>
                     {(forecast) => (
-                        <>
-                            {forecast.last_mail && (
-                                <LastMailNotice lastMail={forecast.last_mail} />
-                            )}
-                            <ForecastPanel
-                                forecast={forecast}
-                                sentAt={resource.sentAt ?? resource.updatedAt}
-                                retrying={Boolean(resource.retryAfter)}
-                                refreshing={resource.refreshing}
-                                readFailed={Boolean(resource.error)}
-                                productionFromFiles={productionFromFiles}
-                                afterTotal={afterTotal}
-                                comparison={comparison}
-                                onRefresh={resource.retry}
-                            />
-                        </>
+                        <FreshForecastPanel
+                            forecast={forecast}
+                            sentAt={resource.sentAt ?? resource.updatedAt}
+                            retrying={Boolean(resource.retryAfter)}
+                            refreshing={resource.refreshing}
+                            readFailed={Boolean(resource.error)}
+                            productionFromFiles={productionFromFiles}
+                            afterTotal={afterTotal}
+                            comparison={comparison}
+                            onRefresh={resource.retry}
+                            onOpenExport={onOpenExport}
+                        />
                     )}
                 </Resource>
             ) : (

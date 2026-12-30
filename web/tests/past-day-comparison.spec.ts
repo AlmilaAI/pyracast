@@ -105,18 +105,13 @@ test("automatic past day requests performance once, shows comparison table and t
 
     const table = page.getByRole("table");
     await expect(table).toBeVisible();
-    await expect(table.locator("thead th")).toHaveText([
-        "Saat",
-        "Gerçekleşen",
-        "Pyracast",
-        "Fark",
-    ]);
-    // Sum of hourlyComparison() forecast column: 1+6+12+18+22+24+22+16+8+2 = 131,00 MWh (forecast answer had 12,00).
-    await expect(page.locator(".day-total")).toHaveCount(1);
-    await expect(page.locator(".day-total")).toContainText("131,00");
-    await expect(page.locator(".comparison-results > p.fine")).toHaveText(
-        "Geçici üretim",
-    );
+    await expect(table.locator("tbody th").first()).toContainText("Üretim");
+    await expect(table.locator("tbody")).toContainText("Tahmin");
+    await expect(table.locator("tbody")).toContainText("Fark");
+    // hourlyComparison() has a missing output hour [1, null], so output total is omitted while Forecast total (131,000) is shown.
+    await expect(page.locator(".day-total")).toHaveCount(0);
+    await expect(page.locator(".day-totals")).toContainText("131,000");
+    await expect(page.locator(".day-totals")).toContainText("Geçici üretim");
 
     expect(performanceRequests).toHaveLength(1);
     expect(performanceRequests[0]!.get("start_date")).toBe(methodDate);
@@ -125,19 +120,18 @@ test("automatic past day requests performance once, shows comparison table and t
 
     // Switch to today and tomorrow: no new performance requests.
     await page.getByRole("button", { name: "Bugün", exact: true }).click();
-    await expect(page.locator(".day-total")).toContainText("12,00");
-    await expect(page.getByRole("table").locator("thead th")).toHaveText([
-        "Saat",
-        "Tahmin (MWh)",
-    ]);
+    await expect(page.locator(".day-total")).toContainText("12,000");
+    await expect(
+        page.getByRole("table").locator("tbody th").first(),
+    ).toHaveText("Tahmin");
 
     await page.getByRole("button", { name: "Yarın", exact: true }).click();
-    await expect(page.locator(".day-total")).toContainText("12,00");
+    await expect(page.locator(".day-total")).toContainText("12,000");
 
     expect(performanceRequests).toHaveLength(1);
 });
 
-test("missing meter reads Değer yok., unarrived meter shows notice, and missing forecast hour hides total", async ({
+test("missing forecast hour hides total and reads Değer yok., unarrived meter shows notice", async ({
     page,
 }) => {
     await mockHourlyComparison(page, "tr", "admin", () =>
@@ -151,7 +145,23 @@ test("missing meter reads Değer yok., unarrived meter shows notice, and missing
             ],
         }),
     );
-    await routeHourlyForecast(page, () => publishedForecast(60));
+    const partialForecast = publishedForecast(60);
+    partialForecast.result = {
+        ...partialForecast.result!,
+        complete: false,
+        energy_mwh: null,
+        intervals: [
+            partialForecast.result!.intervals![0]!,
+            {
+                ...partialForecast.result!.intervals![0]!,
+                start: `${methodDate}T07:00:00Z`,
+                end: `${methodDate}T08:00:00Z`,
+                mean_power_mw: null,
+                energy_mwh: null,
+            },
+        ],
+    };
+    await routeHourlyForecast(page, () => partialForecast);
 
     await page.goto(`${forecastPath}?date=${methodDate}`);
 
@@ -165,14 +175,18 @@ test("missing meter reads Değer yok., unarrived meter shows notice, and missing
             .filter({ hasText: "Bazı saatlerin verisi eksik." }),
     ).toBeVisible();
 
-    const firstRow = page.getByRole("table").locator("tbody tr").first();
-    const actualCell = firstRow.locator("td").first();
-    await expect(actualCell.locator('[aria-hidden="true"]')).toHaveText("—");
-    await expect(actualCell.locator(".sr-only")).toHaveText("Değer yok.");
-    await expect(actualCell).not.toContainText("0");
+    const missingCell = page
+        .getByRole("table")
+        .locator("tbody tr")
+        .first()
+        .locator("td")
+        .nth(1);
+    await expect(missingCell.locator('[aria-hidden="true"]')).toHaveText("—");
+    await expect(missingCell.locator(".sr-only")).toHaveText("Değer yok.");
+    await expect(missingCell).not.toContainText("0");
 });
 
-test("past day with no forecast still shows existing heading and comparison table", async ({
+test("past day with no forecast still shows existing notice and output table", async ({
     page,
 }) => {
     await mockHourlyComparison(page, "tr", "admin", () =>
@@ -187,62 +201,62 @@ test("past day with no forecast still shows existing heading and comparison tabl
 
     await page.goto(`${forecastPath}?date=${methodDate}`);
 
-    await expect(page.locator(".forecast-heading")).toContainText(
-        "Bu gün için tahmin yok.",
-    );
+    await expect(page.getByText("Tahmin yok")).toBeVisible();
     const table = page.getByRole("table");
     await expect(table).toBeVisible();
-    await expect(table.locator("thead th")).toHaveText([
-        "Saat",
-        "Gerçekleşen",
-        "Pyracast",
-        "Fark",
-    ]);
+    await expect(table.locator("tbody th").first()).toContainText("Üretim");
     await expect(table.locator("tbody tr").first()).toContainText("8,500");
 });
 
-test("past day with a full stop totals the compared hours with it and keeps the figure without it", async ({
+test("past day allows active confirmation from Forecast to supersede official KGÜP and shows output minus each", async ({
     page,
 }) => {
     await mockHourlyComparison(page, "tr", "admin", () =>
         singleDayComparison(methodDate, {
             provisional_production: "none",
             hours: [
-                comparisonHour(methodDate, 10, 5, 4.5),
-                comparisonHour(methodDate, 11, 4, 3.5),
+                {
+                    ...comparisonHour(methodDate, 10, 5, 4.5),
+                    planned_energy_mwh: 6,
+                },
+                {
+                    ...comparisonHour(methodDate, 11, 4, 3.5),
+                    planned_energy_mwh: 5,
+                },
             ],
         }),
     );
+    const base = publishedForecast(60);
     await routeHourlyForecast(page, () => ({
-        ...publishedForecast(60),
-        outage_scenario: {
-            status: "full" as const,
-            result: {
-                complete: true,
-                energy_mwh: 8,
-                resolution_minutes: 60,
-                intervals: (publishedForecast(60).result?.intervals ?? []).map(
-                    (row) => ({
-                        ...row,
-                        mean_power_mw: 8,
-                        energy_mwh: 8,
-                    }),
-                ),
-            },
-            incidents: [],
-        },
-        other_figure: {
-            assumption: "no_outage",
-            result: publishedForecast(60).result,
+        ...base,
+        kgup_eligible: true,
+        reference: {
+            kind: "confirmed" as const,
+            at: "2026-11-10T11:30:00Z",
+            hours: [
+                {
+                    start: `${methodDate}T07:00:00Z`,
+                    energy_mwh: 5.5,
+                    delta_mwh: -0.5,
+                },
+                {
+                    start: `${methodDate}T08:00:00Z`,
+                    energy_mwh: 4.5,
+                    delta_mwh: -0.5,
+                },
+            ],
         },
     }));
 
     await page.goto(`${forecastPath}?date=${methodDate}`);
 
-    await expect(page.locator(".day-total")).toContainText([
-        /Tahmin\s*9,00/,
-        /Kesintisiz\s*12,00/,
-    ]);
+    // Primary total is output (4.5 + 3.5 = 8.000); confirmed KGÜP (5.5 + 4.5 = 10.000) supersedes official (11.000).
+    await expect(page.locator(".day-total")).toContainText("8,000");
+    await expect(page.locator(".day-totals")).toContainText("Kayıtlı");
+    await expect(page.locator(".day-totals")).toContainText("10,000");
+    await expect(page.locator(".day-totals")).toContainText("−2,000");
+    await expect(page.locator(".day-totals")).toContainText("9,000");
+    await expect(page.locator(".day-totals")).toContainText("−1,000");
 });
 
 test("chosen time and best views keep the forecast table and total without requesting performance", async ({
@@ -298,31 +312,26 @@ test("chosen time and best views keep the forecast table and total without reque
 
     // 1. Chosen update id
     await page.goto(`${forecastPath}?date=${methodDate}&forecast=2`);
-    await expect(page.locator(".day-total")).toContainText("12,00");
-    await expect(page.getByRole("table").locator("thead th")).toHaveText([
-        "Saat",
-        "Tahmin (MWh)",
-    ]);
+    await expect(page.locator(".day-total")).toContainText("12,000");
+    await expect(
+        page.getByRole("table").locator("tbody th").first(),
+    ).toHaveText("Tahmin");
     expect(performanceRequests).toHaveLength(0);
 
     // 2. Best selection
     await page.goto(`${forecastPath}?date=${methodDate}&forecast=best`);
-    await expect(page.locator(".day-total")).toContainText("12,00");
-    await expect(page.getByRole("table").locator("thead th")).toHaveText([
-        "Saat",
-        "Tahmin (MWh)",
-    ]);
+    await expect(page.locator(".day-total")).toContainText("12,000");
+    await expect(
+        page.getByRole("table").locator("tbody th").first(),
+    ).toHaveText("Tahmin");
     expect(performanceRequests).toHaveLength(0);
 
     // 3. Automatic
     await page.goto(`${forecastPath}?date=${methodDate}`);
-    await expect(page.locator(".day-total")).toContainText("131,00");
-    await expect(page.getByRole("table").locator("thead th")).toHaveText([
-        "Saat",
-        "Gerçekleşen",
-        "Pyracast",
-        "Fark",
-    ]);
+    await expect(page.locator(".day-totals")).toContainText("131,000");
+    await expect(
+        page.getByRole("table").locator("tbody th").first(),
+    ).toContainText("Üretim");
     expect(performanceRequests).toHaveLength(1);
 });
 
@@ -348,22 +357,18 @@ test("failed comparison read keeps the forecast table and retries cleanly", asyn
 
     const errorAlert = page.locator(".notice.error[role='alert']");
     await expect(errorAlert).toContainText("Karşılaştırma geçici olarak yok.");
-    await expect(page.locator(".day-total")).toContainText("12,00");
-    await expect(page.getByRole("table").locator("thead th")).toHaveText([
-        "Saat",
-        "Tahmin (MWh)",
-    ]);
+    await expect(page.locator(".day-total")).toContainText("12,000");
+    await expect(
+        page.getByRole("table").locator("tbody th").first(),
+    ).toHaveText("Tahmin");
 
     await page.getByRole("button", { name: "Tekrar dene" }).click();
 
     await expect(errorAlert).toHaveCount(0);
-    await expect(page.locator(".day-total")).toContainText("131,00");
-    await expect(page.getByRole("table").locator("thead th")).toHaveText([
-        "Saat",
-        "Gerçekleşen",
-        "Pyracast",
-        "Fark",
-    ]);
+    await expect(page.locator(".day-totals")).toContainText("131,000");
+    await expect(
+        page.getByRole("table").locator("tbody th").first(),
+    ).toContainText("Üretim");
     expect(attempts).toBe(2);
 });
 
@@ -396,18 +401,19 @@ test("yesterday's compared hours are read again with the forecast, and a failed 
               });
     });
     await page.goto(`${forecastPath}?date=${methodDate}`);
-    await expect(page.locator(".day-total")).toContainText("9,00");
+    await expect(page.locator(".day-total")).toContainText("8,000");
+    await expect(page.locator(".day-totals")).toContainText("9,000");
 
     forecast = 7;
     await page.clock.fastForward(301_000);
-    await expect(page.locator(".day-total")).toContainText("7,00");
+    await expect(page.locator(".day-totals")).toContainText("7,000");
 
     fails = true;
     await page.clock.fastForward(301_000);
     await expect(page.locator(".notice.error[role='alert']")).toContainText(
         "Sunucu meşgul.",
     );
-    await expect(page.locator(".day-total")).toContainText("7,00");
+    await expect(page.locator(".day-totals")).toContainText("7,000");
 
     // An older day's meter is settled: it is read once.
     fails = false;
@@ -416,7 +422,7 @@ test("yesterday's compared hours are read again with the forecast, and a failed 
     await expect.poll(() => reads).toContain("2026-11-10");
     reads.length = 0;
     await page.clock.fastForward(601_000);
-    await expect(page.locator(".day-total")).toContainText("7,00");
+    await expect(page.locator(".day-totals")).toContainText("7,000");
     expect(reads).toEqual([]);
 });
 
@@ -451,7 +457,8 @@ test("quarter-hour past day shows collapsed hour rows that open to quarters", as
 
     await page.goto(`${forecastPath}?date=${methodDate}`);
 
-    await expect(page.locator(".day-total")).toContainText("6,50");
+    await expect(page.locator(".day-total")).toContainText("6,300");
+    await expect(page.locator(".day-totals")).toContainText("6,500");
     const table = page.getByRole("table");
     const hourToggle = table.getByRole("button", { name: /10:00.*11:00/ });
     await expect(hourToggle).toHaveAttribute("aria-expanded", "false");
@@ -478,9 +485,9 @@ test("past day comparison fits 390 px without horizontal scroll or accessibility
     await page.goto(`${forecastPath}?date=${methodDate}`);
 
     await expect(page.getByRole("table").locator("thead th")).toHaveText([
-        "Saat",
-        "Gerçekleşen",
-        "Pyracast",
+        "MWh",
+        "Üretim",
+        "Tahmin",
         "Fark",
     ]);
 
