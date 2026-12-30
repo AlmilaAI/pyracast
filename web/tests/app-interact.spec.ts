@@ -253,9 +253,13 @@ test("Forecast keeps a single live deadline through the two closings and midnigh
     await page.clock.fastForward("03:00:00");
     await expect(page.getByText(/Production plan .*15:30/)).toHaveCount(0);
     await page.clock.fastForward("08:31:00");
-    await expect(page.getByText(/First hour.*09:00.*08:30/)).toBeVisible();
+    await expect(
+        page.getByText(/KGÜP for the 09:00 hour can be revised until 08:30/),
+    ).toBeVisible();
     await page.clock.fastForward("08:30:00");
-    await expect(page.getByText(/First hour.*10:00.*09:30/)).toBeVisible();
+    await expect(
+        page.getByText(/KGÜP for the 10:00 hour can be revised until 09:30/),
+    ).toBeVisible();
 });
 
 test("Forecast keeps filing closed after a slow response and a later poll", async ({
@@ -305,7 +309,7 @@ test("Forecast closes a revision hour while a slow response is in flight", async
         page.getByText(/Against the first production plan/),
     ).toBeVisible();
     expect(await page.locator(".forecast-changes").innerText()).toMatch(
-        /First hour.*12:00.*11:30/,
+        /KGÜP for the 12:00 hour can be revised until 11:30/,
     );
     const table = page.getByRole("table", { name: "Hourly values" });
     await expect(
@@ -342,12 +346,16 @@ test("Forecast advances the revision cutoff from server time despite a slow devi
         route.fulfill({ json: day }),
     );
     await page.goto(`${plantPath}/forecast/?date=${day.date}`);
-    await expect(page.getByText(/First hour.*12:00.*11:30/)).toBeVisible();
+    await expect(
+        page.getByText(/KGÜP for the 12:00 hour can be revised until 11:30/),
+    ).toBeVisible();
     const table = page.getByRole("table", { name: "Hourly values" });
     const closed = table.getByRole("row").filter({ hasText: "11:00–12:00" });
     await expect(closed).toHaveAttribute("data-closed", "true");
     await page.clock.fastForward("01:00:00");
-    await expect(page.getByText(/First hour.*13:00.*12:30/)).toBeVisible();
+    await expect(
+        page.getByText(/KGÜP for the 13:00 hour can be revised until 12:30/),
+    ).toBeVisible();
     await expect(
         table.getByRole("row").filter({ hasText: "12:00–13:00" }),
     ).toHaveAttribute("data-closed", "true");
