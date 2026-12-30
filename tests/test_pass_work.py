@@ -1,0 +1,256 @@
+"""A day read after later ones of its request, against the same day read alone."""
+
+from collections.abc import Callable
+from dataclasses import dataclass
+from datetime import UTC, date, datetime, time, timedelta
+
+import numpy as np
+import pytest
+from django.utils import timezone
+
+from pyracast.accounts.authorization import Member as WorkspaceMember
+from pyracast.forecast_method.contract import Member, Site
+from pyracast.incidents.operations import create_incidents
+from pyracast.local_time import local_day_bounds
+from pyracast.metering.models import EpiasConnection
+from pyracast.method_forecasts.centre_weather import read_source
+from pyracast.method_forecasts.inputs import Prepared, SharedWork, prepare
+from pyracast.method_forecasts.pass_work import PassWork
+from pyracast.method_forecasts.retrospective_runtime import past_weather_site
+from pyracast.openmeteo.access import Mode
+from pyracast.plants.capacity import Row
+from pyracast.plants.models import (
+    Plant,
+    PlantConfiguration,
+    PlantMethodFacts,
+    ProductionObservation,
+)
+from pyracast.weather_centres.models import CentreRun
+from pyracast.weather_centres.runs import Source, ensemble_run, morning_run, weathernext_runs
+from tests.support.centre_weather import keep
+from tests.support.domain import System
+from tests.support.method_issues import capacity_of, enroll, neutral_plant
+from tests.support.production_changes import provider
+from tests.support.provisional_measurements import acquisition
+from tests.support.retrospective import DAY, NOW, held_run
+
+pytestmark = pytest.mark.django_db(transaction=True)
+
+ONE_DAY, HOUR = timedelta(days=1), timedelta(hours=1)
+FIRST = DAY - 14 * ONE_DAY
+PASS = tuple(DAY - offset * ONE_DAY for offset in range(5))
+BRIGHT: list[str | None] = [str(max(0, 60 - 9 * abs(hour - 12))) for hour in range(24)]
+
+
+def slot_of(day: date) -> datetime:
+    return datetime.combine(day - ONE_DAY, time(5, 40), UTC)
+
+
+@dataclass(frozen=True)
+class Held:
+    system: System
+    plant: Plant
+    facts: PlantMethodFacts
+    configuration: PlantConfiguration
+    connection: EpiasConnection
+
+    def read(self, day: date, shared: SharedWork | None) -> Prepared:
+        site = past_weather_site(
+            self.plant,
+            self.facts,
+            capacity_of(self.plant),
+            slot_of(day),
+            Mode.PAID,
+            self.configuration.measurement_basis,
+        )
+        return prepare(site, NOW, {}, meter_known_by=NOW, target_days=(day,), shared=shared)
+
+    def snapshot(self, day: date, values: list[str | None], **stored: object) -> None:
+        acquisition((self.configuration, self.connection), day=day, values=values, **stored)
+
+    def enter(self, start: datetime, energy: float, duration: timedelta = HOUR) -> None:
+        ProductionObservation.objects.create(
+            plant=self.plant,
+            configuration=self.configuration,
+            measurement_basis=self.configuration.measurement_basis,
+            code_run=self.configuration.code_run,
+            starts_at=start,
+            ends_at=start + duration,
+            energy_mwh=energy,
+            source="Meter file",
+            recorded_by=self.system.member,
+        )
+
+    def stop(self, start: datetime, end: datetime) -> None:
+        create_incidents(
+            WorkspaceMember(self.system.member),
+            self.system.tenant.pk,
+            self.system.region.pk,
+            self.plant.pk,
+            periods=((start, end),),
+            kind="maintenance",
+            title="",
+            notes="",
+            effect="plant_stopped",
+            stations_out=[],
+            available_dc_mw=None,
+        )
+
+
+def morning(day: date) -> datetime:
+    return local_day_bounds(day, "Europe/Istanbul")[0]
+
+
+@pytest.fixture
+def held(monkeypatch: pytest.MonkeyPatch) -> Held:
+    system, plant = neutral_plant(monkeypatch)
+    at = NOW - HOUR
+    enroll(system, plant, monkeypatch, at=at, rows=(Row(1, FIRST, 70, 92),), with_feed=False)
+    facts = PlantMethodFacts.objects.create(
+        plant=plant,
+        revision=2,
+        altitude_m=1000,
+        latitude=system.region.latitude,
+        longitude=system.region.longitude,
+        history_from=FIRST,
+        recorded_at=at,
+        actor=system.admin,
+        reason="A short history",
+    )
+    monkeypatch.setattr(timezone, "now", lambda: at)
+    connection = provider(system, plant)
+    plant.refresh_from_db()
+    configuration = plant.current_configuration
+    assert configuration is not None
+    plant_held = Held(system, plant, facts, configuration, connection)
+    for offset in range(15):
+        day = FIRST + offset * ONE_DAY
+        plant_held.snapshot(day, [*BRIGHT[1:], "0"] if offset % 4 == 0 else BRIGHT)
+        for member in (Member.GFS, Member.ICON_GLOBAL):
+            start = datetime.combine(day - ONE_DAY, time.min, UTC)
+            held_run(start, fetched_at=at, member=member)
+    return plant_held
+
+
+def nothing(_: Held) -> None:
+    pass
+
+
+def stop_in_the_pass(held: Held) -> None:
+    held.stop(morning(PASS[2]) + 9 * HOUR, morning(PASS[2]) + 14 * HOUR)
+
+
+def stop_across_midnights(held: Held) -> None:
+    held.stop(morning(PASS[4]) + 9 * HOUR, morning(PASS[1]) + 14 * HOUR)
+
+
+def quarters_entered(held: Held) -> None:
+    for quarter in range(8):
+        held.enter(morning(PASS[3]) + 10 * HOUR + quarter * HOUR / 4, 3, HOUR / 4)
+
+
+def reading_over_midnight(held: Held) -> None:
+    held.enter(morning(PASS[3]) - HOUR / 2, 5)
+
+
+def later_reading_of_one_day(held: Held) -> None:
+    held.snapshot(PASS[4], ["7"] * 24, minute=5)
+
+
+def damaged_day(held: Held) -> None:
+    held.snapshot(PASS[3], ["7"] * 20, minute=5)
+
+
+@pytest.mark.parametrize(
+    "stored",
+    [
+        nothing,
+        stop_in_the_pass,
+        stop_across_midnights,
+        quarters_entered,
+        reading_over_midnight,
+        later_reading_of_one_day,
+        damaged_day,
+    ],
+)
+def test_every_day_of_a_pass_reads_and_records_what_it_would_alone(
+    held: Held, stored: Callable[[Held], None]
+) -> None:
+    stored(held)
+    work = PassWork(held.plant.pk)
+    work.start()
+    seen = set()
+    for day in PASS:
+        work.next_day()
+        together, alone = held.read(day, work), held.read(day, None)
+
+        assert together == alone
+        assert together.manifest == alone.manifest
+        assert together.inputs.meter
+        assert together.inputs.history
+        seen.add(str(alone.manifest["meter_sha256"]))
+    assert len(seen) > 2
+
+
+def test_a_reading_stored_between_two_days_is_read_by_the_next(held: Held) -> None:
+    work = PassWork(held.plant.pk)
+    work.start()
+    work.next_day()
+    held.read(PASS[0], work)
+    before = held.read(PASS[1], None)
+
+    held.snapshot(PASS[4], ["7"] * 24, minute=5)
+    work.next_day()
+    after = held.read(PASS[1], work)
+
+    assert after == held.read(PASS[1], None)
+    assert after.inputs.meter != before.inputs.meter
+
+
+SITE = Site(39, 35, 1000)
+
+
+@pytest.mark.parametrize("source", [Source.ENSEMBLE, Source.MET_OFFICE, Source.WEATHERNEXT])
+@pytest.mark.parametrize("include_bid", [False, True])
+def test_the_run_of_the_day_itself_is_chosen_for_each_day(
+    source: Source, *, include_bid: bool
+) -> None:
+    days = [DAY - offset * ONE_DAY for offset in range(8)]
+    for day in days:
+        dawn, evening = weathernext_runs(day)
+        keep(SITE, ensemble_run(day), morning_run(day), evening, share=lambda _: 0.4)
+        # Each day but the newest has a second run, which its own forecast may choose.
+        if day != DAY:
+            keep(SITE, dawn, share=lambda _: 0.7)
+    late = CentreRun.objects.filter(source=source, day=days[2]).order_by("-starts_at")[0]
+    CentreRun.objects.filter(pk=late.pk).update(
+        published_at=datetime.combine(days[2], time(9), UTC)
+    )
+    work = PassWork(1)
+
+    for day in days[:5]:
+        together, alone = (
+            read(source, SITE, days[-1], day, known_at=NOW, include_bid=include_bid)
+            for read in (work.read_source, read_source)
+        )
+        assert [run.pk for run in together.runs] == [run.pk for run in alone.runs]
+        assert together.by_day.keys() == alone.by_day.keys()
+        for held_day, light in alone.by_day.items():
+            np.testing.assert_equal(together.by_day[held_day], light)
+        assert day in alone.by_day
+
+
+def test_a_late_run_is_read_for_its_own_day_and_not_remembered_by_the_next() -> None:
+    days = [DAY - offset * ONE_DAY for offset in range(4)]
+    keep(SITE, *(ensemble_run(day) for day in days))
+    late = CentreRun.objects.get(source=Source.ENSEMBLE, day=days[1])
+    CentreRun.objects.filter(pk=late.pk).update(
+        published_at=datetime.combine(days[1], time(9), UTC)
+    )
+    work = PassWork(1)
+
+    newest = work.read_source(Source.ENSEMBLE, SITE, days[-1], days[0], known_at=NOW)
+    second = work.read_source(Source.ENSEMBLE, SITE, days[-1], days[1], known_at=NOW)
+
+    assert late.pk not in {run.pk for run in newest.runs}
+    assert late.pk in {run.pk for run in second.runs}
