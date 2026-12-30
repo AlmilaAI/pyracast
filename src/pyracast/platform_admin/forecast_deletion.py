@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING, Any, cast
 from django import forms
 from django.contrib import messages
 from django.contrib.auth.models import User
+from django.core.exceptions import ValidationError
 from django.http import Http404, HttpRequest, HttpResponse
 from django.shortcuts import redirect
 from django.urls import reverse
@@ -18,7 +19,6 @@ from django.utils.translation import gettext_lazy, ngettext
 from django.views.decorators.http import require_http_methods
 
 from pyracast.accounts.authorization import Platform
-from pyracast.accounts.security import CONFIRMATION, latest_passkey_proof
 from pyracast.errors import DomainError, ErrorCode
 from pyracast.method_forecasts.forecast_deletion import (
     EstimateDeletion,
@@ -37,6 +37,7 @@ from pyracast.method_forecasts.retrospective import Period, selection_plant
 from pyracast.notifications.issue_mail_status import forget_forecasts, named_in_open_mail
 from pyracast.plants.models import Plant
 
+from .deletion import final_act
 from .forecast_renewal import day_ranges
 from .forms import PlantResetForm, add_refusal, form_data
 from .past_days_form import PastDaysForm
@@ -210,6 +211,10 @@ class _Page:
             else:
                 add_refusal(form, refusal)
             return refusal.status
+        except ValidationError as refusal:
+            # The passkey was not confirmed for this deletion.
+            add_refusal(form, refusal)
+            return 400
         if deletion is None:
             messages.warning(self.request, _("This page was out of date. Nothing was deleted."))
             return redirect(self.request.get_full_path())
@@ -271,26 +276,20 @@ def delete_live_forecasts_page(
     if isinstance(page, HttpResponse):
         return page
     now = timezone.now()
-    proof = latest_passkey_proof(request, within=CONFIRMATION)
 
     def delete(values: dict[str, Any]) -> RetrospectiveRequest | None:
-        if proof is None:
-            raise DomainError(
-                ErrorCode.PASSKEY_REQUIRED,
-                _("Confirm with your passkey, then press the button again."),
-                status=403,
+        with final_act(request):
+            return delete_live_forecasts(
+                Platform(cast(User, request.user)),
+                region_id,
+                *page.range,
+                seen=values["seen"],
+                typed_name=values["plant_name"],
+                asked_by=values["asked_by"],
+                now=now,
+                named_in_open_mail=named_in_open_mail,
+                forget_mails=forget_forecasts,
             )
-        return delete_live_forecasts(
-            Platform(cast(User, request.user)),
-            region_id,
-            *page.range,
-            seen=values["seen"],
-            typed_name=values["plant_name"],
-            asked_by=values["asked_by"],
-            now=now,
-            named_in_open_mail=named_in_open_mail,
-            forget_mails=forget_forecasts,
-        )
 
     form = LiveDeletionForm(form_data(request), name=plant_name(page.plant))
     if isinstance(answer := page.press(form, delete), HttpResponse):
@@ -298,5 +297,4 @@ def delete_live_forecasts_page(
     found = live_deletion(page.plant, *page.range, now=now, named_in_open_mail=named_in_open_mail)
     if not found.days and not found.kept:
         return page.choose_again(_("There is no live forecast on these days."))
-    fresh_for = 0 if proof is None else proof.milliseconds_left
-    return page.respond({"form": form, "fresh_for": fresh_for, **_live_context(found)}, answer)
+    return page.respond({"form": form, **_live_context(found)}, answer)

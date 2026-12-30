@@ -1,5 +1,5 @@
 {% extends "admin/workspace/base.html" %}
-{% load i18n l10n %}
+{% load i18n %}
 {% block title %}{{ title }}{% endblock %}
 {% block backlink %}<a class="back-link" href="{% url 'admin:workspace_retrospective' region.pk %}">{% translate "Generation estimates for past days" %}</a>{% endblock %}
 {% block heading %}{{ title }}{% endblock %}
@@ -23,8 +23,11 @@
         <p>{% blocktranslate count count=group.count with reason=group.label %}{{ count }} day stays. {{ reason }}:{% plural %}{{ count }} days stay. {{ reason }}:{% endblocktranslate %}</p>
         {% include "admin/workspace/day_ranges.html" with ranges=group.ranges only %}
       {% endfor %}
-      {% if button %}
-        <form method="post" class="form"{% if live %} data-passkey-action="deletion" data-passkey-confirm="{{ passkey_confirm_url }}" data-passkey-fresh-for="{{ fresh_for|unlocalize }}" data-passkey-return="{{ request.get_full_path }}"{% endif %}>
+      {% if button and live and not passkey %}
+        <p class="callout callout--warn">{% translate "This needs a passkey." %}</p>
+        <div class="form-actions"><a class="btn" href="{% url 'admin:workspace_passkey_new' %}">{% translate "Add a passkey" %}</a></div>
+      {% elif button %}
+        <form method="post" class="form"{% if live %} data-passkey-action="deletion" data-passkey-confirm="{{ passkey_confirm_url }}" data-passkey-fresh-for="0" data-passkey-return="{{ request.get_full_path }}"{% endif %}>
           {% csrf_token %}
           <input type="hidden" name="seen" value="{{ seen }}">
           {% if live %}

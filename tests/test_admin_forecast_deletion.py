@@ -1,6 +1,5 @@
 import re
 from datetime import date, datetime, time, timedelta
-from typing import Any
 from zoneinfo import ZoneInfo
 
 import pytest
@@ -164,6 +163,10 @@ def test_live_forecasts_need_the_name_who_asked_and_a_fresh_passkey(
     estimate(facts, DAY - STEP)
     live(facts, DAY - STEP)
     url = address(facts, LIVE, DAY - STEP, DAY)
+    without, _ = opened(client, url)
+    assert "This needs a passkey." in without
+    assert 'data-passkey-action="deletion"' not in without
+    with_passkey(client, actor, age=3600)
     turkish, _ = opened(client, url, "tr")
     assert "1 günün canlı tahminleri silinir; bu günler boş kalır." in turkish  # noqa: RUF001
     assert "Canlı tahminler geri gelmez." in turkish  # noqa: RUF001
@@ -171,15 +174,11 @@ def test_live_forecasts_need_the_name_who_asked_and_a_fresh_passkey(
     assert 'data-passkey-action="deletion"' in html
     name = facts.plant.name or facts.plant.region.name
     whole = {**seen, "plant_name": name, "asked_by": ASKED}
-    refusals: list[tuple[dict[str, Any], int]] = [
-        ({**whole, "plant_name": f"{name} 2"}, 400),
-        ({**whole, "asked_by": " "}, 400),
-        (whole, 403),
-    ]
-    for values, status in refusals:
-        assert client.post(url, values).status_code == status
-    with_passkey(client, actor, age=3600)
-    assert client.post(url, whole).status_code == 403
+    for wrong in ({"plant_name": f"{name} 2"}, {"asked_by": " "}):
+        assert client.post(url, {**whole, **wrong}).status_code == 400
+    late = client.post(url, whole)
+    assert late.status_code == 400
+    assert "Confirm with your passkey, then press the button again." in late.content.decode()
     assert MethodIssue.objects.filter(pk=issue.pk).exists()
     assert not deletion_records().exists()
 
@@ -191,6 +190,26 @@ def test_live_forecasts_need_the_name_who_asked_and_a_fresh_passkey(
     record = deletion_of(entry)
     assert (record.kind, record.asked_by) == (Deleted.LIVE_FORECASTS, ASKED)
     assert (record.first_day, record.counts) == (DAY, {Counted.LIVE_DAYS: 1})
+
+
+def test_one_passkey_touch_serves_one_deletion(facts: PlantMethodFacts) -> None:
+    client, actor = verified_admin()
+    days = [DAY - STEP, DAY]
+    for day in days:
+        live(facts, day)
+    name = facts.plant.name or facts.plant.region.name
+
+    def press(day: date) -> int:
+        url = address(facts, LIVE, day, day)
+        _, seen = opened(client, url)
+        form = {**seen, "plant_name": name, "asked_by": ASKED}
+        return client.post(url, form).status_code
+
+    with_passkey(client, actor)
+    assert [press(day) for day in days] == [302, 400]
+    assert MethodIssue.objects.get().target_date == DAY
+    with_passkey(client, actor)
+    assert press(DAY) == 302
 
 
 @pytest.mark.parametrize("name", [ESTIMATES, LIVE])
