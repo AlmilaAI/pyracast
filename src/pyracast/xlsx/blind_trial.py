@@ -964,21 +964,15 @@ def _finalize_chart_xml(data: bytes) -> bytes:
             raw = src.read(item.filename)
             if item.filename == "xl/charts/chart1.xml":
                 root = ET.fromstring(raw)  # noqa: S314 -- built locally by XlsxWriter
-                chart_el = root.find(f"{chart_ns}chart")
-                if chart_el is not None:
-                    for tag in (f"{chart_ns}plotVisOnly", f"{chart_ns}dispBlanksAs"):
-                        for existing in chart_el.findall(tag):
-                            chart_el.remove(existing)
+                for chart_el in root.findall(f"{chart_ns}chart"):
                     ET.SubElement(chart_el, f"{chart_ns}plotVisOnly", {"val": "0"})
                     ET.SubElement(chart_el, f"{chart_ns}dispBlanksAs", {"val": "gap"})
                 for ser in root.findall(f".//{chart_ns}ser"):
-                    if ser.find(f"{chart_ns}smooth") is None:
-                        ET.SubElement(ser, f"{chart_ns}smooth", {"val": "0"})
+                    ET.SubElement(ser, f"{chart_ns}smooth", {"val": "0"})
                 for cache in root.findall(f".//{chart_ns}numCache"):
                     for pt in list(cache.findall(f"{chart_ns}pt")):
                         cache.remove(pt)
-                    pt_count = cache.find(f"{chart_ns}ptCount")
-                    if pt_count is not None:
+                    for pt_count in cache.findall(f"{chart_ns}ptCount"):
                         pt_count.set("val", "0")
                 raw = ET.tostring(root, encoding="utf-8", xml_declaration=True)
             dst.writestr(item, raw)
