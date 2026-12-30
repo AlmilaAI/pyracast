@@ -62,8 +62,6 @@ Enerji dengesizliği, bir saatteki net üretiminiz ile net satışınız arasın
 
 ## Kendi saatinizi hesaplayın {% #hesapla role="exercise" %}
 
-Hesaplayıcı 2027 tavanlarını henüz kullanmıyor.
-
 {% imbalance-instrument /%}
 
 ## Eksik ve fazla üretim hangi fiyattan uzlaşır? {% #nasil-hesaplanir %}
