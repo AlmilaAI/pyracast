@@ -40,7 +40,10 @@ export function noticesOf(view: View) {
             "Fiyat eksik. “Değiştir” bölümünde PTF ve SMF'yi girin.",
         !deviation && "Bu gün için sapma bedeli oranı eksik.",
         seller &&
-            Object.values(rules).some((rate) => rate.isFinal === false) &&
+            // The provisional formula shows as two amounts, where they differ.
+            Object.values({ ...rules, formula: undefined }).some(
+                (rate) => rate?.isFinal === false,
+            ) &&
             "Dengesizlik hesabı kesinleşmedi.",
         deviation &&
             Object.values({ ...deviation, ...deviation.limits }).some(
@@ -50,12 +53,17 @@ export function noticesOf(view: View) {
     ].filter((notice) => typeof notice === "string");
 }
 
-export function lineOf({ seller, priced, unit, needsDirection }: View) {
+export function lineOf(view: View) {
+    const { seller, priced, unit, otherUnit, needsDirection } = view;
     if (!seller)
         return "Lisanssız GES piyasada satış yapamaz. Dengesizlik, satışı yapan tedarik şirketine veya toplayıcıya yazılır. Çekişi üretimden düşmeyin.";
     if (needsDirection) return null;
     if (!priced) return "Fiyatlar girilince iki yönün bedeli burada görünür.";
-    return `${energy(1)} eksik ${amountOf(unit.short)}, ${energy(1)} fazla ${amountOf(unit.long)}`;
+    const line = ({ short, long }: typeof unit) =>
+        `${energy(1)} eksik ${amountOf(short)}, ${energy(1)} fazla ${amountOf(long)}`;
+    return otherUnit
+        ? `Eşikli: ${line(unit)}. Eşiksiz: ${line(otherUnit)}.`
+        : line(unit);
 }
 
 const bases: Record<ImbalancePricingCase, string> = {
@@ -100,8 +108,10 @@ export function paymentOf({ settlement: s }: View) {
 export function summaryOf(view: View) {
     const { day, label, seller, read, loss, cost, total, settlement } = view;
     const { soldMwh, producedMwh, planMwh } = read;
+    const { ruleDate, other } = view;
     return [
         `${plantName(view)} · ${formatDay("tr", day)} · ${label}`,
+        ...(ruleDate === day ? [] : [`Kurallar: ${formatDay("tr", ruleDate)}`]),
         `${seller ? `Satış ${energy(soldMwh)}, ` : ""}üretim ${energy(producedMwh)}, plan ${energy(planMwh)}`,
         `PTF ${energyPrice(read.dayAheadPrice)}, SMF ${energyPrice(read.systemMarginalPrice)}, ${tr.directions[read.direction]}`,
         ...(settlement.inGroup
@@ -115,5 +125,10 @@ export function summaryOf(view: View) {
         ...(seller ? [`Dengesizlik ${amountOf(loss)}`] : []),
         `KÜPST ${amountOf(cost)}`,
         ...(total === null ? [] : [`Toplam ${lira(total)}`]),
+        ...(other
+            ? [
+                  `Kesinleşmedi: yukarıdaki tutar eşikli metne göre. Eşiksiz metinde dengesizlik ${amountOf(other.loss)}${other.total === null ? "" : `, toplam ${lira(other.total)}`}.`,
+              ]
+            : []),
     ].join("\n");
 }

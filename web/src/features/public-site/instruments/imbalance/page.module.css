@@ -403,21 +403,52 @@
     display: flex;
     margin-top: var(--space-2);
 }
-.yearRow {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: var(--space-2);
-    margin-top: var(--space-2);
-    font-size: 0.9rem;
+.rules {
+    margin-top: var(--space-2-5);
     font-variant-numeric: tabular-nums;
 }
-.yearRow [role="group"] {
-    display: inline-flex;
-    gap: var(--space-1);
-}
-.yearRow [data-diff] {
+.rules p {
+    font-size: 0.9rem;
     font-weight: 600;
+}
+.rules [role="group"] {
+    display: flex;
+    gap: var(--space-2);
+    margin-top: var(--space-1);
+}
+.rules [role="group"] button {
+    flex: 1 1 0;
+    max-width: 11rem;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    padding: var(--space-1) var(--space-2);
+    font-size: clamp(0.75rem, 3.8vw, 0.95rem);
+    white-space: normal;
+}
+.texts.texts {
+    min-width: 0;
+    width: 100%;
+    margin: var(--space-2) 0 0;
+    font-size: 0.9rem;
+    font-variant-numeric: tabular-nums;
+    border-collapse: collapse;
+}
+.texts.texts caption {
+    padding: 0;
+    text-align: left;
+    font-size: inherit;
+    font-weight: 600;
+}
+.texts.texts :is(th, td) {
+    padding: var(--space-1) var(--space-2) var(--space-1) 0;
+    text-align: left;
+    background: none;
+}
+.texts a {
+    color: var(--article-link);
+    text-decoration: underline;
+    text-underline-offset: 3px;
 }
 .line.line {
     margin-top: var(--space-3);
@@ -428,7 +459,7 @@
     grid-template-columns: repeat(2, minmax(0, 1fr));
     margin-top: var(--space-2);
 }
-:is(.days, .own, .yearRow, .corrections) button {
+:is(.days, .own, .rules, .corrections) button {
     min-height: 44px;
     padding: var(--space-2) var(--space-3);
     border: 1px solid var(--rule);
@@ -442,10 +473,10 @@
     text-align: start;
     cursor: pointer;
 }
-:is(.days, .own, .yearRow, .corrections) button::first-line {
+:is(.days, .own, .rules, .corrections) button::first-line {
     font-weight: 700;
 }
-:is(.days, .own, .yearRow, .corrections) button[aria-pressed="true"] {
+:is(.days, .own, .rules, .corrections) button[aria-pressed="true"] {
     border-color: var(--forest);
     color: var(--white);
     background: var(--forest);
@@ -562,8 +593,11 @@
     }
 }
 @media (scripting: none) {
-    .corrections,
-    .yearRow {
+    .corrections {
         display: none;
+    }
+    /* Keeps its height, so that nothing jumps when scripts arrive. */
+    .rules [role="group"] {
+        visibility: hidden;
     }
 }

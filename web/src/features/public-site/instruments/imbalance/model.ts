@@ -15,6 +15,7 @@ import {
     type PlantKind,
 } from "@/lib/kupst";
 import { isIsoDay, type MarketRuleBook } from "@/lib/market-rules";
+import { shiftDay } from "@/lib/format/time";
 import {
     readImbalanceHour,
     type ImbalanceProblem,
@@ -24,7 +25,7 @@ import {
     formatInputNumber,
     readNumber,
 } from "@/features/public-site/number-input";
-import { noon, sampleDay } from "../day-range";
+import { noon } from "../day-range";
 import { hourSpan } from "../gates";
 import type { MarketHour } from "../market-days";
 import { scaleTop } from "../money-scale";
@@ -57,13 +58,15 @@ type Entries = {
     moment: Moment;
     plant: Plant;
 };
-type SavedHour = Pick<State, "moment" | "day2026" | "known2026">;
+type Shown = { moment: Moment; ruleDay?: string };
 export type State = Entries & {
     requestedDay?: string;
     ready: ReadyPrices;
-    own: SavedHour | null;
-    day2026: string;
-    known2026: MarketHour[] | null;
+    own: Shown | null;
+    today: string;
+    // Whose rules price the hour; empty means the hour's own day.
+    // "today" is the opening page, which follows the reader's clock.
+    ruleDay?: string;
     read: Reading;
     frame: Frame;
 };
@@ -78,7 +81,8 @@ export type Action =
     | { type: "requestDay"; day: string }
     | { type: "ready"; day: string }
     | { type: "own" }
-    | { type: "ruleYear"; year: 2026 | 2027 }
+    | { type: "rules"; day: string }
+    | { type: "today"; day: string }
     | { type: "hour"; hour: number }
     | {
           type: "day";
@@ -89,7 +93,7 @@ export type Action =
     | { type: "direction"; direction: SystemDirection }
     | { type: "correct"; what: Correction }
     | { type: "plant"; plant: Plant }
-    | ({ type: "open"; day2026?: string } & Omit<Entries, "corrected">);
+    | ({ type: "open"; ruleDay?: string } & Omit<Entries, "corrected">);
 
 const sells = ({ kind }: Plant) => !kind.startsWith("unlicensed");
 
@@ -179,6 +183,17 @@ function readTexts(
 const rulesAt = (book: MarketRuleBook, day: string) =>
     imbalanceRules(book, "balanced", day);
 
+// The page opens on today's rules, or on the last ones that priced a whole hour.
+function openingDay(book: MarketRuleBook, today: string) {
+    const from = book["balancing.quarterHour"]?.[0].validFrom;
+    return [today, from && from <= today && shiftDay(from, -1)].find(
+        (day): day is string => !!day && canPriceImbalance(book, day),
+    );
+}
+
+const ruleDateOf = (book: MarketRuleBook, { ruleDay, today, moment }: State) =>
+    (ruleDay === "today" ? openingDay(book, today) : ruleDay) ?? moment.day;
+
 function settle(
     book: MarketRuleBook,
     day: string,
@@ -209,7 +224,9 @@ export function perUnit(hour: ImbalanceHour, rules: ImbalanceRules) {
 const readyReach = 0.3;
 const readyMoneyPerMwh = 600;
 
-function frameOf(book: MarketRuleBook, { moment, plant, read }: State): Frame {
+function frameOf(book: MarketRuleBook, state: State): Frame {
+    const { plant, read } = state;
+    const day = ruleDateOf(book, state);
     const { hour, contract } = read;
     const { soldMwh, planMwh, producedMwh } = hour;
     const size = Math.max(contract, planMwh) || 1;
@@ -224,7 +241,7 @@ function frameOf(book: MarketRuleBook, { moment, plant, read }: State): Frame {
         producedMwh < 0 ? contract - reach : Math.max(0, contract - reach);
     const high = contract + reach;
     const costs = [low, high, producedMwh].flatMap((at) => {
-        const { settlement, charge } = settle(book, moment.day, plant, {
+        const { settlement, charge } = settle(book, day, plant, {
             ...hour,
             producedMwh: at,
         });
@@ -272,7 +289,6 @@ function withField(state: State, field: Field, value: string): State {
         const { moment } = state;
         return {
             ...state,
-            known2026: null,
             moment: {
                 ...moment,
                 prices: { ...moment.prices, [field]: value },
@@ -290,12 +306,14 @@ function withField(state: State, field: Field, value: string): State {
 }
 
 // Leaves the reader's own hour within reach when another one is shown.
-function show(state: State, next: Moment | SavedHour): State {
-    const { moment, day2026, known2026 } = state;
+function show(state: State, { moment, ruleDay }: Shown): State {
     return {
         ...state,
-        ...("moment" in next ? next : { moment: next }),
-        own: moment.mine ? { moment, day2026, known2026 } : state.own,
+        moment,
+        ruleDay,
+        own: state.moment.mine
+            ? { moment: state.moment, ruleDay: state.ruleDay }
+            : state.own,
         corrected: {},
     };
 }
@@ -318,32 +336,20 @@ function moved(state: State, action: Action): State {
                 ),
             );
         case "ready":
-            return show(
-                state,
-                momentOf(action.day, noon, state.ready[action.day]!, false),
-            );
+            return show(state, {
+                moment: momentOf(
+                    action.day,
+                    noon,
+                    state.ready[action.day]!,
+                    false,
+                ),
+            });
         case "own":
             return state.own ? show(state, state.own) : state;
-        case "ruleYear": {
-            const to2027 = action.year === 2027;
-            const day = to2027 ? "2027-01-01" : state.day2026;
-            if (moment.day === day) return state;
-            // The hour may have changed meanwhile: read its own published prices.
-            return !to2027 && state.known2026
-                ? {
-                      ...state,
-                      moment: momentOf(day, moment.hour, state.known2026, true),
-                  }
-                : {
-                      ...state,
-                      moment: {
-                          ...moment,
-                          day,
-                          known: null,
-                          mine: true,
-                      },
-                  };
-        }
+        case "rules":
+            return { ...state, ruleDay: action.day };
+        case "today":
+            return { ...state, today: action.day };
         case "hour": {
             const { hour } = action;
             return {
@@ -356,18 +362,23 @@ function moved(state: State, action: Action): State {
         case "day": {
             const { day, prices, hour } = action;
             if (hour !== undefined)
-                return show(state, momentOf(day, hour, prices, false));
+                return show(state, {
+                    moment: momentOf(day, hour, prices, false),
+                });
             const hours = prices?.map((row) => row.hour) ?? [moment.hour];
             const nearest = Math.min(
                 Math.max(moment.hour, hours[0]!),
                 hours.at(-1)!,
             );
-            return { ...state, moment: momentOf(day, nearest, prices, true) };
+            return {
+                ...state,
+                ruleDay: undefined,
+                moment: momentOf(day, nearest, prices, true),
+            };
         }
         case "direction":
             return {
                 ...state,
-                known2026: null,
                 moment: { ...moment, direction: action.direction, mine: true },
             };
         case "correct": {
@@ -386,17 +397,8 @@ function moved(state: State, action: Action): State {
         case "plant":
             return { ...state, plant: action.plant, corrected: {} };
         case "open": {
-            const { energies, moment, plant, day2026 } = action;
-            return {
-                ...show(state, moment),
-                energies,
-                plant,
-                day2026: day2026 ?? state.day2026,
-                known2026:
-                    moment.day >= "2026-01-01" && moment.day < "2027-01-01"
-                        ? moment.known
-                        : null,
-            };
+            const { energies, moment, plant, ruleDay } = action;
+            return { ...show(state, { moment, ruleDay }), energies, plant };
         }
         case "settle":
             return state;
@@ -415,21 +417,12 @@ export function reduce(
     )
         return state;
     const next = moved(state, action);
-
-    const in2026 =
-        next.moment.day >= "2026-01-01" && next.moment.day < "2027-01-01";
-    const day2026 = in2026 ? next.moment.day : next.day2026;
-    const known2026 = in2026 ? next.moment.known : next.known2026;
-    const { reading } = readTexts(next, rulesAt(book, next.moment.day)!);
+    const { reading } = readTexts(next, rulesAt(book, ruleDateOf(book, next))!);
     const read = {
         ...next,
-        requestedDay: ["day", "open", "own", "ready", "ruleYear"].includes(
-            action.type,
-        )
+        requestedDay: ["day", "open", "own", "ready"].includes(action.type)
             ? undefined
             : next.requestedDay,
-        day2026,
-        known2026,
         read: reading ?? state.read,
     };
     // A scale never changes under the finger or while a number is typed.
@@ -442,6 +435,7 @@ export function startOf(
     book: MarketRuleBook,
     id: string,
     ready: ReadyPrices,
+    today: string,
 ): State {
     const entries: Entries = {
         energies: { soldMwh: "10", producedMwh: "8", planMwh: null },
@@ -453,8 +447,8 @@ export function startOf(
         ...entries,
         ready,
         own: null,
-        day2026: id,
-        known2026: ready[id]!,
+        today,
+        ruleDay: "today",
         read: readTexts(entries, rulesAt(book, id)!).reading!,
         frame: { low: 0, high: 1, moneyTop: 1 },
     };
@@ -481,54 +475,116 @@ function isExample(
     );
 }
 
-function compareYears(
+// While the stepped formula is provisional, the plain text may still apply.
+function plainRules(rules: ImbalanceRules): ImbalanceRules | undefined {
+    const { formula } = rules;
+    if (formula.formula !== "stepped" || formula.isFinal !== false) return;
+    return {
+        ...rules,
+        lowPriceThreshold: undefined,
+        lowPriceBase: undefined,
+        ceilingStep: undefined,
+    };
+}
+
+const differs = (a: number | null, b: number | null) =>
+    a === null || b === null
+        ? a !== b
+        : Math.round(a * 100) !== Math.round(b * 100);
+
+const sum = (a: number | null, b: number | null) =>
+    a === null || b === null ? null : Number((a + b).toFixed(9));
+
+function billAt(
     book: MarketRuleBook,
-    state: State,
-    result: ReturnType<typeof settle>,
-    priced: boolean,
-    texts: ReturnType<typeof textsOf>,
+    day: string,
+    plant: Plant,
+    hour: Hour,
+    { loss: lossKnown, cost: costKnown }: { loss: boolean; cost: boolean },
 ) {
-    const { plant, moment, read } = state;
-    const { day } = moment;
-    const seller = sells(plant);
-    const is2027 = day >= "2027-01-01";
-
-    const otherDay = is2027 ? state.day2026 : "2027-01-01";
-    const otherRules =
-        day >= "2026-01-01" ? rulesAt(book, otherDay) : undefined;
-
-    const billed = (r: ReturnType<typeof settle>) =>
-        !seller
-            ? (r.charge?.amount ?? null)
-            : r.settlement.netLoss === null
-              ? null
-              : r.settlement.netLoss +
-                (r.settlement.inGroup ? 0 : (r.charge?.amount ?? 0));
+    const result = settle(book, day, plant, hour);
+    const { settlement, charge, rules } = result;
+    const loss = lossKnown && sells(plant) ? settlement.netLoss : null;
+    const cost = costKnown && charge ? charge.amount : null;
+    // What a group member pays on the group's behalf is not the plant's bill.
+    const totalOf = (loss: number | null) =>
+        settlement.inGroup ? null : sum(loss, cost);
+    const total = totalOf(loss);
+    const plain = lossKnown && sells(plant) ? plainRules(rules) : undefined;
+    const plainLoss = plain ? imbalanceOfHour(hour, plain).netLoss : null;
+    // The other official reading, only where it changes the money.
     const other =
-        priced &&
-        otherRules &&
-        "values" in
-            readImbalanceHour(
-                texts,
-                otherRules,
-                moment.direction === "balanced",
-            ) &&
-        canPriceImbalance(book, "2027-01-01") &&
-        canPriceImbalance(book, otherDay)
-            ? billed(settle(book, otherDay, plant, read.hour))
+        plain && differs(loss, plainLoss)
+            ? { loss: plainLoss, total: totalOf(plainLoss), rules: plain }
             : null;
-    const now = priced ? billed(result) : null;
-    const yearDelta =
-        now !== null && other !== null
-            ? Number((is2027 ? now - other : other - now).toFixed(9))
-            : null;
-    return { is2027, yearDelta };
+    // The one figure that stands for this bill on a button.
+    const amountOf = (loss: number | null, total: number | null) =>
+        !sells(plant) ? cost : settlement.inGroup ? loss : total;
+    return {
+        ...result,
+        loss,
+        cost,
+        total,
+        other,
+        amount: amountOf(loss, total),
+        otherAmount: other && amountOf(other.loss, other.total),
+    };
+}
+
+// 31 December before, today and 1 January after, with the chosen day among them.
+function ruleChoices(book: MarketRuleBook, state: State, chosen: string) {
+    const { today, plant, moment, requestedDay } = state;
+    const year = Number(today.slice(0, 4));
+    const days = new Map(
+        [`${year - 1}-12-31`, today, `${year + 1}-01-01`, chosen].map((day) => [
+            day.slice(0, 4),
+            day,
+        ]),
+    );
+    return [...days]
+        .sort(([a], [b]) => a.localeCompare(b))
+        .flatMap(([year, day]) => {
+            if (!canPriceImbalance(book, day)) return [];
+            const { reading, problems } = readTexts(state, rulesAt(book, day)!);
+            const unpriceable =
+                [problems.dayAheadPrice, problems.systemMarginalPrice].includes(
+                    "priceOutOfRange",
+                ) ||
+                (!sells(plant) &&
+                    !kupstRules(book, plant.kind, plant.faults, day));
+            if (unpriceable && day !== chosen) return [];
+            const known = requestedDay === undefined && !!reading?.priced;
+            const bill =
+                reading &&
+                billAt(book, day, plant, reading.hour, {
+                    loss:
+                        known &&
+                        (!!moment.direction ||
+                            reading.hour.dayAheadPrice !==
+                                reading.hour.systemMarginalPrice),
+                    cost: known,
+                });
+            return [
+                {
+                    year,
+                    day,
+                    pressed: day === chosen,
+                    amount: bill ? bill.amount : null,
+                    otherAmount: bill ? bill.otherAmount : null,
+                    differs: !!bill?.other,
+                },
+            ];
+        });
 }
 
 export function viewOf(book: MarketRuleBook, state: State) {
     const { moment, read, plant, frame, own, corrected } = state;
     const { day, hour, known, mine } = moment;
-    const { problems, reading: valid } = readTexts(state, rulesAt(book, day)!);
+    const ruleDate = ruleDateOf(book, state);
+    const { problems, reading: valid } = readTexts(
+        state,
+        rulesAt(book, ruleDate)!,
+    );
     const reading = state.requestedDay === undefined ? valid : undefined;
     const ptf = readNumber(moment.prices.dayAheadPrice);
     const smf = readNumber(moment.prices.systemMarginalPrice);
@@ -536,35 +592,25 @@ export function viewOf(book: MarketRuleBook, state: State) {
         !known && "value" in ptf && "value" in smf && ptf.value === smf.value;
     const needsDirection = equal && !moment.direction;
     const priced = !!reading?.priced && !needsDirection;
-    const result = settle(book, day, plant, read.hour);
+    const bill = billAt(book, ruleDate, plant, read.hour, {
+        loss: priced,
+        cost: !!reading?.priced,
+    });
     const seller = sells(plant);
-    const { settlement, charge } = result;
-    const loss = priced && seller ? settlement.netLoss : null;
-    const cost = reading?.priced && charge ? charge.amount : null;
-    const total =
-        loss === null || cost === null || settlement.inGroup
-            ? null
-            : Number((loss + cost).toFixed(9));
     const texts = textsOf(state);
-    const { is2027, yearDelta } = compareYears(
-        book,
-        state,
-        result,
-        priced,
-        texts,
-    );
+    const unit = perUnit(read.hour, bill.rules);
+    const plain = plainRules(bill.rules);
+    const otherUnit = plain && perUnit(read.hour, plain);
     return {
-        ...result,
+        ...bill,
         example: isExample(state, texts),
         equal,
         needsDirection,
         direction: moment.direction ?? read.hour.direction,
         day,
+        ruleDate,
+        choices: ruleChoices(book, state, ruleDate),
         requestedDay: state.requestedDay,
-        day2026: state.day2026,
-        is2027,
-        yearDelta,
-        showYears: yearDelta !== null,
         hour,
         label: hourSpan(hour),
         // The sun is up between these hours on the longest day.
@@ -581,11 +627,13 @@ export function viewOf(book: MarketRuleBook, state: State) {
         seller,
         frame,
         corrected,
-        unit: perUnit(read.hour, result.rules),
-        loss,
-        cost,
-        // What a group member pays on the group's behalf is not the plant's bill.
-        total,
+        unit,
+        otherUnit:
+            otherUnit &&
+            (differs(unit.short, otherUnit.short) ||
+                differs(unit.long, otherUnit.long))
+                ? otherUnit
+                : null,
         shown: mine ? ("own" as const) : hour === noon ? day : null,
         hasOwn: mine || !!own,
     };
@@ -623,17 +671,12 @@ export function openLink(
         real.direction === direction &&
         real.prices.dayAheadPrice === prices.dayAheadPrice &&
         real.prices.systemMarginalPrice === prices.systemMarginalPrice;
-    const compare = text("compareDay");
-    const validCompare =
-        isIsoDay(compare) &&
-        compare >= "2026-01-01" &&
-        compare < "2027-01-01" &&
-        canPriceImbalance(book, compare)
-            ? compare
-            : undefined;
+    // A link without a rule day follows the hour's own, as older links do.
+    const ruleDay = params.get("ruleDay") ?? undefined;
+    if (ruleDay !== undefined && !canPriceImbalance(book, ruleDay)) return null;
     const open = {
         type: "open",
-        day2026: validCompare,
+        ruleDay,
         energies: {
             soldMwh: text("soldMwh"),
             producedMwh: text("producedMwh"),
@@ -650,7 +693,7 @@ export function openLink(
     } as const;
     const { reading, problems } = readTexts(
         { ...open, corrected: {} },
-        rulesAt(book, day)!,
+        rulesAt(book, ruleDay ?? day)!,
     );
     return reading?.priced ||
         Object.values(problems).includes("priceOutOfRange")
@@ -658,19 +701,11 @@ export function openLink(
         : null;
 }
 
-export function linkFields({
-    day,
-    day2026,
-    is2027,
-    hour,
-    plant,
-    texts,
-    read,
-}: View) {
+export function linkFields({ day, ruleDate, hour, plant, texts, read }: View) {
     return {
         ...texts,
         day,
-        ...(is2027 && day2026 !== sampleDay ? { compareDay: day2026 } : {}),
+        ...(ruleDate === day ? {} : { ruleDay: ruleDate }),
         hour,
         direction: read.direction,
         plant: plant.kind,

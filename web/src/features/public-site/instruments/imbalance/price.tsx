@@ -51,6 +51,7 @@ export function Price() {
             key={opened}
         >
             <div>
+                {view.otherUnit && <p>Eşikli metin · kesinleşmedi</p>}
                 {ready && (
                     <p>
                         {baseOf(probe.pricingCase, probe.basePrice === ptf)}{" "}
