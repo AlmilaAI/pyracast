@@ -37,7 +37,7 @@ from pyracast.plants.models import (
 from pyracast.stored_data import DamagedStoredDataError, log_fault
 
 from .assemble import canonical_json
-from .gate import slot_day
+from .gate import horizons, slot_day
 from .inputs import recorded_left_out
 from .models import RetrospectiveRefusalReason, RetrospectiveUnit, UnitOutcome
 from .part_out import WHOLE_PLANT
@@ -97,6 +97,11 @@ class SlotAssessment:
     @property
     def settled(self) -> bool:
         return self.ending is not None and not self.has_other_rows
+
+    @property
+    def only_to_clear(self) -> bool:
+        """Nothing is calculated, but the day must not end with these rows left."""
+        return self.ending is not None and self.has_other_rows
 
 
 def _instant(value: object) -> datetime | None:
@@ -222,8 +227,10 @@ def _stored(plant: Plant, slots: Sequence[Slot], now: datetime) -> _Days:
     outdated: dict[date, _Stored] = {}
     newest: dict[date, Slot] = {}
     for day, at, *pins in _estimates(rows.filter(target_date__in=days - shown_live)):
-        newest[day] = Slot(day, at)
-        row = estimates[newest[day]] = _Stored(*pins)
+        row = estimates[Slot(day, at)] = _Stored(*pins)
+        # One from two mornings before cannot be made again at its own slot.
+        if horizons(at, plant.region.timezone)[0] == day:
+            newest[day] = Slot(day, at)
         if row.version != present_version.PRESENT_VERSION:
             outdated[day] = row
     # Beside a live forecast that keeps the slot, an estimate of the day is renewed where it is.
@@ -231,7 +238,8 @@ def _stored(plant: Plant, slots: Sequence[Slot], now: datetime) -> _Days:
     sources = {
         slot: source
         for slot in places
-        if (source := estimates.get(slot) or outdated.get(slot.target_date)) is not None
+        if slot not in taken
+        and (source := estimates.get(slot) or outdated.get(slot.target_date)) is not None
     }
     others = (
         rows.replaceable()
@@ -445,7 +453,8 @@ def replacement_stop(
     unit: RetrospectiveUnit,
     assessment: SlotAssessment | None,
 ) -> tuple[UnitOutcome, str] | None:
-    if assessment is not None:
+    # A live forecast that took the slot since moves the day's work to the slot of its estimate.
+    if assessment is not None and assessment.slot == Slot(unit.target_date, unit.slot_at):
         if assessment.ending is not None:
             return assessment.ending
         if (

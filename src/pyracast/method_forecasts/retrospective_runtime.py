@@ -308,14 +308,18 @@ def _stop(
     stop: tuple[UnitOutcome, str],
     forget_mails: ForgetMails,
 ) -> None:
-    if assessment is not None and assessment.ending is not None and assessment.has_other_rows:
+    if assessment is not None and assessment.only_to_clear:
         _discard_others(unit, forget_mails)
+        # Without them readers may show the day's live forecast.
+        stop = _present(unit).ending or stop
     _done(unit, now, *stop)
 
 
 def _day_was_filled(present: SlotAssessment) -> tuple[UnitOutcome, str] | None:
     if present.state == SlotState.ABSENT:
         return None
+    if present.ending is None and present.has_other_rows:
+        return UnitOutcome.NOT_COMPUTED, RetrospectiveRefusalReason.SUPERSEDED_INPUTS
     return present.ending or (UnitOutcome.ALREADY_THERE, "")
 
 
@@ -435,7 +439,7 @@ def _loses_its_calculation(
 ) -> bool:
     """Whether the day's calculation goes without a new one: its data cannot make one of the
     present version, and that of another version was to be renewed."""
-    if reason in KEEPS_THE_DAY or assessment is None or replacement_stop(unit, assessment):
+    if reason in KEEPS_THE_DAY or assessment is None:
         return False
     request = unit.request
     asked = request.origin == RequestOrigin.MANUAL and request.withdrawal_id is None
@@ -459,15 +463,15 @@ def _finish_replacement(
         .values_list("pk", flat=True)
     )
     assessment = _replacement(unit, now)
+    stop = replacement_stop(unit, assessment)
+    if stop is not None:
+        _stop(unit, now, assessment, stop, forget_mails)
+        return
     if result.reason is not None or len(result.rows) != 1:
         refused = result.reason or MethodIssueStatus.METHOD_ERROR
         if _loses_its_calculation(unit, assessment, refused):
             _clear_day(unit, forget_mails)
         _done(unit, now, UnitOutcome.NOT_COMPUTED, refused)
-        return
-    stop = replacement_stop(unit, assessment)
-    if stop is not None:
-        _stop(unit, now, assessment, stop, forget_mails)
         return
     new = result.rows[0]
     if (

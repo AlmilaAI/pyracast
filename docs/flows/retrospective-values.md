@@ -38,8 +38,9 @@ stored weather and production records without calling external providers.
    transaction removes the calculations of older versions (`MethodIssueQuerySet.replaceable`) and
    stores the new estimate. Emails, [filed plans](forecast-and-comparison.md) and updates name
    live issues only; an old email that names a removed estimate lets it go
-   (`forget_forecasts`). If anything else names it, all is kept and the day is given up after
-   its tries.
+   (`forget_forecasts`). If anything else names it, the day is given up after its tries. If a
+   live issue took a unit's slot since, the day is planned again; no day ends as saved or
+   refused with rows of older versions left (`only_to_clear`).
 
 ## Must hold
 

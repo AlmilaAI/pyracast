@@ -521,7 +521,13 @@ def _refused_keys(
     )
     if not faults:
         rows = rows.exclude(reason__in=FAULTS)
-    return {Slot(day, slot) for day, slot in rows.values_list("target_date", "slot_at").distinct()}
+    # A refused calculation does not keep a day's leftovers; a clearing that failed does.
+    to_clear = {item.slot for item in missing if item.only_to_clear}
+    return {
+        slot
+        for day, at, reason in rows.values_list("target_date", "slot_at", "reason").distinct()
+        if (slot := Slot(day, at)) not in to_clear or reason in FAULTS
+    }
 
 
 def _work(selection: Selection, slots: tuple[Slot, ...]) -> list[SlotAssessment]:

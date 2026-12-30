@@ -152,8 +152,12 @@ def _sweep(plant: Plant, request_id: int, now: datetime) -> bool:
     changes: dict[tuple[UnitOutcome, str], list[int]] = {}
     changed_keys = []
     for unit, slot in zip(waiting, slots, strict=True):
+        assessment = assessments.get(slot)
+        if assessment is not None and assessment.only_to_clear:
+            # Changed records leave its work as it is, and only its delivery does it.
+            continue
         planned_key = unit.replacement_key
-        if stop := replacement_stop(unit, assessments.get(slot)):
+        if stop := replacement_stop(unit, assessment):
             changes.setdefault(stop, []).append(unit.pk)
             if planned_key != unit.replacement_key:
                 changed_keys.append(unit)
