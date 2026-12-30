@@ -206,14 +206,15 @@ test("English uses the same day and gives a direct path to the finder", async ({
     await page.getByRole("link", { name: /Find your plant ↑/ }).click();
     await expect(page.locator("#plant")).toBeFocused();
 });
-test.describe("stacked chapters", () => {
-    test.use({
+test("the two languages show the bill and the market gates without scripts", async ({
+    browser,
+}) => {
+    const context = await browser.newContext({
         javaScriptEnabled: false,
         viewport: { width: 390, height: 844 },
     });
-    test("the two languages show the bill and the market gates without scripts", async ({
-        page,
-    }) => {
+    try {
+        const page = await context.newPage();
         for (const path of ["/tr/", "/"]) {
             await page.goto(path + "#hour-cost");
             await staticBill(page);
@@ -249,7 +250,9 @@ test.describe("stacked chapters", () => {
                 }),
             ).toBeVisible();
         }
-    });
+    } finally {
+        await context.close();
+    }
 });
 
 test("scrolling back restores each whole heading and short or printed pages stack them", async ({
@@ -347,19 +350,19 @@ test("the chart and choices work without the home button reset", async ({
     const bill = await reachBill(page);
     await page.evaluate(() => {
         for (const sheet of document.styleSheets) {
-            if (
-                Array.from(sheet.cssRules).some(
-                    (rule) =>
-                        rule instanceof CSSStyleRule &&
-                        rule.selectorText.endsWith(" button") &&
-                        rule.style.minHeight === "44px" &&
-                        !rule.selectorText.includes("day-story"),
+            for (let i = sheet.cssRules.length - 1; i >= 0; i--) {
+                const rule = sheet.cssRules[i]!;
+                if (
+                    rule instanceof CSSStyleRule &&
+                    rule.selectorText.endsWith(" button") &&
+                    rule.style.minHeight === "44px" &&
+                    !rule.selectorText.includes("day-story")
                 )
-            )
-                sheet.disabled = true;
+                    sheet.deleteRule(i);
+            }
         }
     });
-    // Removing the stylesheet also changes the height of the opening.
+    // Removing the reset can also change the height of the opening.
     await page
         .locator("#home-story")
         .evaluate((el) => el.scrollIntoView({ block: "end" }));
@@ -558,6 +561,42 @@ test("a height change never moves a reader away from where they are", async ({
     }
 });
 
+test("a change of layout keeps the bill for a reader without its link", async ({
+    page,
+}) => {
+    for (const path of ["/tr/", "/"])
+        for (const [from, to] of [
+            [
+                { width: 390, height: 844 },
+                { width: 390, height: 700 },
+            ],
+            [
+                { width: 1440, height: 900 },
+                { width: 1440, height: 600 },
+            ],
+            [
+                { width: 1080, height: 2160 },
+                { width: 390, height: 844 },
+            ],
+        ] as const) {
+            await page.setViewportSize(from);
+            await page.goto(path);
+            const heading = page.locator("#hour-cost").getByRole("heading");
+            await page
+                .locator("#home-story[data-ready]")
+                .evaluate((el) => el.scrollIntoView({ block: "end" }));
+            await expect(heading).toBeInViewport({ ratio: 1 });
+            await page.evaluate(
+                () =>
+                    new Promise((done) =>
+                        requestAnimationFrame(() => setTimeout(done, 100)),
+                    ),
+            );
+            await page.setViewportSize(to);
+            await expect(heading).toBeInViewport({ ratio: 1 });
+        }
+});
+
 test("tall windows stack all chapters and keep the bill reachable across resizes", async ({
     page,
 }) => {
@@ -664,6 +703,50 @@ for (const [width, height] of [
                         ratio: 1,
                     });
                 }
+        });
+
+        test("the keyboard brings the whole bill back from below", async ({
+            page,
+        }) => {
+            for (const path of ["/tr/", "/"]) {
+                await page.goto(path);
+                const story = page.locator("#home-story[data-ready]");
+                const bill = page.locator("#hour-cost");
+                const past = (share: number) =>
+                    story.evaluate((el, share) => {
+                        window.scrollBy(
+                            0,
+                            el.getBoundingClientRect().bottom -
+                                window.innerHeight * share,
+                        );
+                        return window.scrollY;
+                    }, share);
+                await past(0.95);
+                await expect(story.locator(".day-pages")).toHaveAttribute(
+                    "data-page",
+                    "3",
+                );
+                // A pointer must not have the page move under it.
+                const before = await past(0.95);
+                const choice = bill.getByRole("button", { name: /1 MWh/ });
+                await choice.last().click();
+                await expect(choice.last()).toHaveAttribute(
+                    "aria-pressed",
+                    "true",
+                );
+                expect(await page.evaluate(() => window.scrollY)).toBe(before);
+                await past(0.5);
+                await page
+                    .locator(".day-next a")
+                    .first()
+                    .evaluate((el: HTMLElement) =>
+                        el.focus({ preventScroll: true }),
+                    );
+                await page.keyboard.press("Shift+Tab");
+                await expect(bill.getByRole("heading")).toBeInViewport({
+                    ratio: 1,
+                });
+            }
         });
 
         test("the story pictures wait for a visitor who scrolls there", async ({

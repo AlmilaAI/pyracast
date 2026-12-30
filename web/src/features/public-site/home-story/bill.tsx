@@ -5,10 +5,13 @@ import { SettleWash, useSettleWash } from "../settle-wash";
 import { Chart, figures, span, type Scenario, type StoryProps } from "./chart";
 
 // Focus scrolls to where the sticky strip stands now, not to where it moves next.
-function revealBill(bill: HTMLElement) {
+function revealBill(bill: HTMLElement, focused: Element) {
     const strip = bill.parentElement!;
     if (
-        strip.dataset.page !== "3" &&
+        (strip.dataset.page !== "3" ||
+            // Keyboard only: a pointer must not have the page move under it.
+            (bill.getBoundingClientRect().top < 0 &&
+                focused.matches(":focus-visible"))) &&
         getComputedStyle(strip.parentElement!).position === "sticky"
     )
         bill.closest("section")!.scrollIntoView({ block: "end" });
@@ -42,7 +45,7 @@ export function Bill({ day, language, href, copy }: StoryProps) {
         <div
             id="hour-cost"
             className="day-bill"
-            onFocus={(event) => revealBill(event.currentTarget)}
+            onFocus={(event) => revealBill(event.currentTarget, event.target)}
         >
             <div className="day-lead">
                 <h2>

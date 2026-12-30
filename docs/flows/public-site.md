@@ -7,7 +7,6 @@ the language link).
 
 - `web/src/features/public-site/site-shell.tsx`, `home-page.tsx`, `plant-finder.tsx` — shared
   shell, hero sun-dial and licensed plant finder.
-- `web/src/app/not-found.tsx` — bilingual 404 shell.
 - `web/src/proxy.ts` — canonical redirects, trailing slashes, language negotiation, CSP and
   withdrawn/missing content responses.
 - `web/src/lib/public-metadata.ts`, `web/src/app/sitemap.ts` — static public route metadata
@@ -18,8 +17,6 @@ the language link).
   (`eu15-metadata.ts`), `/how-we-measure-forecasts/` (`methodology-metadata.ts`),
   `/solar-timestamp-alignment/` (`timestamp-alignment-metadata.ts`) under
   `web/src/lib/`.
-- `scripts/watch_market_rules.py`, `.github/workflows/market-rules-watch.yml` — Resmî Gazete
-  rule watcher.
 
 ## How it works
 
@@ -37,17 +34,16 @@ the language link).
    `web/src/lib/chosen-plant.ts` and `?plant=<eic>` to `web/src/features/auth/auth.tsx`.
    `web/src/features/public-site/hour-cost.ts` requires the example
    day's [settlement rules](../MARKET.md#what-an-error-costs).
-   The home story rounds each figure by itself, as its calculator does; a sum may differ by 1 TL.
-4. `.github/workflows/market-rules-watch.yml` runs `scripts/watch_market_rules.py` twice daily
-   to scan Resmî Gazete indexes and Mükerrer editions, opening `market-rules` issues for
+4. `.github/workflows/market-rules-watch.yml` runs `scripts/watch_market_rules.py`, the rule
+   watcher, twice daily to scan Resmî Gazete indexes and Mükerrer editions, opening `market-rules` issues for
    matches and warning ahead of expiring `validUntil` rows or `balancing.quarterHour`.
 
 ## Must hold
 
 - **NotFound preload hazard:** `web/src/app/not-found.tsx` MUST pass `includeMotion={false}` to
-  `SiteShell` (`web/src/features/public-site/site-shell.tsx`): Next.js serializes `NotFound`
+  `SiteShell`: Next.js serializes `NotFound`
   into every route's RSC payload and would otherwise emit an unused `/solar/motion.css` preload
-  on `/app/`. (`scenes.css`, `motion.css` and `guides.css` live under `web/public/solar/`.)
+  on `/app/`.
 - **Language vs visitor location:** path decides page language; `web/src/proxy.ts` overwrites
   any client language header and redirects `/` to `/tr/` only on cookie or `Accept-Language`
   (never by country or IP location). `home-page.tsx` reads Cloudflare visitor location headers
@@ -71,7 +67,6 @@ the language link).
 
 ## Check
 
-- `web/tests/home-story.spec.ts` checks settlements and fallbacks.
 - After updating `src/pyracast/plants/known_plants/known_plants.json`, run
   `node --import ./web/content-tools/register.mjs web/content-tools/licensed-plants.ts`.
 - If a watcher snapshot is lost, dispatch `market-rules-watch.yml` with `dry_run` first, then

@@ -32,10 +32,12 @@ export function Stage({
             { rootMargin: "0px 0px 2200px", threshold: thresholds },
         );
         observer.observe(travel);
-        function followFragment() {
-            if (location.hash !== "#hour-cost") return;
+        function showBill() {
             if (travel.offsetHeight) section.scrollIntoView({ block: "end" });
             else document.getElementById("hour-cost")?.scrollIntoView();
+        }
+        function followFragment() {
+            if (location.hash === "#hour-cost") showBill();
         }
         let onBill = false;
         const reader = new IntersectionObserver(
@@ -62,7 +64,7 @@ export function Stage({
         function keepBill() {
             const was = sticky;
             sticky = travel.offsetHeight > 0;
-            if (sticky !== was && onBill) followFragment();
+            if (sticky !== was && onBill) showBill();
         }
         window.addEventListener("hashchange", followFragment);
         window.addEventListener("resize", keepBill);
