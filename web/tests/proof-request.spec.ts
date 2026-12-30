@@ -198,14 +198,50 @@ test("form handles client errors, server 400/stale/403/429/503/malformed/network
         "true",
     );
 
-    // Fill valid form
+    // Client-side validation in EIC mode: empty EIC, then invalid EIC
     await page.getByLabel("Plant name").fill("Solar Example Plant");
-    await page.getByRole("textbox", { name: "Province" }).fill("Ankara");
+    await page.getByRole("radio", { name: "Market code (EIC)" }).check();
+    await page.getByRole("button", { name: "Request comparison" }).click();
+    await expect(
+        page.getByRole("textbox", { name: "Market code (EIC)" }),
+    ).toBeFocused();
+    await expect(page.locator("#proof-eic-error")).toContainText(
+        /Enter the 16-character market code \(EIC\)/i,
+    );
+    await page
+        .getByRole("textbox", { name: "Market code (EIC)" })
+        .fill("40W000000013383A");
+    await page.getByRole("button", { name: "Request comparison" }).click();
+    await expect(page.locator("#proof-eic-error")).toContainText(
+        /check character/i,
+    );
+    await page
+        .getByRole("textbox", { name: "Market code (EIC)" })
+        .fill(VALID_EIC);
     await page.getByLabel("Work email").fill("ops@plant.example");
     await page
         .getByLabel("Your role for this plant")
         .selectOption("aggregator");
     await page.getByRole("checkbox").check();
+
+    // Server 400 pointing to province while in EIC mode switches back to province
+    await page.route("**/api/proof-requests/", (route) =>
+        route.fulfill({
+            status: 400,
+            contentType: "application/json",
+            json: {
+                code: "invalid_request",
+                message: "Check the highlighted fields.",
+                fields: { province: "Enter the plant province." },
+            },
+        }),
+    );
+    await page.getByRole("button", { name: "Request comparison" }).click();
+    await expect(page.getByRole("textbox", { name: "Province" })).toBeVisible();
+    await expect(page.locator("#proof-province-error")).toContainText(
+        /Enter the plant province/i,
+    );
+    await page.getByRole("textbox", { name: "Province" }).fill("Ankara");
 
     const scenarios: {
         label: string;
@@ -244,6 +280,19 @@ test("form handles client errors, server 400/stale/403/429/503/malformed/network
             expectedText: /privacy notice has been updated/i,
         },
         {
+            label: "400 generic server message without fields",
+            handler: (route) =>
+                route.fulfill({
+                    status: 400,
+                    contentType: "application/json",
+                    json: {
+                        code: "invalid_request",
+                        message: "Request body could not be accepted.",
+                    },
+                }),
+            expectedText: /Request body could not be accepted\./,
+        },
+        {
             label: "403 forbidden",
             handler: (route) =>
                 route.fulfill({
@@ -254,7 +303,21 @@ test("form handles client errors, server 400/stale/403/429/503/malformed/network
             expectedText: /request was not accepted/i,
         },
         {
-            label: "429 throttled with Retry-After",
+            label: "429 throttled with seconds body",
+            handler: (route) =>
+                route.fulfill({
+                    status: 429,
+                    contentType: "application/json",
+                    json: {
+                        code: "throttled",
+                        message: "Too many requests",
+                        retry_after: 45,
+                    },
+                }),
+            expectedText: /45 seconds/i,
+        },
+        {
+            label: "429 throttled with Retry-After minutes body",
             handler: (route) =>
                 route.fulfill({
                     status: 429,
@@ -269,6 +332,43 @@ test("form handles client errors, server 400/stale/403/429/503/malformed/network
             expectedText: /2 minutes/i,
         },
         {
+            label: "429 throttled with integer Retry-After header hours",
+            handler: (route) =>
+                route.fulfill({
+                    status: 429,
+                    headers: { "Retry-After": "7200" },
+                    contentType: "application/json",
+                    json: { code: "throttled", message: "Too many requests" },
+                }),
+            expectedText: /2 hours/i,
+        },
+        {
+            label: "429 throttled with HTTP-date Retry-After header",
+            handler: async (route) => {
+                const retryAt = await page.evaluate(() =>
+                    new Date(Date.now() + 90_000).toUTCString(),
+                );
+                await route.fulfill({
+                    status: 429,
+                    headers: { "Retry-After": retryAt },
+                    contentType: "application/json",
+                    json: { code: "throttled", message: "Too many requests" },
+                });
+            },
+            expectedText: /2 minutes/i,
+        },
+        {
+            label: "429 throttled without retry_after",
+            handler: (route) =>
+                route.fulfill({
+                    status: 429,
+                    headers: { "Retry-After": "not-a-date" },
+                    contentType: "application/json",
+                    json: { code: "throttled", message: "Too many requests" },
+                }),
+            expectedText: /Wait a moment and try again/i,
+        },
+        {
             label: "503 busy",
             handler: (route) =>
                 route.fulfill({
@@ -277,6 +377,16 @@ test("form handles client errors, server 400/stale/403/429/503/malformed/network
                     json: { code: "busy", message: "Busy" },
                 }),
             expectedText: /server could not process/i,
+        },
+        {
+            label: "unexpected 404 status",
+            handler: (route) =>
+                route.fulfill({
+                    status: 404,
+                    contentType: "application/json",
+                    json: { code: "not_found", message: "Not found" },
+                }),
+            expectedText: /unexpected reply/i,
         },
         {
             label: "malformed 202 reply",
@@ -314,6 +424,14 @@ test("form handles client errors, server 400/stale/403/429/503/malformed/network
         );
         await expect(page.getByRole("checkbox")).toBeChecked();
     }
+
+    // Offline browser check keeps edits before any network call
+    await page.context().setOffline(true);
+    await page.getByRole("button", { name: "Request comparison" }).click();
+    await expect(page.locator("main")).toContainText(
+        /Could not reach the server/i,
+    );
+    await page.context().setOffline(false);
 
     // Manual retry succeeds after all errors
     await page.unroute("**/api/proof-requests/");
@@ -376,8 +494,14 @@ test("stale notice recovery loads the updated notice version without wiping edit
         .selectOption("plant_owner");
     await page.getByRole("checkbox").check();
 
-    // Serve an updated notice version when the form fetches /proof-request/ in place
+    // First notice refresh fails (network error), keeping edits and offering retry; second succeeds
+    let refreshAttempts = 0;
     await page.route("**/proof-request/", async (route) => {
+        refreshAttempts += 1;
+        if (refreshAttempts === 1) {
+            await route.abort("failed");
+            return;
+        }
         const response = await route.fetch();
         const html = (await response.text()).replaceAll(
             legalCopy("en", "privacy").updated,
@@ -394,6 +518,13 @@ test("stale notice recovery loads the updated notice version without wiping edit
         name: "Load current privacy notice",
     });
     await expect(loadCurrent).toBeVisible();
+    await loadCurrent.click();
+    await expect(page.locator("main")).toContainText(
+        /Could not load the current privacy notice/i,
+    );
+    await expect(page.getByLabel("Plant name")).toHaveValue(
+        "Keep Edits Solar GES",
+    );
     await loadCurrent.click();
 
     // All typed edits are preserved; acknowledgement is unchecked for re-confirmation

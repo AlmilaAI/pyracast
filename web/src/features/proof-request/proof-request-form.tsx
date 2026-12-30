@@ -161,7 +161,7 @@ async function submitRequest(
     mode: IdentifierMode,
     copy: ProofRequestCopy,
 ): Promise<SubmitOutcome> {
-    if (typeof navigator !== "undefined" && navigator.onLine === false) {
+    if (navigator.onLine === false) {
         return { kind: "error", banner: copy.errors.offline };
     }
     const controller = new AbortController();
@@ -264,7 +264,7 @@ async function submitRequest(
 async function fetchCurrentNoticeVersion(
     language: Language,
 ): Promise<string | null> {
-    if (typeof navigator !== "undefined" && navigator.onLine === false) {
+    if (navigator.onLine === false) {
         return null;
     }
     const controller = new AbortController();

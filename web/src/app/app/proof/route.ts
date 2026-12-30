@@ -1,18 +1,16 @@
 import { headers } from "next/headers";
-import { NextResponse, type NextRequest } from "next/server";
+import { NextResponse } from "next/server";
 import { isLanguage } from "@/i18n/language";
 import { languageHeader } from "@/i18n/request-language";
 import { renderProofViewerDocument } from "@/features/proof-viewer/document";
 
 export const dynamic = "force-dynamic";
 
-export async function GET(request: NextRequest) {
+export async function GET() {
     const headerStore = await headers();
-    const rawLanguage =
-        headerStore.get(languageHeader) ?? request.headers.get(languageHeader);
+    const rawLanguage = headerStore.get(languageHeader);
     const language = isLanguage(rawLanguage) ? rawLanguage : "en";
-    const nonce =
-        headerStore.get("x-nonce") ?? request.headers.get("x-nonce") ?? "";
+    const nonce = headerStore.get("x-nonce") ?? "";
     const html = renderProofViewerDocument(language, nonce);
 
     return new NextResponse(html, {

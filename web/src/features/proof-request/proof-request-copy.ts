@@ -65,19 +65,17 @@ export type ProofRequestCopy = Readonly<{
 
 export function formatRetryWait(language: Language, seconds: number): string {
     const safe = Math.max(1, Math.ceil(seconds));
-    if (safe < 60) {
-        return language === "tr" ? `${safe} saniye` : `${safe} seconds`;
-    }
-    if (safe < 3600) {
-        const minutes = Math.ceil(safe / 60);
-        return language === "tr"
-            ? `${minutes} dakika`
-            : `${minutes} ${minutes === 1 ? "minute" : "minutes"}`;
-    }
-    const hours = Math.ceil(safe / 3600);
-    return language === "tr"
-        ? `${hours} saat`
-        : `${hours} ${hours === 1 ? "hour" : "hours"}`;
+    const [unit, value]: ["second" | "minute" | "hour", number] =
+        safe < 60
+            ? ["second", safe]
+            : safe < 3600
+              ? ["minute", Math.ceil(safe / 60)]
+              : ["hour", Math.ceil(safe / 3600)];
+    return new Intl.NumberFormat(language, {
+        style: "unit",
+        unit,
+        unitDisplay: "long",
+    }).format(value);
 }
 
 export const proofRequestCopy: Readonly<Record<Language, ProofRequestCopy>> = {
