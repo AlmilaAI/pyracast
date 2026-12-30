@@ -1231,9 +1231,9 @@ def test_partial_loss_spanning_yesterday_to_tomorrow_and_record_lifecycle(
     assert ended_figures == _figures(plant)
 
 
-@pytest.mark.parametrize("mixed", [False, True])
+@pytest.mark.parametrize("dual_from", [None, AFTER, TOMORROW])
 def test_capacity_row_starting_tomorrow_reuses_kept_past(
-    plant: Plant, monkeypatch: pytest.MonkeyPatch, *, mixed: bool
+    plant: Plant, monkeypatch: pytest.MonkeyPatch, dual_from: date | None
 ) -> None:
     from decimal import Decimal
 
@@ -1261,13 +1261,18 @@ def test_capacity_row_starting_tomorrow_reuses_kept_past(
         export_limit_mw=95.0,
     )
     revised = [*existing, expanded]
-    if mixed:
+    if dual_from is not None:
         dual = assumed_array_for_mounting("dual_axis")
-        arrays = (
-            replace(expanded.arrays[0], dc_share=Decimal("0.75")),
-            replace(dual, dc_share=Decimal("0.25")),
-        )
-        revised.append(replace(expanded, entry=expanded.entry + 1, first_day=AFTER, arrays=arrays))
+        if dual_from == TOMORROW:
+            revised[-1] = replace(expanded, arrays=(dual,))
+        else:
+            arrays = (
+                replace(expanded.arrays[0], dc_share=Decimal("0.75")),
+                replace(dual, dc_share=Decimal("0.25")),
+            )
+            revised.append(
+                replace(expanded, entry=expanded.entry + 1, first_day=AFTER, arrays=arrays)
+            )
     record_capacity(
         plant,
         revised,
@@ -1278,14 +1283,13 @@ def test_capacity_row_starting_tomorrow_reuses_kept_past(
     )
     run_morning_schedule(plant, monkeypatch)
     kept_figures = _figures(plant)
+    dual_days = {day for day in (TOMORROW, AFTER) if dual_from is not None and day >= dual_from}
     assert _past_sources(plant) == {
-        TODAY: "kept",
-        TOMORROW: "kept",
-        AFTER: None if mixed else "kept",
+        day: None if day in dual_days else "kept" for day in (TODAY, TOMORROW, AFTER)
     }
     payloads = list(MethodIssue.objects.order_by("target_date").values_list("payloads", flat=True))
-    if mixed:
-        dual_issue = MethodIssue.objects.get(target_date=AFTER)
+    for day in dual_days:
+        dual_issue = MethodIssue.objects.get(target_date=day)
         assert dual_issue.status == "issued"
         assert dual_issue.diagnostics["correction_withheld"] == "dual_axis"
         assert set(dual_issue.payloads or {}) == {"15", "60"}
