@@ -134,7 +134,7 @@ def test_a_mail_leaves_once_from_the_separate_mailbox(
     (message,) = mailbox.sent
     assert isinstance(message, EmailMultiAlternatives)
     assert message.to == [row.recipients.get().address]
-    assert message.from_email == f"Deniz Örnek <{MAILBOX}>"
+    assert message.from_email == f"Deniz Örnek - Pyracast <{MAILBOX}>"
     assert message.extra_headers["Message-ID"].endswith("@posta.example>")
     assert message.subject == "Örnek GES: 30 günlük deneme"
     assert "Örnek Mah. No: 1" in str(message.body)

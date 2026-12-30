@@ -104,6 +104,7 @@ export type Loaded<T> = {
     refreshing: boolean;
     // True once a read of the current request has answered since this view mounted.
     answered: boolean;
+    sentAt?: number;
     updatedAt: number;
     retry: () => void;
     reload: () => Promise<T>;
@@ -287,6 +288,10 @@ function useLoaded<T>(
         },
         refreshing: invalidated && query.isFetching,
         answered: query.isFetchedAfterMount,
+        sentAt:
+            query.data && "sentAt" in query.data
+                ? query.data.sentAt
+                : undefined,
         updatedAt: query.dataUpdatedAt,
         retry: () => void query.refetch({ cancelRefetch: false }),
         reload: () => reload<T>(client, queryKey),

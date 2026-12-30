@@ -409,7 +409,6 @@
         "productionNotReadable": "Production cannot be read right now. This page refreshes itself.",
         "loadingGeneration": "Loading generation forecast…",
         "openComparison": "Open in Comparison",
-        "marketClockDelta": "09:00 vs latest delta & gates",
         "loadingSection": "Loading section…",
         "selectDateInRange": "Choose a date within {min} – {max}.",
         "approvalDetailsRequired": "Add the technical details to send the plant for approval.",

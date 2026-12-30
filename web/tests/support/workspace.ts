@@ -697,26 +697,7 @@ export async function mockApi(
                 body: "forecast-workbook",
             });
             return;
-        } else if (
-            path.includes("/plants/") &&
-            path.endsWith("/forecast/market-clock/")
-        )
-            data = answer("MarketClockOutput", {
-                plant_id: plant.id,
-                date: "2026-01-01",
-                timezone: region.timezone,
-                as_of: "2026-01-01T09:00:00Z",
-                measurement_basis: "net_export",
-                display_units: defaultDisplayUnits,
-                unavailable_reason: "forecast_unavailable",
-                forecasts_off_since: null,
-                morning: null,
-                latest: null,
-                cause: null,
-                gates: null,
-                hours: [],
-            });
-        else if (path.includes("/plants/") && path.endsWith("/forecast/"))
+        } else if (path.includes("/plants/") && path.endsWith("/forecast/"))
             data = answer("PlantForecastOutput", {
                 date: "2026-01-01",
                 timezone: region.timezone,

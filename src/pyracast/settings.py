@@ -19,6 +19,7 @@ from pyracast.background.deadlines import (
 from pyracast.environment import load_environment
 from pyracast.local_time import CLOCK_PATTERN
 from pyracast.log_lines import LINE_FORMAT
+from pyracast.mail.address import operational_from_email
 
 load_environment()
 
@@ -128,7 +129,10 @@ DATABASES["auth_cache"] = {
 TEMPLATES = [
     {
         "BACKEND": "django.template.backends.django.DjangoTemplates",
-        "DIRS": [Path(__file__).resolve().parent / "accounts" / "templates"],
+        "DIRS": [
+            Path(__file__).resolve().parent / "accounts" / "templates",
+            Path(__file__).resolve().parent / "brand" / "templates",
+        ],
         "APP_DIRS": True,
         "OPTIONS": {
             "context_processors": [
@@ -433,7 +437,9 @@ if _email_backend == "console" and not DEBUG:
 PYRACAST_SMTP_DKIM_LIST_HEADERS = (
     _email_backend == "smtp" and os.environ.get("PYRACAST_SMTP_DKIM_LIST_HEADERS") == "1"
 )
-DEFAULT_FROM_EMAIL = os.environ.get("PYRACAST_FROM_EMAIL", "Pyracast <noreply@localhost>")
+DEFAULT_FROM_EMAIL = operational_from_email(
+    os.environ.get("PYRACAST_FROM_EMAIL", "Pyracast <noreply@localhost>")
+)
 if _email_backend == "smtp":
     _email_ssl = os.environ.get("PYRACAST_EMAIL_SSL", "0") == "1"
     try:

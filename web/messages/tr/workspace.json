@@ -409,7 +409,6 @@
         "productionNotReadable": "Üretim şu an okunamıyor. Bu sayfa kendini yeniler.",
         "loadingGeneration": "Üretim tahmini yükleniyor…",
         "openComparison": "Karşılaştırmada aç",
-        "marketClockDelta": "09:00 → Son farkı ve kapanışlar",
         "loadingSection": "Bölüm yükleniyor…",
         "selectDateInRange": "{min} – {max} aralığında bir tarih seçin.",
         "approvalDetailsRequired": "Santrali onaya göndermek için teknik bilgileri ekleyin.",

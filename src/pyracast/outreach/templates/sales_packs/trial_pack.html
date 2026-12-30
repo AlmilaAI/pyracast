@@ -7,7 +7,9 @@
     @page { size: A4; margin: 12mm; }
     * { box-sizing: border-box; }
     body { margin: 0; font-family: system-ui, -apple-system, "Segoe UI", sans-serif; color: #172f2a; font-size: 10pt; line-height: 1.35; }
-    header { display: flex; justify-content: space-between; align-items: flex-start; border-bottom: 1.5px solid #09383a; padding-bottom: 6px; margin-bottom: 10px; }
+    header { display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; flex-wrap: wrap; border-bottom: 1.5px solid #09383a; padding-bottom: 6px; margin-bottom: 10px; }
+    .brand-head { display: flex; align-items: flex-start; gap: 8px; }
+    .brand-mark { width: 24px; height: 24px; flex: none; margin-top: 2px; display: block; }
     h1 { margin: 0; font-size: 16pt; color: #09383a; }
     .sub { margin: 2px 0 0; color: #5c6d65; font-size: 9.5pt; }
     .badge { display: inline-block; padding: 2px 8px; border-radius: 3px; background: #f3f7f3; border: 1px solid #a8c4b7; font-size: 8.5pt; font-weight: 600; color: #09383a; }
@@ -27,9 +29,12 @@
 </head>
 <body>
   <header>
-    <div>
-      <h1>{{ title }}</h1>
-      <p class="sub">{{ plant_name }} · {{ period_label }}</p>
+    <div class="brand-head">
+      {% include "brand/mark.svg" %}
+      <div>
+        <h1>{{ title }}</h1>
+        <p class="sub">{{ plant_name }} · {{ period_label }}</p>
+      </div>
     </div>
     <div><span class="badge">{{ meter_badge }}</span></div>
   </header>

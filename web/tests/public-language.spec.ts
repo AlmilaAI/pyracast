@@ -435,7 +435,6 @@ test("unpaired guides and calculators label the other-language home fallback and
         }
     }
 });
-
 test("explicit locale switches between /tr/iletisim/ and /contact/ override the opposite locale cookie", async ({
     request,
     page,
