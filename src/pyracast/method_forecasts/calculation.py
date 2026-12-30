@@ -6,6 +6,7 @@ from datetime import date
 from typing import Any
 
 from pyracast.forecast_method.contract import DatedLayout, FixedMount, SingleAxisMount
+from pyracast.forecast_method.levels import METER_LAG_DAYS
 from pyracast.plants.capacity import Row, covering
 from pyracast.plants.models import MountKind
 from pyracast.shared_correction.centre_version import CENTRE_VERSIONS, Fit, WithheldError
@@ -33,11 +34,14 @@ class Calculation:
     fit: Mapping[str, str] | None = None
     # Where the day also asked for the forecast at the level of the year.
     old_readings: OldReadings | None = None
+    # The newest day whose readings it learnt from, where that is a later one than
+    # `METER_LAG_DAYS` before the target day.
+    read_through: date | None = None
 
     @property
     def unpinned(self) -> Calculation:
         """As a day that no issue has recorded asks for it."""
-        return replace(self, fit=None, old_readings=None)
+        return replace(self, fit=None, old_readings=None, read_through=None)
 
     @property
     def is_known(self) -> bool:
@@ -51,12 +55,19 @@ class Calculation:
             raise WithheldError("unknown_fit")
         return fit
 
+    def lag_on(self, day: date) -> int:
+        if self.read_through is None:
+            return METER_LAG_DAYS
+        return (day - self.read_through).days
+
     def record(self, day: date) -> dict[str, object]:
         if not self.corrected:
             return {"corrected": False}
         record: dict[str, object] = {"corrected": True, "fit": self.fit_on(day).digests}
         if (old := self.old_readings) is not None:
             record["old_readings"] = {**vars(old), "last_read": old.last_read.isoformat()}
+        if self.read_through is not None:
+            record["read_through"] = self.read_through.isoformat()
         return record
 
 
@@ -75,4 +86,10 @@ def recorded_calculation(version: str, inputs: Mapping[str, Any]) -> Calculation
     if not recorded["corrected"]:
         return Calculation(version, corrected=False)
     old = _recorded_old_readings(recorded.get("old_readings"))
-    return Calculation(version, fit=recorded["fit"], old_readings=old)
+    through = recorded.get("read_through")
+    return Calculation(
+        version,
+        fit=recorded["fit"],
+        old_readings=old,
+        read_through=None if through is None else date.fromisoformat(through),
+    )

@@ -68,7 +68,6 @@ from .assemble import canonical_json
 from .gate import slot_day
 from .inputs import (
     RecordedCall,
-    meter_window,
     meter_window_end,
     pinned_ids,
     pins_reads,
@@ -489,15 +488,30 @@ def _overlaps(row: IncidentEvidence, start: datetime, end: datetime) -> bool:
     return row.starts_at < end and (row.ends_at is None or row.ends_at > start)
 
 
+def _recorded_read_through(inputs: Mapping[str, object]) -> date | None:
+    """None also where it is damaged: the call is then refused with whatever else it holds."""
+    calculation = inputs.get("calculation")
+    recorded = calculation.get("read_through") if isinstance(calculation, Mapping) else None
+    if not isinstance(recorded, str):
+        return None
+    try:
+        return date.fromisoformat(recorded)
+    except ValueError:
+        return None
+
+
 def recorded_meter_window_end(
     reference_at: datetime,
     inputs: Mapping[str, object],
     target_days: tuple[date, ...],
     zone: str,
 ) -> datetime:
-    """No later reading can have changed the call: the method learns up to `METER_LAG_DAYS` before
-    a target day, and only from hours that had ended when the readings were taken."""
+    """No later reading can have changed the call: the method learns up to the newest day that it
+    recorded, by default `METER_LAG_DAYS` before a target day, and only from hours that had ended
+    when the readings were taken."""
     max_meter_end, _ = local_day_bounds(min(target_days), zone)
+    if (read_through := _recorded_read_through(inputs)) is not None:
+        return min(max_meter_end, local_day_bounds(read_through, zone)[1])
     lag_end, _ = local_day_bounds(max(target_days) - timedelta(days=METER_LAG_DAYS - 1), zone)
     has_meter_cutoff = isinstance(inputs.get("meter_known_by"), str)
     read_until = (
@@ -648,12 +662,11 @@ def _baseline_incidents_for_call(
             revisions_by_pk=revisions_by_pk,
         )
     call = recorded_call(representative)
-    window = meter_window(call.site, call.meter_known_by)
     return select_incidents_from_revisions(
         revisions_by_incident,
         history_start_at,
         max(effective_meter_end, target_end_at),
-        window.cutoff,
+        call.window.cutoff,
     )
 
 
@@ -976,7 +989,7 @@ def _validate_call_evidence(call_issues: Sequence[MethodIssue]) -> tuple[Recorde
             raise ValueError("Recorded as_of has no UTC offset.")
         if call.meter_known_by is not None and call.meter_known_by.utcoffset() is None:
             raise ValueError("Recorded meter_known_by has no UTC offset.")
-        meter_window(call.site, call.meter_known_by)
+        _ = call.window
         validated.append(call)
     return tuple(validated)
 
