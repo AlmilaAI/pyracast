@@ -1674,6 +1674,10 @@ test("hero mount toggles, sunset label, and EN Write to us stay cleanly separate
     await page.setViewportSize({ width: 390, height: 844 });
     await page.goto("/");
     await page.evaluate(() => document.fonts.ready);
+    await expect(page.locator('[data-page="home"]')).toHaveAttribute(
+        "data-solar-ready",
+        "",
+    );
     await page.getByRole("slider").first().fill("770");
     await expect(page.getByRole("slider").first()).toHaveValue("770");
     const noonGap = await page.evaluate(() => {
