@@ -256,7 +256,7 @@ for (const language of ["en", "tr"] as const) {
         );
         await expect(layout.locator(".capacity-layout-group li")).toHaveText([
             tr
-                ? "Arazide (varsayılan), tek eksenli takipçi"
+                ? "Arazide (varsayılan), tek eksenli takip"
                 : "On the ground (assumed), single-axis tracking",
         ]);
         expect(await layout.textContent()).not.toContain("100%");

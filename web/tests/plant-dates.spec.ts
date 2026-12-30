@@ -35,7 +35,7 @@ const words = {
         next: "Devam et",
         roof: /Çatıda/,
         groundFixed: /Arazide, sabit/,
-        tracker: /Tek eksenli takipçi/,
+        tracker: /Tek eksenli takip/,
         notSure: /^Bilmiyorum$/,
         south: /^Güney$/,
         licensed: /^Lisanslı/,

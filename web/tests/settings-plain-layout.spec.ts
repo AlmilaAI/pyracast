@@ -440,7 +440,7 @@ for (const language of ["en", "tr"] as const)
             });
             await page.goto("/app/w/1/plants/11/settings/?view=configuration");
             const dual = page.getByRole("radio", {
-                name: tr ? "Çift eksenli takipçi" : "Dual-axis tracker",
+                name: tr ? "Çift eksenli takip" : "Dual-axis tracker",
             });
             await dual.check();
             await page

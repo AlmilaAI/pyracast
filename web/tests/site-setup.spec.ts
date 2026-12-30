@@ -1398,7 +1398,7 @@ const labels = {
         capacity: "Panel gücü (DC)",
         enterPower: "Güç girin (MW)",
         submit: "Onaya gönder",
-        mounting: /Tek eksenli takipçi/,
+        mounting: /Tek eksenli takip/,
         start: "Santral ne zaman üretime başladı?",
         requestChange: "Değiştir",
         submitRequest: "Onaya gönder",

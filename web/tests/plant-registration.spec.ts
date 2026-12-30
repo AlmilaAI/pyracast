@@ -599,10 +599,10 @@ for (const [language, mount, width] of [
             .getByLabel(
                 mount === "dual_axis"
                     ? tr
-                        ? /Çift eksenli takipçi/
+                        ? /Çift eksenli takip/
                         : /Dual-axis tracker/
                     : tr
-                      ? /Tek eksenli takipçi/
+                      ? /Tek eksenli takip/
                       : /Single-axis tracker/,
             )
             .check();
@@ -3418,7 +3418,7 @@ for (const language of ["en", "tr"] as const) {
             .getByRole("button", { name: tr ? "Devam et" : "Continue" })
             .click();
         await page
-            .getByLabel(tr ? /Tek eksenli takipçi/ : /Single-axis tracker/)
+            .getByLabel(tr ? /Tek eksenli takip/ : /Single-axis tracker/)
             .check();
         await page
             .getByRole("button", { name: tr ? "Devam et" : "Continue" })
@@ -3975,7 +3975,7 @@ for (const language of ["en", "tr"] as const) {
             .getByRole("button", { name: tr ? "Devam et" : "Continue" })
             .click();
         await page
-            .getByLabel(tr ? /Tek eksenli takipçi/ : /Single-axis tracker/)
+            .getByLabel(tr ? /Tek eksenli takip/ : /Single-axis tracker/)
             .check();
         await page
             .getByRole("button", { name: tr ? "Devam et" : "Continue" })
@@ -4690,7 +4690,7 @@ for (const language of ["en", "tr"] as const) {
             .click();
 
         await page
-            .getByLabel(tr ? "Tek eksenli takipçi" : "Single-axis tracker", {
+            .getByLabel(tr ? "Tek eksenli takip" : "Single-axis tracker", {
                 exact: true,
             })
             .check();

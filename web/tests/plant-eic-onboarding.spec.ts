@@ -531,7 +531,7 @@ for (const language of ["en", "tr"] as const) {
             .click();
         await page
             .getByRole("radio", {
-                name: tr ? "Tek eksenli takipçi" : "Single-axis tracker",
+                name: tr ? "Tek eksenli takip" : "Single-axis tracker",
             })
             .check();
         await page.getByRole("button", { name: tr ? "Tamam" : "Done" }).click();
@@ -550,7 +550,7 @@ for (const language of ["en", "tr"] as const) {
                     : "Change: How the panels stand",
             })
             .click();
-        const dualLabel = tr ? "Çift eksenli takipçi" : "Dual-axis tracker";
+        const dualLabel = tr ? "Çift eksenli takip" : "Dual-axis tracker";
         await page.getByRole("radio", { name: dualLabel }).check();
         await page.getByRole("button", { name: tr ? "Tamam" : "Done" }).click();
         await expect(

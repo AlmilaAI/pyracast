@@ -294,7 +294,7 @@ msgid "Does the plant hold a generation licence?"
 msgstr "Santralin üretim lisansı var mı?"
 
 msgid "Dual-axis tracker"
-msgstr "Çift eksenli takipçi"
+msgstr "Çift eksenli takip"
 
 msgid "Dual-axis tracking"
 msgstr "Çift eksenli takip"
@@ -1086,7 +1086,7 @@ msgid "Short"
 msgstr "Açık"
 
 msgid "Single-axis tracker"
-msgstr "Tek eksenli takipçi"
+msgstr "Tek eksenli takip"
 
 msgid "Single-axis tracking"
 msgstr "Tek eksenli takip"

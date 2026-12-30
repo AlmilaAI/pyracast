@@ -713,7 +713,7 @@ for (const [language, copy] of [
             latitude: "Enlem",
             longitude: "Boylam",
             continueBtn: "Devam et",
-            tracker: /Tek eksenli takipçi/,
+            tracker: /Tek eksenli takip/,
             panelCap: "Panel gücü (DC)",
             enterPower: "Güç girin (MW)",
             prodStart: "Santral ne zaman üretime başladı?",

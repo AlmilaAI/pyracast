@@ -418,7 +418,7 @@ for (const language of ["en", "tr"] as const) {
                 }),
             ).toHaveCount(1);
             await expect(capacity).toContainText(
-                tr ? "tek eksenli takipçi" : "single-axis tracking",
+                tr ? "tek eksenli takip" : "single-axis tracking",
             );
             await expect(capacity).toContainText(
                 tr ? "Arazide" : "On the ground",
