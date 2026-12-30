@@ -25,6 +25,32 @@ function compassLetters(locale: string): {
         : { n: "N", e: "E", s: "S", w: "W" };
 }
 
+function DualAxisDiagram() {
+    return (
+        <svg className={styles.diagram} viewBox="0 0 112 96" aria-hidden="true">
+            <path className={styles.ring} d="M52 44h8v34h-8z" />
+            <g transform="rotate(-20 56 38)">
+                <rect
+                    className={styles.panel}
+                    x="24"
+                    y="20"
+                    width="64"
+                    height="36"
+                    rx="3"
+                />
+                <path
+                    className={styles.axis}
+                    d="M24 38h64M40 20v36M56 20v36M72 20v36"
+                />
+            </g>
+            <path
+                className={styles.arrow}
+                d="M79 68a32 10 0 1 1-44 -1m-4 -4 6 4-3 7M93 13q17 19 4 41m-3 -8 3 8 8 -3"
+            />
+        </svg>
+    );
+}
+
 function TrackerDiagram({ locale }: { locale: string }) {
     const c = compassLetters(locale);
     return (
@@ -207,6 +233,8 @@ export function MountingVisual({
 
     if (mountCard === "tracker") {
         detail = t("mountingVisualTracker");
+    } else if (mountCard === "dual_axis") {
+        detail = "";
     } else if (mountCard === "other") {
         detail = mountOther.trim() || t("otherMountForecastNotice");
     } else if (direction === "east_west") {
@@ -230,14 +258,16 @@ export function MountingVisual({
 
     return (
         <div className={styles.card}>
-            {mountCard === "tracker" ? (
+            {mountCard === "dual_axis" ? (
+                <DualAxisDiagram />
+            ) : mountCard === "tracker" ? (
                 <TrackerDiagram locale={locale} />
             ) : mountCard === "roof" || mountCard === "ground_fixed" ? (
                 <FixedCompassDiagram direction={direction} locale={locale} />
             ) : null}
             <div className={styles.body}>
                 <p className={styles.title}>{title}</p>
-                <p className={styles.detail}>{detail}</p>
+                {detail && <p className={styles.detail}>{detail}</p>}
             </div>
         </div>
     );

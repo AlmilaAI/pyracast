@@ -15844,9 +15844,15 @@
                 ]
             },
             "MountCardEnum": {
-                "enum": ["roof", "ground_fixed", "tracker", "other"],
+                "enum": [
+                    "roof",
+                    "ground_fixed",
+                    "tracker",
+                    "dual_axis",
+                    "other"
+                ],
                 "type": "string",
-                "description": "* `roof` - On a roof\n* `ground_fixed` - On land, fixed\n* `tracker` - On land, sun-tracking\n* `other` - Something else"
+                "description": "* `roof` - On a roof\n* `ground_fixed` - On land, fixed\n* `tracker` - Single-axis tracker\n* `dual_axis` - Dual-axis tracker\n* `other` - Something else"
             },
             "MountKindEnum": {
                 "enum": ["fixed", "single_axis", "dual_axis", "other"],
@@ -15854,9 +15860,9 @@
                 "description": "* `fixed` - Fixed\n* `single_axis` - Single-axis tracker\n* `dual_axis` - Dual-axis tracker\n* `other` - Other"
             },
             "MountingTypeEnum": {
-                "enum": ["fixed", "tracking"],
+                "enum": ["fixed", "tracking", "dual_axis"],
                 "type": "string",
-                "description": "* `fixed` - Fixed\n* `tracking` - Single-axis tracking"
+                "description": "* `fixed` - Fixed\n* `tracking` - Single-axis tracker\n* `dual_axis` - Dual-axis tracker"
             },
             "NeedsReviewPlantCodeProposalOutput": {
                 "type": "object",
@@ -20134,6 +20140,12 @@
                     "measurement_basis_source": {
                         "$ref": "#/components/schemas/ValueSourceEnum"
                     },
+                    "dual_axis_max_tilt": {
+                        "type": "number",
+                        "format": "double",
+                        "readOnly": true,
+                        "nullable": true
+                    },
                     "directions": {
                         "type": "array",
                         "items": {
@@ -20223,6 +20235,7 @@
                     "arrays",
                     "assumed_inverter_capacity_mw",
                     "directions",
+                    "dual_axis_max_tilt",
                     "export_limit_mw",
                     "forecast_reasons",
                     "grid_level",

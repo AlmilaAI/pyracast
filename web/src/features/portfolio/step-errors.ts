@@ -48,6 +48,7 @@ function mountErrors(answers: DraftAnswers): StepErrors {
                 ? {}
                 : { mount_other: "writeOneSentence" };
         case "tracker":
+        case "dual_axis":
             return {};
     }
 }

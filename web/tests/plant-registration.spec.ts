@@ -31,7 +31,7 @@ type PreviewPayload = {
     name: string;
     latitude: number;
     longitude: number;
-    mount_card: "roof" | "ground_fixed" | "tracker" | "other";
+    mount_card: "roof" | "ground_fixed" | "tracker" | "dual_axis" | "other";
     direction?: string | null;
     mount_other?: string | null;
     licence_choice: "licensed" | "unlicensed_own_site" | "unlicensed_all_grid";
@@ -84,20 +84,23 @@ function buildMockPreview(body: PreviewPayload) {
         (body.array_overrides ?? []).map((item) => [item.position, item]),
     );
 
+    const dual = body.mount_card === "dual_axis";
     const arrays =
-        body.mount_card === "tracker"
+        body.mount_card === "tracker" || dual
             ? [
                   {
                       position: 1,
                       dc_share: "1.000000",
                       placement: "ground" as const,
-                      mount: "single_axis" as const,
+                      mount: dual
+                          ? ("dual_axis" as const)
+                          : ("single_axis" as const),
                       tilt: null,
                       azimuth: null,
-                      axis_azimuth: 180,
-                      gcr: 0.45,
-                      max_angle: 55,
-                      backtrack: true,
+                      axis_azimuth: dual ? null : 180,
+                      gcr: dual ? null : 0.45,
+                      max_angle: dual ? null : 55,
+                      backtrack: dual ? null : true,
                       other_description: "",
                       bifacial: null,
                       bifaciality: null,
@@ -105,10 +108,14 @@ function buildMockPreview(body: PreviewPayload) {
                       thermal_class: "freestanding" as const,
                       field_sources: {
                           placement: "assumed" as const,
-                          axis_azimuth: "assumed" as const,
-                          gcr: "assumed" as const,
-                          max_angle: "assumed" as const,
-                          backtrack: "assumed" as const,
+                          ...(dual
+                              ? {}
+                              : {
+                                    axis_azimuth: "assumed" as const,
+                                    gcr: "assumed" as const,
+                                    max_angle: "assumed" as const,
+                                    backtrack: "assumed" as const,
+                                }),
                           gamma_pdc: "assumed" as const,
                           thermal_class: "assumed" as const,
                       },
@@ -276,6 +283,7 @@ function buildMockPreview(body: PreviewPayload) {
         measurement_basis,
         measurement_basis_source: "assumed",
         directions: previewDirections,
+        dual_axis_max_tilt: dual ? 60 : null,
         arrays,
         inverter_capacity_mw,
         inverter_capacity_source,
@@ -326,7 +334,11 @@ function buildCreatedSite(body: PreviewPayload, siteId = 42, plantId = 52) {
                 inverter_capacity_mw: preview.inverter_capacity_mw,
                 measurement_basis: preview.measurement_basis,
                 mounting_type:
-                    body.mount_card === "tracker" ? "tracking" : null,
+                    body.mount_card === "tracker"
+                        ? "tracking"
+                        : body.mount_card === "dual_axis"
+                          ? "dual_axis"
+                          : null,
                 forecast_reasons: [
                     ...preview.forecast_reasons.map((reason) =>
                         reason.remedy === "production_file"
@@ -501,18 +513,26 @@ async function setupRegistrationMock(
     };
 }
 
-for (const language of ["en", "tr"] as const) {
+for (const [language, mount, width] of [
+    ["en", "tracker", 390],
+    ["tr", "tracker", 390],
+    ["en", "dual_axis", 390],
+    ["tr", "dual_axis", 390],
+    ["en", "dual_axis", 1440],
+    ["tr", "dual_axis", 1440],
+] as const) {
     const tr = language === "tr";
-
-    test(`licensed tracker completes in 9 answers with plain wording and read-only tracker values (${language})`, async ({
+    test(`licensed ${mount} completes in 9 answers with read-only tracker values (${language}, ${width})`, async ({
         page,
     }) => {
         const calls = await setupRegistrationMock(page, { language });
-        await page.setViewportSize({ width: 390, height: 844 });
+        await page.setViewportSize({ width, height: 844 });
         await page.goto("/app/");
 
         await page
-            .getByRole("button", { name: tr ? "Santral ekle" : "Add plant" })
+            .getByRole("button", {
+                name: tr ? "Santral ekle" : "Add plant",
+            })
             .click();
         await page
             .getByRole("button", {
@@ -545,7 +565,10 @@ for (const language of ["en", "tr"] as const) {
 
         // Going back to edit name without changing coordinates does NOT re-call location-check.
         await page
-            .getByRole("button", { name: tr ? "Geri" : "Back", exact: true })
+            .getByRole("button", {
+                name: tr ? "Geri" : "Back",
+                exact: true,
+            })
             .click();
         await page
             .getByLabel(tr ? "Santral adı" : "Plant name", { exact: true })
@@ -560,11 +583,12 @@ for (const language of ["en", "tr"] as const) {
             page.getByText(tr ? "Adım 2/5" : "Step 2 of 5"),
         ).toBeVisible();
         const mountRadios = page.locator('input[name="mount_card"]');
-        await expect(mountRadios).toHaveCount(4);
+        await expect(mountRadios).toHaveCount(5);
         await expect(mountRadios.nth(0)).toHaveValue("roof");
         await expect(mountRadios.nth(1)).toHaveValue("ground_fixed");
         await expect(mountRadios.nth(2)).toHaveValue("tracker");
-        await expect(mountRadios.nth(3)).toHaveValue("other");
+        await expect(mountRadios.nth(3)).toHaveValue("dual_axis");
+        await expect(mountRadios.nth(4)).toHaveValue("other");
         await expect(
             page.getByLabel(tr ? /Çatıda/ : /On a roof/),
         ).toBeVisible();
@@ -573,7 +597,13 @@ for (const language of ["en", "tr"] as const) {
         ).toBeVisible();
         await page
             .getByLabel(
-                tr ? /Arazide, güneşi izleyen/ : /On land, sun-tracking/,
+                mount === "dual_axis"
+                    ? tr
+                        ? /Çift eksenli takip/
+                        : /Dual-axis tracker/
+                    : tr
+                      ? /Tek eksenli takip/
+                      : /Single-axis tracker/,
             )
             .check();
         await page
@@ -636,14 +666,28 @@ for (const language of ["en", "tr"] as const) {
         await page
             .getByText(tr ? "Teknik varsayımlar" : "Technical assumptions")
             .click();
-        await expect(
-            page.getByText(
-                tr ? "Zemin kaplama oranı %45" : "Ground coverage ratio 45%",
-            ),
-        ).toBeVisible();
-        await expect(
-            page.getByText(tr ? "Eksen: kuzey-güney" : "Axis: north-south"),
-        ).toBeVisible();
+        if (mount === "dual_axis") {
+            await expect(
+                page.getByText(tr ? "Eğim aralığı 0–60°" : "Tilt range 0–60°"),
+            ).toBeVisible();
+            await expect(
+                page.getByText(/Ground coverage ratio|Zemin kaplama oranı/),
+            ).toHaveCount(0);
+            await expect(
+                page.getByText(/Axis: north-south|Eksen: kuzey-güney/),
+            ).toHaveCount(0);
+        } else {
+            await expect(
+                page.getByText(
+                    tr
+                        ? "Zemin kaplama oranı %45"
+                        : "Ground coverage ratio 45%",
+                ),
+            ).toBeVisible();
+            await expect(
+                page.getByText(tr ? "Eksen: kuzey-güney" : "Axis: north-south"),
+            ).toBeVisible();
+        }
         await expect(
             page.getByText(
                 tr
@@ -691,11 +735,15 @@ for (const language of ["en", "tr"] as const) {
             })
             .click();
         expect(calls.createdPayloads).toHaveLength(1);
-        expect(calls.createdPayloads[0]?.mount_card).toBe("tracker");
+        expect(calls.createdPayloads[0]?.mount_card).toBe(mount);
+        expect(calls.createdPayloads[0]?.direction).toBeUndefined();
+        expect(calls.createdPayloads[0]?.array_overrides).toBeUndefined();
         expect(calls.createdPayloads[0]?.licence_choice).toBe("licensed");
         expect(calls.createdPayloads[0]?.seller).toBe("self");
     });
-
+}
+for (const language of ["en", "tr"] as const) {
+    const tr = language === "tr";
     test(`served unlicensed east-west roof with own site first completes in 10 answers with no refusal notice (${language})`, async ({
         page,
     }) => {
@@ -1327,7 +1375,7 @@ test("refused field opens its step, failed send keeps answers, and stored site e
         "Stored Ridge",
     );
 
-    await page.getByLabel(/On land, sun-tracking/).check();
+    await page.getByLabel(/Single-axis tracker/).check();
     await page.getByRole("button", { name: "Continue" }).click();
     await page
         .getByLabel(/Unlicensed, all its energy goes to the grid/)
@@ -1690,7 +1738,7 @@ test("a missing market code has one Add action after sending", async ({
     await page.getByLabel("Longitude (°)").fill("33.1");
     await page.getByLabel("Plant name", { exact: true }).fill("Licensed NoEIC");
     await page.getByRole("button", { name: "Continue" }).click();
-    await page.getByLabel(/On land, sun-tracking/).check();
+    await page.getByLabel(/Single-axis tracker/).check();
     await page.getByRole("button", { name: "Continue" }).click();
     await page.getByLabel(/^Licensed/).check();
     await page.getByLabel(/The plant's own company/).check();
@@ -1737,7 +1785,7 @@ test("a stored power with two readings returns to its step and sends the one cho
     await page.getByLabel("Longitude (°)").fill("33.1");
     await page.getByLabel("Plant name", { exact: true }).fill("Two Readings");
     await page.getByRole("button", { name: "Continue" }).click();
-    await page.getByLabel(/On land, sun-tracking/).check();
+    await page.getByLabel(/Single-axis tracker/).check();
     await page.getByRole("button", { name: "Continue" }).click();
     await page.getByLabel(/^Licensed/).check();
     await page.getByLabel(/The plant's own company/).check();
@@ -2035,7 +2083,7 @@ test("wizard validation, warnings, east-west share override, preview 400 jump, s
         .getByRole("button", { name: "Change: How is the plant built?" })
         .click();
     customAxis = 90;
-    await page.getByLabel(/On land, sun-tracking/).check();
+    await page.getByLabel(/Single-axis tracker/).check();
     await page.getByRole("button", { name: "Continue" }).click();
     await page.locator("details.review-technical-details summary").click();
     await expect(page.getByText("Axis: 90° from north")).toBeVisible();
@@ -2299,7 +2347,7 @@ test("unknown agreement or licence power names the administrator's question once
         .getByLabel("Plant name", { exact: true })
         .fill("Unknown Agreement");
     await page.getByRole("button", { name: "Continue" }).click();
-    await page.getByLabel(/On land, sun-tracking/).check();
+    await page.getByLabel(/Single-axis tracker/).check();
     await page.getByRole("button", { name: "Continue" }).click();
     await page
         .getByLabel(/Unlicensed, all its energy goes to the grid/)
@@ -2496,7 +2544,7 @@ test("changing mount card from roof to tracker from Review keeps kW and sends me
     await page
         .getByRole("button", { name: "Change: How is the plant built?" })
         .click();
-    await page.getByLabel(/On land, sun-tracking/).check();
+    await page.getByLabel(/Single-axis tracker/).check();
     await page.getByRole("button", { name: "Continue" }).click();
     await expect(page.getByText("800\u00a0kWp")).toBeVisible();
     await expect(page.getByText("600\u00a0kW", { exact: true })).toBeVisible();
@@ -2594,7 +2642,7 @@ test("starting over resets power fields so choosing roof preselects kW again", a
     await page.getByLabel("Longitude (°)").fill("33.0");
     await page.getByLabel("Plant name", { exact: true }).fill("Reset Check");
     await page.getByRole("button", { name: "Continue" }).click();
-    await page.getByLabel(/On land, sun-tracking/).check();
+    await page.getByLabel(/Single-axis tracker/).check();
     await page.getByRole("button", { name: "Continue" }).click();
     await page
         .getByLabel(/Unlicensed, all its energy goes to the grid/)
@@ -2773,7 +2821,7 @@ test("stored site arrival survives a slow POST overtaken by a background sites r
 
     await page.setViewportSize({ width: 390, height: 844 });
     await page.goto("/app/w/1/plants/77/");
-    await page.getByLabel(/On land, sun-tracking/).check();
+    await page.getByLabel(/Single-axis tracker/).check();
     await page.getByRole("button", { name: "Continue" }).click();
     await page
         .getByLabel(/Unlicensed, all its energy goes to the grid/)
@@ -2844,7 +2892,7 @@ test("new plant arrival survives a full-document navigation after a dismissed le
     });
     expect(prevented).toBe(true);
 
-    await page.getByLabel(/On land, sun-tracking/).check();
+    await page.getByLabel(/Single-axis tracker/).check();
     await page.getByRole("button", { name: "Continue" }).click();
     await page
         .getByLabel(/Unlicensed, all its energy goes to the grid/)
@@ -3025,7 +3073,7 @@ test("abandoned arrival marker clears after failed refresh navigation and does n
         .getByLabel("Plant name", { exact: true })
         .fill("Abandoned Arrival");
     await page.getByRole("button", { name: "Continue" }).click();
-    await page.getByLabel(/On land, sun-tracking/).check();
+    await page.getByLabel(/Single-axis tracker/).check();
     await page.getByRole("button", { name: "Continue" }).click();
     await page
         .getByLabel(/Unlicensed, all its energy goes to the grid/)
@@ -3134,7 +3182,7 @@ test("refused stored-site submission clears its arrival marker", async ({
     );
 
     await page.goto("/app/w/1/plants/77/");
-    await page.getByLabel(/On land, sun-tracking/).check();
+    await page.getByLabel(/Single-axis tracker/).check();
     await page.getByRole("button", { name: "Continue" }).click();
     await page
         .getByLabel(/Unlicensed, all its energy goes to the grid/)
@@ -3370,9 +3418,7 @@ for (const language of ["en", "tr"] as const) {
             .getByRole("button", { name: tr ? "Devam et" : "Continue" })
             .click();
         await page
-            .getByLabel(
-                tr ? /Arazide, güneşi izleyen/ : /On land, sun-tracking/,
-            )
+            .getByLabel(tr ? /Tek eksenli takip/ : /Single-axis tracker/)
             .check();
         await page
             .getByRole("button", { name: tr ? "Devam et" : "Continue" })
@@ -3929,9 +3975,7 @@ for (const language of ["en", "tr"] as const) {
             .getByRole("button", { name: tr ? "Devam et" : "Continue" })
             .click();
         await page
-            .getByLabel(
-                tr ? /Arazide, güneşi izleyen/ : /On land, sun-tracking/,
-            )
+            .getByLabel(tr ? /Tek eksenli takip/ : /Single-axis tracker/)
             .check();
         await page
             .getByRole("button", { name: tr ? "Devam et" : "Continue" })
@@ -4049,7 +4093,7 @@ test("unlicensed 14 MW land plant typed in MW keeps MWp on Review and switches t
         .fill("Konya Unlicensed Land");
     await page.getByRole("button", { name: "Continue" }).click();
 
-    await page.getByLabel(/On land, sun-tracking/).check();
+    await page.getByLabel(/Single-axis tracker/).check();
     await page.getByRole("button", { name: "Continue" }).click();
 
     await page
@@ -4646,10 +4690,9 @@ for (const language of ["en", "tr"] as const) {
             .click();
 
         await page
-            .getByLabel(
-                tr ? "Arazide, güneşi izleyen" : "On land, sun-tracking",
-                { exact: true },
-            )
+            .getByLabel(tr ? "Tek eksenli takip" : "Single-axis tracker", {
+                exact: true,
+            })
             .check();
         await page
             .getByRole("button", { name: tr ? "Devam" : "Continue" })
@@ -4772,7 +4815,7 @@ test("tracker details omit ground coverage and axis absent from the preview", as
     await page
         .getByRole("button", { name: "Change: How is the plant built?" })
         .click();
-    await page.getByLabel(/On land, sun-tracking/).check();
+    await page.getByLabel(/Single-axis tracker/).check();
     await page.getByRole("button", { name: "Continue" }).click();
     await page.getByText("Technical assumptions").click();
     const details = page.locator(".review-assumptions-list");

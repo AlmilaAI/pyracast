@@ -152,18 +152,32 @@ def _assert_coherent_quarter_payload(
             assert q_row["mean_power_mw"] == 4.0 * q_energy
 
 
+@pytest.mark.parametrize("dual", [False, True])
 def test_method_issuance_writes_coherent_quarters_across_dated_layout_change_and_partial_outage(
     morning: Morning,
+    *,
+    dual: bool,
 ) -> None:
     configuration = morning.plant.current_configuration
     assert configuration is not None
 
-    # Dated layout transition on TOMORROW: east-facing through TODAY, west-facing from TOMORROW.
+    from dataclasses import replace
+
+    from pyracast.plants.capacity import assumed_array_for_mounting
+
+    tomorrow_arrays = (
+        (
+            replace(assumed_array_for_mounting("dual_axis"), dc_share=Decimal("0.25")),
+            replace(WEST_FIXED[0], dc_share=Decimal("0.75")),
+        )
+        if dual
+        else WEST_FIXED
+    )
     record_capacity(
         morning.plant,
         (
             Row(1, HISTORY_FROM, 70.0, 92.0, arrays=EAST_FIXED),
-            Row(2, TOMORROW, 76.0, 100.0, arrays=WEST_FIXED),
+            Row(2, TOMORROW, 76.0, 100.0, arrays=tomorrow_arrays),
         ),
         actor=morning.system.admin,
         origin=CapacityOrigin.PLATFORM,
@@ -207,16 +221,22 @@ def test_method_issuance_writes_coherent_quarters_across_dated_layout_change_and
         assert set(row.outage_scenarios) == {"15", "60"}
         _assert_coherent_quarter_payload(row.payloads["60"], row.payloads["15"], cap_mw=cap)
 
-    # Confirm TOMORROW used the west-facing layout effective on TOMORROW rather than TODAY's east.
-    today_payloads = by_day[TODAY].payloads
-    tomorrow_payloads = by_day[TOMORROW].payloads
-    assert today_payloads is not None
-    assert tomorrow_payloads is not None
-    today_h11 = today_payloads["15"]["intervals"][4 * 11 : 4 * 12]
-    tomorrow_h11 = tomorrow_payloads["15"]["intervals"][4 * 11 : 4 * 12]
-    # East-facing peaks earlier (declining across hour 11); west-facing ramps upward across hour 11.
-    assert today_h11[0]["energy_mwh"] > today_h11[3]["energy_mwh"]
-    assert tomorrow_h11[3]["energy_mwh"] > tomorrow_h11[0]["energy_mwh"]
+    if dual:
+        assert by_day[TOMORROW].inputs["calculation"] == {"corrected": False}
+        assert by_day[TOMORROW].diagnostics["correction_withheld"] == "dual_axis"
+        assert "centre_runs" not in by_day[TOMORROW].inputs
+        assert "reserve_for" not in by_day[TOMORROW].diagnostics
+        assert by_day[TODAY].diagnostics["correction_withheld"] == "no_correction_served"
+    else:
+        today_payloads = by_day[TODAY].payloads
+        tomorrow_payloads = by_day[TOMORROW].payloads
+        assert today_payloads is not None
+        assert tomorrow_payloads is not None
+        today_h11 = today_payloads["15"]["intervals"][4 * 11 : 4 * 12]
+        tomorrow_h11 = tomorrow_payloads["15"]["intervals"][4 * 11 : 4 * 12]
+        # East peaks earlier, while west ramps upward across hour 11.
+        assert today_h11[0]["energy_mwh"] > today_h11[3]["energy_mwh"]
+        assert tomorrow_h11[3]["energy_mwh"] > tomorrow_h11[0]["energy_mwh"]
 
     # Idempotent retry preserves identical rows.
     deliver_method_issue(job.pk)

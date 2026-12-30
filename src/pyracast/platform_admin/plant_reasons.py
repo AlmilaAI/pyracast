@@ -34,7 +34,7 @@ from pyracast.notifications.event_messages import Step, awaited_step
 from pyracast.notifications.models import ReminderSchedule
 from pyracast.orchestration.delivery_health import Window, check, listed
 from pyracast.plants.capacity import local_day
-from pyracast.plants.models import MethodIssueStatus, MountKind, Plant
+from pyracast.plants.models import MethodIssueStatus, Plant
 from pyracast.platform_admin.health import PRESENTATION
 
 if TYPE_CHECKING:
@@ -127,8 +127,6 @@ def _history_text(progress: HistoryProgress) -> str:
 def _layout_texts(reason: ForecastReason) -> tuple[str, ...]:
     code = ForecastWaitCode
     if reason.code == code.UNSUPPORTED_MOUNTING:
-        if reason.mount_kind == MountKind.DUAL_AXIS:
-            return (_("Dual-axis tracker is not modelled yet."),)
         if reason.other_description:
             return (
                 _("Mount not modelled: %(description)s")

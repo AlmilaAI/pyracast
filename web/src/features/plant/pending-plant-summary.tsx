@@ -105,11 +105,13 @@ export function PendingPlantSummary({
     const mountDescription = (): ReactNode => {
         if (!a0) return layout("notSetYet");
         const cardOf = ({ mount, placement }: (typeof arrays)[number]) =>
-            mount === "single_axis" || mount === "fixed"
-                ? onboarding(
-                      `mountCard.${mount === "fixed" ? (placement === "roof" ? "roof" : "ground_fixed") : "tracker"}`,
-                  )
-                : capitalizeValue(layout(`mount.${mount}`), locale);
+            mount === "dual_axis"
+                ? onboarding("mountCard.dual_axis")
+                : mount === "single_axis" || mount === "fixed"
+                  ? onboarding(
+                        `mountCard.${mount === "fixed" ? (placement === "roof" ? "roof" : "ground_fixed") : "tracker"}`,
+                    )
+                  : capitalizeValue(layout(`mount.${mount}`), locale);
         if (a0.mount === "other")
             return `${onboarding("mountCard.other")}${a0.other_description ? `: ${a0.other_description}` : ""}`;
         if (isEastWest)

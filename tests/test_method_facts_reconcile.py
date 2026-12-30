@@ -411,10 +411,13 @@ def test_reconcile_enforces_eligibility_unqualified_zone_isolation_live_priority
     assert not any('FROM "hosted_weather_hostedrun"' in item["sql"] for item in queries)
     assert not PlantMethodFacts.objects.exists()
 
-    # Quiet pass writes only tenant B's eligible plant.
+    # Eligible sites in two workspaces share the same weather cell.
     now = QUIET_NOW
     _run_phase("reconcile", now)
-    assert list(PlantMethodFacts.objects.values_list("plant_id", flat=True)) == [eligible_b.pk]
+    assert set(PlantMethodFacts.objects.values_list("plant_id", flat=True)) == {
+        eligible_b.pk,
+        dual_axis.pk,
+    }
     for excluded in (
         pending,
         rejected,
@@ -423,7 +426,6 @@ def test_reconcile_enforces_eligibility_unqualified_zone_isolation_live_priority
         trashed,
         berlin,
         fixed_assumed,
-        dual_axis,
         storage_plant,
     ):
         assert not PlantMethodFacts.objects.filter(plant=excluded).exists()

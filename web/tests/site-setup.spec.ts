@@ -580,7 +580,7 @@ test("the mount step with its cards fits a phone width under the fallback font",
     );
     await openWizard(page);
     await page.getByRole("button", { name: "Continue", exact: true }).click();
-    await expect(page.getByLabel(/On land, sun-tracking/)).toBeVisible();
+    await expect(page.getByLabel(/Single-axis tracker/)).toBeVisible();
     for (const width of [320, 390]) {
         await page.setViewportSize({ width, height: 844 });
         for (const font of [null, fallbackFont])
@@ -1057,7 +1057,7 @@ for (const role of ["admin", "viewer"] as const)
     });
 
 async function fillDeclaration(root: Page | Locator) {
-    await root.getByLabel(/On land, sun-tracking/).check();
+    await root.getByLabel(/Single-axis tracker/).check();
     await root.getByRole("button", { name: "Continue", exact: true }).click();
     await root.getByLabel(/^Licensed/).check();
     await root.getByLabel(/The plant's own company/).check();
@@ -1381,7 +1381,7 @@ const labels = {
         capacity: "Panel power (DC)",
         enterPower: "Enter power (MW)",
         submit: "Send for approval",
-        mounting: /On land, sun-tracking/,
+        mounting: /Single-axis tracker/,
         start: "When did the plant start producing?",
         requestChange: "Change",
         submitRequest: "Send for approval",
@@ -1398,7 +1398,7 @@ const labels = {
         capacity: "Panel gücü (DC)",
         enterPower: "Güç girin (MW)",
         submit: "Onaya gönder",
-        mounting: /Arazide, güneşi izleyen/,
+        mounting: /Tek eksenli takip/,
         start: "Santral ne zaman üretime başladı?",
         requestChange: "Değiştir",
         submitRequest: "Onaya gönder",

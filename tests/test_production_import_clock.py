@@ -158,6 +158,15 @@ def test_a_correct_file_of_a_plant_facing_any_side_is_accepted(
     assert not WARNINGS & set(review["warnings"])
 
 
+def test_dual_axis_is_a_known_orientation_for_clock_review() -> None:
+    declared = (CapacityArray(Decimal(1), "ground", "dual_axis"),)
+    review = reviewed(SOUTH, JUNE, stated=declared).review
+    assert "refusal_code" not in review
+    assert not WARNINGS & set(review["warnings"])
+    shifted = reviewed(SOUTH, JUNE, stated=declared, logger="Etc/GMT-2")
+    assert shifted.review["refusal_code"] == "sun_offset_exceeded"
+
+
 def test_a_year_of_a_south_west_plant_is_not_advised_the_wrong_edge() -> None:
     review = reviewed((panels(240, 30),), YEAR).review
     assert "refusal_code" not in review
@@ -177,7 +186,7 @@ def test_a_clock_an_hour_off_is_found_on_panels_that_face_one_side() -> None:
         (),
         (panels(180, 30, assumed=True),),
         (CapacityArray(Decimal(1), "roof", "fixed", tilt=30),),
-        (CapacityArray(Decimal(1), "ground", "dual_axis"),),
+        (CapacityArray(Decimal(1), "ground", "other", other_description="Seasonal"),),
     ],
 )
 def test_an_unknown_direction_is_warned_about_but_not_refused(

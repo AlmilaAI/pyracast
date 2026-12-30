@@ -2,7 +2,7 @@ import argparse
 import hashlib
 import json
 import platform
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from importlib import import_module
 from pathlib import Path
@@ -15,9 +15,11 @@ from pyracast.forecast_method import chain, irradiance, sun
 from pyracast.forecast_method.chain import ArrayInService, LayoutInService
 from pyracast.forecast_method.contract import (
     BoolArray,
+    DualAxisMount,
     FixedMount,
     FloatArray,
     HourlyWeather,
+    Mount,
     PanelArray,
     SingleAxisMount,
     Site,
@@ -104,7 +106,7 @@ def _clear_reference(pvlib: ModuleType, site: Site, sky: Any, extra: FloatArray)
     return pvlib.clearsky.ineichen(
         sky["apparent_zenith"],
         absolute,
-        chain.LINKE_TURBIDITY,
+        3.0,
         altitude=site.altitude_m,
         dni_extra=extra,
     ).fillna(0.0)
@@ -148,7 +150,7 @@ def _reference_effective(
 
 
 def _pvlib_orientation(
-    pvlib: ModuleType, mount: FixedMount | SingleAxisMount, zenith: Any, azimuth: Any
+    pvlib: ModuleType, mount: Mount, zenith: Any, azimuth: Any
 ) -> tuple[FloatArray, FloatArray, FloatArray | None]:
     if isinstance(mount, FixedMount):
         orientation = pvlib.pvsystem.FixedMount(mount.tilt, mount.azimuth).get_orientation(
@@ -160,6 +162,8 @@ def _pvlib_orientation(
             np.full(shape, float(orientation["surface_azimuth"])),
             None,
         )
+    if not isinstance(mount, SingleAxisMount):
+        raise ValueError("Golden fixtures cover fixed and horizontal single-axis arrays")
     orientation = pvlib.tracking.singleaxis(
         zenith,
         azimuth,
@@ -452,7 +456,7 @@ def _serialize_array(array: PanelArray) -> dict[str, object]:
             "tilt": array.mount.tilt,
             "azimuth": array.mount.azimuth,
         }
-    else:
+    elif isinstance(array.mount, SingleAxisMount):
         mount_fields = {
             "mount": "single_axis",
             "axis_azimuth": array.mount.axis_azimuth,
@@ -460,6 +464,8 @@ def _serialize_array(array: PanelArray) -> dict[str, object]:
             "max_angle": array.mount.max_angle,
             "backtrack": array.mount.backtrack,
         }
+    else:
+        raise ValueError("Mount is outside the frozen layout fixtures")
     return {
         "dc_share": array.dc_share,
         **mount_fields,
@@ -557,6 +563,128 @@ def _write_layout_golden(pvlib: ModuleType, chain_cases: list[dict[str, Any]]) -
     )
 
 
+def _dual_orientation(position: Any) -> tuple[FloatArray, FloatArray]:
+    zenith = position["apparent_zenith"]
+    tilt = zenith.clip(upper=60).where(zenith < 90, 0)
+    heading = position["azimuth"].where(tilt > 0, 90)
+    return np.asarray(tilt), np.asarray(heading)
+
+
+def _dual_reference(
+    pvlib: ModuleType, position: Any, extra: Any, light: Components
+) -> dict[str, FloatArray]:
+    angles = (*_dual_orientation(position), position["apparent_zenith"], position["azimuth"])
+    poa = pvlib.irradiance.get_total_irradiance(
+        *angles,
+        dni=light.dni,
+        ghi=light.ghi,
+        dhi=light.dhi,
+        dni_extra=extra,
+        model="perez",
+        albedo=0.20,
+    ).fillna(0.0)
+    iam = pvlib.iam.physical(pvlib.irradiance.aoi(*angles), n=1.526)
+    diffuse = poa["poa_sky_diffuse"] + poa["poa_ground_diffuse"]
+    effective = poa["poa_direct"] * iam + 0.96 * diffuse
+    cell = pvlib.temperature.pvsyst_cell(effective, 12.0, 1.0, u_c=29.0, u_v=0.0)
+    power = pvlib.pvsystem.pvwatts_dc(effective, cell, 1.0, -0.0035)
+    return {
+        "global": np.asarray(poa["poa_direct"] + diffuse),
+        "effective": np.asarray(effective),
+        "energy": np.asarray(power.clip(lower=0)),
+    }
+
+
+def _dual_hours(
+    site: Site, weather: HourlyWeather, array: PanelArray, *, clear: bool
+) -> dict[str, FloatArray]:
+    dc = np.ones(weather.starts.size)
+    layouts = (LayoutInService(slice(0, dc.size), (ArrayInService(array, dc),)),)
+    power = chain.hourly_chain(site, layouts, weather)
+    sky = chain.hour_sky(site, weather)
+    angles = irradiance.mount_plane(array.mount, sky.position.apparent_zenith, sky.position.azimuth)
+    light = sky.clear if clear else sky.shaped
+    beam = np.maximum(light.dni * angles.projection, 0)
+    diffuse = irradiance._perez(angles, light, sky.extra)
+    ground = light.ghi * irradiance.ALBEDO * (1 - angles.cos_tilt) / 2
+    return {
+        "global": (beam + diffuse + ground).mean(axis=1),
+        "effective": irradiance.effective_irradiance(angles, light, sky.extra).mean(axis=1),
+        "energy": (power.clear_mw if clear else power.power_mw).sum(axis=1) / 6,
+    }
+
+
+def _dual_year(pvlib: ModuleType, name: str, site: Site) -> None:
+    starts = np.arange("2025-01-01", "2026-01-01", dtype="datetime64[h]").astype("datetime64[s]")
+    minutes = np.arange(5, 60, 10) * np.timedelta64(1, "m")
+    times = starts[:, None] + minutes
+    position = _position(pvlib, site, times)
+    tilt, heading = _dual_orientation(position)
+    solar = sun.solar_positions(site, times.ravel(), 12.0)
+    plane = irradiance.mount_plane(DualAxisMount(), solar.apparent_zenith, solar.azimuth)
+    _compare(plane.tilt, tilt, PORT_ATOL, f"{name} dual tilt")
+    _compare_azimuth(plane.azimuth, heading, f"{name} dual azimuth")
+    print(f"{name} dual plane n={tilt.size} parked={np.count_nonzero(tilt == 0)}")
+    extra = pvlib.irradiance.get_extra_radiation(position.index)
+    clear = _clear_reference(pvlib, site, position, extra)
+    sunlight = Components(*(np.asarray(clear[k]) for k in ("ghi", "dni", "dhi")))
+    scale = 0.65 + 0.25 * np.sin(np.arange(starts.size) / 17)
+    ghi = scale * sunlight.ghi.reshape(-1, 6).mean(axis=1)
+    dni = scale**2 * sunlight.dni.reshape(-1, 6).mean(axis=1)
+    cosine = np.maximum(np.cos(np.radians(np.asarray(position["zenith"]))), 0)
+    direct = np.where(cosine > 0, _distribute(dni, sunlight.dni), 0)
+    global_light = _distribute(ghi, sunlight.ghi)
+    shaped = Components(global_light, direct, np.maximum(global_light - direct * cosine, 0))
+    weather = HourlyWeather(
+        starts,
+        ghi,
+        dni,
+        shaped.dhi.reshape(-1, 6).mean(axis=1),
+        np.full(starts.size, 12.0),
+        np.ones(starts.size),
+    )
+    dual = PanelArray(1, DualAxisMount(), -0.0035, 29, 0)
+    for label, light in (("clear", sunlight), ("shaped", shaped)):
+        expected = _dual_reference(pvlib, position, extra, light)
+        actual = _dual_hours(site, weather, dual, clear=label == "clear")
+        for key, values in actual.items():
+            reference = expected[key].reshape(-1, 6).sum(axis=1) / 6
+            _compare(values, reference, PORT_ATOL, f"{name} {label} {key}")
+            print(
+                f"{name} {label} {key} n={values.size} "
+                f"max={np.abs(values - reference).max():.3g} sum={values.sum():.9f}"
+            )
+    _check_clear_order(name, site, weather, dual)
+
+
+def _check_clear_order(name: str, site: Site, weather: HourlyWeather, dual: PanelArray) -> None:
+    def energy(array: PanelArray, temperature: float = 12.0) -> FloatArray:
+        dc = np.ones(weather.starts.size)
+        layouts = (LayoutInService(slice(0, dc.size), (ArrayInService(array, dc),)),)
+        hours = replace(weather, temperature_c=np.full(dc.size, temperature))
+        return chain.hourly_chain(site, layouts, hours).clear_mw.sum(axis=1) / 6
+
+    fixed = replace(dual, mount=FixedMount(30, 180))
+    single = replace(dual, mount=SingleAxisMount(180, 0.45, 55, True))
+    tracking = energy(dual)
+    for comparison in (single, fixed):
+        gap = energy(comparison) - tracking
+        if np.any(gap > 1e-12):
+            raise AssertionError(
+                f"{name} {comparison.mount} wins {np.count_nonzero(gap > 1e-12)} hours"
+            )
+    if name == "Konya":
+        east = energy(replace(dual, mount=FixedMount(80, 90)))
+        dawn = np.searchsorted(weather.starts, np.datetime64("2025-04-02T04"))
+        _compare(
+            np.array([tracking[dawn], east[dawn]]), [0.516134, 0.543744], PORT_ATOL, "east at dawn"
+        )
+        hot_gap = energy(fixed, 45.0) - energy(dual, 45.0)
+        sunset = np.searchsorted(weather.starts, np.datetime64("2025-10-19T15"))
+        if np.count_nonzero(hot_gap > 1e-12) != 3 or hot_gap[sunset] <= 0:
+            raise AssertionError("Hot sunset exception changed")
+
+
 def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--write-layout-golden", action="store_true")
@@ -573,9 +701,11 @@ def main(argv: list[str] | None = None) -> None:
         stops = _check_chain(pvlib, case)
         print(f"{case['name']}: daylight sub-steps at the 30 degree stop {stops}")
     _check_layout_golden(pvlib, golden["chain"], json.loads(LAYOUT_GOLDEN.read_text("utf-8")))
+    _dual_year(pvlib, "Konya", Site(37.87, 32.49, 1016))
+    _dual_year(pvlib, "Istanbul", Site(41.01, 28.98, 40))
     print(
         f"Forecast chain matches the fixture and pvlib {pvlib.__version__} "
-        f"for fixed and single-axis arrays"
+        f"for fixed, single-axis and dual-axis arrays"
     )
 
 

@@ -82,7 +82,8 @@ const PARTIAL_HIT: MockHit = {
 function previewResponse(body: Record<string, unknown>) {
     const isLicensed = body.licence_choice === "licensed";
     const isOwnSite = body.licence_choice === "unlicensed_own_site";
-    const isTracker = body.mount_card === "tracker";
+    const dual = body.mount_card === "dual_axis";
+    const isTracker = dual || body.mount_card === "tracker";
     const permitted =
         typeof body.permitted_power_mw === "number"
             ? body.permitted_power_mw
@@ -92,19 +93,20 @@ function previewResponse(body: Record<string, unknown>) {
         measurement_basis: isOwnSite ? "ac_generation" : "net_export",
         measurement_basis_source: "assumed",
         directions: previewDirections,
+        dual_axis_max_tilt: dual ? 60 : null,
         arrays: [
             isTracker
                 ? {
                       position: 1,
                       dc_share: "1.000000",
                       placement: "ground",
-                      mount: "single_axis",
+                      mount: dual ? "dual_axis" : "single_axis",
                       tilt: null,
                       azimuth: null,
-                      axis_azimuth: 180,
-                      gcr: 0.45,
-                      max_angle: 55,
-                      backtrack: true,
+                      axis_azimuth: dual ? null : 180,
+                      gcr: dual ? null : 0.45,
+                      max_angle: dual ? null : 55,
+                      backtrack: dual ? null : true,
                       other_description: "",
                       bifacial: null,
                       bifaciality: null,
@@ -529,7 +531,7 @@ for (const language of ["en", "tr"] as const) {
             .click();
         await page
             .getByRole("radio", {
-                name: tr ? "Arazide, güneşi izleyen" : "On land, sun-tracking",
+                name: tr ? "Tek eksenli takip" : "Single-axis tracker",
             })
             .check();
         await page.getByRole("button", { name: tr ? "Tamam" : "Done" }).click();
@@ -540,6 +542,23 @@ for (const language of ["en", "tr"] as const) {
                     : "Rows run north–south and turn east to west with the sun.",
             ),
         ).toBeVisible();
+
+        await page
+            .getByRole("button", {
+                name: tr
+                    ? "Değiştir: Paneller nasıl duruyor"
+                    : "Change: How the panels stand",
+            })
+            .click();
+        const dualLabel = tr ? "Çift eksenli takip" : "Dual-axis tracker";
+        await page.getByRole("radio", { name: dualLabel }).check();
+        await page.getByRole("button", { name: tr ? "Tamam" : "Done" }).click();
+        await expect(
+            page.getByText(dualLabel, { exact: true }).first(),
+        ).toBeVisible();
+        await expect(
+            page.getByText(/Rows run north|Sıralar kuzey/),
+        ).toHaveCount(0);
 
         // No horizontal overflow at 390 px and zero axe accessibility violations.
         expect(
@@ -557,7 +576,7 @@ for (const language of ["en", "tr"] as const) {
         await expect.poll(() => submitted.length).toBe(1);
         expect(submitted[0]).toMatchObject({
             name: "Hamal GES",
-            mount_card: "tracker",
+            mount_card: "dual_axis",
             licence_choice: "licensed",
             seller: "aggregator",
             eic: HAMAL_EIC,

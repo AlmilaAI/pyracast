@@ -97,7 +97,6 @@ from pyracast.plants.models import (
     GridLevel,
     LicenceKind,
     MeasurementBasis,
-    MountKind,
     Plant,
     PlantConfiguration,
     PlantRegimeEvidence,
@@ -408,8 +407,6 @@ def _fmt_mount(value: object) -> str:
     card = str(value["mount_card"])
     if card in MountCard.values:
         label = str(MountCard(card).label)
-    elif card == MountKind.DUAL_AXIS.value:
-        label = str(MountKind.DUAL_AXIS.label)
     else:
         label = str(_("Not set") if card == "none" else _("Custom layout"))
     d = value.get("direction")
