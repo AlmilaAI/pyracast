@@ -21,8 +21,10 @@ from pyracast.openmeteo.client import (
 SATELLITE_MODEL = "dwd_sis_europe_africa_v4"
 HOUR = timedelta(hours=1)
 MAX_HOURS = 12 * 24
-# Independent views of the same sky that all arrive within about two hours of an hour's end.
+# Independent views of the same sky.
 LIGHT_MODELS = ("eumetsat_lsa_saf_msg", "eumetsat_lsa_saf_iodc", SATELLITE_MODEL)
+# They have all delivered an hour about this long after it ended.
+LIGHT_DELAY = timedelta(hours=2)
 
 # The part of the earth that the satellites behind the light see.
 SOUTH, NORTH = -38, 65

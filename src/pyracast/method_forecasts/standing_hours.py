@@ -20,8 +20,19 @@ class LeftOut:
     false_zeros: tuple[ExplainedZeros, ...] = ()
     clock: ClockMask | None = None
 
+    def split(
+        self, rows: Sequence[Measurement]
+    ) -> tuple[tuple[Measurement, ...], tuple[Measurement, ...]]:
+        """The rows without a stop, and those that a stop leaves out."""
+        standing = hours_touched(self.spans)
+        return (
+            tuple(row for row in rows if row.starts_at not in standing),
+            tuple(row for row in rows if row.starts_at in standing),
+        )
+
     def learning(self, rows: Sequence[Measurement]) -> tuple[Measurement, ...]:
-        return self.clock.learning(rows) if self.clock else tuple(rows)
+        ordinary, stood = self.split(rows)
+        return self.clock.beside_stops(stood).learning(ordinary) if self.clock else ordinary
 
     @property
     def spans(self) -> tuple[Span, ...]:
@@ -64,11 +75,6 @@ def stood_hours(
         if stop.decided_at <= known_at
         for part in without_whole_hours(stop.span, corrected)
     )
-
-
-def without_hours(meter: Sequence[Measurement], stops: Iterable[Span]) -> list[Measurement]:
-    standing = hours_touched(stops)
-    return [hour for hour in meter if hour.starts_at not in standing]
 
 
 def _stands_since(

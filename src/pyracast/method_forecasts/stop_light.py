@@ -13,6 +13,7 @@ from pyracast.hosted_weather.satellite_light import (
 from pyracast.openmeteo.access import Mode, configured_access
 from pyracast.openmeteo.satellite import (
     HOUR,
+    LIGHT_DELAY,
     MAX_HOURS,
     SatelliteRequest,
     satellite_area_supported,
@@ -30,8 +31,6 @@ DAYS_A_REQUEST = MAX_HOURS // HOURS_A_DAY
 DAILY_DAYS = timedelta(days=7)
 # A satellite that was silent about a day usually still delivers it within a few days.
 LATE_LIGHT = timedelta(days=3)
-# The last satellite hour of a day arrives about this long after the day.
-LIGHT_DELAY = timedelta(hours=2)
 
 
 def fetch_missing_light(point: Point, utc_days: Sequence[date], clock: Clock) -> bool:

@@ -38,7 +38,6 @@ _CLOCK_OFF_HOURS = 0.4
 _SCALE_OFF = log(1.25)
 _CHANGES_SCALE = log(1.15)
 _LIGHT_ENOUGH = 500.0  # W m-2 h
-_NO_WEIGHT = 1e-12
 _HOURS = np.arange(24)
 _MIDDLES = _HOURS + 0.5
 
@@ -49,6 +48,10 @@ class Days:
     settled: FloatArray
     # Sunrise and sunset in hours after midnight; NaN for a day that is not judged.
     daylight: FloatArray
+    # Hours of a recorded outage or stop, by the clock of either meter.
+    stopped: Mask
+    # MW of the panels in force on each day.
+    installed: FloatArray
     # The row after the newest settled day.
     first_open: int
 
@@ -56,6 +59,13 @@ class Days:
     def learnt(self) -> npt.NDArray[np.intp]:
         """The rows that the proof and the mapping may use."""
         return np.arange(max(0, self.first_open - WINDOW_DAYS), self.first_open)
+
+    @property
+    def undisturbed(self) -> Mask:
+        """Days whose daylight no outage or stop comes near, whichever clock it was seen by."""
+        sunrise, sunset = self.daylight[:, :1], self.daylight[:, 1:]
+        near = (sunrise < _HOURS + 1 + REACH) & (sunset > _HOURS - REACH)
+        return ~(self.stopped & near).any(axis=1)
 
 
 @dataclass(frozen=True, slots=True)
@@ -125,10 +135,15 @@ def _later(energy: FloatArray, hours: int) -> FloatArray:
     return moved.reshape(energy.shape)
 
 
+def _lit(energy: FloatArray, daylight: FloatArray) -> FloatArray:
+    """Without the gaps of the night, which are nothing. A day with another one sums to NaN."""
+    outside = (daylight[:, :1] > _MIDDLES) | (daylight[:, 1:] < _MIDDLES)
+    return np.where(np.isnan(energy) & outside, 0.0, energy)
+
+
 def _midpoint(energy: FloatArray, daylight: FloatArray) -> FloatArray:
     """Hours between the middle of daylight and that of the day's energy."""
-    outside = (daylight[:, :1] > _MIDDLES) | (daylight[:, 1:] < _MIDDLES)
-    known = np.where(np.isnan(energy) & outside, 0.0, energy)
+    known = _lit(energy, daylight)
     total = known.sum(axis=1)
     judged = np.isfinite(total) & ((known > 0).sum(axis=1) >= 4) & (total > 0)
     moment = (np.nan_to_num(known) * _MIDDLES).sum(axis=1)
@@ -148,6 +163,7 @@ def fault(days: Days) -> Fault:
     gap = _midpoint(live, daylight) - _midpoint(settled, daylight)
     # A sum over a missing hour is NaN, which compares as false.
     paired = (live_mwh > 0) & (settled_mwh > 0) & np.isfinite(gap) & ~in_the_dark(settled, daylight)
+    paired &= days.undisturbed[rows]
     pairs = int(paired.sum())
     if not pairs:
         return Fault(0, float("nan"), float("nan"))
@@ -161,25 +177,37 @@ def non_negative_fit(columns: FloatArray, wanted: FloatArray) -> FloatArray:
     Lawson and Hanson, Solving Least Squares Problems (1974), chapter 23.
     """
     count = columns.shape[1]
-    square, moment = columns.T @ columns, columns.T @ wanted
-    weights = np.zeros(count)
-    free = np.zeros(count, dtype=bool)
-    tolerance = 10 * np.finfo(float).eps * count * np.abs(square).sum(axis=0).max(initial=0.0)
-    for _ in range(3 * count):
-        slope = np.where(free, -np.inf, moment - square @ weights)
-        if slope.max() <= tolerance:
+    weights, free, refused = np.zeros(count), np.zeros(count, bool), np.zeros(count, bool)
+    # Of each slope below, what rounding alone may leave.
+    size = np.abs(columns).sum(axis=0) * np.abs(wanted).max(initial=0.0)
+    rounding = 10 * np.finfo(float).eps * max(columns.shape) * size
+
+    def best_of_free() -> FloatArray:
+        best = np.zeros(count)
+        best[free] = np.linalg.lstsq(columns[:, free], wanted, rcond=None)[0]
+        return best
+
+    for _ in range(3 * count * count):
+        slope = columns.T @ (wanted - columns @ weights)
+        slope[free | refused | (slope <= rounding)] = 0.0
+        entering = int(slope.argmax())
+        if not slope[entering]:
             break
-        free[int(slope.argmax())] = True
-        while True:
-            best = np.zeros(count)
-            best[free] = np.linalg.lstsq(columns[:, free], wanted, rcond=None)[0]
-            below = free & (best <= 0)
-            if not below.any():
-                break
-            step = (weights[below] / (weights[below] - best[below])).min()
-            weights = weights + step * (best - weights)
-            free &= weights > _NO_WEIGHT
+        free[entering] = True
+        best = best_of_free()
+        if best[entering] <= 0:
+            # The free columns say nearly the same already.
+            free[entering], refused[entering] = False, True
+            continue
+        refused[:] = False
+        while (below := free & (best <= 0)).any():
+            steps = np.full(count, np.inf)
+            steps[below] = weights[below] / (weights[below] - best[below])
+            weights = weights + steps.min() * (best - weights)
+            weights[steps.argmin()] = 0.0
+            free &= weights > 0
             weights[~free] = 0.0
+            best = best_of_free()
         weights = best
     return weights
 
@@ -231,10 +259,12 @@ def _around(values: FloatArray, row: int, count: int) -> float:
     return _median(values[max(0, values.size - count) :])
 
 
-def _yield(energy: FloatArray, light: FloatArray) -> FloatArray:
-    """The logarithm of each day's energy for its light; NaN on days without enough of it."""
-    total = np.nansum(energy, axis=1)
-    judged = (total > 0) & (light > _LIGHT_ENOUGH)
+def _yield(energy: FloatArray, light: FloatArray, days: Days) -> FloatArray:
+    """The logarithm of each day's energy for its light; NaN on days without enough of it, and
+    on those whose panels are not the ones of the newest settled day."""
+    total = _lit(energy, days.daylight).sum(axis=1)
+    same = days.installed == days.installed[days.first_open - 1]
+    judged = same & (total > 0) & (light > _LIGHT_ENOUGH)
     return np.asarray(
         np.where(judged, np.log(np.where(judged, total, 1) / np.where(judged, light, 1)), np.nan)
     )
@@ -294,13 +324,18 @@ def _distances(
         np.isfinite(settled).all(axis=1)
         & ~in_the_dark(settled, days.daylight[rows])
         & (np.nansum(days.live[rows], axis=1) > _READS_AT_ALL * np.nansum(settled, axis=1))
+        & days.undisturbed[rows]
     ]
+
+    def opened(values: FloatArray) -> FloatArray:
+        return np.where(days.undisturbed, values, np.nan)[first:]
+
     usual_middle = _median(_midpoint(days.settled, days.daylight)[rows])
-    middles = [_midpoint(energy, days.daylight)[first:] for energy in choices]
+    middles = [opened(_midpoint(energy, days.daylight)) for energy in choices]
     if light is not None:
         received = light()
-        usual_yield = _median(_yield(days.settled, received)[rows])
-        yields = [_yield(energy, received)[first:] for energy in choices]
+        usual_yield = _median(_yield(days.settled, received, days)[rows])
+        yields = [opened(_yield(energy, received, days)) for energy in choices]
     result = []
     for row in range(len(days.live) - first):
         distances = []

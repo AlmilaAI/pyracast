@@ -1,5 +1,5 @@
 from collections import defaultdict
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime
 from typing import Any, cast
@@ -98,6 +98,8 @@ class ClockMask:
     pin: Mapping[str, Any]
     suspect: Hours
     energies: Energies = field(default_factory=dict)
+    # Hours at which the live clock shows a stop and the settled one does not.
+    produced: tuple[Measurement, ...] = ()
 
     @classmethod
     def recorded(cls, pin: Mapping[str, Any]) -> ClockMask:
@@ -111,7 +113,17 @@ class ClockMask:
     def excludes(self, row: Measurement) -> bool:
         return self._hour(row) in self.suspect
 
+    def beside_stops(self, stood: Iterable[Measurement]) -> ClockMask:
+        """With those of the rows left out for a stop that are learnt in settled terms."""
+        return replace(
+            self, produced=tuple(row for row in stood if self._hour(row) in self.energies)
+        )
+
     def learning(self, rows: Sequence[Measurement]) -> tuple[Measurement, ...]:
+        if self.produced:
+            held = {row.starts_at for row in rows}
+            added = (row for row in self.produced if row.starts_at not in held)
+            rows = sorted((*rows, *added), key=lambda row: row.starts_at)
         return tuple(self._as_learnt(row) for row in rows if not self.excludes(row))
 
     def _as_learnt(self, row: Measurement) -> Measurement:

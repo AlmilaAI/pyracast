@@ -36,7 +36,9 @@ def late(energy: FloatArray, hours: int) -> FloatArray:
 def days(live: FloatArray, settled: FloatArray, first_open: int = LEARNT) -> Days:
     known = settled.copy()
     known[first_open:] = np.nan
-    return Days(live, known, DAYLIGHT, first_open)
+    return Days(
+        live, known, DAYLIGHT, np.zeros(live.shape, bool), np.full(len(live), 5.0), first_open
+    )
 
 
 def no_light() -> FloatArray:
@@ -65,6 +67,19 @@ def test_the_fit_is_the_best_of_every_choice_of_columns(seed: int) -> None:
     found = non_negative_fit(columns, wanted)
     assert (found >= 0).all()
     assert found == pytest.approx(nearest_by_every_subset(columns, wanted), abs=1e-8)
+
+
+def test_a_column_that_the_others_nearly_say_takes_no_part() -> None:
+    random = np.random.default_rng(3)
+    columns = random.uniform(0, 1, (800, 7))
+    columns[:, 5] = 1e-10 * random.uniform(0, 1, 800)
+    columns[:, 6] = columns[:, 0] * (1 + 1e-15)
+    wanted = columns[:, 0] + columns[:, 2]
+    with np.errstate(all="raise"):
+        weights = non_negative_fit(columns, wanted)
+    assert np.abs(columns @ weights - wanted).max() < 1e-9
+    assert weights[0] + weights[6] == pytest.approx(1)
+    assert weights[2] == pytest.approx(1)
 
 
 def test_nothing_fits_a_wish_that_no_column_shares() -> None:
@@ -209,6 +224,67 @@ def test_the_light_tells_a_scale_that_came_back_from_bright_days() -> None:
     # Without a word of the satellites nothing speaks against the learnt scale.
     _, blind = translate(shown, mapping, lambda: np.zeros(LEARNT + OPEN))
     assert blind == (Treatment.SETTLED_TERMS,) * OPEN
+
+
+AFTERNOON = slice(12, 17)
+
+
+def test_recorded_stops_prove_nothing_and_speak_against_no_open_day() -> None:
+    settled = truth()
+    settled[LEARNT + 4 :, AFTERNOON] = 0
+    settled[LEARNT - 25 : LEARNT, AFTERNOON] = 0
+    shown = days(late(settled, 3), settled)
+    mapping = learn(shown)
+    assert mapping is not None
+    assert fault(shown).pairs == 59
+    assert Treatment.SETTLED_TERMS not in translate(shown, mapping, no_light)[1][-4:]
+    shown.stopped[LEARNT + 4 :, AFTERNOON] = True
+    shown.stopped[LEARNT - 25 : LEARNT, AFTERNOON] = True
+    assert fault(shown).pairs == 59 - 25
+    values, treatments = translate(shown, mapping, no_light)
+    assert treatments == (Treatment.SETTLED_TERMS,) * OPEN
+    known = np.isfinite(values)
+    assert values[known] == pytest.approx(settled[LEARNT:][known], abs=1e-6)
+
+
+def test_a_stop_in_the_night_disturbs_no_day() -> None:
+    shown = days(late(truth(), 3), truth())
+    shown.stopped[:, 22:] = True
+    assert fault(shown).pairs == 59
+    # Three hours late, it reaches into the first light.
+    shown.stopped[:, 4] = True
+    assert fault(shown).pairs == 0
+
+
+def quarter() -> tuple[FloatArray, FloatArray, FloatArray]:
+    """Settled output, its live readings two hours late and four times as high, and the light."""
+    settled = truth()
+    return settled, late(settled, 2) * 4, settled.sum(axis=1) * 100
+
+
+def test_a_plant_that_grew_is_not_left_out() -> None:
+    settled, live, received = quarter()
+    grown = slice(LEARNT + 2, None)
+    settled[grown] *= 2.2
+    live[grown] *= 2.2
+    shown = days(live, settled)
+    mapping = learn(shown)
+    assert mapping is not None
+    assert translate(shown, mapping, lambda: received)[1][-4:] == (Treatment.LEFT_OUT,) * 4
+    shown.installed[grown] *= 3
+    _, treatments = translate(shown, mapping, lambda: received)
+    assert treatments == (Treatment.SETTLED_TERMS,) * OPEN
+
+
+def test_a_day_with_missing_hours_says_nothing_about_the_scale() -> None:
+    settled, live, received = quarter()
+    live[LEARNT:, slice(10, 15)] = np.nan
+    shown = days(live, settled)
+    mapping = learn(shown)
+    assert mapping is not None
+    values, treatments = translate(shown, mapping, lambda: received)
+    assert treatments == (Treatment.SETTLED_TERMS,) * OPEN
+    assert np.isnan(values[:, slice(8, 13)]).all()
 
 
 def test_too_few_settled_days_teach_no_mapping() -> None:

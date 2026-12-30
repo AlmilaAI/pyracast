@@ -52,8 +52,10 @@ class MeterAtPlant:
     paired: PairedReadings
     installations: Sequence[Row]
     site: Site
-    # Hours of the stops that no forecast learns from.
+    # Hours of the stops that no forecast learns from, by the clock of the meter that shows them.
     standing: frozenset[datetime]
+    # Hours of the recorded outages and of the stops at low prices.
+    outages: frozenset[datetime]
     # Sunrise and sunset by day, kept for the other days of the job.
     sun: Sun
 
@@ -79,6 +81,19 @@ class MeterAtPlant:
             if (kind, day) in self.paired.invalid or not self.panels_alone(day):
                 energies[row] = np.nan
         return energies
+
+    def stopped(self, days: Sequence[date]) -> settled_terms.Mask:
+        stopped = np.zeros((len(days), 24), bool)
+        for start in self.standing | self.outages:
+            local = start.astimezone(TIMEZONE)
+            row = (local.date() - days[0]).days
+            if 0 <= row < len(days):
+                stopped[row, local.hour] = True
+        return stopped
+
+    def installed(self, days: Sequence[date]) -> FloatArray:
+        rows = [in_force(self.installations, day) for day in days]
+        return np.array([row.dc_capacity_mw if row else np.nan for row in rows], np.float64)
 
     def daylight(self, days: Sequence[date]) -> FloatArray:
         place = self.site.latitude, self.site.longitude
@@ -122,6 +137,8 @@ def _settled_terms_mask(
         meter.table(_LIVE, days),
         meter.table(_SETTLED, days),
         meter.daylight(days),
+        meter.stopped(days),
+        meter.installed(days),
         len(days) - len(opened),
     )
     fault = settled_terms.fault(tables)
@@ -134,7 +151,7 @@ def _settled_terms_mask(
 
     def light() -> FloatArray:
         seen = stored_light_of_days(
-            meter.site.latitude, meter.site.longitude, TIMEZONE.key, days[0], through
+            meter.site.latitude, meter.site.longitude, TIMEZONE.key, days[0], through, cutoff
         )
         return np.array([seen.get(day, 0.0) for day in days], dtype=np.float64)
 
@@ -144,16 +161,12 @@ def _settled_terms_mask(
     for start, (_, pk) in meter.paired.hours[_LIVE].items():
         local = start.astimezone(TIMEZONE)
         row = (local.date() - opened[0]).days
-        if (
-            not 0 <= row < len(opened)
-            or treatments[row] == Treatment.AS_READ
-            or start in meter.standing
-        ):
+        if not 0 <= row < len(opened) or treatments[row] == Treatment.AS_READ:
             continue
         energy = values[row, local.hour]
         if np.isfinite(energy):
             energies[start, pk] = round(float(energy), _ENERGY_DIGITS)
-        else:
+        elif start not in meter.standing:
             left_out.add((start, pk))
     pin: dict[str, Any] = {
         "rule": settled_terms.RULE,
