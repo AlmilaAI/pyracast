@@ -293,3 +293,47 @@ def test_test_mail_needs_a_valid_address() -> None:
         call_command("check_mail", "--send-to", "not an address", stdout=StringIO())
 
     assert caught.value.returncode == 1
+
+
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [
+        ("info@pyracast.app", "Pyracast <info@pyracast.app>"),
+        ("  info@pyracast.app  ", "Pyracast <info@pyracast.app>"),
+        ("<info@pyracast.app>", "Pyracast <info@pyracast.app>"),
+        ("Pyracast <info@pyracast.app>", "Pyracast <info@pyracast.app>"),
+        ("Other Name <info@pyracast.app>", "Pyracast <info@pyracast.app>"),
+    ],
+)
+def test_operational_from_email_sets_pyracast_display_name_once(
+    monkeypatch: pytest.MonkeyPatch, raw: str, expected: str
+) -> None:
+    loaded = configuration(monkeypatch, PYRACAST_FROM_EMAIL=raw)
+
+    assert loaded["DEFAULT_FROM_EMAIL"] == expected
+    assert deploy_errors(loaded["MAILERS"], loaded["DEFAULT_FROM_EMAIL"]) == []
+
+
+@pytest.mark.parametrize(
+    ("malformed", "rejected_by_deploy_check"),
+    [
+        ("", True),
+        ("invalid", True),
+        ("info@pyracast.app\r\nBcc: other@example.com", True),
+        ("info@pyracast.app\nBcc: other@example.com", True),
+        ("a@example.com, b@example.com", False),
+        ("group: a@example.com;", False),
+        ("Pyracast <invalid>", True),
+        ("<>", True),
+        ("@example.com", True),
+        ('""@example.com', False),
+    ],
+)
+def test_malformed_from_email_remains_rejected(
+    monkeypatch: pytest.MonkeyPatch, malformed: str, rejected_by_deploy_check: bool
+) -> None:
+    loaded = configuration(monkeypatch, PYRACAST_FROM_EMAIL=malformed)
+
+    assert loaded["DEFAULT_FROM_EMAIL"] == malformed
+    if rejected_by_deploy_check:
+        assert deploy_errors(loaded["MAILERS"], loaded["DEFAULT_FROM_EMAIL"]) == ["accounts.E001"]

@@ -42,6 +42,7 @@ from pyracast.notifications.first_email import (
 )
 from pyracast.notifications.first_schedule import is_first_approval
 from pyracast.notifications.links import (
+    approval_plant_url,
     outages_url,
     plant_code_url,
     plant_url,
@@ -97,6 +98,7 @@ class EventMessage:
     sentence: StrPromise | str
     steps: tuple[Step, ...]
     details: tuple[tuple[str, str], ...] = ()
+    title_link: str = ""
 
 
 def plant_name(region: Region) -> str:
@@ -331,12 +333,22 @@ def _review(mail: OutboundMail) -> EventMessage | None:
         or (status == RegionStatus.APPROVED and region.approved_revision != event.revision)
     ):
         return None
+    title_link = ""
     match status:
         case RegionStatus.APPROVED:
             sentence, steps = _after_approval(region, cast(Plant, mail.plant))
             if not steps and sentence and region_files_plan(region, timezone.now()):
                 steps = (_step(region, ADD_PLAN_FILER),)
-            steps = steps or (_open_plant(region, _("There is nothing for you to do.")),)
+            if not steps:
+                steps = (
+                    Step(
+                        _("There is nothing for you to do."),
+                        _("Open plant"),
+                        approval_plant_url(region),
+                    ),
+                )
+            elif not any(step.link == plant_url(region) for step in steps):
+                title_link = approval_plant_url(region)
         case RegionStatus.REJECTED:
             sentence, steps = "", (_step(region, CORRECT_DETAILS),)
         case _:
@@ -352,6 +364,7 @@ def _review(mail: OutboundMail) -> EventMessage | None:
             *_plant_details(region),
             *(((str(_("Reason")), reason),) if reason else ()),
         ),
+        title_link=title_link,
     )
 
 
@@ -637,6 +650,7 @@ def compose_approvals_mail(mails: Sequence[OutboundMail]) -> EmailMultiAlternati
 def _render(message: EventMessage, recipient: str, kind: str) -> EmailMultiAlternatives:
     context = {
         "title": message.subject,
+        "title_link": message.title_link,
         "sentence": message.sentence,
         "details": message.details,
         "steps": message.steps,

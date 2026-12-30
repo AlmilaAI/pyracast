@@ -3,11 +3,11 @@ import { useTranslations } from "next-intl";
 import dynamic from "next/dynamic";
 import { Suspense, useEffect, useMemo, useRef, useState } from "react";
 import type { Plant, PlantScope, Site } from "@/lib/api";
-import { useRefresh } from "@/lib/api/query";
+import { useApiQuery, useRefresh } from "@/lib/api/query";
 import { useOffline } from "@/lib/connection";
 import { plantDay, type PlantDays } from "@/lib/format/time";
 import { useFormat } from "@/lib/format/use-format";
-import { useNavigate } from "@/lib/leave-guard";
+import { replaceAddress, useNavigate } from "@/lib/leave-guard";
 import { sectionUnavailable } from "@/lib/on-demand";
 import {
     plantSections,
@@ -98,6 +98,41 @@ function PlantConnectionNotice() {
     );
 }
 
+function ApprovalLanding({
+    scope,
+    forecastInterval,
+    onComparison,
+    onForecast,
+}: {
+    scope: PlantScope;
+    forecastInterval: number;
+    onComparison: () => void;
+    onForecast: () => void;
+}) {
+    const settled = useRef(false);
+    useEffect(() => prepareSection("production"), []);
+    const resource = useApiQuery(
+        "/api/tenants/{tenant_id}/regions/{region_id}/plants/{plant_id}/performance/",
+        {
+            path: scope,
+            query: {
+                start_date: undefined,
+                end_date: undefined,
+                forecast_time: undefined,
+            },
+        },
+        { cacheKey: [forecastInterval] },
+    );
+    useEffect(() => {
+        if (settled.current || resource.loading) return;
+        settled.current = true;
+        if (resource.data && resource.data.compared_intervals > 0)
+            onComparison();
+        else onForecast();
+    }, [resource.loading, resource.data, onComparison, onForecast]);
+    return <PlantSectionLoading />;
+}
+
 export function PlantWorkspace({
     plant,
     sitesUpdates,
@@ -106,6 +141,7 @@ export function PlantWorkspace({
     region,
     section: tab,
     address,
+    approvalLanding = false,
 }: {
     plant: Plant;
     sitesUpdates: number;
@@ -114,6 +150,7 @@ export function PlantWorkspace({
     region: Site;
     section: PlantSection;
     address: PlantAddress;
+    approvalLanding?: boolean;
 }) {
     const t = useTranslations("PlantWorkspace");
     const common = useTranslations("Common");
@@ -183,6 +220,14 @@ export function PlantWorkspace({
                   (productionView === "error-cost" && errorCostAvailable)
                 ? comparisonDays
                 : [productionDay, productionDay];
+    const resolvingApproval =
+        tab === "forecast" && approvalLanding && status === "approved";
+    useEffect(() => {
+        if (tab === "forecast" && approvalLanding && status !== "approved")
+            replaceAddress(
+                routes.plant(tenantId, regionId, "forecast", address),
+            );
+    }, [tab, approvalLanding, status, tenantId, regionId, address]);
     usePageTitle(`${t(tab)} · ${currentName}`);
     const arrivalAnnouncement = isPending ? t("resubmitted") : common("saved");
     useEffect(() => {
@@ -312,6 +357,33 @@ export function PlantWorkspace({
                                     plant={currentPlant}
                                     region={region}
                                     scope={scope}
+                                />
+                            ) : resolvingApproval ? (
+                                <ApprovalLanding
+                                    scope={scope}
+                                    forecastInterval={
+                                        currentPlant.forecast_interval_minutes
+                                    }
+                                    onComparison={() =>
+                                        replaceAddress(
+                                            routes.plant(
+                                                tenantId,
+                                                regionId,
+                                                "production",
+                                                { view: "comparison" },
+                                            ),
+                                        )
+                                    }
+                                    onForecast={() =>
+                                        replaceAddress(
+                                            routes.plant(
+                                                tenantId,
+                                                regionId,
+                                                "forecast",
+                                                address,
+                                            ),
+                                        )
+                                    }
                                 />
                             ) : (
                                 <ForecastSection

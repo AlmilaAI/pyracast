@@ -4172,7 +4172,15 @@ class Comparison:
     def workbook(self, content: bytes) -> dict[str, str]:
         # Compare every package part, including literal cells, formats and document properties.
         with ZipFile(BytesIO(content)) as archive:
-            return {name: self.text(archive.read(name).decode()) for name in archive.namelist()}
+            return {
+                name: (
+                    b64encode(raw).decode("ascii")
+                    if name.startswith("xl/media/")
+                    else self.text(raw.decode())
+                )
+                for name in archive.namelist()
+                for raw in (archive.read(name),)
+            }
 
     def text(self, text: str) -> str:
         def identifier(match: re.Match[str]) -> str:

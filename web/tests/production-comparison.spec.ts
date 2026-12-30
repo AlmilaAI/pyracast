@@ -1651,3 +1651,131 @@ test("a stopped whole plant shows capacity once on Forecast", async ({
         "Without an outage",
     ]);
 });
+
+test("approval landing opens Comparison when scored history exists and Back does not loop", async ({
+    page,
+}) => {
+    let performanceReads = 0;
+    const data = comparisonWithPlan(1);
+    await mockHourlyComparison(page, "en", "admin", () => {
+        performanceReads += 1;
+        return data;
+    });
+    await page.goto("/app/w/1/");
+    await expect(
+        page.getByRole("link", { name: /East array|Antalya solar park/ }),
+    ).toBeVisible();
+    await page.goto(`${plantPath}/forecast/?from=approval`);
+    await expect(
+        page.getByRole("heading", { name: "Comparison", exact: true }),
+    ).toBeVisible();
+    expect(new URL(page.url()).pathname).toBe(`${plantPath}/production/`);
+    expect(new URL(page.url()).searchParams.get("view")).toBe("comparison");
+    expect(new URL(page.url()).searchParams.has("from")).toBe(false);
+    expect(performanceReads).toBe(1);
+
+    await page.goBack();
+    await expect(
+        page.getByRole("link", { name: /East array|Antalya solar park/ }),
+    ).toBeVisible();
+    expect(new URL(page.url()).pathname).toBe("/app/w/1/");
+});
+
+test("approval landing falls back to Forecast when no compared intervals exist or API fails", async ({
+    page,
+}) => {
+    const empty = {
+        ...hourlyComparison(),
+        compared_days: 0,
+        compared_intervals: 0,
+        plan_state: "none" as const,
+        forecast_error_total_mwh: null,
+        forecast_error_average_mwh: null,
+        forecast_error_share: null,
+        days: [missingPerformanceDay(methodDate)],
+    };
+    await mockHourlyComparison(page, "en", "admin", () => empty);
+    await page.goto(`${plantPath}/forecast/?from=approval`);
+    await expect(
+        page.getByRole("heading", { level: 2, name: "Production forecast" }),
+    ).toBeVisible();
+    expect(new URL(page.url()).pathname).toBe(`${plantPath}/forecast/`);
+    expect(new URL(page.url()).searchParams.has("from")).toBe(false);
+
+    await page.route("**/performance/**", (route) =>
+        route.fulfill({
+            status: 503,
+            json: errorBody("busy", "Comparison service is busy."),
+        }),
+    );
+    await page.goto(`${plantPath}/forecast/?from=approval`);
+    await expect(
+        page.getByRole("heading", { level: 2, name: "Production forecast" }),
+    ).toBeVisible();
+    expect(new URL(page.url()).searchParams.has("from")).toBe(false);
+});
+
+test("approval landing keeps ReviewNotice when approval was withdrawn", async ({
+    page,
+}) => {
+    const { paged, plant, region } = await import("./support/workspace");
+    let performanceReads = 0;
+    await mockApi(page);
+    await page.route("**/api/tenants/1/sites/", (route) =>
+        route.fulfill({
+            json: paged([
+                {
+                    ...region,
+                    status: "suspended",
+                    review_reason: "Meter mismatch",
+                    plant,
+                    reminder: null,
+                },
+            ]),
+        }),
+    );
+    await page.route("**/performance/**", (route) => {
+        performanceReads += 1;
+        return route.fulfill({
+            json: answer("PerformanceOutput", comparisonWithPlan(1)),
+        });
+    });
+    await page.goto(`${plantPath}/forecast/?from=approval`);
+    await expect(page.getByText("Meter mismatch")).toBeVisible();
+    expect(new URL(page.url()).pathname).toBe(`${plantPath}/forecast/`);
+    expect(new URL(page.url()).searchParams.has("from")).toBe(false);
+    expect(performanceReads).toBe(0);
+});
+
+test("approval landing survives sign-in and opens Comparison", async ({
+    page,
+}) => {
+    const account: { current: typeof firstAccount | null } = { current: null };
+    await mockApi(page, { account });
+    await page.route("**/performance/**", (route) =>
+        route.fulfill({
+            json: answer("PerformanceOutput", comparisonWithPlan(1)),
+        }),
+    );
+    await page.goto(`${plantPath}/forecast/?from=approval`);
+    await expect(
+        page.locator("form").getByRole("button", { name: "Sign in" }),
+    ).toBeVisible();
+    await page.route("**/api/auth/browser/v1/auth/login", (route) => {
+        account.current = firstAccount;
+        return route.fallback();
+    });
+    await page
+        .getByLabel("Email", { exact: true })
+        .fill(firstAccount.user.email);
+    await page
+        .getByLabel("Password", { exact: true })
+        .fill("Test-only-cobalt-79!");
+    await page.locator("form").getByRole("button", { name: "Sign in" }).click();
+    await expect(
+        page.getByRole("heading", { name: "Comparison", exact: true }),
+    ).toBeVisible();
+    expect(new URL(page.url()).pathname).toBe(`${plantPath}/production/`);
+    expect(new URL(page.url()).searchParams.get("view")).toBe("comparison");
+    expect(new URL(page.url()).searchParams.has("from")).toBe(false);
+});
