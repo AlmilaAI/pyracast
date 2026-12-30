@@ -8,6 +8,7 @@ import {
     hourSpan,
     planState,
     saleState,
+    sunHours,
     timeLeft,
 } from "../gates";
 
@@ -80,57 +81,6 @@ export type State = {
 };
 export const start: State = { plant: "licensed", ordered: false };
 
-// Pure-trig Konya (37.87°N, 32.48°E, UTC+3) daylight fallback when a date falls outside
-// the server-precomputed datedGates window, keeping suncalc out of the client bundle.
-function konyaFallbackDaylight(day: string): DayLight {
-    const date = new Date(`${day}T00:00:00Z`);
-    const startOfYear = Date.UTC(date.getUTCFullYear(), 0, 0);
-    const ordinal = (date.getTime() - startOfYear) / 86_400_000;
-    const angle = (2 * Math.PI * (ordinal - 81)) / 365;
-    const equation =
-        9.87 * Math.sin(2 * angle) -
-        7.53 * Math.cos(angle) -
-        1.5 * Math.sin(angle);
-    const dec = 0.4093 * Math.sin(angle);
-    const lat = (37.87 * Math.PI) / 180;
-    const noon = 720 + (45 - 32.48) * 4 - equation;
-    const cosH = Math.min(
-        1,
-        Math.max(
-            -1,
-            (Math.sin((-0.833 * Math.PI) / 180) -
-                Math.sin(lat) * Math.sin(dec)) /
-                (Math.cos(lat) * Math.cos(dec)),
-        ),
-    );
-    const half = (Math.acos(cosH) * 720) / Math.PI;
-    const rise = Math.max(0, Math.round(noon - half));
-    const set = Math.min(1439, Math.round(noon + half));
-    const raw: { hour: number; energy: number }[] = [];
-    for (let hour = 0; hour < 24; hour++) {
-        let energy = 0;
-        for (let step = 0; step < 12; step++) {
-            const m = hour * 60 + step * 5 + 2.5;
-            const ha = ((m - noon) / 720) * Math.PI;
-            const sinAlt =
-                Math.sin(lat) * Math.sin(dec) +
-                Math.cos(lat) * Math.cos(dec) * Math.cos(ha);
-            if (sinAlt > 0) energy += sinAlt;
-        }
-        if (energy > 0) raw.push({ hour, energy });
-    }
-    const peak = Math.max(1e-6, ...raw.map((item) => item.energy));
-    return {
-        place: "Konya",
-        rise,
-        set,
-        hours: raw.map(({ hour, energy }) => ({
-            hour,
-            weight: Math.max(4, Math.round((energy / peak) * 100)),
-        })),
-    };
-}
-
 export function viewOf(dated: DatedGates, now: Date, state: State) {
     const today = plantDay("Europe/Istanbul", 0, now);
     const tomorrow = shiftDay(today, 1);
@@ -140,8 +90,10 @@ export function viewOf(dated: DatedGates, now: Date, state: State) {
         const gates = exact ?? dated.at(-1)!;
         const at = example ? example.at : deliveryMinute(now, day);
         const open = (hour: number) => planState(gates, at, hour);
-        const daylight = exact?.daylight ?? konyaFallbackDaylight(day);
-        const sunny = daylight.hours.map((entry) => entry.hour);
+        const daylight = exact?.daylight ?? gates.daylight;
+        const sunny = daylight
+            ? daylight.hours.map((entry) => entry.hour)
+            : sunHours(day);
         const first = firstOpen(sunny, open);
         const picked =
             pick &&
@@ -157,12 +109,13 @@ export function viewOf(dated: DatedGates, now: Date, state: State) {
             at,
             first,
             picked,
+            stale: !exact,
         };
     };
     let shown = read(example?.day ?? today);
     if (!example && shown.first === undefined && shown.picked === undefined)
         shown = read(tomorrow);
-    const { day, gates, daylight, sunny, at, first, picked } = shown;
+    const { day, gates, daylight, sunny, at, first, picked, stale } = shown;
     const hour = picked ?? first ?? sunny.at(-1)!;
     const weights = new Map(
         daylight?.hours.map((entry) => [entry.hour, entry.weight]) ?? [],
@@ -178,6 +131,7 @@ export function viewOf(dated: DatedGates, now: Date, state: State) {
         day,
         tomorrow: day === tomorrow,
         daylight,
+        stale,
         at,
         hour,
         sunny,

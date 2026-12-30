@@ -1,6 +1,7 @@
 import styles from "./page.module.css";
 import { money } from "@/lib/content/figures";
 import { guidePath, instrumentSlugs } from "@/lib/content/paths";
+import { requestBundle } from "@/lib/content/request";
 import { formatDay } from "@/lib/format/time";
 import { imbalanceOfHour, imbalanceRules } from "@/lib/imbalance";
 import { kupstOfHour, kupstRules } from "@/lib/kupst";
@@ -72,6 +73,11 @@ function Cost({ rules }: { rules: MarketRuleBook }) {
             tuttu.
         </p>
     );
+}
+
+export async function kgupGatesForDay(day: string) {
+    const bundle = await requestBundle();
+    return datedGates(bundle.ruleData.rules, day, konyaDaylight);
 }
 
 export default function Instrument({ day, ruleData }: InstrumentProps) {

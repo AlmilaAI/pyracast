@@ -3035,3 +3035,48 @@ test("both finders show permanent unlicensed signup link without popup or select
         ).toHaveCount(4);
     }
 });
+
+test("clicking the permanent unlicensed signup link clears any previously chosen licensed EIC from sessionStorage", async ({
+    page,
+}) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto("/tr/");
+    const input = page.getByRole("combobox").first();
+    await input.fill("konya");
+    await page.getByRole("option").first().click();
+    const selectedLink = page
+        .locator("[data-plant-selected]")
+        .first()
+        .getByRole("link");
+    await expect(selectedLink).toBeVisible();
+    // Simulate having followed the licensed plant signup link in this tab (storing chosenPlant in sessionStorage)
+    await page.route("**/app/**", (route) =>
+        route.fulfill({
+            status: 200,
+            contentType: "text/html",
+            body: "<!doctype html><main>stub</main>",
+        }),
+    );
+    await selectedLink.click();
+    await page.waitForURL(/\/app\/\?signup=1/);
+    const storedBefore = await page.evaluate(() =>
+        window.sessionStorage.getItem("pyracast.chosenPlant"),
+    );
+    expect(storedBefore).toBeTruthy();
+
+    // Return to home in same tab and click the permanent unlicensed link -> must clear stored EIC
+    await page.goto("/tr/");
+    await page
+        .getByRole("link", {
+            name: "Lisanssız veya listede yok mu? Hesap açın",
+            exact: true,
+        })
+        .first()
+        .click();
+    await page.waitForURL(/\/app\/\?signup=1&language=tr$/);
+    const storedAfter = await page.evaluate(() => ({
+        eic: window.sessionStorage.getItem("pyracast.chosenPlant"),
+        name: window.sessionStorage.getItem("pyracast.chosenPlantName"),
+    }));
+    expect(storedAfter).toEqual({ eic: null, name: null });
+});

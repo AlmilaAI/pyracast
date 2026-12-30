@@ -222,16 +222,7 @@ function revised(
     today: string,
     nowClockMin: number,
 ): StageDraft {
-    const base = prev.captured
-        ? prev
-        : liveDraftOf(
-              today,
-              nowClockMin,
-              prev.seller,
-              prev.lostMw,
-              prev.mwEdited,
-              true,
-          );
+    const base = prev;
     const typedStart = patch.startClockMin;
     const startDay =
         patch.startDay ??
@@ -271,24 +262,30 @@ function OutageAnswer({
     copyState: CopyState;
     onAction: () => void;
 }) {
-    const filing = (
-        <>
+    const primary =
+        evaluation.seller === "aggregator" ? (
+            evaluation.saleLine && (
+                <p className={styles.saleLine}>{evaluation.saleLine}</p>
+            )
+        ) : (
             <p className={styles.dbpLine}>{evaluation.dbpLine}</p>
-            {evaluation.notes.map((note) => (
-                <p key={note} className={styles.ownNote}>
-                    {note}
-                </p>
-            ))}
-        </>
-    );
-    const hours = (
+        );
+    const secondary = (
         <>
-            {evaluation.saleLine && (
+            {evaluation.seller === "own" && evaluation.saleLine && (
                 <p className={styles.saleLine}>{evaluation.saleLine}</p>
             )}
             {evaluation.tomorrowLine && (
                 <p className={styles.tomorrowLine}>{evaluation.tomorrowLine}</p>
             )}
+            {evaluation.seller === "aggregator" && (
+                <p className={styles.dbpLine}>{evaluation.dbpLine}</p>
+            )}
+            {evaluation.notes.map((note) => (
+                <p key={note} className={styles.ownNote}>
+                    {note}
+                </p>
+            ))}
         </>
     );
     return (
@@ -300,17 +297,7 @@ function OutageAnswer({
             <output className={styles.headline} aria-label="Bildirim kararı">
                 {evaluation.headline}
             </output>
-            {evaluation.seller === "aggregator" ? (
-                <>
-                    {hours}
-                    {filing}
-                </>
-            ) : (
-                <>
-                    {filing}
-                    {hours}
-                </>
-            )}
+            {primary}
             <div className={`${styles.messageAction} ${kit.controls}`}>
                 <button
                     type="button"
@@ -340,6 +327,7 @@ function OutageAnswer({
                     onFocus={(event) => event.currentTarget.select()}
                 />
             )}
+            {secondary}
         </div>
     );
 }
@@ -398,7 +386,6 @@ export function OutageRippleStage({
 
     const now = useMinute(served);
     const opened = useOpenedMinute(served);
-    const serverRules = dated[0]!;
     const today = plantDay(ISTANBUL, 0, now);
     const yesterday = shiftDay(today, -1);
     const nowClockMin = parseClock(formatClock(now, ISTANBUL)) ?? 0;
@@ -452,11 +439,10 @@ export function OutageRippleStage({
     const [toggledOpen, setToggledOpen] = useState<boolean | null>(null);
     const messageOpen = toggledOpen ?? isDesktop;
 
-    const shownDay = activeDraft.isExample ? serverRules.day : today;
+    const shownDay = today;
     const effectiveRules = useMemo(
-        () =>
-            activeDraft.isExample ? serverRules : rulesForDay(dated, shownDay),
-        [dated, activeDraft.isExample, serverRules, shownDay],
+        () => rulesForDay(dated, shownDay),
+        [dated, shownDay],
     );
     const activeStartDay = activeDraft.isExample
         ? shownDay
@@ -523,7 +509,7 @@ export function OutageRippleStage({
         }
         setDraft((prev) =>
             revised(
-                prev.captured ? prev : activeDraft,
+                prev.captured ? prev : { ...activeDraft, captured: true },
                 patch,
                 today,
                 nowClockMin,

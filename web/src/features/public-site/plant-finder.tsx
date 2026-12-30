@@ -1,5 +1,9 @@
 import { useState } from "react";
-import { rememberChosenPlant, signUpPath } from "@/lib/sign-up-path";
+import {
+    clearChosenPlant,
+    rememberChosenPlant,
+    signUpPath,
+} from "@/lib/sign-up-path";
 import { matchPlants, type Plant } from "./match-plant";
 import type { PlantFinderCopy } from "./plant-finder-copy";
 import styles from "./plant-finder.module.css";
@@ -139,6 +143,7 @@ export function PlantFinder({
                                 type="button"
                                 aria-label={copy.clear}
                                 onClick={() => {
+                                    clearChosenPlant();
                                     choose(null);
                                     setQuery("");
                                     setActive(-1);
@@ -152,7 +157,9 @@ export function PlantFinder({
                     </div>
                 </div>
                 <small className={styles.note}>
-                    <a href={signUp}>{copy.notListed}</a>
+                    <a href={signUp} onClick={clearChosenPlant}>
+                        {copy.notListed}
+                    </a>
                 </small>
                 <p role="status" className={styles.sr}>
                     {visible && `${matches.length} ${copy.countUnit}`}

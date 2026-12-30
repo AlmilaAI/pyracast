@@ -2,6 +2,7 @@ import { expect, test, type Page } from "./support/test";
 import { accessibilityViolations } from "./support/accessibility";
 import { readBundle } from "../src/lib/content/store";
 import { readCaseFragment } from "../src/features/public-site/instruments/case-fragment";
+import { konyaDaylight } from "../src/features/public-site/instruments/kgup/daylight";
 import {
     adviceOf,
     answerText,
@@ -23,7 +24,7 @@ const istanbul = (day: string, time: string) =>
     new Date(`${day}T${time}+03:00`);
 
 function read(time: string, state: Partial<State> = {}, day = "2026-12-31") {
-    return viewOf(datedGates(rules, day), istanbul(day, time), {
+    return viewOf(datedGates(rules, day, konyaDaylight), istanbul(day, time), {
         ...start,
         ...state,
     });
@@ -676,6 +677,7 @@ test("KGÜP uses named Konya seasonal daylight without promising sunshine after 
     await page.clock.setFixedTime(new Date("2027-06-21T07:00:00Z"));
     await page.goto(path);
     await expect(form).toContainText("21 Haziran 2027 · Konya");
+    await expect(form.locator('[data-stale="true"]')).toHaveCount(0);
     const summerCols = await form.locator("ol li b").allTextContents();
     expect(summerCols[0]).toBe("05");
     expect(summerCols.at(-1)).toBe("20");
@@ -689,4 +691,35 @@ test("KGÜP uses named Konya seasonal daylight without promising sunshine after 
     const s12 = summerHeights.find((h) => h.hour === "12")!.tall;
     const s20 = summerHeights.find((h) => h.hour === "20")!.tall;
     expect(s20).toBeLessThan(s12 * 0.35);
+});
+
+test("KGÜP refreshes expired gates and Konya daylight together on 25 Jan 2027 and shows uncertainty on failure", async ({
+    page,
+}) => {
+    // 25 Jan 2027 16:45 TRT: Konya sunset is ~18:02 -> 18:00–19:00 is still open (15 dk sale, 45 dk plan).
+    await page.clock.install({ time: new Date("2027-01-25T13:45:00Z") });
+    await page.goto(path);
+    const form = instrument(page);
+    await expect(form).toContainText("Bugün, 25 Ocak 2027 · Konya");
+    await expect(answer(page)).toContainText(
+        "18:00–19:00 için satış 15 dk, plan 45 dk açık.",
+    );
+
+    // When refreshing expired gates fails, uncertainty stays visible and retrying recovers cleanly.
+    let fail = true;
+    await page.route("**/kgup-gates.json*", async (route) => {
+        if (fail) {
+            await route.fulfill({ status: 503, body: "" });
+        } else {
+            await route.continue();
+        }
+    });
+    await page.clock.setFixedTime(new Date("2027-02-05T13:45:00Z"));
+    await page.goto(path);
+    await expect(form.locator('[data-stale="true"]')).toBeVisible();
+    await expect(form).toContainText("yenilenemedi");
+    fail = false;
+    await form.getByRole("button", { name: "Tekrar dene" }).click();
+    await expect(form.locator('[data-stale="true"]')).toHaveCount(0);
+    await expect(form).toContainText("Bugün, 5 Şubat 2027 · Konya");
 });

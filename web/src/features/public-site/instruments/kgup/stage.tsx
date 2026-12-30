@@ -1,6 +1,7 @@
 "use client";
 
-import { useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
+import { plantDay, shiftDay } from "@/lib/format/time";
 import { useClientEnabled } from "@/features/public-site/calculator-parts";
 import { useCaseFragment } from "../case-actions";
 import { CaseChips } from "../case-chips";
@@ -43,6 +44,71 @@ export function Stage(props: StageProps) {
     return <Board key={link?.toString()} {...props} opened={openLink(link)} />;
 }
 
+function hasDays(gates: DatedGates, today: string, tomorrow: string) {
+    return (
+        gates.some((entry) => entry.day === today) &&
+        gates.some((entry) => entry.day === tomorrow)
+    );
+}
+
+function isGatesPayload(
+    value: unknown,
+    today: string,
+    tomorrow: string,
+): value is { gates: DatedGates } {
+    if (!value || typeof value !== "object" || !("gates" in value))
+        return false;
+    const { gates } = value;
+    return (
+        Array.isArray(gates) &&
+        gates.every((entry) => Boolean(entry) && typeof entry === "object") &&
+        hasDays(gates as DatedGates, today, tomorrow)
+    );
+}
+
+function useFreshGates(initial: DatedGates, now: Date) {
+    const [activeGates, setActiveGates] = useState(initial);
+    const [failedDay, setFailedDay] = useState<string | null>(null);
+    const [attempt, setAttempt] = useState(0);
+    const today = plantDay("Europe/Istanbul", 0, now);
+    const tomorrow = shiftDay(today, 1);
+    const missing = !hasDays(activeGates, today, tomorrow);
+
+    useEffect(() => {
+        if (!missing) return;
+        const controller = new AbortController();
+        void fetch(`/kgup-gates.json?day=${encodeURIComponent(today)}`, {
+            cache: "no-store",
+            signal: controller.signal,
+        })
+            .then((response) => {
+                if (!response.ok) throw new Error(String(response.status));
+                return response.json() as Promise<unknown>;
+            })
+            .then((body) => {
+                if (!isGatesPayload(body, today, tomorrow))
+                    throw new Error("missing day");
+                setActiveGates(body.gates);
+                setFailedDay(null);
+            })
+            .catch(() => {
+                if (!controller.signal.aborted) setFailedDay(today);
+            });
+        return () => controller.abort();
+    }, [missing, today, tomorrow, attempt]);
+
+    const status = !missing
+        ? "fresh"
+        : failedDay === today
+          ? "failed"
+          : "loading";
+    const retry = () => {
+        setFailedDay(null);
+        setAttempt((n) => n + 1);
+    };
+    return { activeGates, status, retry } as const;
+}
+
 function Board({
     served,
     gates,
@@ -50,7 +116,9 @@ function Board({
     opened,
 }: StageProps & { opened: State }) {
     const [state, setState] = useState(opened);
-    const view = viewOf(gates, useMinute(served), state);
+    const now = useMinute(served);
+    const { activeGates, status, retry } = useFreshGates(gates, now);
+    const view = viewOf(activeGates, now, state);
     const { day, hour } = view;
     const change = (part: Partial<State>) =>
         setState((before) => ({ ...before, ...part }));
@@ -63,7 +131,12 @@ function Board({
             data-stage=""
             onSubmit={(event) => event.preventDefault()}
         >
-            <Answer view={view} resume={() => change({ example: undefined })} />
+            <Answer
+                view={view}
+                refreshStatus={status}
+                retry={retry}
+                resume={() => change({ example: undefined })}
+            />
             <div className={styles.picture} id="saat">
                 <Day view={view} pick={pick} />
                 <Track
@@ -148,8 +221,19 @@ function Board({
     );
 }
 
-function Answer({ view, resume }: { view: View; resume: () => void }) {
-    const { example, automatic, tomorrow, hour } = view;
+function Answer({
+    view,
+    refreshStatus,
+    retry,
+    resume,
+}: {
+    view: View;
+    refreshStatus: "fresh" | "loading" | "failed";
+    retry: () => void;
+    resume: () => void;
+}) {
+    const { example, automatic, tomorrow, hour, stale } = view;
+    const uncertain = stale || refreshStatus === "failed";
     return (
         <div className={styles.ask}>
             <div className={styles.clock}>
@@ -167,6 +251,24 @@ function Answer({ view, resume }: { view: View; resume: () => void }) {
                     </span>
                 )}
             </div>
+            {uncertain && (
+                <p
+                    className={styles.staleNotice}
+                    role="status"
+                    data-stale="true"
+                >
+                    <span>
+                        {refreshStatus === "failed"
+                            ? "Bu günün piyasa saatleri ve gün ışığı yenilenemedi. Gösterilen saatler güncel olmayabilir."
+                            : "Güncel piyasa saatleri ve gün ışığı yükleniyor…"}
+                    </span>
+                    {refreshStatus === "failed" && (
+                        <button type="button" onClick={retry}>
+                            Tekrar dene
+                        </button>
+                    )}
+                </p>
+            )}
             <p className={styles.answer} id="kalan">
                 <span>{hourSpan(hour)} için</span>{" "}
                 {answerOf(view).map(([before, figure, after], index) => (

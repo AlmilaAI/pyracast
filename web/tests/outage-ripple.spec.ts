@@ -1467,12 +1467,25 @@ test("outage tool opens on live Istanbul clock, supports incumbent supplier, pre
         "Satışı düzeltilebilen ilk saat 17:00–18:00, son 16:00.",
     );
 
-    // Send/copy button stays within 844 px at 390 px in daytime case
+    // Send/copy button stays within 844 px at 390 px in daytime case for all three sellers
     const copyBtn = page.getByRole("button", {
         name: /Mesajı (kopyala|gönder)/,
     });
-    const btnBox = (await copyBtn.boundingBox())!;
-    expect(btnBox.y + btnBox.height).toBeLessThanOrEqual(844);
+    for (const sellerName of [
+        "Toplayıcı",
+        "Kendimiz",
+        "Görevli tedarik şirketi (lisanssız)",
+    ]) {
+        await page
+            .getByRole("button", { name: sellerName, exact: true })
+            .click();
+        const btnBox = (await copyBtn.boundingBox())!;
+        expect(
+            btnBox.y + btnBox.height,
+            `${sellerName} send/copy button above 844px fold at 390px`,
+        ).toBeLessThanOrEqual(844);
+    }
+    await page.getByRole("button", { name: "Toplayıcı", exact: true }).click();
 
     // Minute tick closes 17:00 sale gate at 16:00 while pinning start/return 15:53->19:53
     await page.clock.fastForward("00:07:00"); // 16:00 TRT
@@ -1537,4 +1550,50 @@ test("outage tool opens on live Istanbul clock, supports incumbent supplier, pre
     await expect(page.locator("#yanit")).toContainText(
         "geriye dönük süre doğmaz",
     );
+});
+
+test("first MW edit after midnight preserves opened window and post-midnight Örnek uses live today", async ({
+    page,
+}) => {
+    await page.clock.install({ time: new Date("2026-12-31T20:58:00Z") }); // 2026-12-31 23:58 TRT
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto(outageRipplePath);
+
+    await expect(page.getByLabel("Başladı")).toHaveValue("23:58");
+    await expect(page.getByLabel("Dönecek")).toHaveValue("03:58");
+
+    // Advance past midnight to 1 Jan 2027 00:02 and edit ONLY MW as first action
+    await page.clock.fastForward("00:04:00");
+    await page.getByLabel("Kayıp güç").fill("30");
+
+    await expect(page.getByLabel("Başladı")).toHaveValue("23:58");
+    await expect(page.getByLabel("Dönecek")).toHaveValue("03:58");
+    const pre = page.locator("#ariza-etkisi details pre");
+    await expect(pre).toContainText("Başlangıç: 31 Aralık 2026 23:58");
+    await expect(pre).toContainText("Beklenen dönüş: 1 Ocak 2027 03:58");
+    await expect(pre).toContainText("1 Ocak 2027 00:02 itibarıyla:");
+    await expect(pre).not.toContainText("Başlangıç: 1 Ocak 2027 00:02");
+    await expect(pre).not.toContainText("01:02");
+
+    await page.getByRole("button", { name: "Kendimiz", exact: true }).click();
+    await expect(
+        page.getByRole("status", { name: "Bildirim kararı" }),
+    ).toHaveText(
+        "Kurulu gücünüz 10 MW veya üzerindeyse arızayı hemen bildirin.",
+    );
+    await expect(page.locator("#yanit")).not.toContainText("01:02");
+
+    // Clicking Örnek after midnight on 1 Jan 2027 must use 1 Jan 2027 and 2027 rules, not stale server day
+    await page.getByRole("button", { name: "Örnek", exact: true }).click();
+    await expect(
+        page.getByLabel("Başlangıç günü").locator("option:checked"),
+    ).toHaveText("bugün");
+    await expect(page.locator("#ariza-etkisi")).toContainText(
+        "Bugün, 1 Ocak 2027",
+    );
+    await expect(pre).toContainText("Başlangıç: 1 Ocak 2027 10:05");
+    await expect(pre).toContainText("Beklenen dönüş: 1 Ocak 2027 14:05");
+    await expect(
+        page.getByRole("status", { name: "Bildirim kararı" }),
+    ).toHaveText("DBP gerekip gerekmediğini kontrol edin.");
 });
