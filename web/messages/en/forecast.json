@@ -229,8 +229,8 @@
         "other_basis_interval": "{basis}, {interval}: {value}",
         "save_implausible": "Save anyway",
         "edit_interval": "Edit {interval}",
-        "edit_energy": "Actual production for {interval} ({unit})",
-        "edit_energy_basis": "Actual production for {interval} ({unit}) — {basis}",
+        "edit_energy": "Actual production for {interval} ({unit}) · {day}",
+        "edit_energy_basis": "Actual production for {interval} ({unit}) — {basis} · {day}",
         "save": "Save",
         "saving": "Saving…",
         "cancel": "Cancel",
@@ -337,10 +337,14 @@
             "both": "Light and panel temperature readings were found too: {first} to {last}{percent, select, 100 {} other {, {percent}% of values present}}."
         },
         "edge": "What does the time in each row mark?",
+        "edge_example_question": "Which interval does {raw}{reading} in the file mark?",
+        "edge_selected": "Selected",
+        "edge_closer": "Closer to daylight",
+        "daylight_offset": "Daylight offset{periods, select, none {} other { ({periods})}}: {offset} minutes.",
         "start": "The start of the interval",
         "end": "The end of the interval",
         "unit": "Which unit are the production values in?",
-        "sun_offset_warning": "Production times{periods, select, none {} other { ({periods})}} are shifted by {minutes} minutes from local daylight. Check the times before confirming.",
+        "sun_offset_warning": "Production times{periods, select, none {} other { ({periods})}} are shifted by {offset} minutes from local daylight. Check the times before confirming.",
         "timestamp_edge_sun_mismatch": "Daylight hours fit the other time choice better. Check your selection before confirming.",
         "formula_column": "The time or production column holds formulas. In Excel, copy the column, paste it back as values, and upload the file again.",
         "no_unit_fits": "The values do not match this plant's capacity in kW, MW, kWh, or MWh. Check the file and the plant's capacity.",
@@ -421,9 +425,10 @@
         "no_times": "No date and time could be read in this file. Make sure you chose your production file, with date and time as 31.12.2026 13:00.",
         "sunrise": {
             "title": "Daylight check",
-            "ok": "Fits daylight ({rise}–{set}).",
-            "flip": "Output outside daylight ({rise}–{set}). Try the other time choice.",
-            "shift": "Output outside daylight ({rise}–{set}). Check the file's clock."
+            "ok": "This day's output fits daylight.",
+            "outside": "This day's output runs outside daylight.",
+            "flip": "This day's output runs outside daylight. The other time choice fits better.",
+            "shift": "This day's output runs outside daylight. Check the file's clock."
         }
     },
     "DataSource": {

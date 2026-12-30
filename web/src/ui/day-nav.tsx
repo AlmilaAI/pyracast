@@ -1,7 +1,14 @@
 "use client";
 import { useTranslations } from "next-intl";
-import { useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import {
+    useId,
+    useRef,
+    useState,
+    type KeyboardEvent,
+    type ReactNode,
+} from "react";
 import { shiftDay } from "@/lib/format/time";
+import { useDateEcho } from "./date-echo";
 
 /** The arrows around a day; one without a day to lead to is disabled. */
 export function DayArrows({
@@ -64,8 +71,11 @@ function DayField({
     onSelect: (day: string) => void;
 }) {
     const t = useTranslations("ProductionHistory");
+    const echoId = useId();
     const [draft, setDraft] = useState<string>();
     const typing = useRef(false);
+    const current = draft ?? date;
+    const dateEcho = useDateEcho(current);
     function choose(day: string | undefined) {
         typing.current = false;
         setDraft(undefined);
@@ -76,7 +86,8 @@ function DayField({
             <input
                 type="date"
                 aria-label={t("day")}
-                value={draft ?? date}
+                aria-describedby={dateEcho ? echoId : undefined}
+                value={current}
                 min={first}
                 max={last}
                 disabled={disabled}
@@ -95,6 +106,11 @@ function DayField({
                 }}
                 onBlur={() => choose(draft)}
             />
+            {dateEcho && (
+                <span className="field-hint field-date-echo" id={echoId}>
+                    {dateEcho}
+                </span>
+            )}
         </div>
     );
 }

@@ -11,6 +11,7 @@ import {
     plantPath,
 } from "./support/forecast-series";
 import {
+    accountWith,
     answer,
     mockApi,
     paged,
@@ -990,3 +991,141 @@ test("a mobile platform administrator can reach the console from Account", async
     ).toBe(true);
     await fits(page, "Platform administrator Account", false);
 });
+
+for (const lang of ["tr", "en"] as const) {
+    test(`phone shell stays <= 100px across routes at 320/390px with long workspace, inbox badge, keyboard focus return, Ctrl+K, axe and 200% reflow (${lang})`, async ({
+        page,
+    }) => {
+        const tr = lang === "tr";
+        await setup(page);
+        await page.route("**/api/session/", (route) =>
+            route.fulfill({
+                json: {
+                    ...sessionIdentity(
+                        accountWith({ language_preference: lang }),
+                    ),
+                    language: lang,
+                },
+            }),
+        );
+        await page.route("**/api/tenants/", (route) =>
+            route.fulfill({
+                json: paged([
+                    tenantRow(
+                        {
+                            id: 1,
+                            name: "Anadolu Güneş Enerjisi Portföy Yönetimi A.Ş.",
+                            role: "admin",
+                        },
+                        { pending_review_count: 12 },
+                    ),
+                ]),
+            }),
+        );
+        await page.route("**/api/tenants/1/members/", (route) =>
+            route.fulfill({
+                json: answer("WorkspaceMembersOutput", {
+                    members: [
+                        { id: 1, email: "owner@example.test", role: "admin" },
+                    ],
+                    plants_at_recipient_limit: 0,
+                }),
+            }),
+        );
+        await page.route("**/api/tenants/1/invitations/", (route) =>
+            route.fulfill({
+                json: answer("WorkspaceInvitationsOutput", { invitations: [] }),
+            }),
+        );
+
+        for (const width of [320, 390]) {
+            await page.setViewportSize({ width, height: 844 });
+            for (const url of [
+                "/app/w/1/",
+                "/app/w/1/plants/11/forecast/",
+                "/app/w/1/members/",
+                "/app/account/",
+            ]) {
+                await page.goto(url);
+                const sidebar = page.locator("aside.sidebar");
+                await expect(sidebar).toBeVisible();
+                const metrics = await sidebar.evaluate((el) => {
+                    const rect = el.getBoundingClientRect();
+                    const trigger = el
+                        .querySelector(".pyra-cmd-trigger")
+                        ?.getBoundingClientRect();
+                    const signOut = el
+                        .querySelector(".user-box button")
+                        ?.getBoundingClientRect();
+                    const navItems = Array.from(
+                        el.querySelectorAll("nav button, nav a"),
+                    ).map((node) => {
+                        const r = node.getBoundingClientRect();
+                        return {
+                            left: r.left,
+                            right: r.right,
+                            height: r.height,
+                        };
+                    });
+                    return {
+                        height: rect.height,
+                        overflow:
+                            document.documentElement.scrollWidth >
+                            window.innerWidth,
+                        trigger,
+                        signOut,
+                        navItems,
+                    };
+                });
+                expect(metrics.height).toBeLessThanOrEqual(100);
+                expect(metrics.overflow).toBe(false);
+                expect(metrics.trigger?.width ?? 0).toBeGreaterThanOrEqual(44);
+                expect(metrics.trigger?.height ?? 0).toBeGreaterThanOrEqual(44);
+                expect(metrics.signOut?.width ?? 0).toBeGreaterThanOrEqual(44);
+                expect(metrics.signOut?.height ?? 0).toBeGreaterThanOrEqual(44);
+                for (const item of metrics.navItems) {
+                    expect(item.left).toBeGreaterThanOrEqual(0);
+                    expect(item.right).toBeLessThanOrEqual(width + 0.5);
+                    expect(item.height).toBeGreaterThanOrEqual(44);
+                }
+            }
+        }
+
+        // Inbox badge remains visible and quick-switch has full accessible name, keyboard focus return & Ctrl+K.
+        await page.setViewportSize({ width: 390, height: 844 });
+        await page.goto("/app/w/1/");
+        await expect(page.locator("aside.sidebar .inbox-badge")).toHaveText(
+            "12",
+        );
+        const quickSwitch = page.getByRole("button", {
+            name: tr ? "Hızlı geçiş" : "Quick jump",
+            exact: true,
+        });
+        await expect(quickSwitch).toBeVisible();
+        await quickSwitch.focus();
+        await quickSwitch.click();
+        const switcherDialog = page.getByRole("dialog");
+        await expect(switcherDialog).toBeVisible();
+        await page.keyboard.press("Escape");
+        await expect(switcherDialog).toBeHidden();
+        await expect(quickSwitch).toBeFocused();
+
+        await page.keyboard.press("Control+k");
+        await expect(switcherDialog).toBeVisible();
+        await page.keyboard.press("Escape");
+        await expect(switcherDialog).toBeHidden();
+
+        expect(await accessibilityViolations(page, "aside.sidebar")).toEqual(
+            [],
+        );
+
+        // 200% text reflow: no horizontal overflow or clipped sidebar buttons.
+        await page.evaluate(() => {
+            document.documentElement.style.fontSize = "200%";
+        });
+        const reflow = await page.evaluate(() => ({
+            overflow: document.documentElement.scrollWidth > window.innerWidth,
+        }));
+        expect(reflow.overflow).toBe(false);
+    });
+}

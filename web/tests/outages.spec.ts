@@ -1285,7 +1285,7 @@ test("the outage form says how to record faults, stations coming back and the pa
     await effectChoice(page, "reduced_capacity").check();
     await expect(
         page.getByLabel("Start", { exact: true }),
-    ).toHaveAccessibleDescription(backdate);
+    ).toHaveAccessibleDescription(`${backdate} 11 November 2026`);
     await expect(
         page.getByText("Enter what is left after every fault.", {
             exact: true,
@@ -2851,7 +2851,7 @@ test("outages tab hides the download of an empty list, keeps heading sr-only, me
     await expect(
         editor.getByLabel("Start", { exact: true }),
     ).toHaveAccessibleDescription(
-        "Enter the day the fault began, even if it was weeks ago.",
+        "Enter the day the fault began, even if it was weeks ago. 11 November 2026",
     );
     await expect(
         editor.getByText("Installed: 5 MWp", { exact: true }),

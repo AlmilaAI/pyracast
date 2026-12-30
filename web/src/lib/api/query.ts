@@ -295,8 +295,11 @@ function useLoaded<T>(
         updatedAt: query.dataUpdatedAt,
         retry: () => void query.refetch({ cancelRefetch: false }),
         reload: () => reload<T>(client, queryKey),
-        replace: (value) =>
-            client.setQueryData<Fetched<T>>(queryKey, { value, requests: 1 }),
+        replace: (value) => {
+            // Cancel any in-flight GET so its older response cannot overwrite a fresher mutation result.
+            void client.cancelQueries({ queryKey, exact: true });
+            client.setQueryData<Fetched<T>>(queryKey, { value, requests: 1 });
+        },
         discard: () => discard(client, queryKey),
     };
 }

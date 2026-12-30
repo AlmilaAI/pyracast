@@ -35,7 +35,12 @@ export type OutageCardReceipt =
     | { kind: "none" }
     | { kind: "pending" }
     | { kind: "stale" }
-    | { kind: "acknowledged"; name: string; acknowledgedAt: string }
+    | {
+          kind: "acknowledged";
+          name: string;
+          acknowledgedAt: string;
+          isRevisionAuthor: boolean;
+      }
     | { kind: "unavailable" };
 
 export function outageCardReceipt(outage: OutageCardRow): OutageCardReceipt {
@@ -57,6 +62,7 @@ export function outageCardReceipt(outage: OutageCardRow): OutageCardReceipt {
                 kind: "acknowledged",
                 name: ack.acknowledged_by.name,
                 acknowledgedAt: ack.acknowledged_at,
+                isRevisionAuthor: ack.is_revision_author === true,
             };
         }
         return { kind: "unavailable" };

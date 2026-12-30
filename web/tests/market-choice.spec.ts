@@ -377,6 +377,10 @@ test("invalid drafts stay in the form and a refused address restores the default
     const start = page.getByLabel("Start date", { exact: true });
     const show = page.getByRole("button", { name: "Show", exact: true });
     const end = page.getByLabel("End date", { exact: true });
+    const longDay = new Intl.DateTimeFormat("en-GB", {
+        dateStyle: "long",
+        timeZone: "UTC",
+    });
     for (const [first, last, field, message] of [
         ["", "2026-11-11", "start", "Enter a start date."],
         ["2026-11-10", "", "end", "Enter an end date."],
@@ -410,7 +414,11 @@ test("invalid drafts stay in the form and a refused address restores the default
         await start.fill(first);
         await show.click();
         await expect(target).toHaveAttribute("aria-invalid", "true");
-        await expect(target).toHaveAccessibleDescription(message);
+        // The refusal is read before the chosen day.
+        const typed = field === "start" ? first : last;
+        await expect(target).toHaveAccessibleDescription(
+            typed ? `${message} ${longDay.format(new Date(typed))}` : message,
+        );
         await expect(target).toBeFocused();
         expect(page.url()).toBe(initial);
         expect(await table.textContent()).toBe(displayed);
