@@ -48,6 +48,9 @@ function GroupNote({ hour }: { hour: ErrorCostHour }) {
                 <span className="error-cost-tag">{t("group_outage")}</span>
             )}
             {note && <span className="error-cost-tag">{note}</span>}
+            {hour.imbalance_open && (
+                <span className="error-cost-tag">{t("not_final_tag")}</span>
+            )}
         </>
     );
 }

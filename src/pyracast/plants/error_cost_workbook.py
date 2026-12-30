@@ -88,7 +88,6 @@ def _reason_label(reason: NotCalculatedReason | None) -> str | None:
         "grid_outage": _("Instructed energy unknown"),
         "missing_output": _("Production missing"),
         "missing_plan": _("Plan missing"),
-        "ambiguous_ceiling": _("Which ceiling applies to the shortage is unclear"),
         "price_out_of_range": _("Market price outside limits, review required"),
         "missing_price": _("Price pending"),
     }
@@ -171,11 +170,30 @@ def _rate_detail(note: MonthRateNote, month_start: date, month_end: date) -> str
         if note.from_day != month_start or note.to_day != month_end
         else ""
     )
-    provisional = f" · {_('Not final')}" if not note.is_final else ""
+    # The formula's standing shows beside the amounts it leaves open.
+    provisional = (
+        f" · {_('Not final')}" if not note.is_final and note.code != "imbalance.formula" else ""
+    )
     return f"{value}{span} — {note.decision_title}, {note.article}{provisional}"
 
 
-def _day_columns(*, show_plan: bool) -> tuple[Column, ...]:
+def _open_column() -> Column:
+    return Column(_("Imbalance"), ColumnKind.TEXT)
+
+
+def _open_cell(is_open: bool) -> CellValue:
+    return text(_("Not final") if is_open else None)
+
+
+def _has_open(data: MonthErrorCost) -> bool:
+    return (
+        data.compared_plan_imbalance_open
+        or data.compared_forecast_imbalance_open
+        or data.no_forecast_imbalance_open
+    )
+
+
+def _day_columns(*, show_plan: bool, show_open: bool) -> tuple[Column, ...]:
     plan_cmp = (
         (Column(_("KGÜP imbalance (TL)"), ColumnKind.NUMBER, decimals=2),) if show_plan else ()
     )
@@ -211,6 +229,7 @@ def _day_columns(*, show_plan: bool) -> tuple[Column, ...]:
         Column(_("Not calculated hours"), ColumnKind.NUMBER),
         Column(_("Forecast time"), ColumnKind.MOMENT),
         Column(_("Provisional"), ColumnKind.TEXT),
+        *((_open_column(),) if show_open else ()),
     )
 
 
@@ -260,10 +279,21 @@ def _day_rows(
             integer(row.not_calculated_hours),
             _forecast_time(row, zone),
             text(_("Yes") if row.provisional_production else None),
+            *(
+                (
+                    _open_cell(
+                        row.compared_plan_imbalance_open
+                        or row.compared_forecast_imbalance_open
+                        or row.no_forecast_imbalance_open
+                    ),
+                )
+                if _has_open(data)
+                else ()
+            ),
         )
 
 
-def _hour_columns(units: DisplayUnits, *, show_plan: bool) -> tuple[Column, ...]:
+def _hour_columns(units: DisplayUnits, *, show_plan: bool, show_open: bool) -> tuple[Column, ...]:
     energy_unit = {"unit": units.energy}
     decimals = units.hourly_decimals
     plan_energy = (
@@ -296,6 +326,7 @@ def _hour_columns(units: DisplayUnits, *, show_plan: bool) -> tuple[Column, ...]
         Column(_("Forecast imbalance (TL)"), ColumnKind.NUMBER, decimals=2),
         Column(_("Forecast KÜPST (TL)"), ColumnKind.NUMBER, decimals=2),
         Column(_("Provisional"), ColumnKind.TEXT),
+        *((_open_column(),) if show_open else ()),
     )
 
 
@@ -326,6 +357,7 @@ def _hour_rows(
                 _tl(hour.forecast_imbalance_tl),
                 _tl(hour.forecast_kupst_tl),
                 text(_("Yes") if hour.provisional_production else None),
+                *((_open_cell(hour.imbalance_open),) if _has_open(data) else ()),
             )
 
 
@@ -358,6 +390,8 @@ def _compared_about_facts(data: MonthErrorCost, *, show_plan: bool) -> list[Fact
     rows.append(FactRow(_("Who is billed"), text(_billing_text(billed_for(data, "compared")))))
     forecast = cast(CostPair, data.compared_forecast)
     plan = data.compared_plan if show_plan else None
+    if data.compared_plan_imbalance_open or data.compared_forecast_imbalance_open:
+        rows.append(FactRow(_("Imbalance"), _open_cell(True)))
     if plan is not None:
         rows.append(FactRow(_("KGÜP imbalance (TL)"), _tl(plan.imbalance_tl)))
     rows.append(FactRow(_("Forecast imbalance (TL)"), _tl(forecast.imbalance_tl)))
@@ -406,6 +440,8 @@ def _excluded_about_facts(data: MonthErrorCost) -> list[FactRow]:
                     text(_billing_text(billed_for(data, "no_forecast"))),
                 )
             )
+            if data.no_forecast_imbalance_open:
+                rows.append(FactRow(_("No-forecast imbalance"), _open_cell(True)))
             rows.append(FactRow(_("No-forecast plan imbalance (TL)"), _tl(plan.imbalance_tl)))
             rows.append(FactRow(_("No-forecast plan KÜPST (TL)"), _tl(plan.kupst_tl)))
     if data.not_calculated_hours > 0:
@@ -461,16 +497,6 @@ def _about_facts(data: MonthErrorCost, zone: ZoneInfo) -> tuple[FactRow, ...]:
                 text(f"{basis_text} {plan_note} " + _("Past forecasts include recorded outages.")),
             )
         )
-        if data.imbalance_not_final_year is not None:
-            rows.append(
-                FactRow(
-                    _("Imbalance formula"),
-                    text(
-                        _("The imbalance calculation for %(year)d is not final.")
-                        % {"year": data.imbalance_not_final_year}
-                    ),
-                )
-            )
         if data.compared_hours > 0:
             rows.extend(_compared_about_facts(data, show_plan=show_plan))
         rows.extend(_excluded_about_facts(data))
@@ -543,13 +569,13 @@ def error_cost_workbook(data: MonthErrorCost) -> bytes:
 
     days_sheet = TableSheet(
         name=_("Days"),
-        columns=_day_columns(show_plan=show_plan),
+        columns=_day_columns(show_plan=show_plan, show_open=_has_open(data)),
         rows=_day_rows(data, zone, show_plan=show_plan),
         auto_filter=True,
     )
     hours_sheet = TableSheet(
         name=_("Hours"),
-        columns=_hour_columns(units, show_plan=show_plan),
+        columns=_hour_columns(units, show_plan=show_plan, show_open=_has_open(data)),
         rows=_hour_rows(data, zone, units, show_plan=show_plan),
         auto_filter=True,
     )

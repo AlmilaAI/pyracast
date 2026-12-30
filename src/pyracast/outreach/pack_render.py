@@ -55,9 +55,7 @@ def _cost_context(costs: CostSummary) -> dict[str, Any]:
         return {
             "available": False,
             "unavailable_note": COST_UNAVAILABLE_NOTE,
-            "non_final_note": non_final_rate_note(costs.non_final_year)
-            if costs.any_rate_not_final
-            else "",
+            "non_final_note": non_final_rate_note() if costs.any_rate_not_final else "",
         }
     is_partial = costs.priced_hours < costs.total_paired_hours
     return {
@@ -81,10 +79,10 @@ def _cost_context(costs: CostSummary) -> dict[str, Any]:
         "plan_kupst": format_tr_decimal(costs.plan.kupst_tl, 2),
         "plan_total": format_tr_decimal(costs.plan.total_tl, 2),
         "delta": format_tr_decimal(costs.delta_tl, 2) if costs.delta_tl is not None else "",
+        "forecast_open": costs.forecast.imbalance_open,
+        "plan_open": costs.plan.imbalance_open,
         "caveat": ERROR_COST_CAVEAT,
-        "non_final_note": non_final_rate_note(costs.non_final_year)
-        if costs.any_rate_not_final
-        else "",
+        "non_final_note": non_final_rate_note() if costs.any_rate_not_final else "",
     }
 
 

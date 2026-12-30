@@ -48,10 +48,10 @@ async function openPlant(page: Page, section?: string) {
 }
 
 const generation = (page: Page) =>
-    page.locator(".day-total", { hasText: "Daily total" });
+    page.locator(".day-total", { hasText: "Forecast" });
 
 async function expectChart(page: Page) {
-    await expect(generation(page)).toContainText("237.77 MWh");
+    await expect(generation(page)).toContainText("237.773\u00a0MWh");
     const columns = page
         .getByRole("img", { name: "Hourly production (MWh)", exact: true })
         .locator(".chart-column");

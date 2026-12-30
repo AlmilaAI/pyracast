@@ -117,6 +117,7 @@ def resolve_imbalance_terms(
                 _require_number(rates, l_code),
                 steps,
                 limits,
+                not rates["imbalance.formula"].decision.is_final,
             )
         except KeyError, ValueError:
             if direction is not None:

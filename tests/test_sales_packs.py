@@ -846,8 +846,8 @@ def test_evaluate_paired_costs_exact_money1_math_and_exclusion_buckets() -> None
         "missing_price": 1,
         "rate_missing": 1,
     }
-    assert summary.any_rate_not_final is True
-    assert summary.non_final_year == 2026
+    # A formula that is not final is said beside its open amounts, not for the month.
+    assert summary.any_rate_not_final is False
 
     # Shortfall costs 2500 * 1.06 - 2000 = 650 TL/MWh. Charge 125 TL/MWh
     # beyond 8% of the reference, on 0.12 and 1.96 MWh respectively.
@@ -903,8 +903,7 @@ def test_evaluate_paired_costs_exact_money1_math_and_exclusion_buckets() -> None
 def test_copy_helpers_cover_all_variants() -> None:
     assert format_tr_decimal(Decimal("-0.0001"), 2) == "0,00"
     assert format_tr_decimal(Decimal("120000"), 0) == "120.000"
-    assert "2027" in non_final_rate_note(2027)
-    assert "2027" not in non_final_rate_note(None)
+    assert "kesinleşmedi" in non_final_rate_note()
     assert "30 günlük" in seasonality_warning(30)
     assert "tamamında" in trial_delivery_sentence(30, 30, 0, 0)
     assert "2 gün geç" in trial_delivery_sentence(30, 27, 2, 1)
@@ -1844,7 +1843,6 @@ def test_remaining_pure_branches_for_costs_metrics_render_and_workbook() -> None
     )
     assert cost_yek.has_fixed_support is True
     assert cost_yek.any_rate_not_final is True
-    assert cost_yek.non_final_year is None
 
     # pack_metrics: day with 0 matched hours & day with 50% (<80%) skipped by _daily_rows.
     mixed_days = [
@@ -1957,11 +1955,12 @@ def test_remaining_pure_branches_for_costs_metrics_render_and_workbook() -> None
             priced_hours=1,
             total_paired_hours=2,
             unpriced_by_reason={"missing_price": 1},
-            forecast=CostScenarioTotals(Decimal("10.00"), Decimal("5.00"), Decimal("15.00")),
+            forecast=CostScenarioTotals(
+                Decimal("10.00"), Decimal("5.00"), Decimal("15.00"), imbalance_open=True
+            ),
             plan=CostScenarioTotals(Decimal("20.00"), Decimal("10.00"), Decimal("30.00")),
             delta_tl=Decimal("-15.00"),
             any_rate_not_final=True,
-            non_final_year=2027,
             quarter_hour_unsupported=False,
             has_fixed_support=False,
         ),
@@ -2017,6 +2016,9 @@ def test_remaining_pure_branches_for_costs_metrics_render_and_workbook() -> None
     ev_wb = openpyxl.load_workbook(io.BytesIO(evidence_pack_workbook(ev_pack)))
     ev_summary = {row[0]: row[1] for row in ev_wb["Özet"].iter_rows(min_row=2, values_only=True)}
     assert ev_summary["Piyasa oranları"] == "Henüz kesinleşmedi"
+    # An amount of an open hour carries the word; the closed plan amount does not.
+    assert ev_summary["Dengesizlik, KGÜP tahmini (TL, kesinleşmedi)"] == 10
+    assert ev_summary["Dengesizlik, KGÜP (TL)"] == 20
     assert ev_summary["Model tahmini olan gün sayısı"] == 1
 
     tr_pack = TrialPack(
@@ -2583,7 +2585,6 @@ def test_review_regressions_h3_h5_h6_h8_m2_m3_m4_m6_l2() -> None:
     )
     assert m6_cost.priced_hours == 1
     assert m6_cost.any_rate_not_final is False
-    assert m6_cost.non_final_year is None
 
     # L2: DecimalField min_value accepts exact Decimal("0.01") and Decimal("0.001").
     form = TrialPackForm(
@@ -2693,9 +2694,16 @@ def test_review_regressions_h1_h2_h7_l3_on_real_postgres(
 
 
 @pytest.mark.django_db
-@pytest.mark.parametrize(("forecast", "plan"), [("8", "10"), ("10", "8"), ("10", "11")])
-def test_one_ambiguous_shortage_excludes_both_references_from_the_pack(
-    forecast: str, plan: str
+@pytest.mark.parametrize(
+    ("forecast", "plan", "forecast_tl", "plan_tl"),
+    [
+        ("8", "10", "1860.00", "611.25"),
+        ("10", "8", "611.25", "1860.00"),
+        ("10", "11", "611.25", "1222.50"),
+    ],
+)
+def test_a_shortage_at_the_day_ahead_limit_is_priced_and_marked_open(
+    forecast: str, plan: str, forecast_tl: str, plan_tl: str
 ) -> None:
     day = date(2027, 1, 1)
     hour = _make_hour(day, 9, actual="9", forecast=forecast, plan=plan)
@@ -2708,11 +2716,35 @@ def test_one_ambiguous_shortage_excludes_both_references_from_the_pack(
         capacity_rows=(),
         prices={hour.start: MarketHourPrice(Decimal(7500), Decimal(6000), Direction.SURPLUS)},
     )
-    assert result.priced_hours == 0
-    assert result.unpriced_by_reason == {"ambiguous_ceiling": 1}
-    assert result.forecast is None
-    assert result.plan is None
-    assert result.delta_tl is None
+    assert result.priced_hours == 1
+    assert result.forecast
+    assert result.plan
+    assert (result.forecast.imbalance_tl, result.forecast.imbalance_open) == (
+        Decimal(forecast_tl),
+        Decimal(forecast) > 9,
+    )
+    assert (result.plan.imbalance_tl, result.plan.imbalance_open) == (
+        Decimal(plan_tl),
+        Decimal(plan) > 9,
+    )
+    assert result.any_rate_not_final is False
+
+
+@pytest.mark.django_db
+def test_an_hour_priced_above_the_limit_is_left_out_of_both_scenarios() -> None:
+    day = date(2027, 1, 1)
+    hour = _make_hour(day, 9, actual="9", forecast="10", plan="8")
+    result = evaluate_paired_costs(
+        [hour],
+        timezone_name=MARKET_ZONE.key,
+        first_day=day,
+        last_day=day,
+        regime_rows=(),
+        capacity_rows=(),
+        prices={hour.start: MarketHourPrice(Decimal(7501), Decimal(6000), Direction.SURPLUS)},
+    )
+    assert result.unpriced_by_reason == {"price_out_of_range": 1}
+    assert (result.priced_hours, result.forecast, result.plan) == (0, None, None)
 
 
 @pytest.mark.django_db(transaction=True)

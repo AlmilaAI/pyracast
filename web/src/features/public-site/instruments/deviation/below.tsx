@@ -65,6 +65,7 @@ function Rankings({
     tl: (v: number) => string;
 }) {
     const tr = language === "tr";
+    const t = labels(language);
     const topDays = result.highestDays;
     const topHours = result.highest.filter(
         (h) => h.cost && h.cost.combined.gt(0),
@@ -115,7 +116,7 @@ function Rankings({
                     {topDays.map((d) => (
                         <RankRow
                             key={d.day}
-                            label={`${dayName(month, d.index, language, true)} ${weekday(month, d.index, language, true)}`}
+                            label={`${dayName(month, d.index, language, true)} ${weekday(month, d.index, language, true)}${d.summary.open ? ` · ${t.open}` : ""}`}
                             sale={d.summary.cost?.loss.toNumber() ?? 0}
                             planCost={d.summary.cost?.kupst.toNumber() ?? 0}
                             maxVal={dayMax}
@@ -145,7 +146,7 @@ function Rankings({
                         return (
                             <RankRow
                                 key={h.index}
-                                label={`${dayName(month, d, language, true)} ${hourSpan(hr, hr + 1)}`}
+                                label={`${dayName(month, d, language, true)} ${hourSpan(hr, hr + 1)}${h.imbalanceOpen ? ` · ${t.open}` : ""}`}
                                 sale={h.cost?.loss.toNumber() ?? 0}
                                 planCost={h.cost?.kupst.toNumber() ?? 0}
                                 maxVal={hourMax}
@@ -226,6 +227,7 @@ function DayTable({
                                 </td>
                                 <td>
                                     {rowTotals ? f0.format(rowTotals[0]) : "—"}
+                                    {d.summary.open && <small> {t.open}</small>}
                                 </td>
                                 <td>
                                     {rowTotals ? f0.format(rowTotals[1]) : "—"}

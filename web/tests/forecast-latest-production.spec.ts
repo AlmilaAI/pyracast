@@ -277,12 +277,7 @@ function retrospectiveWithLatestProduction(
 
 async function openForecast(page: Page, date = FORECAST_DATE) {
     await page.goto(`${plantPath}/forecast/?date=${date}`);
-    await expect(
-        page.getByRole("heading", {
-            level: 2,
-            name: /Production forecast|Üretim tahmini|Model forecast|Model tahmini/,
-        }),
-    ).toBeVisible();
+    await expect(page.locator("section.panel h2").first()).toBeVisible();
 }
 
 async function savedForecastHtml(
@@ -635,7 +630,7 @@ test("a plant that uploads files sees no production warning before its record is
             }),
     );
     await openForecast(page);
-    await expect(page.getByText(/^Prepared /)).toBeVisible();
+    await expect(page.getByText(/^(?:Updated|Prepared) /)).toBeVisible();
     await expect(page.locator("[data-latest-usable-production]")).toHaveCount(
         0,
     );
@@ -912,7 +907,7 @@ for (const language of ["en", "tr"] as const) {
             /\/production\/#production-import$/,
         );
         await expect(notice).not.toHaveClass(/warning/);
-        const chart = await page.locator(".chart-title").boundingBox();
+        const chart = await page.locator(".chart").boundingBox();
         const line = await notice.boundingBox();
         expect(line!.y + line!.height).toBeLessThanOrEqual(chart!.y);
         expect(

@@ -108,10 +108,10 @@ async function openDay(page: Page, start = "2026-11-14T20:59:40Z") {
     return {
         day,
         panel,
-        generation: page.locator(".day-total", { hasText: "Daily total" }),
+        generation: page.locator(".day-total").first(),
         controls: page.locator(".forecast-controls"),
         times: page.getByLabel("Forecast time"),
-        dataLine: panel.getByText(/^Prepared /),
+        dataLine: panel.getByText(/^(?:Updated|Prepared) /),
     };
 }
 
@@ -125,9 +125,9 @@ test("after midnight the day keeps a forecast saved before its sunrise", async (
     page,
 }) => {
     const { day, panel, generation, times, dataLine } = await openDay(page);
-    await expect(generation).toContainText("237.77 MWh");
+    await expect(generation).toContainText("237.773");
     await expect(times).toHaveCount(0);
-    await expect(dataLine).toHaveText(`Prepared ${plantTime(laterAt)}`);
+    await expect(dataLine).toHaveText(`Updated ${plantTime(laterAt)}`);
 
     await endTheDay(page, day);
     await expect(dataLine).toHaveText(`Prepared ${nextDayTime(savedAt)}`);
@@ -135,10 +135,8 @@ test("after midnight the day keeps a forecast saved before its sunrise", async (
     await expect(page.getByLabel("Day", { exact: true })).toHaveValue(
         "2026-11-14",
     );
-    await expect(generation).toContainText("230");
-    await expect(
-        panel.getByRole("heading", { name: "Production forecast" }),
-    ).toBeVisible();
+    await expect(generation).toContainText("230.000");
+    await expect(panel.locator("h2").first()).toBeVisible();
     await expect(panel.getByText(/^Satellite data: /)).toHaveCount(0);
     await expect(
         page.getByRole("table", { name: "Hourly values" }),

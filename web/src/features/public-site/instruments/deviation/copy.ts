@@ -133,9 +133,6 @@ export function gapLabel(gap: Gap, language: Language) {
         smf: tr ? "SMF yayımlanmadı" : "SMF not published",
         smfRange: tr ? "SMF sınır dışı" : "SMF out of range",
         direction: tr ? "Sistem yönü yok" : "No system direction",
-        ambiguousCeiling: tr
-            ? "Tavan fiyat kuralı belirsiz"
-            : "Ceiling price rule unresolved",
         rules: tr ? "Kural eksik" : "Rule missing",
         quarter: tr ? "15 dakikalık dönem" : "Quarter-hour settlement",
     }[gap];
@@ -160,6 +157,8 @@ export function labels(language: Language) {
                 : tr
                   ? `En çok ${threshold - 1}`
                   : `${threshold - 1} or fewer`,
+        open: tr ? "kesinleşmedi" : "not final",
+        openColumn: tr ? "Dengesizlik durumu" : "Imbalance status",
         loss: tr ? "Satıştan sapma" : "Deviation from sale",
         kupst: tr ? "Plandan sapma" : "Deviation from plan",
         combined: tr ? "Toplam" : "Total",
@@ -213,6 +212,12 @@ export function labels(language: Language) {
                 messages.push(
                     tr ? "Saatlik kural eksik" : "Hourly rules incomplete",
                 );
+            if (result.summary.open && !result.imbalanceProvisional)
+                messages.push(
+                    tr
+                        ? "Ayın dengesizlik tutarı kesinleşmedi"
+                        : "The month's imbalance amount is not final",
+                );
             if (result.imbalanceProvisional)
                 messages.push(
                     tr
@@ -225,10 +230,7 @@ export function labels(language: Language) {
                         ? "KÜPST hesabı kesinleşmedi"
                         : "KÜPST calculation not final",
                 );
-            return (
-                messages.join(" · ") ||
-                (tr ? "Hesaplama kuralları kesin" : "Calculation rules final")
-            );
+            return messages.join(" · ");
         },
         coverageText: (summary: Summary) =>
             `${summary.priced}/${summary.count} ${tr ? "saat" : "hours"}`,

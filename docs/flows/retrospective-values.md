@@ -45,8 +45,8 @@ stored weather and production records without calling external providers.
 ## Must hold
 
 - **No work during morning rest:** no unit starts during `past_days_rest` (`update_clock.py`);
-  running units may finish. Units share the [background slot](background-processing.md) and
-  yield to live work without spending an attempt.
+  running units may finish. One job takes [many days](past-days-pass.md); each yields to live
+  work without spending an attempt.
 - **Version and scope boundaries:** estimates of versions
   [turned back from](../FORECAST_METHOD.md#versions), internal workspaces and plants resting on
   withdrawn weather wait for platform administrators.

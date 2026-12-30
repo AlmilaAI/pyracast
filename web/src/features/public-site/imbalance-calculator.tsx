@@ -72,7 +72,10 @@ function ImbalanceResult({
     return (
         <>
             <div className={styles.total}>
-                <span>{netLabel}</span>
+                <span>
+                    {netLabel}
+                    {s.open && " · kesinleşmedi"}
+                </span>
                 <output aria-label={netLabel}>{money(s.netLoss)}</output>
                 <dl>
                     <div>

@@ -1507,6 +1507,15 @@ export interface components {
          * @enum {string}
          */
         AcknowledgementStatusEnum: "pending" | "acknowledged" | "stale";
+        ActualHourOutput: {
+            /** Format: date-time */
+            start: string;
+            /** Format: date-time */
+            end: string;
+            /** Format: double */
+            energy_mwh: number;
+            provisional: boolean;
+        };
         AddedAddressOutput: {
             /** Format: email */
             address: string;
@@ -1983,6 +1992,9 @@ export interface components {
                 components["schemas"]["ErrorCostPairOutput"] | null;
             no_forecast_plan:
                 components["schemas"]["ErrorCostPairOutput"] | null;
+            compared_plan_imbalance_open: boolean;
+            compared_forecast_imbalance_open: boolean;
+            no_forecast_imbalance_open: boolean;
             /** Format: date-time */
             forecast_slot_at: string | null;
             forecast_calculated_afterwards: boolean;
@@ -2367,7 +2379,9 @@ export interface components {
             compared_billing: components["schemas"]["BillingSegmentOutput"][];
             excluded_billing: components["schemas"]["BillingSegmentOutput"][];
             has_fixed_support: boolean;
-            imbalance_not_final_year: number | null;
+            compared_plan_imbalance_open: boolean;
+            compared_forecast_imbalance_open: boolean;
+            no_forecast_imbalance_open: boolean;
             any_rate_not_final: boolean;
             fault_surcharge_segments: components["schemas"]["FaultSurchargeSegmentOutput"][];
             rates_used: components["schemas"]["MonthRateNoteOutput"][];
@@ -2676,14 +2690,13 @@ export interface components {
             hours: components["schemas"]["ReferenceHourOutput"][];
         };
         /**
-         * @description * `morning` - morning
-         *     * `sent` - sent
+         * @description * `kgup_forecast` - kgup_forecast
          *     * `confirmed` - confirmed
          *     * `published` - published
          * @enum {string}
          */
         ForecastReferenceOutputKindEnum:
-            "morning" | "sent" | "confirmed" | "published";
+            "kgup_forecast" | "confirmed" | "published";
         /** @description Which forecast the answer shows: chosen automatically by `rule`, or by the reader. */
         ForecastSelectionOutput: {
             mode: components["schemas"]["SelectionModeEnum"];
@@ -2844,6 +2857,7 @@ export interface components {
             forecast_imbalance_tl: string | null;
             forecast_kupst_tl: string | null;
             provisional_production: boolean;
+            imbalance_open: boolean;
         };
         /**
          * @description * `short` - short
@@ -2859,7 +2873,6 @@ export interface components {
          *     * `grid_outage` - grid_outage
          *     * `missing_output` - missing_output
          *     * `missing_plan` - missing_plan
-         *     * `ambiguous_ceiling` - ambiguous_ceiling
          *     * `price_out_of_range` - price_out_of_range
          *     * `missing_price` - missing_price
          * @enum {string}
@@ -2871,7 +2884,6 @@ export interface components {
             | "grid_outage"
             | "missing_output"
             | "missing_plan"
-            | "ambiguous_ceiling"
             | "price_out_of_range"
             | "missing_price";
         ImportAnswersInput: {
@@ -4184,8 +4196,11 @@ export interface components {
             /** Format: date-time */
             plan: string;
             /** Format: date-time */
+            intraday_open: string;
+            /** Format: date-time */
             day_start: string;
             revision_minutes: number;
+            intraday_minutes: number;
         };
         PlanForecastMatchOutput: {
             kind: components["schemas"]["PlanForecastMatchOutputKindEnum"];
@@ -4310,9 +4325,14 @@ export interface components {
                   )
                 | null;
             selection: components["schemas"]["ForecastSelectionOutput"] | null;
+            /** @default false */
+            kgup_eligible?: boolean;
+            /** Format: double */
+            inverter_capacity_mw?: number | null;
             reference?: components["schemas"]["ForecastReferenceOutput"] | null;
             plan_deadlines?:
                 components["schemas"]["PlanDeadlinesOutput"] | null;
+            actual_hours?: components["schemas"]["ActualHourOutput"][];
             tenant_id: number;
             workspace_name: string;
             region_id: number;
@@ -4347,8 +4367,16 @@ export interface components {
             refresh_state?: components["schemas"]["RefreshStateEnum"];
             forecast_reasons: components["schemas"]["ForecastReasonOutput"][];
             plant_id: number;
-            /** Format: date-time */
+            /**
+             * Format: date-time
+             * @description How far the forecast itself reaches: on a past day its cutoff, not the present.
+             */
             as_of: string;
+            /**
+             * Format: date-time
+             * @description When the server gave this answer.
+             */
+            answered_at: string;
             configuration_id: number | null;
             issue?: components["schemas"]["IssueOutput"] | null;
             result: components["schemas"]["PlantForecastResultOutput"] | null;

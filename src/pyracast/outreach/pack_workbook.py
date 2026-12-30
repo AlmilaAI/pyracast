@@ -25,6 +25,7 @@ from pyracast.outreach.pack_copy import (
 )
 from pyracast.outreach.pack_types import (
     AnnualEnergySource,
+    CostScenarioTotals,
     CostSummary,
     EvidencePack,
     MeterStatus,
@@ -87,24 +88,39 @@ def _cost_facts(costs: CostSummary) -> list[FactRow]:
         else "Tahmini hata maliyeti, KGÜP tahmini (TL)"
     )
     plan_label = "Ara toplam, KGÜP (TL)" if is_partial else "Tahmini hata maliyeti, KGÜP (TL)"
+    delta_label = "Tahmini hata maliyeti farkı (TL)"
+
+    def marked(label: str, *scenarios: CostScenarioTotals) -> str:
+        if any(scenario.imbalance_open for scenario in scenarios):
+            return label.replace("(TL)", "(TL, kesinleşmedi)")
+        return label
+
     rows: list[FactRow] = [
         FactRow("Maliyeti hesaplanan saat", integer(costs.priced_hours)),
         FactRow(
             "Maliyeti hesaplanamayan saat", integer(costs.total_paired_hours - costs.priced_hours)
         ),
         FactRow(
-            "Dengesizlik, KGÜP tahmini (TL)",
+            marked("Dengesizlik, KGÜP tahmini (TL)", costs.forecast),
             number(costs.forecast.imbalance_tl, decimals=_TL_DECIMALS),
         ),
-        FactRow("Dengesizlik, KGÜP (TL)", number(costs.plan.imbalance_tl, decimals=_TL_DECIMALS)),
+        FactRow(
+            marked("Dengesizlik, KGÜP (TL)", costs.plan),
+            number(costs.plan.imbalance_tl, decimals=_TL_DECIMALS),
+        ),
         FactRow(
             "Sapma bedeli, KGÜP tahmini (TL)",
             number(costs.forecast.kupst_tl, decimals=_TL_DECIMALS),
         ),
         FactRow("Sapma bedeli, KGÜP (TL)", number(costs.plan.kupst_tl, decimals=_TL_DECIMALS)),
-        FactRow(fc_label, number(costs.forecast.total_tl, decimals=_TL_DECIMALS)),
-        FactRow(plan_label, number(costs.plan.total_tl, decimals=_TL_DECIMALS)),
-        FactRow("Tahmini hata maliyeti farkı (TL)", number(costs.delta_tl, decimals=_TL_DECIMALS)),
+        FactRow(
+            marked(fc_label, costs.forecast), number(costs.forecast.total_tl, decimals=_TL_DECIMALS)
+        ),
+        FactRow(marked(plan_label, costs.plan), number(costs.plan.total_tl, decimals=_TL_DECIMALS)),
+        FactRow(
+            marked(delta_label, costs.forecast, costs.plan),
+            number(costs.delta_tl, decimals=_TL_DECIMALS),
+        ),
         FactRow("KGÜP tahmini − KGÜP", text(COST_BASIS_TEXT)),
         FactRow("Hesabın dayanağı", text(ERROR_COST_CAVEAT)),
     ]

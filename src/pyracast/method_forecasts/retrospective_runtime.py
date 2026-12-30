@@ -50,7 +50,7 @@ from .background_admission import (
     may_start,
 )
 from .gate import horizons
-from .inputs import WeatherSite, prepare, valid_site_facts_queryset
+from .inputs import SharedWork, WeatherSite, prepare, valid_site_facts_queryset
 from .models import (
     RequestOrigin,
     RequestStatus,
@@ -60,6 +60,7 @@ from .models import (
     UnitOutcome,
     UnitStatus,
 )
+from .pass_work import PassWork
 from .plan_replay import verified_plan_replays
 from .retrospective import (
     KEEPS_THE_DAY,
@@ -155,6 +156,7 @@ def compute_retrospective(
     slot_at: datetime,
     known_by: datetime,
     elapsed: Callable[[], float],
+    shared: SharedWork | None = None,
 ) -> RetrospectiveResult:
     chosen = past_configuration(plant, facts, capacity, slot_at, known_by)
     if isinstance(chosen, MethodIssueStatus):
@@ -169,7 +171,9 @@ def compute_retrospective(
     )
     day = horizons(slot_at, plant.region.timezone)[0]
     try:
-        prepared = prepare(site, known_by, {}, meter_known_by=known_by, target_days=(day,))
+        prepared = prepare(
+            site, known_by, {}, meter_known_by=known_by, target_days=(day,), shared=shared
+        )
     except ValueError as error:
         log_failure(logger, "method_inputs_failed", error, plant_id=plant.pk)
         if isinstance(error, DamagedStoredDataError) and error.kind == "incident_revision":
@@ -662,7 +666,7 @@ def _finish_fallback(
     return _defer_contended(scope, lease, result)
 
 
-def _finish(
+def finish_unit(
     scope: UnitScope,
     lease: UnitLease,
     result: RetrospectiveResult | OpenMeteoError | OperationalError,
@@ -718,15 +722,7 @@ def _finish(
     )
 
 
-def deliver_retrospective_unit(
-    unit_id: int,
-    *,
-    monotonic: Callable[[], float] = time.monotonic,
-    wait: Callable[[float], None] = time.sleep,
-    forget_mails: ForgetMails = no_mails,
-) -> None:
-    entered = monotonic()
-    deadline = entered + TIME_LIMIT.total_seconds()
+def unit_scope(unit_id: int, forget_mails: ForgetMails = no_mails) -> UnitScope | None:
     identity = (
         RetrospectiveUnit.objects.filter(pk=unit_id)
         .values_list(
@@ -737,36 +733,56 @@ def deliver_retrospective_unit(
         )
         .first()
     )
-    if identity is None:
-        return
-    scope = UnitScope(unit_id, *identity, forget_mails=forget_mails)
-    lease = claim_unless_contended("retrospective", unit_id, partial(_claim, scope))
-    if lease is None:
-        return
+    return None if identity is None else UnitScope(unit_id, *identity, forget_mails=forget_mails)
+
+
+def claim_unit(scope: UnitScope) -> UnitLease | None:
+    return claim_unless_contended("retrospective", scope.unit_id, partial(_claim, scope))
+
+
+def compute_unit(
+    lease: UnitLease, monotonic: Callable[[], float], shared: PassWork | None = None
+) -> RetrospectiveResult | OpenMeteoError | OperationalError:
     unit = lease.unit
     request = unit.request
     plant = request.plant
     started = monotonic()
-    result: RetrospectiveResult | OpenMeteoError | OperationalError
     try:
         if horizons(unit.slot_at, plant.region.timezone)[0] != unit.target_date:
-            result = RetrospectiveResult([], None, MethodIssueStatus.METHOD_ERROR)
-        elif reason := too_early(
+            return RetrospectiveResult([], None, MethodIssueStatus.METHOD_ERROR)
+        if reason := too_early(
             request.facts,
             request.capacity,
             unit.target_date,
             renewing=unit.replaces_issue_id is not None,
         ):
-            result = RetrospectiveResult([], None, reason)
-        else:
-            result = compute_retrospective(
-                plant,
-                request.facts,
-                request.capacity,
-                unit.slot_at,
-                request.created_at,
-                lambda: monotonic() - started,
-            )
+            return RetrospectiveResult([], None, reason)
+        if shared is not None:
+            shared.next_day()
+        return compute_retrospective(
+            plant,
+            request.facts,
+            request.capacity if shared is None else shared.capacity(request.capacity),
+            unit.slot_at,
+            request.created_at,
+            lambda: monotonic() - started,
+            shared,
+        )
     except (OpenMeteoError, OperationalError) as error:
-        result = error
-    _finish(scope, lease, result, monotonic=monotonic, wait=wait, deadline=deadline)
+        return error
+
+
+def deliver_retrospective_unit(
+    unit_id: int,
+    *,
+    monotonic: Callable[[], float] = time.monotonic,
+    wait: Callable[[float], None] = time.sleep,
+    forget_mails: ForgetMails = no_mails,
+) -> None:
+    """One day by itself; the worker takes many through `past_days_pass`."""
+    deadline = monotonic() + TIME_LIMIT.total_seconds()
+    scope = unit_scope(unit_id, forget_mails)
+    if scope is None or (lease := claim_unit(scope)) is None:
+        return
+    result = compute_unit(lease, monotonic)
+    finish_unit(scope, lease, result, monotonic=monotonic, wait=wait, deadline=deadline)

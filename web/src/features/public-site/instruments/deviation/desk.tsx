@@ -636,13 +636,14 @@ function AnswerTotals({
                   .toNumber()
             : null;
     const yearStr = month.slice(0, 4);
+    const imbName = tr ? "Enerji dengesizliği" : "Imbalance";
     const imbSubtitle = result?.imbalanceProvisional
         ? tr
-            ? `Enerji dengesizliği, ${yearStr} kuralı kesinleşmedi`
-            : `Imbalance, ${yearStr} rule not final`
-        : tr
-          ? "Enerji dengesizliği"
-          : "Imbalance";
+            ? `${imbName}, ${yearStr} kuralı kesinleşmedi`
+            : `${imbName}, ${yearStr} rule not final`
+        : result?.summary.open
+          ? `${imbName}, ${t.open}`
+          : imbName;
     const kupstSubtitle = result?.kupstProvisional
         ? tr
             ? `KÜPST, ${yearStr} kuralı kesinleşmedi`

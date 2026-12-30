@@ -31,6 +31,10 @@ ENVELOPE = {
     "plant_name",
     "reference",
     "plan_deadlines",
+    "kgup_eligible",
+    "inverter_capacity_mw",
+    "actual_hours",
+    "answered_at",
     "forecast_basis",
     "assumed_state",
     "provisional_record_days",
@@ -360,8 +364,9 @@ def test_only_an_automatic_past_read_without_an_issue_fetches_an_estimate(
     for offset, query, count in (
         (-4, {}, 2),
         (-2, {}, 2),
-        (0, {}, 2),
-        (1, {}, 2),
+        # After 15:30 also the rounds of the day and the one that stood at the deadline.
+        (0, {}, 4),
+        (1, {}, 4),
         (-2, {"forecast_id": issued_id}, 2),
     ):
         with CaptureQueriesContext(connection) as queries:

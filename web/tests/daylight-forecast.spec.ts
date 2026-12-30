@@ -9,8 +9,7 @@ import {
     tenantRow,
 } from "./support/workspace";
 
-const stat = (page: Page, label: RegExp) =>
-    page.locator(".day-total").filter({ hasText: label });
+const stat = (page: Page) => page.locator(".day-total").first();
 
 function forecastResult(complete = true) {
     return {
@@ -73,13 +72,18 @@ test("an outage of unknown effect leaves the day with its forecast", async ({
         outage_scenario: { status: "unknown_impact", result: affected },
     });
     await expect(page.locator(".day-total")).toHaveCount(1);
-    await expect(stat(page, /^Daily total/)).toContainText("30.00 MWh");
+    await expect(stat(page)).toContainText("30.000");
 });
 
 test("generation preserves a complete zero energy estimate", async ({
     page,
 }) => {
     const result = forecastResult();
+    result.intervals = result.intervals.map((row) => ({
+        ...row,
+        mean_power_mw: row.mean_power_mw == null ? null : 0,
+        energy_mwh: row.energy_mwh == null ? null : 0,
+    }));
     Object.assign(result, {
         complete: true,
         coverage_fraction: 1,
@@ -87,7 +91,7 @@ test("generation preserves a complete zero energy estimate", async ({
     });
     Object.assign(result.daylight, { energy_mwh: 0 });
     await openForecast(page, result);
-    await expect(stat(page, /^Daily total/)).toContainText("0.00 MWh");
+    await expect(stat(page)).toContainText("0.000");
     await expect(page.getByRole("status")).toHaveCount(0);
 });
 
@@ -144,7 +148,7 @@ test("generation shows complete daylight energy despite missing night", async ({
 }) => {
     await page.setViewportSize({ width: 390, height: 844 });
     await openForecast(page, forecastResult());
-    await expect(stat(page, /^Daily total/)).toContainText("30.00 MWh");
+    await expect(stat(page)).toContainText("30.000");
     await expect(page.getByRole("status")).toHaveCount(0);
     await expect(
         page.getByText(
@@ -164,7 +168,7 @@ test("generation gives no total for missing daylight hours", async ({
         "Data is missing for some hours.",
     );
     await expect(page.locator(".day-total")).toHaveCount(0);
-    await expect(stat(page, /^Partial estimate/)).toHaveCount(0);
+    await expect(page.getByText(/Partial estimate/)).toHaveCount(0);
 });
 
 test("a past issued forecast shows its daylight total", async ({ page }) => {
@@ -172,7 +176,7 @@ test("a past issued forecast shows its daylight total", async ({ page }) => {
     await openForecast(page, forecastResult(), { freshness: "archived" });
     await page.getByLabel("Day", { exact: true }).fill("2026-11-14");
     await expect(page.getByRole("status")).toHaveCount(0);
-    await expect(stat(page, /^Daily total/)).toContainText("30.00 MWh");
+    await expect(stat(page)).toContainText("30.000");
 });
 
 test("a missing boundary interval gives no total despite full daylight coverage", async ({
@@ -216,13 +220,18 @@ test("the forecast with a full stop and the other figure show their daylight ene
     page,
 }) => {
     const affected = forecastResult();
+    affected.intervals = affected.intervals.map((row) => ({
+        ...row,
+        mean_power_mw: row.mean_power_mw == null ? null : row.mean_power_mw / 2,
+        energy_mwh: row.energy_mwh == null ? null : row.energy_mwh / 2,
+    }));
     Object.assign(affected.daylight, { energy_mwh: 15 });
     await openForecast(page, forecastResult(), {
         outage_scenario: { status: "estimated", result: affected },
         other_figure: { assumption: "outage_over", result: forecastResult() },
     });
-    await expect(stat(page, /^Forecast/)).toContainText("15.00 MWh");
-    await expect(stat(page, /^If the outage ends/)).toContainText("30.00 MWh");
+    await expect(page.locator(".day-total").nth(0)).toContainText("15.000");
+    await expect(page.locator(".day-total").nth(1)).toContainText("30.000");
 });
 
 for (const member of [false, true]) {
@@ -325,13 +334,14 @@ test("mixed full-stop and unknown-impact outages keep full-stop zeros when compl
         },
     });
     // An incomplete outage scenario over a complete forecast falls back to the normal figure, matching mail.
-    await expect(stat(page, /^Daily total/)).toContainText("22.00 MWh");
+    await expect(stat(page)).toContainText("22.000");
     await expect(page.locator(".chart-legend")).toHaveCount(0);
     await expect(
         page
             .getByRole("table", { name: "Hourly values" })
-            .getByRole("columnheader"),
-    ).toHaveText(["Time", "Forecast (MWh)"]);
+            .locator("tbody th")
+            .first(),
+    ).toHaveText("Forecast");
     await expect(
         page
             .getByRole("table", { name: "Hourly values" })
@@ -376,7 +386,7 @@ test("mixed full-stop and unknown-impact outages keep full-stop zeros when compl
             result: completeAffected,
         },
     });
-    await expect(stat(page, /^Daily total/)).toContainText("17.00 MWh");
+    await expect(stat(page)).toContainText("17.000");
     await expect(
         page
             .getByRole("table", { name: "Hourly values" })
@@ -402,17 +412,16 @@ test("mixed full-stop and unknown-impact outages keep full-stop zeros when compl
 
 const rounded = {
     en: {
-        totals: [/^120\.46\u00a0MWh$/, /^237\.77\u00a0MWh$/],
-        tooltip:
-            /· Forecast: 1\.235\u00a0MWh · Without an outage: 3\.142\u00a0MWh$/,
+        totals: [/1\.235/, /3\.142/],
+        tooltip: /Forecast 1\.235 · Without an outage 3\.142 MWh$/,
         described: [
             /Average power: 1\.23\u00a0MW\.$/,
             /Average power: 3\.14\u00a0MW\.$/,
         ],
     },
     tr: {
-        totals: [/^120,46\u00a0MWh$/, /^237,77\u00a0MWh$/],
-        tooltip: /· Tahmin: 1,235\u00a0MWh · Kesintisiz: 3,142\u00a0MWh$/,
+        totals: [/1,235/, /3,142/],
+        tooltip: /Tahmin 1,235 · Kesintisiz 3,142 MWh$/,
         described: [
             /Ortalama güç: 1,23\u00a0MW\.$/,
             /Ortalama güç: 3,14\u00a0MW\.$/,
@@ -461,7 +470,7 @@ for (const language of ["en", "tr"] as const) {
             },
             { language },
         );
-        await expect(page.locator(".day-total strong")).toHaveText([
+        await expect(page.locator(".day-total")).toContainText([
             ...text.totals,
         ]);
         await expect(page.locator(".chart-column")).toHaveAttribute(

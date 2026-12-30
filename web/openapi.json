@@ -11071,6 +11071,27 @@
                 "type": "string",
                 "description": "* `pending` - No one has marked this seen yet\n* `acknowledged` - Seen\n* `stale` - Changed since seen"
             },
+            "ActualHourOutput": {
+                "type": "object",
+                "properties": {
+                    "start": {
+                        "type": "string",
+                        "format": "date-time"
+                    },
+                    "end": {
+                        "type": "string",
+                        "format": "date-time"
+                    },
+                    "energy_mwh": {
+                        "type": "number",
+                        "format": "double"
+                    },
+                    "provisional": {
+                        "type": "boolean"
+                    }
+                },
+                "required": ["end", "energy_mwh", "provisional", "start"]
+            },
             "AddedAddressOutput": {
                 "type": "object",
                 "properties": {
@@ -12272,6 +12293,15 @@
                         ],
                         "nullable": true
                     },
+                    "compared_plan_imbalance_open": {
+                        "type": "boolean"
+                    },
+                    "compared_forecast_imbalance_open": {
+                        "type": "boolean"
+                    },
+                    "no_forecast_imbalance_open": {
+                        "type": "boolean"
+                    },
                     "forecast_slot_at": {
                         "type": "string",
                         "format": "date-time",
@@ -12294,14 +12324,17 @@
                     "compared_basis",
                     "compared_difference",
                     "compared_forecast",
+                    "compared_forecast_imbalance_open",
                     "compared_hours",
                     "compared_plan",
+                    "compared_plan_imbalance_open",
                     "date",
                     "excluded_basis",
                     "forecast_calculated_afterwards",
                     "forecast_slot_at",
                     "hours",
                     "no_forecast_hours",
+                    "no_forecast_imbalance_open",
                     "no_forecast_plan",
                     "not_calculated_by_reason",
                     "not_calculated_hours",
@@ -12865,9 +12898,14 @@
                     "has_fixed_support": {
                         "type": "boolean"
                     },
-                    "imbalance_not_final_year": {
-                        "type": "integer",
-                        "nullable": true
+                    "compared_plan_imbalance_open": {
+                        "type": "boolean"
+                    },
+                    "compared_forecast_imbalance_open": {
+                        "type": "boolean"
+                    },
+                    "no_forecast_imbalance_open": {
+                        "type": "boolean"
                     },
                     "any_rate_not_final": {
                         "type": "boolean"
@@ -12900,8 +12938,10 @@
                     "compared_days",
                     "compared_difference",
                     "compared_forecast",
+                    "compared_forecast_imbalance_open",
                     "compared_hours",
                     "compared_plan",
+                    "compared_plan_imbalance_open",
                     "days",
                     "display_units",
                     "end_date",
@@ -12910,11 +12950,11 @@
                     "excluded_billing",
                     "fault_surcharge_segments",
                     "has_fixed_support",
-                    "imbalance_not_final_year",
                     "is_partial_month",
                     "month",
                     "month_end",
                     "no_forecast_hours",
+                    "no_forecast_imbalance_open",
                     "no_forecast_plan",
                     "not_calculated_by_reason",
                     "not_calculated_hours",
@@ -13732,9 +13772,9 @@
                 "required": ["at", "hours", "kind"]
             },
             "ForecastReferenceOutputKindEnum": {
-                "enum": ["morning", "sent", "confirmed", "published"],
+                "enum": ["kgup_forecast", "confirmed", "published"],
                 "type": "string",
-                "description": "* `morning` - morning\n* `sent` - sent\n* `confirmed` - confirmed\n* `published` - published"
+                "description": "* `kgup_forecast` - kgup_forecast\n* `confirmed` - confirmed\n* `published` - published"
             },
             "ForecastSelectionOutput": {
                 "type": "object",
@@ -14015,6 +14055,9 @@
                     },
                     "provisional_production": {
                         "type": "boolean"
+                    },
+                    "imbalance_open": {
+                        "type": "boolean"
                     }
                 },
                 "required": [
@@ -14025,6 +14068,7 @@
                     "forecast_imbalance_tl",
                     "forecast_kupst_tl",
                     "group",
+                    "imbalance_open",
                     "outage",
                     "plan_imbalance_tl",
                     "plan_kupst_tl",
@@ -14049,12 +14093,11 @@
                     "grid_outage",
                     "missing_output",
                     "missing_plan",
-                    "ambiguous_ceiling",
                     "price_out_of_range",
                     "missing_price"
                 ],
                 "type": "string",
-                "description": "* `quarter_hour` - quarter_hour\n* `rate_missing` - rate_missing\n* `curtailed` - curtailed\n* `grid_outage` - grid_outage\n* `missing_output` - missing_output\n* `missing_plan` - missing_plan\n* `ambiguous_ceiling` - ambiguous_ceiling\n* `price_out_of_range` - price_out_of_range\n* `missing_price` - missing_price"
+                "description": "* `quarter_hour` - quarter_hour\n* `rate_missing` - rate_missing\n* `curtailed` - curtailed\n* `grid_outage` - grid_outage\n* `missing_output` - missing_output\n* `missing_plan` - missing_plan\n* `price_out_of_range` - price_out_of_range\n* `missing_price` - missing_price"
             },
             "ImportAnswersInput": {
                 "type": "object",
@@ -17292,15 +17335,29 @@
                         "type": "string",
                         "format": "date-time"
                     },
+                    "intraday_open": {
+                        "type": "string",
+                        "format": "date-time"
+                    },
                     "day_start": {
                         "type": "string",
                         "format": "date-time"
                     },
                     "revision_minutes": {
                         "type": "integer"
+                    },
+                    "intraday_minutes": {
+                        "type": "integer"
                     }
                 },
-                "required": ["day_start", "plan", "revision_minutes", "sale"]
+                "required": [
+                    "day_start",
+                    "intraday_minutes",
+                    "intraday_open",
+                    "plan",
+                    "revision_minutes",
+                    "sale"
+                ]
             },
             "PlanForecastMatchOutput": {
                 "type": "object",
@@ -17576,6 +17633,15 @@
                         ],
                         "nullable": true
                     },
+                    "kgup_eligible": {
+                        "type": "boolean",
+                        "default": false
+                    },
+                    "inverter_capacity_mw": {
+                        "type": "number",
+                        "format": "double",
+                        "nullable": true
+                    },
                     "reference": {
                         "allOf": [
                             {
@@ -17591,6 +17657,12 @@
                             }
                         ],
                         "nullable": true
+                    },
+                    "actual_hours": {
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/components/schemas/ActualHourOutput"
+                        }
                     },
                     "tenant_id": {
                         "type": "integer"
@@ -17680,7 +17752,13 @@
                     },
                     "as_of": {
                         "type": "string",
-                        "format": "date-time"
+                        "format": "date-time",
+                        "description": "How far the forecast itself reaches: on a past day its cutoff, not the present."
+                    },
+                    "answered_at": {
+                        "type": "string",
+                        "format": "date-time",
+                        "description": "When the server gave this answer."
                     },
                     "configuration_id": {
                         "type": "integer",
@@ -17747,6 +17825,7 @@
                     }
                 },
                 "required": [
+                    "answered_at",
                     "as_of",
                     "configuration_id",
                     "date",

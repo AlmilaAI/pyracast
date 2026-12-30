@@ -29,7 +29,7 @@ function shownDay(isoDay: string, todayIso?: string): string {
 
 // The seeded day is the run's tomorrow, so its daylight total changes with the season.
 async function expectShownTotal(shown: Locator, energyMwh: number) {
-    await expect(shown).toHaveText(/^\d{1,3}(?:,\d{3})*\.\d{2}\sMWh$/);
+    await expect(shown).toHaveText(/^\d{1,3}(?:,\d{3})*\.\d{3}\sMWh$/);
     const figure = Number((await shown.innerText()).replace(/[^\d.]/g, ""));
     expect(Math.abs(figure - energyMwh)).toBeLessThanOrEqual(0.005);
 }
@@ -148,7 +148,13 @@ test("a customer manages one plant site through the real API", async ({
         process.env.BROWSER_DATE!,
     );
     await expect(
-        page.getByRole("heading", { name: "Production forecast" }),
+        page.getByRole("heading", {
+            name: shownDay(
+                process.env.BROWSER_DATE!,
+                process.env.BROWSER_TODAY,
+            ),
+            exact: true,
+        }),
     ).toBeVisible();
     await expect(
         page.getByRole("img", { name: "Hourly production (MWh)" }),
@@ -165,22 +171,22 @@ test("a customer manages one plant site through the real API", async ({
     ).toEqual([]);
 
     await expect(page.getByLabel("Interval", { exact: true })).toHaveCount(0);
-    async function expectTableRows(date: string, name: string, rows: number) {
+    async function expectTableHours(date: string, name: string, hours: number) {
         const panel = page.locator("section.panel").filter({
             has: page.getByText(shownDay(date, process.env.BROWSER_TODAY), {
                 exact: true,
             }),
         });
-        await expect(panel.locator(".interval-section > h3")).toHaveText(name);
+        // The hours stand between the unit and the total.
         await expect(
-            panel.getByRole("table", { name }).getByRole("row"),
-        ).toHaveCount(rows + 1);
+            panel.getByRole("table", { name }).getByRole("columnheader"),
+        ).toHaveCount(hours + 2);
     }
     const expectedDateRows = Number(process.env.BROWSER_DATE_ROWS);
     const expectedTodayRows = Number(process.env.BROWSER_TODAY_ROWS);
     expect(expectedDateRows).toBeGreaterThan(0);
     expect(expectedTodayRows).toBeGreaterThan(0);
-    await expectTableRows(
+    await expectTableHours(
         process.env.BROWSER_DATE!,
         "Hourly values",
         expectedDateRows,
@@ -188,8 +194,8 @@ test("a customer manages one plant site through the real API", async ({
     await expect(
         page
             .getByRole("table", { name: "Hourly values" })
-            .getByRole("columnheader"),
-    ).toHaveText(["Time", "Forecast (MWh)"]);
+            .getByRole("rowheader"),
+    ).toHaveText(["Forecast"]);
     async function daylightForecast(resolution: 15 | 60) {
         const response = await page.request.get(`${plantUrl}forecast/`, {
             params: {
@@ -224,7 +230,7 @@ test("a customer manages one plant site through the real API", async ({
     const hourlyDaylight = hourlyForecast.daylight;
     const dailyTotal = page
         .locator(".day-total")
-        .filter({ hasText: /^Daily total/ })
+        .filter({ hasText: /^Forecast/ })
         .locator("strong");
     await expectShownTotal(dailyTotal, hourlyDaylight.energy_mwh);
     await expect(page.locator(".day-total")).toHaveCount(1);
@@ -324,7 +330,7 @@ test("a customer manages one plant site through the real API", async ({
         page
             .locator(".day-total")
             .filter({ hasText: /^If the outage ends/ })
-            .locator("strong"),
+            .getByText(/\sMWh$/),
         hourlyDaylight.energy_mwh,
     );
     await expect(
@@ -332,7 +338,7 @@ test("a customer manages one plant site through the real API", async ({
             .locator(".day-total")
             .filter({ hasText: /^Forecast/ })
             .locator("strong"),
-    ).toHaveText("0.00 MWh");
+    ).toHaveText("0.000 MWh");
     const outageDownload = page.waitForEvent("download");
     await page
         .getByRole("button", { name: "Download Excel", exact: true })
@@ -416,7 +422,7 @@ test("a customer manages one plant site through the real API", async ({
     await expect(page.getByText("Ended", { exact: true })).toBeVisible();
     await page.getByRole("button", { name: "Forecast", exact: true }).click();
     await expect(
-        page.locator(".day-total").getByText("Daily total", { exact: true }),
+        page.locator(".day-total").getByText("Forecast", { exact: true }),
     ).toBeVisible();
     await expect(
         page
@@ -427,7 +433,7 @@ test("a customer manages one plant site through the real API", async ({
     await page
         .getByLabel("Day", { exact: true })
         .fill(process.env.BROWSER_TODAY!);
-    await expectTableRows(
+    await expectTableHours(
         process.env.BROWSER_TODAY!,
         "Hourly values",
         expectedTodayRows,
@@ -438,10 +444,9 @@ test("a customer manages one plant site through the real API", async ({
             { exact: true },
         ),
     ).toBeVisible();
-    const dayTotals = page.locator(".day-totals");
-    const forecastTime = dayTotals.getByText(/^(Prepared |Weather data: )/);
-    const updatedTag = dayTotals.locator(".tag", { hasText: /^Updated / });
-    await expect(forecastTime.or(updatedTag).first()).toBeVisible();
+    await expect(
+        page.locator(".day-totals").getByText(/^Updated /),
+    ).toBeVisible();
     await expect(page.getByText(/^Model: /)).toHaveCount(0);
     await expect(
         page.getByText("No forecast for this day.", { exact: true }),
@@ -450,7 +455,7 @@ test("a customer manages one plant site through the real API", async ({
     await page
         .getByLabel("Day", { exact: true })
         .fill(process.env.BROWSER_DATE!);
-    await expectTableRows(
+    await expectTableHours(
         process.env.BROWSER_DATE!,
         "Hourly values",
         expectedDateRows,

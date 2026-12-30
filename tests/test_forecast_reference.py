@@ -1,61 +1,109 @@
-from datetime import date, datetime, time
+from concurrent.futures import Future, ThreadPoolExecutor
+from dataclasses import replace
+from datetime import date, datetime, time, timedelta
 from decimal import Decimal
+from threading import Event
 from typing import Any, cast
-from zoneinfo import ZoneInfo
 
 import pytest
-from django.core.mail import EmailMessage
+from django.db import OperationalError, connection, transaction
 
 from pyracast.accounts.authorization import Member
+from pyracast.accounts.models import Membership, SupportVisit, WorkspaceRole
 from pyracast.epias import TIMEZONE
+from pyracast.incidents.models import (
+    IncidentRevision,
+    OutageCandidate,
+    OutageCandidateKind,
+    OutageReviewStatus,
+    StopDecision,
+)
 from pyracast.incidents.operations import save_incident
-from pyracast.mail.errors import DeliveryUncertainError
-from pyracast.metering.models import OfficialScheduleBasis, OfficialScheduleHour
+from pyracast.metering.models import (
+    EpiasConnection,
+    OfficialScheduleBasis,
+    OfficialScheduleHour,
+    OfficialScheduleMapping,
+)
+from pyracast.metering.official_schedule_knowledge import record_knowledge
+from pyracast.method_forecasts.kgup_reads import kgup_forecast_days
 from pyracast.method_forecasts.part_out import WHOLE_PLANT, DayWithoutLosses
-from pyracast.notifications.jobs import process_notification
-from pyracast.notifications.models import NotificationDelivery
-from pyracast.plants.models import PlantConfiguration
+from pyracast.plants.capacity import Values
+from pyracast.plants.models import (
+    GridLevel,
+    LicenceKind,
+    MeasurementBasis,
+    Plant,
+    PlantConfiguration,
+    PlantRegime,
+    RegimeOrigin,
+    SellerKind,
+)
+from pyracast.plants.parameters import PlantParameters
+from pyracast.plants.plan_source import files_plan
+from pyracast.plants.regime import RegimeRow, plant_regime, record_regime
 from pyracast.shared_correction.part_out import WholeHour, WholePlantDay
+from tests.support.approvals import approve_region
+from tests.support.domain import make_system, plant_today
 from tests.support.filed_plans import HOUR, filed_url, record_for, signed_in
 from tests.support.invariants import stored_again
-from tests.support.method_email import TODAY, TOMORROW, issue
+from tests.support.method_email import TODAY, TOMORROW, enroll_reminder, issue
 from tests.support.method_email import local_mail as local_mail
-from tests.support.notification_transmission import replying
+from tests.support.method_issues import enroll
 from tests.support.notifications import SLOT
 from tests.support.official_schedule import automatic_mapping, record_basis, stored_snapshot
+from tests.support.production_changes import provider as production_provider
+from tests.support.provisional_measurements import acquisition as meter_acquisition
+from tests.support.sites import submit_site
+from tests.support.support_visits import operator_in_visit, support_headers
 from tests.support.updated_forecast_mail import (
     CHANGE,
-    DUE,
     MINUTE,
     SECOND,
     Morning,
     lowered_version,
     mail_plant,
-    on_record_days,
 )
 from tests.support.updated_forecast_mail import morning as morning
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
+EPS = datetime.resolution
 READY = SLOT - 8 * MINUTE
 CLOSE = SLOT + 6 * HOUR + 30 * MINUTE
+INTRADAY_OPEN = SLOT + 9 * HOUR
 MIDNIGHT = datetime.combine(TOMORROW, time.min, TIMEZONE)
+YESTERDAY = TODAY - timedelta(days=1)
 
 
-def page(site: Morning, at: datetime, minutes: int = 60, *, day: date = TOMORROW) -> dict[str, Any]:
+def page(
+    site: Morning,
+    at: datetime,
+    minutes: int = 60,
+    *,
+    day: date = TOMORROW,
+    actor: Any = None,
+) -> dict[str, Any]:
     site.at(at)
     path = filed_url(site.facts.plant).replace("filed-plan/", "forecast/")
-    client = signed_in(site.system.member)
+    client = signed_in(actor or site.system.member)
     response = client.get(path, {"date": day.isoformat(), "resolution_minutes": str(minutes)})
     assert response.status_code == 200, response.content
     return cast(dict[str, Any], response.json())
 
 
 def reference(
-    site: Morning, at: datetime, kind: str, stamp: datetime, minutes: int = 60
+    site: Morning,
+    at: datetime,
+    kind: str,
+    stamp: datetime,
+    minutes: int = 60,
+    *,
+    day: date = TOMORROW,
 ) -> dict[int, float | None]:
-    data = page(site, at, minutes)
+    data = page(site, at, minutes, day=day)
     ref = data["reference"]
+    assert ref is not None
     assert ref["kind"] == kind
     assert datetime.fromisoformat(ref["at"]) == stamp
     return {
@@ -64,182 +112,140 @@ def reference(
     }
 
 
-def test_morning_and_offsetting_changes_in_quarters(morning: Morning) -> None:
-    morning.publish(READY, hours=(4, 5), quarters=True)
-    morning.publish(CHANGE, hours=(5, 4), quarters=True)
-    hours = reference(morning, CHANGE, "morning", READY, 15)
-    data = page(morning, CHANGE, 15)
-    assert [row["delta_mwh"] for row in data["reference"]["hours"] if row["delta_mwh"]] == [1, -1]
-    rows = data["result"]["intervals"]
-    assert len(rows) == 96
-    assert (hours[9], hours[10]) == (4, 5)
-    assert [sum(row["energy_mwh"] for row in rows[4 * h : 4 * h + 4]) for h in (9, 10)] == [5, 4]
-
-
-@pytest.mark.parametrize("hour", [12, 14])
-def test_sent_version_then_confirmation_at_close_and_retraction(
-    morning: Morning, hour: int
-) -> None:
-    morning.configure(SLOT - HOUR, send_time=time(hour))
-    issue = morning.publish(READY)
-    version = lowered_version(issue, CHANGE)
-    sent = SLOT + (hour - 9) * HOUR
-    delivery = morning.sent(sent)
-    assert delivery.method_issue_version_id == version.pk
-    lowered_version(issue, sent + MINUTE, 2)
-    morning.at(CLOSE - MINUTE)
-    plant = morning.facts.plant
-    actor = morning.system.member
-    record_for(plant, actor, day=TOMORROW)
-    assert reference(morning, CLOSE - SECOND, "sent", sent)[9] == 45
-    assert reference(morning, CLOSE, "confirmed", CLOSE - MINUTE)[9] == 1
-    response = signed_in(actor).post(
-        filed_url(plant) + "retract/",
-        {"target_date": TOMORROW.isoformat(), "expected_revision": 1},
-        content_type="application/json",
-    )
-    assert response.status_code == 200, response.content
-    assert reference(morning, CLOSE + SECOND, "sent", sent)[9] == 45
-
-
-def test_uncertain_update_never_replaces_a_sent_forecast(morning: Morning) -> None:
-    def lose_confirmation(message: EmailMessage) -> None:
-        raise DeliveryUncertainError
-
-    update = morning.change()
-    with replying(lose_confirmation):
-        assert not process_notification(update.pk, DUE)
-    update.refresh_from_db()
-    assert update.status == "uncertain"
-    assert reference(morning, DUE, "sent", SLOT)[9] == 50
-
-
-def test_sent_stop_is_not_replaced_by_its_cancellation(morning: Morning) -> None:
-    morning.publish(READY)
-    stop = morning.outage(SLOT - MINUTE, since=MIDNIGHT + 9 * HOUR, until=MIDNIGHT + 10 * HOUR)
-    sent = morning.sent()
-    assert sent.tomorrow_overlay_revision_ids
-    morning.cancel(stop, CHANGE)
-    hours = reference(morning, CHANGE, "sent", SLOT)
-    assert (hours[9], hours[10]) == (0, 50)
-    assert page(morning, CHANGE)["result"]["intervals"][9]["energy_mwh"] == 50
-
-
-@pytest.mark.parametrize("now", [SLOT, CLOSE - HOUR])
-def test_filing_deadlines_do_not_wait_for_the_forecast(morning: Morning, now: datetime) -> None:
-    data = page(morning, now)
-    assert data["result"] is None
-    assert data["reference"] is None
-    gates = data["plan_deadlines"]
-    assert gates is not None
-    assert datetime.fromisoformat(gates["sale"]) == SLOT + 3 * HOUR + 30 * MINUTE
-    assert datetime.fromisoformat(gates["plan"]) == CLOSE
-
-
-def test_non_filing_plant_and_provisional(
-    morning: Morning, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    small = mail_plant(monkeypatch, small=True, label="small")
-    assert page(small, READY)["plan_deadlines"] is None
-    small.publish(READY, power=0.04)
-    assert page(small, CLOSE)["plan_deadlines"] is None
-    assert reference(small, CLOSE, "morning", READY)[9] == 0.04
-    on_record_days(morning.publish(READY), 2)
-    assert page(morning, CLOSE)["reference"] is None
-
-
-def test_official_arrival_and_confirmation_priority(morning: Morning) -> None:
-    morning.publish(READY)
-    morning.sent()
-    at = MIDNIGHT + 5 * MINUTE
-    assert reference(morning, MIDNIGHT, "sent", SLOT)[9] == 50
-    morning.at(at)
-    plant = morning.facts.plant
-    mapping = automatic_mapping(morning.system, plant, TOMORROW, at)
+def _official_plan(
+    site: Morning,
+    at: datetime,
+    *,
+    day: date = TOMORROW,
+    basis: str | None = None,
+    energy: Decimal = Decimal(7),
+    hours: range = range(24),
+    mapping: OfficialScheduleMapping | None = None,
+) -> OfficialScheduleMapping:
+    site.at(at)
+    plant = site.facts.plant
+    if mapping is None:
+        mapping = automatic_mapping(site.system, plant, day, at)
     config = plant.current_configuration
     assert config
     record_basis(
         OfficialScheduleBasis.objects.create(
             mapping=mapping,
-            starts_on=TOMORROW,
-            confirmed_by=morning.system.admin,
-            measurement_basis=config.measurement_basis,
+            starts_on=day,
+            confirmed_by=site.system.admin,
+            measurement_basis=basis or config.measurement_basis,
             confirmed_at=at,
         )
     )
-    snapshot = stored_snapshot(mapping, TOMORROW, at)
+    snapshot = stored_snapshot(mapping, day, at)
+    day_midnight = datetime.combine(day, time.min, TIMEZONE)
     OfficialScheduleHour.objects.bulk_create(
         OfficialScheduleHour(
-            snapshot=snapshot, interval_start=MIDNIGHT + i * HOUR, planned_mwh=Decimal(7)
+            snapshot=snapshot, interval_start=day_midnight + i * HOUR, planned_mwh=energy
         )
-        for i in range(24)
+        for i in hours
     )
-    assert reference(morning, at + SECOND, "published", at)[9] == 7
-    record_for(plant, morning.system.member, day=TOMORROW)
-    assert reference(morning, at + MINUTE, "confirmed", at + SECOND)[9] == 1
+    return mapping
 
 
-def test_successful_update_supersedes_the_regular_mail(morning: Morning) -> None:
-    update = morning.change()
-    morning.at(DUE)
-    assert process_notification(update.pk, DUE)
-    assert reference(morning, DUE + SECOND, "sent", DUE)[9] == 45
+def test_before_gate_returns_current_alone_and_sent_mail_never_affects_selection(
+    morning: Morning,
+) -> None:
+    early = morning.publish(READY, power=40)
+    morning.sent(SLOT)
+    morning.publish(CHANGE, power=46)
+    morning.at(CLOSE - EPS)
+    before = page(morning, CLOSE - EPS)
+    assert before["kgup_eligible"] is True
+    assert before["reference"] is None
+    gates = before["plan_deadlines"]
+    assert gates is not None
+    assert datetime.fromisoformat(gates["sale"]) == SLOT + 3 * HOUR + 30 * MINUTE
+    assert datetime.fromisoformat(gates["plan"]) == CLOSE
+    assert datetime.fromisoformat(gates["intraday_open"]) == INTRADAY_OPEN
+    assert gates["revision_minutes"] == 30
+    assert gates["intraday_minutes"] == 60
+
+    # At exact G, kgup_forecast selects the latest pre-G live round (46),
+    # never the mailed 09:00 round (40).
+    lowered_version(early, SLOT + 2 * HOUR)
+    after = page(morning, CLOSE)
+    assert after["reference"] is not None
+    assert after["reference"]["kind"] == "kgup_forecast"
+    hours = reference(morning, CLOSE, "kgup_forecast", CHANGE)
+    assert hours[9] == 46
+    assert hours[10] == 46
 
 
-def test_first_morning_catch_up_is_the_reference_for_an_intraday_issue(morning: Morning) -> None:
-    day = date(2027, 1, 6)
-    check = datetime(2027, 1, 5, 9, 25, tzinfo=TIMEZONE)
-    ready = check + MINUTE
-    issue(morning.facts, day, check, 40, delay=MINUTE, reference=check.replace(hour=8, minute=40))
-    later = check.replace(hour=10, minute=20)
-    issue(morning.facts, day, later, 45)
+def test_gate_plus_minus_one_microsecond_and_version_parity_with_livefc1(
+    morning: Morning,
+) -> None:
+    early = morning.publish(READY, power=40)
+    # Revision of an older round cannot promote it ahead of a newer eligible round.
+    lowered_version(early, CLOSE - 2 * EPS, 1)
 
-    data = page(morning, later, day=day)
+    latest = morning.publish(CLOSE - 5 * MINUTE, power=50)
+    standing = lowered_version(latest, CLOSE - EPS, 1)
+    lowered_version(latest, CLOSE, 2)
+    lowered_version(latest, CLOSE + EPS, 3)
+
+    # A round published at exact G is excluded; earlier standing round remains.
+    morning.publish(CLOSE, power=60)
+
+    data = page(morning, CLOSE + MINUTE)
     ref = data["reference"]
     assert ref is not None
-    assert ref["kind"] == "morning"
-    assert datetime.fromisoformat(ref["at"]) == ready
-    assert [
-        (
-            datetime.fromisoformat(row["start"]).astimezone(TIMEZONE).hour,
-            row["energy_mwh"],
-            row["delta_mwh"],
-        )
+    assert ref["kind"] == "kgup_forecast"
+    assert datetime.fromisoformat(ref["at"]) == CLOSE - EPS
+    by_hour = {
+        datetime.fromisoformat(row["start"]).astimezone(TIMEZONE).hour: row["energy_mwh"]
         for row in ref["hours"]
-        if row["delta_mwh"]
-    ] == [(9, 40, 5), (10, 40, 5)]
+    }
+    assert by_hour[9] == 45
+
+    shared = kgup_forecast_days(morning.facts.plant, TOMORROW, TOMORROW, CLOSE + MINUTE)[TOMORROW]
+    assert shared.status == "live_on_time"
+    assert shared.selected is not None
+    assert shared.selected.forecast_id == latest.pk
+    assert shared.selected.version_id == standing.pk
+    assert shared.available_at == CLOSE - EPS
+    assert shared.forecast[MIDNIGHT + 9 * HOUR] == 45
 
 
-def test_intraday_issue_alone_is_not_a_morning_reference(morning: Morning) -> None:
-    day = date(2027, 1, 6)
-    later = datetime(2027, 1, 5, 10, 20, tzinfo=TIMEZONE)
-    issue(morning.facts, day, later, 45)
-    data = page(morning, later, day=day)
-    assert data["result"]["intervals"][9]["energy_mwh"] == 45
-    assert data["reference"] is None
+def test_late_provisional_malformed_and_partial_kgup_leave_current_intact(
+    morning: Morning,
+) -> None:
+    # Only late issue (published at exact G) -> no reference.
+    morning.publish(CLOSE, power=44)
+    late_page = page(morning, CLOSE + 3 * MINUTE)
+    assert late_page["result"]["intervals"][9]["energy_mwh"] == 44
+    assert late_page["reference"] is None
 
-
-def test_first_catch_up_keeps_its_own_outages_and_values(morning: Morning) -> None:
-    ready = SLOT + 26 * MINUTE
-    stop = morning.outage(ready - MINUTE, since=MIDNIGHT + 9 * HOUR, until=MIDNIGHT + 10 * HOUR)
-    row = morning.publish(ready, power=40)
-    morning.cancel(stop, ready + MINUTE)
-    lowered_version(row, ready + 2 * MINUTE)
-    morning.publish(ready + 30 * MINUTE, power=45)
-    hours = reference(morning, CHANGE, "morning", ready)
-    assert (hours[9], hours[10]) == (0, 40)
-
-
-def test_partial_morning_does_not_borrow_the_current_hour(morning: Morning) -> None:
-    morning.publish(READY, partial=True)
-    morning.publish(CHANGE)
-    hours = reference(morning, CHANGE, "morning", READY)
+    # Partial pre-G forecast preserves valid hour 9 and keeps hour 10 as None.
+    morning.publish(READY + 10 * MINUTE, power=50, partial=True)
+    hours = reference(morning, CLOSE + 4 * MINUTE, "kgup_forecast", READY + 10 * MINUTE)
     assert hours[9] == 50
     assert hours[10] is None
 
+    # Provisional pre-G forecast suppresses comparison while keeping current intact.
+    prov = morning.publish(READY + 20 * MINUTE, power=48)
+    stored_again(prov, diagnostics={"method": {"record_days": 2}})
+    prov_page = page(morning, CLOSE + 5 * MINUTE)
+    assert prov_page["result"]["intervals"][9]["energy_mwh"] == 44
+    assert prov_page["reference"] is None
+
+    # Malformed newer pre-G pick suppresses comparison without hiding current.
+    broken = morning.publish(READY + 30 * MINUTE, power=47)
+    assert broken.payloads
+    broken.payloads["60"]["intervals"] = "damaged"
+    stored_again(broken)
+    broken_page = page(morning, CLOSE + 6 * MINUTE)
+    assert broken_page["result"]["intervals"][9]["energy_mwh"] == 44
+    assert broken_page["reference"] is None
+
 
 @pytest.mark.parametrize(("effect", "expected"), [("reduced_capacity", 30), ("grid_limit", 20)])
-def test_sent_partial_loss_survives_its_cancellation(
+def test_stops_partial_losses_and_cancellation_around_gate(
     morning: Morning, effect: str, expected: int
 ) -> None:
     hours = tuple(
@@ -247,8 +253,13 @@ def test_sent_partial_loss_survives_its_cancellation(
     )
     whole = DayWithoutLosses(WholePlantDay(100.0, hours), (), 850.0)
     issue(morning.facts, TOMORROW, READY, 50, stages={WHOLE_PLANT: whole.as_dict()})
-    morning.at(SLOT - MINUTE)
-    loss = save_incident(
+
+    # Full stop at 15:29 on hour 10, partial loss at 15:29 on hour 9.
+    stop_before = morning.outage(
+        CLOSE - MINUTE, since=MIDNIGHT + 10 * HOUR, until=MIDNIGHT + 11 * HOUR
+    )
+    morning.at(CLOSE - MINUTE)
+    loss_before = save_incident(
         Member(morning.system.member),
         morning.system.tenant.pk,
         morning.system.region.pk,
@@ -263,172 +274,460 @@ def test_sent_partial_loss_survives_its_cancellation(
         available_dc_mw=60 if effect == "reduced_capacity" else None,
         grid_limit_mw=20 if effect == "grid_limit" else None,
     )
-    sent = morning.regular()
-    at = sent.preparation_deadline
-    morning.at(at)
-    assert process_notification(sent.pk, at)
-    sent.refresh_from_db()
-    assert sent.tomorrow_overlay_revision_ids == []
-    assert sent.prepared_message
-    report = sent.prepared_message["report_context"]["days"][1]
-    assert report["normal"]["intervals"][9]["energy_mwh"] == expected
-    morning.cancel(loss, CHANGE)
-    assert page(morning, CHANGE)["result"]["intervals"][9]["energy_mwh"] == 50
-    assert reference(morning, CHANGE, "sent", at)[9] == expected
 
+    # Cancel both at 15:31.
+    morning.cancel(stop_before, CLOSE + MINUTE)
+    morning.cancel(loss_before, CLOSE + MINUTE)
 
-def test_today_uses_its_own_column_in_the_sent_report(morning: Morning) -> None:
-    today = issue(morning.facts, TODAY, SLOT - 24 * HOUR, 40)
-    morning.publish(READY, power=50)
-    sent = morning.sent()
-    assert sent.today_issue_id == today.pk
-    ref = page(morning, SLOT + MINUTE, day=TODAY)["reference"]
-    assert ref["kind"] == "sent"
-    assert [hour["energy_mwh"] for hour in ref["hours"] if hour["energy_mwh"]] == [40, 40]
-
-
-def test_morning_keeps_the_version_ready_at_the_cutoff(morning: Morning) -> None:
-    row = morning.publish(READY)
-    lowered_version(row, SLOT)
-    lowered_version(row, CHANGE, 2)
-    assert reference(morning, CHANGE, "morning", SLOT)[9] == 45
-    assert page(morning, CHANGE)["result"]["intervals"][9]["energy_mwh"] == 40.5
-
-
-@pytest.mark.parametrize(("recorded", "expected"), [(READY - MINUTE, 0), (SLOT - MINUTE, 50)])
-def test_morning_uses_only_stops_known_at_the_displayed_time(
-    morning: Morning, recorded: datetime, expected: int
-) -> None:
-    morning.publish(READY)
-    stop = morning.outage(recorded, since=MIDNIGHT + 9 * HOUR, until=MIDNIGHT + 10 * HOUR)
-    morning.cancel(stop, CHANGE)
-    assert reference(morning, CHANGE, "morning", READY)[9] == expected
-    assert page(morning, CHANGE)["result"]["intervals"][9]["energy_mwh"] == 50
-
-
-def test_provisional_morning_cannot_stand_for_a_settled_forecast(morning: Morning) -> None:
-    on_record_days(morning.publish(READY), 2)
-    morning.publish(CHANGE)
-    data = page(morning, CHANGE)
-    assert data["provisional_record_days"] is None
-    assert data["reference"] is None
-
-
-@pytest.mark.parametrize("damage", ["wrong_version", "missing_figure"])
-def test_unusable_sent_report_leaves_the_live_forecast_intact(
-    morning: Morning, damage: str
-) -> None:
-    morning.publish(READY)
-    sent = morning.sent()
-    assert sent.prepared_message
-    report = sent.prepared_message["report_context"]["days"][1]
-    if damage == "wrong_version":
-        report["version_id"] = -1
-    else:
-        del report["normal"]
-    NotificationDelivery.objects.filter(pk=sent.pk).update(prepared_message=sent.prepared_message)
-    data = page(morning, CHANGE)
+    # Current reflects the cancellations (50 on both hours); KGÜP forecast stays frozen at 15:29.
+    data = page(morning, CLOSE + 2 * MINUTE)
     assert data["result"]["intervals"][9]["energy_mwh"] == 50
-    assert reference(morning, CHANGE, "morning", READY)[9] == 50
+    assert data["result"]["intervals"][10]["energy_mwh"] == 50
+    kgup_hours = reference(morning, CLOSE + 2 * MINUTE, "kgup_forecast", READY)
+    assert kgup_hours[9] == expected
+    assert kgup_hours[10] == 0
 
 
-def publish_with_gap(site: Morning, at: datetime, hour: int) -> None:
-    row = site.publish(at)
-    assert row.payloads
-    payload = row.payloads["60"]
-    payload["intervals"][hour].update(energy_mwh=None, mean_power_mw=None, complete=False)
-    payload["daylight"].update(energy_mwh=None, coverage_fraction=0.5, complete=False)
-    payload.update(energy_mwh=None, complete=False)
-    stored_again(row)
-
-
-@pytest.mark.parametrize("hour", [9, 10])
-@pytest.mark.parametrize("minutes", [15, 60])
-def test_shared_daylight_gap_stays_in_the_comparison(
-    morning: Morning, hour: int, minutes: int
+def test_confirmation_precedence_withdrawal_midday_publication_and_past_override(
+    morning: Morning,
 ) -> None:
-    morning.outage(
-        READY - MINUTE,
-        since=MIDNIGHT + hour * HOUR,
-        until=MIDNIGHT + (hour + 1) * HOUR,
-        effect="reduced_capacity",
+    morning.publish(READY, power=50)
+    plant = morning.facts.plant
+    actor = morning.system.member
+
+    # Early confirmation recorded before G: hidden before G, preferred at G.
+    morning.at(CLOSE - MINUTE)
+    record_for(plant, actor, day=TOMORROW)
+    assert page(morning, CLOSE - SECOND)["reference"] is None
+    assert reference(morning, CLOSE, "confirmed", CLOSE - MINUTE)[9] == 1
+
+    # Midday publication on D-1 (at 16:00, before D 00:00) is superseded
+    # by confirmed until retracted.
+    pub_at = CLOSE + 30 * MINUTE
+    _official_plan(morning, pub_at, day=TOMORROW, energy=Decimal(7))
+    assert reference(morning, pub_at + SECOND, "confirmed", CLOSE - MINUTE)[9] == 1
+
+    # Retract confirmation -> published takes over immediately (before midnight!).
+    morning.at(pub_at + 2 * SECOND)
+    response = signed_in(actor).post(
+        filed_url(plant) + "retract/",
+        {"target_date": TOMORROW.isoformat(), "expected_revision": 1},
+        content_type="application/json",
     )
-    morning.publish(READY)
-    morning.publish(CHANGE, quarters=minutes == 15)
-    data = page(morning, CHANGE, minutes)
-    steps = 60 // minutes
-    intervals = data["result"]["intervals"][hour * steps : (hour + 1) * steps]
-    assert [item["energy_mwh"] for item in intervals] == [None] * steps
-    rows = {
-        datetime.fromisoformat(item["start"]).astimezone(TIMEZONE).hour: item
-        for item in data["reference"]["hours"]
-    }
-    assert rows[hour]["energy_mwh"] is None
-    assert rows[hour]["delta_mwh"] is None
-    other_hour = 10 if hour == 9 else 9
-    assert rows[other_hour]["delta_mwh"] == 0
+    assert response.status_code == 200, response.content
+    assert reference(morning, pub_at + 3 * SECOND, "published", pub_at)[9] == 7
+
+    # Re-confirming later supersedes published again.
+    morning.at(MIDNIGHT + 5 * MINUTE)
+    record_for(plant, actor, revision=2, day=TOMORROW)
+    assert reference(morning, MIDNIGHT + 6 * MINUTE, "confirmed", MIDNIGHT + 5 * MINUTE)[9] == 3
+
+    # On a past day, compatible active confirmation is still returned while plan_deadlines is None.
+    past_page = page(morning, MIDNIGHT + 25 * HOUR, day=TOMORROW)
+    assert past_page["plan_deadlines"] is None
+    assert past_page["reference"] is not None
+    assert past_page["reference"]["kind"] == "confirmed"
 
 
-def test_disjoint_sent_hours_fall_back_to_the_whole_morning(morning: Morning) -> None:
-    morning.configure(SLOT - HOUR, send_time=time(12))
-    morning.publish(READY, power=40)
-    publish_with_gap(morning, CHANGE, 10)
-    sent = morning.sent(SLOT + 3 * HOUR)
-    assert sent.prepared_message
-    sent_rows = sent.prepared_message["report_context"]["days"][1]["normal"]["intervals"]
-    assert [item["energy_mwh"] for item in sent_rows[9:11]] == [50, None]
-    at = SLOT + 4 * HOUR
-    publish_with_gap(morning, at, 9)
-    hours = reference(morning, at, "morning", READY)
-    assert (hours[9], hours[10]) == (40, 40)
-
-
-def test_rejected_update_falls_back_to_the_previous_sent_report(morning: Morning) -> None:
-    update = morning.change()
-    morning.at(DUE)
-    assert process_notification(update.pk, DUE)
-    update.refresh_from_db()
-    assert update.prepared_message
-    del update.prepared_message["report_context"]["days"][1]["normal"]
-    NotificationDelivery.objects.filter(pk=update.pk).update(
-        prepared_message=update.prepared_message
+def test_gaps_no_overlap_never_admit_another_source_and_wrong_meter_or_basis(
+    morning: Morning,
+) -> None:
+    morning.publish(READY, power=50)
+    plant = morning.facts.plant
+    # Wrong basis on published -> ignored, kgup_forecast stands.
+    mapping = _official_plan(
+        morning,
+        CLOSE + MINUTE,
+        day=TOMORROW,
+        basis=MeasurementBasis.AC_GENERATION,
+        energy=Decimal(8),
     )
-    assert reference(morning, DUE + SECOND, "sent", SLOT)[9] == 50
+    assert reference(morning, CLOSE + 2 * MINUTE, "kgup_forecast", READY)[9] == 50
+
+    # Wrong meter EIC on published -> ignored, kgup_forecast stands.
+    morning.at(CLOSE + 3 * MINUTE)
+    with transaction.atomic():
+        EpiasConnection.objects.filter(plant=plant).update(eic="40W999999999999Z")
+        record_knowledge(plant.pk)
+    _official_plan(morning, CLOSE + 3 * MINUTE, day=TOMORROW, energy=Decimal(7), mapping=mapping)
+    assert reference(morning, CLOSE + 4 * MINUTE, "kgup_forecast", READY)[9] == 50
+
+    # Restore matching meter EIC, then publish ONLY hour 0 (zero overlap
+    # with daylight 9-11): must never fall back to another source.
+    morning.at(CLOSE + 5 * MINUTE)
+    with transaction.atomic():
+        EpiasConnection.objects.filter(plant=plant).update(eic=mapping.plant_eic)
+        record_knowledge(plant.pk)
+    _official_plan(
+        morning,
+        CLOSE + 5 * MINUTE,
+        day=TOMORROW,
+        energy=Decimal(0),
+        hours=range(1),
+        mapping=mapping,
+    )
+    assert page(morning, CLOSE + 6 * MINUTE)["reference"] is None
+
+    # Compatible published with partial gap (hour 9 present, hour 10 missing):
+    # gap stays None, never borrows kgup_forecast.
+    _official_plan(
+        morning,
+        CLOSE + 7 * MINUTE,
+        day=TOMORROW,
+        energy=Decimal(7),
+        hours=range(9, 10),
+        mapping=mapping,
+    )
+    hours = reference(morning, CLOSE + 8 * MINUTE, "published", CLOSE + 7 * MINUTE)
+    assert hours[9] == 7
+    assert hours[10] is None
 
 
-def test_only_matching_night_zeros_do_not_make_a_reference(morning: Morning) -> None:
-    publish_with_gap(morning, READY, 10)
-    publish_with_gap(morning, CHANGE, 9)
-    assert page(morning, CHANGE)["reference"] is None
+def test_two_published_records_of_one_day_are_never_mixed(morning: Morning) -> None:
+    morning.publish(READY, power=50)
+    first = _official_plan(morning, CLOSE + MINUTE, hours=range(9, 10))
+    assert reference(morning, CLOSE + 2 * MINUTE, "published", CLOSE + MINUTE)[9] == 7
+
+    # The end of the first link was never recorded, so both links stand for the day.
+    morning.at(CLOSE + 3 * MINUTE)
+    OfficialScheduleMapping.objects.filter(pk=first.pk).update(revoked_at=CLOSE + 3 * MINUTE)
+    second = OfficialScheduleMapping.objects.get(pk=first.pk)
+    second.pk, second.revoked_at = None, None
+    second._state.adding = True
+    second.save()
+    _official_plan(morning, CLOSE + 3 * MINUTE, hours=range(10, 11), mapping=second)
+
+    hours = reference(morning, CLOSE + 4 * MINUTE, "kgup_forecast", READY)
+    assert (hours[9], hours[10]) == (50, 50)
 
 
-def test_damaged_morning_does_not_hide_the_current_forecast(morning: Morning) -> None:
-    early = morning.publish(READY)
-    assert early.steps
-    early.steps[0]["power_mw"] = None
-    stored_again(early)
-    morning.publish(CHANGE, power=45)
-    data = page(morning, CHANGE)
-    assert data["result"]["intervals"][9]["energy_mwh"] == 45
+@pytest.mark.parametrize("now", [SLOT, CLOSE - HOUR])
+def test_filing_deadlines_do_not_wait_for_the_forecast(morning: Morning, now: datetime) -> None:
+    data = page(morning, now)
+    assert data["result"] is None
     assert data["reference"] is None
+    gates = data["plan_deadlines"]
+    assert gates is not None
+    assert datetime.fromisoformat(gates["sale"]) == SLOT + 3 * HOUR + 30 * MINUTE
+    assert datetime.fromisoformat(gates["plan"]) == CLOSE
+    assert datetime.fromisoformat(gates["intraday_open"]) == INTRADAY_OPEN
 
 
-@pytest.mark.parametrize("zone", ["Asia/Kolkata", "Asia/Kathmandu"])
-def test_quarters_and_hours_compare_the_same_local_hours(morning: Morning, zone: str) -> None:
-    region = morning.system.region
-    region.timezone = zone
-    region.save(update_fields=("timezone",))
-    PlantConfiguration.objects.filter(plant=morning.facts.plant).update(timezone=zone)
+@pytest.mark.parametrize(
+    ("grid_level", "seller"),
+    [
+        (GridLevel.DISTRIBUTION, SellerKind.INCUMBENT_SUPPLIER),
+        (GridLevel.TRANSMISSION, SellerKind.INCUMBENT_SUPPLIER),
+        (GridLevel.DISTRIBUTION, SellerKind.AGGREGATOR),
+    ],
+)
+def test_unlicensed_days_exclude_kgup_even_for_transmission_and_aggregator(
+    morning: Morning,
+    monkeypatch: pytest.MonkeyPatch,
+    grid_level: GridLevel,
+    seller: SellerKind,
+) -> None:
+    small = mail_plant(monkeypatch, small=True, label=f"unlic-{grid_level}-{seller}")
+    plant = small.facts.plant
+    existing_regime = plant_regime(plant)
+    next_rev = (existing_regime[0] + 1) if existing_regime is not None else 1
+    first_day = existing_regime[1][0].first_day if existing_regime is not None else YESTERDAY
+    record_regime(
+        plant,
+        (
+            RegimeRow(
+                entry=1,
+                first_day=first_day,
+                licence_kind=LicenceKind.UNLICENSED,
+                grid_level=grid_level,
+                seller=seller,
+            ),
+        ),
+        actor=small.system.member,
+        origin=RegimeOrigin.WORKSPACE,
+        revision=next_rev,
+        recorded_at=READY,
+    )
+    small.publish(READY, power=0.04)
+
+    # files_plan elsewhere stays intact for transmission/aggregator,
+    # while Forecast excludes unlicensed.
+    row = plant_regime(plant)
+    assert row is not None
+    active_row = row[1][-1]
+    assert files_plan(TIMEZONE.key, active_row) is (
+        grid_level == GridLevel.TRANSMISSION or seller == SellerKind.AGGREGATOR
+    )
+
+    for at, target in ((READY, TOMORROW), (CLOSE, TOMORROW), (MIDNIGHT + 25 * HOUR, TOMORROW)):
+        data = page(small, at, day=target)
+        assert data["kgup_eligible"] is False
+        assert data["plan_deadlines"] is None
+        assert data["reference"] is None
+
+    # Unknown regime (no PlantRegime recorded) in Europe/Istanbul stays KGÜP-eligible.
+    unknown_sys = make_system(label=f"unk-{grid_level}-{seller}")
+    unknown_facts = enroll_reminder(unknown_sys, monkeypatch, name="Unknown Regime")
+    unknown_site = Morning(unknown_sys, unknown_facts, small.schedule, monkeypatch)
+    assert not PlantRegime.objects.filter(plant=unknown_facts.plant).exists()
+    unknown_data = page(unknown_site, CLOSE, day=TOMORROW)
+    assert unknown_data["kgup_eligible"] is True
+    assert unknown_data["plan_deadlines"] is not None
+
+    # Non-Istanbul timezone is not KGÜP-eligible.
+    small.system.region.timezone = "Europe/Berlin"
+    small.system.region.save(update_fields=("timezone",))
+    PlantConfiguration.objects.filter(plant=plant).update(timezone="Europe/Berlin")
+    berlin = page(small, CLOSE, day=TOMORROW)
+    assert berlin["kgup_eligible"] is False
+    assert berlin["plan_deadlines"] is None
+    assert berlin["reference"] is None
+
+
+def test_isolation_sibling_plant_two_firms_sharing_code_support_and_access_loss(
+    morning: Morning, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    morning.publish(READY, power=50)
+    morning.at(CLOSE - MINUTE)
+    record_for(morning.facts.plant, morning.system.member, day=TOMORROW)
+
+    # Sibling plant in same firm (own region) sees its own forecast, never Plant 1's confirmation.
+    morning.at(READY)
+    sibling_region = submit_site(
+        Member(morning.system.member),
+        morning.system.tenant.pk,
+        PlantParameters(production_start=date(2025, 10, 23), name="Sibling"),
+        Values(100, 130, plant_today(), mounting_type="fixed"),
+        latitude=40.1,
+        longitude=32.1,
+    )
+    approve_region(morning.system.admin, sibling_region.pk, READY, verified_market_code=None)
+    sibling_sys = replace(morning.system, region=sibling_region)
+    sibling_plant = Plant.objects.get(region=sibling_region)
+    sibling_facts = enroll(sibling_sys, sibling_plant, monkeypatch)
+    sibling = Morning(sibling_sys, sibling_facts, morning.schedule, monkeypatch)
+    sibling.publish(READY, power=30)
+    assert reference(sibling, CLOSE, "kgup_forecast", READY)[9] == 30
+
+    # Second authenticated firm sharing the same EIC code cannot see Firm 1's
+    # confirmation or forecast endpoint.
+    firm2 = mail_plant(monkeypatch, label="firm2")
+    firm2_sys = firm2.system
+    eic = "40W000000000123A"
+    PlantConfiguration.objects.filter(plant=morning.facts.plant).update(eic=eic)
+    PlantConfiguration.objects.filter(plant=firm2.facts.plant).update(eic=eic)
+    firm2.publish(READY, power=25)
+    assert reference(firm2, CLOSE, "kgup_forecast", READY)[9] == 25
+
+    cross = signed_in(firm2_sys.member).get(
+        filed_url(morning.facts.plant).replace("filed-plan/", "forecast/"),
+        {"date": TOMORROW.isoformat()},
+    )
+    assert cross.status_code in (403, 404)
+
+    # Support visit can read forecast & reference; closing the visit or losing
+    # membership returns 403.
+    morning.at(CLOSE)
+    support_client, visit = operator_in_visit(morning.system.tenant)
+    headers = support_headers(support_client, visit)
+    forecast_url = filed_url(morning.facts.plant).replace("filed-plan/", "forecast/")
+    support_resp = support_client.get(forecast_url, {"date": TOMORROW.isoformat()}, headers=headers)
+    assert support_resp.status_code == 200, support_resp.content
+    support_data = cast(dict[str, Any], support_resp.json())
+    assert support_data["reference"] is not None
+    assert support_data["reference"]["kind"] == "confirmed"
+    SupportVisit.objects.filter(pk=visit.pk).update(closed_at=CLOSE + SECOND, closing="left")
+    morning.at(CLOSE + 2 * SECOND)
+    revoked_support = support_client.get(
+        forecast_url, {"date": TOMORROW.isoformat()}, headers=headers
+    )
+    assert revoked_support.status_code == 403
+
+    viewer_user = firm2_sys.member
+    membership = Membership.objects.create(
+        user=viewer_user, tenant=morning.system.tenant, role=WorkspaceRole.VIEWER
+    )
+    assert page(morning, CLOSE + 2 * SECOND, actor=viewer_user)["reference"]["kind"] == "confirmed"
+    membership.delete()
+    revoked_member = signed_in(viewer_user).get(
+        filed_url(morning.facts.plant).replace("filed-plan/", "forecast/"),
+        {"date": TOMORROW.isoformat()},
+    )
+    assert revoked_member.status_code == 403
+
+
+def test_quarters_and_hours_compare_the_same_local_hours_and_readings_failure(
+    morning: Morning, monkeypatch: pytest.MonkeyPatch
+) -> None:
     morning.publish(READY, hours=(4, 5), quarters=True)
-    morning.publish(CHANGE, hours=(5, 7), quarters=True)
+    morning.publish(CLOSE + MINUTE, hours=(5, 4), quarters=True)
 
-    hourly, quarters = (page(morning, CHANGE, minutes) for minutes in (60, 15))
+    hourly = page(morning, CLOSE + 2 * MINUTE, 60)
+    quarters = page(morning, CLOSE + 2 * MINUTE, 15)
     assert quarters["result"]["resolution_minutes"] == 15
-    assert hourly["reference"]["kind"] == "morning"
-    changed = [
-        (datetime.fromisoformat(row["start"]).astimezone(ZoneInfo(zone)).time(), row["delta_mwh"])
-        for row in hourly["reference"]["hours"]
-        if row["delta_mwh"]
-    ]
-    assert changed == [(time(9), 1), (time(10), 2)]
+    assert hourly["reference"]["kind"] == "kgup_forecast"
+    assert [row["delta_mwh"] for row in hourly["reference"]["hours"] if row["delta_mwh"]] == [1, -1]
     assert quarters["reference"] == hourly["reference"]
+
+    # Today's readings failure leaves forecast and reference usable.
+    from pyracast.method_forecasts import outlook_readings as mod
+
+    def fail_readings(*_args: Any, **_kwargs: Any) -> Any:
+        raise OperationalError("readings timeout")
+
+    monkeypatch.setattr(mod, "native_production_days", fail_readings)
+    issue(morning.facts, TODAY, READY - 24 * HOUR, 40)
+    today_data = page(morning, SLOT + 3 * HOUR, day=TODAY)
+    assert today_data["readings_unavailable"] is True
+    assert today_data["actual_hours"] == []
+    assert today_data["result"] is not None
+    assert today_data["reference"] is not None
+    assert today_data["reference"]["kind"] == "kgup_forecast"
+
+
+def test_write_spanning_gate_with_two_connections_shows_commit_clock_limitation(
+    morning: Morning,
+) -> None:
+    """Two-connection test proving a transaction opened before G with committed_at < G is invisible
+    to a reader at G until it commits after G, after which recorded timestamps include it."""
+    base = morning.publish(READY, power=50)
+    inserted, release = Event(), Event()
+
+    def write_spanning_gate() -> None:
+        try:
+            with transaction.atomic():
+                lowered_version(base, CLOSE - EPS, 1)
+                inserted.set()
+                assert release.wait(timeout=10)
+        finally:
+            connection.close()
+
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        writer: Future[None] = pool.submit(write_spanning_gate)
+        try:
+            assert inserted.wait(timeout=10)
+            # While the transaction spanning G is uncommitted, the Forecast API at G sees base (50).
+            during = reference(morning, CLOSE, "kgup_forecast", READY)
+            assert during[9] == 50
+        finally:
+            release.set()
+        writer.result(timeout=10)
+
+    # Once committed after G with committed_at = G - 1 us, recorded timestamps admit version 1 (45).
+    after = reference(morning, CLOSE + SECOND, "kgup_forecast", CLOSE - EPS)
+    assert after[9] == 45
+
+
+def test_today_actual_hours_returns_finished_complete_readings_and_flags_provisional(
+    morning: Morning,
+) -> None:
+    """Today's forecast returns finished complete actual hours (excluding ongoing/future hours),
+    flags provisional realtime readings, and suppresses false-zero spans."""
+    plant = morning.facts.plant
+    configuration = plant.current_configuration
+    assert configuration is not None
+    conn = production_provider(morning.system, plant)
+    now_at = datetime.combine(TODAY, time(11, 30), tzinfo=TIMEZONE)
+    values: list[str | None] = [None] * 24
+    values[9] = "5.5"
+    values[10] = "0"
+    values[11] = "9.9"  # ongoing hour 11:00-12:00 must be excluded
+    meter_acquisition(
+        (configuration, conn),
+        kind="realtime_generation",
+        day=TODAY,
+        values=values,
+        collected_at=now_at - MINUTE,
+        available_at=now_at - MINUTE,
+    )
+    # Mark 10:00-11:00 as a false-zero rejected stop candidate so it is excluded from actual_hours.
+    ten = datetime.combine(TODAY, time(10, 0), tzinfo=TIMEZONE)
+    eleven = datetime.combine(TODAY, time(11, 0), tzinfo=TIMEZONE)
+    card = OutageCandidate.objects.create(
+        plant=plant,
+        kind=OutageCandidateKind.FULL_STOP,
+        status="recovered",
+        priority="red",
+        starts_at=ten,
+        ends_at=eleven,
+        observed_through=eleven,
+        actual_mwh=0,
+        expected_mwh=25,
+        severity=1,
+        evidence={},
+        evidence_start=ten,
+        evidence_end=eleven,
+        evaluated_at=now_at - 2 * MINUTE,
+        algorithm_version="stops-1",
+        tracked_from=ten,
+        tracked_through=eleven,
+        review_status=OutageReviewStatus.REJECTED,
+        reviewed_at=now_at - MINUTE,
+        reviewed_by=morning.system.member,
+    )
+    StopDecision.objects.create(
+        plant=plant,
+        starts_at=ten,
+        ends_at=eleven,
+        still_standing=False,
+        verdict="asked",
+        evidence={"proven": [ten.isoformat()]},
+        engine_version="stops-1",
+        candidate=card,
+        decided_at=now_at - 2 * MINUTE,
+    )
+    issue(morning.facts, TODAY, READY - 24 * HOUR, 40)
+
+    data = page(morning, now_at, day=TODAY)
+    assert data["readings_unavailable"] is False
+    by_hour = {
+        datetime.fromisoformat(row["start"]).astimezone(TIMEZONE).hour: row
+        for row in data["actual_hours"]
+    }
+    assert sorted(by_hour) == [9]
+    assert by_hour[9]["energy_mwh"] == pytest.approx(5.5)
+    assert by_hour[9]["provisional"] is True
+
+    # Tomorrow must not return actual_hours.
+    tomorrow_data = page(morning, now_at, day=TOMORROW)
+    assert tomorrow_data["actual_hours"] == []
+
+
+def test_damaged_reference_records_drop_only_the_reference(
+    morning: Morning, caplog: pytest.LogCaptureFixture
+) -> None:
+    morning.publish(READY, power=44)
+    stop = morning.outage(CLOSE - MINUTE, since=MIDNIGHT + 10 * HOUR, until=MIDNIGHT + 11 * HOUR)
+    morning.cancel(stop, CLOSE + MINUTE)
+    assert reference(morning, CLOSE + 2 * MINUTE, "kgup_forecast", READY)[10] == 0
+
+    def only_the_forecast_is_left(record: str) -> None:
+        caplog.clear()
+        with caplog.at_level("WARNING", logger="pyracast.stored_data"):
+            data = page(morning, CLOSE + 2 * MINUTE)
+        assert data["result"]["intervals"][10]["energy_mwh"] == 44
+        assert data["plan_deadlines"] is not None
+        assert data["reference"] is None
+        (fault,) = [row.getMessage() for row in caplog.records]
+        assert "step=forecast_reference" in fault
+        assert f"record={record}:" in fault
+
+    before = IncidentRevision.objects.get(incident=stop, revision=1)
+    whole = dict(before.snapshot)
+    IncidentRevision.objects.filter(pk=before.pk).update(
+        snapshot={key: value for key, value in whole.items() if key != "stations_out"}
+    )
+    only_the_forecast_is_left("incident_revision")
+
+
+def test_the_answer_names_its_own_moment_beside_the_cutoff_of_a_past_forecast(
+    morning: Morning,
+) -> None:
+    row = morning.publish(READY, power=40)
+    read_at = MIDNIGHT + 34 * HOUR
+    past = page(morning, read_at)
+    assert past["freshness"] == "archived"
+    assert datetime.fromisoformat(past["as_of"]) == row.cutoff_at
+    assert datetime.fromisoformat(past["answered_at"]) == read_at
+    coming = page(morning, READY + MINUTE)
+    assert datetime.fromisoformat(coming["answered_at"]) == READY + MINUTE
