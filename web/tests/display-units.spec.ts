@@ -379,7 +379,7 @@ for (const language of ["en", "tr"] as const) {
 for (const { language, width, height } of MATRIX) {
     const tr = language === "tr";
 
-    test(`P7 comparison distinguishes 4 kWh diffs (0.454/0.450 & 0.456/0.452) and multi-day 0.001 vs 0.004 MWh MAE (${language}, ${width}px, D3, D7)`, async ({
+    test(`P7 comparison distinguishes 4 kWh diffs (0.454/0.450 & 0.456/0.452) and multi-day shares (${language}, ${width}px, D3, D7)`, async ({
         page,
     }) => {
         await page.setViewportSize({ width, height });
@@ -404,6 +404,8 @@ for (const { language, width, height } of MATRIX) {
                     all_provisional: false,
                     forecast_error_total_mwh: 0.016,
                     forecast_error_average_mwh: 0.004,
+                    forecast_error_share: 0.009,
+                    plan_error_share: 0.018,
                     plan_error_total_mwh: 0.032,
                     plan_error_average_mwh: 0.008,
                     lower_error: "forecast",
@@ -479,12 +481,12 @@ for (const { language, width, height } of MATRIX) {
             tr ? "Saatlik hata (kWh)" : "Hourly error (kWh)",
         );
         await expect(rangeCard).toContainText("16");
-        await expect(rangeCard).toContainText("4");
+        await expect(rangeCard).toContainText(tr ? "%0,9" : "0.9%");
         await expect(rangeCard).toContainText("32");
-        await expect(rangeCard).toContainText("8");
+        await expect(rangeCard).toContainText(tr ? "%1,8" : "1.8%");
         const dailySection = page.locator("section.comparison-list");
         await expect(dailySection).toContainText(
-            tr ? "Ortalama saatlik hata (kWh)" : "Average hourly error (kWh)",
+            tr ? "Hata / üretim" : "Error / production",
         );
         await expect(dailySection).not.toContainText("MWh");
         await expect(rangeCard).not.toContainText(/\bkW\b/);

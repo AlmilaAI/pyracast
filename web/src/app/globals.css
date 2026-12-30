@@ -1245,8 +1245,21 @@ button.capacity-row:hover {
     border: 1px solid var(--line);
     border-radius: var(--radius);
 }
-.comparison-error-summary {
+.comparison-months caption {
+    text-align: left;
+    font-weight: 600;
+}
+.comparison-months tbody th {
+    width: 50%;
+}
+.comparison-months td {
     font-variant-numeric: tabular-nums;
+}
+.comparison-results
+    :is(.comparison-list-table, .comparison-months, .comparison-error-card)
+    td {
+    overflow-wrap: anywhere;
+    white-space: normal;
 }
 .comparison-lower-error {
     background: var(--teal-65);

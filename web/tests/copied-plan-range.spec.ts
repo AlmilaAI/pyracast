@@ -19,6 +19,8 @@ function planDay(date: string, copied: boolean) {
         compared_intervals: 4,
         forecast_error_total_mwh: copied ? 8.02 : 4,
         forecast_error_average_mwh: copied ? 2.01 : 1,
+        forecast_error_share: copied ? 0.2 : 0.1,
+        plan_error_share: 0.2,
         plan_error_total_mwh: 8,
         plan_error_average_mwh: 2,
         lower_error: copied ? null : ("forecast" as const),
@@ -48,6 +50,8 @@ function range(ownDays: number) {
         plan_state: "paired" as const,
         forecast_error_total_mwh: forecastTotal,
         forecast_error_average_mwh: forecastTotal / 12,
+        forecast_error_share: ownDays ? 0.167 : 0.2,
+        plan_error_share: 0.2,
         plan_error_total_mwh: 24,
         plan_error_average_mwh: 2,
         lower_error: ownDays > 0 ? ("forecast" as const) : null,
@@ -55,17 +59,15 @@ function range(ownDays: number) {
     };
 }
 
-for (const { language, both, plan, someDays } of [
+for (const { language, plan, someDays } of [
     {
         language: "en",
-        both: "Pyracast and first KGÜP",
         plan: "First KGÜP",
         someDays:
             "The plan is the same as the Pyracast forecast on 2 of 3 days.",
     },
     {
         language: "tr",
-        both: "Pyracast ve ilk KGÜP",
         plan: "İlk KGÜP",
         someDays: "KGÜP, 3 günün 2 gününde Pyracast tahminiyle aynı.",
     },
@@ -85,7 +87,10 @@ for (const { language, both, plan, someDays } of [
             const marked = overview.locator(".comparison-lower-error");
 
             await page.goto(address);
-            await expect(overview.getByRole("rowheader")).toHaveText([both]);
+            await expect(overview.getByRole("rowheader")).toHaveText([
+                "Pyracast",
+                plan,
+            ]);
             await expect(marked).toHaveCount(0);
             await expect(overview.getByText(someDays)).toHaveCount(0);
             expect(await accessibilityViolations(page)).toEqual([]);

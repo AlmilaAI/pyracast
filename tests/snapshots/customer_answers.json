@@ -2922,12 +2922,14 @@
               "hours": [],
               "lower_error": null,
               "plan_error_average_mwh": null,
+              "plan_error_share": null,
               "plan_error_total_mwh": null,
               "plan_matches_forecast": null,
               "plan_state": "none",
               "provisional_production": "none",
               "provisional_record_days": null,
-              "reason": "production_not_in_yet"
+              "reason": "production_not_in_yet",
+              "score_intervals": 0
             }
           ],
           "display_units": {
@@ -2952,7 +2954,9 @@
           "forecast_time": null,
           "forecast_times": [],
           "lower_error": null,
+          "months": [],
           "plan_error_average_mwh": null,
+          "plan_error_share": null,
           "plan_error_total_mwh": null,
           "plan_state": "none",
           "plant_id": 1,
@@ -2976,6 +2980,8 @@
                 "Compared hours",
                 "Production in compared hours (MWh)",
                 "Pyracast hourly error, total (MWh)",
+                "Pyracast Error / production (%)",
+                "KGÜP Error / production (%)",
                 "Provisional",
                 "Status"
               ],
@@ -2983,6 +2989,8 @@
                 "2026-11-08 00:00:00",
                 null,
                 0,
+                null,
+                null,
                 null,
                 null,
                 null,
@@ -3043,6 +3051,14 @@
               ],
               [
                 "Pyracast hourly error, average (MWh)",
+                null
+              ],
+              [
+                "Pyracast Error / production (%)",
+                null
+              ],
+              [
+                "First KGÜP Error / production (%)",
                 null
               ],
               [
@@ -7071,12 +7087,14 @@
               "hours": [],
               "lower_error": null,
               "plan_error_average_mwh": null,
+              "plan_error_share": null,
               "plan_error_total_mwh": null,
               "plan_matches_forecast": null,
               "plan_state": "none",
               "provisional_production": "none",
               "provisional_record_days": null,
-              "reason": "production_not_in_yet"
+              "reason": "production_not_in_yet",
+              "score_intervals": 0
             }
           ],
           "display_units": {
@@ -7101,7 +7119,9 @@
           "forecast_time": null,
           "forecast_times": [],
           "lower_error": null,
+          "months": [],
           "plan_error_average_mwh": null,
+          "plan_error_share": null,
           "plan_error_total_mwh": null,
           "plan_state": "none",
           "plant_id": 1,
@@ -7125,6 +7145,8 @@
                 "Compared hours",
                 "Production in compared hours (MWh)",
                 "Pyracast hourly error, total (MWh)",
+                "Pyracast Error / production (%)",
+                "KGÜP Error / production (%)",
                 "Provisional",
                 "Status"
               ],
@@ -7132,6 +7154,8 @@
                 "2026-11-08 00:00:00",
                 null,
                 0,
+                null,
+                null,
                 null,
                 null,
                 null,
@@ -7192,6 +7216,14 @@
               ],
               [
                 "Pyracast hourly error, average (MWh)",
+                null
+              ],
+              [
+                "Pyracast Error / production (%)",
+                null
+              ],
+              [
+                "First KGÜP Error / production (%)",
                 null
               ],
               [

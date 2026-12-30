@@ -542,10 +542,8 @@ const parityScreens: ParityScreen[] = [
         name: "Comparison",
         path: `${site}production/?view=comparison`,
         ready: (language) =>
-            (language === "en"
-                ? enForecast
-                : trForecast
-            ).ForecastPerformance.average_hourly_error.replace("{unit}", "MWh"),
+            (language === "en" ? enForecast : trForecast).ForecastPerformance
+                .error_share,
     },
     {
         name: "Production",

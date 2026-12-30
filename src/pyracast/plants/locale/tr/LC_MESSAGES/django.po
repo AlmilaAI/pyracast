@@ -412,6 +412,9 @@ msgstr "Yalnızca bitmiş aralıklar için değer girin."
 msgid "Error"
 msgstr "Hata"
 
+msgid "Error / production"
+msgstr "Hata / üretim"
+
 msgid "Estimated calculation with provisional output."
 msgstr "Geçici üretimle tahmini hesap."
 
@@ -1004,9 +1007,6 @@ msgstr "Pyracast (%(unit)s)"
 
 msgid "Pyracast KÜPST (TL)"
 msgstr "Pyracast KÜPST (TL)"
-
-msgid "Pyracast and first KGÜP"
-msgstr "Pyracast ve ilk KGÜP"
 
 msgid "Pyracast imbalance (TL)"
 msgstr "Pyracast dengesizliği (TL)"

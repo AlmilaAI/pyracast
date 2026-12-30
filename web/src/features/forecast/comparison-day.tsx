@@ -154,7 +154,7 @@ export function ComparisonDay({
                 ) : (
                     <p className="fine">{reasonText}</p>
                 ))}
-            {day.compared_intervals > 0 && (
+            {(day.compared_intervals > 0 || day.score_intervals > 0) && (
                 <ErrorCard
                     headingLevel={headingLevel}
                     intervalMinutes={intervalMinutes}
