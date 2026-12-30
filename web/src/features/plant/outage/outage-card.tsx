@@ -221,7 +221,7 @@ export function OutageCard({
     onClose: () => void;
     onDiscard: () => void;
     onSubmit: Submit;
-    onReload?: () => void;
+    onReload: () => void;
 }) {
     const { timezone, controls } = form;
     const t = useTranslations("Outages");

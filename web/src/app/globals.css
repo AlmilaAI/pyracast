@@ -1757,11 +1757,7 @@ details details {
     grid-template-columns: minmax(0, 1fr) max-content;
     align-items: start;
 }
-.import-counts dt {
-    min-width: 0;
-}
 .import-counts dd {
-    white-space: nowrap;
     text-align: right;
 }
 .import-sample {

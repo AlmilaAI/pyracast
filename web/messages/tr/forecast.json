@@ -406,9 +406,9 @@
         "sunrise": {
             "title": "Gün ışığı kontrolü",
             "ok": "Bu günün üretimi gün ışığına uyuyor.",
-            "outside": "Bu günün üretimi gün ışığı dışına taşıyor.",
-            "flip": "Bu günün üretimi gün ışığı dışına taşıyor. Diğer saat seçeneği daha iyi uyuyor.",
-            "shift": "Bu günün üretimi gün ışığı dışına taşıyor. Dosyanın saatini kontrol edin."
+            "outside": "Bu günün üretimi gün ışığı saatleri dışına taşıyor.",
+            "flip": "Bu günün üretimi gün ışığı saatleri dışına taşıyor. Diğer saat seçeneği gün ışığına daha iyi uyuyor.",
+            "shift": "Bu günün üretimi gün ışığı saatleri dışına taşıyor. Dosyanın saatini kontrol edin."
         }
     },
     "DataSource": {

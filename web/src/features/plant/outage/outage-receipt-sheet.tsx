@@ -2,6 +2,7 @@
 import { useTranslations } from "next-intl";
 import {
     useEffect,
+    useEffectEvent,
     useId,
     useLayoutEffect,
     useRef,
@@ -24,11 +25,11 @@ import {
     dbpDeadlineOf,
     type AckActionState,
     type AcknowledgementRecord,
-    type AcknowledgementStatus,
     type CopyFeedback,
     type DbpDeadline,
     type OutageCardRow,
 } from "./outage-receipt-model";
+import { carriesReceipt, receiptOf, type Receipt } from "./receipt-rule";
 
 const HISTORY_PATH =
     "/api/tenants/{tenant_id}/regions/{region_id}/plants/{plant_id}/outages/{incident_id}/acknowledgements/";
@@ -137,38 +138,20 @@ function formatReceiptLine(
 }
 
 function ReceiptStatusBanner({
-    status,
-    currentAck,
+    receipt,
     closedOutage,
-    revisionMismatch,
-    unverified,
     timezone,
     ackBannerRef,
 }: {
-    status: AcknowledgementStatus;
-    currentAck: AcknowledgementRecord | null;
+    receipt: Receipt;
     closedOutage: boolean;
-    revisionMismatch: boolean;
-    unverified: boolean;
     timezone: string;
     ackBannerRef: RefObject<HTMLDivElement | null>;
 }) {
     const t = useTranslations("OutageReceipt");
     const format = useFormat();
 
-    if (revisionMismatch) {
-        return (
-            <div
-                className="pyra-ack-stale"
-                data-ack-status="mismatch"
-                role="alert"
-            >
-                {t("revisionMismatch")}
-            </div>
-        );
-    }
-
-    if (status === "acknowledged" && currentAck) {
+    if (receipt.kind === "seen") {
         return (
             <div
                 ref={ackBannerRef}
@@ -182,17 +165,17 @@ function ReceiptStatusBanner({
                     <p
                         className="fine"
                         data-revision-author={
-                            currentAck.is_revision_author ? "true" : undefined
+                            receipt.ack.is_revision_author ? "true" : undefined
                         }
                     >
-                        {formatReceiptLine(currentAck, timezone, format, t)}
+                        {formatReceiptLine(receipt.ack, timezone, format, t)}
                     </p>
                 </div>
             </div>
         );
     }
 
-    if (unverified) return null;
+    if (receipt.kind !== "nobody") return null;
 
     if (closedOutage) {
         return (
@@ -202,7 +185,7 @@ function ReceiptStatusBanner({
         );
     }
 
-    if (status === "stale") {
+    if (receipt.stale) {
         return (
             <div className="pyra-ack-stale" data-ack-status="stale">
                 {t("staleNotice")}
@@ -219,15 +202,36 @@ function ReceiptStatusBanner({
 
 function AckErrorBanner({
     ackState,
+    changed,
     refreshing,
     onRefresh,
 }: {
     ackState: AckActionState;
+    changed: boolean;
     refreshing: boolean;
-    onRefresh?: () => void;
+    onRefresh: () => void;
 }) {
     const t = useTranslations("OutageReceipt");
 
+    if (changed || ackState.status === "uncertain") {
+        return (
+            <div className="notice warning" role="alert">
+                <p>
+                    {ackState.status === "conflict"
+                        ? ackState.message
+                        : t(changed ? "revisionMismatch" : "uncertainNotice")}
+                </p>
+                <button
+                    type="button"
+                    className="button secondary"
+                    disabled={refreshing}
+                    onClick={onRefresh}
+                >
+                    {t("refreshOutage")}
+                </button>
+            </div>
+        );
+    }
     if (
         ackState.status === "forbidden" ||
         ackState.status === "error" ||
@@ -236,27 +240,6 @@ function AckErrorBanner({
         return (
             <div className="notice error" role="alert">
                 <p>{ackState.message}</p>
-            </div>
-        );
-    }
-    if (ackState.status === "conflict" || ackState.status === "uncertain") {
-        return (
-            <div className="notice warning" role="alert">
-                <p>
-                    {ackState.status === "uncertain"
-                        ? t("uncertainNotice")
-                        : ackState.message}
-                </p>
-                {onRefresh && (
-                    <button
-                        type="button"
-                        className="button secondary"
-                        disabled={refreshing}
-                        onClick={onRefresh}
-                    >
-                        {t("refreshOutage")}
-                    </button>
-                )}
             </div>
         );
     }
@@ -370,81 +353,72 @@ function ReceiptFacts({
     );
 }
 
-function resolveCurrentReceipt({
-    outage,
-    ackState,
-    historyData,
-    historyFailed,
-    isPersonalMember,
-}: {
-    outage: OutageCardRow;
-    ackState: AckActionState;
-    historyData?: {
-        revision: number;
-        acknowledgement_status: AcknowledgementStatus;
-        results: readonly AcknowledgementRecord[];
-    };
-    historyFailed: boolean;
-    isPersonalMember: boolean;
-}) {
-    const outageRevision = outage.revision;
-    // A lost answer drops the stored history, so history on hand was read after it and settles it.
-    const settled = ackState.status === "uncertain" && historyData;
-    const scopedAck: AckActionState =
-        ackState.status !== "idle" &&
-        ackState.revision === outageRevision &&
-        !settled
+// The outage comes from its list and its receipts from a read of their own, so the two can disagree.
+function useOutageReceipt(
+    outage: OutageCardRow,
+    scope: PlantScope,
+    onReload: () => void,
+) {
+    const t = useTranslations("OutageReceipt");
+    const { revision } = outage;
+    const [ackState, setAckState] = useState<AckActionState>({
+        status: "idle",
+    });
+    // Each opening reads for itself: an answer kept from an earlier one could deny a receipt given since.
+    const [opening] = useState(() => crypto.randomUUID());
+    const history = useApiQuery(
+        HISTORY_PATH,
+        { path: { ...scope, incident_id: outage.id } },
+        { cacheKey: [opening], poll: cadence.live },
+    );
+    const action: AckActionState =
+        ackState.status !== "idle" && ackState.revision === revision
             ? ackState
             : { status: "idle" };
-    const revisionMismatch = Boolean(
-        historyData && historyData.revision !== outageRevision,
-    );
-    const serverCurrent =
-        !revisionMismatch &&
-        historyData?.acknowledgement_status === "acknowledged" &&
-        historyData.results[0]?.revision_acknowledged === outageRevision
-            ? historyData.results[0]
-            : null;
-    const confirmedAck =
-        scopedAck.status === "confirmed" &&
-        scopedAck.ack.revision_acknowledged === outageRevision
-            ? scopedAck.ack
-            : null;
-    const currentAck = confirmedAck ?? serverCurrent;
-    const status: AcknowledgementStatus = currentAck
-        ? "acknowledged"
-        : revisionMismatch
-          ? "pending"
-          : (historyData?.acknowledgement_status ?? "pending");
-    const closedOutage =
-        outage.status === "cancelled" ||
-        outage.status === "resolved" ||
-        scopedAck.status === "closed";
-    const showAckButton =
-        isPersonalMember &&
-        !closedOutage &&
-        !revisionMismatch &&
-        status !== "acknowledged";
-    const sending = scopedAck.status === "sending";
-    const conflict = scopedAck.status === "conflict";
-    const ackDisabled = sending || conflict || scopedAck.status === "forbidden";
-    // A receipt once read stands; that nobody gave one needs a read that succeeded.
-    const unverified =
-        conflict || (!currentAck && (!historyData || historyFailed));
-    const shareBlocked = sending || revisionMismatch || unverified;
-    return {
-        scopedAck,
-        revisionMismatch,
-        currentAck,
-        status,
-        closedOutage,
-        showAckButton,
-        sending,
-        conflict,
-        ackDisabled,
-        unverified,
-        shareBlocked,
-    };
+    const receipt = receiptOf(outage, action, history);
+
+    // An answer or a refusal read after the lost one settles it.
+    if (action.status === "uncertain" && (history.data || history.denied))
+        setAckState({ status: "idle" });
+
+    // Whichever of the two is behind is read again once.
+    const readRevision = history.data?.revision;
+    const behind =
+        readRevision === revision &&
+        receipt.kind === "unknown" &&
+        carriesReceipt(outage);
+    const catchUp = useEffectEvent(() => {
+        if (behind) history.retry();
+        else if (readRevision !== undefined && readRevision !== revision)
+            onReload();
+    });
+    useEffect(() => {
+        catchUp();
+    }, [behind, readRevision, revision]);
+
+    // The reload covers the whole workspace, these receipts with it.
+    function readAgain() {
+        onReload();
+        if (receipt.kind !== "changed") history.discard();
+    }
+
+    async function acknowledge() {
+        setAckState({ status: "sending", revision });
+        try {
+            const ack = await api.post(ACKNOWLEDGE_PATH, {
+                path: { ...scope, incident_id: outage.id },
+                body: { expected_revision: revision },
+            });
+            setAckState({ status: "confirmed", revision, ack });
+            onReload();
+        } catch (error) {
+            const next = classifyAckError(error, revision, t("ackFailed"));
+            setAckState(next);
+            if (next.status === "uncertain") readAgain();
+        }
+    }
+
+    return { action, receipt, history, acknowledge, readAgain };
 }
 
 export function OutageReceiptSheet({
@@ -460,7 +434,7 @@ export function OutageReceiptSheet({
     scope: PlantScope;
     timezone: string;
     onClose: () => void;
-    onReload?: () => void;
+    onReload: () => void;
 }) {
     const t = useTranslations("OutageReceipt");
     const common = useTranslations("Common");
@@ -472,21 +446,14 @@ export function OutageReceiptSheet({
     const dialogRef = useRef<HTMLDialogElement>(null);
     const closeButtonRef = useRef<HTMLButtonElement>(null);
     const ackBannerRef = useRef<HTMLDivElement>(null);
-    const mismatchReloadKeyRef = useRef<string | null>(null);
-    const [ackState, setAckState] = useState<AckActionState>({
-        status: "idle",
-    });
+    // The button a member pressed goes once a receipt stands, so focus moves to that receipt.
+    const pressedRef = useRef(false);
     const [copyState, setCopyState] = useState<CopyFeedback>("idle");
     const [cardState, setCardState] = useState<"idle" | "busy" | "failed">(
         "idle",
     );
-    // Each opening reads for itself: an answer kept from an earlier one could deny a receipt given since.
-    const [opening] = useState(() => crypto.randomUUID());
-    const history = useApiQuery(
-        HISTORY_PATH,
-        { path: { ...scope, incident_id: outage.id } },
-        { cacheKey: [opening], poll: cadence.live },
-    );
+    const { action, receipt, history, acknowledge, readAgain } =
+        useOutageReceipt(outage, scope, onReload);
 
     useLayoutEffect(() => {
         const dialog = dialogRef.current;
@@ -495,39 +462,23 @@ export function OutageReceiptSheet({
         closeButtonRef.current?.focus();
     }, []);
 
-    const {
-        scopedAck,
-        revisionMismatch,
-        currentAck,
-        status,
-        closedOutage,
-        showAckButton,
-        sending,
-        conflict,
-        ackDisabled,
-        unverified,
-        shareBlocked,
-    } = resolveCurrentReceipt({
-        outage,
-        ackState,
-        historyData: history.data,
-        historyFailed: Boolean(history.error),
-        isPersonalMember,
-    });
+    const currentAck = receipt.kind === "seen" ? receipt.ack : null;
+    const changed = receipt.kind === "changed";
+    const sending = action.status === "sending";
+    const uncertain = action.status === "uncertain";
+    const shareable = receipt.kind === "seen" || receipt.kind === "nobody";
+    const closedOutage =
+        outage.status === "cancelled" ||
+        outage.status === "resolved" ||
+        action.status === "closed";
+    const showAckButton = isPersonalMember && !closedOutage && !currentAck;
+    const ackDisabled = sending || changed || action.status === "forbidden";
 
     useEffect(() => {
-        if (!revisionMismatch || !history.data) return;
-        const key = `${outage.id}:${outage.revision}:${history.data.revision}`;
-        if (mismatchReloadKeyRef.current === key) return;
-        mismatchReloadKeyRef.current = key;
-        void history.reload().catch(() => {});
-        onReload?.();
-    }, [revisionMismatch, outage.id, outage.revision, history, onReload]);
-
-    const recovered = ackState.status === "uncertain" && currentAck !== null;
-    useEffect(() => {
-        if (recovered) ackBannerRef.current?.focus();
-    }, [recovered]);
+        if (!currentAck || !pressedRef.current) return;
+        pressedRef.current = false;
+        ackBannerRef.current?.focus();
+    }, [currentAck]);
 
     const requestClose = () => {
         if (sending) return;
@@ -549,49 +500,23 @@ export function OutageReceiptSheet({
         units,
         t("impactUnknown"),
     );
-    const receiptSummary = currentAck
-        ? formatReceiptLine(currentAck, timezone, format, t)
-        : closedOutage
-          ? t("closedNoAck")
-          : status === "stale"
-            ? t("staleShort")
-            : t("pendingShort");
-
-    function readAgain() {
-        onReload?.();
-        history.discard();
+    function handleAcknowledge() {
+        if (!showAckButton || ackDisabled) return;
+        pressedRef.current = true;
+        void acknowledge();
     }
 
-    async function handleAcknowledge() {
-        if (!showAckButton || ackDisabled) return;
-        const expectedRevision = outage.revision;
-        setAckState({ status: "sending", revision: expectedRevision });
-        try {
-            const confirmed = await api.post(ACKNOWLEDGE_PATH, {
-                path: { ...scope, incident_id: outage.id },
-                body: { expected_revision: expectedRevision },
-            });
-            setAckState({
-                status: "confirmed",
-                revision: expectedRevision,
-                ack: confirmed,
-            });
-            queueMicrotask(() => ackBannerRef.current?.focus());
-            void history.reload().catch(() => {});
-            onReload?.();
-        } catch (error) {
-            const next = classifyAckError(
-                error,
-                expectedRevision,
-                t("ackFailed"),
-            );
-            setAckState(next);
-            if (next.status === "uncertain") readAgain();
-        }
+    function sharedReceipt() {
+        if (currentAck)
+            return formatReceiptLine(currentAck, timezone, format, t);
+        if (closedOutage) return t("closedNoAck");
+        return receipt.kind === "nobody" && receipt.stale
+            ? t("staleShort")
+            : t("pendingShort");
     }
 
     async function handleCopy() {
-        if (shareBlocked) return;
+        if (!shareable) return;
         const text = buildWhatsappSummary({
             plantName: plant.name,
             title,
@@ -602,7 +527,7 @@ export function OutageReceiptSheet({
             impactLabel: t("impactLabel"),
             impactValue: impactText,
             receiptLabel: t("receiptLabel"),
-            receiptValue: receiptSummary,
+            receiptValue: sharedReceipt(),
             boundaryNote: t("boundaryNote"),
         });
         try {
@@ -614,7 +539,7 @@ export function OutageReceiptSheet({
     }
 
     async function handleDownloadCard() {
-        if (shareBlocked || cardState === "busy") return;
+        if (!shareable || cardState === "busy") return;
         setCardState("busy");
         try {
             const { downloadOutageShareCard } =
@@ -627,7 +552,7 @@ export function OutageReceiptSheet({
                     ? `${t("deadlineLabel")}: ${deadlineText}`
                     : null,
                 impact: `${t("impactLabel")}: ${impactText}`,
-                receipt: `${t("receiptLabel")}: ${receiptSummary}`,
+                receipt: `${t("receiptLabel")}: ${sharedReceipt()}`,
                 boundary: t("boundaryNote"),
                 filename: `${exportStem(plant)}-outage-${outage.id}.png`,
             });
@@ -674,7 +599,7 @@ export function OutageReceiptSheet({
                     {sending ? t("sendingAck") : ""}
                 </p>
 
-                {history.loading && scopedAck.status === "idle" ? (
+                {history.loading && action.status === "idle" ? (
                     <SkeletonRows
                         variant="outage-row"
                         count={2}
@@ -682,7 +607,7 @@ export function OutageReceiptSheet({
                     />
                 ) : history.error &&
                   !history.data &&
-                  scopedAck.status === "idle" ? (
+                  action.status === "idle" ? (
                     <div className="notice error" role="alert">
                         <p>{history.error}</p>
                         <button
@@ -704,25 +629,20 @@ export function OutageReceiptSheet({
                         />
 
                         <ReceiptStatusBanner
-                            status={status}
-                            currentAck={currentAck}
+                            receipt={receipt}
                             closedOutage={closedOutage}
-                            revisionMismatch={revisionMismatch}
-                            unverified={unverified}
                             timezone={timezone}
                             ackBannerRef={ackBannerRef}
                         />
 
                         <AckErrorBanner
-                            ackState={scopedAck}
-                            refreshing={history.loading}
-                            onRefresh={() => {
-                                if (conflict) setAckState({ status: "idle" });
-                                readAgain();
-                            }}
+                            ackState={action}
+                            changed={changed}
+                            refreshing={history.fetching}
+                            onRefresh={readAgain}
                         />
 
-                        {scopedAck.status !== "uncertain" && (
+                        {!uncertain && !changed && (
                             <RefreshErrorBanner
                                 error={history.error}
                                 refreshing={history.fetching}
@@ -738,7 +658,7 @@ export function OutageReceiptSheet({
                                     className="button"
                                     aria-busy={sending || undefined}
                                     disabled={ackDisabled}
-                                    onClick={() => void handleAcknowledge()}
+                                    onClick={handleAcknowledge}
                                 >
                                     {sending ? t("sendingAck") : t("ackButton")}
                                 </button>
@@ -746,7 +666,7 @@ export function OutageReceiptSheet({
                             <button
                                 type="button"
                                 className="button secondary"
-                                disabled={shareBlocked}
+                                disabled={!shareable}
                                 onClick={() => void handleCopy()}
                             >
                                 {copyState === "copied"
@@ -756,7 +676,7 @@ export function OutageReceiptSheet({
                             <button
                                 type="button"
                                 className="button secondary"
-                                disabled={shareBlocked || cardState === "busy"}
+                                disabled={!shareable || cardState === "busy"}
                                 onClick={() => void handleDownloadCard()}
                             >
                                 {t("downloadCard")}
