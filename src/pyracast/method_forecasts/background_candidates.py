@@ -278,6 +278,19 @@ def _computation_candidates(now: datetime, *, internal: bool) -> list[Candidate]
     )
 
 
+def other_work_comes_first(unit_id: int, now: datetime) -> bool:
+    """Whether the place of this past day would now go to a file, a forecast update or a past day
+    of a customer who comes before."""
+    candidates = chain.from_iterable(
+        _computation_candidates(now, internal=internal) for internal in (False, True)
+    )
+    first = next(candidates, None)
+    if first is None:
+        return False
+    rank = RetrospectiveUnit.objects.values_list(plant_rank("request__plant"), flat=True)
+    return first.kind != BackgroundKind.PAST_DAY or first.customer_rank < rank.get(pk=unit_id)
+
+
 def _next_past(now: datetime) -> int | None:
     if not past_schedule.available(now):
         return None
