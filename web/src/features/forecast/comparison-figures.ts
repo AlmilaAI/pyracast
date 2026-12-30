@@ -18,6 +18,13 @@ export const dayProvisional = (day: ComparisonDayData) =>
         ? day.evidence.provisional
         : day.provisional_production;
 
+/** Beside its price of zero, a stop at low prices needs no word of its own. */
+export const saysOutage = ({
+    outage,
+    price_stop,
+    zero_price,
+}: ComparisonInterval) => outage && !(price_stop && zero_price);
+
 /** The sum of the values, or null where one is missing: a missing reading is never zero. */
 const completeSum = (values: (number | null)[]) =>
     values.every((value) => value != null) ? sumMwh(values) : null;

@@ -4,6 +4,7 @@ import { plantDay } from "@/lib/format/time";
 import type { DisplayUnits } from "@/ui/plant-units";
 import {
     comparedQuarterHours,
+    saysOutage,
     type ComparisonDayData,
     type ComparisonInterval,
 } from "../comparison-figures";
@@ -78,6 +79,7 @@ export type DayHour = {
     quarters?: DayQuarter[];
     outage?: boolean;
     curtailed?: boolean;
+    zeroPrice?: boolean;
 };
 
 export type DayView = {
@@ -93,7 +95,8 @@ export type DayView = {
     hours: DayHour[];
     firstOpen: number | null;
     largest: { start: string; delta: number } | null;
-    stops: { from: number; to: number }[];
+    /** The hours of a low-price stop at a price of zero stand apart from its other hours. */
+    stops: { from: number; to: number; zeroPrice: boolean }[];
 };
 
 type OtherName = "trial" | (typeof OTHER_FIGURE)[keyof typeof OTHER_FIGURE];
@@ -213,10 +216,15 @@ function stopsOver(
         if (outage.effect !== "plant_stopped") return [];
         const start = Date.parse(outage.starts_at);
         const end = outage.ends_at ? Date.parse(outage.ends_at) : Infinity;
-        const covers = (hour: DayHour) =>
-            start < hour.endMs && end > hour.startMs;
-        const from = hours.findIndex(covers);
-        return from < 0 ? [] : [{ from, to: hours.findLastIndex(covers) + 1 }];
+        const stops: DayView["stops"] = [];
+        hours.forEach((hour, index) => {
+            if (start >= hour.endMs || end <= hour.startMs) return;
+            const zeroPrice = Boolean(outage.low_price && hour.zeroPrice);
+            const last = stops.at(-1);
+            if (last?.zeroPrice === zeroPrice) last.to = index + 1;
+            else stops.push({ from: index, to: index + 1, zeroPrice });
+        });
+        return stops;
     });
 }
 
@@ -309,8 +317,9 @@ function producedDay(
             ),
             closed: false,
             quarters,
-            outage: hour.outage,
+            outage: saysOutage(hour),
             curtailed: hour.curtailed,
+            zeroPrice: hour.zero_price,
         };
     });
     return {
@@ -453,6 +462,7 @@ function forecastDay(
         };
         if (energy == null ? isLit(row) : energy > 0) kept.add(start);
     }
+    const zeroPrices = new Set(forecast.zero_price_hours?.map(Date.parse));
     const { gates, now } = moment;
     const closedThrough = gates
         ? now + gates.revision_minutes * 60_000
@@ -498,6 +508,7 @@ function forecastDay(
                 closed,
                 gap,
                 quarters,
+                zeroPrice: zeroPrices.has(startMs),
             };
         },
     );

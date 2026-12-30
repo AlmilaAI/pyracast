@@ -184,6 +184,8 @@
         "difference": "Difference",
         "outage": "Outage",
         "curtailed": "Curtailed",
+        "price": "price",
+        "zero_price": "0 TL",
         "provisional": "Provisional",
         "provisional_production": "Provisional output",
         "provisional_forecast": "Provisional forecast",

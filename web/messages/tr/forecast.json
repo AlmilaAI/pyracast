@@ -184,6 +184,8 @@
         "difference": "Fark",
         "outage": "Kesinti",
         "curtailed": "Kısıldı",
+        "price": "fiyat",
+        "zero_price": "0 TL",
         "provisional": "Geçici",
         "provisional_production": "Geçici üretim",
         "provisional_forecast": "Geçici tahmin",
