@@ -65,8 +65,8 @@ class Held:
         )
         return prepare(site, NOW, {}, meter_known_by=NOW, target_days=(day,), shared=shared)
 
-    def snapshot(self, day: date, values: list[str | None], **stored: object) -> None:
-        acquisition((self.configuration, self.connection), day=day, values=values, **stored)
+    def snapshot(self, day: date, values: list[str | None], minute: int = 0) -> None:
+        acquisition((self.configuration, self.connection), day=day, values=values, minute=minute)
 
     def enter(self, start: datetime, energy: float, duration: timedelta = HOUR) -> None:
         ProductionObservation.objects.create(
