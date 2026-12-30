@@ -803,7 +803,10 @@ test("an open 2027 amount is one amount with the word beside it", async ({
     await openAt(page, "2026-12-30T12:00:00+03:00");
     await day(page, "20 Aralık").click();
     await expect(loss(page)).toHaveText(lira("206"));
-    await expect(form(page)).not.toContainText("kesinleşmedi");
+    await expect(form(page).locator("#tutar")).not.toContainText(
+        "kesinleşmedi",
+    );
+    await expect(year(page, "2027")).toContainText("kesinleşmedi");
     await year(page, "2027").click();
     await expect(loss(page)).toHaveText(lira("206"));
     await expect(year(page, "2027")).toContainText("kesinleşmedi");
@@ -816,7 +819,9 @@ test("an open 2027 amount is one amount with the word beside it", async ({
     const direction = form(page).getByLabel("Sistem yönü");
     await direction.selectOption("deficit");
     await year(page, "2026").click();
-    await expect(form(page)).not.toContainText("kesinleşmedi");
+    await expect(form(page).locator("#tutar")).not.toContainText(
+        "kesinleşmedi",
+    );
     await expect(direction).toHaveValue("deficit");
     await expect(assumptions(page)).toContainText(
         /20 Aralık 2026 · .*fiyat varsayımı/,
@@ -1056,14 +1061,15 @@ test("each figure says it is not final only where the outcome is open", async ({
 
     await ptfField(page).fill("6000");
     await smfField(page).fill("5000");
-    await made(page).fill("10");
+    await made(page).fill("8");
     await expect(price(page)).not.toContainText("Kesinleşmedi");
     // A shortage at the balancing limit, with PTF not higher, is open.
     await smfField(page).fill("6000");
+    // Equal prices ask for the direction again.
+    await form(page).getByLabel("Sistem yönü").selectOption("deficit");
     await expect(price(page)).toContainText("Kesinleşmedi");
 
     await ptfField(page).fill("7500");
-    await made(page).fill("8");
     await expect(compare(page).locator("..")).toContainText(
         "Kesinleşmedi: Bildirimde",
     );
