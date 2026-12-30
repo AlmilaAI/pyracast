@@ -253,18 +253,16 @@ function ModelForecastNotes({
 export function DayNotes({
     shown,
     ...notes
-}: { shown: ShownDay["shown"] } & Omit<
+}: { shown: Exclude<ShownDay["shown"], { kind: "none" }> } & Omit<
     ComponentProps<typeof ForecastNotes>,
     "result"
 >) {
-    if (shown.kind === "issued")
-        return (
-            <ForecastNotes
-                {...notes}
-                result={forecastResult(notes.forecast) ?? shown.result}
-            />
-        );
     if (shown.kind === "retrospective")
         return <ModelForecastNotes {...notes} value={shown.value} />;
-    return null;
+    return (
+        <ForecastNotes
+            {...notes}
+            result={forecastResult(notes.forecast) ?? shown.result}
+        />
+    );
 }

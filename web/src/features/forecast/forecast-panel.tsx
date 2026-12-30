@@ -277,14 +277,16 @@ export function ForecastPanel({
                     priceAwaited={forecast.price_awaited}
                 />
             )}
-            <DayNotes
-                shown={shown}
-                forecast={displayed}
-                moment={moment}
-                renewal={renewal}
-                productionFromFiles={productionFromFiles}
-                formatWhen={formatWhen}
-            />
+            {shown.kind !== "none" && (
+                <DayNotes
+                    shown={shown}
+                    forecast={displayed}
+                    moment={moment}
+                    renewal={renewal}
+                    productionFromFiles={productionFromFiles}
+                    formatWhen={formatWhen}
+                />
+            )}
             {view?.total === null && (
                 <NoTotalNotice noDaylight={view.noDaylight} />
             )}

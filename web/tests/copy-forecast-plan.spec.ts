@@ -295,10 +295,13 @@ browserTest(
         );
         const gaps = page.locator(".chart-column.missing");
         await expect(gaps).toHaveCount(2);
-        await expect(gaps.first()).toHaveCSS(
-            "background-image",
-            /repeating-linear-gradient/,
-        );
+        // The pattern lies above the bars, so a gap of a trial shows over a full one too.
+        for (const gap of await gaps.all())
+            expect(
+                await gap.evaluate(
+                    (e) => getComputedStyle(e, "::after").backgroundImage,
+                ),
+            ).toContain("repeating-linear-gradient");
         await expect(
             page.getByText("Eksik tahmin", { exact: true }),
         ).toBeVisible();

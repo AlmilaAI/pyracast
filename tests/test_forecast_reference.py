@@ -383,6 +383,24 @@ def test_gaps_no_overlap_never_admit_another_source_and_wrong_meter_or_basis(
     assert hours[10] is None
 
 
+def test_two_published_records_of_one_day_are_never_mixed(morning: Morning) -> None:
+    morning.publish(READY, power=50)
+    first = _official_plan(morning, CLOSE + MINUTE, hours=range(9, 10))
+    assert reference(morning, CLOSE + 2 * MINUTE, "published", CLOSE + MINUTE)[9] == 7
+
+    # The end of the first link was never recorded, so both links stand for the day.
+    morning.at(CLOSE + 3 * MINUTE)
+    OfficialScheduleMapping.objects.filter(pk=first.pk).update(revoked_at=CLOSE + 3 * MINUTE)
+    second = OfficialScheduleMapping.objects.get(pk=first.pk)
+    second.pk, second.revoked_at = None, None
+    second._state.adding = True
+    second.save()
+    _official_plan(morning, CLOSE + 3 * MINUTE, hours=range(10, 11), mapping=second)
+
+    hours = reference(morning, CLOSE + 4 * MINUTE, "kgup_forecast", READY)
+    assert (hours[9], hours[10]) == (50, 50)
+
+
 @pytest.mark.parametrize("now", [SLOT, CLOSE - HOUR])
 def test_filing_deadlines_do_not_wait_for_the_forecast(morning: Morning, now: datetime) -> None:
     data = page(morning, now)
