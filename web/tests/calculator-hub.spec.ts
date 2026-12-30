@@ -37,9 +37,10 @@ const kgupPath = guidePath(instrumentSlugs["kgup-instrument"]);
 const outagePath = marketPages.outageCalculator.path;
 const selfConsumptionPath = marketPages.selfConsumptionCalculator.path;
 
-const allSevenTools = [
+const hubTools = [
     { name: "KÜPST", path: kupstPath },
     { name: "Dengesizlik", path: imbalancePath },
+    { name: "Sapma maliyeti", path: "/tr/hesapla/sapma-maliyeti/" },
     { name: "KGÜP saatleri", path: kgupPath },
     { name: "Arıza", path: outagePath },
     { name: "Öz tüketim", path: selfConsumptionPath },
@@ -220,7 +221,7 @@ test("hub /tr/hesapla/ serves 200, redirects slash-less preserving query, appear
             "24 saat, 63,23 MWh örnek",
         );
 
-        // JSON-LD: CollectionPage with ItemList of 7 tools + BreadcrumbList
+        // JSON-LD: CollectionPage with ItemList of 8 tools + BreadcrumbList
         const jsonLd = await page
             .locator('script[type="application/ld+json"]')
             .textContent();
@@ -239,8 +240,8 @@ test("hub /tr/hesapla/ serves 200, redirects slash-less preserving query, appear
               }
             | undefined;
         expect(collection?.mainEntity?.["@type"]).toBe("ItemList");
-        expect(collection?.mainEntity?.itemListElement).toHaveLength(7);
-        for (const tool of allSevenTools) {
+        expect(collection?.mainEntity?.itemListElement).toHaveLength(8);
+        for (const tool of hubTools) {
             expect(collection?.mainEntity?.itemListElement).toContainEqual(
                 expect.objectContaining({
                     name: tool.name,
@@ -290,6 +291,7 @@ test("hub has zero accessibility violations, zero horizontal overflow at 320/390
         for (const testId of [
             "hub-tool-imbalance",
             "hub-tool-kupst",
+            "hub-tool-deviation",
             "hub-tool-kgup",
             "hub-tool-outage",
             "hub-tool-self-consumption",

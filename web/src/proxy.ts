@@ -1,3 +1,4 @@
+import { deviationPath } from "@/lib/deviation-metadata";
 import {
     instrumentSlugs,
     kupstPath,
@@ -120,6 +121,14 @@ function resolvePublicPath(
             noindex: true,
             noReferrer: true,
             targetFor: (choice) => proofRequestPath(choice),
+        };
+    }
+    if (withSlash === deviationPath.tr || withSlash === deviationPath.en) {
+        return {
+            language: withSlash === deviationPath.tr ? "tr" : "en",
+            canonical: withSlash,
+            isHome: false,
+            targetFor: (choice) => deviationPath[choice],
         };
     }
     if (withSlash === clippingLabPath || withSlash === forecastFilePath) {

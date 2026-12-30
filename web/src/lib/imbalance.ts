@@ -90,55 +90,62 @@ export function imbalanceRules(
 }
 
 // DUY art. 110(1)-(2) (RG 29.12.2025-33122 art. 17) and art. 111(3)-(5) (RG 17.12.2024-32755).
-export function imbalanceOfHour(
-    hour: ImbalanceHour,
-    rules: ImbalanceRules,
-): ImbalanceSettlement {
-    const imbalanceMwh = new Decimal(hour.producedMwh)
-        .minus(hour.soldMwh)
-        .toNumber();
-    const absImbalanceMwh = Math.abs(imbalanceMwh);
-    const kind: ImbalanceKind =
-        imbalanceMwh < 0
-            ? "negative"
-            : imbalanceMwh > 0
-              ? "positive"
-              : "balanced";
-    const netBuy = new Decimal(Math.max(hour.producedMwh, 0)).plus(
-        Math.max(-hour.soldMwh, 0),
+type DecimalHour = {
+    soldMwh: Decimal.BigSource;
+    producedMwh: Decimal.BigSource;
+    dayAheadPrice: Decimal.BigSource;
+    systemMarginalPrice: Decimal.BigSource;
+    inGroup: boolean;
+};
+
+function positive(value: Decimal) {
+    return value.gt(0) ? value : new Decimal(0);
+}
+
+export function imbalanceDecimals(hour: DecimalHour, rules: ImbalanceRules) {
+    const output = new Decimal(hour.producedMwh);
+    const sold = new Decimal(hour.soldMwh);
+    const imbalanceMwh = output.minus(sold);
+    const absImbalanceMwh = imbalanceMwh.abs();
+    const kind: ImbalanceKind = imbalanceMwh.lt(0)
+        ? "negative"
+        : imbalanceMwh.gt(0)
+          ? "positive"
+          : "balanced";
+    const netBuy = positive(output).plus(positive(sold.neg()));
+    const netSell = positive(output.neg()).plus(positive(sold));
+    const marketVolumeMwh = netBuy.gt(netSell) ? netBuy : netSell;
+    const groupLimitMwh = marketVolumeMwh.times(
+        hour.inGroup ? rules.groupLimit.value : 0,
     );
-    const netSell = new Decimal(Math.max(-hour.producedMwh, 0)).plus(
-        Math.max(hour.soldMwh, 0),
-    );
-    const volume = netBuy.gt(netSell) ? netBuy : netSell;
-    const marketVolumeMwh = volume.toNumber();
-    const limit = volume.times(hour.inGroup ? rules.groupLimit.value : 0);
-    const groupLimitMwh = limit.toNumber();
-    const inGroupMwh = Math.min(absImbalanceMwh, groupLimitMwh);
-    const billed = new Decimal(absImbalanceMwh).minus(inGroupMwh);
-    const billedMwh = billed.toNumber();
+    const inGroupMwh = absImbalanceMwh.lt(groupLimitMwh)
+        ? absImbalanceMwh
+        : groupLimitMwh;
+    const billed = absImbalanceMwh.minus(inGroupMwh);
+    const quantities = {
+        imbalanceMwh,
+        absImbalanceMwh,
+        kind,
+        marketVolumeMwh,
+        groupLimitMwh,
+        inGroupMwh,
+        billedMwh: billed,
+    };
     if (kind === "balanced") {
+        const zero = new Decimal(0);
         return {
-            ...hour,
-            imbalanceMwh: 0,
-            absImbalanceMwh: 0,
-            kind,
-            marketVolumeMwh,
-            groupLimitMwh,
-            inGroupMwh: 0,
-            billedMwh: 0,
-            pricingCase: "none",
-            basePrice: 0,
-            unitPrice: 0,
-            epiasDirection: "none",
-            epiasAmount: 0,
-            dayAheadAmount: 0,
-            netLoss: 0,
+            ...quantities,
+            pricingCase: "none" as const,
+            basePrice: zero,
+            unitPrice: zero,
+            epiasDirection: "none" as const,
+            epiasAmount: zero,
+            dayAheadAmount: zero,
+            netLoss: zero,
         };
     }
-
-    const ptf = hour.dayAheadPrice;
-    const smf = hour.systemMarginalPrice;
+    const ptf = new Decimal(hour.dayAheadPrice);
+    const smf = new Decimal(hour.systemMarginalPrice);
     const threshold = rules.lowPriceThreshold?.value;
     const ceiling = rules.priceCeiling.value;
     let pricingCase: ImbalancePricingCase;
@@ -147,66 +154,80 @@ export function imbalanceOfHour(
     let epiasDirection: "takes" | "pays" | "none";
 
     if (kind === "negative") {
-        const highest = Math.max(ptf, smf);
-        if (rules.ceilingStep && highest >= ceiling) {
+        const highest = ptf.gt(smf) ? ptf : smf;
+        if (rules.ceilingStep && highest.gte(ceiling)) {
             pricingCase = "negativeCeiling";
             base = new Decimal(ceiling).times(
                 new Decimal(1).plus(rules.ceilingStep.value),
             );
-        } else if (threshold !== undefined && highest < threshold) {
+        } else if (threshold !== undefined && highest.lt(threshold)) {
             pricingCase = "negativeFloor";
             base = new Decimal(threshold);
         } else {
             pricingCase = "negativeStandard";
-            base = new Decimal(highest);
+            base = highest;
         }
         unit = base.times(new Decimal(1).plus(rules.k.value));
-        epiasDirection = billedMwh > 0 ? "takes" : "none";
+        epiasDirection = billed.gt(0) ? "takes" : "none";
     } else {
-        const lowest = Math.min(ptf, smf);
+        const lowest = ptf.lt(smf) ? ptf : smf;
         // DUY art. 110(1): strict inequality min(NPTF, SMF_P) < V triggers the low-price surplus debt.
         if (
             threshold !== undefined &&
             rules.lowPriceBase &&
-            lowest < threshold
+            lowest.lt(threshold)
         ) {
             pricingCase = "positiveLowPrice";
             base = new Decimal(rules.lowPriceBase.value);
             unit = base.times(new Decimal(1).plus(rules.l.value));
-            epiasDirection = billedMwh > 0 ? "takes" : "none";
+            epiasDirection = billed.gt(0) ? "takes" : "none";
         } else {
             pricingCase = "positiveStandard";
-            base = new Decimal(lowest);
+            base = lowest;
             unit = base.times(new Decimal(1).minus(rules.l.value));
-            epiasDirection = billedMwh > 0 ? "pays" : "none";
+            epiasDirection = billed.gt(0) ? "pays" : "none";
         }
     }
 
     const amount = billed.times(unit);
     const sale = billed.times(ptf);
-    const netLoss = (
+    const netLoss =
         kind === "negative"
             ? amount.minus(sale)
             : pricingCase === "positiveLowPrice"
               ? sale.plus(amount)
-              : sale.minus(amount)
-    ).toNumber();
+              : sale.minus(amount);
+    return {
+        ...quantities,
+        pricingCase,
+        basePrice: base,
+        unitPrice: unit,
+        epiasDirection,
+        epiasAmount: amount,
+        dayAheadAmount: sale,
+        netLoss,
+    };
+}
+
+export function imbalanceOfHour(
+    hour: ImbalanceHour,
+    rules: ImbalanceRules,
+): ImbalanceSettlement {
+    const result = imbalanceDecimals(hour, rules);
     return {
         ...hour,
-        imbalanceMwh,
-        absImbalanceMwh,
-        kind,
-        marketVolumeMwh,
-        groupLimitMwh,
-        inGroupMwh,
-        billedMwh,
-        pricingCase,
-        basePrice: base.toNumber(),
-        unitPrice: unit.toNumber(),
-        epiasDirection,
-        epiasAmount: amount.toNumber(),
-        dayAheadAmount: sale.toNumber(),
-        netLoss,
+        ...result,
+        imbalanceMwh: result.imbalanceMwh.toNumber(),
+        absImbalanceMwh: result.absImbalanceMwh.toNumber(),
+        marketVolumeMwh: result.marketVolumeMwh.toNumber(),
+        groupLimitMwh: result.groupLimitMwh.toNumber(),
+        inGroupMwh: result.inGroupMwh.toNumber(),
+        billedMwh: result.billedMwh.toNumber(),
+        basePrice: result.basePrice.toNumber(),
+        unitPrice: result.unitPrice.toNumber(),
+        epiasAmount: result.epiasAmount.toNumber(),
+        dayAheadAmount: result.dayAheadAmount.toNumber(),
+        netLoss: result.netLoss.toNumber(),
     };
 }
 

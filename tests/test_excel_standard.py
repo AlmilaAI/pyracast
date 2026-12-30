@@ -98,6 +98,7 @@ BROWSER_SAMPLES: dict[str, tuple[str, ...]] = {
     "browser:all_plants": ("all-plants-en.xlsx", "all-plants-tr.xlsx"),
     "browser:outages": ("outages-en.xlsx", "outages-tr.xlsx"),
     "browser:settings": ("settings-en.xlsx", "settings-tr.xlsx"),
+    "browser:deviation": ("deviation-en.xlsx", "deviation-tr.xlsx"),
 }
 
 

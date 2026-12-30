@@ -17,6 +17,7 @@ Every spreadsheet must open cleanly in Excel (desktop and mobile), LibreOffice a
 
 - Outage rows keep temporary AC maximums separate from panel MWp. Forecast files show the limit period and distinguish zero export from blank; lifting one limit in a return trial leaves other limits and scheduled losses intact.
 - Only daylight hours appear in forecast tables, lists and files — except the 24 hourly values copied for the market plan form (`Copy plan` / `Planı kopyala`).
+- The public deviation check includes nights, hourly inputs and both charges. Summary facts total unrounded hours independently and identify partial coverage.
 - Production day stays one sheet (`Start`, `End`, `Actual`, `Status`, `Source`) with stored precision and UTC offsets on clock changes so `tests/test_browser_exports.py` round-trips it unchanged.
 - Dates stand once per row: beside a date column, start/end show clock time only; outages keep full timestamps because they may span days.
 - No locale tags in number or date formats (`dd mmm yyyy`, `hh:mm`, `#,##0.000`).

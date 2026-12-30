@@ -1,5 +1,8 @@
 import { formatDay, shiftDay } from "@/lib/format/time";
-import type { MarketRuleBook } from "@/lib/market-rules";
+import {
+    imbalanceRequiredRuleIds,
+    type MarketRuleBook,
+} from "@/lib/market-rules";
 
 export const sampleDay = "2026-12-10";
 export const noon = 12;
@@ -7,10 +10,21 @@ export const noon = 12;
 export type DayRange = { start: string; end: string | undefined };
 
 /** Both charges are settled by the hour until quarter-hour balancing starts, if a day is set for it. */
+export function imbalanceDays(rules: MarketRuleBook): DayRange {
+    const starts = imbalanceRequiredRuleIds
+        .filter((id) => id !== "balancing.quarterHour")
+        .map((id) => rules[id]![0].validFrom);
+    return hourlyRange(rules, starts.sort().at(-1)!);
+}
+
 export function hourlyDays(rules: MarketRuleBook, firstRule: string): DayRange {
+    return hourlyRange(rules, rules[firstRule]![0].validFrom);
+}
+
+function hourlyRange(rules: MarketRuleBook, start: string): DayRange {
     const quarterHour = rules["balancing.quarterHour"]?.[0];
     return {
-        start: rules[firstRule]![0].validFrom,
+        start,
         end: quarterHour && shiftDay(quarterHour.validFrom, -1),
     };
 }

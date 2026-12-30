@@ -1,5 +1,6 @@
 "use client";
 
+import { deviationPath } from "@/lib/deviation-metadata";
 import { useEffect, useState } from "react";
 import { decimal, money, percent } from "@/lib/content/figures";
 import { guidePath, instrumentSlugs } from "@/lib/content/paths";
@@ -116,6 +117,9 @@ export function Stage(props: StageProps) {
                 <span>{view.label}</span>
                 <strong>{view.priced ? money(view.charge.amount) : "—"}</strong>
             </ResultStrip>
+            <a href={deviationPath.tr}>
+                Günlük ve aylık sapma maliyetini hesapla →
+            </a>
         </form>
     );
 }

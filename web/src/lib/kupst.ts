@@ -59,24 +59,42 @@ export function kupstRules(
         : undefined;
 }
 
-export function kupstOfHour(hour: Hour, rules: KupstRules): Charge {
+export function kupstDecimals(
+    hour: Record<keyof Hour, Decimal.BigSource>,
+    rules: KupstRules,
+) {
     const deviation = new Decimal(hour.producedMwh).minus(hour.planMwh).abs();
     const tolerance = new Decimal(hour.planMwh).times(rules.tolerance.value);
     const beyond = deviation.gt(tolerance)
         ? deviation.minus(tolerance)
         : new Decimal(0);
-    const price = Math.max(
-        rules.priceFloor.value,
-        hour.dayAheadPrice,
-        hour.systemMarginalPrice,
+    const ptf = new Decimal(hour.dayAheadPrice);
+    const smf = new Decimal(hour.systemMarginalPrice);
+    const highest = ptf.gt(smf) ? ptf : smf;
+    const price = highest.gt(rules.priceFloor.value)
+        ? highest
+        : new Decimal(rules.priceFloor.value);
+    return {
+        deviation,
+        tolerance,
+        beyond,
+        price,
+        amount: beyond.times(price).times(rules.coefficient.value),
+    };
+}
+
+export function kupstOfHour(hour: Hour, rules: KupstRules): Charge {
+    const { deviation, tolerance, beyond, price, amount } = kupstDecimals(
+        hour,
+        rules,
     );
     return {
         ...hour,
         deviationMwh: deviation.toNumber(),
         toleranceMwh: tolerance.toNumber(),
         beyondToleranceMwh: beyond.toNumber(),
-        price,
-        amount: beyond.times(price).times(rules.coefficient.value).toNumber(),
+        price: price.toNumber(),
+        amount: amount.toNumber(),
     };
 }
 

@@ -10,7 +10,7 @@ import {
     type MarketRuleBook,
 } from "@/lib/market-rules";
 import type { InstrumentProps } from "@/features/public-site/guide-route";
-import { hourlyDays, noon, sampleDay as preferredDay } from "../day-range";
+import { imbalanceDays, noon, sampleDay as preferredDay } from "../day-range";
 import { deliveryGates } from "../gates";
 import type { PriceRow } from "../load-prices";
 import { marketHours, marketSample, type MarketHour } from "../market-days";
@@ -130,7 +130,7 @@ export default async function Instrument({
             examples={readyDays.filter(({ id }) =>
                 canPriceImbalance(rules, id),
             )}
-            days={hourlyDays(rules, "market.priceCeiling")}
+            days={imbalanceDays(rules)}
             source={{ title, url }}
             period={`${formatDay("tr", period.from)} – ${formatDay("tr", period.through)}`}
             kgupPath={guide && kgupPath}

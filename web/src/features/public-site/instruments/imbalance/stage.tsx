@@ -1,5 +1,6 @@
 "use client";
 
+import { deviationPath } from "@/lib/deviation-metadata";
 import { useRef, useState } from "react";
 import { decimal, percent } from "@/lib/content/figures";
 import { formatDay } from "@/lib/format/time";
@@ -159,6 +160,9 @@ export function Stage(props: StageProps) {
                     {amountOf(view.cost)}
                 </strong>
             </ResultStrip>
+            <a href={deviationPath.tr}>
+                Günlük ve aylık sapma maliyetini hesapla →
+            </a>
         </form>
     );
 }

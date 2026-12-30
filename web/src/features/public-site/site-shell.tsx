@@ -1,3 +1,4 @@
+import { deviationPath } from "@/lib/deviation-metadata";
 import { tryRequestBundle } from "@/lib/content/request";
 import { eu15Path } from "@/lib/eu15-metadata";
 import {
@@ -52,6 +53,12 @@ function languageSwitch(
             target,
         };
     }
+    if (currentPath === deviationPath[language])
+        return {
+            href: deviationPath[language] + "?language=" + target,
+            label: target === "tr" ? "Türkçe" : "English",
+            target,
+        };
     if (currentPath === methodologyPath && hasTrMethod) {
         return {
             href: `${methodologyPath}?language=tr`,

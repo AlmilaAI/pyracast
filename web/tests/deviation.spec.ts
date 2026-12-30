@@ -1,0 +1,317 @@
+import { instant } from "./support/test";
+import { expect, test } from "@playwright/test";
+import { readBundle } from "../src/lib/content/store";
+import { imbalanceDays } from "../src/features/public-site/instruments/day-range";
+
+import { createHash } from "node:crypto";
+import { mkdtempSync, writeFileSync, rmSync, readFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import {
+    parseGrid,
+    textGrid,
+    type Energy,
+} from "../src/features/public-site/instruments/deviation/input";
+import {
+    calculate,
+    kurus,
+    type Plant,
+} from "../src/features/public-site/instruments/deviation/model";
+import { monthResponse } from "../src/lib/content/market-month";
+import {
+    daysInMonth,
+    type PriceRow,
+    type MarketMonth,
+} from "../src/lib/market-month";
+import { imbalanceRules } from "../src/lib/imbalance";
+
+const book = readBundle().ruleData.rules;
+test("an earlier price decision cannot open unsupported hourly dates", () => {
+    const rules = {
+        ...book,
+        "market.priceCeiling": [
+            { ...book["market.priceCeiling"]![0], validFrom: "2024-07-01" },
+        ] as const,
+    };
+    expect(imbalanceDays(rules).start).toBe("2025-04-05");
+});
+
+const normal: Plant = { kind: "licensed", faults: 0 };
+function market(
+    month: string,
+    price: PriceRow = ["1000", "1000", "deficit"],
+): MarketMonth {
+    return {
+        month,
+        rules: book,
+        rows: Array<PriceRow>(daysInMonth(month) * 24).fill(price),
+        settled: false,
+        checked: instant.toISOString(),
+    };
+}
+
+test("isolated register, month integrity, dates, freshness and rule-only updates", async () => {
+    const before = process.env.PYRACAST_MARKET_RULES_DIR!;
+    const temp = mkdtempSync(join(tmpdir(), "market-"));
+    const seed = JSON.parse(readFileSync(join(before, "TR.json"), "utf8"));
+    const hash = (raw: string) =>
+        createHash("sha256").update(raw).digest("hex");
+    const month = "2025-04";
+    const now = new Date("2025-05-01T05:00:00Z");
+    function save(data: unknown, checked = now) {
+        const raw = JSON.stringify(data);
+        writeFileSync(join(temp, "month-2025-04.json"), raw);
+        writeFileSync(
+            join(temp, "month-2025-04.check"),
+            JSON.stringify({
+                digest: hash(raw),
+                checked: checked.toISOString(),
+            }),
+        );
+    }
+    const get = () => monthResponse(month, now);
+    try {
+        process.env.PYRACAST_MARKET_RULES_DIR = temp;
+        for (const key of [
+            "2024-12",
+            "2025-1",
+            "2025-00",
+            "2025-13",
+            "../2025-04",
+            "2025-06",
+        ])
+            expect(monthResponse(key, now).status).toBe(404);
+        expect(get().status).toBe(503);
+        const rates = join(temp, "TR.json");
+        writeFileSync(rates, JSON.stringify(seed));
+        const rows = market(month).rows;
+        rows[719] = ["0", null, null];
+        const data = { version: 1, month, rows, settled: false };
+        save(data);
+        const response = get();
+        expect(response.headers.get("Cache-Control")).toContain("no-store");
+        const first: MarketMonth = await response.json();
+        expect(first.rows[719]).toEqual(["0", null, null]);
+        expect(
+            imbalanceRules(first.rules, "deficit", "2025-04-04"),
+        ).toBeUndefined();
+        seed.decisions.push({
+            ...seed.decisions[0],
+            firstDay: "2024-07-01",
+            isFinal: true,
+            values: {
+                "market.priceFloor": ["0", "TL/MWh"],
+                "market.priceCeiling": ["3000", "TL/MWh"],
+            },
+        });
+        writeFileSync(
+            rates,
+            JSON.stringify({
+                ...seed,
+                checksum: hash(JSON.stringify(seed.decisions)),
+            }),
+        );
+        const changed: MarketMonth = await get().json();
+        expect(imbalanceDays(changed.rules).start).toBe("2025-01-01");
+        for (const [day, cap] of [
+            ["04", 3000],
+            ["05", 3400],
+        ] as const)
+            expect(
+                imbalanceRules(changed.rules, "balanced", "2025-04-" + day)
+                    ?.priceCeiling.value,
+            ).toBe(cap);
+        for (const change of [
+            { version: 2 },
+            { month: "2025-03" },
+            { rows: rows.slice(1) },
+            { rows: [["1e5", "0", "short"], ...rows.slice(1)] },
+        ]) {
+            save({ ...data, ...change });
+            expect(get().status).toBe(503);
+        }
+        save(data, new Date(now.getTime() - 900001));
+        expect(get().status).toBe(503);
+        save(data);
+        writeFileSync(join(temp, "month-2025-04.json"), "{}");
+        expect(get().status).toBe(503);
+    } finally {
+        process.env.PYRACAST_MARKET_RULES_DIR = before;
+        rmSync(temp, { recursive: true, force: true });
+    }
+});
+
+test("positional and timestamp inputs retain their hour and separate references", () => {
+    const parse = (text: string, period = "2026-11-01") =>
+        parseGrid(textGrid(text), period);
+    for (const [month, length] of [
+        ["2025-02", 672],
+        ["2026-11", 720],
+        ["2026-12", 744],
+        ["2028-02", 696],
+        ["2026-11-01", 24],
+    ] as const) {
+        const rows = Array<string>(length).fill("0;1;0");
+        rows[1] = "";
+        rows[2] = '"1,234567";2;0';
+        const data = parse(
+            "Satış;Düzeltilmiş KGÜP;Üretim\r\n" + rows.join("\r\n") + "\r\n",
+            month,
+        );
+        expect(data.values.size).toBe(length);
+        expect(data.values.get(1)).toEqual([null, null, null]);
+        expect(data.values.get(2)).toEqual(["1.234567", "2", "0"]);
+        expect(() => parse(rows.slice(1).join("\n"), month)).toThrow("length");
+    }
+    expect(
+        parse('Hour,Sold,Corrected KGÜP,Output\n2026-11-01 03:00,"12,500",0,-1')
+            .ambiguous,
+    ).toBe(",");
+    expect(parse("2026-11-01T22:00:00+03:00\t12.500\t0\t-1").ambiguous).toBe(
+        ".",
+    );
+    expect(
+        parse("2026-11-01 22:00\t1\t\t2\n2026-11-01 00:00\t2\t3\t4").values.get(
+            22,
+        ),
+    ).toEqual(["1", null, "2"]);
+    for (const [row, reason] of [
+        ["Sold,Output,Corrected KGÜP", "header"],
+        ["1;2", "width"],
+        ['"1;2;3', "quotes"],
+        ["1.2;2,3;4", "mixed"],
+        ["=3;2;1", "number"],
+        ["1;1e5;3", "number"],
+        ["0;9007199254740993;0", "number"],
+        ["2;-1;0", "negative"],
+        ["2026-11-01 02:00;1;2;3\n2026-11-01 02:00;2;3;4", "duplicate"],
+        ["2026-11-01 03:05;1;2;3", "timestamp"],
+        ["2026-11-01 24:00;1;2;3", "timestamp"],
+        ["2026-11-02 00:00;1;2;3", "timestamp"],
+        ["2026-11-31 00:00;1;2;3", "timestamp"],
+        ["1;1;1\n".repeat(746), "size"],
+    ] as const)
+        expect(() => parse(row)).toThrow(reason);
+    expect(() => parse("1;2;-1", "2026-10")).toThrow("injection");
+});
+
+test("plain, stepped, cap, surplus debt, fault tiers and independent rounding", () => {
+    function hour(
+        day: string,
+        energy: Energy = ["2", "3", "1"],
+        price: PriceRow = ["1000", "1000", "deficit"],
+        plant: Plant = normal,
+    ) {
+        return calculate(
+            market(day.slice(0, 7), price),
+            day,
+            plant,
+            new Map([[0, energy]]),
+        );
+    }
+    const tier = (day: string, faults: number) =>
+        hour(day, undefined, undefined, {
+            kind: "licensed",
+            faults,
+        }).summary.cost?.kupst.toString();
+    expect(tier("2025-06-01", 39)).toBe("51");
+    expect(tier("2025-06-01", 40)).toBe("85");
+    expect(tier("2026-06-01", 29)).toBe("88");
+    expect(tier("2026-06-01", 30)).toBe("140.8");
+    expect(
+        hour("2026-06-01", undefined, undefined, {
+            kind: "storage",
+        }).summary.cost?.kupst.toString(),
+    ).toBe("185");
+    expect(hour("2025-06-01").summary.cost?.loss.toString()).toBe("30");
+    expect(
+        hour("2025-06-01", undefined, ["3401", "1", "balanced"]).summary.cost,
+    ).toBeNull();
+    expect(
+        hour("2026-04-03", undefined, [
+            "3400",
+            "3400",
+            "deficit",
+        ]).summary.cost?.loss.toString(),
+    ).toBe("384.2");
+    expect(
+        hour("2026-04-04", undefined, [
+            "3400",
+            "3400",
+            "deficit",
+        ]).summary.cost?.loss.toString(),
+    ).toBe("204");
+    expect(
+        hour("2026-04-04", undefined, [
+            "4500",
+            "4500",
+            "deficit",
+        ]).summary.cost?.loss.toString(),
+    ).toBe("508.5");
+    for (const [day, price, loss] of [
+        ["2026-10-31", "100", "203"],
+        ["2026-11-01", "100", "3"],
+        ["2026-11-01", "99.999999", "202.999999"],
+    ] as const) {
+        expect(
+            hour(
+                day,
+                ["0", "0", "1"],
+                [price, price, "deficit"],
+            ).summary.cost?.loss.toString(),
+        ).toBe(loss);
+    }
+    const precise = hour(
+        "2026-11-01",
+        ["100.123456", "2", "12.654321"],
+        ["2450.123456", "3200.654321", "deficit"],
+    ).summary.cost!;
+    expect(precise.loss.toString()).toBe("82445.7934458647151");
+    const tie = hour(
+        "2026-11-01",
+        ["0.000100", "0", "0"],
+        ["750", "750", "deficit"],
+    ).summary.cost!;
+    expect(kurus(tie.loss)).toBe(0);
+    const rounding = hour(
+        "2026-11-01",
+        ["0.000100", "0.000100", "0"],
+        ["750", "750", "deficit"],
+    ).summary.cost!;
+    expect([
+        kurus(rounding.loss),
+        kurus(rounding.kupst),
+        kurus(rounding.combined),
+    ]).toEqual([0, 0, 0.01]);
+    const half = hour(
+        "2026-11-01",
+        ["0", "0", "0.000125"],
+        ["800", "800", "deficit"],
+    ).summary.cost!;
+    expect(half.kupst.toString()).toBe("0.005");
+    expect(kurus(half.kupst)).toBe(0.01);
+    expect(hour("2027-01-01").provisional).toBe(true);
+    const leap = market("2028-02");
+    const entries = parseGrid(
+        textGrid("1;1;1\n".repeat(696)),
+        leap.month,
+    ).values;
+    expect(
+        calculate(leap, leap.month, normal, entries).summary.cost,
+    ).toBeNull();
+    const { ["balancing.quarterHour"]: quarter, ...rules } = book;
+    expect(quarter).toBeDefined();
+    const full = calculate({ ...leap, rules }, leap.month, normal, entries);
+    expect(full.summary.priced).toBe(696);
+    expect(full.highest.map((h) => h.clock)).toEqual([
+        "00:00",
+        "01:00",
+        "02:00",
+        "03:00",
+        "04:00",
+    ]);
+    expect(
+        hour("2026-11-01", ["1", null, "2"], ["0", null, null]).days[0]!
+            .hours[0]!.gaps,
+    ).toEqual(["plan", "smf", "direction"]);
+});

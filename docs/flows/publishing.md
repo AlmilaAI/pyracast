@@ -1,8 +1,5 @@
 # Publishing guides and rules
 
-Publishing Turkish guides, media and notice deadlines through the protected `content` branch
-without rebuilding app images, alongside console-owned market rates.
-
 ## Where
 
 - `src/pyracast/market_rules/catalog.py`, `src/pyracast/platform_admin/market_rules.py` —
@@ -17,18 +14,27 @@ without rebuilding app images, alongside console-owned market rates.
 
 ## Market rates
 
-Console operators enter dated decisions in **Piyasa oranları** and confirm with a passkey;
-corrections append decisions and never overwrite history.
+Operators confirm dated **Piyasa oranları** decisions by passkey. Corrections preserve history.
 
 - The console owns `kupst.*`, `imbalance.*`, `market.priceFloor`, `market.priceCeiling`,
   `yekdem.solarJ` and `balancing.quarterHour`; `web/src/lib/content/market-file.ts` refuses
   them in `content/rules/TR/rules.json`.
-- The dispatcher writes `TR.json` after each decision; releases and restores write it before
-  opening the site. The web server reads it without the API; content checks and the watcher
-  read `https://pyracast.app/market-rules.json`. A missing or damaged file hides affected
-  outputs rather than showing stale numbers.
+- The dispatcher publishes `TR.json` per decision. Web reads this file directly.
+  Content checks and the watcher read `https://pyracast.app/market-rules.json`.
+  Missing or damaged files hide affected outputs.
 - Local previews need `PYRACAST_MARKET_RULES_DIR` set to the absolute path of
   `src/pyracast/market_rules/migrations` or a local export.
+
+## Public price months
+
+Every five minutes except during restore holds, the dispatcher locks and reconciles
+atomic Istanbul month files on the rates volume. Separate `.check` files certify digest
+and check time. `/market-month/YYYY-MM/` reads files only, refusing damage or checks
+older than 15 minutes. Retry preserves entries.
+
+Check dispatcher failures and `pyracast report_market_coverage`. Reconciliation repairs
+files. Release and restore rebuild rates and months via `pyracast publish_market_rules`
+before reopening. Verify `/market-rules.json` against [dated limits](../MARKET.md#what-an-error-costs).
 
 ## How it works
 
@@ -36,9 +42,8 @@ corrections append decisions and never overwrite history.
    `content/rules/TR/rules.json`, `content/withdrawn.json` or `indexnow-key.txt` (authoring
    reference: `content/README.md`), and never commit the compiled bundle.
 2. `.github/workflows/content.yml` checks out the validator commit deployed in production,
-   rejects edits outside `content/`, and passes the compiled bundle to `publish`. The branch runs
-   its own copy of this file: after a change on `main` is deployed, bring that exact version over
-   in a pull request against `content`; the check accepts no other version.
+   rejects edits outside `content/`, and passes the compiled bundle to `publish`. After deployment
+   copy this workflow from `main` via PR to `content`, which runs only that exact version.
 3. `scripts/publish_content.py` publishes `content-<run_number>` and updates `manifest.json`
    on the `content-live` release.
 4. `deploy/systemd/pyracast-content.timer` runs `deploy/content_sync.py sync` on the host,

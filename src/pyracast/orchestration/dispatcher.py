@@ -26,6 +26,7 @@ from pyracast.background.failures import (
 )
 from pyracast.incidents.stop_decisions import settle_unseen_stop_questions
 from pyracast.log_context import scoped_context
+from pyracast.market_rules.months import refresh_months
 from pyracast.market_rules.publication import publish as publish_market_rules
 from pyracast.metering.directory_reconcile import (
     reconcile_market_directory,
@@ -167,6 +168,7 @@ def _schedule_market(now: datetime, sweep_turn: int | None = None) -> None:
         partial(reconcile_market_directory, now),
         partial(watch_market_prices, now),
         reconcile_production,
+        partial(refresh_months, now),
     ):
         try:
             schedule()
