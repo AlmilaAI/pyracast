@@ -15,13 +15,13 @@ from pyracast.outreach.models import OfferState
 from pyracast.platform_admin.deletion import COUNTS, KINDS
 from pyracast.regions.models import RETENTION, Region
 from pyracast.trash import purge_expired
-from pyracast.workspace_deletion import purge_workspaces
+from pyracast.workspace_deletion import purge_bin
 from tests.support.api import verified_admin
 from tests.support.domain import NOW
 from tests.support.offers import sent_offer
 from tests.support.plant_operations import ConfiguredPlant, make_plant
 from tests.support.step_up import with_proof
-from tests.support.trash_operations import revised_observation
+from tests.support.trash_operations import revised_observation, sibling_plant
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -120,6 +120,27 @@ def test_a_final_deletion_needs_everything(
     assert Tenant.objects.get(pk=system.tenant.pk).purge_started_at is None
 
 
+def test_one_passkey_touch_allows_one_final_deletion(monkeypatch: pytest.MonkeyPatch) -> None:
+    system, plant = make_plant(monkeypatch)
+    other = sibling_plant(system)
+    client, operator = verified_admin()
+    for region_id in (plant.region_id, other.region_id):
+        client.post(url("workspace_plant_deletion", region_id), {})
+    page = url("workspace_plant_deletion_final", plant.region_id)
+    next_page = url("workspace_plant_deletion_final", other.region_id)
+
+    touched(client, operator)
+    answers = [client.post(path, final_form(client, path)) for path in (page, next_page)]
+
+    assert [answer.status_code for answer in answers] == [302, 400]
+    assert "Confirm with your passkey" in text_of(answers[1])
+    assert Region.objects.get(pk=other.region_id).purge_started_at is None
+
+    touched(client, operator)
+    assert client.post(next_page, final_form(client, next_page)).status_code == 302
+    assert Region.objects.get(pk=other.region_id).purge_started_at == NOW
+
+
 def test_a_plant_leaves_for_good_and_stays_in_the_records(monkeypatch: pytest.MonkeyPatch) -> None:
     system, plant = make_plant(monkeypatch)
     client, operator = verified_admin()
@@ -180,8 +201,8 @@ def test_a_workspace_goes_and_comes_back_in_one_act(monkeypatch: pytest.MonkeyPa
     final = url("workspace_tenant_deletion_final", tenant)
     assert client.post(final, final_form(client, final))["Location"] == home
     assert not client.get(home).context["restorable"]
-    purge_expired(NOW)
-    purge_workspaces(NOW)
+    for _cycle in range(2):
+        purge_bin(NOW)
     assert client.get(home).status_code == 404
     kinds = [row["kind"] for row in client.get(url("workspace_deletion_records")).context["rows"]]
     assert sorted(map(str, kinds)) == ["Plant", "Workspace"]

@@ -1,6 +1,6 @@
 import logging
 import sys
-from collections.abc import Collection
+from collections.abc import Collection, Iterable
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from functools import partial
@@ -695,23 +695,28 @@ def trashed_within_retention(now: datetime, remaining: timedelta) -> Q:
     return Q(LessThanOrEqual(purge_due(), now + remaining), GreaterThan(purge_due(), now))
 
 
-def _purgeable(now: datetime) -> Q:
+def purgeable(now: datetime) -> Q:
+    """Regions or workspaces whose time in the bin is over."""
     return Q(LessThanOrEqual(purge_due(), now)) | Q(purge_started_at__isnull=False)
 
 
+def due_regions(now: datetime) -> QuerySet[Region]:
+    """One cycle's regions, `waiting` after those whose purge has begun."""
+    waiting = ExpressionWrapper(Q(purge_started_at__isnull=True), output_field=BooleanField())
+    due = Region.objects.filter(purgeable(now)).exclude(pk__in=_deferrals.active(now))
+    return due.annotate(waiting=waiting).order_by("waiting", "pk")[:PURGE_BATCH_SIZE]
+
+
 def purge_expired(now: datetime | None = None) -> dict[str, int]:
-    """Purge expired regions within one statement budget; a region that exceeds it resumes
-    on the next call before any region that has not started."""
     moment = timezone.now() if now is None else now
     if moment.utcoffset() is None:
         raise ValidationError("An aware timestamp is required.")
-    waiting = ExpressionWrapper(Q(purge_started_at__isnull=True), output_field=BooleanField())
-    regions = list(
-        Region.objects.filter(_purgeable(moment))
-        .exclude(pk__in=_deferrals.active(moment))
-        .order_by(waiting, "pk")
-        .values_list("pk", flat=True)[:PURGE_BATCH_SIZE]
-    )
+    return purge_regions([region.pk for region in due_regions(moment).only("pk")], moment)
+
+
+def purge_regions(regions: Iterable[int], moment: datetime) -> dict[str, int]:
+    """Purge the `due_regions` within one statement budget; a region that exceeds it resumes
+    on the next call before any region that has not started."""
     budget = _Budget(PURGE_STATEMENT_BUDGET, moment)
     purged = isolate(
         takewhile(lambda _: budget.statements > 0, regions),
@@ -727,7 +732,7 @@ def purge_expired(now: datetime | None = None) -> dict[str, int]:
 
 def _purge_expired_region(region_id: int, moment: datetime, budget: _Budget) -> int | None:
     with transaction.atomic():
-        region = Region.objects.select_for_update().filter(_purgeable(moment), pk=region_id).first()
+        region = Region.objects.select_for_update().filter(purgeable(moment), pk=region_id).first()
         if region is None:
             return None
         plants = _locked_plants(region)
