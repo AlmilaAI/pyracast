@@ -16,6 +16,7 @@ from pyracast.plants.capacity import capacity_rows, covering
 from pyracast.plants.layout import method_cap_mw
 from pyracast.plants.measurements import meter_configurations_at, select_configuration_meter
 from pyracast.plants.models import (
+    FAILED_VERSIONS,
     MethodIssue,
     MethodIssueOrigin,
     MethodIssueStatus,
@@ -39,7 +40,9 @@ from .inputs import (
 DAY = timedelta(days=1)
 # A share of the AC power: an hour that moves by more is looked at by hand.
 MOVED_FAR = 0.20
-NOON_HOURS = range(8, 17)
+NOON_HOURS = range(8, 18)
+# Beside the reasons of `Refusal`: such a round has no question about yesterday.
+NOT_ASKED = "not_asked"
 logger = logging.getLogger(__name__)
 
 type Powers = Mapping[datetime, float]
@@ -139,19 +142,22 @@ def _ordinary(row: MethodIssue, call: RecordedCall, shared: SharedWork) -> Power
     (again,) = issues.compute_rows(
         call.site, _configuration(row), prepared, lambda: 0.0, label=row.slot_at
     )
+    if again.status != MethodIssueStatus.ISSUED or again.diagnostics.get(FAILED_VERSIONS):
+        raise ValueError("The forecast without yesterday was not calculated.")
     return _powers(again)
 
 
-def _knowing(
-    row: MethodIssue, call: RecordedCall, shared: SharedWork
-) -> Powers | yesterday.Refusal:
+def _knowing(row: MethodIssue, call: RecordedCall, shared: SharedWork) -> Powers | str:
+    """Or why the round has none."""
+    if yesterday.may_teach(call.site, row.target_date, call.as_of) is None:
+        return NOT_ASKED
     prepared = _prepared_again(call, row.target_date, row.target_date - DAY, shared)
     if why := yesterday.unreadable(prepared):
-        return why
+        return why.value
     again = issues.row_that_knows_yesterday(
         call.site, _configuration(row), prepared, lambda: 0.0, label=row.slot_at
     )
-    return _powers(again) if isinstance(again, MethodIssue) else again
+    return _powers(again) if isinstance(again, MethodIssue) else again.value
 
 
 def _configuration(row: MethodIssue) -> PlantConfiguration:
@@ -202,10 +208,15 @@ def compared_round(row: MethodIssue, now: datetime, shared: SharedWork) -> Compa
         and {hour.start: hour.power_mw for hour in published.hours} == stored
     )
     knew = call.read_through is not None
-    other = _ordinary(row, call, shared) if knew else _knowing(row, call, shared)
-    why = other.value if isinstance(other, yesterday.Refusal) else None
-    given = None if isinstance(other, yesterday.Refusal) else other
-    ordinary, knowing = (given or stored, stored) if knew else (stored, given)
+    ordinary: Powers = stored
+    knowing: Powers | None = stored
+    why: str | None = None
+    if knew:
+        ordinary = _ordinary(row, call, shared)
+    elif isinstance(answer := _knowing(row, call, shared), str):
+        knowing, why = None, answer
+    else:
+        knowing = answer
     readings = _readings(row, now)
     cap = method_cap_mw(
         covering(capacity_rows(row.capacity), day), _configuration(row).measurement_basis
@@ -214,7 +225,7 @@ def compared_round(row: MethodIssue, now: datetime, shared: SharedWork) -> Compa
         issue_id=row.pk,
         plant_id=row.plant_id,
         day=day,
-        issued_at=row.slot_at,
+        issued_at=row.issued_at,
         knew_yesterday=knew,
         inputs_match=recorded_inputs_match(row, replay),
         reproduced=reproduced,

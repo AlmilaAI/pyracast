@@ -22,7 +22,7 @@ from .inputs import Prepared, PreparedCall, WeatherSite
 
 # Shares of the AC power of the hour.
 _COUNTED_CLEAR = 0.05
-_NOTHING = 0.002
+_NOTHING = 0.002 + 1e-9  # with the rounding of a share that is exactly that
 _CLEAR_OF_A_ZERO = 0.10
 _FORECAST_OF_A_ZERO = 0.05
 

@@ -19,7 +19,7 @@ from pyracast.accounts.authorization import Member as WorkspaceMember
 from pyracast.forecast_method.contract import DayForecast
 from pyracast.incidents.operations import save_incident
 from pyracast.local_time import local_day_bounds
-from pyracast.method_forecasts import kept_past, past_schedule
+from pyracast.method_forecasts import issue, kept_past, past_schedule
 from pyracast.method_forecasts.forecast_update_reconcile import reconcile_forecast_updates
 from pyracast.method_forecasts.forecast_update_runtime import deliver_forecast_update
 from pyracast.method_forecasts.forecast_update_scope import recorded_meter_window_end
@@ -32,12 +32,13 @@ from pyracast.method_forecasts.runtime import deliver_method_issue
 from pyracast.orchestration.dispatcher import phases
 from pyracast.orchestration.kinds import register_actors
 from pyracast.plants import present_version
-from pyracast.plants.capacity import capacity_rows
+from pyracast.plants.capacity import assumed_array_for_mounting, capacity_rows
 from pyracast.plants.models import (
     ForecastUpdateState,
     MethodIssue,
     Plant,
     ProductionObservation,
+    wake_forecast_updates,
 )
 from pyracast.weather_centres.models import CentreRun
 from pyracast.weather_centres.runs import (
@@ -221,6 +222,17 @@ def _a_zero_at_noon(plant: Plant, owner: User) -> None:
     _file(plant, zero_at=NOON)
 
 
+def _two_thousandths_at_noon(plant: Plant, owner: User) -> None:
+    """0.1282 / 64.1 is a little more than 0.002 in binary."""
+    (row,) = capacity_rows(capacity_of(plant))
+    replace_capacity_rows(plant, (replace(row, export_limit_mw=64.1),))
+    _file(plant)
+    noon = ProductionObservation.objects.get(plant=plant, starts_at=NOON)
+    _unfile(NOON, NOON + HOUR)
+    noon.pk, noon.energy_mwh = None, 0.1282
+    noon.save(force_insert=True)
+
+
 def _a_recorded_stop_at_noon(plant: Plant, owner: User) -> None:
     """Our own record leaves the hour out; the zero was filed all the same."""
     _a_zero_at_noon(plant, owner)
@@ -271,6 +283,7 @@ def _stop(plant: Plant, start: datetime, end: datetime | None) -> None:
         (_a_gap_at_noon, "incomplete"),
         (_half_an_hour_missing, "incomplete"),
         (_a_zero_at_noon, "zero"),
+        (_two_thousandths_at_noon, "zero"),
         (_a_recorded_stop_at_noon, "zero"),
         (_a_shifted_clock, "clock"),
     ],
@@ -424,6 +437,29 @@ def test_an_outage_of_yesterday_entered_at_noon_keeps_what_the_round_knew(
         assert [step["power_mw"] for step in version.steps] != _powers(row)
 
 
+def _on_two_axes(plant: Plant) -> None:
+    (row,) = capacity_rows(capacity_of(plant))
+    replace_capacity_rows(plant, (replace(row, arrays=(assumed_array_for_mounting("dual_axis"),)),))
+
+
+def test_the_shown_history_ends_where_that_of_the_shown_version_does(
+    plant: Plant, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(timezone, "now", lambda: REFERENCE - HOUR)
+    _file(plant, share=0.6)
+    row = _first_round(plant, monkeypatch)
+    assert _judged(row) is None
+
+    _on_two_axes(plant)
+    wake_forecast_updates(plant.region_id, REFERENCE + 3 * HOUR)
+    _updated(plant, monkeypatch, REFERENCE + 3 * HOUR)
+
+    version = row.versions.get()
+    assert version.inputs["calculation"] == {"corrected": False}
+    through = [_basis_with_rows(row, version=shown)[0].history_through for shown in (None, version)]
+    assert through == [YESTERDAY, YESTERDAY - DAY]
+
+
 def _kept(plant: Plant, at: datetime, monkeypatch: pytest.MonkeyPatch) -> set[bytes]:
     monkeypatch.setattr(timezone, "now", lambda: at)
     assert prepare_plant(plant.pk, at)
@@ -468,20 +504,11 @@ def test_a_refused_yesterday_is_not_kept_and_stops_no_other_past(
     assert _kept(plant, FIRST_ROUND - MINUTE, monkeypatch) == ordinary
 
 
-def test_the_comparison_gives_stored_rounds_again_beside_the_other_forecast(
-    plant: Plant, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def _compared() -> tuple[list[dict[str, Any]], str, bool]:
+    """Its lines, its summary and whether it ended well."""
     operator = User.objects.get(is_superuser=True)
-    first = _first_round(plant, monkeypatch)
-    monkeypatch.setattr(timezone, "now", lambda: FIRST_ROUND + MINUTE)
-    _file(plant, share=0.6)
-    second = _round(plant, monkeypatch, bid_run(TODAY), FIRST_ROUND + HOUR)
-    _file(plant, TODAY)
-    monkeypatch.setattr(timezone, "now", lambda: FIRST_ROUND + DAY)
-    monkeypatch.setattr(present_version, "TODAY_KNOWS_YESTERDAY", False)
-
-    def compared() -> tuple[list[dict[str, Any]], str]:
-        out, summary = StringIO(), StringIO()
+    out, summary, well = StringIO(), StringIO(), True
+    try:
         call_command(
             "compare_yesterday",
             f"--username={operator.username}",
@@ -490,10 +517,35 @@ def test_the_comparison_gives_stored_rounds_again_beside_the_other_forecast(
             stdout=out,
             stderr=summary,
         )
-        return [json.loads(line) for line in out.getvalue().splitlines()], summary.getvalue()
+    except CommandError:
+        well = False
+    return [json.loads(line) for line in out.getvalue().splitlines()], summary.getvalue(), well
 
-    (refused, knowing), summary = compared()
 
+@pytest.fixture
+def knowing_round(plant: Plant, monkeypatch: pytest.MonkeyPatch) -> MethodIssue:
+    """Looked at a day later, when today's readings are filed too."""
+    monkeypatch.setattr(timezone, "now", lambda: REFERENCE - HOUR)
+    _file(plant, share=0.6)
+    row = _first_round(plant, monkeypatch)
+    _file(plant, TODAY)
+    monkeypatch.setattr(timezone, "now", lambda: FIRST_ROUND + DAY)
+    return row
+
+
+def test_the_comparison_gives_stored_rounds_again_beside_the_other_forecast(
+    plant: Plant, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    first = _first_round(plant, monkeypatch)
+    monkeypatch.setattr(timezone, "now", lambda: FIRST_ROUND + MINUTE)
+    _file(plant, share=0.6)
+    second = _round(plant, monkeypatch, bid_run(TODAY), FIRST_ROUND + HOUR)
+    monkeypatch.setattr(timezone, "now", lambda: FIRST_ROUND + DAY)
+    monkeypatch.setattr(present_version, "TODAY_KNOWS_YESTERDAY", False)
+
+    (refused, knowing), summary, well = _compared()
+
+    assert well
     assert [line["issue_id"] for line in (refused, knowing)] == [first.pk, second.pk]
     assert refused["why_refused"] == "missing"
     assert {hour["knowing_mw"] for hour in refused["hours"]} == {None}
@@ -506,5 +558,46 @@ def test_the_comparison_gives_stored_rounds_again_beside_the_other_forecast(
     assert second.steps
     steps = [step | {"power_mw": step["power_mw"] / 2} for step in second.steps]
     stored_again(second, steps=steps)
-    with pytest.raises(CommandError, match="Not every stored round"):
-        compared()
+    assert not _compared()[2]
+
+
+def test_the_comparison_fails_without_the_ordinary_forecast(
+    knowing_round: MethodIssue, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    failed = MethodIssue(status="method_error")
+    monkeypatch.setattr(issue, "compute_rows", lambda *_, **__: [failed])
+
+    lines, summary, well = _compared()
+
+    assert (lines, well) == ([], False)
+    assert f"not calculated: [{knowing_round.pk}]" in summary
+    assert "all hours ahead: no readings yet" in summary
+
+
+def test_the_comparison_does_not_ask_what_a_round_would_not(
+    plant: Plant, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(timezone, "now", lambda: REFERENCE - HOUR)
+    _file(plant)
+    monkeypatch.setattr(present_version, "TODAY_KNOWS_YESTERDAY", False)
+    row = _first_round(plant, monkeypatch)
+    _on_two_axes(plant)
+    stored_again(row, capacity=capacity_of(plant))
+
+    (line,), summary, _ = _compared()
+
+    assert "yesterday: {'not_asked': 1}" in summary
+    assert {hour["knowing_mw"] for hour in line["hours"]} == {None}
+
+
+def test_the_comparison_counts_the_hours_ahead_when_the_round_was_published(
+    knowing_round: MethodIssue,
+) -> None:
+    published = datetime.combine(TODAY, time(8, 0, 25), UTC)
+    stored_again(knowing_round, issued_at=published)
+
+    (line,), summary, _ = _compared()
+
+    assert datetime.fromisoformat(line["issued_at"]) == published
+    assert "(12 hours of 1 rounds)" in summary  # from 12:00 to midnight
+    assert "(6 hours of 1 rounds)" in summary  # the last is delivered from 17:00 to 18:00

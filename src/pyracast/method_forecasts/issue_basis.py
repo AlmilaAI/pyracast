@@ -2,7 +2,7 @@ import logging
 from collections import OrderedDict
 from collections.abc import Callable, Sequence
 from contextlib import suppress
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from datetime import date, timedelta
 from typing import Literal
 
@@ -10,6 +10,7 @@ from django.db import DatabaseError
 
 from pyracast.background.failures import log_failure
 from pyracast.forecast_method.levels import METER_LAG_DAYS
+from pyracast.method_forecasts.calculation import recorded_calculation
 from pyracast.method_forecasts.inputs import recorded_call
 from pyracast.method_forecasts.latest_production import (
     LatestProductionCache,
@@ -53,7 +54,9 @@ class ForecastBasis:
         }
 
 
-def _window(issue: MethodIssue, rows: Sequence[Row]) -> tuple[date | None, date | None]:
+def _window(
+    issue: MethodIssue, version: MethodIssueVersion | None, rows: Sequence[Row]
+) -> tuple[date | None, date | None]:
     if not isinstance(issue.inputs, dict) or not {
         "site",
         "as_of",
@@ -62,6 +65,9 @@ def _window(issue: MethodIssue, rows: Sequence[Row]) -> tuple[date | None, date 
     }.issubset(issue.inputs):
         return None, None
     call = recorded_call(issue)
+    if version is not None:
+        # An update may have learnt from fewer days than the round did.
+        call = replace(call, calculation=recorded_calculation(issue.version, version.inputs))
     zone = call.site.plant.timezone
     if issue.configuration is None or zone != issue.configuration.timezone:
         raise ValueError("Inconsistent forecast time zone.")
@@ -113,7 +119,7 @@ def _basis_with_rows(
     if capacity is None or capacity <= 0:
         raise ValueError("Invalid forecast panel capacity.")
     limit = stored_figure(hour.get("limit_mw"))
-    first, last = _window(issue, rows)
+    first, last = _window(issue, version, rows)
     raw_diag = version.diagnostics if version is not None else issue.diagnostics
     diagnostics = raw_diag if isinstance(raw_diag, dict) else {}
     method = diagnostics.get("method")
