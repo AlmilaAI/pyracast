@@ -17,18 +17,15 @@
     text-align: center;
 }
 .market-choice .button:first-child {
-    border-start-start-radius: 10px;
-    border-end-start-radius: 10px;
+    border-radius: 10px 0 0 10px;
 }
 .market-choice .button:last-child {
-    border-start-end-radius: 10px;
-    border-end-end-radius: 10px;
+    border-radius: 0 10px 10px 0;
 }
 .market-choice .button + .button {
-    margin-inline-start: calc(-1 * var(--space-0-25));
+    margin-left: calc(-1 * var(--space-0-25));
 }
-.market-choice .button[aria-pressed="true"],
-.market-choice .button:focus-visible {
+.market-choice .button:is([aria-pressed="true"], :focus-visible) {
     z-index: 1;
 }
 .market-choice small,
@@ -97,14 +94,10 @@
         flex: 1;
     }
     .comparison-selectors {
-        display: flex;
+        display: grid;
         order: 1;
         flex: 100%;
-        flex-wrap: wrap;
         gap: var(--space-2);
-    }
-    .comparison-selectors > div {
-        flex: 1 1 100%;
     }
     .day-choice.market-choice .button {
         flex-basis: 0;

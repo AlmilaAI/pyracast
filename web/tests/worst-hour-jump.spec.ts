@@ -240,6 +240,8 @@ for (const language of ["tr", "en"] as const) {
             );
 
             await banner.click();
+            // The row may stop under the pointer, whose own colour would stay.
+            await page.mouse.move(0, 0);
 
             const targetRow = page
                 .locator(".comparison-hours tbody tr")

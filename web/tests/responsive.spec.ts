@@ -429,7 +429,7 @@ for (const width of [320, 390, 768, 1440]) {
             if (width < 600) {
                 await page
                     .getByRole("button", {
-                        name: tr ? /^Dönem/ : /^Period/,
+                        name: tr ? /^Tarih aralığı/ : /^Date range/,
                     })
                     .click();
                 await fits(page, "Comparison period", width === 390);

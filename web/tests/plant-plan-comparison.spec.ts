@@ -1146,82 +1146,101 @@ for (const language of ["en", "tr"] as const) {
     });
 }
 
-for (const language of ["en", "tr"] as const) {
-    test(`phone shows the first interval and both signed destinations in ${language}`, async ({
-        page,
-    }) => {
-        const tr = language === "tr";
-        await mockHourlyComparison(page, language, "viewer", (query) => {
-            const single = query.get("start_date") === date;
-            return {
-                ...hourlyComparison(),
-                ...scoredPlanDay,
-                start_date: single ? date : previousDate,
-                end_date: date,
-                requested_days: single ? 1 : 2,
-                compared_days: 1,
-                days: single
-                    ? [scoredPlanDay]
-                    : [missingPerformanceDay(previousDate), scoredPlanDay],
-            };
-        });
-        await page.clock.setFixedTime(new Date("2026-12-04T12:00:00Z"));
-        await page.emulateMedia({ reducedMotion: "reduce" });
-        await page.setViewportSize({ width: 390, height: 844 });
-        const firstRow = async (selector: string) => {
-            const first = page.locator(selector + " tbody tr").first();
-            await expect(first).toBeVisible();
-            await page.evaluate(() =>
-                window.scrollTo({ top: 0, behavior: "instant" }),
-            );
-            expect(await page.evaluate(() => window.scrollY)).toBe(0);
-            const bottoms = await first.locator("th, td").evaluateAll((cells) =>
-                cells.map((cell) => {
-                    const walker = document.createTreeWalker(
-                        cell,
-                        NodeFilter.SHOW_TEXT,
+// Outside the plant's time zone the page has one more line, which names it.
+for (const timezoneId of ["Europe/Istanbul", "UTC"])
+    test.describe(() => {
+        test.use({ timezoneId });
+        for (const language of ["en", "tr"] as const)
+            test(`phone shows the first interval and both signed destinations in ${language} from ${timezoneId}`, async ({
+                page,
+            }) => {
+                const tr = language === "tr";
+                await mockHourlyComparison(
+                    page,
+                    language,
+                    "viewer",
+                    (query) => {
+                        const single = query.get("start_date") === date;
+                        return {
+                            ...hourlyComparison(),
+                            ...scoredPlanDay,
+                            start_date: single ? date : previousDate,
+                            end_date: date,
+                            requested_days: single ? 1 : 2,
+                            compared_days: 1,
+                            days: single
+                                ? [scoredPlanDay]
+                                : [
+                                      missingPerformanceDay(previousDate),
+                                      scoredPlanDay,
+                                  ],
+                        };
+                    },
+                );
+                await page.clock.setFixedTime(new Date("2026-12-04T12:00:00Z"));
+                await page.emulateMedia({ reducedMotion: "reduce" });
+                await page.setViewportSize({ width: 390, height: 844 });
+                const firstRow = async (selector: string) => {
+                    const first = page.locator(selector + " tbody tr").first();
+                    await expect(first).toBeVisible();
+                    await page.evaluate(() =>
+                        window.scrollTo({ top: 0, behavior: "instant" }),
                     );
-                    let node = walker.nextNode();
-                    while (node && !node.textContent?.trim())
-                        node = walker.nextNode();
-                    if (!node) throw new Error("Missing first row text");
-                    const range = document.createRange();
-                    range.selectNodeContents(node);
-                    return range.getBoundingClientRect().bottom;
-                }),
-            );
-            expect(Math.max(...bottoms)).toBeLessThanOrEqual(844);
-        };
-        await page.goto(`${comparison}&start=${date}&end=${date}`);
-        await firstRow(".comparison-hours");
-        await expect(page.locator(".comparison-verdict")).toHaveText(
-            tr
-                ? "KGÜP tahmini 5,77 MWh daha yakın."
-                : "KGÜP forecast is closer by 5.77 MWh.",
-        );
-        const links = page.locator(".comparison-jump");
-        await expect(links).toHaveCount(2);
-        for (const [i, delta] of ["−3", "−5"].entries()) {
-            const button = links.nth(i);
-            const value = delta + (tr ? ",000" : ".000");
-            await expect(button).toContainText(value);
-            await button.press("Enter");
-            const target = page
-                .locator(".comparison-hours tbody tr")
-                .nth(i + 3);
-            await expect(target).toBeFocused();
-            await expect(target.locator("td").nth(i + 1)).toContainText(value);
-        }
-        await checkWidths(page, [320, 390]);
-        await page.goto(`${comparison}&start=${previousDate}&end=${date}`);
-        await firstRow(".comparison-list-table");
-        await expect(page.locator(".comparison-disclosure")).toContainText(
-            tr ? "2–3 Ara 2026" : /2\s*–\s*3 Dec 2026/,
-        );
-        await page.locator(".comparison-date-button").first().click();
-        await firstRow(".comparison-hours");
+                    expect(await page.evaluate(() => window.scrollY)).toBe(0);
+                    const bottoms = await first
+                        .locator("th, td")
+                        .evaluateAll((cells) =>
+                            cells.map((cell) => {
+                                const walker = document.createTreeWalker(
+                                    cell,
+                                    NodeFilter.SHOW_TEXT,
+                                );
+                                let node = walker.nextNode();
+                                while (node && !node.textContent?.trim())
+                                    node = walker.nextNode();
+                                if (!node)
+                                    throw new Error("Missing first row text");
+                                const range = document.createRange();
+                                range.selectNodeContents(node);
+                                return range.getBoundingClientRect().bottom;
+                            }),
+                        );
+                    expect(Math.max(...bottoms)).toBeLessThanOrEqual(844);
+                };
+                await page.goto(`${comparison}&start=${date}&end=${date}`);
+                await firstRow(".comparison-hours");
+                await expect(page.locator(".comparison-verdict")).toHaveText(
+                    tr
+                        ? "KGÜP tahmini 5,77 MWh daha yakın."
+                        : "KGÜP forecast is closer by 5.77 MWh.",
+                );
+                const links = page.locator(".comparison-jump");
+                await expect(links).toHaveCount(2);
+                for (const [i, delta] of ["−3", "−5"].entries()) {
+                    const button = links.nth(i);
+                    const value = delta + (tr ? ",000" : ".000");
+                    await expect(button).toContainText(value);
+                    await button.press("Enter");
+                    const target = page
+                        .locator(".comparison-hours tbody tr")
+                        .nth(i + 3);
+                    await expect(target).toBeFocused();
+                    await expect(target.locator("td").nth(i + 1)).toContainText(
+                        value,
+                    );
+                }
+                await checkWidths(page, [320, 390]);
+                await page.goto(
+                    `${comparison}&start=${previousDate}&end=${date}`,
+                );
+                await firstRow(".comparison-list-table");
+                await expect(
+                    page.locator(".comparison-disclosure"),
+                ).toContainText(tr ? "2–3 Ara 2026" : /2\s*–\s*3 Dec 2026/);
+                await page.locator(".comparison-date-button").first().click();
+                await firstRow(".comparison-hours");
+            });
     });
-}
 
 test("daily labels use the provisional share of scored hours", async ({
     page,
