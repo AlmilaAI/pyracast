@@ -116,7 +116,8 @@ Düşük fiyatlı saatlerde KÜPST {rule:kupst.priceFloor} tabanından hesapland
 | Kural               | Kasım–Aralık 2026                             | 2027                                   |
 | ------------------- | --------------------------------------------- | -------------------------------------- |
 | Genel DSG sınırı    | {rule:imbalance.groupLimit@2026-12-31}        | {rule:imbalance.groupLimit@2027-01-01} |
-| Fiyat tavanı        | {rule:market.priceCeiling@2026-12-31}         | Gün öncesinde 7.500 TL, dengeleme güç piyasasında 6.000 TL |
+| Gün öncesi tavanı   | {rule:market.priceCeiling@2026-12-31}         | 7.500 TL                               |
+| Dengeleme tavanı    | {rule:market.priceCeiling@2026-12-31}         | 6.000 TL                               |
 | Eksik üretim tabanı | {rule:imbalance.lowPriceThreshold@2026-12-31} | İki metin ayrışıyor                    |
 | Ucuz saatte fazlaya | Borç                                          | İki metin ayrışıyor                    |
 | Tavanda ek artış    | {rule:imbalance.ceilingStep@2026-12-31}       | İki metin ayrışıyor                    |
