@@ -3,7 +3,7 @@
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, replace
 from datetime import date, datetime
-from functools import cache
+from functools import cache, cached_property
 from types import MappingProxyType
 from typing import cast
 
@@ -21,6 +21,7 @@ from pyracast.forecast_method.contract import (
     Site,
     TimeArray,
 )
+from pyracast.forecast_method.levels import METER_LAG_DAYS
 
 from .base_record import BaseRecord, InverterAcInService, PanelDcInService
 from .centre_base import CentreBase
@@ -30,7 +31,7 @@ from .day_net import DayNet, packaged_net
 from .hourly_inputs import WEATHER_MODELS
 from .last_days import LastDays
 from .old_readings import OldReadings
-from .repaired_base import BasePast, YearBase
+from .repaired_base import BasePast, RepairedBase, YearBase
 from .version import BaseDiagnostics, day_inputs, forecast_from_base, own_misses, with_misses
 
 type Hours = npt.NDArray[np.intp]
@@ -215,6 +216,9 @@ class DayAtIssue:
 @dataclass(frozen=True)
 class _BaseLevels:
     ordinary: Mapping[Member, float]
+    # From the readings until two days before, however new the others are: the fits learnt the clear
+    # sky and the light of the centres' runs at these.
+    of_the_light: Mapping[Member, float]
     with_centres: BasePast | None
 
 
@@ -251,6 +255,7 @@ class _AskedDay:
         day: date,
         *,
         day_levels: Mapping[Member, float] | None = None,
+        lag: int = METER_LAG_DAYS,
     ) -> None:
         self._version = version
         self._fit = fit
@@ -258,6 +263,7 @@ class _AskedDay:
         self._centre = centre
         self._day = day
         self._index = record.world.days.index(day)
+        self._lag = lag
         self.centres = CentreBase(
             record, centre, centre_net(fit).direct_share, self._index, day_levels=day_levels
         )
@@ -268,23 +274,39 @@ class _AskedDay:
             self._record.base.in_hand(self._index), self.centres.base.in_hand(self._index)
         )
 
+    @cached_property
+    def _own(self) -> RepairedBase:
+        return self._record.base.at_lag(self._lag)
+
+    @cached_property
+    def _combined(self) -> RepairedBase:
+        return self.centres.base.at_lag(self._lag)
+
     def require_run(self, levelled: tuple[Member, ...] | None = None) -> None:
+        if levelled is None and self._lag != METER_LAG_DAYS:
+            levelled = self._combined.levelled(self._index)
         if not self.centres.rests_on_a_run(levelled):
             raise WithheldError("no_run_of_a_weather_centre")
 
     def _levels(self, members: DayMembers, last_read: date | None = None) -> _BaseLevels:
-        own, combined = self._record.base, self.centres.base
-        if last_read is not None:
-            until = self._record.world.days.index(last_read)
-            own, combined = (YearBase(base, self._index, until) for base in (own, combined))
+        def asked(base: RepairedBase) -> RepairedBase:
+            if last_read is None:
+                return base
+            return YearBase(base, self._index, self._record.world.days.index(last_read))
+
+        def levels(base: RepairedBase) -> dict[Member, float]:
+            return asked(base).levels_for(self._index, tuple(Member))
+
+        ordinary = levels(self._own)
         return _BaseLevels(
-            own.levels_for(self._index, tuple(Member)),
-            combined.prepare(self._index, members.with_centres),
+            ordinary,
+            ordinary if self._lag == METER_LAG_DAYS else levels(self._record.base),
+            asked(self._combined).prepare(self._index, members.with_centres),
         )
 
     def prepare(self, members: DayMembers, last_read: date | None = None) -> DayPast:
-        record, index = self._record, self._index
-        power = self.centres.base.past_mw(index)
+        record, index, lag = self._record, self._index, self._lag
+        power = self.centres.base.past_mw(index, lag)
         return DayPast(
             self._day,
             record.site,
@@ -292,10 +314,10 @@ class _AskedDay:
             self._version,
             self._fit,
             members,
-            record.meter_days(index),
-            record.base.counted_for(index, members.ordinary),
-            own_misses(record, index, record.weather_inputs["noon"], power),
-            LastDays.before(record, index, power) if self._version.reads_last_days else None,
+            record.meter_days(index, lag),
+            self._own.counted_for(index, members.ordinary),
+            own_misses(record, index, record.weather_inputs["noon"], power, lag),
+            LastDays.before(record, index, power, lag) if self._version.reads_last_days else None,
             self._levels(members),
             (last_read, self._levels(members, last_read)) if last_read is not None else None,
         )
@@ -332,7 +354,8 @@ class _AskedDay:
         target = world.day_index == index
         cap_mw = world.cap_mw[target]
         base_mw = np.array([hour.power_mw for hour in base.hours], np.float64)
-        own = {m: levels.ordinary[m] for m in past.members.ordinary if m in levels.ordinary}
+        of_the_light = levels.of_the_light
+        own = {m: of_the_light[m] for m in past.members.ordinary if m in of_the_light}
         clear = record.base.clear_at_levels(index, own)
         inputs = {
             **day_inputs(record, record.weather_inputs, index, base_mw, past.misses, clear),
@@ -377,10 +400,11 @@ def past_maker(
     *,
     fit: Fit | None = None,
     last_read: date | None = None,
+    lag: int = METER_LAG_DAYS,
 ) -> Callable[[DayMembers], DayPast]:
     """Prepares each member set of `day` from one shared base of the weather centres."""
     known = CENTRE_VERSIONS[version]
-    asked = _AskedDay(known, fit or known.fit_on(day), record, centre, day)
+    asked = _AskedDay(known, fit or known.fit_on(day), record, centre, day, lag=lag)
     return lambda members: asked.prepare(members, last_read)
 
 
@@ -393,9 +417,10 @@ def prepare_day_past(
     *,
     fit: Fit | None = None,
     last_read: date | None = None,
+    lag: int = METER_LAG_DAYS,
 ) -> DayPast:
     """With the last reading, also at the level of the year before it."""
-    return past_maker(version, record, centre, day, fit=fit, last_read=last_read)(members)
+    return past_maker(version, record, centre, day, fit=fit, last_read=last_read, lag=lag)(members)
 
 
 def apply_day(
@@ -410,7 +435,12 @@ def apply_day(
     if record.site != past.site or not np.array_equal(record.world.starts, past.starts):
         raise ValueError("Expected the same site and target hours")
     asked = _AskedDay(
-        past.version, past.fit, record, at_issue.centre, past.day, day_levels=past.latest.ordinary
+        past.version,
+        past.fit,
+        record,
+        at_issue.centre,
+        past.day,
+        day_levels=past.latest.of_the_light,
     )
     if asked.members != past.members:
         raise WithheldError("different_weather_models")
@@ -432,17 +462,22 @@ def centre_forecast(
     fit: Fit | None = None,
     needs_a_run: bool = True,
     old_readings: OldReadings | None = None,
+    lag: int = METER_LAG_DAYS,
+    accept: Callable[[DayPast], None] | None = None,
     keep: dict[date, DayPast] | None = None,
 ) -> DayForecast:
     """The base with the weather centres' runs beside the weather models, and
     the mean of what decision trees and a net, learnt from other solar plants, make of it. The day
     chooses the fit by default. With old readings it leans to the same forecast at the level of
-    the year, unless that one is withheld."""
+    the year, unless that one is withheld. It knows the readings until `lag` days before the day;
+    `accept` may withhold it for what they say."""
     known = CENTRE_VERSIONS[version]
-    asked = _AskedDay(known, fit or known.fit_on(day), record, centre, day)
+    asked = _AskedDay(known, fit or known.fit_on(day), record, centre, day, lag=lag)
     if needs_a_run:
         asked.require_run()
     past = asked.prepare(asked.members, old_readings.last_read if old_readings else None)
+    if accept is not None:
+        accept(past)
     forecast = asked.forecast(past, old_readings)
     if keep is not None:
         keep[day] = past

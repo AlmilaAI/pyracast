@@ -34,14 +34,17 @@ class LastDays:
     expected: FloatArray
     clear: FloatArray  # power under a clear sky
     missed_by_day: BoolArray  # whether a miss is known at any daylight hour
+    lag: int  # days from the newest until the day of the forecast
 
     @classmethod
-    def before(cls, record: BaseRecord, day: int, past_mw: FloatArray) -> LastDays:
+    def before(
+        cls, record: BaseRecord, day: int, past_mw: FloatArray, lag: int = METER_LAG_DAYS
+    ) -> LastDays:
         """`past_mw` is what the base gave for those days."""
         world = record.world
         read, expected, clear = np.full((3, DAYS, DAY_HOURS), np.nan)
         missed = np.zeros(DAYS, np.bool_)
-        newest = day - METER_LAG_DAYS
+        newest = day - lag
         for back in range(min(DAYS, newest + 1)):
             held = newest - back
             here = world.day_index == held
@@ -54,12 +57,12 @@ class LastDays:
             clear_there = record.base.clear_mw(held) / cap_mw if known else np.nan
             clear[back, hours] = np.where(light, clear_there, 0)
             missed[back] = (light & np.isfinite(read_there - expected_there)).any()
-        return cls(read, expected, clear, missed)
+        return cls(read, expected, clear, missed, lag)
 
     @property
     def fresh(self) -> bool:
         """Whether the newest known miss is young enough to be learnt from."""
-        return bool(self.missed_by_day[: OLDEST_NEWEST_MISS_DAYS - METER_LAG_DAYS + 1].any())
+        return bool(self.missed_by_day[: OLDEST_NEWEST_MISS_DAYS - self.lag + 1].any())
 
     def inputs(
         self, hours: npt.NDArray[np.intp], base: FloatArray, clear: FloatArray
@@ -88,6 +91,7 @@ class LastDays:
             },
             "sky_now": sky_now,
         }
+        # The fits know the newest day by the lag that they were learnt with.
         for back in range(_SINGLE_DAYS):
             out[f"miss_d{back + METER_LAG_DAYS}"] = miss_of_clear[back]
             out[f"sky_d{back + METER_LAG_DAYS}"] = sky[back]
