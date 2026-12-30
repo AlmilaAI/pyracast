@@ -129,7 +129,7 @@
     gap: var(--space-1-5);
 }
 .day-labels span:before,
-.day-summary span:before {
+.day-summary > span:before {
     content: "";
     display: inline-block;
     width: 0.78em;
@@ -243,17 +243,17 @@
     font-size: 1.6em;
     letter-spacing: -0.04em;
 }
-.day-summary span {
+.day-summary > span {
     white-space: nowrap;
 }
-.day-summary span + span {
+.day-summary > span + span {
     margin-left: var(--space-4);
 }
-.day-summary span:before {
+.day-summary > span:before {
     margin-right: var(--space-1-25);
     background: var(--amber);
 }
-.day-summary span + span:before {
+.day-summary > span + span:before {
     background: var(--white);
     border: 1px solid;
 }
@@ -300,11 +300,27 @@
     display: block;
     padding-top: var(--space-1-5);
 }
+.day-unit {
+    position: absolute;
+    right: 100%;
+    top: var(--space-1-5);
+    margin-right: var(--gutter);
+    font-size: min(3vw, 1em);
+    font-weight: 600;
+}
+.day-story .day-column button,
+.day-story .day-choices button {
+    background: none;
+    color: inherit;
+    border: none;
+    min-height: 44px;
+    font-weight: 550;
+    cursor: pointer;
+}
 .day-story .day-column button {
     position: absolute;
     inset: 0;
     padding: 0;
-    cursor: pointer;
     z-index: 1;
 }
 .day-column button:focus-visible,
@@ -338,14 +354,13 @@
 .day-story .day-choices button {
     border: 1px solid var(--green-247);
     border-radius: 6px;
-    cursor: pointer;
     padding-inline: var(--space-4);
     font-size: inherit;
 }
 .day-choices button span + span {
     display: none;
 }
-.day-choices button[aria-pressed="true"] {
+.day-story .day-choices button[aria-pressed="true"] {
     background: var(--paper);
     color: var(--forest);
 }
@@ -482,7 +497,7 @@
         opacity: 1;
         pointer-events: auto;
     }
-    .day-ground,
+    .day-stage:not([data-scene="bill"]) .day-ground,
     [data-scene="weather"] .day-sun {
         display: block;
         position: absolute;

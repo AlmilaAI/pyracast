@@ -90,7 +90,7 @@ export function Chart(props: ChartProps) {
                             <div key={hour} className="day-column">
                                 <div className="day-energy" aria-hidden={bill}>
                                     <b style={{ bottom: pct(top / limit) }}>
-                                        {energy(soldMwh)}
+                                        {energy(top)}
                                     </b>
                                     <div
                                         className={
@@ -164,6 +164,11 @@ export function Chart(props: ChartProps) {
                                             data-cost-hour={hour}
                                             aria-hidden="true"
                                         >
+                                            {index === 0 && (
+                                                <span className="day-unit">
+                                                    TL
+                                                </span>
+                                            )}
                                             <i
                                                 style={{
                                                     height: pct(

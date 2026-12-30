@@ -45,7 +45,7 @@ export const storyCopy = {
             "Clouds roll in the next day.",
             "Output falls short of the sale.",
         ],
-        cloudy: "Cloud cover from 12:00–16:00. The largest shortfall is at 13:00–14:00.",
+        cloudy: "Cloud cover from 12:00 to 16:00. The largest shortfall is at 13:00–14:00.",
         bill: ["The cost of the difference", "varies by hour."],
         current: "Current forecast",
         planned: "KGÜP forecast",

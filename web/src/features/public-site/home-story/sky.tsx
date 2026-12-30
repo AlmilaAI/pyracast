@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, type ReactNode } from "react";
 import { paintField } from "./field";
 
 // Fraction of the sticky travel left at the plan, the eight hours and the bill.
@@ -16,23 +16,32 @@ export function Stage({
     const track = useRef<HTMLDivElement>(null);
     const field = useRef<HTMLCanvasElement>(null);
     const sun = useRef<HTMLCanvasElement>(null);
-    const [chapter, show] = useState("forecast");
+    const stage = useRef<HTMLDivElement>(null);
     useEffect(() => {
+        const scene = stage.current!;
+        const fieldCanvas = field.current!;
+        const sunCanvas = sun.current!;
         let dispose: (() => void) | undefined;
+        const visible = new IntersectionObserver(([entry]) => {
+            if (!entry?.isIntersecting) return;
+            visible.disconnect();
+            dispose = paintField(fieldCanvas, sunCanvas, date);
+        });
+        visible.observe(fieldCanvas);
         // Extend only below the viewport so the top edge measures the travel.
         const observer = new IntersectionObserver(
             (entries) => {
                 const entry = entries.at(-1)!;
-                if (!field.current || !sun.current) return;
-                dispose ??= paintField(field.current, sun.current, date);
                 const step = thresholds.filter(
                     (value) => entry.intersectionRatio < value,
                 ).length;
-                if (step < 2) show(step ? "plan" : "forecast");
-                else if (step === thresholds.length) show("bill");
+                if (step < 2) scene.dataset.scene = step ? "plan" : "forecast";
+                else if (step === thresholds.length)
+                    scene.dataset.scene = "bill";
                 else {
-                    show("weather");
-                    sun.current.parentElement!.style.transform = `translateX(${(step - 1.5) * 12.5}%)`;
+                    if (scene.dataset.scene !== "weather")
+                        scene.dataset.scene = "weather";
+                    sunCanvas.parentElement!.style.transform = `translateX(${(step - 1.5) * 12.5}%)`;
                 }
             },
             { rootMargin: "0px 0px 2200px", threshold: thresholds },
@@ -40,13 +49,14 @@ export function Stage({
         observer.observe(track.current!);
         return () => {
             observer.disconnect();
+            visible.disconnect();
             dispose?.();
         };
     }, [date]);
     return (
         <>
             <div ref={track} className="day-track" aria-hidden="true" />
-            <div className="day-stage" data-scene={chapter}>
+            <div ref={stage} className="day-stage" data-scene="forecast">
                 <div className="day-ground" aria-hidden="true">
                     <canvas ref={field} />
                 </div>

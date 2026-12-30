@@ -1,10 +1,26 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { SettleWash, useSettleWash } from "../settle-wash";
 import { Chart, figures, span, type Scenario, type StoryProps } from "./chart";
 
+function revealBill(bill: HTMLElement) {
+    // The sticky chapters share the same top edge.
+    if (getComputedStyle(bill).opacity === "0")
+        bill.closest("section")?.scrollIntoView({ block: "end" });
+}
+
 export function Bill({ day, language, href, copy }: StoryProps) {
+    const bill = useRef<HTMLDivElement>(null);
+    useEffect(() => {
+        const target = bill.current!;
+        function followFragment() {
+            if (location.hash === "#" + target.id) revealBill(target);
+        }
+        followFragment();
+        window.addEventListener("hashchange", followFragment);
+        return () => window.removeEventListener("hashchange", followFragment);
+    }, []);
     const [scenario, choose] = useState<Scenario>("cloud");
     const [index, inspect] = useState(4);
     const { wash, trigger, clear, cancel } = useSettleWash();
@@ -32,13 +48,8 @@ export function Bill({ day, language, href, copy }: StoryProps) {
         <div
             id="hour-cost"
             className="day-bill"
-            onFocus={(event) => {
-                // Tab may enter the sticky scene before its last chapter.
-                if (getComputedStyle(event.currentTarget).opacity === "0")
-                    event.currentTarget
-                        .closest("section")
-                        ?.scrollIntoView({ block: "end" });
-            }}
+            ref={bill}
+            onFocus={(event) => revealBill(event.currentTarget)}
         >
             <div className="day-lead">
                 <h2>
@@ -93,7 +104,6 @@ export function Bill({ day, language, href, copy }: StoryProps) {
                         <button
                             key={id}
                             type="button"
-                            aria-label={name}
                             aria-pressed={
                                 id === "fault" ? fault : id === scenario
                             }

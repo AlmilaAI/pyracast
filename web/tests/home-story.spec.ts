@@ -97,7 +97,7 @@ for (const [width, height] of [
                 page,
                 sales.map(() => 1),
             );
-            await select("İstasyon arızası");
+            await select(width === 390 ? "Arıza" : "İstasyon arızası");
             await checkBill(page, fault);
             await select("KGÜP’ü düşür");
             await checkBill(page, fault, true);
@@ -105,12 +105,12 @@ for (const [width, height] of [
                 "KÜPST 335 → 124 TL",
             );
             await expect(bill).toContainText("Satış değişmedi.");
-            await select("İstasyon arızası");
+            await select(width === 390 ? "Arıza" : "İstasyon arızası");
             await expect(
                 bill.getByRole("button", { name: "KGÜP’ü düşür" }),
             ).toHaveAttribute("aria-pressed", "true");
             await select("Aynı bırak");
-            await select("Beklenmeyen bulut");
+            await select(width === 390 ? "Bulut" : "Beklenmeyen bulut");
             await expect(
                 bill.getByRole("group", { name: "Arıza sonrası plan" }),
             ).toHaveCount(0);
@@ -261,4 +261,110 @@ test("scrolling back restores each whole heading and short or printed pages stac
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.emulateMedia({ media: "print" });
     await stacked();
+});
+
+test("the Turkish phone bill exposes its visible case names", async ({
+    page,
+}) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    const bill = await reachBill(page);
+    await expect(bill).toHaveCSS("opacity", "1");
+    expect(await accessibilityViolations(page, "#home-story")).toEqual([]);
+    await expect(
+        bill.getByRole("button", { name: "Arıza", exact: true }),
+    ).toBeVisible();
+});
+
+test("the bill fragment opens the interactive ledger in both languages", async ({
+    page,
+}) => {
+    for (const path of ["/tr/", "/"]) {
+        await page.goto(path + "#hour-cost");
+        const bill = page.locator("#hour-cost");
+        await expect(bill).toHaveCSS("opacity", "1");
+        await expect(bill.getByRole("heading")).toBeInViewport({ ratio: 1 });
+        await bill.getByRole("button", { name: /^09:00/ }).click();
+        await expect(bill.locator(".day-reading")).toContainText("09:00–10:00");
+    }
+});
+
+test("the chart and choices work without the home button reset", async ({
+    page,
+}) => {
+    const bill = await reachBill(page);
+    await page.evaluate(() => {
+        for (const sheet of document.styleSheets) {
+            if (
+                Array.from(sheet.cssRules).some(
+                    (rule) =>
+                        rule instanceof CSSStyleRule &&
+                        rule.selectorText.endsWith(" button") &&
+                        rule.style.minHeight === "44px" &&
+                        !rule.selectorText.includes("day-story"),
+                )
+            )
+                sheet.disabled = true;
+        }
+    });
+    const extra = bill.getByRole("button", { name: "1 MWh fazla" });
+    await expect(bill.getByRole("button", { name: /^09:00/ })).toHaveCSS(
+        "background-color",
+        "rgba(0, 0, 0, 0)",
+    );
+    await expect(extra).toHaveCSS("min-height", "44px");
+    await expect(extra).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+    await extra.click();
+    await expect(bill.locator(".day-energy b").first()).toHaveText("4,51");
+    await expect(
+        bill.getByRole("button", { name: /^09:00/ }),
+    ).toHaveAccessibleName(/Satış 3,51 MWh, KGÜP 3,51 MWh, Üretim 4,51 MWh/);
+    await expect(
+        bill.locator(".day-money").getByText("TL", { exact: true }),
+    ).toBeVisible();
+});
+
+test("the plan highlight adds no imbalance swatch", async ({ page }) => {
+    const bill = await reachBill(page);
+    await bill.getByRole("button", { name: "İstasyon arızası" }).click();
+    const swatch = bill.evaluate(
+        (el) =>
+            new Promise<string>((resolve) => {
+                el.addEventListener("animationstart", (event) => {
+                    if (
+                        event.target instanceof HTMLElement &&
+                        event.target.matches(".solar-settle-wash")
+                    )
+                        resolve(
+                            getComputedStyle(event.target, "::before").content,
+                        );
+                });
+            }),
+    );
+    await bill.getByRole("button", { name: "KGÜP’ü düşür" }).click();
+    expect(await swatch).toBe("none");
+});
+
+test("the opening defers the field and resizing preserves the sun", async ({
+    page,
+}) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto("/tr/");
+    const field = page.locator(".day-ground canvas");
+    await expect(field).not.toBeInViewport();
+    await page.evaluate(() => document.fonts.ready);
+    await expect(field).not.toHaveAttribute("width", /\d+/);
+    await page.locator("#home-story").evaluate((el) => el.scrollIntoView());
+    await expect(field).toHaveAttribute("width", "1440");
+    const disk = () =>
+        page
+            .locator(".day-sun canvas")
+            .evaluate((el: HTMLCanvasElement) => el.toDataURL());
+    const original = await disk();
+    await page.setViewportSize({ width: 1366, height: 650 });
+    await expect(field).toHaveAttribute("width", "1366");
+    expect((await disk()) === original).toBe(true);
+    await page
+        .locator("#home-story")
+        .evaluate((el) => el.scrollIntoView({ block: "end" }));
+    await expect(field).not.toBeVisible();
 });
