@@ -25,7 +25,7 @@
 ## Levels and blend
 
 - Fit each model against meter energy. Blend ≥`pyracast.forecast_method.blend.MIN_MEMBERS` models equally.
-- Day D uses meter readings through D − `pyracast.forecast_method.levels.METER_LAG_DAYS` and their fitted level.
+- Day D learns through D − `pyracast.forecast_method.levels.METER_LAG_DAYS`. Rounds of v7 on D, except the morning's, learn through D − 1 where yesterday's readings are complete and credible (`src/pyracast/method_forecasts/yesterday.py`).
 - Readings near export cap (`pyracast.forecast_method.analog.PLATEAU_SHARE`) count as capped.
 - If replacements lack levels, eligible original models can serve.
 - Saving hourly `pyracast.forecast_method.contract.DayStages` never blocks issuance.

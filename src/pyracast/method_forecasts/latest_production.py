@@ -19,7 +19,6 @@ from pyracast.method_forecasts.gate import cycle_at, history_candidates, horizon
 from pyracast.method_forecasts.inputs import (
     RecordedCall,
     has_complete_pre_exclusion_meter_pin,
-    meter_window,
     original_stop_revision_ids,
     read_weather,
     recorded_call,
@@ -369,7 +368,7 @@ def latest_usable_production_day(  # noqa: C901
     if not call.weather_ids:
         return None
     zone = call.site.plant.timezone
-    window = meter_window(call.site, call.meter_known_by, rows=rows)
+    window = call.window_from(rows)
     live_days = horizons(call.site.slot, zone)
     target_days = live_days if call.target_days is None else call.target_days
     if version is not None:
@@ -380,7 +379,7 @@ def latest_usable_production_day(  # noqa: C901
     history_end = min(target_days[0], live_days[0])
     first_day = local_day(window.start, zone)
     cutoff_day = min(
-        issue.target_date - timedelta(days=METER_LAG_DAYS),
+        call.read_through or issue.target_date - timedelta(days=METER_LAG_DAYS),
         local_day(window.end - timedelta(seconds=1), zone),
         history_end - timedelta(days=1),
     )

@@ -10,7 +10,7 @@ from django.db import DatabaseError
 
 from pyracast.background.failures import log_failure
 from pyracast.forecast_method.levels import METER_LAG_DAYS
-from pyracast.method_forecasts.inputs import meter_window, recorded_call
+from pyracast.method_forecasts.inputs import recorded_call
 from pyracast.method_forecasts.latest_production import (
     LatestProductionCache,
     latest_usable_production_day,
@@ -65,12 +65,12 @@ def _window(issue: MethodIssue, rows: Sequence[Row]) -> tuple[date | None, date 
     zone = call.site.plant.timezone
     if issue.configuration is None or zone != issue.configuration.timezone:
         raise ValueError("Inconsistent forecast time zone.")
-    window = meter_window(call.site, call.meter_known_by, rows=rows)
+    window = call.window_from(rows)
     first = local_day(window.start, zone)
     if first > issue.target_date:
         raise ValueError("History starts after forecast day.")
     last = min(
-        issue.target_date - timedelta(days=METER_LAG_DAYS),
+        call.read_through or issue.target_date - timedelta(days=METER_LAG_DAYS),
         local_day(window.end - timedelta(seconds=1), zone),
     )
     return first, last if last >= first else None
