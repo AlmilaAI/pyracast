@@ -46,8 +46,9 @@ system enters tomorrow's stop as a planned outage once the final prices are out.
 - **Wrong stops stay:** a passed day shows and scores the called hours as they were told, also
   where the plant ran. Only the learning reads such hours.
 - **Hidden only while called:** hidden stops without zeros make a forecast worse than no rule, so
-  the learning skips the hours in which the plant stood only while the plant is called. It
-  reads them with the switch off or the pay unknown (`read_by_learning`), and for days from
-  `price_call.until` on, when fixed pay begins.
+  the learning skips the hours in which the plant stood only where a call protects the day. It
+  reads them with the switch off or the pay unknown (`read_by_learning`), for days from
+  `price_call.until` on, when fixed pay begins, and for days without a limit
+  (`learns_price_stops` in the issue's inputs).
 - **No questions:** these records need no receipt, ask nothing while they run and explain a
   proven stop around them unless one of its hours cost more than 500 TL/MWh.

@@ -19,6 +19,7 @@ from .price_stop_inputs import (
     Payment,
     Price,
     Prices,
+    StaleSiteError,
     inputs,
     prices,
     prices_before_filing,
@@ -27,6 +28,7 @@ from .price_stop_inputs import (
 from .price_stop_rule import (
     LAG,
     Auto,
+    Bounds,
     Decision,
     Evidence,
     History,
@@ -80,6 +82,16 @@ def paid_until(terms: Sequence[Payment], day: date) -> date | None:
     )
 
 
+def _decision(
+    data: Inputs, term: Payment, evidence: Evidence, day: date, mode: Mode, bounds: Bounds | None
+) -> Decision:
+    decision = decide(evidence, term.pay, mode, bounds)
+    ac = data.ac(day)
+    if decision.limit is not None and (not ac or not isfinite(ac) or ac <= 0):
+        return Decision(None, "no panel-only capacity")
+    return decision
+
+
 def _call(
     data: Inputs,
     term: Payment,
@@ -89,12 +101,9 @@ def _call(
     as_of: datetime,
     mode: Mode,
 ) -> Call:
-    decision = decide(evidence, term.pay, mode, ptf.bounds)
-    ac = data.ac(day)
+    decision = _decision(data, term, evidence, day, mode, ptf.bounds)
     if not ptf.hours and decision.limit is not None:
         decision = Decision(None, "no complete final price day")
-    if decision.limit is not None and (not ac or not isfinite(ac) or ac <= 0):
-        decision = Decision(None, "no panel-only capacity")
     site = data.configurations[-1]
     light = (
         daylight_window(day, site.timezone, site.latitude, site.longitude).windows
@@ -105,7 +114,7 @@ def _call(
         day,
         as_of,
         data.meter,
-        ac,
+        data.ac(day),
         term,
         evidence,
         ptf,
@@ -128,9 +137,10 @@ def _call(
     )
 
 
-def _calls(
+def _learned(
     data: Inputs, terms: Mapping[date, Payment], as_of: datetime, mode: Mode
-) -> dict[date, Call]:
+) -> tuple[Mapping[date, Prices], dict[date, Evidence]]:
+    """What the plant did through two days before each day, and the prices."""
     active = {
         day: term.start
         for day, term in terms.items()
@@ -145,17 +155,19 @@ def _calls(
         for stream in (History(readings),)
         for day in group
     }
-    return {
-        day: _call(
-            data,
-            term,
-            (streams.get(day - LAG) or History(())).through(day - LAG, term.start),
-            day,
-            ptf[day],
-            as_of,
-            mode,
-        )
+    return ptf, {
+        day: (streams.get(day - LAG) or History(())).through(day - LAG, term.start)
         for day, term in sorted(terms.items())
+    }
+
+
+def _calls(
+    data: Inputs, terms: Mapping[date, Payment], as_of: datetime, mode: Mode
+) -> dict[date, Call]:
+    ptf, learned = _learned(data, terms, as_of, mode)
+    return {
+        day: _call(data, terms[day], evidence, day, ptf[day], as_of, mode)
+        for day, evidence in learned.items()
     }
 
 
@@ -190,6 +202,23 @@ def price_stop_calls(
         data = inputs(plant, as_of)
         terms = {day: term for day in days if (term := _term(data, day)) is not None}
         return _calls(data, terms, as_of, mode) if terms else {}
+
+
+def days_with_limit(plant: Plant, days: Collection[date], *, as_of: datetime) -> frozenset[date]:
+    """The days on which the plant would be called at a low price, whatever their prices are."""
+    try:
+        data = inputs(plant, as_of)
+    except StaleSiteError:
+        return frozenset()
+    terms = {day: term for day in days if (term := _term(data, day)) and is_market_paid(term)}
+    if not terms:
+        return frozenset()
+    _, learned = _learned(data, terms, as_of, DEFAULT)
+    return frozenset(
+        day
+        for day, evidence in learned.items()
+        if _decision(data, terms[day], evidence, day, DEFAULT, None).limit is not None
+    )
 
 
 @dataclass(frozen=True, slots=True)

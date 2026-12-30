@@ -11,12 +11,17 @@ from django.db.models.functions import TruncDate
 from pyracast.epias import TIMEZONE
 from pyracast.incidents.evidence import every_false_zeros, select_incidents
 from pyracast.incidents.models import IncidentKind
-from pyracast.incidents.stop_readings import meters_only_panels
 from pyracast.market_rules.register import Entry, history, on_day, timeline
 from pyracast.metering.market_price_models import MarketPrice, PriceSeries
 from pyracast.metering.meter_periods import MeterIdentity, meter_identity_at
 from pyracast.metering.models import EpiasConnectionRevision
-from pyracast.plants.capacity import Row, capacity_rows, in_force, latest_capacity
+from pyracast.plants.capacity import (
+    Row,
+    capacity_rows,
+    in_force,
+    latest_capacity,
+    meters_only_panels,
+)
 from pyracast.plants.false_zeros import false_zero_spans
 from pyracast.plants.incident_policy import for_meter
 from pyracast.plants.intervals import merge_spans, overlaps_any

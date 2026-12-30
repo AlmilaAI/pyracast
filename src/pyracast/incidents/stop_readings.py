@@ -9,7 +9,13 @@ from zoneinfo import ZoneInfo
 from pyracast.local_time import local_day_bounds
 from pyracast.metering.models import EpiasSnapshot
 from pyracast.outage_engine.stops import DAYLIGHT_DEGREES
-from pyracast.plants.capacity import Row, capacity_rows, current_capacity, in_force
+from pyracast.plants.capacity import (
+    Row,
+    capacity_rows,
+    current_capacity,
+    in_force,
+    meters_only_panels,
+)
 from pyracast.plants.measurements import Measurement, select_production_measurements
 from pyracast.plants.models import Plant, PlantConfiguration, ProductionObservation
 from pyracast.plants.production import slot_value
@@ -213,8 +219,3 @@ def _published_as_standing_before(snapshot: EpiasSnapshot) -> set[datetime]:
     return {
         reading.start for reading in readings if reading is not None and reading.energy_mwh <= 0
     }
-
-
-def meters_only_panels(installed: Row) -> bool:
-    """A battery or another source can feed the meter while the panels stand still."""
-    return not installed.storage.present and not installed.other_generation.present

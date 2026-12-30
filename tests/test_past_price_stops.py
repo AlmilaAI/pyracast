@@ -4,6 +4,7 @@ from datetime import date, datetime, timedelta
 from io import BytesIO
 from runpy import run_path
 from typing import Any
+from unittest.mock import MagicMock
 
 import pytest
 from django.conf import LazySettings
@@ -16,9 +17,9 @@ from pyracast.background.failures import BACK_OFF, Deferrals
 from pyracast.incidents.evidence import select_incidents
 from pyracast.incidents.models import IncidentRevision, PlantIncident
 from pyracast.incidents.operations import create_incidents, finish_incident
-from pyracast.method_forecasts import price_stop_past, price_stop_runtime
+from pyracast.method_forecasts import inputs, price_stop_past, price_stop_runtime
 from pyracast.method_forecasts.forecast_update_scope import assess_plant_calls
-from pyracast.method_forecasts.inputs import Prepared, prepare
+from pyracast.method_forecasts.inputs import Prepared, prepare, recorded_call
 from pyracast.method_forecasts.price_stop_past import enter_past_price_stops
 from pyracast.method_forecasts.price_stop_runtime import enter_price_stops
 from pyracast.method_forecasts.price_stops import past_price_stops
@@ -337,6 +338,36 @@ def test_a_forecast_under_fixed_pay_learns_from_the_stops_again(clock: Clock) ->
     stood = [(day, hour) for day in range(3) for hour in (11, 12)]
     assert standing(read_for(facts, 4, past=True)) == stood[:2]
     assert standing(read_for(facts, 5, past=True)) == [*stood, (3, 11), (3, 12), (3, 13)]
+
+
+@pytest.mark.parametrize("past", [True, False])
+@pytest.mark.parametrize(
+    ("fourth", "learnt"),
+    [
+        (("0", "0", "0"), [(0, 11), (0, 12)]),
+        (("5", "5", "5"), [(0, 11), (0, 12), (1, 11), (1, 12), (2, 11), (2, 12)]),
+    ],
+)
+def test_stops_teach_the_forecast_that_no_limit_protects(
+    clock: Clock,
+    monkeypatch: pytest.MonkeyPatch,
+    past: bool,
+    fourth: Sequence[str],
+    learnt: list[tuple[int, int]],
+) -> None:
+    system, plant = week(clock, fourth=fourth)
+    week_prices()
+    night(clock)
+    assert stops(plant) == WEEK
+    clock(NIGHT + 6 * HOUR)
+    facts = history_of_the_week(system, plant)
+    prepared = read_for(facts, 7, past=past)
+    assert standing(prepared) == learnt
+
+    # What was made is read again as it was, whatever the rule would say by now.
+    issue = live(facts, 7, prepared)
+    monkeypatch.setattr(inputs, "days_with_limit", MagicMock(side_effect=AssertionError))
+    assert standing(recorded_call(issue).prepare()) == learnt
 
 
 @pytest.mark.parametrize(("scope", "entered"), [("", 0), ("measured", 0), ("all", 3)])
