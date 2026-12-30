@@ -54,6 +54,8 @@ class Throttle(StrEnum):
     PLANT_SEARCH = "plant_search"
     INVITATION = "invitation"
     FEED_READ = "feed_read"
+    PROOF_REQUEST = "proof_request"
+    PROOF_VIEW = "proof_view"
 
 
 @dataclass(frozen=True)
@@ -90,6 +92,9 @@ ROUTE_POLICIES: Mapping[str, Mapping[str, Policy]] = {
     "api/forecast-email/stop/preview/": {"POST": Policy(Access.PUBLIC, Throttle.INVITATION)},
     "api/email-refusals/": {"POST": Policy(Access.PUBLIC, Throttle.INVITATION)},
     "api/email-refusals/preview/": {"POST": Policy(Access.PUBLIC, Throttle.INVITATION)},
+    "api/proof-requests/": {"POST": Policy(Access.PUBLIC, Throttle.PROOF_REQUEST)},
+    "api/proofs/view/": {"POST": Policy(Access.PUBLIC, Throttle.PROOF_VIEW)},
+    "api/proofs/export/": {"POST": Policy(Access.PUBLIC, Throttle.PROOF_VIEW)},
     "api/feeds/<int:tenant_id>/portfolio.csv": {"GET": Policy(Access.FEED, Throttle.FEED_READ)},
     "api/feeds/<int:tenant_id>/portfolio.xlsx": {"GET": Policy(Access.FEED, Throttle.FEED_READ)},
     TENANT + "change-requests/": {"GET": MEMBER},

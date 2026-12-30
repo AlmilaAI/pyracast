@@ -5,6 +5,7 @@ from uuid import uuid4
 
 import pytest
 from django.utils import timezone
+from pytest_django.fixtures import DjangoAssertNumQueries
 
 from pyracast.accounts.models import (
     InvitationDeliveryStatus,
@@ -52,6 +53,9 @@ def test_the_retention_table_names_each_kind_of_row_with_its_period() -> None:
         "abandoned_production_imports": timedelta(0),
         "deleted_workspace_notes": timedelta(0),
         "unused_comparisons": timedelta(0),
+        "expired_proof_links": timedelta(0),
+        "expired_proof_payloads": timedelta(days=30),
+        "closed_proof_requests": timedelta(days=90),
         "finished_mail": FINISHED_MAIL_KEPT,
         "closed_invitations": timedelta(days=90),
         "ended_support_visits": timedelta(days=730),
@@ -59,6 +63,17 @@ def test_the_retention_table_names_each_kind_of_row_with_its_period() -> None:
         "satellite_light": timedelta(days=150),
     }
     assert SWEEP_BATCH == 500
+
+
+@pytest.mark.parametrize(
+    "rows", ["expired_proof_links", "expired_proof_payloads", "closed_proof_requests"]
+)
+def test_idle_proof_sweep_takes_one_statement(
+    rows: str, django_assert_num_queries: DjangoAssertNumQueries
+) -> None:
+    entry = next(entry for entry in RETENTION if entry.rows == rows)
+    with django_assert_num_queries(1):
+        assert entry.run(NOW) == 0
 
 
 def test_the_retention_phase_runs_every_sweep_with_its_cutoff_and_batch_despite_failed_items(

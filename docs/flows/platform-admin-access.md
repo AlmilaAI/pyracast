@@ -39,3 +39,5 @@ Host commands live in [DEPLOYMENT.md](../DEPLOYMENT.md).
   their memberships. It also clears matching unheld account addresses from
   `WorkspaceTrialRoles` and `WorkspaceCallRecord`, locking `WorkspaceTrialRoles` before
   `WorkspaceCallRecord` to match `Tenant` cascade delete order.
+  Matching [comparison requests](platform-console.md) lose personal fields, links and
+  snapshots in the same transaction, except for addresses verified by another account.

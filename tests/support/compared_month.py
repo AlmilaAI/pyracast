@@ -2,17 +2,26 @@
 
 from collections.abc import Collection, Mapping
 from dataclasses import dataclass
-from datetime import date, time, timedelta
+from datetime import date, datetime, time, timedelta
 from decimal import Decimal
 from math import cos, pi
+from uuid import uuid4
 
 from allauth.account.models import EmailAddress
 from django.contrib.auth.models import User
 
 from pyracast.accounts.models import Membership, WorkspaceRole
+from pyracast.epias import TIMEZONE as MARKET_ZONE
 from pyracast.local_time import local_day_bounds
 from pyracast.metering.models import (
     EpiasConnection,
+    EpiasSourceKind,
+    MeterEdition,
+    MeterEnergyUnit,
+    MeterProvider,
+    MeterReceipt,
+    MeterReceiptOutcome,
+    MeterRequest,
     OfficialScheduleMapping,
     OfficialScheduleUnit,
 )
@@ -132,3 +141,60 @@ def team_member(plant: ComparedPlant) -> User:
     EmailAddress.objects.create(user=user, email=user.email, primary=True, verified=True)
     Membership.objects.create(tenant=plant.read.system.tenant, user=user, role=WorkspaceRole.VIEWER)
     return user
+
+
+def record_settlement_receipt(
+    plant_fixture: ComparedPlant,
+    first_day: date,
+    last_day: date,
+    *,
+    acquired_at: datetime,
+) -> MeterReceipt:
+    _, connection = plant_fixture.source
+    connection.settlement_plant_id = 77
+    connection.save(update_fields=("settlement_plant_id",))
+    start, _ = local_day_bounds(first_day, MARKET_ZONE.key)
+    _, end = local_day_bounds(last_day, MARKET_ZONE.key)
+    sha = "a" * 64
+    edition = MeterEdition.objects.create(
+        provider=MeterProvider.EPIAS,
+        product=EpiasSourceKind.SETTLEMENT_INJECTION,
+        market_zone=MARKET_ZONE.key,
+        provider_identifier=77,
+        wire_start_day=first_day,
+        wire_end_day=last_day,
+        period_start=start,
+        period_end=end,
+        normalization_contract="epias-v1",
+        edition_key=f"content:{sha}",
+        content_sha256=sha,
+        energy_unit=MeterEnergyUnit.MWH,
+        readings={},
+        raw_items=[],
+        expected_hours=24,
+        reported_hours=24,
+        period_complete=True,
+        day_completeness={},
+        first_acquired_at=acquired_at,
+    )
+    req = MeterRequest.objects.create(
+        request_uuid=uuid4(),
+        endpoint="https://seffaflik.epias.com.tr/v1/generation/data/injection-quantity",
+        provider=MeterProvider.EPIAS,
+        product=EpiasSourceKind.SETTLEMENT_INJECTION,
+        market_zone=MARKET_ZONE.key,
+        provider_identifier=77,
+        wire_start_day=first_day,
+        wire_end_day=last_day,
+        period_start=start,
+        period_end=end,
+        normalization_contract="epias-v1",
+        requested_at=acquired_at,
+    )
+    return MeterReceipt.objects.create(
+        request=req,
+        outcome=MeterReceiptOutcome.ADMITTED,
+        edition=edition,
+        acquired_at=acquired_at,
+        recorded_at=acquired_at,
+    )

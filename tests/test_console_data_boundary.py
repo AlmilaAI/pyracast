@@ -24,6 +24,7 @@ from django.utils.translation import gettext, override
 
 from pyracast.accounts.authorization import Member
 from pyracast.accounts.models import (
+    Language,
     Membership,
     OutboundMail,
     SupportVisit,
@@ -56,9 +57,12 @@ from pyracast.outreach.models import (
     OutreachMail,
     OutreachRecipient,
     OutreachStatus,
+    ProofRequest,
     RecipientRole,
+    RequesterRole,
 )
 from pyracast.outreach.offer_terms import TERMS_VERSION
+from pyracast.outreach.proof_intake import FIRST_PROOF_NOTICE_DATE, submit_proof_request
 from pyracast.plants import events
 from pyracast.plants.models import (
     MethodIssue,
@@ -99,6 +103,7 @@ from tests.support.step_up import with_proof
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
+PROOF_ADDRESS = "requester@comparison.example"
 MARKERS = (
     str(MARKER_FORECAST),
     str(MARKER_FORECAST).replace(".", ","),
@@ -170,6 +175,8 @@ PAGES = (
     ("workspace_plant_trial_pack", ("tenant_id", "plant_id"), 200),
     ("workspace_emails", (), 200),
     ("workspace_emails_sent", (), 200),
+    ("workspace_proof_requests", (), 200),
+    ("workspace_proof_request", ("request_id",), 200),
     ("workspace_email", ("mail_id",), 200),
     ("workspace_email_preview", ("mail_id",), 200),
     ("workspace_email_look", ("submission",), 200),
@@ -206,6 +213,12 @@ PAGES = (
 )
 POST_ONLY = {
     "workspace_emails_stop",
+    "workspace_proof_request_decline",
+    "workspace_proof_request_erase",
+    "workspace_proof_request_mark_insufficient_history",
+    "workspace_proof_request_release",
+    "workspace_proof_request_revoke",
+    "workspace_proof_request_verify",
     "workspace_email_draft_deletion",
     "workspace_email_one_deletion",
     "workspace_email_contact_deletion",
@@ -332,7 +345,21 @@ def console_pages(
         set_by=system.admin,
         set_at=NOW - timedelta(days=5),
     )
+    submit_proof_request(
+        client_ip=None,
+        email=PROOF_ADDRESS,
+        role=RequesterRole.PLANT_OWNER,
+        company_name="",
+        plant_name=records.plant.name,
+        plant_eic="",
+        province="Antalya",
+        capacity_mw=None,
+        language=Language.TR,
+        notice_version=FIRST_PROOF_NOTICE_DATE,
+        website="",
+    )
     arguments = {
+        "request_id": ProofRequest.objects.get(requester_email=PROOF_ADDRESS).pk,
         "run_id": held_run(NOW.replace(hour=0), fetched_at=NOW).pk,
         "change_id": records.change_id,
         "region_id": system.region.pk,
@@ -402,6 +429,7 @@ def without_search_argument(url: str, query: str) -> str:
     return SEARCH_ARGUMENT.sub(strip_echo, url)
 
 
+@pytest.mark.django_db(transaction=True, databases=["default", "auth_cache"])
 @pytest.mark.parametrize("language", ["en", "tr"])
 @pytest.mark.parametrize(
     "uses_passkey", [pytest.param(False, id="bridge"), pytest.param(True, id="passkey")]
@@ -496,6 +524,7 @@ def test_the_console_keeps_customer_values_out_of_pages_and_records(
             ),
         }
         pages |= {url: 403 for url in pages if url.startswith(emails) or url in passkey_only}
+    proof_queue = reverse("admin:workspace_proof_requests")
     leaks = []
     if markers := leaked_markers(workspace_html):
         leaks.append(f"{workspace_url} {markers}")
@@ -511,6 +540,7 @@ def test_the_console_keeps_customer_values_out_of_pages_and_records(
         assert response.status_code == status, url
         assert response.headers["Content-Language"] == language, url
         html = response.content.decode(errors="replace")
+        assert (PROOF_ADDRESS in html) is (uses_passkey and url.startswith(proof_queue)), url
         if url == index_url:
             SimpleTestCase().assertInHTML(bridge_notice, html, count=int(not uses_passkey))
             assert (invitation in html) is (not uses_passkey), url
