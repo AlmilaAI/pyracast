@@ -8,6 +8,7 @@ export const publicPages = [
     "terms",
     "data-processing",
     "contact",
+    "data-sources",
 ] as const;
 
 export type TranslatedPublicPage = (typeof publicPages)[number];
@@ -17,6 +18,8 @@ export function publicPagePath(
     page: TranslatedPublicPage,
 ): string {
     if (language === "tr" && page === "contact") return "/tr/iletisim/";
+    if (language === "tr" && page === "data-sources")
+        return "/tr/veri-kaynaklari/";
     const prefix = language === "tr" ? "/tr" : "";
     return `${prefix}${page === "home" ? "" : `/${page}`}/`;
 }

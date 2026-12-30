@@ -9,14 +9,15 @@ Stopping incentives need meter evidence.
 |---|---|---|
 | Market, also after support ends | PTF if sold, imbalance price otherwise, less variable grid fee | Below the fee even if sold, after checking buyback and KÜPST |
 | YEKDEM, chosen by 30 November for a whole year; check participation in the [final list for that year](https://epdk.gov.tr/Detay/Icerik/4-16511/2027-yili-nihai-yek-listesi-yayinlanmistir) | The fixed YEK price + 2 % of PTF: it sells at PTF, pays 0.98 × PTF back and gets the YEK price, except above the plan in some hours: [MARKET.md](MARKET.md) [YEK] 4, 5, 18, 23, [7667] | No |
-| YEKA tender | GES-4: bid price, indexed quarterly, for 23 GWh per MW, no floor in market hours; tenders since 2024 give PTF with a floor for 60 months, then the bid price for 20 years [YEKA] | No |
+| YEKA tender | GES-4: PTF without a floor in a chosen market window, then the bid price, indexed quarterly, for 23 GWh per MW; since 2024 PTF with a floor for 60 months, then the bid price for 20 years [YEKA] | Only in a GES-4 window, as Market |
 | Private contract | By contract; hourly amounts are notified | If tied to PTF |
 | Through an aggregator | As its own scheme; how they share it is private | As its scheme |
 | Unlicensed, first ten years | Saved purchase, then a set price for the surplus, up to a yearly limit; a zero-export site earns nothing for exports [LÜY] 5, 23, 26 | No |
-| Unlicensed, after ten years | Own use saves purchases. Eligible exports after hourly netting earn min(PTF, 90% YEK rounded to two decimals) less applicable fee [11415] art. 2, [14681] | Exports below fee |
+| Unlicensed, after ten years | Own use saves purchases. Since 13 June 2026 eligible exports after hourly netting earn min(PTF, 90% YEK rounded to two decimals) less applicable fee [11415] art. 2, [14681] | Exports below fee |
 
 - Licensed transmission in 2026 [14204] costs 109.68 + 60.71 = 170.39 TL/MWh injected. Verify 2027 tariffs and observed stopping separately.
 - When a plant paid a fixed price stands at a price of zero, look for an instruction or a fault first: stopping for the price would cost it money. Where support is on no public record, ask the office: "Piyasa fiyatı sıfırken santrali durdurursanız gelir kaybeder misiniz?"
+- A blank support end is unknown and counts as supported. EPİAŞ's hourly supported solar total (service 5.245) shows a plant's first month, for GES-4 often months before the tender estimate.
 - Show the cost of an error as the plant's own only where the plant carries it. Promise an unlicensed owner neither market savings nor that an error is free.
 - For 2027 distinguish the 300 kWh supplier-choice limit (RG 2026/12/20261227-4.pdf, 15162 arts. 1–2) from last-resort supply thresholds (RG 2026/10/20261031-9.pdf, 15005 art. 1). In an industrial zone check its own distribution table (RG 2026/12/20261227-3.pdf, 15143).
 - For unlicensed netting ask which consumption sites are grouped. Standalone consumption can count alongside 5(1)(ç) and (h). Cogeneration surplus normally stays onsite. Check call-letter eligibility before 2 April 2026 for the exception (RG 2026/12/20261223-12.pdf, 15129 arts. 1–3).
