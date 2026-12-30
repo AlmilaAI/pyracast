@@ -324,16 +324,18 @@ class _Formats:
             {
                 "bold": True,
                 "align": "right",
+                "indent": 1,
                 "valign": "vcenter",
                 "border": 1,
                 "border_color": _BORDER_LIGHT,
-                "num_format": number_format(5),
+                "num_format": number_format(2),
             },
         )
         self.table_pct = _fmt(
             wb,
             {
                 "align": "right",
+                "indent": 1,
                 "valign": "vcenter",
                 "border": 1,
                 "border_color": _BORDER_LIGHT,
@@ -344,6 +346,7 @@ class _Formats:
             wb,
             {
                 "align": "right",
+                "indent": 1,
                 "valign": "vcenter",
                 "border": 1,
                 "border_color": _BORDER_LIGHT,
@@ -354,6 +357,7 @@ class _Formats:
             wb,
             {
                 "align": "right",
+                "indent": 1,
                 "valign": "vcenter",
                 "border": 1,
                 "border_color": _BORDER_LIGHT,
@@ -380,7 +384,8 @@ class _Formats:
         )
         self.helper_date = _fmt(wb, {"num_format": DATE_FORMAT})
         self.helper_int = _fmt(wb, {"num_format": number_format(0)})
-        self.helper_mwh = _fmt(wb, {"num_format": number_format(5)})
+        # The chart's value axis takes its number format from these source cells.
+        self.helper_mwh = _fmt(wb, {"num_format": "General"})
         self.helper_text = _fmt(wb, {"num_format": TEXT_FORMAT})
 
         self.hour_day: dict[tuple[bool, bool], Any] = {}
@@ -508,10 +513,10 @@ def _write_results_sheet(wb: Any, copy: _Copy, fmts: _Formats) -> None:
     ws.set_row(5, 10)
 
     ws.set_row(6, 26)
-    ws.write_string(6, 0, copy.metric_header, fmts.styles.header(align="left"))
-    ws.write_string(6, 1, copy.yours_header, fmts.styles.header(align="right"))
-    ws.write_string(6, 2, copy.pyracast_header, fmts.styles.header(align="right"))
-    ws.write_string(6, 3, copy.ties_header, fmts.styles.header(align="right"))
+    ws.write_string(6, 0, copy.metric_header, fmts.styles.header(align="left", indent=1))
+    ws.write_string(6, 1, copy.yours_header, fmts.styles.header(align="right", indent=1))
+    ws.write_string(6, 2, copy.pyracast_header, fmts.styles.header(align="right", indent=1))
+    ws.write_string(6, 3, copy.ties_header, fmts.styles.header(align="right", indent=1))
 
     ws.set_row(7, 22)
     ws.write_string(7, 0, copy.total_error_label, fmts.table_label)
@@ -567,8 +572,8 @@ def _write_results_sheet(wb: Any, copy: _Copy, fmts: _Formats) -> None:
     ws.set_row(10, 10)
 
     ws.set_row(11, 24)
-    ws.write_string(11, 0, copy.coverage_header, fmts.styles.header(align="left"))
-    ws.write_string(11, 1, copy.value_header, fmts.styles.header(align="right"))
+    ws.write_string(11, 0, copy.coverage_header, fmts.styles.header(align="left", indent=1))
+    ws.write_string(11, 1, copy.value_header, fmts.styles.header(align="right", indent=1))
     ws.merge_range(11, 2, 11, 3, copy.note_header, fmts.styles.header(align="left", indent=1))
 
     ws.set_row(12, 22)
