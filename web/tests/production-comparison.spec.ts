@@ -1619,9 +1619,10 @@ test("forecast explains the issued basis while comparison omits basis lines and 
         for (const date of [methodDate, retrospectiveDate]) {
             await page.goto(`${plantPath}/forecast/?date=${date}`);
             await expect(
-                page.getByRole("heading", {
-                    level: 2,
-                    name: tr ? "Üretim tahmini" : "Production forecast",
+                page.getByRole("img", {
+                    name: tr
+                        ? "Saatlik üretim (MWh)"
+                        : "Hourly production (MWh)",
                 }),
             ).toBeVisible();
             await expect(page.getByText(limit, { exact: false })).toHaveCount(
@@ -1682,7 +1683,7 @@ test("a stopped whole plant shows capacity once on Forecast", async ({
         page.getByText(/Inverter capacity:|History from:/),
     ).toHaveCount(0);
     await expect(page.locator(".day-total")).toHaveCount(2);
-    await expect(page.locator(".day-total > span")).toHaveText([
+    await expect(page.locator(".day-total")).toContainText([
         "Forecast",
         "Without an outage",
     ]);
@@ -1733,7 +1734,7 @@ test("approval landing falls back to Forecast when no compared intervals exist o
     await mockHourlyComparison(page, "en", "admin", () => empty);
     await page.goto(`${plantPath}/forecast/?from=approval`);
     await expect(
-        page.getByRole("heading", { level: 2, name: "Production forecast" }),
+        page.getByRole("heading", { level: 2, name: "Thursday 1 January" }),
     ).toBeVisible();
     expect(new URL(page.url()).pathname).toBe(`${plantPath}/forecast/`);
     expect(new URL(page.url()).searchParams.has("from")).toBe(false);
@@ -1746,7 +1747,7 @@ test("approval landing falls back to Forecast when no compared intervals exist o
     );
     await page.goto(`${plantPath}/forecast/?from=approval`);
     await expect(
-        page.getByRole("heading", { level: 2, name: "Production forecast" }),
+        page.getByRole("heading", { level: 2, name: "Thursday 1 January" }),
     ).toBeVisible();
     expect(new URL(page.url()).searchParams.has("from")).toBe(false);
 });

@@ -35,6 +35,7 @@
         "HourlyComparison": 6002,
         "ReturnHourTrialSection": 4520,
         "DayOutages": 2248,
+        "DayNotes": 5908,
         "LastMailNotice": 725,
         "OldProductionRecordNotice": 784,
         "workbookBlob": 55500,
@@ -46,7 +47,7 @@
         "turkish": 127358,
         "CityPicker": 2635
     },
-    "otherOnDemand": 152900,
+    "otherOnDemand": 158500,
     "instruments": {
         "guideShell": { "scriptGzip": 174520, "cssGzip": 20747 },
         "routes": [

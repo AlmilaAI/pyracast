@@ -372,6 +372,7 @@ for (const section of ["Forecast", "Settings"] as const) {
         await page.route("**/plants/21/forecast/**", (route) =>
             route.fulfill({
                 json: {
+                    date: "2026-01-01",
                     timezone: region.timezone,
                     freshness: approved ? "fresh" : "missing",
                     configuration_id: approved ? 31 : null,
@@ -447,7 +448,7 @@ for (const section of ["Forecast", "Settings"] as const) {
                 .click();
         }
         await expect(
-            page.getByRole("heading", { name: "Production forecast" }),
+            page.getByRole("heading", { level: 2, name: "Thursday 1 January" }),
         ).toBeVisible();
         await expect(
             page.getByRole("button", { name: "Production", exact: true }),

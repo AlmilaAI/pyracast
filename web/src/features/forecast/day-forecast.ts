@@ -197,6 +197,11 @@ export function forecastGapId(start: string) {
     return `forecast-gap-${Date.parse(start)}`;
 }
 
+/** Where the table shows an hour, for a link that goes there. */
+export function forecastHourId(start: string) {
+    return `forecast-hour-${Date.parse(start)}`;
+}
+
 type Slot = Pick<HourEnergy, "start" | "end">;
 export type PlanColumn =
     | { kind: "ready"; text: string }

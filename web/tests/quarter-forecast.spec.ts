@@ -187,7 +187,7 @@ async function openQuarterForecast(
     return requests;
 }
 
-test("15-minute forecast renders gapless quarter chart, closed hour table with disclosure, and quarter file at 390 px", async ({
+test("15-minute forecast draws hours, closed hour table with disclosure, and quarter file at 390 px", async ({
     page,
 }) => {
     await page.setViewportSize({ width: 390, height: 844 });
@@ -203,59 +203,35 @@ test("15-minute forecast renders gapless quarter chart, closed hour table with d
         ],
     });
 
-    await expect(page.locator(".chart.quarter")).toBeVisible();
+    const columns = page
+        .getByRole("img", { name: "Hourly production (MWh)" })
+        .locator(".chart-column");
     await expect(page.locator(".chart-legend")).toHaveText(
         "ForecastIf the outage ends",
     );
-    // Default view shows only the 2 producing hours (09:00-11:00 = 8 quarters), not 06:00-17:00 daylight.
-    await expect(page.locator(".chart.quarter .chart-column")).toHaveCount(8);
+    // Default view shows only the 2 producing hours (09:00-11:00), not 06:00-17:00 daylight.
+    await expect(columns).toHaveCount(2);
 
     // The bars hold the energy of the table, in its unit.
-    const energies = await page
-        .locator(".chart.quarter .chart-column")
-        .evaluateAll((columns) =>
-            columns.map((column) =>
-                Number(
-                    /if the outage ends: ([\d.]+)\sMWh/i.exec(
-                        (column as HTMLElement).title,
-                    )?.[1],
-                ),
+    const energies = await columns.evaluateAll((columns) =>
+        columns.map((column) =>
+            Number(
+                /if the outage ends ([\d.]+)\sMWh/i.exec(
+                    (column as HTMLElement).title,
+                )?.[1],
             ),
-        );
+        ),
+    );
     const hours = await page
         .locator("tr.forecast-hour-row td:last-child .interval-value")
         .allTextContents();
     const total = (values: number[]) => values.reduce((a, b) => a + b, 0);
     expect(total(energies)).toBeCloseTo(total(hours.map(Number)), 3);
 
-    // Bars of the two outage series overlap at full column width, with zero chart gap and zero radius.
-    const barGeometry = await page.locator(".chart.quarter").evaluate((el) => {
-        const chartStyle = getComputedStyle(el);
-        const col = el.querySelector<HTMLElement>(".chart-column")!;
-        const bars = Array.from(col.children) as HTMLElement[];
-        const colRect = col.getBoundingClientRect();
-        const rects = bars.map((bar) => ({
-            left: bar.getBoundingClientRect().left,
-            width: bar.getBoundingClientRect().width,
-            radius: getComputedStyle(bar).borderTopLeftRadius,
-        }));
-        return {
-            gap: chartStyle.columnGap || chartStyle.gap,
-            colLeft: colRect.left,
-            colWidth: colRect.width,
-            rects,
-        };
-    });
-    expect(barGeometry.gap).toBe("0px");
-    expect(barGeometry.rects).toHaveLength(2);
-    for (const bar of barGeometry.rects) {
-        expect(Math.abs(bar.left - barGeometry.colLeft)).toBeLessThan(0.5);
-        expect(Math.abs(bar.width - barGeometry.colWidth)).toBeLessThan(0.5);
-        expect(bar.radius).toBe("0px");
-    }
+    // Each hour holds one bar for either outage series.
+    await expect(columns.first().locator("> div")).toHaveCount(2);
 
     const section = page.locator(".interval-section");
-    await expect(section.locator("h3")).toHaveText("Hourly values");
     await expect(section.locator("tr.forecast-hour-row")).toHaveCount(2);
     await expect(section.locator("tr.forecast-quarter-row")).toHaveCount(0);
     // Never nest <details> inside <table>.
@@ -263,15 +239,13 @@ test("15-minute forecast renders gapless quarter chart, closed hour table with d
 
     // Table has no sideways scroll of its own at 390 px.
     const tableOverflow = await section.evaluate((el) => {
-        const scroll = el.querySelector<HTMLElement>(".table-scroll")!;
         const tbl = el.querySelector<HTMLElement>("table")!;
         return {
-            scroll: scroll.scrollWidth > scroll.clientWidth,
-            table: tbl.scrollWidth > scroll.clientWidth,
-            role: scroll.getAttribute("role"),
+            scroll: el.scrollWidth > el.clientWidth,
+            table: tbl.scrollWidth > el.clientWidth,
         };
     });
-    expect(tableOverflow).toEqual({ scroll: false, table: false, role: null });
+    expect(tableOverflow).toEqual({ scroll: false, table: false });
 
     // Hour row total sums unrounded floats (outage first: 0.875 MWh; without outage: 1.750 MWh).
     // Open button carries aria-controls referencing its 4 mounted quarter rows.
@@ -336,7 +310,7 @@ test("15-minute forecast renders gapless quarter chart, closed hour table with d
     );
 });
 
-test("retrospective quarter forecast renders 1px outlined bars and fallback 60-minute day stays hourly", async ({
+test("retrospective quarter forecast draws outlined hours and fallback 60-minute day stays hourly", async ({
     page,
 }) => {
     await page.setViewportSize({ width: 390, height: 844 });
@@ -344,18 +318,13 @@ test("retrospective quarter forecast renders 1px outlined bars and fallback 60-m
         retrospective: true,
         language: "tr",
     });
-    await expect(page.locator(".chart.outlined.quarter")).toBeVisible();
-    await expect(page.locator(".interval-section > h3")).toHaveText(
-        "Saatlik değerler",
-    );
-    await expect(page.locator(".chart-title")).toHaveText(
-        "15 dakikalık üretim (MWh)",
-    );
-    const borderWidth = await page
-        .locator(".chart.outlined.quarter .chart-column > .positive")
-        .first()
-        .evaluate((el) => getComputedStyle(el).borderLeftWidth);
-    expect(borderWidth).toBe("1px");
+    await expect(page.locator(".chart.outlined")).toBeVisible();
+    await expect(
+        page.getByRole("img", { name: "Saatlik üretim (MWh)" }),
+    ).toBeVisible();
+    await expect(
+        page.getByRole("table", { name: "Saatlik değerler" }),
+    ).toBeVisible();
     const download = page.waitForEvent("download");
     await page
         .getByRole("button", { name: "Excel indir", exact: true })
@@ -364,10 +333,12 @@ test("retrospective quarter forecast renders 1px outlined bars and fallback 60-m
 
     // Fallback day whose issue holds only "60" stays hourly with no notice.
     await openQuarterForecast(page, { resolution: 60, language: "en" });
-    await expect(page.locator(".chart.quarter")).toHaveCount(0);
-    await expect(page.locator(".interval-section > h3")).toHaveText(
-        "Hourly values",
-    );
+    await expect(
+        page.getByRole("img", { name: "Hourly production (MWh)" }),
+    ).toBeVisible();
+    await expect(
+        page.getByRole("table", { name: "Hourly values" }),
+    ).toBeVisible();
     await expect(page.locator("tr.forecast-hour-row")).toHaveCount(0);
 });
 
@@ -383,7 +354,7 @@ test("quarter forecast handles Europe/Berlin DST 92/100 quarters and missing fir
         skipFirst: true,
         allDay: true,
     });
-    await expect(page.locator(".chart.quarter .chart-column")).toHaveCount(92);
+    await expect(page.locator(".chart .chart-column")).toHaveCount(23);
     await expect(page.locator("tr.forecast-hour-row")).toHaveCount(23);
     const firstHour = page.locator("tr.forecast-hour-row").first();
     await expect(firstHour).toContainText("00:00 (UTC+1)–01:00 (UTC+1)");
@@ -397,7 +368,7 @@ test("quarter forecast handles Europe/Berlin DST 92/100 quarters and missing fir
         hourCount: 25,
         allDay: true,
     });
-    await expect(page.locator(".chart.quarter .chart-column")).toHaveCount(100);
+    await expect(page.locator(".chart .chart-column")).toHaveCount(25);
     await expect(page.locator("tr.forecast-hour-row")).toHaveCount(25);
     const tableText = await page
         .locator("table.forecast-interval-table")
@@ -593,12 +564,12 @@ test("quarter forecast with mixed full-stop and unknown-impact outages preserves
         .getByRole("link", { name: /East array|Antalya solar park/ })
         .click();
 
-    await expect(page.locator(".day-total")).toContainText("12.00");
+    await expect(page.locator(".day-total")).toContainText("12.000");
     await expect(page.locator(".chart-legend")).toHaveCount(0);
     const section = page.locator(".interval-section");
     await expect(section.getByRole("columnheader")).toHaveText([
-        "Time",
-        "Forecast (MWh)",
+        "MWh",
+        "Forecast",
     ]);
     await expect(
         section.locator("tr.forecast-hour-row .interval-value"),

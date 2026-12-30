@@ -240,7 +240,7 @@ browserTest(
             });
         });
         await page.goto(`${plantPath}/forecast/?date=${methodDate}`);
-        await expect(page.getByText("100.00 MWh")).toBeVisible();
+        await expect(page.getByText("100.000\u00a0MWh")).toBeVisible();
         const button = page.getByRole("button", {
             name: "Download Excel",
             exact: true,
@@ -256,7 +256,7 @@ browserTest(
                 { exact: true },
             ),
         ).toBeVisible();
-        await expect(page.getByText("80.00 MWh")).toBeVisible();
+        await expect(page.getByText("80.000\u00a0MWh")).toBeVisible();
         expect(downloadCount).toBe(0);
         const [file] = await Promise.all([
             page.waitForEvent("download"),

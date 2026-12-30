@@ -1344,16 +1344,6 @@ button.capacity-row:hover {
     margin: 0;
     border: 0;
 }
-.forecast-heading {
-    margin-bottom: var(--space-2);
-}
-.day-totals {
-    display: flex;
-    align-items: center;
-    flex-wrap: wrap;
-    gap: var(--space-2) var(--space-4);
-    margin-bottom: var(--space-2);
-}
 .day-total {
     display: flex;
     flex-direction: column;
@@ -1372,55 +1362,16 @@ button.capacity-row:hover {
     font-variant-numeric: tabular-nums;
     white-space: nowrap;
 }
-/* The figure to act on comes first; the other one stands beside it. */
-.day-total + .day-total strong {
-    color: var(--muted);
-    font-size: 18px;
-    letter-spacing: -0.02em;
-    line-height: 35px;
-}
 .day-total small {
     font-size: 13px;
     font-weight: 500;
     letter-spacing: 0;
     color: var(--muted);
 }
-.chart-title {
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    gap: var(--space-3);
-    margin: var(--space-5) 0 var(--space-3);
-    font-size: 12px;
-}
-.chart-frame {
-    --bar-gap: var(--space-0-75);
-    display: grid;
-    grid-template-columns: auto minmax(0, 1fr);
-    column-gap: var(--space-2);
-    margin-bottom: var(--space-4);
-}
-.chart-frame:has(> .quarter) {
-    --bar-gap: 0;
-}
-.chart-values {
-    display: flex;
-    flex-direction: column;
-    color: var(--muted);
-    font-size: 11px;
-    font-variant-numeric: tabular-nums;
-    line-height: 1;
-    text-align: right;
-}
-.chart-values > span {
-    flex: 1;
-    transform: translateY(-0.5em);
-}
 .chart {
     display: flex;
     align-items: end;
     height: 210px;
-    gap: var(--bar-gap);
     border-bottom: 1px solid var(--line);
     background-image: linear-gradient(
         to bottom,
@@ -1468,75 +1419,6 @@ button.capacity-row:hover {
 }
 .chart-column > .other {
     background: var(--blue-575);
-}
-.chart.outlined .chart-column > div {
-    background: transparent;
-}
-.chart.outlined .chart-column > .positive {
-    border: 2px solid var(--green-545);
-    border-bottom: 0;
-}
-.chart.quarter .chart-column {
-    position: relative;
-    isolation: isolate;
-    gap: 0;
-}
-.chart.quarter .chart-column > div {
-    border-radius: 0;
-}
-.chart.quarter .chart-column > div:not(:only-child) {
-    position: absolute;
-    inset: auto 0 0 0;
-    width: 100%;
-}
-.chart.quarter .chart-column > .higher {
-    z-index: -1;
-}
-.chart.outlined.quarter .chart-column > .positive {
-    border-width: 1px;
-    border-bottom-width: 0;
-}
-.chart.quarter .chart-column.missing::after {
-    content: "";
-    position: absolute;
-    inset: 0;
-    pointer-events: none;
-}
-.chart.quarter .chart-column.missing::after,
-.chart-column.missing,
-.gap-key i {
-    background: repeating-linear-gradient(
-        45deg,
-        transparent 0 4px,
-        var(--amber-755) 4px 6px
-    );
-}
-.gap-key {
-    display: inline-flex;
-    align-items: center;
-    gap: var(--space-1);
-    margin-inline-start: var(--space-2);
-}
-.gap-key i {
-    width: 14px;
-    height: 14px;
-}
-.forecast-interval-table td:focus {
-    outline: 2px solid var(--amber-755);
-    outline-offset: -2px;
-}
-.chart-axis {
-    grid-column: 2;
-    display: flex;
-    gap: var(--bar-gap);
-    margin-top: var(--space-2);
-    color: var(--muted);
-    font-size: 11px;
-    white-space: nowrap;
-}
-.chart-axis > span {
-    flex: 1;
-    min-width: 0;
 }
 .table-scroll {
     position: relative;
@@ -1848,23 +1730,8 @@ details details {
 .production-footer > .production-import-full {
     flex: 1 1 100%;
 }
-.interval-section {
-    margin-top: var(--space-4);
-}
-.interval-section > h3 {
-    margin: 0 0 var(--space-2);
-    font-size: 15px;
-    font-weight: 600;
-}
-.table-scroll:has(> .forecast-interval-table),
 .forecast-interval-table {
     max-width: 440px;
-}
-.table-scroll:has(> .forecast-interval-table.has-scenario),
-.forecast-interval-table.has-scenario {
-    max-width: 580px;
-}
-.forecast-interval-table {
     min-width: 0;
     table-layout: fixed;
 }
@@ -1880,10 +1747,6 @@ details details {
     width: 35%;
     text-align: left;
     white-space: nowrap;
-}
-.forecast-interval-table .interval-unit {
-    display: block;
-    font-weight: 400;
 }
 .forecast-interval-table .interval-value {
     white-space: nowrap;
@@ -1902,57 +1765,9 @@ details details {
 :is(.forecast-interval-table, .comparison-hours) .forecast-hour-row > td {
     font-weight: 600;
 }
-.forecast-changes {
-    display: flex;
-    align-items: baseline;
-    flex-wrap: wrap;
-    justify-content: space-between;
-    gap: var(--space-1) var(--space-4);
-    margin-bottom: var(--space-3);
-    padding-bottom: var(--space-3);
-    border-bottom: 1px solid var(--line);
-    font-variant-numeric: tabular-nums;
-    font-size: 14px;
-}
-.forecast-changes strong {
-    color: var(--teal-824);
-    font-weight: 600;
-}
-.table-scroll:has(> .forecast-interval-table.has-changes),
-.forecast-interval-table.has-changes {
-    max-width: 740px;
-}
-.forecast-interval-table.has-changes :is(th, td):first-child {
-    width: 24%;
-}
-.forecast-interval-table.has-changes
-    .forecast-hour-row:not([data-changed])
-    :is(td, .forecast-hour-toggle) {
-    font-weight: 400;
-}
-.forecast-interval-table tbody tr[data-changed] {
-    background: var(--teal-65);
-}
-.forecast-interval-table tr[data-changed] > * {
-    font-weight: 600;
-}
-.forecast-interval-table tr[data-closed] > * {
-    color: var(--muted);
-}
 @media (width < 640px) {
-    .forecast-interval-table.has-changes :is(th, td) {
-        padding-inline: var(--space-1);
-        font-size: 13px;
-    }
-    .forecast-interval-table.has-changes .interval-end,
-    .forecast-interval-table.has-changes.has-scenario .reference-value {
+    .forecast-tab-export-button {
         display: none;
-    }
-    .forecast-interval-table.has-changes :is(th, td):first-child {
-        width: 20%;
-    }
-    .forecast-interval-table.has-changes thead th {
-        font-size: 12px;
     }
 }
 .forecast-hour-toggle {
@@ -2821,9 +2636,6 @@ details details {
         min-height: 44px;
         padding: var(--space-2) var(--space-2-5);
         font-size: 12px;
-    }
-    .chart-frame {
-        --bar-gap: var(--space-0-5);
     }
     .chart {
         height: 180px;

@@ -10,8 +10,8 @@ import {
 const labels = {
     en: {
         day: "Tomorrow, Wednesday 11 November",
-        data: "Prepared 09:15",
-        total: "12.00 MWh",
+        data: "Updated 09:15",
+        total: "12.000\u00a0MWh",
         chart: "Hourly production (MWh)",
         interval: "Interval",
         time: "Forecast time",
@@ -19,8 +19,8 @@ const labels = {
     },
     tr: {
         day: "Yarın, 11 Kasım Çarşamba",
-        data: "Hazırlandı 09:15",
-        total: "12,00 MWh",
+        data: "Güncellendi 09:15",
+        total: "12,000\u00a0MWh",
         chart: "Saatlik üretim (MWh)",
         interval: "Aralık",
         time: "Tahmin saati",
@@ -56,7 +56,7 @@ for (const language of ["en", "tr"] as const) {
         );
         await expect(
             panel.getByRole("table", { name: words.hourly }).getByRole("row"),
-        ).toHaveCount(2);
+        ).toHaveCount(3);
         const violations = await accessibilityViolations(page);
         expect(
             violations.filter(
@@ -69,10 +69,10 @@ for (const language of ["en", "tr"] as const) {
         page,
     }) => {
         const panel = await openForecast(page, language);
-        await expect(panel.locator(".section-heading .fine")).toHaveText(
-            words.day,
-        );
-        await expect(panel.locator(".day-totals .fine")).toHaveText(words.data);
+        await expect(
+            panel.getByRole("heading", { name: words.day, level: 2 }),
+        ).toBeVisible();
+        await expect(panel.locator(".day-totals")).toContainText(words.data);
     });
 
     for (const [day, date] of [
@@ -161,7 +161,7 @@ for (const language of ["en", "tr"] as const) {
             ).toBeVisible();
             if (known) {
                 await expect(page.locator(".day-total strong")).toHaveText(
-                    language === "tr" ? "6,00 MWh" : "6.00 MWh",
+                    language === "tr" ? "6,000\u00a0MWh" : "6.000\u00a0MWh",
                 );
             } else {
                 await expect(

@@ -102,51 +102,42 @@ async function openForecast(
     return page.locator("section.panel .day-totals");
 }
 
-test("shows weather arrival and production day in English and keeps weather time unchanged after outage update", async ({
+test("shows real update time without legacy weather data line", async ({
     page,
 }) => {
     const totals = await openForecast(page, {
         locale: "en",
         outageUpdatedAt: "2026-12-26T07:50:00Z",
     });
-    const line = totals.getByText(
-        "Weather data: 26 Dec 10:35 · Production through 25 Dec",
-        { exact: true },
-    );
-    await expect(line).toBeVisible();
     await expect(
         totals.getByText("Updated 10:50", { exact: true }),
     ).toBeVisible();
+    await expect(page.getByText(/Weather data:/)).toHaveCount(0);
 });
 
-test("shows Turkish weather and production line while calculating and keeps figures on failure", async ({
+test("shows Turkish calculating tag and keeps figures on refresh failure", async ({
     page,
 }) => {
-    const calcTotals = await openForecast(page, {
+    await openForecast(page, {
         locale: "tr",
         refreshState: "calculating",
     });
     await expect(
-        calcTotals.getByText(
-            "Hava verisi: 26 Ara 10:35 · Üretim verisi: 25 Ara'ya kadar",
-            { exact: true },
-        ),
+        page.getByText("Yeni veriyle hesaplanıyor", { exact: true }),
     ).toBeVisible();
-    await expect(
-        calcTotals.getByText("Yeni veriyle hesaplanıyor", { exact: true }),
-    ).toBeVisible();
+    await expect(page.getByText(/Hava verisi:/)).toHaveCount(0);
 
     const failTotals = await openForecast(page, {
         locale: "tr",
         refreshState: "failed",
     });
     await expect(
-        failTotals.getByText(
+        page.getByText(
             "Yeni hesap başarısız; son geçerli tahmin gösteriliyor.",
             { exact: true },
         ),
     ).toBeVisible();
-    await expect(failTotals.getByText("42,5")).toBeVisible();
+    await expect(failTotals.getByText(/17,700/)).toBeVisible();
 });
 
 const view = "warning";

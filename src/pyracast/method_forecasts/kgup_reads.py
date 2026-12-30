@@ -5,12 +5,14 @@ from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import date, datetime, timedelta
 from functools import partial
-from typing import Literal
+from typing import Any, Literal
 
 from pyracast.epias import TIMEZONE as MARKET_ZONE
 from pyracast.incidents.evidence import (
     IncidentEvidence,
+    has_incident_revisions,
     plant_incident_revisions,
+    select_incidents,
     select_incidents_from_revisions,
 )
 from pyracast.incidents.models import IncidentRevision
@@ -28,6 +30,7 @@ from pyracast.plants.method_outlook import provisional_record_days
 from pyracast.plants.models import MethodIssue, MethodIssueOrigin, MethodIssueVersion, Plant
 from pyracast.plants.plan_source import plan_submission_deadline
 from pyracast.plants.present_version import reserve
+from pyracast.plants.production import plant_today
 from pyracast.plants.standing_forecast import rounds_before
 
 type Status = Literal[
@@ -121,6 +124,8 @@ def _option(
     version: MethodIssueVersion | None,
     incidents: tuple[IncidentEvidence, ...] | None,
     limit: datetime,
+    *,
+    allow_partial: bool = False,
 ) -> ForecastOption | None:
     figure = comparison_figure(
         issue,
@@ -134,7 +139,9 @@ def _option(
         replay=partial(current_outage_figure, pinned_capacity=True),
     )
     # A pending loss can hide the daily total while unaffected hours remain visible.
-    if figure.reason is not None:
+    # Forecast callers (allow_partial=True) also preserve valid hours on stored partial days
+    # while sales scoring keeps incomplete days excluded.
+    if figure.reason is not None and not (allow_partial and figure.intervals):
         if not figure.updating:
             return None
         stored = comparison_figure(
@@ -200,6 +207,9 @@ def _issued_day(
     limit: datetime,
     recalculated: bool,
     check_copies: bool,
+    *,
+    allow_partial: bool = False,
+    day_incidents: tuple[IncidentEvidence, ...] | None = None,
 ) -> KgupDay:
     chosen = rounds[0]
     day = bases[chosen.issue_id].target_date
@@ -213,11 +223,15 @@ def _issued_day(
                 return KgupDay(day, "provisional_forecast", recalculated, chosen.shown)
             continue
         incidents = (
-            select_incidents_from_revisions(revisions, start, end, at)
-            if revisions and not row.late
-            else None
+            day_incidents
+            if day_incidents is not None
+            else (
+                select_incidents_from_revisions(revisions, start, end, at)
+                if revisions and not row.late
+                else None
+            )
         )
-        option = _option(plant, issue, version, incidents, at)
+        option = _option(plant, issue, version, incidents, at, allow_partial=allow_partial)
         if option is None:
             if not options:
                 return KgupDay(day, "invalid_forecast", recalculated, chosen.shown)
@@ -229,34 +243,55 @@ def _issued_day(
 
 
 def kgup_forecast_days(
-    plant: Plant, first: date, last: date, now: datetime, *, check_copies: bool = False
+    plant: Plant,
+    first: date,
+    last: date,
+    now: datetime,
+    *,
+    check_copies: bool = False,
+    allow_partial: bool = False,
 ) -> dict[date, KgupDay]:
-    issues = list(
+    outages_known_by = min(now, plan_submission_deadline(last) - datetime.resolution)
+    issues: list[Any] = list(
         live_issue_rounds(plant.pk, first, last, known_by=now)
         # What customers were told stands, by whichever method it was made.
         .filter(~reserve())
         .only("target_date", "reference_at", "slot_at", "issued_at")
+        .annotate(has_incidents=has_incident_revisions(plant.pk, outages_known_by))
     )
     standing = _standing(plant.pk, _rounds(issues), now, check_copies)
-    recalculated = set(
-        MethodIssue.objects.filter(
-            plant=plant,
-            origin=MethodIssueOrigin.RETROSPECTIVE,
-            target_date__range=(first, last),
-            issued_at__lte=now,
-        ).values_list("target_date", flat=True)
+    yesterday = plant_today(plant, now) - timedelta(days=1)
+    recalculated = (
+        set(
+            MethodIssue.objects.filter(
+                plant=plant,
+                origin=MethodIssueOrigin.RETROSPECTIVE,
+                target_date__range=(first, min(last, yesterday)),
+                issued_at__lte=now,
+            ).values_list("target_date", flat=True)
+        )
+        if first <= yesterday
+        else set()
     )
-    revisions = plant_incident_revisions(
-        plant.pk, min(now, plan_submission_deadline(last) - datetime.resolution)
-    )
+    single_day = first == last and not check_copies
+    revisions: Mapping[int, Sequence[IncidentRevision]] = {}
+    single_incidents: tuple[IncidentEvidence, ...] | None = None
+    if standing and issues[0].has_incidents:
+        if not single_day:
+            revisions = plant_incident_revisions(plant.pk, outages_known_by)
+        elif not standing[first][0].late:
+            start, end = local_day_bounds(first, MARKET_ZONE.key)
+            single_incidents = select_incidents(plant.pk, start, end, outages_known_by)
+    # None active is still an answer: a forecast can have counted an outage cancelled since.
+    has_incidents = single_incidents is not None or bool(revisions)
     picks = [row for rows in standing.values() for row in rows]
     bases = comparison_issues_by_id(
-        plant.pk, {row.issue_id for row in picks}, with_overlay_fields=bool(revisions)
+        plant.pk, {row.issue_id for row in picks}, with_overlay_fields=has_incidents
     )
     versions = versions_by_id(
         plant.pk, {row.version_id for row in picks if row.version_id is not None}
     )
-    if revisions:
+    if has_incidents:
         load_counted_losses(plant.pk, [*bases.values(), *versions.values()])
     days: dict[date, KgupDay] = {}
     for offset in range((last - first).days + 1):
@@ -267,6 +302,15 @@ def kgup_forecast_days(
             continue
         limit = min(now, plan_submission_deadline(day) - datetime.resolution)
         days[day] = _issued_day(
-            plant, standing[day], bases, versions, revisions, limit, recalc, check_copies
+            plant,
+            standing[day],
+            bases,
+            versions,
+            revisions,
+            limit,
+            recalc,
+            check_copies,
+            allow_partial=allow_partial,
+            day_incidents=single_incidents if single_day else None,
         )
     return days

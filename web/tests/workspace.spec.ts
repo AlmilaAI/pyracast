@@ -237,6 +237,7 @@ test("a day without plant configuration shows the empty forecast", async ({
     await page.route("**/plants/21/forecast/**", async (route) => {
         await route.fulfill({
             json: {
+                date: "2026-01-01",
                 timezone: region.timezone,
                 freshness: "missing",
                 forecast_reasons: [],
@@ -323,7 +324,9 @@ test("an open plant forecast refreshes after new data arrives", async ({
     ).toBeVisible();
     available = true;
     await page.clock.fastForward(120_000);
-    await expect(page.locator(".day-total strong")).toHaveText("7.00 MWh");
+    await expect(page.locator(".day-total strong")).toHaveText(
+        "7.000\u00a0MWh",
+    );
 });
 
 const sectionMarkers: Record<string, string> = {
@@ -498,11 +501,11 @@ test("a forecast recovers from a read failure through an empty day", async ({
     answer = "empty";
     await panel.getByRole("button", { name: "Try again" }).click();
     await expect(
-        panel.getByRole("heading", { name: "Production forecast", level: 2 }),
+        panel.getByRole("heading", {
+            name: "Yesterday, Friday 27 March",
+            level: 2,
+        }),
     ).toBeVisible();
-    await expect(panel.locator(".section-heading")).toContainText(
-        "Yesterday, Friday 27 March",
-    );
     await expect(
         panel
             .locator("p")
@@ -511,7 +514,10 @@ test("a forecast recovers from a read failure through an empty day", async ({
     answer = "forecast";
     await page.clock.fastForward(120_000);
     await expect(
-        panel.getByRole("heading", { name: "Production forecast" }),
+        panel.getByRole("heading", {
+            name: "Yesterday, Friday 27 March",
+            level: 2,
+        }),
     ).toBeVisible();
 });
 
@@ -546,9 +552,13 @@ test("forecast crops edge zeros, retains gaps and downloads the full day", async
         .getByRole("link", { name: /East array|Antalya solar park/ })
         .click();
     const table = page.getByRole("table");
-    await expect(table.getByRole("row")).toHaveCount(4);
-    await expect(table.getByRole("cell", { name: /^07:00–/ })).toBeVisible();
-    await expect(table.getByRole("cell", { name: /^06:00–/ })).toHaveCount(0);
+    await expect(table.getByRole("row")).toHaveCount(2);
+    await expect(
+        table.getByRole("columnheader", { name: "07:00" }),
+    ).toBeVisible();
+    await expect(
+        table.getByRole("columnheader", { name: "06:00" }),
+    ).toHaveCount(0);
     await expect(page.locator(".chart-column.missing")).toHaveCount(1);
     const exportRequests: string[] = [];
     await page.route("**/api/**/forecast/export/**", (route) => {
@@ -573,6 +583,7 @@ test("all-zero forecasts keep known zero values visible", async ({ page }) => {
     await page.route("**/api/**/forecast/**", (route) =>
         route.fulfill({
             json: {
+                date: "2026-01-01",
                 timezone: region.timezone,
                 freshness: "fresh",
                 result: {
@@ -684,6 +695,7 @@ test("mock contract: follows tenant pagination and keeps missing intervals visib
     await page.route(/\/api\/.*\/forecast\/\?/, async (route) =>
         route.fulfill({
             json: {
+                date: "2026-01-01",
                 timezone: region.timezone,
                 freshness: "fresh",
                 issue: {
@@ -737,7 +749,7 @@ test("mock contract: follows tenant pagination and keeps missing intervals visib
     await expect(page.getByRole("status")).toHaveText(
         "Data is missing for some hours.",
     );
-    await expect(page.getByText(/^Prepared /)).toBeVisible();
+    await expect(page.getByText(/^(?:Updated|Prepared) /)).toBeVisible();
     await expect(page.getByText(/synthetic fixture/)).toHaveCount(0);
     await expect(
         page.getByRole("cell", {
