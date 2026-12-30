@@ -32,7 +32,7 @@ from deploy import (
 )
 from scripts import ci_result
 from scripts.check_stages import run_command
-from tests.support.isolated_git import git
+from tests.support.isolated_git import NO_CONFIGURATION_FILES, git
 from tests.support.locked_scripts import (
     CHECK_WEB,
     WEB,
@@ -73,6 +73,182 @@ DISPLAY_NAMES = {
 
 def release_text() -> str:
     return (WORKFLOWS / "release.yml").read_text(encoding="utf-8")
+
+
+CONTENT_CHECKOUT = "Check out incoming content into an isolated directory"
+CONTENT_GUARD = "Refuse changes outside content/ or hand-committed bundle.json"
+CONTENT_REFUSAL = "::error::Pull requests to content may only change files under content/: "
+GUIDE_PATH = "content/TR/tr/guide.md"
+FOREIGN_PATH = "README.md"
+
+
+def test_content_check_fetches_pr_ancestry_and_runs_the_guard_before_compilation() -> None:
+    validate = workflow("content.yml")["jobs"]["validate"]
+    checkout = step(validate, CONTENT_CHECKOUT)
+    guard = step(validate, CONTENT_GUARD)
+    compile_bundle = step(validate, "Install validator dependencies and stage compiled bundle")
+
+    assert validate["name"] == "Content check"
+    assert str(checkout["uses"]).startswith("actions/checkout@")
+    assert checkout["with"] == {
+        "path": "incoming",
+        "fetch-depth": "${{ github.event_name == 'pull_request' && '0' || '1' }}",
+        "persist-credentials": False,
+    }
+    assert guard["env"] == {
+        "EVENT_NAME": "${{ github.event_name }}",
+        "BASE_SHA": "${{ github.event.pull_request.base.sha }}",
+    }
+    assert "if" not in guard
+    assert not guard.get("continue-on-error", False)
+    steps = validate["steps"]
+    assert steps.index(checkout) < steps.index(guard) < steps.index(compile_bundle)
+
+
+@pytest.fixture
+def content_source(tmp_path: Path) -> Path:
+    source = tmp_path / "source"
+    source.mkdir()
+    git(source, "init", "--initial-branch=content")
+    (source / GUIDE_PATH).parent.mkdir(parents=True)
+    (source / GUIDE_PATH).write_text("Original guide\n", encoding="utf-8")
+    (source / FOREIGN_PATH).write_text("Repository notes\n", encoding="utf-8")
+    git(source, "add", ".")
+    git(source, "commit", "-m", "Seed the content branch")
+    git(source, "switch", "-c", "guide")
+    return source
+
+
+def checkout_incoming(source: Path, *, shallow: bool = False) -> None:
+    depth = ("--depth=1",) if shallow else ()
+    git(source.parent, "clone", "--single-branch", "--no-tags", *depth, source.as_uri(), "incoming")
+
+
+def checkout_content_merge(source: Path, *, shallow: bool = False) -> str:
+    git(source, "add", "-A")
+    git(source, "commit", "-m", "Propose changes")
+    git(source, "switch", "content")
+    (source / "upstream.md").write_text("Added on the content branch\n", encoding="utf-8")
+    git(source, "add", "upstream.md")
+    git(source, "commit", "-m", "Advance the content branch")
+    base = git(source, "rev-parse", "HEAD")
+    git(source, "merge", "--no-ff", "--no-edit", "guide")
+    checkout_incoming(source, shallow=shallow)
+    return base
+
+
+def run_content_guard(
+    workspace: Path, *, event: str, base: str = ""
+) -> subprocess.CompletedProcess[str]:
+    script = step(workflow("content.yml")["jobs"]["validate"], CONTENT_GUARD)["run"]
+    bash = shutil.which("bash")
+    assert bash is not None
+    environment = {name: value for name, value in os.environ.items() if not name.startswith("GIT_")}
+    return run_command(
+        [bash, "--noprofile", "--norc", "-eo", "pipefail", "-c", script],
+        workspace,
+        {**environment, **NO_CONFIGURATION_FILES, "EVENT_NAME": event, "BASE_SHA": base},
+        capture=True,
+        timeout=30,
+        encoding="utf-8",
+    )
+
+
+def test_content_check_names_foreign_paths_in_one_annotation(content_source: Path) -> None:
+    (content_source / FOREIGN_PATH).write_text("Changed repository notes\n", encoding="utf-8")
+    (content_source / "ölçüm%0A\n.md").write_text("Another foreign file\n", encoding="utf-8")
+    base = checkout_content_merge(content_source)
+
+    result = run_content_guard(content_source.parent, event="pull_request", base=base)
+
+    assert result.returncode == 1
+    assert result.stdout == f'{CONTENT_REFUSAL}{FOREIGN_PATH}%0A"ölçüm%250A\\n.md"\n'
+
+
+@pytest.mark.parametrize(
+    ("shallow", "base_override"),
+    [
+        pytest.param(True, None, id="base-omitted-by-shallow-checkout"),
+        pytest.param(False, "f" * 40, id="missing-git-object"),
+        pytest.param(False, "", id="empty-base-input"),
+    ],
+)
+def test_content_check_rejects_unavailable_pr_base(
+    content_source: Path, shallow: bool, base_override: str | None
+) -> None:
+    (content_source / FOREIGN_PATH).write_text("Changed repository notes\n", encoding="utf-8")
+    event_base = checkout_content_merge(content_source, shallow=shallow)
+    base = event_base if base_override is None else base_override
+
+    result = run_content_guard(content_source.parent, event="pull_request", base=base)
+
+    assert result.returncode != 0, result
+    assert (base or "Missing pull request base SHA") in result.stderr
+
+
+@pytest.mark.parametrize("guide", [GUIDE_PATH, 'content/TR/tr/guide\n"draft".md'])
+def test_content_check_accepts_guide_changes_after_base_advances(
+    content_source: Path, guide: str
+) -> None:
+    (content_source / guide).write_text("New guide text\n", encoding="utf-8")
+    base = checkout_content_merge(content_source)
+
+    result = run_content_guard(content_source.parent, event="pull_request", base=base)
+
+    assert result.returncode == 0, result
+    assert result.stdout == ""
+
+
+@pytest.mark.parametrize(
+    ("old_path", "new_path", "reported_paths"),
+    [
+        pytest.param(FOREIGN_PATH, "content/moved.md", FOREIGN_PATH, id="into-content"),
+        pytest.param(GUIDE_PATH, "moved.md", "moved.md", id="out-of-content"),
+        pytest.param(GUIDE_PATH, "content/moved.md", None, id="within-content"),
+        pytest.param(FOREIGN_PATH, "notes.md", f"{FOREIGN_PATH}%0Anotes.md", id="outside-content"),
+    ],
+)
+def test_content_check_limits_both_ends_of_renames(
+    content_source: Path, old_path: str, new_path: str, reported_paths: str | None
+) -> None:
+    git(content_source, "mv", old_path, new_path)
+    base = checkout_content_merge(content_source)
+    git(content_source.parent / "incoming", "config", "diff.renames", "true")
+
+    result = run_content_guard(content_source.parent, event="pull_request", base=base)
+
+    if reported_paths is None:
+        assert result.returncode == 0, result
+        assert result.stdout == ""
+    else:
+        assert result.returncode == 1, result
+        assert result.stdout == f"{CONTENT_REFUSAL}{reported_paths}\n"
+
+
+def test_content_check_allows_shallow_push_without_a_pr_base(content_source: Path) -> None:
+    (content_source / FOREIGN_PATH).write_text("Changed repository notes\n", encoding="utf-8")
+    git(content_source, "commit", "-am", "Maintain the content branch")
+    checkout_incoming(content_source, shallow=True)
+
+    result = run_content_guard(content_source.parent, event="push")
+
+    assert result.returncode == 0, result
+    assert result.stdout == ""
+
+
+@pytest.mark.parametrize("event", ["pull_request", "push"])
+def test_content_check_rejects_committed_bundle(content_source: Path, event: str) -> None:
+    (content_source / "content/bundle.json").write_text("{}\n", encoding="utf-8")
+    base = checkout_content_merge(content_source, shallow=event == "push")
+
+    result = run_content_guard(
+        content_source.parent, event=event, base=base if event != "push" else ""
+    )
+
+    assert result.returncode == 1, result
+    assert result.stdout == (
+        "::error::content/bundle.json is built automatically and must not be committed.\n"
+    )
 
 
 def job_step(job: dict[str, Any], identifier: str) -> dict[str, Any]:
