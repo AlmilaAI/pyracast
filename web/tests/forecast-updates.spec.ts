@@ -1481,9 +1481,13 @@ test.describe("Forecast update copy and offline contracts", () => {
         // Past day (2026-11-10): Excel stays enabled even during an in-flight refetch.
         await page.getByRole("button", { name: "Dün", exact: true }).click();
         await expect(page).toHaveURL(/date=2026-11-10/);
+        await expect(copyBtn).toHaveCount(0);
         await expect(excelBtn).toBeEnabled();
         const past = holdFor("2026-11-10");
         await saveOutage();
+        await expect(
+            page.getByRole("link", { name: "Tahmini göster", exact: true }),
+        ).toBeVisible();
         await page.getByRole("button", { name: "Tahmin", exact: true }).click();
         await page.getByRole("button", { name: "Dün", exact: true }).click();
         await expect(page).toHaveURL(/date=2026-11-10/);
