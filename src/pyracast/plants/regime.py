@@ -361,6 +361,8 @@ def _merge_omitted_fields(
     merged = replace(
         row, **{name: value for name, value in inherited.items() if name not in provided}
     )
+    if merged.scheme != base.scheme:
+        base = replace(base, scheme_ends_on=None)
     scoped: dict[str, Any] = {
         name: getattr(base, name) if scope.applies(merged) else None
         for name, scope in FIELD_SCOPES.items()
