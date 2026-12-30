@@ -94,6 +94,7 @@ from pyracast.retention import RETENTION
 from pyracast.shutdown import ShutdownRequest
 from pyracast.trash import purge_expired
 from pyracast.weather_centres.collection import dispatch_centre_run
+from pyracast.workspace_deletion import purge_workspaces
 
 logger = logging.getLogger(__name__)
 structured_logger = structlog.stdlib.get_logger(__name__)
@@ -143,6 +144,7 @@ def _retention() -> PhaseOutcome:
     now = timezone.now()
     run_steps(
         (
+            ("workspaces", partial(purge_workspaces, now)),
             ("trash", partial(purge_expired, now)),
             ("purge_warnings", partial(warn_before_purge, now)),
             *((entry.rows, partial(entry.run, now)) for entry in RETENTION),

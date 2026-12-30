@@ -80,6 +80,7 @@ def test_dispatch_command_modes(monkeypatch: pytest.MonkeyPatch) -> None:
     broker, purge, sweep = MagicMock(), MagicMock(), MagicMock()
     moment = datetime(2026, 11, 19, 3, 0, tzinfo=UTC)
     monkeypatch.setattr(command, "timezone", SimpleNamespace(now=lambda: moment))
+    monkeypatch.setattr(command, "purge_workspaces", MagicMock())
     monkeypatch.setattr(command, "purge_expired", purge)
     monkeypatch.setattr(command, "warn_before_purge", MagicMock())
     sweep.return_value = 0
@@ -271,6 +272,7 @@ def test_commands_handle_termination_and_restore_previous_handlers(
         call_command(command_name)
         instance.stop.assert_called_once()
     else:
+        monkeypatch.setattr(command, "purge_workspaces", MagicMock())
         monkeypatch.setattr(command, "purge_expired", terminate)
         monkeypatch.setattr(command, "warn_before_purge", MagicMock())
         monkeypatch.setattr(command, "RETENTION", ())
@@ -315,6 +317,7 @@ def test_dispatch_does_not_start_cycle_after_shutdown_requested(
 
     broker, purge = MagicMock(), MagicMock()
     monkeypatch.setattr(command, "make_broker", lambda: broker)
+    monkeypatch.setattr(command, "purge_workspaces", MagicMock())
     monkeypatch.setattr(command, "purge_expired", purge)
 
     def finish_registration(_: object) -> None:
@@ -358,6 +361,7 @@ def test_dispatch_repeats_after_poll_timeout_until_stop_requested(
     stub_actors(monkeypatch)
     monkeypatch.setattr(command, "RETENTION", ())
     for operation in (
+        "purge_workspaces",
         "purge_expired",
         "warn_before_purge",
         "publish_outbound_mail",

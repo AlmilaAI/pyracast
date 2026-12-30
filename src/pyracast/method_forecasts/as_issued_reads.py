@@ -2,6 +2,7 @@ from collections import defaultdict
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime, time, timedelta
+from itertools import groupby
 
 from pyracast.deletion_record import LiveScore
 from pyracast.epias import TIMEZONE as MARKET_ZONE
@@ -261,17 +262,19 @@ def live_score(plant: Plant, days: Collection[date], now: datetime) -> LiveScore
     before; null without a day. Read it before they are deleted."""
     if not days:
         return None
-    first, last = min(days), max(days)
-    candidates = span_candidates(plant.pk, first, last, now)
-    truth = span_truth(plant, first, last, now)
-    scored, errors = summed_errors(
-        [
+    decided: list[DecisionDay] = []
+    # A month at a time: a plant may have years of them.
+    for _month, together in groupby(sorted(days), key=lambda day: (day.year, day.month)):
+        month = list(together)
+        candidates = span_candidates(plant.pk, month[0], month[-1], now)
+        truth = span_truth(plant, month[0], month[-1], now)
+        decided += [
             _forecast_at_decision(
                 day_evidence(truth, day, None, {}), candidates, DECISIONS[-1], now
             )
-            for day in sorted(days)
+            for day in month
         ]
-    )
+    scored, errors = summed_errors(decided)
     return LiveScore(scored, errors.hours, round4(errors.absolute), round4(errors.metered))
 
 

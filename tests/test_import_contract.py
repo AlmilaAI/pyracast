@@ -64,7 +64,7 @@ LAYERS: tuple[tuple[str, ...], ...] = (
     ("market_rules", "weather_centres"),
     ("method_forecasts",),
     ("change_requests", "notifications", "outreach"),
-    ("trash", "plant_reset", "purge_warning", "retention", "erasure"),
+    ("trash", "plant_reset", "purge_warning", "retention", "erasure", "workspace_deletion"),
     ("orchestration",),
     ("http",),
     ("platform_admin",),

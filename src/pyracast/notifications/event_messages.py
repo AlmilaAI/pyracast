@@ -25,6 +25,7 @@ from pyracast.accounts.models import (
     OutboundMailError,
     OutboundMailKind,
     WorkspaceRole,
+    active_workspace,
 )
 from pyracast.change_requests.zero_price_hours import zero_price_hours
 from pyracast.method_forecasts.readiness import (
@@ -609,6 +610,7 @@ def _eligible_recipient(tenant_id: int, mail: OutboundMail) -> bool:
             .exists()
         )
     return Membership.objects.filter(
+        active_workspace("tenant__"),
         tenant_id=tenant_id,
         tenant__is_internal=False,
         user__is_active=True,

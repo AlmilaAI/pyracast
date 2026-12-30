@@ -182,7 +182,11 @@ def _lock_with_recipients(mail_id: int) -> OutreachMail | None:
 
 def _contact_belongs(contact: Contact, mail: OutreachMail) -> bool:
     if mail.of_workspace:
-        return mail.tenant_id is not None and contact.tenant_id == mail.tenant_id
+        return (
+            mail.tenant is not None
+            and mail.tenant.deleted_at is None
+            and contact.tenant_id == mail.tenant_id
+        )
     return contact.tenant_id is None and contact.firm_name == mail.firm_name
 
 
