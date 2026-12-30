@@ -11,6 +11,7 @@ import copy from "@/features/public-site/kupst-calculator.tr.json";
 import { countsConsumption } from "@/features/public-site/kupst-input";
 import { Article } from "../article";
 import { Ruler } from "../ruler";
+import { priceHandle } from "../money-scale";
 import { useCase } from "./case";
 import { chargeWithoutFloor, type View } from "./model";
 import shared from "../stage.module.css";
@@ -168,7 +169,10 @@ export function Sum() {
                         handle={{
                             at: dayAheadPrice,
                             name: "PTF (TL/MWh), sürükleyin",
-                            step: frame.priceTop / 200,
+                            ...priceHandle(
+                                rules.limits.priceFloor.value,
+                                rules.limits.priceCeiling.value,
+                            ),
                             label: {
                                 text: `PTF ${decimal(dayAheadPrice)}`,
                                 lane: "below",

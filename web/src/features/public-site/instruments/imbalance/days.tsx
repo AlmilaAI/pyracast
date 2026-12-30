@@ -29,9 +29,11 @@ function compare(prices: MarketHour[], start: string, book: MarketRuleBook) {
             { ...price, soldMwh: 1, producedMwh: 0, inGroup: false },
             imbalanceRules(book, price.direction, date)!,
         );
+        if (cost.short === null || cost.long === null) return [];
         return {
             ...price,
-            ...cost,
+            short: cost.short,
+            long: cost.long,
             date,
             side:
                 cost.short > cost.long
@@ -79,7 +81,11 @@ export function Days({
         () => compare(shown.prices, start, book),
         [shown, start, book],
     );
-    const index = days.findIndex((day) => day.date === date);
+    if (!days.length) return null;
+    const index = Math.max(
+        0,
+        days.findIndex((day) => day.date === date),
+    );
     const day = days[index]!;
     const top = scaleTop(Math.max(...days.map(({ most }) => most)), readyMoney);
 
@@ -90,8 +96,8 @@ export function Days({
     }
     async function calculate() {
         const { hour } = shown;
-        const known = await pricesOf(date);
-        act({ type: "day", day: date, prices: known, hour });
+        const known = await pricesOf(day.date);
+        act({ type: "day", day: day.date, prices: known, hour });
         document.getElementById("hesapla")!.scrollIntoView();
     }
 
@@ -161,13 +167,13 @@ export function Days({
                     min={0}
                     max={days.length - 1}
                     value={index}
-                    valueText={`${formatDay("tr", date)}, 1 MWh eksik ${lira(day.short)}, 1 MWh fazla ${lira(day.long)}`}
+                    valueText={`${formatDay("tr", day.date)}, 1 MWh eksik ${lira(day.short)}, 1 MWh fazla ${lira(day.long)}`}
                     onChange={(at) => pick(days[at]!.date)}
                 />
             </div>
             <div className={styles.day}>
                 <p>
-                    <strong>{formatDay("tr", date)}</strong>
+                    <strong>{formatDay("tr", day.date)}</strong>
                     <small>
                         PTF {decimal(day.dayAheadPrice)}, SMF{" "}
                         {energyPrice(day.systemMarginalPrice)}
