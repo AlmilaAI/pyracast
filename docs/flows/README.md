@@ -33,6 +33,7 @@ One guide per area: entry points, behaviour and invariants. Cross-area rules liv
 | | How are weather-centre public runs collected? | [weather-centres](weather-centres.md) |
 | | How do points extend earlier weather and retry bad replies? | [weather-extensions](weather-extensions.md) |
 | | How are past days estimated retrospectively? | [retrospective-values](retrospective-values.md) |
+| | How does one job calculate many past days? | [past-days-pass](past-days-pass.md) |
 | | Which forecast shows and what moved since the mail or the plan? | [forecast-and-comparison](forecast-and-comparison.md) |
 | | How are comparisons scored? | [comparison-scores](comparison-scores.md) |
 | | How are monthly imbalance and KÜPST error costs computed? | [error-cost](error-cost.md) |

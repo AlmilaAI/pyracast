@@ -10,9 +10,6 @@ stored weather and production records without calling external providers.
 - `src/pyracast/method_forecasts/retrospective_runtime.py`, `retrospective_swap.py`,
   `retrospective_throttle.py` — execution, atomic swap, contended-finish deferral
   ([background-processing.md](background-processing.md)) and throttling.
-- `src/pyracast/method_forecasts/past_days_pass.py`, `pass_work.py`,
-  `src/pyracast/shared_correction/pass_base.py`, `alike_hours.py` — one job over many days of a
-  request, and what those days share.
 - `src/pyracast/plants/present_version.py`, `src/pyracast/update_clock.py` (`past_days_rest`)
   — which live issue keeps or holds a day, and morning rest window.
 
@@ -44,22 +41,12 @@ stored weather and production records without calling external providers.
    (`forget_forecasts`). If anything else names it, the day is given up after its tries. If a
    live issue took a unit's slot since, the day is planned again; no day ends as saved or
    refused with rows of older versions left (`only_to_clear`).
-5. **One pass a request (`past_days_pass.py`):** a job goes from day to day, newest first, for up
-   to `LAST_START`. Each day is claimed and committed by itself, so a crash loses the day in hand
-   alone and a release waits for no other. Each claim gives way to live work; now and then the
-   pass looks for a file, a forecast update or a customer who comes first.
-6. **What the days share (`pass_work.py`, `alike_hours.py`):** all days of a request know the same
-   records, so its history is read once. An hourly result is taken over up to the first day
-   whose arrays hold another bit. The day's own centre runs are chosen for each day.
 
 ## Must hold
 
-- **A pass changes no figure**, input or digest. A new input of an hourly calculation belongs in
-  its `Read`; readings that cannot simply be cut shorter are read afresh (`_Meter.until`).
-- **Two requests never share**, and a pass holds one record of the plant, whatever its days.
 - **No work during morning rest:** no unit starts during `past_days_rest` (`update_clock.py`);
-  running units may finish. Units share the [background slot](background-processing.md) and
-  yield to live work without spending an attempt.
+  running units may finish. One job takes [many days](past-days-pass.md); each yields to live
+  work without spending an attempt.
 - **Version and scope boundaries:** estimates of versions
   [turned back from](../FORECAST_METHOD.md#versions), internal workspaces and plants resting on
   withdrawn weather wait for platform administrators.
