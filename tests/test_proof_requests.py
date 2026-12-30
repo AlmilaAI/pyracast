@@ -2,6 +2,7 @@ import hashlib
 import json
 import re
 import time
+from copy import copy
 from datetime import UTC, date, datetime, timedelta
 from functools import partial
 from typing import Any
@@ -10,7 +11,7 @@ import pytest
 from allauth.account.models import EmailAddress
 from django.contrib.auth.models import User
 from django.core.cache import caches
-from django.db import IntegrityError, transaction
+from django.db import IntegrityError, connection, transaction
 from django.test import Client
 from django.utils import timezone
 
@@ -23,6 +24,11 @@ from pyracast.errors import DomainError, ErrorCode
 from pyracast.metering.directory_models import DirectoryScope
 from pyracast.outreach import proof_release
 from pyracast.outreach.models import ProofRequest
+from pyracast.outreach.proof_lifecycle import (
+    erase_proof,
+    expire_elapsed_proof_links,
+    trim_expired_proof_payloads,
+)
 from pyracast.outreach.proof_preview import Selection
 from pyracast.outreach.proof_release import Action, Authority, review_request
 from pyracast.outreach.waiting import Task, waiting_lines
@@ -30,6 +36,7 @@ from pyracast.regions.models import Region
 from pyracast.retention import RETENTION
 from tests.support.account_sessions import capture_security_events
 from tests.support.api import verified_admin
+from tests.support.budgets import captured_statements
 from tests.support.compared_month import (
     DAYS,
     OCTOBER,
@@ -39,7 +46,13 @@ from tests.support.compared_month import (
     record_settlement_receipt,
     team_member,
 )
-from tests.support.concurrency import behind_held_statement, behind_open_transaction, paused_in
+from tests.support.concurrency import (
+    behind_held_statement,
+    behind_open_transaction,
+    paused_in,
+    row_locked_elsewhere,
+    short_lock_timeout,
+)
 from tests.support.domain import make_system
 from tests.support.market_directory import hold_directory
 from tests.support.plant_operations import make_plant
@@ -619,6 +632,106 @@ def test_a_plant_purge_keeps_a_request_that_moved_to_another_plant(
     assert row.plant_id == other.pk
 
 
+@pytest.fixture
+def releases(measured: ComparedPlant) -> tuple[ProofRequest, ProofRequest]:
+    recheck(measured)
+    console = operator()
+
+    def release(days: int) -> ProofRequest:
+        row = submit()
+        data = release_data(console, row, measured) | {"ttl_days": days}
+        link(console.post(path(row) + "release/", data))
+        row.refresh_from_db()
+        return row
+
+    first, second = release(30), release(7)
+    assert first.pk < second.pk
+    return first, second
+
+
+def test_plant_purge_locks_requests_in_account_erasure_order(
+    measured: ComparedPlant, releases: tuple[ProofRequest, ProofRequest]
+) -> None:
+    system = measured.read.system
+    trash.trash_region(Member(system.member), system.tenant.pk, system.region.pk)
+    with captured_statements() as statements:
+        purge_trashed_region()
+    for row in releases:
+        row.refresh_from_db()
+        assert row.plant_id is None
+    assert_request_lock_order(statements)
+
+
+def assert_request_lock_order(statements: list[str]) -> None:
+    locks = [sql for sql in statements if "outreach_proofrequest" in sql and "FOR UPDATE" in sql]
+    assert locks
+    for sql in locks:
+        assert re.search(r'ORDER BY (?:1|"outreach_proofrequest"\."id") ASC', sql), sql
+
+
+@pytest.mark.parametrize("payload", [False, True])
+def test_sweep_skips_held_request_and_retries_it(
+    releases: tuple[ProofRequest, ProofRequest], payload: bool
+) -> None:
+    held, free = releases
+    cutoff = NOW + timedelta(days=30)
+    if payload:
+        assert expire_elapsed_proof_links(cutoff, 2) == 2
+    run = trim_expired_proof_payloads if payload else expire_elapsed_proof_links
+    with row_locked_elsewhere(ProofRequest, held.pk), short_lock_timeout():
+        with captured_statements() as statements:
+            assert run(cutoff, 2) == 1
+        assert_request_lock_order(statements)
+        held.refresh_from_db()
+        free.refresh_from_db()
+        assert held.revision + 1 == free.revision
+        assert (held.released_payload if payload else held.token_hash) is not None
+        assert (free.released_payload if payload else free.token_hash) is None
+    assert run(cutoff, 2) == 1
+    assert run(cutoff, 2) == 0
+
+
+@pytest.mark.parametrize("payload", [False, True])
+def test_sweep_skips_both_sides_of_a_blocked_erasure(
+    releases: tuple[ProofRequest, ProofRequest], payload: bool
+) -> None:
+    first, second = releases
+    requester = User.objects.create_user("departing", email=first.requester_email)
+    cutoff = NOW + timedelta(days=30)
+    if payload:
+        assert expire_elapsed_proof_links(cutoff, 2) == 2
+    run = trim_expired_proof_payloads if payload else expire_elapsed_proof_links
+
+    def sweep_while_erasing() -> None:
+        with short_lock_timeout():
+            assert run(cutoff, 2) == 0
+
+    _, erased = behind_open_transaction(
+        lambda: ProofRequest.objects.select_for_update().get(pk=second.pk),
+        lambda: erase_account(requester.pk, execute=True),
+        expect_waiter="blocks",
+        before_release=sweep_while_erasing,
+    )
+    assert erased.changes["outreach.ProofRequest"] == 2
+
+
+def test_idle_payload_check_skips_erased_history(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(timezone, "now", lambda: NOW)
+    row = submit()
+    erase_proof(row, NOW, reason="retention")
+    row.pk = None
+    ProofRequest.objects.bulk_create(copy(row) for _ in range(4999))
+    with connection.cursor() as cursor:
+        cursor.execute("ANALYZE outreach_proofrequest")
+        with captured_statements() as statements:
+            assert trim_expired_proof_payloads(NOW, 500) == 0
+        [query] = statements
+        cursor.execute(f"EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) {query}")
+        [[[result]]] = cursor.fetchall()
+    plan = result["Plan"]
+    assert plan["Shared Hit Blocks"] + plan["Shared Read Blocks"] < 10, plan
+
+
 def sweep(now: datetime) -> None:
     for entry in RETENTION:
         if "proof" in entry.rows:
@@ -639,7 +752,7 @@ def test_overlapping_sweeps_expire_and_trim_each_release_only_once(measured: Com
     ):
         entry = next(entry for entry in RETENTION if entry.rows == name)
         run = partial(entry.run, when)
-        assert behind_open_transaction(run, run, expect_waiter="blocks") == (1, 0)
+        assert behind_open_transaction(run, run, expect_waiter="returns") == (1, 0)
     row.refresh_from_db()
     assert row.revision == revision + 2
     assert row.token_hash is row.released_payload is None
@@ -748,12 +861,14 @@ def test_waiting_returns_when_settlement_advances(monkeypatch: pytest.MonkeyPatc
     assert (period.first_day, period.last_day) == (date(2027, 1, 1), date(2027, 1, 31))
 
 
+@pytest.mark.parametrize("last_day", ["2027-01-30", "2027-01-31"])
 def test_waiting_for_an_unsettled_month_returns_when_it_settles(
     monkeypatch: pytest.MonkeyPatch,
+    last_day: str,
 ) -> None:
     now = datetime(2027, 2, 5, 8, tzinfo=UTC)
     monkeypatch.setattr(timezone, "now", lambda: now)
-    january = {"plant_id": "", "first_day": "2027-01-01", "last_day": "2027-01-31"}
+    january = {"plant_id": "", "first_day": "2027-01-01", "last_day": last_day}
     row = submit()
 
     def wait(revision: int) -> None:

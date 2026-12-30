@@ -34,10 +34,7 @@ def proof_queue(today: date) -> QuerySet[QueuedRequest]:
     if not isinstance(month, PackRefusal) and not isinstance(calendar, PackRefusal):
         label = month[0].strftime("%Y-%m")
         settled_at = datetime.combine(calendar.review_on, time(), TIMEZONE)
-        # A request may also have been told to wait for this very month before it settled.
-        waiting &= Q(period_last_day__lt=month[1]) | Q(
-            period_last_day=month[1], verified_at__lt=settled_at
-        )
+        waiting &= Q(period_last_day__lte=month[1], verified_at__lt=settled_at)
     return ProofRequest.objects.annotate(
         needs_reply=Q(status__in=(Status.SUBMITTED, Status.VERIFIED)) | waiting,
         settled_month=Value(label),
@@ -68,21 +65,30 @@ def erase_proof(
     )
 
 
+def _update_due(due: QuerySet[ProofRequest], limit: int, **changes: object) -> int:
+    if not due.exists():
+        return 0
+    with transaction.atomic():
+        ids = list(
+            due.select_for_update(skip_locked=True)
+            .order_by("pk")
+            .values_list("pk", flat=True)[:limit]
+        )
+        if not ids:
+            return 0
+        return ProofRequest.objects.filter(pk__in=ids).update(revision=F("revision") + 1, **changes)
+
+
 def expire_elapsed_proof_links(cutoff: datetime, limit: int) -> int:
     due = ProofRequest.objects.filter(token_hash__isnull=False, expires_at__lte=cutoff)
-    ids = due.order_by("expires_at", "pk").values("pk")[:limit]
-    # The outer predicate is checked again if a concurrent release held the row lock.
-    return due.filter(pk__in=ids).update(
-        token_hash=None, status=Status.EXPIRED, revision=F("revision") + 1
-    )
+    return _update_due(due, limit, token_hash=None, status=Status.EXPIRED)
 
 
 def trim_expired_proof_payloads(cutoff: datetime, limit: int) -> int:
     due = ProofRequest.objects.alias(closed=Coalesce("revoked_at", "expires_at")).filter(
-        status=Status.EXPIRED, released_payload__isnull=False, closed__lte=cutoff
+        erased_at=None, status=Status.EXPIRED, released_payload__isnull=False, closed__lte=cutoff
     )
-    ids = due.order_by("closed", "pk").values("pk")[:limit]
-    return due.filter(pk__in=ids).update(released_payload=None, revision=F("revision") + 1)
+    return _update_due(due, limit, released_payload=None)
 
 
 def erase_closed_proof_requests(cutoff: datetime, limit: int, *, closed_period: timedelta) -> int:
