@@ -33,6 +33,8 @@ PYRACAST_OPENMETEO_API_KEY = os.environ.get("PYRACAST_OPENMETEO_API_KEY", "").st
 PYRACAST_MARKET_RULES_DIR = os.environ.get("PYRACAST_MARKET_RULES_DIR", "")
 # For which plants the stops at low prices of past days are entered: "", "measured" or "all".
 PYRACAST_PRICE_STOP_PAST = os.environ.get("PYRACAST_PRICE_STOP_PAST", "")
+if PYRACAST_PRICE_STOP_PAST not in {"", "measured", "all"}:
+    raise ImproperlyConfigured("PYRACAST_PRICE_STOP_PAST must be empty, measured or all.")
 PYRACAST_RABBITMQ_URL = os.environ.get("PYRACAST_RABBITMQ_URL", "")
 
 SECRET_KEY = os.environ.get("PYRACAST_SECRET_KEY", "")
