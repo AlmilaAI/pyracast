@@ -905,7 +905,9 @@ def cost_basis(days: Sequence[DayErrorCost], group: ErrorCostGroup) -> Productio
     basis: ProductionBasis = "none"
     for day in days:
         for hour in day.hours:
-            if hour.group == group:
+            if hour.group == group and (
+                group != "no_forecast" or hour.plan_imbalance_tl is not None
+            ):
                 if hour.provisional_production or not hour.settled_production:
                     return "provisional"
                 basis = "settled"
@@ -927,11 +929,7 @@ def billed_for(
             continue
         previous = result[-1] if result else None
         start = day.date
-        if (
-            previous
-            and previous.to_day >= current.from_day
-            and day.date - previous.to_day == timedelta(days=1)
-        ):
+        if previous and previous.to_day >= current.from_day:
             start = result.pop().from_day
         result.append(BillingSegment(current.seller, current.seller_other, start, day.date))
     return result

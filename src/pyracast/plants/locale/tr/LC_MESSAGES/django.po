@@ -32,9 +32,6 @@ msgstr[1] "%(days)d gün"
 msgid "%(days)d of %(requested)d days"
 msgstr "%(days)d/%(requested)d gün"
 
-msgid "%(from_day)s–%(to_day)s: %(seller)s"
-msgstr "%(from_day)s–%(to_day)s: %(seller)s"
-
 msgid ""
 "%(from_day)s–%(to_day)s: with %(count)d or more fault entries, deviation "
 "charge rises by %(percent)d%%"
@@ -62,6 +59,9 @@ msgstr "%(side)s saat başına %(gap)s MWh daha yakın."
 
 msgid "%(side)s is closer by %(gap)s MWh."
 msgstr "%(side)s %(gap)s MWh daha yakın."
+
+msgid "%(span)s: %(seller)s"
+msgstr "%(span)s: %(seller)s"
 
 msgid "(+%(count)d tied)"
 msgstr "(+%(count)d eşit)"

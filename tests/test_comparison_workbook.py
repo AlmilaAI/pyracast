@@ -1538,10 +1538,16 @@ def test_comparison_links_each_signed_peak_to_the_same_scored_cell(
         try:
             daily, hourly, about = book.worksheets
             assert _about_facts(about)[result] == daily["D2"].value == text
-            assert [cell.hyperlink.location for cell in daily[2] if cell.hyperlink] == [
-                f"'{sheet}'!F5",
-                f"'{sheet}'!H6",
-            ]
+            forecast, plan = [cell for cell in daily[2] if cell.hyperlink]
+            assert forecast.hyperlink is not None
+            assert forecast.hyperlink.location == f"'{sheet}'!F5"
+            assert plan.hyperlink is not None
+            assert plan.hyperlink.location == f"'{sheet}'!H6"
+            assert forecast.alignment.indent == 1
+            assert plan.alignment.indent == 0
+            for cell in (forecast, plan):
+                assert cell.alignment.vertical == "top"
+                assert cell.alignment.wrap_text
             assert (hourly["F5"].value, hourly["H5"].value, hourly["H6"].value) == (-3, -4, -5)
         finally:
             book.close()
@@ -1589,3 +1595,26 @@ def test_zero_only_forecast_has_no_target_and_plan_keeps_the_negative_peak(
     assert day["worst_plan"] == {"start": peak["start"], "ties": 0}
     assert day["evidence"]["gap_mwh"] == 22
     assert day["lower_error"] == "forecast"
+
+
+@pytest.mark.django_db(transaction=True)
+def test_download_groups_large_verdict_and_peak_amounts(series_reads: SeriesReads) -> None:
+    read = series_reads
+    mapping = official_mapping(read, MeasurementBasis.NET_EXPORT)
+    read.meter(-1, 0)
+    read.issue(-1, issued_at=plan_day_start(read, -1) - 14 * HOUR, power_mw=0)
+    official_day(read, mapping, -1, energy={12: Decimal("1111.11")})
+    for lang, gap in (("en", "1,111.11"), ("tr", "1.111,11")):
+        response = read.client.get(
+            read.path("performance/export"), headers={"Accept-Language": lang}
+        )
+        book = load_workbook(BytesIO(response.content))
+        try:
+            daily, _, about = book.worksheets
+            assert gap in str(daily["D2"].value)
+            label = "Result" if lang == "en" else "Sonuç"
+            assert _about_facts(about)[label] == daily["D2"].value
+            [link] = [c for c in daily[2] if c.hyperlink]
+            assert f"\u2212{gap}0 MWh" in str(link.value)
+        finally:
+            book.close()

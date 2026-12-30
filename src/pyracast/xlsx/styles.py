@@ -89,10 +89,15 @@ class StyleRegistry:
             {"num_format": TEXT_FORMAT, **_layout(align, indent, wrap=True)},
         )
 
-    def link(self) -> Any:
+    def link(self, *, align: str, indent: int) -> Any:
         return self._get(
-            ("link",),
-            {"num_format": TEXT_FORMAT, "underline": 1, "font_color": HEADER_BG, "text_wrap": True},
+            ("link", align, indent),
+            {
+                "num_format": TEXT_FORMAT,
+                "underline": 1,
+                "font_color": HEADER_BG,
+                **_layout(align, indent, wrap=True),
+            },
         )
 
     def number(

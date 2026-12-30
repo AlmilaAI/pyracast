@@ -122,17 +122,15 @@ def _seller_label(segment: BillingSegment) -> str:
 def _billing_text(segments: Sequence[BillingSegment]) -> str:
     if len({(s.seller, s.seller_other) for s in segments}) == 1:
         segments = segments[:1]
-    parts = [
-        _("%(from_day)s–%(to_day)s: %(seller)s")  # noqa: RUF001
-        % {
-            "from_day": segment.from_day.isoformat(),
-            "to_day": segment.to_day.isoformat(),
-            "seller": _seller_label(segment),
-        }
-        if len(segments) > 1
-        else _seller_label(segment)
-        for segment in segments
-    ]
+    parts = []
+    for segment in segments:
+        label = _seller_label(segment)
+        if len(segments) > 1:
+            span = segment.from_day.isoformat()
+            if segment.from_day != segment.to_day:
+                span += f"\u2013{segment.to_day.isoformat()}"
+            label = _("%(span)s: %(seller)s") % {"span": span, "seller": label}
+        parts.append(label)
     if any(segment.seller == "self" for segment in segments):
         parts.append(
             _(

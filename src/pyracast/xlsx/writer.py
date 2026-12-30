@@ -143,7 +143,7 @@ def _write_cell(
             row,
             col,
             f"internal:{_sheet_ref(cell.sheet)}!{address}",
-            styles.link(),
+            styles.link(align=align, indent=indent),
             sanitize_text(cell.value),
         )
         return

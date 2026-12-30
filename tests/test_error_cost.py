@@ -796,7 +796,7 @@ def test_2027_non_final_unpublished_plan_and_2028_quarter_hour(
     read = series_reads
     _seed_licensed_regime(read)
 
-    fake_2027 = datetime(2027, 1, 3, 10, tzinfo=UTC)
+    fake_2027 = datetime(2027, 1, 4, 10, tzinfo=UTC)
     monkeypatch.setattr("pyracast.plants.error_cost_month.timezone.now", lambda: fake_2027)
     monkeypatch.setattr("pyracast.plants.performance.timezone.now", lambda: fake_2027)
     jan1 = date(2027, 1, 1)
@@ -826,6 +826,17 @@ def test_2027_non_final_unpublished_plan_and_2028_quarter_hour(
     await_official_schedule_publication(
         unpub_job, now=fake_2027, partial=False, competing=(), expect_next=None
     )
+    jan2 = date(2027, 1, 2)
+    jan2_job = OfficialScheduleJob.objects.create(
+        mapping=bad_mapping,
+        target_date=jan2,
+        available_at=datetime.combine(jan2, time(16, 0), MARKET_ZONE).astimezone(UTC),
+    )
+    await_official_schedule_publication(
+        jan2_job, now=fake_2027, partial=False, competing=(), expect_next=None
+    )
+    _seed_market_day(jan2, ptf=Decimal("2000"), smf=Decimal("2500"))
+    read.meter((jan2 - local_day(0)).days, energy_mwh=9)
     res_2027 = read.client.get(read.path("error-cost"), {"month": "2027-01"})
     assert res_2027.status_code == 200
     body_2027 = res_2027.json()
@@ -834,6 +845,11 @@ def test_2027_non_final_unpublished_plan_and_2028_quarter_hour(
     assert body_2027["compared_plan"] is None
     assert body_2027["compared_forecast"] is not None
     assert body_2027["compared_difference"] is None
+    unpriced = next(row for row in body_2027["days"] if row["date"] == jan2.isoformat())
+    assert unpriced["no_forecast_hours"] > 0
+    assert body_2027["no_forecast_plan"] is None
+    assert body_2027["excluded_billing"] == []
+    assert body_2027["excluded_basis"] == unpriced["excluded_basis"] == "none"
 
     # Published 2027 plan with incompatible measurement basis must NOT claim unpublished!
     official_day(read, bad_mapping, (jan1 - local_day(0)).days, energy=dict.fromkeys(range(24), 10))
@@ -1625,3 +1641,43 @@ def test_only_priced_hours_in_each_group_supply_its_seller_and_output(
         assert list(facts).index("Who is billed") < list(facts).index("Forecast imbalance (TL)")
     finally:
         book.close()
+
+
+@pytest.mark.django_db(transaction=True)
+def test_billing_spans_follow_seller_changes_across_unpriced_dates(
+    series_reads: SeriesReads,
+) -> None:
+    read = series_reads
+    _seed_licensed_regime(
+        read,
+        seller=SellerKind.AGGREGATOR,
+        second_row=RegimeRow(
+            entry=2,
+            first_day=local_day(-14),
+            licence_kind=LicenceKind.LICENSED,
+            seller=SellerKind.SELF,
+            scheme=SchemeKind.MARKET,
+        ),
+    )
+    mapping = official_mapping(read, MeasurementBasis.NET_EXPORT, first_offset=-45)
+    left, right, last = [_seed_day_data(read, mapping, i).isoformat() for i in (-24, -20, -10)]
+    query = {"month": "2026-10"}
+    body = read.read("error-cost", **query)
+    assert [(s["seller"], s["from_day"], s["to_day"]) for s in body["compared_billing"]] == [
+        ("aggregator", left, right),
+        ("self", last, last),
+    ]
+    for lang, company in (("en", "your company"), ("tr", "firmanız")):  # noqa: RUF001
+        response = read.client.get(
+            read.path("error-cost/export"), query, headers={"Accept-Language": lang}
+        )
+        book = load_workbook(BytesIO(response.content))
+        try:
+            label = "Who is billed" if lang == "en" else "Tutar kime yaz\u0131l\u0131r"
+            facts = {str(row[0]): row[1] for row in book.worksheets[-1].values}
+            billing = str(facts[label])
+            assert f"{left}\u2013{right}" in billing
+            assert f"{last}: {company}" in billing
+            assert f"{last}\u2013{last}" not in billing
+        finally:
+            book.close()

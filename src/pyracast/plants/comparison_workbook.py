@@ -307,7 +307,9 @@ def _verdict(
     return template % {
         "side": _("Forecast") if score.lower_error == "forecast" else "KGÜP",
         "gap": number_format(
-            gap, decimal_pos=units.summary_decimals + (3 if units.scale == 1000 else 0)
+            gap,
+            force_grouping=True,
+            decimal_pos=units.summary_decimals + (3 if units.scale == 1000 else 0),
         ),
     }
 
@@ -332,7 +334,9 @@ def _jump(
     if isinstance(clock, TimeCell) and clock.utc_offset:
         label += f" ({clock.utc_offset})"
     sign = "+" if target.difference > 0 else "\u2212"
-    value = number_format(abs(target.difference) * units.scale, decimal_pos=units.hourly_decimals)
+    value = number_format(
+        abs(target.difference) * units.scale, decimal_pos=units.hourly_decimals, force_grouping=True
+    )
     label += f" · {sign}{value} {units.energy}"
     if target.ties:
         label += " " + _("(+%(count)d tied)") % {"count": target.ties}
