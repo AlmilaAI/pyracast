@@ -288,7 +288,7 @@ FIELD_ERRORS: list[tuple[dict[str, Any], str]] = [
     ({"name": "Plant\x00A"}, "name"),
     ({"inverter_capacity_mw": INF}, "inverter_capacity_mw"),
     ({"measurement_basis": "dc"}, "measurement_basis"),
-    ({"mounting_type": "dual_axis"}, "mounting_type"),
+    ({"mounting_type": "single_axis"}, "mounting_type"),
     ({"mounting_type": "unknown"}, "mounting_type"),
 ]
 

@@ -134,6 +134,15 @@ class OtherGenerationSpec:
 
 
 def assumed_array_for_mounting(mounting_type: str) -> CapacityArray:
+    if mounting_type == MountingType.DUAL_AXIS:
+        return CapacityArray(
+            dc_share=SHARE_ONE,
+            placement=ArrayPlacement.GROUND,
+            mount=MountKind.DUAL_AXIS,
+            gamma_pdc=DEFAULT_TRACKER.gamma_pdc,
+            thermal_class=ThermalClass.FREESTANDING,
+            provenance={"placement": "assumed", "gamma_pdc": "assumed", "thermal_class": "assumed"},
+        )
     if mounting_type == MountingType.TRACKING:
         mount = DEFAULT_TRACKER_MOUNT
         return CapacityArray(

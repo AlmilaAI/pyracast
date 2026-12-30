@@ -16,7 +16,8 @@ export type DraftStep =
     "find" | "found" | "where" | "mount" | "licence" | "size" | "review";
 export type PowerUnit = "kW" | "MW";
 
-export type MountCardValue = "roof" | "ground_fixed" | "tracker" | "other";
+export type MountCardValue =
+    "roof" | "ground_fixed" | "tracker" | "dual_axis" | "other";
 export type PanelDirectionValue =
     | "south"
     | "south_east"

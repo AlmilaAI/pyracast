@@ -45,7 +45,7 @@ from pyracast.shared_correction.old_readings import at_age, last_reading
 
 from . import issue, past_codec
 from .assemble import WeatherSelection, history_digest
-from .calculation import Calculation
+from .calculation import Calculation, shared_fit_applies
 from .gate import horizons
 from .inputs import (
     DayCalculations,
@@ -667,6 +667,11 @@ class Trial:
         cutoff: datetime,
     ) -> tuple[DayCalculations, dict[date, Candidate]]:
         work = DayCalculations()
+        asked = tuple(
+            day for day in asked if shared_fit_applies(prepared.plant.layouts_by_date, day)
+        )
+        if not asked:
+            return work, {}
         known = datetime.fromisoformat(cast(str, prepared.manifest["as_of"]))
         state = self._resolve_state(site.facts.plant_id)
         selected_by_day = {day: for_target(prepared, day) for day in asked}

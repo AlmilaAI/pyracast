@@ -14,7 +14,7 @@ from django.core.management.base import CommandError
 from django.db import connection
 from django.test.utils import CaptureQueriesContext
 
-from pyracast.forecast_method.contract import Member
+from pyracast.forecast_method.contract import DualAxisMount, Member
 from pyracast.hosted_weather.models import HostedRun
 from pyracast.incidents.models import IncidentRevision
 from pyracast.metering.models import EpiasConnection, EpiasSnapshot
@@ -1228,8 +1228,11 @@ def test_the_report_names_no_customer(replay: ReplayPlant) -> None:
     assert not {"name", "latitude", "longitude", "site"} & set(keys(document))
 
 
+@pytest.mark.parametrize("dual", [False, True])
 def test_the_released_method_reproduces_its_stored_rows_through_postgresql(
     replay: ReplayPlant,
+    *,
+    dual: bool,
 ) -> None:
     from pyracast.forecast_method.contract import Site
     from pyracast.method_forecasts import issue
@@ -1242,6 +1245,13 @@ def test_the_released_method_reproduces_its_stored_rows_through_postgresql(
 
     targets = (date(2026, 11, 30), date(2026, 12, 1))
     inputs = fixed_weather_inputs(targets, 395, Site(39, 35, 1000), "Europe/Istanbul")
+    if dual:
+        (layout,) = inputs.plant.layouts_by_date
+        (array,) = layout.arrays
+        following = replace(
+            layout, first_day=targets[1], arrays=(replace(array, mount=DualAxisMount()),)
+        )
+        inputs = replace(inputs, plant=replace(inputs.plant, layouts_by_date=(layout, following)))
     site = WeatherSite(
         inputs.plant,
         replay.facts,
@@ -1269,6 +1279,10 @@ def test_the_released_method_reproduces_its_stored_rows_through_postgresql(
     assert [(row.target_date, row.version) for row in stored] == [
         (target, "open-blend-v7") for target in targets
     ]
+    if dual:
+        assert stored[1].diagnostics["correction_withheld"] == "dual_axis"
+        assert "centre_runs" not in stored[1].inputs
+        assert stored[0].diagnostics.get("correction_withheld") != "dual_axis"
     for row in stored:
         replayed = run_arm(row.version, prepared, site, row.target_date)
         assert replayed.day is not None, replayed.error

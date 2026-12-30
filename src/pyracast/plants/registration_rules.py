@@ -72,7 +72,8 @@ OVERRIDE_FIELD_INVALID = _("Enter a valid array override.")
 class MountCard(models.TextChoices):
     ROOF = "roof", _("On a roof")
     GROUND_FIXED = "ground_fixed", _("On land, fixed")
-    TRACKER = "tracker", _("On land, sun-tracking")
+    TRACKER = "tracker", _("Single-axis tracker")
+    DUAL_AXIS = "dual_axis", _("Dual-axis tracker")
     OTHER = "other", _("Something else")
 
 
@@ -492,7 +493,7 @@ def build_registration(  # noqa: C901
             if answers.mount_card == MountCard.ROOF
             else prefill_ground_fixed(answers.direction, latitude)
         )
-    elif answers.mount_card == MountCard.TRACKER:
+    elif answers.mount_card in (MountCard.TRACKER, MountCard.DUAL_AXIS):
         if answers.direction is not None:
             raise DomainError(
                 ErrorCode.INVALID_REQUEST, DIRECTION_NOT_APPLICABLE, field="direction"
@@ -505,7 +506,11 @@ def build_registration(  # noqa: C901
             raise DomainError(
                 ErrorCode.INVALID_REQUEST, OVERRIDES_NOT_ALLOWED, field="array_overrides"
             )
-        base_arrays = prefill_tracker(latitude)
+        base_arrays = (
+            prefill_tracker(latitude)
+            if answers.mount_card == MountCard.TRACKER
+            else (assumed_array_for_mounting(MountingType.DUAL_AXIS),)
+        )
     else:
         if answers.direction is not None:
             raise DomainError(

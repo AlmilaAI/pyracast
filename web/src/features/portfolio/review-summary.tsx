@@ -411,7 +411,7 @@ export function ReviewSummary({
     const powerQuestionLabel = rowLabels.permitted_power;
 
     const shownData = preview.data;
-    const technicalAssumptions = useTechnicalAssumptions(shownData?.arrays[0]);
+    const technicalAssumptions = useTechnicalAssumptions(shownData);
     const directions = shownData?.directions ?? [];
     function directionAt(azimuth: number | null) {
         return (

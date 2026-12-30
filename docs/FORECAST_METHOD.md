@@ -1,6 +1,6 @@
 # The forecast method
 
-Hourly generation estimates from Open-Meteo models, free weather-centre runs (ECMWF ensemble, Met Office UKMO, Google WeatherNext 3) and plant meter readings. Issuance timing: [forecast issuance](flows/forecast-issuance.md).
+[Issuance timing](flows/forecast-issuance.md) · [Weather centres](flows/weather-centres.md)
 
 ## Where
 
@@ -14,7 +14,7 @@ Hourly generation estimates from Open-Meteo models, free weather-centre runs (EC
 ## Conventions
 
 - Pure and deterministic: no clock or Pyracast imports in `src/pyracast/forecast_method/`. Only changes altering released figures require a new version; past issues keep theirs.
-- Dated layouts (`pyracast.forecast_method.contract.DatedLayout`) support fixed and horizontal single-axis arrays (`pyracast.forecast_method.contract.PanelArray`); others receive [one refusal status](flows/forecast-issuance.md).
+- Dated layouts (`pyracast.forecast_method.contract.DatedLayout`) support fixed, horizontal single-axis and dual-axis arrays. Other mounts [refuse issuance](flows/forecast-issuance.md).
 - Days follow plant local time (23- and 25-hour DST days). Readings keep 15/30/60-min intervals; calculation is hourly; plant settings set delivery interval and contracts set market periods.
 - Historical DC reflects in-service equipment (`pyracast.incidents.capacity_in_service`). Forecast whole plant [then apply losses](#a-part-of-the-plant-out). On net export, exclude hours overlapping a grid limit (even with positive production) while keeping readings for age. Exclude full stops (planned ones only when production is zero).
 - After resumption, exclude unrecorded [proven stops](flows/full-stops.md) and adjacent dim hours unless storage/another source feeds the meter (`src/pyracast/method_forecasts/standing_hours.py`). Confirmed false zeros exclude immediately and trigger recomputation; positive revisions count.
@@ -24,11 +24,11 @@ Hourly generation estimates from Open-Meteo models, free weather-centre runs (EC
 
 ## Levels and blend
 
-- Each model fits its own level against meter energy and combines with equal weights; hours need >= `pyracast.forecast_method.blend.MIN_MEMBERS` models.
+- Fit each model against meter energy. Blend ≥`pyracast.forecast_method.blend.MIN_MEMBERS` models equally.
 - Day D uses meter readings through D − `pyracast.forecast_method.levels.METER_LAG_DAYS` and their fitted level.
 - Readings near export cap (`pyracast.forecast_method.analog.PLATEAU_SHARE`) count as capped.
-- After model replacement with too few levels, a day may fall back to original models if they meet history thresholds.
-- Issued days record hours after each stage (`pyracast.forecast_method.contract.DayStages`) best-effort (stage persistence errors never block issuance).
+- If replacements lack levels, eligible original models can serve.
+- Saving hourly `pyracast.forecast_method.contract.DayStages` never blocks issuance.
 
 ## A part of the plant out
 
@@ -41,9 +41,9 @@ For whole-plant forecast `W` and uncapped base steps `u`, let `B = mean(min(u, c
 
 ## Versions
 
-From counted day 7, `open-blend-v7` (`src/pyracast/shared_correction/`) issues every day. On failure or withheld live day, `pyracast.method_forecasts.issue.SERVED` falls back to `open-blend-v6`, then uncorrected base. Withheld past days keep base; retry budgets live in `src/pyracast/background/retry_policy.py` (`RETROSPECTIVE_UNIT`: 3 total attempts; `METHOD_ISSUE`: 5 total attempts for live slot jobs).
+From counted day 7, `open-blend-v7` serves eligible layouts. For shared fits, on failure or withholding, `pyracast.method_forecasts.issue.SERVED` falls back to `open-blend-v6`, then uncorrected base. Withheld past days keep base; retry budgets live in `src/pyracast/background/retry_policy.py` (`RETROSPECTIVE_UNIT`: 3 total attempts; `METHOD_ISSUE`: 5 total attempts for live slot jobs).
 
-- For `open-blend-v7`, day+2 (beyond [weather-centre runs](flows/weather-centres.md)) corrects without a centre run; `open-blend-v6` and earlier days need ECMWF ensemble or Met Office (`src/pyracast/shared_correction/centre_base.py`).
+- Only v7 day+2 corrects without ECMWF ensemble or Met Office (`src/pyracast/shared_correction/centre_base.py`).
 - Issues freeze fits (with `K` and old-reading share) or base for replay; unanswerable updates fall through `SERVED`. Diagnostics mark base fallbacks (`correction_withheld`) and live days primary may still answer (`reserve_for`).
 - Roll back via `PRESENT_VERSION` (`src/pyracast/plants/present_version.py`), which heads `SERVED`. Later versions/fits update on power change or admin [past renewal](flows/retrospective-values.md).
 - Base = mean of full-record and recent (`pyracast.shared_correction.repaired_base.RECENT_DAYS`) single-step runs (levels included), falling back to full record if the recent run is unavailable (day counts with >=3 usable daylight hours across >=2 models; first level applies before its day). Analog uses 1/8 of record (30–300 neighbours); below `pyracast.shared_correction.repaired_base.MIN_SIMILAR_HOURS` the levelled blend issues; only days lacking two models or two levels refuse.
@@ -59,8 +59,14 @@ From counted day 7, `open-blend-v7` (`src/pyracast/shared_correction/`) issues e
 
 - GHI, DNI and DHI are hourly means (W/m²); temperature and wind are end-of-hour instants held across the hour. Missing wind defaults to 1 m/s; any other missing input blanks the hour.
 - Sun position evaluates at six 10-minute midpoints/hour; clear-sky profile shapes GHI/DNI, beam cuts below true horizon and diffuse closes the sum.
-- Each array computes plane, cell temperature and DC power from its own module/thermal values while its layout applies, summed per 10-minute substep before levels and cap.
+- Sum array DC powers at each midpoint before levels and cap, using individual geometry and thermal properties.
 - Fixed planes hold orientation at night; trackers lie flat and backtrack only when declared; fixed-row self-shading is unmodelled. Rotation/transposition use apparent zenith; power floors at zero.
 - Cell heating uses effective irradiance after optical losses; negative wind is refused when heat loss depends on wind.
-- At issuance, `src/pyracast/forecast_method/quarters.py` splits each issued hour into four `"15"` quarters by uncapped 5-minute clear-sky share, capping at in-service limit and redistributing excess so quarters sum exactly to the hour.
+- `src/pyracast/forecast_method/quarters.py` splits hours by uncapped 5-minute clear-sky share, redistributing excess above in-service limits for exact quarter conservation.
 - Derived from pvlib (`src/pyracast/forecast_method/LICENSE-pvlib.txt`); `scripts/check_scientific.py` and `tests/fixtures/forecast_method/` pin parity.
+
+### Dual-axis tracking
+
+Face the [apparent sun](https://pvlib-python.readthedocs.io/en/v0.16.1/gallery/solar-tracking/plot_dual_axis_tracking.html) over 360° clockwise from north. Tilt by apparent zenith up to 60°, flat from 90°, heading east when flat. [Omitting shading, backtracking and wind stow](PLANTS.md#dual-axis-declarations) can overestimate production. Annual pvlib checks lack measured validation.
+
+Any dual share on the local target day uses v7 base with local learning. Neither shared tracker classification is validated. Skip kept corrections, centres, fits and old-reading blending. Record `corrected=false`, `correction_withheld=dual_axis`, without reserve or centre-only refresh.

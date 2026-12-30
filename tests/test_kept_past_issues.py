@@ -1231,12 +1231,18 @@ def test_partial_loss_spanning_yesterday_to_tomorrow_and_record_lifecycle(
     assert ended_figures == _figures(plant)
 
 
+@pytest.mark.parametrize("dual_from", [None, AFTER, TOMORROW])
 def test_capacity_row_starting_tomorrow_reuses_kept_past(
-    plant: Plant, monkeypatch: pytest.MonkeyPatch
+    plant: Plant, monkeypatch: pytest.MonkeyPatch, dual_from: date | None
 ) -> None:
-    from dataclasses import replace
+    from decimal import Decimal
 
-    from pyracast.plants.capacity import capacity_rows, latest_capacity, record_capacity
+    from pyracast.plants.capacity import (
+        assumed_array_for_mounting,
+        capacity_rows,
+        latest_capacity,
+        record_capacity,
+    )
     from pyracast.plants.models import CapacityOrigin
 
     member = User.objects.get(username=_MEMBER_TOMORROW)
@@ -1254,9 +1260,22 @@ def test_capacity_row_starting_tomorrow_reuses_kept_past(
         dc_capacity_mw=120.0,
         export_limit_mw=95.0,
     )
+    revised = [*existing, expanded]
+    if dual_from is not None:
+        dual = assumed_array_for_mounting("dual_axis")
+        if dual_from == TOMORROW:
+            revised[-1] = replace(expanded, arrays=(dual,))
+        else:
+            arrays = (
+                replace(expanded.arrays[0], dc_share=Decimal("0.75")),
+                replace(dual, dc_share=Decimal("0.25")),
+            )
+            revised.append(
+                replace(expanded, entry=expanded.entry + 1, first_day=AFTER, arrays=arrays)
+            )
     record_capacity(
         plant,
-        [*existing, expanded],
+        revised,
         actor=member,
         origin=CapacityOrigin(current.origin),
         revision=current.revision + 1,
@@ -1264,12 +1283,24 @@ def test_capacity_row_starting_tomorrow_reuses_kept_past(
     )
     run_morning_schedule(plant, monkeypatch)
     kept_figures = _figures(plant)
-    assert _past_sources(plant) == {TODAY: "kept", TOMORROW: "kept", AFTER: "kept"}
+    dual_days = {day for day in (TOMORROW, AFTER) if dual_from is not None and day >= dual_from}
+    assert _past_sources(plant) == {
+        day: None if day in dual_days else "kept" for day in (TODAY, TOMORROW, AFTER)
+    }
+    payloads = list(MethodIssue.objects.order_by("target_date").values_list("payloads", flat=True))
+    for day in dual_days:
+        dual_issue = MethodIssue.objects.get(target_date=day)
+        assert dual_issue.status == "issued"
+        assert dual_issue.diagnostics["correction_withheld"] == "dual_axis"
+        assert set(dual_issue.payloads or {}) == {"15", "60"}
 
     _clear_issues()
     KeptPast.objects.all().delete()
     run_morning_schedule(plant, monkeypatch)
     assert kept_figures == _figures(plant)
+    assert payloads == list(
+        MethodIssue.objects.order_by("target_date").values_list("payloads", flat=True)
+    )
 
 
 def test_cancellation_arriving_between_calculation_and_publication_recalculates_in_full(

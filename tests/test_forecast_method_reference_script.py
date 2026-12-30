@@ -172,10 +172,15 @@ def test_reference_main_checks_every_section_of_the_golden_fixture(
     monkeypatch.setattr(forecast_method_reference, "_check_position", check_position)
     monkeypatch.setattr(forecast_method_reference, "_check_daylight", check_daylight)
     monkeypatch.setattr(forecast_method_reference, "_check_chain", check_chain)
+    sites: list[str] = []
+    monkeypatch.setattr(
+        forecast_method_reference, "_dual_year", lambda pvlib, name, site: sites.append(name)
+    )
     monkeypatch.setattr(forecast_method_reference, "_check_layout_golden", check_layout_golden)
 
     forecast_method_reference.main()
 
+    assert sites == ["Konya", "Istanbul"]
     assert seen == {
         "position": len(golden["solar_position"]),
         "daylight": len(golden["daylight"]),

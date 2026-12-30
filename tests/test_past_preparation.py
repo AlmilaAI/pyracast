@@ -228,6 +228,25 @@ def test_after_the_morning_the_past_is_made_from_the_records_a_renewal_reads(
         assert candidate.source.cutoff == REFERENCE
 
 
+def test_a_stale_turn_skips_preparation_for_dual_only_groups(
+    morning: Morning, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from pyracast.plants.capacity import Row, assumed_array_for_mounting
+    from tests.support.method_issues import HISTORY_FROM, enrol_capacity
+
+    dual = (assumed_array_for_mounting("dual_axis"),)
+    enrol_capacity(
+        morning.plant,
+        morning.system.admin,
+        REFERENCE,
+        (Row(1, HISTORY_FROM, 76, 100, arrays=dual),),
+    )
+    monkeypatch.setattr(
+        past_preparation, "prepare", lambda *_a, **_kw: pytest.fail("unused weather preparation")
+    )
+    assert past_preparation._read(morning.plant.pk, AFTERNOON) == []
+
+
 def test_verification_asks_nothing_when_no_past_was_used(morning: Morning) -> None:
     morning.hold_previous()
     candidate, _, _ = past_preparation._read(morning.plant.pk, AFTERNOON)[0]

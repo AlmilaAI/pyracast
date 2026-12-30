@@ -480,7 +480,7 @@ class BaseArrayFormSet(_ArrayFormSetBase):
             thermal_assumed = False
             gamma_pdc = data.get("gamma_pdc")
             gamma_assumed = False
-            if mount in (MountKind.FIXED, MountKind.SINGLE_AXIS):
+            if mount in (MountKind.FIXED, MountKind.SINGLE_AXIS, MountKind.DUAL_AXIS):
                 if thermal_class is None:
                     thermal_class = (
                         ThermalClass.SEMI_INTEGRATED

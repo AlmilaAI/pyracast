@@ -59,7 +59,7 @@ def test_the_plant_declaration_is_validated_and_versioned_in_api() -> None:
     assert fixed_body["capacity"]["rows"][0]["inverter_capacity_mw"] == 95
     for invalid in (
         {"mounting_type": "unknown"},
-        {"mounting_type": "dual_axis"},
+        {"mounting_type": "single_axis"},
         {"eic": "40W0000000000014"},
         {"eic": "123"},
         {"surface_tilt_degrees": 91},
@@ -87,6 +87,34 @@ def test_the_plant_declaration_is_validated_and_versioned_in_api() -> None:
     assert tracking["measurement_basis"] == "ac_generation"
     assert tracking["revision"] == fixed["revision"] + 1
     assert tracking_body["capacity"]["revision"] == fixed_body["capacity"]["revision"] + 1
+
+
+def test_dual_axis_edit_is_tenant_scoped_revision_checked_and_idempotent() -> None:
+    client, base, plant = setup_plant()
+    outsider, _, _ = setup_plant(system=make_system(approved=True, label="other-tracker"))
+    detail = f"{base}{plant['id']}/"
+    values = {
+        "name": plant["name"],
+        "mounting_type": "dual_axis",
+        "production_start": plant["current_configuration"]["production_start"],
+        "expected_revision": plant["parameters_revision"],
+    }
+    assert outsider.get(base).status_code == 403
+    assert outsider.put(detail, values, content_type="application/json").status_code == 403
+    saved = client.put(detail, values, content_type="application/json")
+    assert saved.status_code == 200, saved.content
+    body = saved.json()
+    assert body["parameters"]["mounting_type"] == "dual_axis"
+    assert body["capacity"]["rows"][0]["arrays"][0]["mount"] == "dual_axis"
+    assert client.get(base).json()["results"][0]["parameters"]["mounting_type"] == "dual_axis"
+    stale = client.put(
+        detail, values | {"mounting_type": "tracking"}, content_type="application/json"
+    )
+    assert stale.status_code == 409
+    values["expected_revision"] = body["parameters_revision"]
+    same = client.put(detail, values, content_type="application/json")
+    assert same.status_code == 200
+    assert same.json()["capacity"]["revision"] == body["capacity"]["revision"]
 
 
 def test_settings_save_after_forecast_enrollment_adds_one_capacity_revision() -> None:
