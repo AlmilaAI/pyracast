@@ -218,6 +218,24 @@ def test_a_choice_is_offered_only_where_it_says_something_else(series_reads: Ser
     )
 
 
+def test_the_latest_day_keeps_a_chosen_market_that_only_an_older_day_tells_apart(
+    series_reads: SeriesReads,
+) -> None:
+    read = series_reads
+    licensed(read, schedule=False)
+    for offset in (-2, -1):
+        read.meter(offset, 0, by_hour=OUTPUT)
+        rounds(read, offset, (at(offset - 1, 8, 40), 10))
+    rounds(read, -2, (at(-3, 14, 0), 7))
+
+    latest = read.read("performance", gate="sale")
+
+    assert [day["date"] for day in latest["days"]] == [local_day(-1).isoformat()]
+    assert (latest["gate"], latest["gates"]) == ("sale", ["sale", "plan", "intraday"])
+    assert column(latest, "forecast_energy_mwh") == [10] * 9
+    assert compared(read, gate="sale")["gates"] == ["plan", "intraday"]
+
+
 def test_outages_change_every_figure_of_a_day_and_never_its_rounds(
     series_reads: SeriesReads,
 ) -> None:

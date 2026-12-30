@@ -1,7 +1,7 @@
 from calendar import monthrange
 from collections import Counter
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime, time, timedelta
 from decimal import ROUND_HALF_UP, Decimal
 from typing import Any, Literal, cast
@@ -918,21 +918,16 @@ def cost_basis(days: Sequence[DayErrorCost], group: ErrorCostGroup) -> Productio
 def billed_for(
     data: MonthErrorCost, group: Literal["compared", "no_forecast"]
 ) -> list[BillingSegment]:
-    segments = iter(data.billing_segments)
-    current = next(segments, None)
+    billed = [
+        day.date
+        for day in data.days
+        if (day.compared_hours if group == "compared" else day.no_forecast_plan)
+    ]
     result: list[BillingSegment] = []
-    for day in data.days:
-        if not (day.compared_hours if group == "compared" else day.no_forecast_plan):
-            continue
-        while current and current.to_day < day.date:
-            current = next(segments, None)
-        if current is None or current.from_day > day.date:
-            continue
-        previous = result[-1] if result else None
-        start = day.date
-        if previous and previous.to_day >= current.from_day:
-            start = result.pop().from_day
-        result.append(BillingSegment(current.seller, current.seller_other, start, day.date))
+    for segment in data.billing_segments:
+        dates = [day for day in billed if segment.from_day <= day <= segment.to_day]
+        if dates:
+            result.append(replace(segment, from_day=dates[0], to_day=dates[-1]))
     return result
 
 

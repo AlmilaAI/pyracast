@@ -380,10 +380,7 @@ def worst_interval(day: ComparedDay, side: ComparisonSide) -> WorstInterval | No
             best = WorstInterval(index, hour.start, difference, 0)
             largest_wh = wh
         elif best is not None and wh == largest_wh:
-            if hour.start.astimezone(UTC) < best.start.astimezone(UTC):
-                best = WorstInterval(index, hour.start, difference, best.ties + 1)
-            else:
-                best = replace(best, ties=best.ties + 1)
+            best = replace(best, ties=best.ties + 1)
     return best
 
 
