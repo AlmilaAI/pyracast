@@ -83,6 +83,7 @@ CUSTOMER_FIELDS = {
     "capacity_mw",
     "company_name",
     "format",
+    "html",
     "kvkk_acknowledged",
     "kvkk_notice_version",
     "plant_eic",

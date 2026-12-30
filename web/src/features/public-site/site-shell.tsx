@@ -37,7 +37,7 @@ export async function SiteShell({
     children,
 }: {
     language: PublicLanguage;
-    page?: PublicPage | "guide";
+    page?: PublicPage | "guide" | "proof-request";
     currentPath?: string;
     languageHref?: string;
     adaptiveSurface?: boolean;
@@ -53,7 +53,9 @@ export async function SiteShell({
     const home = publicPath(language, "home");
     const activePath =
         currentPath ??
-        (page !== "guide" ? publicPath(language, page) : undefined);
+        (page !== "guide" && page !== "proof-request"
+            ? publicPath(language, page)
+            : undefined);
     const currentFor = (href: string) =>
         activePath === href ? ("page" as const) : undefined;
     const calculatorCurrent =
@@ -68,7 +70,7 @@ export async function SiteShell({
     const navLabel = language === "tr" ? "Ana menü" : "Primary";
     const switchHref =
         languageHref ??
-        `${publicPath(other, page === "guide" ? "home" : page)}?language=${other}`;
+        `${publicPath(other, page === "guide" || page === "proof-request" ? "home" : page)}?language=${other}`;
 
     const links = (
         <>

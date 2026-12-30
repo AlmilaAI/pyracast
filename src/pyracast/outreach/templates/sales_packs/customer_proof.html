@@ -7,60 +7,79 @@
   <meta name="robots" content="noindex,nofollow">
   <title>{{ proof.title }}{% if proof.plant_name %} · {{ proof.plant_name }}{% endif %}</title>
   <style>
-    * { box-sizing: border-box; }
     body { margin: 0; color: #173b37; background: #edf2ee; font: 1rem/1.55 system-ui, sans-serif; }
-    main { max-width: 54rem; margin: 2rem auto; background: white; padding: clamp(1.25rem, 5vw, 3.5rem); overflow-wrap: anywhere; }
-    header { border-top: .35rem solid #146653; padding-top: 1.25rem; }
-    .brand { margin: 0; font-weight: 750; letter-spacing: .03em; color: #175f50; }
-    h1, h2, h3 { text-wrap: balance; line-height: 1.2; }
-    h1 { margin: 1.1rem 0 .25rem; font: bold clamp(1.85rem, 5vw, 2.65rem)/1.15 Georgia, serif; }
-    h2 { margin: 0 0 .8rem; font-size: 1.3rem; }
-    h3 { margin: 0 0 .4rem; font-size: 1rem; }
-    p { margin: .5rem 0; }
-    section { margin-top: 1.7rem; }
-    .period, .muted, footer { color: #4a655e; }
-    .result { background: #eef5f0; border-left: .25rem solid #30785e; padding: 1rem 1.25rem; }
-    .result h2 { margin-bottom: .5rem; font: bold 1.3rem/1.4 Georgia, serif; }
-    .facts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); margin: 0; gap: 1rem; }
-    .facts div { display: grid; grid-row: span 2; grid-template-rows: subgrid; gap: .1rem; }
-    dt { font-weight: 600; }
-    dd { margin: .15rem 0 0; font-size: 1.4rem; font-variant-numeric: tabular-nums; }
-    .rule, footer { border-top: 1px solid #cddbd1; padding-top: 1.15rem; }
-    table { width: 100%; border-collapse: collapse; margin: .65rem 0; font-variant-numeric: tabular-nums; }
-    td, th { padding: .42rem .3rem; border-bottom: 1px solid #dbe4dd; text-align: right; }
-    th:first-child { padding-left: 0; text-align: left; }
-    tbody th { font-weight: 450; }
-    .total th, .total td { font-weight: 700; }
-    .rankings { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 1.25rem; }
-    .rankings ul, .notes { padding-left: 1.2rem; margin: .45rem 0; }
-    .rankings li { margin-bottom: .35rem; }
-    .measure { white-space: nowrap; }
-    footer { margin-top: 1.5rem; font-size: .9rem; }
+    .proof-sheet, .proof-sheet * { box-sizing: border-box; }
+    .proof-sheet { max-width: 54rem; margin: 2rem auto; background: white; color: #173b37; font: 1rem/1.55 system-ui, sans-serif; padding: clamp(1.1rem, 4.5vw, 3rem); overflow-wrap: anywhere; }
+    .proof-sheet header { border-top: .35rem solid #146653; padding-top: 1.1rem; }
+    .proof-sheet .brand { margin: 0; font-weight: 750; letter-spacing: .03em; color: #175f50; }
+    .proof-sheet h1, .proof-sheet h2, .proof-sheet h3 { text-wrap: balance; line-height: 1.2; color: #173b37; }
+    .proof-sheet h1 { margin: .9rem 0 .25rem; font: bold clamp(1.65rem, 4.5vw, 2.45rem)/1.15 Georgia, serif; }
+    .proof-sheet h2 { margin: 0 0 .7rem; font-size: 1.25rem; }
+    .proof-sheet h3 { margin: 0 0 .35rem; font-size: 1rem; }
+    .proof-sheet p { margin: .45rem 0; }
+    .proof-sheet section { margin-top: 1.5rem; }
+    .proof-sheet .period, .proof-sheet .muted, .proof-sheet footer { color: #4a655e; }
+    .proof-sheet .result { background: #eef5f0; border-left: .25rem solid #30785e; padding: .95rem 1.2rem; }
+    .proof-sheet .result h2 { margin-bottom: .45rem; font: bold 1.25rem/1.35 Georgia, serif; }
+    .proof-sheet .facts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); margin: 0; gap: 1rem; }
+    .proof-sheet .facts div { display: grid; grid-row: span 2; grid-template-rows: subgrid; gap: .1rem; min-width: 0; }
+    .proof-sheet dt { font-weight: 600; }
+    .proof-sheet dd { margin: .15rem 0 0; font-size: 1.35rem; font-variant-numeric: tabular-nums; }
+    .proof-sheet .rule, .proof-sheet footer { border-top: 1px solid #cddbd1; padding-top: 1rem; }
+    .proof-sheet table { width: 100%; border-collapse: collapse; margin: .6rem 0; font-variant-numeric: tabular-nums; }
+    .proof-sheet td, .proof-sheet th { padding: .4rem .3rem; border-bottom: 1px solid #dbe4dd; text-align: right; }
+    .proof-sheet th:first-child { padding-left: 0; text-align: left; }
+    .proof-sheet tbody th { font-weight: 450; }
+    .proof-sheet .total th, .proof-sheet .total td { font-weight: 700; }
+    .proof-sheet .rankings { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 1.15rem; }
+    .proof-sheet .rankings > div { min-width: 0; }
+    .proof-sheet .rankings ul, .proof-sheet .notes { padding-left: 1.15rem; margin: .4rem 0; }
+    .proof-sheet .rankings li { margin-bottom: .3rem; }
+    .proof-sheet .measure { white-space: nowrap; }
+    .proof-sheet footer { margin-top: 1.35rem; font-size: .9rem; }
     @media (max-width: 44rem) {
-      main { margin: 0; }
-      .rankings { grid-template-columns: 1fr; }
+      .proof-sheet { margin: 0; padding: 1rem; }
+      .proof-sheet .rankings { grid-template-columns: 1fr; gap: .85rem; }
+      .proof-sheet table { font-size: .92rem; }
+      .proof-sheet td, .proof-sheet th { padding: .35rem .2rem; }
     }
-    @page { size: A4; margin: 12mm; }
+    @page { size: A4 portrait; margin: 8mm 10mm; }
     @media print {
-      body { background: white; font-size: 10pt; }
-      main { margin: 0; max-width: none; padding: 0; }
-      header { padding-top: 3mm; }
-      h1 { margin-top: 3mm; font-size: 22pt; }
-      h2 { font-size: 13pt; }
-      h3 { font-size: 10.5pt; }
-      p { margin: 1.4mm 0; }
-      section { margin-top: 4mm; }
-      th, td { padding: 1mm; }
-      .rankings { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); }
-      .result, table, .rankings, tr, li { break-inside: avoid; }
-      h2, h3 { break-after: avoid; }
-      .result { padding: 2mm 3mm; }
-      footer { font-size: 9pt; }
+      body { background: white; }
+      .proof-sheet { margin: 0; max-width: none; padding: 0; font-size: 8.5pt; line-height: 1.32; }
+      .proof-sheet header { border-top-width: 2.5pt; padding-top: 2mm; }
+      .proof-sheet .brand { font-size: 8.5pt; }
+      .proof-sheet h1 { margin: 1.2mm 0 .6mm; font-size: 15.5pt; line-height: 1.15; }
+      .proof-sheet .period { margin: .4mm 0 0; font-size: 8.2pt; }
+      .proof-sheet h2 { margin: 0 0 1.2mm; font-size: 10pt; }
+      .proof-sheet h3 { margin: 0 0 .5mm; font-size: 8.4pt; }
+      .proof-sheet p { margin: .9mm 0; }
+      .proof-sheet section { margin-top: 2.8mm; }
+      .proof-sheet .rule { padding-top: 2.1mm; }
+      .proof-sheet .result { padding: 1.8mm 2.8mm; border-left-width: 2.2pt; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+      .proof-sheet .result h2 { margin-bottom: .7mm; font-size: 10.5pt; line-height: 1.25; }
+      .proof-sheet .result p { margin: 0; }
+      .proof-sheet .facts { gap: 4mm; }
+      .proof-sheet dt { font-size: 8.2pt; }
+      .proof-sheet dd { margin-top: .3mm; font-size: 11.5pt; }
+      .proof-sheet table { margin: 1.2mm 0; font-size: 8.4pt; }
+      .proof-sheet th, .proof-sheet td { padding: .75mm 1.5mm; }
+      .proof-sheet .notes { margin: .6mm 0; padding-left: 4.8mm; display: flex; flex-wrap: wrap; gap: .3mm 5mm; }
+      .proof-sheet .notes li { margin: 0; }
+      .proof-sheet .rankings { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 3.5mm; }
+      .proof-sheet .rankings p { font-size: 7.7pt; color: #4a655e; margin: 0 0 .7mm; }
+      .proof-sheet .rankings ul { margin: 0; padding-left: 4.8mm; }
+      .proof-sheet .rankings li { margin-bottom: .45mm; font-size: 7.9pt; }
+      .proof-sheet .method-notes { column-count: 2; column-gap: 5mm; font-size: 7.7pt; line-height: 1.28; }
+      .proof-sheet .method-notes p { margin: 0 0 1mm; break-inside: avoid; }
+      .proof-sheet .result, .proof-sheet table, .proof-sheet .rankings, .proof-sheet tr, .proof-sheet li { break-inside: avoid; }
+      .proof-sheet h2, .proof-sheet h3 { break-after: avoid; }
+      .proof-sheet footer { margin-top: 2.4mm; padding-top: 1.4mm; font-size: 7.6pt; }
     }
   </style>
 </head>
 <body>
-<main>
+<main class="proof-sheet" lang="tr">
   <header>
     <p class="brand">Pyracast</p>
     <h1>{{ proof.title }}</h1>
@@ -133,13 +152,15 @@
     {% endif %}
     <section class="rule">
       <h2>Veriler ve karşılaştırma yöntemi</h2>
-      <p><strong>Ölçüm</strong> · {{ proof.source_basis.meter_source }}. {{ proof.source_basis.meter_status_label }}.</p>
-      <p><strong>İlk plan</strong> · {{ proof.source_basis.plan_source }}.</p>
-      <p>{{ proof.disclaimers.cutoff_caveat }}</p>
-      {% for note in proof.disclaimers.forecast_notes %}<p>{{ note }}</p>{% endfor %}
-      {% for note in proof.disclaimers.meter_notes %}<p>{{ note }}</p>{% endfor %}
-      <p>{{ proof.disclaimers.settlement_calendar_note }}</p>
-      <p>Ölçümün son okunma zamanı <time datetime="{{ proof.source_basis.meter_last_read_at }}">{{ meter_read_at }}</time>.</p>
+      <div class="method-notes">
+        <p><strong>Ölçüm</strong> · {{ proof.source_basis.meter_source }}. {{ proof.source_basis.meter_status_label }}.</p>
+        <p><strong>İlk plan</strong> · {{ proof.source_basis.plan_source }}.</p>
+        <p>{{ proof.disclaimers.cutoff_caveat }}</p>
+        {% for note in proof.disclaimers.forecast_notes %}<p>{{ note }}</p>{% endfor %}
+        {% for note in proof.disclaimers.meter_notes %}<p>{{ note }}</p>{% endfor %}
+        <p>{{ proof.disclaimers.settlement_calendar_note }}</p>
+        <p>Ölçümün son okunma zamanı <time datetime="{{ proof.source_basis.meter_last_read_at }}">{{ meter_read_at }}</time>.</p>
+      </div>
     </section>
   {% else %}
     <section class="result">

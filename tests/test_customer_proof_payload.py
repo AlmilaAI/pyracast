@@ -1570,10 +1570,12 @@ def test_customer_page_shows_only_projected_figures_and_escapes_plant_name() -> 
     ready = customer_pack_payload(pack, plant_name=plant_name)
     assert ready["status"] == "ready"
     page = render_customer_proof_html(ready)
+    assert '<main class="proof-sheet" lang="tr">' in page
+    assert ".proof-sheet" in page
     assert html_lib.escape(plant_name) in page
     assert EVIDENCE_VERDICT_TEXTS["plan_closer"] in html_lib.unescape(page)
-    for amount in ("96.500,75", "78.050,00", "18.450,75"):
-        assert amount in page
+    for figure in ("275", "279", "98,6", "1,047", "0,100", "96.500,75", "78.050,00", "18.450,75"):
+        assert figure in page
     assert SOLO_SETTLEMENT_COST_TITLE in page
     assert pack.plant_name not in page
     assert pack.workspace_name not in page

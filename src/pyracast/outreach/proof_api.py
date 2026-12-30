@@ -34,12 +34,12 @@ from .proof_intake import FIRST_PROOF_NOTICE_DATE, submit_proof_request
 _ERROR = {"$ref": "#/components/schemas/Error"}
 _RECEIVED = {
     Language.TR: (
-        "Talebiniz alındı. Santral yetkinizi doğruladıktan sonra "  # noqa: RUF001 -- Turkish copy.
-        "karşılaştırma bağlantısını iş e-posta adresinize ileteceğiz."  # noqa: RUF001 -- Turkish copy.
+        "Talebiniz alındı; santral yetkinizi ve yeterli uzlaştırma verisi olup olmadığını "  # noqa: RUF001 -- Turkish copy.
+        "kontrol edip iş e-posta adresinize döneceğiz."
     ),
     Language.EN: (
-        "Your request has been received. After we verify your authority for this plant, "
-        "we will send the comparison link to your work email."
+        "Your request has been received; we will check your authority for this plant and "
+        "whether sufficient settled data is available, then reply to your work email."
     ),
 }
 
@@ -120,6 +120,7 @@ class ProofExportInput(ProofTokenInput):
 class ProofOutput(serializers.Serializer[dict[str, object]]):
     expires_at = serializers.DateTimeField()
     proof = serializers.DictField()
+    html = serializers.CharField()
 
 
 class _ProofAPIView(APIView):
@@ -183,7 +184,13 @@ class ProofViewAPIView(_ProofAPIView):
     @extend_schema(auth=[], request=ProofTokenInput, responses={200: ProofOutput, 404: _ERROR})
     def post(self, request: Request) -> Response:
         proof = _load(request, _token_form(request, ProofTokenInput), record_view=True)
-        output = ProofOutput({"expires_at": proof.expires_at, "proof": proof.payload})
+        output = ProofOutput(
+            {
+                "expires_at": proof.expires_at,
+                "proof": proof.payload,
+                "html": render_customer_proof_html(proof.payload),
+            }
+        )
         return Response(output.data)
 
 

@@ -4980,6 +4980,7 @@ export interface components {
             proof: {
                 [key: string]: unknown;
             };
+            html: string;
         };
         ProofRequestCreateInput: {
             plant_name: string;

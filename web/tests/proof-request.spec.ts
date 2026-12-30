@@ -1,0 +1,341 @@
+import { legalCopy } from "../src/features/public-site/legal-copy";
+import { expect, test } from "./support/test";
+
+const VALID_EIC = "40W000000013383H";
+
+test("home and contact each link once to the localized proof request page, and sitemap excludes it", async ({
+    page,
+    request,
+}) => {
+    const sitemap = await request.get("/sitemap.xml");
+    expect(sitemap.status()).toBe(200);
+    const xml = await sitemap.text();
+    expect(xml).not.toContain("/proof-request/");
+    expect(xml).not.toContain("/tr/proof-request/");
+
+    for (const [route, expectedHref] of [
+        ["/", "/proof-request/"],
+        ["/tr/", "/tr/proof-request/"],
+        ["/contact/", "/proof-request/"],
+        ["/tr/contact/", "/tr/proof-request/"],
+    ] as const) {
+        await page.goto(route);
+        const links = page.locator(`main a[href="${expectedHref}"]`);
+        await expect(links, route).toHaveCount(1);
+        await expect(links.first(), route).toBeVisible();
+    }
+});
+
+test("proof request stays outside AppRoot, switches language cleanly, and explains earliest review without promising delivery", async ({
+    page,
+}) => {
+    const sessionCalls: string[] = [];
+    await page.route("**/api/session/", (route) => {
+        sessionCalls.push(route.request().url());
+        return route.abort();
+    });
+
+    await page.goto("/proof-request/");
+    await expect(page.locator("html")).toHaveAttribute("lang", "en");
+    await expect(page.locator("main")).toContainText("16 February 2027");
+    await expect(page.locator("main")).toContainText(
+        "The comparison report is prepared in Turkish.",
+    );
+    expect(sessionCalls).toEqual([]);
+
+    const switchLink = page
+        .locator("header")
+        .getByRole("link", { name: "Türkçe" })
+        .first();
+    await expect(switchLink).toHaveAttribute(
+        "href",
+        "/tr/proof-request/?language=tr",
+    );
+    await switchLink.click();
+    await expect(page).toHaveURL(/\/tr\/proof-request\/$/);
+    await expect(page.locator("html")).toHaveAttribute("lang", "tr");
+    await expect(page.locator("main")).toContainText("16 Şubat 2027");
+
+    sessionCalls.length = 0;
+    await page.goto("/tr/proof-request/");
+    await expect(page.locator("main")).toContainText("16 Şubat 2027");
+    expect(sessionCalls).toEqual([]);
+});
+
+test("pre-hydration form uses POST so inputs never leak into URLs", async ({
+    browser,
+    baseURL,
+}) => {
+    const context = await browser.newContext({
+        baseURL,
+        javaScriptEnabled: false,
+    });
+    try {
+        const page = await context.newPage();
+        await page.goto("/tr/proof-request/");
+        const form = page.locator("main form");
+        await expect(form).toHaveAttribute("method", "post");
+        await expect(
+            form.getByRole("button", { name: "Karşılaştırma iste" }),
+        ).toBeDisabled();
+        expect(page.url()).not.toContain("?");
+    } finally {
+        await context.close();
+    }
+});
+
+test("form keeps edits across mode switches and privacy notice tab, guards double submit, and sends exact schema fields", async ({
+    page,
+}) => {
+    const calls: {
+        body: Record<string, unknown>;
+        headers: Record<string, string>;
+    }[] = [];
+    let releaseFirst: () => void = () => {};
+    await page.route("**/api/proof-requests/", async (route) => {
+        const req = route.request();
+        calls.push({
+            body: req.postDataJSON() as Record<string, unknown>,
+            headers: req.headers(),
+        });
+        await new Promise<void>((resolve) => {
+            releaseFirst = resolve;
+        });
+        await route.fulfill({
+            status: 202,
+            contentType: "application/json",
+            json: {
+                status: "received",
+                message:
+                    "Talebiniz alındı; santral yetkinizi ve yeterli uzlaştırma verisi olup olmadığını kontrol edip iş e-posta adresinize döneceğiz.",
+            },
+        });
+    });
+
+    await page.goto("/tr/proof-request/");
+    await page.getByLabel("Santral adı").fill("Örnek Güneş GES");
+    await page.getByRole("textbox", { name: "İl" }).fill("Konya");
+    await page.getByRole("radio", { name: "Piyasa kodu (EIC)" }).check();
+    await page
+        .getByRole("textbox", { name: "Piyasa kodu (EIC)" })
+        .fill(VALID_EIC);
+    await page.getByRole("radio", { name: "İl" }).check();
+    await expect(page.getByRole("textbox", { name: "İl" })).toHaveValue(
+        "Konya",
+    );
+    await page.getByRole("radio", { name: "Piyasa kodu (EIC)" }).check();
+    await expect(
+        page.getByRole("textbox", { name: "Piyasa kodu (EIC)" }),
+    ).toHaveValue(VALID_EIC);
+
+    await page.getByLabel("İş e-postası").fill("muhendis@firma.example");
+    await page
+        .getByLabel("Santraldeki göreviniz")
+        .selectOption("operations_engineer");
+
+    const noticeLink = page.getByRole("link", { name: "Aydınlatma metnini" });
+    await expect(noticeLink).toHaveAttribute("href", "/tr/privacy/");
+    await expect(noticeLink).toHaveAttribute("target", "_blank");
+    await expect(noticeLink).toHaveAttribute("rel", "noopener noreferrer");
+
+    const checkbox = page.getByRole("checkbox");
+    await expect(checkbox).not.toBeChecked();
+    await checkbox.check();
+
+    const submit = page.getByRole("button", { name: "Karşılaştırma iste" });
+    await expect(submit).toBeEnabled();
+    await submit.evaluate((button: HTMLButtonElement) => {
+        button.click();
+        button.click();
+    });
+
+    await expect.poll(() => calls.length).toBe(1);
+    releaseFirst();
+
+    await expect(
+        page.getByRole("heading", { name: "Talebiniz alındı" }),
+    ).toBeVisible();
+    await expect(page.locator("main")).toContainText(
+        "santral yetkinizi ve yeterli uzlaştırma verisi olup olmadığını kontrol edip",
+    );
+
+    expect(calls).toHaveLength(1);
+    expect(calls[0]!.headers["accept-language"]).toBe("tr");
+    expect(calls[0]!.headers["cookie"]).toBeUndefined();
+    expect(calls[0]!.body).toEqual({
+        plant_name: "Örnek Güneş GES",
+        plant_eic: VALID_EIC,
+        province: "",
+        email: "muhendis@firma.example",
+        role: "operations_engineer",
+        language: "tr",
+        kvkk_acknowledged: true,
+        kvkk_notice_version: legalCopy("tr", "privacy").updated,
+    });
+    expect(calls[0]!.body).not.toHaveProperty("company_name");
+    expect(calls[0]!.body).not.toHaveProperty("capacity_mw");
+});
+
+test("form handles client errors, server 400/stale/403/429/503/malformed/network failures and keeps all edits for manual retry", async ({
+    page,
+}) => {
+    await page.goto("/proof-request/");
+
+    // Client-side validation focuses first error
+    await page.getByRole("button", { name: "Request comparison" }).click();
+    await expect(page.getByLabel("Plant name")).toBeFocused();
+    await expect(page.getByLabel("Plant name")).toHaveAttribute(
+        "aria-invalid",
+        "true",
+    );
+
+    // Fill valid form
+    await page.getByLabel("Plant name").fill("Solar Example Plant");
+    await page.getByRole("textbox", { name: "Province" }).fill("Ankara");
+    await page.getByLabel("Work email").fill("ops@plant.example");
+    await page
+        .getByLabel("Your role for this plant")
+        .selectOption("aggregator");
+    await page.getByRole("checkbox").check();
+
+    const scenarios: {
+        label: string;
+        handler: Parameters<typeof page.route>[1];
+        expectedText: RegExp;
+    }[] = [
+        {
+            label: "400 field error",
+            handler: (route) =>
+                route.fulfill({
+                    status: 400,
+                    contentType: "application/json",
+                    json: {
+                        code: "invalid_request",
+                        message: "Check the highlighted fields.",
+                        fields: { email: "Use a plain email address." },
+                    },
+                }),
+            expectedText: /Use a plain email address\./,
+        },
+        {
+            label: "400 stale notice",
+            handler: (route) =>
+                route.fulfill({
+                    status: 400,
+                    contentType: "application/json",
+                    json: {
+                        code: "invalid_request",
+                        message: "Check the privacy notice date.",
+                        fields: {
+                            kvkk_notice_version:
+                                "Check the privacy notice date.",
+                        },
+                    },
+                }),
+            expectedText: /privacy notice has been updated/i,
+        },
+        {
+            label: "403 forbidden",
+            handler: (route) =>
+                route.fulfill({
+                    status: 403,
+                    contentType: "application/json",
+                    json: { code: "csrf_failed", message: "Forbidden" },
+                }),
+            expectedText: /request was not accepted/i,
+        },
+        {
+            label: "429 throttled with Retry-After",
+            handler: (route) =>
+                route.fulfill({
+                    status: 429,
+                    headers: { "Retry-After": "120" },
+                    contentType: "application/json",
+                    json: {
+                        code: "throttled",
+                        message: "Too many requests",
+                        retry_after: 120,
+                    },
+                }),
+            expectedText: /2 minutes/i,
+        },
+        {
+            label: "503 busy",
+            handler: (route) =>
+                route.fulfill({
+                    status: 503,
+                    contentType: "application/json",
+                    json: { code: "busy", message: "Busy" },
+                }),
+            expectedText: /server could not process/i,
+        },
+        {
+            label: "malformed 202 reply",
+            handler: (route) =>
+                route.fulfill({
+                    status: 202,
+                    contentType: "text/plain",
+                    body: "not-json",
+                }),
+            expectedText: /unexpected reply/i,
+        },
+        {
+            label: "network failure",
+            handler: (route) => route.abort("internetdisconnected"),
+            expectedText: /Could not reach the server/i,
+        },
+    ];
+
+    for (const scenario of scenarios) {
+        await page.unroute("**/api/proof-requests/");
+        await page.route("**/api/proof-requests/", scenario.handler);
+        await page.getByRole("button", { name: "Request comparison" }).click();
+        await expect(page.locator("main"), scenario.label).toContainText(
+            scenario.expectedText,
+        );
+        // Edits remain in memory
+        await expect(page.getByLabel("Plant name")).toHaveValue(
+            "Solar Example Plant",
+        );
+        await expect(
+            page.getByRole("textbox", { name: "Province" }),
+        ).toHaveValue("Ankara");
+        await expect(page.getByLabel("Work email")).toHaveValue(
+            "ops@plant.example",
+        );
+        await expect(page.getByRole("checkbox")).toBeChecked();
+    }
+
+    // Manual retry succeeds after all errors
+    await page.unroute("**/api/proof-requests/");
+    await page.route("**/api/proof-requests/", (route) =>
+        route.fulfill({
+            status: 202,
+            contentType: "application/json",
+            json: {
+                status: "received",
+                message:
+                    "Your request has been received; we will check your authority for this plant and whether sufficient settled data is available, then reply to your work email.",
+            },
+        }),
+    );
+    await page.getByRole("button", { name: "Request comparison" }).click();
+    await expect(
+        page.getByRole("heading", { name: "Request received" }),
+    ).toBeVisible();
+});
+
+test("proof request page has no horizontal overflow at 390 and 1440 in TR and EN", async ({
+    page,
+}) => {
+    for (const width of [390, 1440]) {
+        await page.setViewportSize({ width, height: 844 });
+        for (const path of ["/proof-request/", "/tr/proof-request/"]) {
+            await page.goto(path);
+            const overflow = await page.evaluate(
+                () => document.documentElement.scrollWidth > window.innerWidth,
+            );
+            expect(overflow, `${path}@${width}`).toBe(false);
+        }
+    }
+});

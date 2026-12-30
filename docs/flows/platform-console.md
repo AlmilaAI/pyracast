@@ -37,11 +37,11 @@
 - **Support.** [Visits](support-visit.md) block market collection, plant connection/reconnection,
   weather authority and grid review, market rules, workspace designation, trial roles/adoption,
   outreach and call records across operator sessions.
-- **Comparisons.** Intake checks no plant or account. Each IPv6 /48 gets 200 submissions per day.
-  The shared daily limit of 2,000 triggers the `proof_intake_full` operator alert. Require
-  a passkey outside support visits. Preview and release restrict codes to internal plants or
-  requester memberships. Release only settled, ready figures. Recheck changed figures.
-  Snapshots survive plant deletion until disposal
+- **Comparisons.** Public intake (`/proof-request/`, `/tr/proof-request/`) checks no plant or
+  account (200/day per IPv6 /48; 2,000/day alerts `proof_intake_full`). Require a passkey
+  outside support visits; restrict preview/release to internal plants or requester memberships
+  and settled, ready figures. `/app/proof/` strips `#token`, posts once to `/api/proofs/view/`
+  for the frozen HTML and counts one view. Snapshots survive plant deletion
   (`src/pyracast/outreach/proof_lifecycle.py`, `src/pyracast/retention.py`).
 - **Collection.** Stop and Reopen require an operator, a valid reason and the displayed
   version. Stop requires zero active subscriptions and deletes nothing. Rechecks preserve stops

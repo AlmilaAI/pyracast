@@ -462,6 +462,18 @@
 .pHead h2 {
     max-width: 17em;
 }
+.proofRequest {
+    margin-top: var(--space-5);
+}
+.proofRequest a {
+    display: inline-flex;
+    align-items: center;
+    min-height: 44px;
+    font-weight: 550;
+    color: var(--article-link);
+    text-decoration: underline;
+    text-underline-offset: 3px;
+}
 .tools {
     display: flex;
     align-items: center;

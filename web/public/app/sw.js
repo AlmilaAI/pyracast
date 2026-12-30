@@ -514,6 +514,8 @@ self.addEventListener("fetch", (event) => {
         !request.url.startsWith(self.registration.scope)
     )
         return;
+    const pathname = new URL(request.url).pathname;
+    if (pathname === "/app/proof" || pathname.startsWith("/app/proof/")) return;
     if (request.mode === "navigate") {
         event.respondWith(answer(event));
         return;

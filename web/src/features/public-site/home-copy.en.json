@@ -60,5 +60,6 @@
         ["Reporting", "We plan production and trading reports in one place."]
     ],
     "direction": "Today we forecast generation.",
-    "offer": "The trial is free, with no commitment. If you accept our written offer, paid service starts on the date it specifies."
+    "offer": "The trial is free, with no commitment. If you accept our written offer, paid service starts on the date it specifies.",
+    "proofRequestLink": "Request a private comparison for your own plant"
 }
