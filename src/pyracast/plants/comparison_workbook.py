@@ -437,6 +437,9 @@ def _day_rows(
     first_row = 1
     for day_row in data.days:
         evidence = score_evidence(day_row, units.summary_quantum_mwh)
+        provisional = (
+            evidence.provisional if day_row.score_intervals else day_row.provisional_production
+        )
         updated = day_row.forecast_updated_at
         update_cell: tuple[CellValue, ...] = (
             (moment(None if updated is None else updated.astimezone(zone)),) if show_updates else ()
@@ -469,9 +472,9 @@ def _day_rows(
             ),
             text(
                 _("Partly provisional")
-                if evidence.provisional == "some"
+                if provisional == "some"
                 else _("Yes")
-                if evidence.provisional == "all"
+                if provisional == "all"
                 else None
             ),
             text(

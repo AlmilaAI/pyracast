@@ -15,7 +15,9 @@ import {
     useComparisonReason,
 } from "./comparison-day";
 import {
+    dayProvisional,
     planIsComparedForecast,
+    scoredIntervals,
     type ComparisonDayData,
     type Performance,
 } from "./comparison-figures";
@@ -155,9 +157,9 @@ export function DailyComparison({
 
     function inSummary(day: ComparisonDayData) {
         if (data.plan_state === "paired") return day.plan_state === "paired";
-        return (
-            data.forecast_error_total_mwh == null || day.compared_intervals > 0
-        );
+        return data.forecast_error_total_mwh == null
+            ? scoredIntervals(day) > 0
+            : day.compared_intervals > 0;
     }
 
     function forecastNote({ forecast_name: name }: ComparisonDayData) {
@@ -168,7 +170,7 @@ export function DailyComparison({
     }
 
     function comparedPart(day: ComparisonDayData) {
-        const compared = day.score_intervals ?? day.compared_intervals;
+        const compared = scoredIntervals(day);
         const total = day.hours.length;
         if (compared === 0 || compared >= total) return undefined;
         return t(quarterly ? "compared_quarters" : "compared_hours", {
@@ -178,7 +180,7 @@ export function DailyComparison({
     }
 
     function rowCells(day: ComparisonDayData) {
-        if (!(day.score_intervals ?? day.compared_intervals)) {
+        if (!scoredIntervals(day)) {
             return (
                 <td colSpan={showPlan ? 2 : 1} className="fine">
                     {reason(day.reason, day.forecast_name)}
@@ -262,7 +264,7 @@ export function DailyComparison({
                                                 data.evidence.provisional ===
                                                     "all"
                                                     ? "none"
-                                                    : day.evidence.provisional
+                                                    : dayProvisional(day)
                                             }
                                             forecastName={forecastNote(day)}
                                             provisionalForecast={

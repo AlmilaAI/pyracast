@@ -18,9 +18,9 @@ rules turn its hours into figures. Screens and [workbooks](production-values.md)
   Subtract rounded totals for the gap in MWh, or rounded hourly averages if only those
   differ. Keep withheld scores unmarked. Production and forecast notes follow the counted
   days and scored intervals. Daily labels distinguish partly and fully provisional
-  output on those intervals. A day row omits a note only if the summary counts that day
-  and already says it. Screen and Excel use `score_evidence` and `worst_interval` in
-  `src/pyracast/plants/performance.py`.
+  output on those intervals, or on all output of a day without a score. A day row omits a
+  note only if the summary counts that day and already says it. Screen and Excel use
+  `score_evidence` and `worst_interval` in `src/pyracast/plants/performance.py`.
 - **Error / output** divides summed absolute interval errors by measured MWh on the same
   intervals. Each local calendar month and the whole selection independently count paired
   days if any, otherwise forecast days if any, otherwise plan days. Sum exact daily values

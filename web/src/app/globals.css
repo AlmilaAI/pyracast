@@ -1174,7 +1174,6 @@ button.capacity-row:hover {
     gap: var(--space-2);
 }
 .comparison-results :is(p, h3, h4),
-.error-cost-card p,
 .comparison-hours-section > :is(p, h3, h4) {
     margin: 0;
 }
@@ -1202,8 +1201,7 @@ button.capacity-row:hover {
 .comparison-list {
     min-width: 0;
 }
-.comparison-score,
-.error-cost-card {
+.comparison-score {
     min-width: 0;
     display: grid;
     align-content: start;
