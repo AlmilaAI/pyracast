@@ -73,11 +73,11 @@ function step(vals: readonly number[], from = 0, to = vals.length): string {
 const COPY = {
     en: {
         badge: "Illustrative data · 10 MW",
-        rule: "When we compare with your schedule, we use only weather forecasts published before 15:30 the day before.",
+        rule: "The KGÜP forecast is the last forecast available before 15:30 Istanbul time on the day before production.",
         link: "How we measure forecasts",
         group: "Example day",
         tabs: ["Clear day", "Cloudy day", "Outage"] as const,
-        series: ["Forecast", "Actual output", "First schedule"] as const,
+        series: ["KGÜP forecast", "Output", "KGÜP (production plan)"] as const,
         outageSeries: [
             "Forecast before entry",
             "Forecast after entry",
@@ -98,11 +98,11 @@ const COPY = {
     },
     tr: {
         badge: "Temsili veri · 10 MW",
-        rule: "KGÜP’ünüzle karşılaştırırken yalnızca bir önceki gün 15:30’dan önce yayımlanmış hava tahminini kullanırız.",
+        rule: "KGÜP tahmini, üretimden bir gün önce saat 15:30'dan önceki son tahmindir.",
         link: "",
         group: "Örnek gün seçimi",
         tabs: ["Açık gün", "Bulutlu gün", "Arızalı gün"] as const,
-        series: ["Tahmin", "Gerçek üretim", "İlk KGÜP"] as const,
+        series: ["KGÜP tahmini", "Üretim", "KGÜP"] as const,
         outageSeries: [
             "Girişten önceki tahmin",
             "Girişten sonraki tahmin",

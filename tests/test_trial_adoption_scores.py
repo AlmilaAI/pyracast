@@ -40,7 +40,7 @@ def _day(
     forecast: str = "5.00",
     count: int = 8,
     total_daylight: int = 10,
-    exact_morning: bool = False,
+    exact_kgup_forecast: bool = False,
     exact_other: bool = False,
     meter_source: MeterSource = "provisional",
     fallback: bool = False,
@@ -54,7 +54,7 @@ def _day(
         capacity_is_dc_fallback=fallback,
         total_daylight_hours=total_daylight,
         hours=_hours(day, [(str(p), str(f))] * count, meter_source=meter_source),
-        exact_morning_match=exact_morning,
+        exact_kgup_forecast_match=exact_kgup_forecast,
         exact_other_prefiling_match=exact_other,
     )
 
@@ -155,21 +155,21 @@ def test_day_exclusions_missing_capacity_low_coverage_and_passthrough() -> None:
 
 def test_contamination_guards_exact_matches_and_near_copy() -> None:
     # Single exact morning match: possible_contamination=True, never independent.
-    single_exact = [_day(0, exact_morning=True), _day(1), _day(2), _day(3)]
+    single_exact = [_day(0, exact_kgup_forecast=True), _day(1), _day(2), _day(3)]
     w1 = score_window(single_exact, last_day=LAST_DAY, window_days=7, prior_days_count=4)
-    assert w1.exact_morning_match_days == 1
+    assert w1.exact_kgup_forecast_match_days == 1
     assert w1.possible_contamination is True
     assert w1.independent_baseline_usable is False
     assert w1.classification == "inconclusive"
 
     # One exact morning + one exact other prefiling = 2 exact match days -> contaminated.
     mixed_exact = [
-        _day(0, exact_morning=True, exact_other=True),
+        _day(0, exact_kgup_forecast=True, exact_other=True),
         _day(1, exact_other=True),
         _day(2),
     ]
     w2 = score_window(mixed_exact, last_day=LAST_DAY, window_days=7, prior_days_count=4)
-    assert w2.exact_morning_match_days == 1
+    assert w2.exact_kgup_forecast_match_days == 1
     assert w2.exact_other_prefiling_match_days == 1
     assert w2.classification == "contaminated"
     assert w2.independent_baseline_usable is False

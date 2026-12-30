@@ -2,10 +2,11 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal
+from itertools import chain
 from typing import Literal
 
-from pyracast.error_cost import DeviationTerms, Direction, ImbalanceTerms, PriceSteps
-from pyracast.market_rules.register import Entry, on_day
+from pyracast.error_cost import DeviationTerms, Direction, ImbalanceTerms, PriceLimits, PriceSteps
+from pyracast.market_rules.register import Entry, on_day, timeline
 
 _DIRECTION_CODE: dict[Direction, str] = {
     Direction.SHORT: "deficit",
@@ -16,7 +17,6 @@ _DIRECTION_CODE: dict[Direction, str] = {
 _STEPPED_CODES = (
     "imbalance.lowPriceThreshold",
     "imbalance.lowPriceBase",
-    "market.priceCeiling",
     "imbalance.ceilingStep",
 )
 _KUPST_CODES = (
@@ -40,8 +40,8 @@ class DayRates:
     def complete(self) -> bool:
         return (
             not self.quarter_hour
-            and self.formula is not None
-            and bool(self.imbalance_terms)
+            and self.imbalance_terms is not None
+            and self.imbalance_terms.keys() == set(Direction)
             and self.deviation_terms is not None
         )
 
@@ -73,12 +73,21 @@ def _resolve_formula_steps(
         steps = PriceSteps(
             _require_number(rates, "imbalance.lowPriceThreshold"),
             _require_number(rates, "imbalance.lowPriceBase"),
-            _require_number(rates, "market.priceCeiling"),
             Decimal(1) + _require_number(rates, "imbalance.ceilingStep"),
         )
         used.extend(_STEPPED_CODES)
     formula_name: Literal["plain", "stepped"] = "stepped" if formula == "stepped" else "plain"
     return formula_name, steps, used
+
+
+def price_limits(rates: Mapping[str, Entry]) -> PriceLimits:
+    floor = _require_number(rates, "market.priceFloor")
+    ptf = _require_number(rates, "market.priceCeiling")
+    code = "market.balancingPriceCeiling"
+    smf = _require_number(rates, code) if code in rates else ptf
+    if not 0 <= floor < min(ptf, smf):
+        raise ValueError("Invalid market limits")
+    return PriceLimits(floor, ptf, smf)
 
 
 def resolve_imbalance_terms(
@@ -87,6 +96,12 @@ def resolve_imbalance_terms(
     direction: Direction | None = None,
 ) -> tuple[Literal["plain", "stepped"], dict[Direction, ImbalanceTerms], list[str]]:
     formula_name, steps, used = _resolve_formula_steps(rates)
+    limits = price_limits(rates)
+    used.extend(
+        code
+        for code in ("market.priceFloor", "market.priceCeiling", "market.balancingPriceCeiling")
+        if code in rates
+    )
     by_direction: dict[Direction, ImbalanceTerms] = {}
     targets = (
         ((direction, _DIRECTION_CODE[direction]),)
@@ -96,23 +111,18 @@ def resolve_imbalance_terms(
     for item_direction, suffix in targets:
         k_code = f"imbalance.k.{suffix}"
         l_code = f"imbalance.l.{suffix}"
-        if direction is not None:
+        try:
             by_direction[item_direction] = ImbalanceTerms(
                 _require_number(rates, k_code),
                 _require_number(rates, l_code),
                 steps,
+                limits,
             )
-            used.extend((k_code, l_code))
-        else:
-            try:
-                by_direction[item_direction] = ImbalanceTerms(
-                    _require_number(rates, k_code),
-                    _require_number(rates, l_code),
-                    steps,
-                )
-            except KeyError, ValueError:
-                continue
-            used.extend((k_code, l_code))
+        except KeyError, ValueError:
+            if direction is not None:
+                raise
+            continue
+        used.extend((k_code, l_code))
     if not by_direction:
         raise KeyError("imbalance")
     return formula_name, by_direction, used
@@ -169,6 +179,16 @@ def day_rates(lines: dict[str, list[Entry]], day: date) -> DayRates:
         many_faults_coefficient=many_faults_coeff,
         used_entries={code: rates[code] for code in used_codes if code in rates},
     )
+
+
+def first_unpriced_day(entries: list[Entry], proposal: Entry) -> date | None:
+    """First day whose costs can be calculated now but not once the proposal is recorded."""
+    before, after = timeline(entries), timeline([proposal, *entries])
+    versions = chain(*before.values(), *after.values())
+    for day in sorted({entry.decision.first_day for entry in versions}):
+        if day_rates(before, day).complete and not day_rates(after, day).complete:
+            return day
+    return None
 
 
 def licensed_tolerance(lines: dict[str, list[Entry]], day: date) -> Decimal:

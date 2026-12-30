@@ -72,7 +72,7 @@ def _interval_note(item: ExportInterval) -> str | None:
     if item.provisional:
         parts.append(_("Provisional"))
     if item.calculated_afterwards:
-        parts.append(_("Calculated afterwards"))
+        parts.append(_("Model forecast"))
     return "; ".join(parts) if parts else None
 
 
@@ -97,7 +97,7 @@ def _day_note(day_row: ExportDay) -> str | None:
     if day_row.provisional:
         parts.append(_("Provisional"))
     if day_row.calculated_afterwards:
-        parts.append(_("Calculated afterwards"))
+        parts.append(_("Model forecast"))
     return "; ".join(parts) if parts else None
 
 
@@ -350,12 +350,27 @@ def _plant_sheet(data: PlantExportData, zone: ZoneInfo) -> FactsSheet:
             _("Forecast"),
             text(
                 _(
-                    "Past days show the morning-before forecast; "
-                    "today and later show the latest forecast."
+                    "Past days show the day-ahead forecast. "
+                    "Today and later show the current forecast."
                 )
             ),
         )
     )
+    if any(
+        d.calculated_afterwards or any(item.calculated_afterwards for item in d.intervals)
+        for d in data.days
+    ):
+        facts.append(
+            FactRow(
+                _("Model forecast"),
+                text(
+                    _(
+                        "What would our model have forecast that day? "
+                        "Calculated with the previous day's weather forecasts."
+                    )
+                ),
+            )
+        )
     if data.quarter_hours_omitted:
         facts.append(
             FactRow(

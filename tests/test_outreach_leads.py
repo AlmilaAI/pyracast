@@ -217,8 +217,8 @@ def test_the_row_of_a_measured_plant_names_size_period_and_origin(
     row = text(console.get(url("email_plant_figures", plant.read.plant.pk), headers=TURKISH))
     assert 'data-lead="0.89"' in row
     assert "<strong>0,89 MWh daha az hata</strong>" in row
-    assert "KGÜP 3,57, biz 2,68 MWh · yüzde 25 daha az" in row
-    assert "MWp · Ekim 2026 · Tahminler sonradan hesaplandı" in row  # noqa: RUF001 -- Turkish copy.
+    assert "KGÜP 3,57, model tahmini 2,68 MWh · yüzde 25 daha az" in row
+    assert "MWp · Ekim 2026 · Model tahmini" in row
     assert "Bizi zaten kullanıyor" in row  # noqa: RUF001 -- Turkish copy.
 
 
@@ -272,7 +272,7 @@ def test_the_plant_of_a_lead_stays_chosen_until_its_comparison(
     second = judged.join(firm, "Yayla GES", figures())
     page = text(console.get(url("email_plant", second.pk)))
     assert "Last month: 25 percent less" in page
-    assert "November 2026 · KGÜP 4.00, we 3.00 MWh" in page
+    assert "November 2026 · KGÜP (production plan) 4.00, model forecast 3.00 MWh" in page
     kept = f"&plant-{firm.tenant_id}={second.pk}"
     people = f"{url('email_people')}?firm={firm.tenant_id}{kept}"
     assert f'href="{people}"' in page

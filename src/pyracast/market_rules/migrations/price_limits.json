@@ -1,0 +1,48 @@
+[
+  {
+    "firstDay": "2024-07-01",
+    "sourceId": "priceLimits12716",
+    "source": {
+      "title": "12716 sayılı Kurul Kararı (27.06.2024)",
+      "url": "https://www.resmigazete.gov.tr/eskiler/2024/06/20240629-6.pdf#page=26",
+      "readOn": "2026-12-30"
+    },
+    "article": "Madde 1–2",
+    "isFinal": true,
+    "values": {
+      "market.priceFloor": [
+        "0",
+        "TL/MWh"
+      ],
+      "market.priceCeiling": [
+        "3000",
+        "TL/MWh"
+      ]
+    }
+  },
+  {
+    "firstDay": "2027-01-01",
+    "sourceId": "priceLimits15201",
+    "source": {
+      "title": "15201 sayılı Kurul Kararı (30.12.2026)",
+      "url": "https://www.epias.com.tr/tum-duyurular/piyasa-duyurulari/elektrik/dgp/azami-fiyat-limitinin-gun-oncesi-piyasasi-icin-7-500-tl-mwh-ve-dengeleme-guc-piyasasi-icin-6-000-tl-mwh-olarak-belirlenmesine-iliskin-kurul-karari/",
+      "readOn": "2026-12-30"
+    },
+    "article": "Madde 1 (geçici madde 1/5)",
+    "isFinal": true,
+    "values": {
+      "market.priceFloor": [
+        "0",
+        "TL/MWh"
+      ],
+      "market.priceCeiling": [
+        "7500",
+        "TL/MWh"
+      ],
+      "market.balancingPriceCeiling": [
+        "6000",
+        "TL/MWh"
+      ]
+    }
+  }
+]

@@ -8,7 +8,7 @@ import {
 } from "@/features/public-site/number-input";
 import { clock, gatesOf, hourSpan, sunHours } from "../gates";
 
-export type Seller = "aggregator" | "own";
+export type Seller = "aggregator" | "own" | "supplier";
 type GateState = "sale_and_plan" | "plan_only" | "closed";
 type MwProblem = NumberProblem | "nonPositive" | "tooLarge";
 
@@ -48,7 +48,8 @@ export type OutageRules = {
 
 export type OutageInput = {
     seller: Seller;
-    lostMw: number;
+    // null when the live loss has not been entered yet (sample always passes a concrete MW).
+    lostMw: number | null;
     // Minutes from 00:00 of rules.day; negative when started before the shown day.
     startMin: number;
     returnClockMin: number;
@@ -59,7 +60,7 @@ export type OutageInput = {
     isExample: boolean;
 };
 
-export const DEFAULT_INPUT: OutageInput = {
+export const DEFAULT_INPUT: OutageInput & { lostMw: number } = {
     seller: "aggregator",
     lostMw: 10,
     startMin: 10 * 60 + 5,
@@ -98,7 +99,8 @@ export type OutageEvaluation = {
     notes: readonly string[];
     saleLine: string | null;
     tomorrowLine: string | null;
-    assumptionLine: string;
+    assumptionLine: string | null;
+    shareTitle: string;
     messageText: string;
 };
 
@@ -253,6 +255,33 @@ function clampClock(value: number): number {
     return ((rounded % DAY_MINUTES) + DAY_MINUTES) % DAY_MINUTES;
 }
 
+export function liveWindow(
+    day: string,
+    clockMin: number,
+    durationMin = 240,
+): {
+    startDay: string;
+    startClockMin: number;
+    returnDay: string;
+    returnClockMin: number;
+} {
+    const startClockMin = clampClock(clockMin);
+    const endTotal = startClockMin + durationMin;
+    return {
+        startDay: day,
+        startClockMin,
+        returnDay: shiftDay(day, Math.floor(endTotal / DAY_MINUTES)),
+        returnClockMin: endTotal % DAY_MINUTES,
+    };
+}
+
+function shareTitleOf(seller: Seller): string {
+    if (seller === "aggregator") return "Arıza bildirimi";
+    if (seller === "supplier")
+        return "Arıza bildirimi — görevli tedarik şirketi";
+    return "Arıza bilgisi";
+}
+
 function tomorrowLineOf(
     rules: OutageRules,
     askedAt: number,
@@ -283,7 +312,7 @@ function tomorrowLineOf(
 function buildMessage(params: {
     day: string;
     seller: Seller;
-    lostMw: number;
+    lostMw: number | null;
     startDay: string;
     startMin: number;
     returnDay: string;
@@ -329,12 +358,24 @@ function buildMessage(params: {
 
     const lines: string[] = [];
     if (isExample) lines.push("ÖRNEK");
-    lines.push(seller === "aggregator" ? "Arıza bildirimi" : "Arıza bilgisi");
+    lines.push(shareTitleOf(seller));
     lines.push("Santral: [adını yazın]");
-    lines.push(`Kayıp güç: ${decimal(lostMw)} MW`);
+    lines.push(
+        lostMw === null
+            ? "Kayıp güç: [MW yazın]"
+            : `Kayıp güç: ${decimal(lostMw)} MW`,
+    );
     lines.push(`Başlangıç: ${startDate} ${clock(startMin)}`);
     lines.push(`Beklenen dönüş: ${returnDate} ${clock(returnClockMin)}`);
     lines.push("Neden: [yazın]");
+
+    if (seller === "supplier") {
+        lines.push(
+            "Portföy planınız için paylaşıyoruz. Dönüş saati veya güç değişirse yeniden yazacağız.",
+        );
+        return lines.join("\n");
+    }
+
     lines.push(askedStamp);
 
     if (unchangedLine) {
@@ -404,18 +445,26 @@ function dbpDeadlineLabel(
 
 function dbpDecisionCopy(params: {
     seller: Seller;
+    lossKnown: boolean;
     meetsPlantThreshold: boolean;
     dbpInForce: boolean;
     dbpPassed: boolean;
     dbpDeadlineText: string;
+    reachesDbpStart: boolean;
+    hasOpenSale: boolean;
+    hasOpenPlanOnly: boolean;
     rules: OutageRules;
 }): { headline: string; dbpLine: string; notes: readonly string[] } {
     const {
         seller,
+        lossKnown,
         meetsPlantThreshold,
         dbpInForce,
         dbpPassed,
         dbpDeadlineText,
+        reachesDbpStart,
+        hasOpenSale,
+        hasOpenPlanOnly,
         rules,
     } = params;
     const dbpWindowText =
@@ -427,6 +476,18 @@ function dbpDecisionCopy(params: {
         ? `son saat ${dbpDeadlineText} geçti`
         : `son ${dbpDeadlineText}`;
 
+    if (seller === "supplier") {
+        return {
+            headline: "Görevli tedarik şirketinize bildirin.",
+            dbpLine:
+                "Dağıtıma bağlı lisanssız santrallerde toplu KGÜP ve EAK bildirimini görevli tedarik şirketi yapar; santral adı, kayıp MW, tarihli başlangıç ve beklenen dönüş, neden ve değişiklikleri paylaşın.",
+            notes: [
+                "On yıllık alım süresi biten uygun tesisler toplayıcıyla çalışabilir; OSB mülkiyetindeki lisanssız tesisler toplayıcılık dışındadır.",
+                "İletime bağlı lisanssız santralde zorunlu kaybı TEİAŞ'a siz bildirir, KGÜP ve EAK'yi de kendiniz verirsiniz.",
+            ],
+        };
+    }
+
     if (seller === "aggregator")
         return {
             headline: "Toplayıcınıza hemen bildirin.",
@@ -434,45 +495,63 @@ function dbpDecisionCopy(params: {
                 ? notInForceLine
                 : meetsPlantThreshold
                   ? `Dâhilî Bilgi Platformu (DBP) açıklamasını toplayıcı yapar; ${deadline}.`
-                  : `Portföydeki kayıp ${decimal(rules.dbpPortfolioMw)} MW'a ulaşırsa, santral yenilenebilir enerji kaynak garantisi (YEK-G) kapsamındaysa veya olay fiyatı etkileyebilecekse Dâhilî Bilgi Platformu'nda (DBP) toplayıcı açıklar; ${deadline}.`,
+                  : !lossKnown
+                    ? `Tesis kaybı ${decimal(rules.dbpPlantMw)} MW veya portföy kaybı ${decimal(rules.dbpPortfolioMw)} MW'a ulaşırsa, santral yenilenebilir enerji kaynak garantisi (YEK-G) kapsamındaysa veya olay fiyatı etkileyebilecekse Dâhilî Bilgi Platformu'nda (DBP) toplayıcı açıklar; ${deadline}.`
+                    : `Portföydeki kayıp ${decimal(rules.dbpPortfolioMw)} MW'a ulaşırsa, santral yenilenebilir enerji kaynak garantisi (YEK-G) kapsamındaysa veya olay fiyatı etkileyebilecekse Dâhilî Bilgi Platformu'nda (DBP) toplayıcı açıklar; ${deadline}.`,
             notes: [
                 "Santraliniz iletime bağlıysa zorunlu kaybı TEİAŞ'a siz bildirin; lisanssızsa üretim planını (KGÜP) ve kullanılabilir gücü (EAK) de siz verirsiniz.",
             ],
         };
 
-    const notes: readonly string[] = dbpInForce
-        ? [
-              meetsPlantThreshold
-                  ? "Açıklamadan önce işlem yapmayın; eksik üretim için elektrik almak da buna dâhil."
-                  : "Açıklama gerekiyorsa önce açıklayın, sonra işlem yapın.",
-              "İletime bağlıysanız zorunlu kaybı TEİAŞ'a da bildirin.",
-          ]
-        : ["İletime bağlıysanız zorunlu kaybı TEİAŞ'a da bildirin."];
+    const gridNote =
+        "İletime bağlıysanız zorunlu kaybı tahmini süresiyle TEİAŞ'a bildirin; dengeleme birimiyseniz önce MYTM ile görüşüp PYS'ye girin.";
+    const marketNote = hasOpenSale
+        ? "Açık saatlerde satışı GİP'te, planı KGÜP'te ayrı ayrı güncelleyin."
+        : hasOpenPlanOnly
+          ? "Satışı kapanan açık saatlerde yalnızca KGÜP güncellenebilir; satış açığını kapatmaz."
+          : null;
 
-    if (!dbpInForce)
+    if (!dbpInForce) {
+        const notes = [gridNote, ...(marketNote ? [marketNote] : [])];
         return {
             headline:
-                "Dâhilî Bilgi Platformu (DBP) kuralı bu arızadan sonra başlıyor.",
-            dbpLine: `${notInForceLine} Arıza o gün sürüyorsa açıklama gerekip gerekmediğine yeniden bakın.`,
+                "Kurulu gücünüz 10 MW veya üzerindeyse arızayı hemen bildirin.",
+            dbpLine: reachesDbpStart
+                ? `${notInForceLine} Arıza ${formatDay("tr", rules.dbpStartDay)} günü sürüyorsa o gün yeniden değerlendirin; geriye dönük süre doğmaz.`
+                : `${notInForceLine} Arıza o gün sürüyorsa açıklama gerekip gerekmediğine yeniden bakın.`,
+            notes,
+        };
+    }
+
+    const tradeNote = meetsPlantThreshold
+        ? "Açıklamadan önce işlem yapmayın; eksik üretim için elektrik almak da buna dâhil."
+        : "Açıklama gerekiyorsa önce açıklayın, sonra işlem yapın; eksik üretim için elektrik almak da buna dâhil.";
+    const notes = [tradeNote, gridNote, ...(marketNote ? [marketNote] : [])];
+
+    if (!lossKnown)
+        return {
+            headline:
+                "Kayıp gücü girin; DBP gerekip gerekmediğini kontrol edin.",
+            dbpLine: `Tesis kaybı ${decimal(rules.dbpPlantMw)} MW, portföy kaybı ${decimal(rules.dbpPortfolioMw)} MW ve üzeriyse, olay fiyatı önemli ölçüde etkileyebilecek dâhilî bilgiyse veya santral yenilenebilir enerji kaynak garantisi (YEK-G) kapsamındaysa açıklayın; ${deadline}.`,
             notes,
         };
     if (!meetsPlantThreshold)
         return {
-            headline: "Dâhilî Bilgi Platformu (DBP) eşiğinin altında.",
-            dbpLine: `Santral yenilenebilir enerji kaynak garantisi (YEK-G) kapsamındaysa veya olay fiyatı önemli ölçüde etkileyebilecekse yine açıklayın; ${deadline}.`,
+            headline: "DBP gerekip gerekmediğini kontrol edin.",
+            dbpLine: `Tesis kaybı ${decimal(rules.dbpPlantMw)} MW eşiğinin altında. Portföy kaybı ${decimal(rules.dbpPortfolioMw)} MW'a ulaşıyorsa, olay fiyatı önemli ölçüde etkileyebilecek dâhilî bilgiyse veya santral yenilenebilir enerji kaynak garantisi (YEK-G) kapsamındaysa açıklayın; ${deadline}.`,
             notes,
         };
     if (dbpPassed) {
         return {
             headline: "Dâhilî Bilgi Platformu'na (DBP) hemen girin.",
-            dbpLine: `Son saat ${dbpDeadlineText} geçti. Kayıp MW, başlangıç, beklenen dönüş ve neden. Gece ve tatilde de geçerli.`,
+            dbpLine: `Son saat ${dbpDeadlineText} geçti. Kayıp MW, başlangıç, beklenen dönüş ve neden; değişiklikleri gecikmeden güncelleyin. Gece ve tatilde de geçerli.`,
             notes,
         };
     }
     return {
         headline: `Dâhilî Bilgi Platformu'na (DBP) girin, son ${dbpDeadlineText}.`,
         dbpLine:
-            "Kayıp MW, başlangıç, beklenen dönüş ve neden. Gece ve tatilde de geçerli.",
+            "Kayıp MW, başlangıç, beklenen dönüş ve neden; değişiklikleri gecikmeden güncelleyin. Gece ve tatilde de geçerli.",
         notes,
     };
 }
@@ -524,7 +603,9 @@ export function evaluateOutage(
     );
     const dbpPassed =
         dbpInForce && !input.isExample && nowMin >= dbpDeadlineMin;
-    const meetsPlantThreshold = input.lostMw >= rules.dbpPlantMw;
+    const lossKnown = input.lostMw !== null;
+    const meetsPlantThreshold =
+        input.lostMw !== null && input.lostMw >= rules.dbpPlantMw;
 
     const sunny = sunHours(rules.day);
     const hours: SunnyHour[] = sunny.map((hour) => {
@@ -570,31 +651,43 @@ export function evaluateOutage(
         tomorrowSunny.some((hour) => hour * 60 < returnClockMin);
     const hasAnySun = hasTodaySun || hasTomorrowSun;
 
+    const reachesDbpStart = !dbpInForce && returnDay >= rules.dbpStartDay;
     const { headline, dbpLine, notes } = dbpDecisionCopy({
         seller: input.seller,
+        lossKnown,
         meetsPlantThreshold,
         dbpInForce,
         dbpPassed,
         dbpDeadlineText,
+        reachesDbpStart,
+        hasOpenSale: saleAndPlanHours.length > 0,
+        hasOpenPlanOnly: planOnlyHours.length > 0,
         rules,
     });
 
+    const isSupplier = input.seller === "supplier";
     const unchangedLine = hasAnySun
         ? null
         : endMin <= 0
           ? "Dönüş saati geçti; bugünün satışı ve planı değişmez."
           : "Bu saatlerde güneş yok; satış ve plan değişmez.";
-    const saleLine = unchangedLine
-        ? unchangedLine
-        : firstSaleOpen
-          ? `Satışı düzeltilebilen ilk saat ${firstSaleOpen.span}, son ${clock(firstSaleOpen.saleLimitMin)}.`
-          : hasTodaySun
-            ? "Bugün satışı düzeltilebilecek saat kalmadı."
-            : null;
+    const saleLine = isSupplier
+        ? null
+        : unchangedLine
+          ? unchangedLine
+          : firstSaleOpen
+            ? `Satışı düzeltilebilen ilk saat ${firstSaleOpen.span}, son ${clock(firstSaleOpen.saleLimitMin)}.`
+            : hasTodaySun
+              ? "Bugün satışı düzeltilebilecek saat kalmadı."
+              : null;
 
-    const tomorrowLine = tomorrowLineOf(rules, askedAt, hasTomorrowSun);
-    const assumptionLine =
-        "TEİAŞ talimatı veya kısıt listesi planı daha erken kilitleyebilir.";
+    const tomorrowLine = isSupplier
+        ? null
+        : tomorrowLineOf(rules, askedAt, hasTomorrowSun);
+    const assumptionLine = isSupplier
+        ? null
+        : "TEİAŞ talimatı veya kısıt listesi planı daha erken kilitleyebilir.";
+    const shareTitle = shareTitleOf(input.seller);
 
     const messageText = buildMessage({
         day: rules.day,
@@ -639,6 +732,7 @@ export function evaluateOutage(
         saleLine,
         tomorrowLine,
         assumptionLine,
+        shareTitle,
         messageText,
     };
 }

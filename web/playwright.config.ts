@@ -1,3 +1,6 @@
+import { freshRegister } from "./content-tools/fresh-register";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
 import {
@@ -8,10 +11,16 @@ import {
 import { partIdentity } from "./testing/merge-coverage";
 import { coverageRun, serverOrigin, webServer } from "./tests/support/server";
 
-process.env.PYRACAST_MARKET_RULES_DIR ??= path.resolve(
-    __dirname,
-    "../src/pyracast/market_rules/migrations",
-);
+// Exercise the complete register on a fresh install, including append-only migrations.
+if (!process.env.PYRACAST_MARKET_RULES_DIR) {
+    const dir = mkdtempSync(path.join(tmpdir(), "market-rules-"));
+    process.on("exit", () => rmSync(dir, { recursive: true, force: true }));
+    writeFileSync(
+        path.join(dir, "TR.json"),
+        JSON.stringify(freshRegister(__dirname)),
+    );
+    process.env.PYRACAST_MARKET_RULES_DIR = dir;
+}
 
 // bundle.json is never committed; compile it once in the coordinator process before workers load specs.
 if (!process.env.PYRACAST_CONTENT_DIR && !process.env.TEST_WORKER_INDEX) {

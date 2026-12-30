@@ -1,4 +1,5 @@
 import { headers } from "next/headers";
+import { trialPaths } from "@/lib/trial-metadata";
 import { clippingLabPath } from "@/lib/clipping-lab-metadata";
 import { tryRequestBundle } from "@/lib/content/request";
 import { kupstPath } from "@/lib/content/paths";
@@ -657,6 +658,10 @@ export async function HomePage({ language }: { language: PublicLanguage }) {
                                 {copy.proofRequestLink}{" "}
                                 <span aria-hidden="true">→</span>
                             </a>
+                            <a href={trialPaths[language]}>
+                                {copy.trialLink}{" "}
+                                <span aria-hidden="true">→</span>
+                            </a>
                         </p>
                     </section>
                     {tr && <HourCost />}
@@ -676,6 +681,21 @@ export async function HomePage({ language }: { language: PublicLanguage }) {
                                         <p>{text}</p>
                                     </article>
                                 ))}
+                            </div>
+                            <div className={styles.deliveryBlock}>
+                                <h3>{copy.deliveryTitle}</h3>
+                                <table className={styles.deliveryTable}>
+                                    <tbody>
+                                        {copy.delivery.map(
+                                            ([label, detail]) => (
+                                                <tr key={label}>
+                                                    <th scope="row">{label}</th>
+                                                    <td>{detail}</td>
+                                                </tr>
+                                            ),
+                                        )}
+                                    </tbody>
+                                </table>
                             </div>
                             <p className={styles.offer}>{copy.offer}</p>
                             <p className={styles.portfolioContact}>

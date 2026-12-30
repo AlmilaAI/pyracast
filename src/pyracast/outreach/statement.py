@@ -10,18 +10,17 @@ from django.utils import translation
 from django.utils.formats import date_format, number_format
 
 from pyracast.outreach.figures import Origin, Period, Verdict
+from pyracast.outreach.pack_copy import KGUP_METHOD, MODEL_FORECAST_METHOD
 
 _ORIGINS = {
-    Origin.ISSUED: (
-        "Buradaki her tahminimiz, ait olduğu günden önceki gün saat 12.00’den önce yaptığımız "  # noqa: RUF001 -- Turkish copy.
-        "son tahmindir. Sonradan değiştirilmedi."
-    ),
-    Origin.RECALCULATED: (
-        "Buradaki tahminlerimiz, her gün için bir gün önceki sabahın hava tahmini ve "  # noqa: RUF001 -- Turkish copy.
-        "santralin bugünkü kayıtlarıyla sonradan hesaplandı."  # noqa: RUF001 -- Turkish copy.
-    ),
+    Origin.ISSUED: KGUP_METHOD,
+    Origin.RECALCULATED: MODEL_FORECAST_METHOD,
 }
-_PLAN_SOURCE = "EPİAŞ Şeffaflık Platformu’ndan."  # noqa: RUF001 -- Turkish copy.
+_PLAN_SOURCE = "EPİAŞ Şeffaflık Platformu’ndan (ilk bildirim)."  # noqa: RUF001
+
+
+def forecast_label(origin: Origin) -> str:
+    return "KGÜP tahmini" if origin == Origin.ISSUED else "Model tahmini"
 
 
 class Block(TypedDict):
@@ -31,6 +30,7 @@ class Block(TypedDict):
     # Only where the two rows rest on different forecasts; else one sentence stands before both.
     origin: str
     plan: str
+    forecast_label: str
     ours: str
     plan_width: int
     ours_width: int
@@ -153,6 +153,7 @@ def _block(period: Period, largest: Decimal, *, with_origin: bool) -> Block:
         title=f"{span_name(period.first, period.last)}: {verdict_text(period)}",
         origin=_ORIGINS[period.origin] if with_origin else "",
         plan=f"{_number(plan)} MWh",
+        forecast_label=forecast_label(period.origin),
         ours=f"{_number(ours)} MWh",
         plan_width=width(plan),
         ours_width=width(ours),
@@ -168,6 +169,7 @@ def _block_without_errors(period: Period) -> Block:
         title=f"{span}: üretim saatleri güneşe uymadığı için hesaplanmadı",  # noqa: RUF001 -- Turkish copy.
         origin="",
         plan="",
+        forecast_label=forecast_label(period.origin),
         ours="",
         plan_width=0,
         ours_width=0,
@@ -193,7 +195,7 @@ def write_statement(plant_name: str, chosen: Period, longest: Period, *, public:
             origin="" if apart else _ORIGINS[chosen.origin],
             heading=f"{plant_name}, gündüz saatlerinde ortalama mutlak hata:",
             blocks=blocks,
-            source=f"Üretim ve ilk KGÜP, {_PLAN_SOURCE}"
+            source=f"Üretim ve KGÜP, {_PLAN_SOURCE}"
             if public
-            else f"Üretim, uzlaştırma sayacınızdan; ilk KGÜP, {_PLAN_SOURCE}",  # noqa: RUF001 -- Turkish copy.
+            else f"Üretim, uzlaştırma sayacınızdan; KGÜP, {_PLAN_SOURCE}",  # noqa: RUF001 -- Turkish copy.
         )

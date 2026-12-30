@@ -9,6 +9,7 @@ export const brand = {
 export const workbookColours = {
     headerText: "#ffffff",
     headerFill: brand.forest,
+    noticeFill: "#fdf6e7",
 } as const;
 
 export const brandProperties = {

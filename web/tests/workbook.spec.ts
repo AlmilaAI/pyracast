@@ -175,6 +175,11 @@ for (const language of ["tr", "en"] as const) {
         );
         const about = await expectSample(file, language, "retrospective", 2);
         expect(about.at(-1)?.[0]).toBe(language === "tr" ? "Not" : "Note");
+        expect(about.at(-1)?.[1]).toBe(
+            language === "tr"
+                ? "Modelimiz o gün çalışsaydı ne tahmin ederdi? Bir gün önceki hava tahminleriyle hesaplandı."
+                : "What would our model have forecast that day? Calculated with the previous day's weather forecasts.",
+        );
     });
 
     test(`the all-plants sample lists plant hours and totals in About in ${language}`, async () => {
@@ -211,7 +216,9 @@ for (const language of ["tr", "en"] as const) {
             ],
             language === "tr" ? "tum-santraller" : "all-plants",
         );
+        file.notice = language === "tr" ? "3/3 santral" : "3/3 plants";
         const rows = await expectSample(file, language, "all-plants");
+        expect(rows[1]?.[0]).toBe(file.notice);
         expect(rows[0]).toEqual(
             language === "tr"
                 ? [
@@ -238,6 +245,7 @@ for (const language of ["tr", "en"] as const) {
             language === "tr"
                 ? [
                       "Bilgi",
+                      file.notice,
                       "Çalışma alanı",
                       "Tarih",
                       "Saat dilimi",
@@ -248,6 +256,7 @@ for (const language of ["tr", "en"] as const) {
                   ]
                 : [
                       "Detail",
+                      file.notice,
                       "Workspace",
                       "Date",
                       "Time zone",

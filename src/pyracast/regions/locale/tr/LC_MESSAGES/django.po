@@ -399,11 +399,6 @@ msgstr ""
 "Bir tahmin e-postası posta sunucusunca reddedildi. Geçmişteki hataya ve "
 "posta hesabına bakın."
 
-#, python-format
-msgid ""
-"A forecast is made the morning after %(days)s days of production are in."
-msgstr "%(days)s günlük üretim verisi gelince ertesi sabah tahmin hazırlanır."
-
 msgid "A forecast update after an outage or capacity change is late."
 msgstr "Duruş veya güç değişikliği sonrası tahmin güncellemesi gecikti."
 
@@ -1013,6 +1008,9 @@ msgstr "Geri takip"
 
 msgid "Balancing group limit"
 msgstr "Dengeleme grubu sınırı"
+
+msgid "Balancing offer ceiling (SMF)"
+msgstr "Dengeleme güç piyasası teklif tavanı (SMF)"
 
 msgid "Bcc"
 msgstr "Gizli"
@@ -1688,12 +1686,6 @@ msgstr "Panel gücü geçersiz kılma (MWp)"
 msgid "DC share"
 msgstr "DC payı"
 
-msgid "Daily email goes out"
-msgstr "Günlük e-posta gidiyor"
-
-msgid "Daily email not planned"
-msgstr "Günlük e-posta planlanmadı"
-
 #, python-format
 msgid ""
 "Data still comes for %(count)s other plant. Check that EPİAŞ still publishes"
@@ -1719,6 +1711,9 @@ msgstr "Yanıtın tarihi"
 
 msgid "Day"
 msgstr "Gün"
+
+msgid "Day-ahead price ceiling (PTF)"
+msgstr "Gün öncesi tavan fiyatı (PTF)"
 
 msgid ""
 "Days of these plants are missing until EPİAŞ gives an answer that can be "
@@ -2524,6 +2519,10 @@ msgstr "İlk gün"
 msgid "First day moved"
 msgstr "İlk gün değişikliği"
 
+#, python-format
+msgid "First day without an error cost: %(day)s"
+msgstr "Hata maliyeti hesaplanamayan ilk gün: %(day)s"
+
 msgid "First effective date"
 msgstr "İlk geçerlilik tarihi"
 
@@ -2536,6 +2535,13 @@ msgstr "İlk saat"
 
 msgid "First release"
 msgstr "İlk paylaşım"
+
+msgid ""
+"First update on %(day)s · with fresh weather: %(current)s of %(plants)s "
+"plants"
+msgstr ""
+"%(day)s ilk güncelleme · yeni hava verisiyle: %(plants)s santralden "
+"%(current)s"
 
 msgid "First view"
 msgstr "İlk görüntüleme"
@@ -2584,8 +2590,14 @@ msgstr "Tahmin bilgileri kaydedildi."
 msgid "Forecast email"
 msgstr "Tahmin e-postası"
 
+msgid "Forecast email active"
+msgstr "Tahmin e-postası açık"
+
 msgid "Forecast email history"
 msgstr "Tahmin e-postası geçmişi"
+
+msgid "Forecast email not scheduled"
+msgstr "Tahmin e-postası planlanmadı"
 
 msgid "Forecast email pages"
 msgstr "Tahmin e-postası sayfaları"
@@ -2607,6 +2619,9 @@ msgstr "Tahmin e-postası güncellendi"
 
 msgid "Forecast emails"
 msgstr "Tahmin e-postaları"
+
+msgid "Forecast emails leave from another mailbox."
+msgstr "Tahmin e-postaları başka kutudan gider."
 
 msgid "Forecast emails sent without checking outages"
 msgstr "Kesintiler kontrol edilmeden gönderilen tahmin e-postaları"
@@ -2650,6 +2665,10 @@ msgstr "Tahmin güncelleme sürümleri"
 msgid "Forecast updates"
 msgstr "Tahmin güncellemeleri"
 
+#, python-format
+msgid "Forecasting starts once %(days)s days of output are available."
+msgstr "%(days)s günlük üretim verisi gelince tahmin hazırlanır."
+
 msgid ""
 "Forecasts and emails continue at the current location until you approve this"
 " move."
@@ -2658,11 +2677,11 @@ msgstr ""
 "eder."
 
 msgid ""
-"Forecasts and history switch to the free sources right away; daily forecast "
-"emails continue unchanged and the paid account is not used."
+"Forecasts and history switch to the free sources right away; forecast emails"
+" continue unchanged and the paid account is not used."
 msgstr ""
-"Tahminler ve geçmiş hemen ücretsiz kaynaklara geçer; günlük tahmin "
-"e-postaları değişmeden devam eder, ücretli hesap kullanılmaz."
+"Tahminler ve geçmiş hemen ücretsiz kaynaklara geçer; tahmin e-postaları "
+"değişmeden devam eder, ücretli hesap kullanılmaz."
 
 msgid ""
 "Forecasts and history use the paid service first, with the free sources as "
@@ -2693,9 +2712,6 @@ msgstr ""
 msgid "Forecasts by the earlier method"
 msgstr "Önceki yöntemle yapılan tahminler"
 
-msgid "Forecasts calculated afterwards"
-msgstr "Tahminler sonradan hesaplandı"
-
 msgid "Forecasts end only on the day the company was told."
 msgstr "Tahminler yalnız firmaya bildirilen günde kapatılır."
 
@@ -2706,11 +2722,11 @@ msgid "Forecasts or emails are waiting and nothing works on them."
 msgstr "Tahminler veya e-postalar bekliyor, üzerlerinde çalışan yok."
 
 msgid ""
-"Forecasts run on the free sources with no change to daily mail; the paid "
-"service is not asked."
+"Forecasts run on the free sources with no change to forecast emails; the "
+"paid service is not asked."
 msgstr ""
-"Tahminler ücretsiz kaynaklarla çalışır, günlük e-postalar değişmez; ücretli "
-"servise sorulmaz."
+"Tahminler ücretsiz kaynaklarla hazırlanır. Tahmin e-postaları değişmez. "
+"Ücretli hizmet kullanılmaz."
 
 msgid "Forecasts stopped after a change"
 msgstr "Değişiklikten sonra duran tahminler"
@@ -2841,10 +2857,10 @@ msgstr "Google kabul etmedi"
 
 msgid ""
 "Google refused the mailbox that sends your emails to companies. Connect it "
-"again; the daily forecast email is not affected."
+"again; forecast emails are not affected."
 msgstr ""
 "Google, firmalara yazdığınız e-postaların kutusunu kabul etmedi. Yeniden "
-"bağlayın; günlük tahmin e-postası etkilenmez."
+"bağlayın; tahmin e-postası etkilenmez."
 
 msgid "Grid cell"
 msgstr "Izgara hücresi"
@@ -3176,8 +3192,16 @@ msgstr ""
 msgid "Its recipients see each other. Change it in the plant's settings."
 msgstr "Alıcıları birbirini görüyor. Santralin ayarlarından değiştirin."
 
-msgid "KGÜP %(plan)s, we %(ours)s MWh"
-msgstr "KGÜP %(plan)s, biz %(ours)s MWh"
+msgid "KGÜP (production plan) %(plan)s, KGÜP forecast %(ours)s MWh"
+msgstr "KGÜP %(plan)s, KGÜP tahmini %(ours)s MWh"
+
+#, python-format
+msgid "KGÜP (production plan) %(plan)s, model forecast %(ours)s MWh"
+msgstr "KGÜP %(plan)s, model tahmini %(ours)s MWh"
+
+#, python-format
+msgid "KGÜP (production plan) is missing on %(gap)s of %(days)s days."
+msgstr "%(days)s günün %(gap)s gününde KGÜP eksik."
 
 msgctxt "reset"
 msgid "Kept"
@@ -3526,6 +3550,9 @@ msgstr "Piyasa verisi geçici olarak kullanılamıyor."
 msgid "Market directory evidence is being refreshed. Try again shortly."
 msgstr "Piyasa dizini kanıtı yenileniyor. Kısa süre sonra tekrar deneyin."
 
+msgid "Market price outside limits, review required"
+msgstr "Piyasa fiyatı sınır dışında, kontrol gerekiyor"
+
 msgid "Market rates"
 msgstr "Piyasa oranları"
 
@@ -3544,8 +3571,8 @@ msgstr "EPİAŞ'ta eşleşti (müşteri onayı bekleniyor)"
 msgid "Matched market proposal"
 msgstr "Eşleşen piyasa önerisi"
 
-msgid "Maximum offer price"
-msgstr "Azami teklif fiyatı"
+msgid "Mean absolute error in daylight compared with KGÜP (production plan)."
+msgstr "Gündüz saatlerinde KGÜP ile tahminin ortalama mutlak hatası."
 
 msgid "Measurement basis changed"
 msgstr "Ölçüm esası değişti"
@@ -3630,6 +3657,9 @@ msgstr "Model"
 msgid "Model domains"
 msgstr "Model alanları"
 
+msgid "Model forecasts"
+msgstr "Model tahmini"
+
 msgid "Module temperature coefficient (1/K)"
 msgstr "Modül sıcaklık katsayısı (1/K)"
 
@@ -3663,13 +3693,6 @@ msgstr "Aylık onarım sınırına ulaşıldı · %(date)s itibarıyla devam ede
 
 msgid "Months still missing"
 msgstr "Hâlâ gelmeyen aylar"
-
-msgid ""
-"Morning forecast of %(day)s · with that morning's weather: %(current)s of "
-"%(plants)s plants"
-msgstr ""
-"%(day)s sabah tahmini · o sabahın hava verisiyle: %(plants)s santralden "
-"%(current)s"
 
 #, python-format
 msgid "Morning update of %(slot)s: %(reason)s"
@@ -4377,9 +4400,6 @@ msgstr "Sizi bağlayan teklifler"
 msgid "Official EPİAŞ UEVÇB catalog reference"
 msgstr "Resmî EPİAŞ UEVÇB katalog başvurusu"
 
-msgid "Official Gazette link"
-msgstr "Resmî Gazete bağlantısı"
-
 msgid ""
 "Official catalogue or unit schedule collection hit an unresolved provider, "
 "revision, or schema error. Review affected scopes in Operations."
@@ -4403,6 +4423,9 @@ msgstr "Resmî plan toplama olayları"
 
 msgid "Official schedules (KGÜP)"
 msgstr "Resmî planlar (KGÜP)"
+
+msgid "Official source link"
+msgstr "Resmî kaynak bağlantısı"
 
 msgid "Oldest due"
 msgstr "En eski bekleyen"
@@ -4631,9 +4654,6 @@ msgstr "%(days)s günün %(gap)s gününde tahminimiz eksik."
 msgid "Our forecasts began within this month."
 msgstr "Tahminlerimiz bu ayın içinde başladı."
 
-msgid "Our mean hourly error in daylight beside the first KGÜP."
-msgstr "Gündüz saatlerindeki ortalama saatlik hatamız, ilk KGÜP’ün yanında."
-
 msgid "Our own addresses can only be in Cc or Bcc."
 msgstr "Kendi adreslerimiz yalnızca Bilgi veya Gizli olabilir."
 
@@ -4754,12 +4774,12 @@ msgid "Passkeys"
 msgstr "Geçiş anahtarları"
 
 msgid ""
-"Past days and satellite light wait; the morning forecasts have only the "
-"public store left. Settings shows whether they have new weather. Check the "
-"payment or the key now."
+"Past days and satellite light wait; forecasts have only the public store "
+"left. Settings shows whether they have new weather. Check the payment or the"
+" key now."
 msgstr ""
-"Geçmiş günler ve uydu ışınımı bekler; sabah tahminlerine yalnızca açık veri "
-"deposu kaldı. Yeni hava verisi alıp almadıkları Ayarlar sayfasında yazar. "
+"Geçmiş günler ve uydu ışınımı bekler. Tahminler için yalnızca açık veri "
+"deposu kaldı. Yeni hava verisi alınıp alınmadığı Ayarlar sayfasında yazar. "
 "Ödemeyi veya anahtarı hemen kontrol edin."
 
 msgid "Past months will change too."
@@ -4788,8 +4808,10 @@ msgstr ""
 msgid "Paste a pair such as 41.0082, 28.9784 into either field."
 msgstr "41,0082; 28,9784 gibi bir çifti iki alandan birine yapıştırın."
 
-msgid "Paste the decision link from resmigazete.gov.tr."
-msgstr "Kararın resmigazete.gov.tr adresindeki bağlantısını yapıştırın."
+msgid "Paste an HTTPS decision link from the Official Gazette, EPDK or EPİAŞ."
+msgstr ""
+"Resmî Gazete, EPDK veya EPİAŞ sitesindeki kararın HTTPS bağlantısını "
+"yapıştırın."
 
 msgid "Pause the forecast email of the plants listed above"
 msgstr "Yukarıdaki santrallerin tahmin e-postasını duraklat"
@@ -5028,11 +5050,12 @@ msgstr "Santraller"
 
 #, python-format
 msgid ""
-"Plants calculated first for the 09:00 email: %(now)s now, %(proposed)s with "
-"those suggested here. Forecasts are calculated one after another."
+"Plants calculated first for the earliest email slot: %(now)s now, "
+"%(proposed)s with those suggested here. Forecasts are calculated one after "
+"another."
 msgstr ""
-"09:00 e-postası için önce hesaplanan santraller: şu an %(now)s, burada "
-"önerilenlerle %(proposed)s. Tahminler sırayla hesaplanır."
+"En erken e-posta saati için önce hesaplanan santraller: şu an %(now)s, "
+"burada önerilenlerle %(proposed)s. Tahminler sırayla hesaplanır."
 
 msgid "Plants not forecast yet"
 msgstr "Henüz tahmin edilmeyen santraller"
@@ -6125,11 +6148,11 @@ msgid "Settings"
 msgstr "Ayarlar"
 
 msgid ""
-"Settings shows which source brought the last weather, whether the morning "
-"forecasts have it and what to do."
+"Settings shows which source brought the last weather, whether forecasts have"
+" it and what to do."
 msgstr ""
-"Son hava verisinin hangi kaynaktan geldiği, sabah tahminlerinde olup "
-"olmadığı ve ne yapılacağı Ayarlar sayfasında yazar."
+"Son hava verisinin hangi kaynaktan geldiği, tahminlerde olup olmadığı ve ne "
+"yapılacağı Ayarlar sayfasında yazar."
 
 msgid "Settlement"
 msgstr "Uzlaştırma"
@@ -6662,19 +6685,6 @@ msgstr ""
 "hesabının gönderilenler kutusuna bakın."
 
 msgid ""
-"The daily email's time has passed and nothing will send it. Look at the "
-"plant and at the dispatcher in Operations."
-msgstr ""
-"Günlük e-postanın saati geçti ve onu gönderecek bir iş yok. Santrale ve "
-"İşlemler sayfasındaki zamanlayıcıya bakın."
-
-msgid "The daily forecast goes on for them."
-msgstr "Günlük tahminleri sürer."
-
-msgid "The daily forecast leaves from another mailbox."
-msgstr "Günlük tahmin başka kutudan gider."
-
-msgid ""
 "The database was restored. This email may have left already; check the "
 "mailbox's sent folder first."
 msgstr ""
@@ -6744,12 +6754,15 @@ msgstr "Bitiş başlangıçtan sonra ve en çok üç yıl içinde olmalı."
 msgid "The figures changed after you opened this page. Look at them again."
 msgstr "Siz bu sayfayı açtıktan sonra rakamlar değişti. Yeniden bakın."
 
-#, python-format
-msgid "The first KGÜP is missing on %(gap)s of %(days)s days."
-msgstr "%(days)s günün %(gap)s gününde ilk KGÜP eksik."
-
 msgid "The first forecast is not settled yet."
 msgstr "İlk tahmin henüz kesinleşmedi."
+
+msgid ""
+"The first update is waiting or being retried. Without it tomorrow's forecast"
+" is missing."
+msgstr ""
+"İlk güncelleme bekliyor veya yeniden deneniyor. Tamamlanmazsa yarının "
+"tahmini eksik kalır."
 
 #, python-format
 msgid "The forecast emails now say that the last one comes on %(day)s."
@@ -6933,13 +6946,6 @@ msgstr ""
 msgid "The meter is missing from the directory."
 msgstr "Sayaç dizinde yok."
 
-msgid ""
-"The morning forecast is not ready: it has not started or is being tried "
-"again. Without it tomorrow's forecast is missing."
-msgstr ""
-"Sabah tahmini hazır değil: başlamadı ya da yeniden deneniyor. Tamamlanmazsa "
-"yarının tahmini eksik kalır."
-
 msgid "The morning update is waiting past its time."
 msgstr "Sabah güncellemesi zamanı geçtiği hâlde bekliyor."
 
@@ -7094,13 +7100,13 @@ msgstr ""
 
 msgid ""
 "The plant is empty. A connected meter brings production back by itself; "
-"otherwise upload the file. The next morning's forecast and email then come "
-"as usual. For past days, use “Generation estimates for past days”."
+"otherwise upload the file. Forecasts resume once there are enough readings. "
+"The firm chooses the email time. For past days, use “Generation estimates "
+"for past days”."
 msgstr ""
-"Santral boş. Sayaç bağlıysa üretim kendiliğinden geri gelir; değilse dosyayı"
-" yükleyin. Ardından ertesi sabahın tahmini ve e-postası her zamanki gibi "
-"gelir. Geçmiş günler için “Geçmiş günler için üretim tahmini” sayfasını "
-"kullanın."
+"Santral boş. Sayaç bağlıysa üretim kendiliğinden geri gelir, değilse dosyayı"
+" yükleyin. Yeterli ölçüm olduğunda tahminler yeniden başlar. E-posta saatini"
+" firma seçer. “Geçmiş günler için üretim tahmini” sayfasını kullanın."
 
 msgid "The plant is in the trash."
 msgstr "Santral çöp kutusunda."
@@ -7288,6 +7294,13 @@ msgstr "Aynı kişi iki rolde birden yer alamaz."
 msgid "The selected data is not available for this date. Choose another date."
 msgstr "Seçilen veri bu tarih için yok. Başka bir tarih seçin."
 
+msgid ""
+"The selected email time has passed and nothing will send it. Look at the "
+"plant and at the dispatcher in Operations."
+msgstr ""
+"Seçilen e-posta saati geçti ve gönderim planlanmadı. Santrali ve İşlemler "
+"sayfasındaki dağıtıcıyı kontrol edin."
+
 msgid "The selected results are already saved."
 msgstr "Seçilen sonuçlar zaten kayıtlı."
 
@@ -7383,17 +7396,20 @@ msgstr "Bu santral için hesaplanabilecek gün yok."
 msgid "There is an offer for this plant."
 msgstr "Bu santral için bir teklif var."
 
+msgid "There is no KGÜP (production plan) to compare with."
+msgstr "Karşılaştırılacak KGÜP yok."
+
 msgid "There is no clear difference in this period."
 msgstr "Bu dönemde belirgin bir fark yok."
 
 msgid "There is no entered value to remove."
 msgstr "Kaldırılacak girilen değer yok."
 
-msgid "There is no first KGÜP to compare with."
-msgstr "Karşılaştırılacak ilk KGÜP yok."
-
 msgid "Thermal class"
 msgstr "Isıl sınıf"
+
+msgid "These are model forecasts; the email says so."
+msgstr "Bunlar model tahmini, e-posta bunu söyler."
 
 msgid "These companies get their comparison"
 msgstr "Bu firmalara gidecek"
@@ -7403,9 +7419,6 @@ msgstr "Bu günler kendiliğinden yeniden denenmez."
 
 msgid "These forecasts reach nobody of the firm."
 msgstr "Bu tahminler firmadan kimseye ulaşmıyor."
-
-msgid "These forecasts were recalculated later; the email says so."
-msgstr "Bu tahminler sonradan hesaplandı, e-posta bunu söyler."
 
 msgid "These get no email"
 msgstr "Bunlara gitmeyecek"
@@ -7465,6 +7478,9 @@ msgstr ""
 
 msgid "They no longer receive the forecast emails of this workspace."
 msgstr "Bu çalışma alanının tahmin e-postalarını artık almaz."
+
+msgid "They still receive forecast emails."
+msgstr "Tahmin e-postalarını almaya devam ederler."
 
 msgid "They want no more of these emails"
 msgstr "Bir daha yazmamızı istemiyor (günlük tahmin sürer)"
@@ -7570,6 +7586,9 @@ msgstr ""
 
 msgid "This incident is already resolved."
 msgstr "Bu sorun zaten çözüldü."
+
+msgid "This is intended."
+msgstr "Bunu bilerek yapıyorum."
 
 msgid "This is one of our own addresses."
 msgstr "Bu adres bizim."
@@ -8050,6 +8069,9 @@ msgstr "Doğrulanmamış koşullar — kayan sınır etkin"
 msgid "Update preview"
 msgstr "Önizlemeyi güncelle"
 
+msgid "Update source link"
+msgstr "Kaynak bağlantısını güncelle"
+
 msgid "Update time"
 msgstr "Güncelleme saati"
 
@@ -8415,6 +8437,9 @@ msgstr "Ne olacak"
 msgid "When should it leave?"
 msgstr "Ne zaman gitsin?"
 
+msgid "Which ceiling applies to the shortage is unclear"
+msgstr "Açığa hangi tavanın uygulanacağı belirsiz"
+
 msgid "Which company first?"
 msgstr "Önce hangi firma?"
 
@@ -8681,6 +8706,9 @@ msgstr "yerine yeni oran girilmeden sona eriyor"
 msgid "entries"
 msgstr "bildirim"
 
+msgid "forecast error and KGÜP (production plan) error"
+msgstr "tahmin hatası ve KGÜP hatası"
+
 msgid "give a trial or end it"
 msgstr "deneme verin ya da sona erdirin"
 
@@ -8710,9 +8738,6 @@ msgstr "/"
 
 msgid "opens in a new tab"
 msgstr "yeni sekmede açılır"
-
-msgid "our error beside the first KGÜP"
-msgstr "ilk KGÜP’e göre hatamız"
 
 msgid "partly or wholly with older weather: %(older)s"
 msgstr "kısmen veya tümüyle eski hava verisiyle: %(older)s"

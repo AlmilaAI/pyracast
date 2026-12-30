@@ -102,3 +102,20 @@ def test_typed_outage_text_is_never_a_formula_and_a_missing_value_is_an_empty_ce
     assert [sheet[f"I{row}"].value for row in range(2, 6)] == [None, None, 0, 24.999]
     retrospective = _sheet("retrospective-tr")
     assert retrospective["D2"].number_format == "#,##0.000"
+
+
+@pytest.mark.parametrize(("language", "scope"), [("en", "3/3 plants"), ("tr", "3/3 santral")])
+def test_plant_coverage_precedes_values_below_both_print_headers(language: str, scope: str) -> None:
+    hourly, about = load_workbook(SAMPLES / f"all-plants-{language}.xlsx").worksheets
+    for sheet, span in ((hourly, "A2:D2"), (about, "A2:B2")):
+        notice = sheet["A2"]
+        assert sheet.freeze_panes == "A2"
+        assert sheet.print_title_rows == "$1:$1"
+        assert str(sheet.merged_cells) == span
+        assert notice.value == scope
+        assert notice.data_type == "s"
+        assert notice.number_format == "@"
+        assert notice.alignment.wrap_text
+        assert notice.fill.fgColor.rgb == "FFFDF6E7"
+        assert sheet.row_dimensions[2].height >= 28
+        assert sheet["A3"].value is not None

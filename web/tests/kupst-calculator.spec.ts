@@ -3,6 +3,7 @@ import { test, expect } from "./support/test";
 import { readBundle } from "../src/lib/content/store";
 import { marketPages } from "../src/lib/public-metadata";
 import {
+    priceHandle,
     scaleTop,
     share,
 } from "../src/features/public-site/instruments/money-scale";
@@ -65,8 +66,9 @@ test("the cloud decides which hours cost and nothing is charged when it keeps to
     await expect(result(page)).toHaveText(/^192,00\sTL$/);
     await expect(caption(page)).toHaveText(/^Günün toplamı 253,94\sTL$/);
     await expect(assumptions(page)).toContainText(
-        /10 Aralık 2026 · Gün öncesi fiyatı \(PTF\)\s2\.450 · Sistem fiyatı \(SMF\)\s3\.200\sTL\/MWh · Lisanslı GES · satış = plan/,
+        /10 Aralık 2026 · Gün öncesi fiyatı \(PTF\)\s2\.450 · Sistem fiyatı \(SMF\)\s3\.200\sTL\/MWh · Lisanslı GES/,
     );
+    await expect(assumptions(page)).not.toContainText("satış = plan");
     await expect(column(page, "12")).toHaveAttribute("aria-pressed", "true");
     await expect(form).toContainText("bulut geldi");
 
@@ -167,6 +169,7 @@ test("the rulers of the sum lead the same hour and the page sends nothing", asyn
     await expect(assumptions(page)).toContainText(
         /10 Aralık 2026 · .*fiyat varsayımı/,
     );
+    await field(page, "Gün öncesi fiyatı (PTF, TL/MWh)").fill("2000");
     await field(page, "Sistem fiyatı (SMF, TL/MWh)").fill("2.500,00");
     await expect(sum(page)).toContainText("En yüksek fiyat: SMF");
     await expect(formula).toHaveText(
@@ -332,7 +335,7 @@ test("a shared hour opens as it was sent and a broken link opens the example", a
     await expect(result(page)).toHaveText(/^375,00\sTL$/);
 });
 
-test("unclear numbers are explained and the last figures stay until they are read", async ({
+test("unclear numbers are explained without a stale total", async ({
     page,
 }) => {
     await page.goto(guide.path);
@@ -341,21 +344,23 @@ test("unclear numbers are explained and the last figures stay until they are rea
     await price.fill("2.500");
     await expect(price).toHaveAccessibleDescription(/Nokta binlik mi/);
     await expect(page.locator("#tutar")).toHaveAttribute("data-stale", "true");
-    await expect(result(page)).toHaveText(/^192,00\sTL$/);
+    await expect(result(page)).toHaveText("—");
     await price.fill("9007199254740992");
     await expect(price).toHaveAccessibleDescription("Sayı girin.");
     await price.fill("1.250.000");
-    await expect(result(page)).toHaveText(/^75\.000,00\sTL$/);
+    await expect(price).toHaveAccessibleDescription(/0 ile 4\.500/);
+    await expect(result(page)).toHaveText("—");
+    await price.fill("4500");
     await expect(page.locator("#tutar")).toHaveAttribute("data-stale", "false");
     const plan = field(page, "Planladığınız üretim (MWh)");
     await plan.fill("-1");
     await expect(plan).toHaveAccessibleDescription(/Net çekiş planlanan/);
     await plan.fill("0");
-    await expect(result(page)).toHaveText(/^500\.000,00\sTL$/);
+    await expect(result(page)).toHaveText(/^1\.800,00\sTL$/);
 
     const made = field(page, "Gerçekleşen net üretim (MWh)");
     await made.fill("-1");
-    await expect(result(page)).toHaveText(/^62\.500,00\sTL$/);
+    await expect(result(page)).toHaveText(/^225,00\sTL$/);
     const kind = instrument(page).getByLabel("Santral türü");
     await kind.selectOption("unlicensedTransmission");
     await expect(
@@ -457,7 +462,7 @@ test("a pasted day is drawn, added up and taken along as a table", async ({
     await expect(sheet).toHaveAccessibleDescription(
         /en fazla yirmi dört satır/,
     );
-    await expect(result(page)).toHaveText(/^192,00\sTL$/);
+    await expect(result(page)).toHaveText("—");
 
     const rows = Array.from({ length: 24 }, (_, hour) =>
         hour === 9
@@ -623,7 +628,8 @@ test.describe("a phone", () => {
         });
         await page.goto(guide.path);
         await page.waitForLoadState("networkidle");
-        await fold(page, "Paylaş");
+        await expect(field(page, "Planladığınız üretim (MWh)")).toBeEditable();
+        await instrument(page).locator("summary", { hasText: "Paylaş" }).tap();
         await expect
             .poll(() => page.title())
             .toMatch(/#case=.*plan=10&actual=8/);
@@ -834,7 +840,7 @@ test("a KÜPST handoff states its assumption and keeps sale and plan independent
     await expect(
         form.getByText("Sizin hesabınız", { exact: true }),
     ).toBeVisible();
-    await expect(form).toContainText("satış = plan");
+    await expect(form).not.toContainText("satış = plan");
     await form.getByRole("link", { name: /Bu saatin dengesizliğini/ }).click();
     const next = page.getByRole("form", {
         name: "Bir saatin dengesizlik hesabı",
@@ -1124,8 +1130,9 @@ test("assumptions bar wraps within two lines at 390 and Kim öder follows plant 
     const bar = assumptions(page);
     await expect(bar).toBeVisible();
     await expect(bar).toContainText(
-        /10 Aralık 2026 · Gün öncesi fiyatı \(PTF\)\s2\.450 · Sistem fiyatı \(SMF\)\s3\.200\sTL\/MWh · Lisanslı GES · satış = plan/,
+        /10 Aralık 2026 · Gün öncesi fiyatı \(PTF\)\s2\.450 · Sistem fiyatı \(SMF\)\s3\.200\sTL\/MWh · Lisanslı GES/,
     );
+    await expect(bar).not.toContainText("satış = plan");
     const lineCount = await bar.evaluate((el) => {
         const lh = parseFloat(getComputedStyle(el).lineHeight);
         const pb =
@@ -1209,6 +1216,14 @@ test("another plant is the reader's own case and a pasted day names no single pr
     await expect(assumptions(page)).not.toContainText("PTF");
 });
 
+test("KÜPST assumption line omits saleEqualsPlan while keeping lower comparison and 192 TL figure", async ({
+    page,
+}) => {
+    await page.goto(guide.path);
+    await expect(result(page)).toHaveText(/^192,00\sTL$/);
+    await expect(assumptions(page)).not.toContainText("satış = plan");
+});
+
 test("a plan that cannot be read shows no price or share under another day", async ({
     page,
 }) => {
@@ -1224,4 +1239,117 @@ test("a plan that cannot be read shows no price or share under another day", asy
     await expect(assumptions(page)).toContainText("20 Aralık 2026");
     await expect(assumptions(page)).not.toContainText("2.450");
     await expect(share).toHaveCount(0);
+});
+
+test("January price fields, ruler and pasted rows use the two delivery limits", async ({
+    page,
+}) => {
+    await page.goto(guide.path);
+    await fold(page, settings);
+    const ptf = field(page, "Gün öncesi fiyatı (PTF, TL/MWh)");
+    const smf = field(page, "Sistem fiyatı (SMF, TL/MWh)");
+    await instrument(page).getByLabel("Tarih").fill("2027-01-01");
+    await expect(ptf).toHaveValue("");
+    await ptf.fill("6500");
+    await smf.fill("6000");
+    const slider = sum(page).getByRole("slider", { name: /PTF/ });
+    await slider.press("End");
+    await expect(ptf).toHaveValue("7500");
+    await expect(result(page)).toHaveText(/^450,00\sTL$/);
+    await slider.scrollIntoViewIfNeeded();
+    const { width, height } = (await slider.boundingBox())!;
+    await slider.click({ position: { x: 1, y: height / 2 } });
+    await expect(ptf).toHaveValue("0");
+    await slider.click({ position: { x: width - 1, y: height / 2 } });
+    await expect(ptf).toHaveValue("7500");
+    await slider.press("Home");
+    await expect(ptf).toHaveValue("0");
+    await ptf.fill("7500,01");
+    await expect(ptf).toHaveAccessibleDescription(/PTF için 0 ile 7\.500/);
+    await expect(result(page)).toHaveText("—");
+    await ptf.fill("7500");
+    await fold(page, paste);
+    const sheet = field(page, "Plan ve üretim (isteğe bağlı: PTF, SMF)");
+    await sheet.fill("8;7;7500;6000");
+    await expect(result(page)).toHaveText(/^135,00\sTL$/);
+    for (const price of ["6000,01", "-1", "7000"]) {
+        await sheet.fill("8;7;7500;6000\n8;7;7000;" + price);
+        await expect(sheet).toHaveAccessibleDescription(
+            /2\. satır: SMF için 0 ile 6\.000/,
+        );
+        await expect(result(page)).toHaveText("—");
+    }
+});
+
+test("unlicensed plants can revise the balanced direction independently of energy", async ({
+    page,
+}) => {
+    await page.goto(guide.path);
+    await fold(page, settings);
+    const form = instrument(page);
+    const ptf = field(page, "Gün öncesi fiyatı (PTF, TL/MWh)");
+    const smf = field(page, "Sistem fiyatı (SMF, TL/MWh)");
+    await form
+        .getByLabel("Santral türü")
+        .selectOption("unlicensedTransmission");
+    await form.getByLabel("Tarih").fill("2027-01-01");
+    await expect(ptf).toHaveValue("");
+    const plan = field(page, "Planladığınız üretim (MWh)");
+    await plan.fill("");
+    await ptf.fill("7000");
+    await smf.fill("7000,00");
+    const direction = form.getByLabel("Sistem yönü");
+    await expect(direction).toBeVisible();
+    await direction.selectOption("balanced");
+    await expect(assumptions(page)).not.toContainText("fiyat eksik");
+    await expect(caption(page)).not.toContainText("Fiyat eksik");
+    await plan.fill("8");
+    await expect(form).not.toContainText("PTF ve SMF'yi girin");
+    await expect(direction).toHaveValue("balanced");
+    await expect(result(page)).not.toHaveText("—");
+    await direction.selectOption("surplus");
+    await expect(result(page)).toHaveText("—");
+    await expect(smf).toHaveAccessibleDescription(/SMF için 0 ile 6\.000/);
+    await ptf.fill("7001");
+    await expect(direction).toHaveCount(0);
+});
+
+test("a rejected price does not hide the published day or the other price error", async ({
+    page,
+}) => {
+    await page.goto(guide.path);
+    await fold(page, settings);
+    const ptf = field(page, "Gün öncesi fiyatı (PTF, TL/MWh)");
+    const smf = field(page, "Sistem fiyatı (SMF, TL/MWh)");
+    await ptf.fill("8000");
+    await smf.fill("6500");
+    await expect(assumptions(page)).not.toContainText("fiyat eksik");
+    await expect(instrument(page)).not.toContainText(
+        "Bu günün fiyatı burada yok",
+    );
+    await expect(ptf).toHaveAccessibleDescription(/PTF için 0 ile 4\.500/);
+    await expect(smf).toHaveAccessibleDescription(/SMF için 0 ile 4\.500/);
+});
+
+test("a price ruler with an irregular ceiling has usable keys and exact endpoints", async ({
+    page,
+}) => {
+    for (const [low, high] of [
+        [0, 4510],
+        [1.1, 4510.123456],
+    ] as const) {
+        const { range, step } = priceHandle(low, high);
+        await page.setContent(
+            `<input type="range" min="${range[0]}" max="${range[1]}" step="${step}">`,
+        );
+        const slider = page.getByRole("slider");
+        await slider.press("End");
+        await expect(slider).toHaveValue(String(high));
+        await slider.press("ArrowLeft");
+        expect(high - Number(await slider.inputValue())).toBeGreaterThanOrEqual(
+            1,
+        );
+        await slider.press("Home");
+        await expect(slider).toHaveValue(String(low));
+    }
 });

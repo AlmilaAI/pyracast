@@ -248,16 +248,16 @@ def test_each_day_without_a_total_or_with_an_excluded_outage_has_one_note(langua
             "26 Ekim 2026 Pazartesi: etkisi bilinmeyen kesinti dahil değildir.",
         ],
     }[language]
-    note_rows = [sheet.cell(row, 1).value for row in (9, 10, 11, 12)]
+    note_rows = [sheet.cell(row, 1).value for row in (6, 10, 11, 12)]
     assert note_rows == [*notes, None]
-    assert {"A9:C9", "A10:C10", "A11:C11"} <= _merged(sheet)
-    note_fills = [_fill(sheet, row) for row in (9, 10, 11)]
+    assert {"A6:C6", "A10:C10", "A11:C11"} <= _merged(sheet)
+    note_fills = [_fill(sheet, row) for row in (6, 10, 11)]
     assert note_fills == [NOTE] * 3
-    wrapped = all(sheet.cell(row, 1).alignment.wrap_text for row in (9, 10, 11))
+    wrapped = all(sheet.cell(row, 1).alignment.wrap_text for row in (6, 10, 11))
     assert wrapped
-    assert sheet["D6"].value is None
-    assert sheet["C7"].value is None
-    assert sheet["C8"].value == 12.5
+    assert sheet["D7"].value is None
+    assert sheet["C8"].value is None
+    assert sheet["C9"].value == 12.5
     missing = report_day(TOMORROW, None, coverage=0.0)
     sheet = _sheet(forecast_report(report_day(TODAY), missing), language)
     assert sheet["A9"].value == (
@@ -1245,6 +1245,12 @@ def test_forecast_export_update_status_made_at_and_notes() -> None:
     }
     raw_today, name_today = forecast_workbook(base_outlook)
     assert raw_today.startswith(b"PK")
+    with translation.override("en"):
+        stale, _ = forecast_workbook({**base_outlook, "freshness": "stale"})
+    sheet = load_workbook(BytesIO(stale)).worksheets[0]
+    assert str(sheet["A6"].value).startswith("The forecast could not be updated. Last update:")
+    assert sheet["A6"].alignment.wrap_text
+    assert _fill(sheet, 6) == NOTE
     assert "2026-11-10" in name_today
     past_outlook = {
         **base_outlook,

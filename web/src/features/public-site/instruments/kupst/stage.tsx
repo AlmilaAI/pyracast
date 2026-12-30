@@ -1,4 +1,7 @@
 "use client";
+import { readNumber } from "@/features/public-site/number-input";
+import { PriceSources } from "@/features/public-site/price-sources";
+import { priceMessage } from "@/lib/content/price-message";
 
 import { useEffect, useState } from "react";
 import { decimal, money, percent } from "@/lib/content/figures";
@@ -33,7 +36,14 @@ import { ResultStrip } from "../result-strip";
 import { Share } from "../share";
 import { WhoPays } from "../who-pays";
 import { useCase } from "./case";
-import { imbalanceFields, linkFields, scenarios, type View } from "./model";
+import {
+    selectedRow,
+    samplePaste,
+    imbalanceFields,
+    linkFields,
+    scenarios,
+    type View,
+} from "./model";
 import type { SystemDirection } from "@/lib/imbalance";
 import { Scene } from "./scene";
 import { lineOf, summaryOf } from "./texts";
@@ -125,9 +135,21 @@ function useField(field: HourField) {
     const problem = view.problems[field];
     return {
         value: view.text[field],
-        problem: problem && copy.problems[problem],
+        problem:
+            problem === "priceOutOfRange"
+                ? priceMessage(field, view.rules.limits)
+                : problem && copy.problems[problem],
         onChange: (value: string) => act({ type: "field", field, value }),
     };
+}
+
+function needsPrices(view: View) {
+    if (view.show === "own")
+        return (
+            view.problems.dayAheadPrice === "missing" ||
+            view.problems.systemMarginalPrice === "missing"
+        );
+    return !view.priced && !view.badField;
 }
 
 function Ask(props: StageProps) {
@@ -141,23 +163,23 @@ function Ask(props: StageProps) {
             ? view.loading
                 ? "Fiyatlar yükleniyor…"
                 : "Bu tarihte bu santral için oran yok."
-            : view.pending
-              ? view.canUsePrice
-                  ? "Eksik saatleri tamamlayın veya tek fiyatı seçin."
-                  : "Her satıra PTF ve SMF ekleyin."
-              : view.netDraw
-                ? copy.problems.negativeProduction
-                : view.stale &&
-                    (view.problems.dayAheadPrice ||
-                        view.problems.systemMarginalPrice)
-                  ? "“Değiştir” bölümündeki hatalı değeri düzeltin."
-                  : !view.priced
+            : view.badField
+              ? `${view.badRow + 1}. satır: ${priceMessage(view.badField, view.rules.limits)}`
+              : view.pending
+                ? view.canUsePrice
+                    ? "Eksik saatleri tamamlayın veya tek fiyatı seçin."
+                    : "Her satıra PTF ve SMF ekleyin."
+                : view.netDraw
+                  ? copy.problems.negativeProduction
+                  : needsPrices(view)
                     ? "Fiyat eksik. “Değiştir” bölümünde PTF ve SMF'yi girin."
-                    : show === "example"
-                      ? `Günün toplamı ${day}`
-                      : show === "sheet"
-                        ? `${label}: ${amount}`
-                        : null;
+                    : !view.priced
+                      ? "Hatalı değeri düzeltin."
+                      : show === "example"
+                        ? `Günün toplamı ${day}`
+                        : show === "sheet"
+                          ? `${label}: ${amount}`
+                          : null;
     const abovePlan =
         show === "sheet"
             ? view.charges.some((charge) => charge.producedMwh > charge.planMwh)
@@ -218,8 +240,8 @@ function Ask(props: StageProps) {
                 </output>
                 {status && <p>{status}</p>}
             </div>
-            {Object.values(view.rules).some(
-                (rate) => rate.isFinal === false,
+            {Object.values({ ...view.rules, ...view.rules.limits }).some(
+                (rate) => "isFinal" in rate && rate.isFinal === false,
             ) && (
                 <p className={shared.notice} role="status">
                     Sapma bedeli kesinleşmedi.
@@ -246,6 +268,22 @@ function Ask(props: StageProps) {
                 </a>
             )}
         </div>
+    );
+}
+
+function canSelectDirection(view: View) {
+    if (!view.typedPrices) return false;
+    if (view.canOpenImbalance) return true;
+    if (view.show !== "own") return false;
+    const ptf = readNumber(view.text.dayAheadPrice);
+    const smf = readNumber(view.text.systemMarginalPrice);
+    const { priceCeiling, balancingPriceCeiling } = view.rules.limits;
+    return (
+        "value" in ptf &&
+        "value" in smf &&
+        ptf.value === smf.value &&
+        ptf.value > balancingPriceCeiling.value &&
+        ptf.value <= priceCeiling.value
     );
 }
 
@@ -284,7 +322,7 @@ function Settings({ days: ranges, directions, source, period }: StageProps) {
         view.requestedDay === undefined &&
         !view.pending &&
         !view.netDraw &&
-        !view.priced;
+        needsPrices(view);
     return (
         <Assumptions
             day={view.day}
@@ -311,7 +349,6 @@ function Settings({ days: ranges, directions, source, period }: StageProps) {
                         : "sık arıza"
                     : undefined
             }
-            saleEqualsPlan={!kind.startsWith("unlicensed")}
         >
             <fieldset
                 className={shared.settings}
@@ -354,7 +391,7 @@ function Settings({ days: ranges, directions, source, period }: StageProps) {
                         {...useField("systemMarginalPrice")}
                     />
                 </div>
-                {view.typedPrices && view.canOpenImbalance && (
+                {canSelectDirection(view) && (
                     <Labelled label="Sistem yönü">
                         {(control) => (
                             <select
@@ -384,8 +421,8 @@ function Settings({ days: ranges, directions, source, period }: StageProps) {
                     </Labelled>
                 )}
                 <p>
-                    {view.requestedDay !==
-                    undefined ? null : view.canUsePrice || view.netDraw ? (
+                    {view.requestedDay !== undefined ||
+                    view.typedPrices ? null : view.dayPrices?.length ? (
                         <>{period} fiyatları tarihle gelir. </>
                     ) : (
                         <strong>
@@ -395,6 +432,9 @@ function Settings({ days: ranges, directions, source, period }: StageProps) {
                     )}
                     <a href={source.url}>{source.title}</a>
                 </p>
+                {view.requestedDay === undefined && (
+                    <PriceSources limits={view.rules.limits} />
+                )}
                 <Labelled label={copy.kind}>
                     {(control) => (
                         <select
@@ -476,10 +516,8 @@ function OwnDay() {
 
 function DayFields({
     csv,
-    selectedRow,
     pasteProblems,
     readPasteDay,
-    samplePaste,
 }: typeof import("./paste")) {
     const { view, act } = useCase();
     const { kind } = view.plant;
@@ -501,6 +539,7 @@ function DayFields({
         }
         const day = readPasteDay(value, kind, {
             day: view.dayPrices,
+            limits: view.rules.limits,
             uniform:
                 mode === "uniform"
                     ? { dayAheadPrice, systemMarginalPrice }
@@ -514,11 +553,15 @@ function DayFields({
             return;
         }
         if ("problem" in day) {
-            act({ type: "pending", pending: false });
+            act({ type: "pending", pending: true });
             const msg =
-                day.problem in pasteProblems
-                    ? pasteProblems[day.problem as keyof typeof pasteProblems]
-                    : copy.problems[day.problem as keyof typeof copy.problems];
+                day.problem === "priceOutOfRange"
+                    ? priceMessage(day.field!, view.rules.limits)
+                    : day.problem in pasteProblems
+                      ? pasteProblems[day.problem as keyof typeof pasteProblems]
+                      : copy.problems[
+                            day.problem as keyof typeof copy.problems
+                        ];
             setProblem((day.row ? `${day.row}. satır: ` : "") + msg);
             return;
         }

@@ -53,6 +53,8 @@ type NotCalculatedReason = Literal[
     "missing_output",
     "missing_plan",
     "missing_price",
+    "ambiguous_ceiling",
+    "price_out_of_range",
 ]
 type PlanMode = Literal["paired", "no_plan", "unpublished_2027"]
 type ProductionBasis = Literal["settled", "provisional", "none"]
@@ -66,6 +68,8 @@ NOT_CALCULATED_REASONS: tuple[NotCalculatedReason, ...] = (
     "missing_output",
     "missing_plan",
     "missing_price",
+    "ambiguous_ceiling",
+    "price_out_of_range",
 )
 
 
@@ -120,7 +124,8 @@ class ErrorCostDayRates:
     used_rules: tuple[UsedRule, ...]
 
     @property
-    def complete(self) -> bool:
+    def prices_some_hours(self) -> bool:
+        """Weaker than DayRates.complete: one system direction is enough for its own hours."""
         return (
             not self.quarter_hour
             and self.formula is not None
@@ -392,7 +397,11 @@ def _classify_hour(
     smf = market_price.balancing if market_price is not None else None
     direction = market_price.direction if market_price is not None else None
 
-    def not_calculated(reason: NotCalculatedReason) -> HourErrorCost:
+    def not_calculated(
+        reason: NotCalculatedReason,
+        plan_dev: Decimal | None = None,
+        forecast_dev: Decimal | None = None,
+    ) -> HourErrorCost:
         return HourErrorCost(
             start=start_utc,
             end=end_utc,
@@ -406,9 +415,9 @@ def _classify_hour(
             smf=smf,
             direction=direction,
             plan_imbalance_tl=None,
-            plan_kupst_tl=None,
+            plan_kupst_tl=plan_dev,
             forecast_imbalance_tl=None,
-            forecast_kupst_tl=None,
+            forecast_kupst_tl=forecast_dev,
             provisional_production=interval.provisional_production,
             settled_production=interval.settled_production,
         )
@@ -434,6 +443,8 @@ def _classify_hour(
     imb_terms = imb_terms_map.get(prices.direction)
     if imb_terms is None:
         return not_calculated("rate_missing")
+    if not imb_terms.limits.accepts(prices):
+        return not_calculated("price_out_of_range")
     actual = interval.actual_energy_mwh
     plan = interval.planned_energy_mwh
     forecast = interval.forecast_energy_mwh
@@ -449,34 +460,19 @@ def _classify_hour(
         else None
     )
 
-    if forecast is None:
-        return HourErrorCost(
-            start=start_utc,
-            end=end_utc,
-            outage=interval.outage,
-            group="no_forecast",
-            reason=None,
-            actual_mwh=actual,
-            plan_mwh=plan,
-            forecast_mwh=None,
-            ptf=ptf,
-            smf=smf,
-            direction=direction,
-            plan_imbalance_tl=plan_imb,
-            plan_kupst_tl=plan_kupst,
-            forecast_imbalance_tl=None,
-            forecast_kupst_tl=None,
-            provisional_production=interval.provisional_production,
-            settled_production=interval.settled_production,
-        )
-
-    forecast_imb = imbalance_cost(actual, forecast, prices, imb_terms)
-    forecast_kupst = deviation_cost(actual, forecast, prices, dev_terms)
+    forecast_imb = (
+        imbalance_cost(actual, forecast, prices, imb_terms) if forecast is not None else None
+    )
+    forecast_kupst = (
+        deviation_cost(actual, forecast, prices, dev_terms) if forecast is not None else None
+    )
+    if isinstance(plan_imb, str) or isinstance(forecast_imb, str):
+        return not_calculated("ambiguous_ceiling", plan_kupst, forecast_kupst)
     return HourErrorCost(
         start=start_utc,
         end=end_utc,
         outage=interval.outage,
-        group="compared",
+        group="no_forecast" if forecast is None else "compared",
         reason=None,
         actual_mwh=actual,
         plan_mwh=plan,
@@ -507,7 +503,7 @@ def _build_day(
             "quarter_hour"
             if day_rate.quarter_hour
             else "rate_missing"
-            if not eligible or not day_rate.complete
+            if not eligible or not day_rate.prices_some_hours
             else "missing_output"
         )
         missing_count = comp_day.daylight_intervals
@@ -733,7 +729,7 @@ def month_error_cost(
     rates_by_day = {day: rates_on(day) for day in span_days}
     quarter_hour_unsupported = all(rates_by_day[day].quarter_hour for day in span_days)
     rates_missing_all = not quarter_hour_unsupported and all(
-        not rates_by_day[day].complete for day in span_days
+        not rates_by_day[day].prices_some_hours for day in span_days
     )
 
     has_any_plan = any(
@@ -772,7 +768,12 @@ def month_error_cost(
         for comp_day in comparison.days
     )
 
-    if standalone_2027 and any(day.compared_hours > 0 for day in built_days):
+    if standalone_2027 and any(
+        day.compared_hours
+        or "ambiguous_ceiling" in day.not_calculated_by_reason
+        or "price_out_of_range" in day.not_calculated_by_reason
+        for day in built_days
+    ):
         plan_mode: PlanMode = "unpublished_2027"
     elif has_any_plan:
         plan_mode = "paired"

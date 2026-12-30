@@ -16,6 +16,9 @@
     color: var(--forest);
     border-radius: 7px;
 }
+.search {
+    position: relative;
+}
 .fieldWrap {
     position: relative;
     margin-top: var(--space-2);
@@ -52,11 +55,18 @@
 .field button {
     font-size: 1.5rem;
 }
-.finder small {
+.finder .note {
     display: block;
     font-size: 0.86rem;
-    margin-top: var(--space-2);
+    margin-top: var(--space-1);
     color: var(--muted);
+}
+.finder .note a {
+    display: inline-block;
+    padding-block: var(--space-1);
+    color: inherit;
+    text-decoration: underline;
+    text-underline-offset: 4px;
 }
 .results {
     position: absolute;
@@ -88,20 +98,13 @@
     overscroll-behavior: contain;
 }
 .results [role="option"] {
+    display: block;
     width: 100%;
     text-align: left;
-}
-.results [role="option"],
-.results a {
-    display: block;
     cursor: pointer;
     padding: var(--space-3) var(--space-4);
     border-bottom: 1px solid var(--rule);
     overflow-wrap: anywhere;
-}
-.finder .results a {
-    text-decoration: underline;
-    text-underline-offset: 4px;
 }
 .results [role="option"]:hover,
 .results [aria-selected="true"] {
@@ -142,9 +145,6 @@
 }
 .close .fallback {
     color: var(--white);
-}
-.close .selected ~ small {
-    display: none;
 }
 .fallback {
     display: none;
@@ -214,7 +214,7 @@ main[data-instrument-page] .close {
         height: 46px;
         font-size: 16px;
     }
-    .finder small {
+    .finder .note {
         margin-top: var(--space-1);
     }
     .close .finder {

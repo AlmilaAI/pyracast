@@ -225,6 +225,9 @@ msgstr "Listedeki saatlerden birini seçin."
 msgid "Choose who receives the forecast email."
 msgstr "Tahmin e-postasının alıcılarını belirleyin."
 
+msgid "Complete this step to start receiving forecast emails."
+msgstr "Tahmin e-postalarını almak için bu adımı tamamlayın."
+
 msgid "Confirm EIC code"
 msgstr "EIC kodunu onayla"
 
@@ -579,9 +582,6 @@ msgstr "Tahmin sütunu planlı tam kesintiyi içerir."
 msgid "The Forecast column includes the recorded full outage."
 msgstr "Tahmin sütunu kayıtlı tam kesintiyi içerir."
 
-msgid "The daily forecast email starts only once this is done."
-msgstr "Bu yapılmadan günlük tahmin e-postası başlamaz."
-
 msgid "The forecast could not be updated."
 msgstr "Tahmin güncellenemedi."
 
@@ -798,6 +798,9 @@ msgstr "Yarının tahmini henüz hazır değil."
 #, python-format
 msgid "Tomorrow: %(value)s %(unit)s"
 msgstr "Yarın: %(value)s %(unit)s"
+
+msgid "Tomorrow’s forecast could not be updated."
+msgstr "Yarının tahmini güncellenemedi."
 
 msgid "Türkiye time"
 msgstr "Türkiye saatiyle"

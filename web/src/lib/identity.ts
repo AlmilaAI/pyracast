@@ -24,7 +24,7 @@ export function namedWithId(name: string, id: number, fallback: string) {
 
 export type Binned = { id: number; plant_name: string };
 
-export function disambiguatedLabel<T extends { id: number }>(
+function disambiguatedLabel<T extends { id: number }>(
     rows: readonly T[],
     row: T,
     nameOf: (item: T) => string,

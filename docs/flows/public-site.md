@@ -17,7 +17,7 @@ the language link).
   `/tr/hesapla/tahmin-dosyasi/` (`forecast-file-metadata.ts`), `/eu-15min/`
   (`eu15-metadata.ts`), `/how-we-measure-forecasts/` (`methodology-metadata.ts`),
   `/solar-timestamp-alignment/` (`timestamp-alignment-metadata.ts`) under
-  `web/src/lib/`. The closed [KGÜP accuracy page](kgup-accuracy.md) opens by a setting.
+  `web/src/lib/`.
 - `scripts/watch_market_rules.py`, `.github/workflows/market-rules-watch.yml` — Resmî Gazete
   rule watcher.
 
@@ -52,6 +52,8 @@ the language link).
   (`cf-ipcountry`, `cf-region`, `cf-ipcity`, `cf-iplatitude`, `cf-iplongitude`, `cf-timezone`;
   an unusable city falls back to the country's default place) solely to initialize the hero
   solar scene's sky and sun path, without storing or logging visitor location.
+- **Source credits:** `web/src/features/public-site/data-sources.json` holds supplier texts
+  verbatim; mails, files and app screens carry none.
 - **Origin parity:** update the site origin in `web/src/lib/public-metadata.ts` and
   `web/src/app/layout.tsx` together.
 - **Last-good bundle:** if the content symlink is missing, broken or incompatible, the server

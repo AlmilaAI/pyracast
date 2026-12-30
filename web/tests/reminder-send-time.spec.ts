@@ -15,8 +15,8 @@ test.use({ locale: "en-US" });
 
 const labels = {
     en: {
-        line: "Every day at 09:00; again if the forecast changes.",
-        lineAlone: (time: string) => `Every day at ${time}`,
+        line: "At your chosen time, 09:00, and again if the forecast changes noticeably.",
+        lineAlone: (time: string) => `At your chosen time, ${time}`,
         time: "Send time",
         next: "Next email: tomorrow 09:00",
         none: "Do not send again",
@@ -24,8 +24,7 @@ const labels = {
         untilTime: "Send again until 15:30",
         allDay: "Send again until 20:00, also for today's remaining hours",
         deadlines: "Bids close at 12:30, the plan at 15:30.",
-        dayChanges:
-            "In the afternoon, mostly your outage and capacity records change the forecast.",
+        dayChanges: "The forecast updates as weather and plant records change.",
         planCloses: "The plan closes at 15:30.",
         planFiler:
             "If someone else prepares the bids or the plan, add their address too.",
@@ -41,8 +40,8 @@ const labels = {
         on: "On",
     },
     tr: {
-        line: "Her gün saat 09:00; tahmin değişirse yeniden.",
-        lineAlone: (time: string) => `Her gün saat ${time}`,
+        line: "Seçtiğiniz saat 09:00. Tahmin belirgin değişirse yeniden gönderilir.",
+        lineAlone: (time: string) => `Seçtiğiniz saat ${time}`,
         time: "Gönderim saati",
         next: "Sıradaki e-posta: yarın 09:00",
         none: "Tekrar gönderilmesin",
@@ -51,7 +50,7 @@ const labels = {
         allDay: "20:00'ye kadar tekrar gönderilsin, bugünün kalan saatleri için de",
         deadlines: "Teklifler 12:30'da, KGÜP 15:30'da kapanır.",
         dayChanges:
-            "Öğleden sonra tahmini çoğunlukla kesinti ve kapasite kayıtlarınız değiştirir.",
+            "Hava tahmini ve santral kayıtları değiştikçe tahmin güncellenir.",
         planCloses: "KGÜP 15:30'da kapanır.",
         planFiler:
             "Teklifi veya KGÜP'ü başkası hazırlıyorsa onun adresini de ekleyin.",
@@ -192,9 +191,16 @@ for (const language of ["en", "tr"] as const) {
         await time.selectOption("16:00");
 
         await expect(page.getByText(words.noMore)).toHaveCount(1);
-        await expect(day).toHaveAccessibleName(
-            `${words.allDay} ${words.dayChanges}`,
-        );
+        await expect(day).toHaveAccessibleName(words.allDay);
+        await expect(page.getByText(words.dayChanges)).toHaveCount(0);
+        await expect(
+            page.getByText(
+                language === "en"
+                    ? "If the forecast changes significantly"
+                    : "Tahmin belirgin değişirse",
+                { exact: true },
+            ),
+        ).toBeVisible();
         await noOverflow(page);
         expect(await accessibilityViolations(page)).toEqual([]);
         const saved = page.waitForRequest(

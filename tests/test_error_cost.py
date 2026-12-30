@@ -11,6 +11,7 @@ from django.core.exceptions import ValidationError
 from django.db import connection
 from django.test import Client
 from django.test.utils import CaptureQueriesContext
+from django.utils import translation
 from openpyxl import load_workbook
 
 from pyracast.accounts.authorization import Member as WorkspaceMember
@@ -19,11 +20,9 @@ from pyracast.epias import TIMEZONE as MARKET_ZONE
 from pyracast.error_cost import (
     DeviationTerms,
     Direction,
-    HourPrices,
     ImbalanceTerms,
+    PriceLimits,
     PriceSteps,
-    deviation_cost,
-    imbalance_cost,
 )
 from pyracast.incidents.models import IncidentKind, OutageEffect
 from pyracast.incidents.operations import create_incident, finish_incident, save_incident
@@ -75,21 +74,22 @@ pytestmark = pytest.mark.django_db(transaction=True)
 STEPPED_2026_SHORT = ImbalanceTerms(
     Decimal("0.06"),
     Decimal("0.03"),
-    PriceSteps(Decimal("100"), Decimal("100"), Decimal("4500"), Decimal("1.05")),
+    PriceSteps(Decimal("100"), Decimal("100"), Decimal("1.05")),
+    PriceLimits(Decimal(0), Decimal(4500), Decimal(4500)),
 )
 STEPPED_2026_SURPLUS = ImbalanceTerms(
     Decimal("0.03"),
     Decimal("0.06"),
-    PriceSteps(Decimal("100"), Decimal("100"), Decimal("4500"), Decimal("1.05")),
+    PriceSteps(Decimal("100"), Decimal("100"), Decimal("1.05")),
+    PriceLimits(Decimal(0), Decimal(4500), Decimal(4500)),
 )
 STEPPED_2026_BALANCED = ImbalanceTerms(
     Decimal("0.03"),
     Decimal("0.03"),
-    PriceSteps(Decimal("100"), Decimal("100"), Decimal("4500"), Decimal("1.05")),
+    PriceSteps(Decimal("100"), Decimal("100"), Decimal("1.05")),
+    PriceLimits(Decimal(0), Decimal(4500), Decimal(4500)),
 )
-PLAIN_2025 = ImbalanceTerms(Decimal("0.03"), Decimal("0.03"), None)
 DEV_2026 = DeviationTerms(Decimal("0.08"), Decimal("0.05"), Decimal("750"))
-DEV_2025 = DeviationTerms(Decimal("0.10"), Decimal("0.03"), Decimal("750"))
 
 
 def _seed_market_day(
@@ -240,77 +240,6 @@ def _seed_day_data(
         slot = datetime.combine(day - timedelta(days=1), time(8, 40), MARKET_ZONE).astimezone(UTC)
         read.issue(offset, slot_at=slot, issued_at=slot, power_mw=forecast_mwh)
     return day
-
-
-@pytest.mark.parametrize(
-    ("output", "ref", "ptf", "smf", "direction", "terms", "dev_terms", "exp_imb", "exp_kupst"),
-    [
-        # Design §1 worked example: 10 sold, 9 produced, PTF 2000, SMF 2500, short -> 650 / 25
-        ("9", "10", "2000", "2500", Direction.SHORT, STEPPED_2026_SHORT, DEV_2026, "650", "25"),
-        # cases.json own-long: 8 sold, 9 produced, PTF 2000, SMF 1500, surplus -> 590, dev 36
-        ("9", "8", "2000", "1500", Direction.SURPLUS, STEPPED_2026_SURPLUS, DEV_2026, "590", "36"),
-        # cases.json own-short-with-the-system-long: 8 sold, 7 produced -> 60, dev 36
-        ("7", "8", "2000", "1500", Direction.SURPLUS, STEPPED_2026_SURPLUS, DEV_2026, "60", "36"),
-        # cases.json own-short-with-the-system-short: 8 sold, 7 produced -> 756, dev 46.8
-        ("7", "8", "2000", "2600", Direction.SHORT, STEPPED_2026_SHORT, DEV_2026, "756", "46.8"),
-        # cases.json own-long-with-the-system-short: 8 sold, 9 produced -> 60, dev 46.8
-        ("9", "8", "2000", "2600", Direction.SHORT, STEPPED_2026_SHORT, DEV_2026, "60", "46.8"),
-        # cases.json system-balanced: 8 sold, 7 produced -> 60, dev 36
-        ("7", "8", "2000", "2000", Direction.BALANCED, STEPPED_2026_BALANCED, DEV_2026, "60", "36"),
-        # cases.json band-exact: 9.2 on 10 -> dev 0, imb 520
-        ("9.2", "10", "2000", "2500", Direction.SHORT, STEPPED_2026_SHORT, DEV_2026, "520", "0"),
-        # cases.json band-just-beyond: 9.19 on 10 -> dev 1.25
-        (
-            "9.19",
-            "10",
-            "2000",
-            "2500",
-            Direction.SHORT,
-            STEPPED_2026_SHORT,
-            DEV_2026,
-            "526.5",
-            "1.25",
-        ),
-        # cases.json zero-price-long: 9 on 8, PTF=SMF=0 -> imb 106, dev 13.5
-        ("9", "8", "0", "0", Direction.SURPLUS, STEPPED_2026_SURPLUS, DEV_2026, "106", "13.5"),
-        # cases.json threshold-exact: lo=100 -> paid 94, cost 500 - 94 = 406
-        ("9", "8", "500", "100", Direction.SURPLUS, STEPPED_2026_SURPLUS, DEV_2026, "406", "13.5"),
-        # cases.json threshold-just-under: lo=99.99 -> charged 106, cost 500 - (-106) = 606
-        (
-            "9",
-            "8",
-            "500",
-            "99.99",
-            Direction.SURPLUS,
-            STEPPED_2026_SURPLUS,
-            DEV_2026,
-            "606",
-            "13.5",
-        ),
-        # cases.json ceiling: 7 on 8, PTF=SMF=4500 -> paid 5008.5, cost 508.5, dev 81
-        ("7", "8", "4500", "4500", Direction.SHORT, STEPPED_2026_SHORT, DEV_2026, "508.5", "81"),
-        # cases.json 2025-long: plain 3%, m=10%, n=3% -> imb 545, dev 12
-        ("9", "8", "2000", "1500", Direction.SURPLUS, PLAIN_2025, DEV_2025, "545", "12"),
-        # cases.json 2025-zero-price: plain -> imb 0, dev 4.5
-        ("9", "8", "0", "0", Direction.SURPLUS, PLAIN_2025, DEV_2025, "0", "4.5"),
-        # Negative imbalance cost (gain) when price is negative
-        ("7", "8", "-100", "-100", Direction.BALANCED, PLAIN_2025, DEV_2025, "-3", "4.5"),
-    ],
-)
-def test_pure_error_cost_formulas_match_law_cases(
-    output: str,
-    ref: str,
-    ptf: str,
-    smf: str,
-    direction: Direction,
-    terms: ImbalanceTerms,
-    dev_terms: DeviationTerms,
-    exp_imb: str,
-    exp_kupst: str,
-) -> None:
-    prices = HourPrices(Decimal(ptf), Decimal(smf), direction)
-    assert imbalance_cost(Decimal(output), Decimal(ref), prices, terms) == Decimal(exp_imb)
-    assert deviation_cost(Decimal(output), Decimal(ref), prices, dev_terms) == Decimal(exp_kupst)
 
 
 def test_parse_month_rejects_invalid_and_future_months() -> None:
@@ -787,6 +716,54 @@ def test_tenancy_viewer_access_and_ineligible_plants(series_reads: SeriesReads) 
     assert read.client.get(read.path("error-cost/export"), {"month": "2026-11"}).status_code == 404
 
 
+@pytest.mark.parametrize(
+    ("forecast", "ptf", "reason"),
+    [(True, 7500, "ambiguous_ceiling"), (False, 8000, "price_out_of_range")],
+)
+def test_unpublished_january_keeps_price_gaps_without_any_compared_hour(
+    series_reads: SeriesReads,
+    monkeypatch: pytest.MonkeyPatch,
+    forecast: bool,
+    ptf: int,
+    reason: str,
+) -> None:
+    from pyracast.metering.models import OfficialScheduleJob
+    from tests.support.job_states import await_official_schedule_publication
+
+    read = series_reads
+    _seed_licensed_regime(read)
+    now = datetime(2027, 1, 3, 10, tzinfo=UTC)
+    monkeypatch.setattr("pyracast.plants.error_cost_month.timezone.now", lambda: now)
+    day = date(2027, 1, 1)
+    offset = (day - local_day(0)).days
+    _seed_market_day(day, ptf=Decimal(ptf), smf=Decimal(6000), direction=BalanceDirection.SURPLUS)
+    read.meter(offset, energy_mwh=7)
+    if forecast:
+        slot = datetime.combine(date(2026, 12, 31), time(8, 40), MARKET_ZONE).astimezone(UTC)
+        read.issue(offset, slot_at=slot, issued_at=slot, power_mw=8)
+    job = OfficialScheduleJob.objects.create(
+        mapping=official_mapping(read, MeasurementBasis.AC_GENERATION, first_offset=offset - 5),
+        target_date=day,
+        available_at=datetime.combine(day, time(16), MARKET_ZONE).astimezone(UTC),
+    )
+    await_official_schedule_publication(job, now=now, partial=False, competing=(), expect_next=None)
+    body = read.read("error-cost", month="2027-01")
+    hours = body["days"][0]["hours"]
+    assert hours
+    assert all(hour["reason"] == reason for hour in hours)
+    assert body["plan_mode"] == "unpublished_2027"
+    assert body["compared_hours"] == 0
+    assert body["compared_forecast"] is None
+    if forecast:
+        assert hours[0]["forecast_kupst_tl"] == "135.00"
+        response = read.client.get(read.path("error-cost/export"), {"month": "2027-01"})
+        sheet = load_workbook(BytesIO(response.content), data_only=True).worksheets[1]
+        assert any(
+            "Which ceiling applies to the shortage is unclear" in row and 135 in row
+            for row in sheet.values
+        )
+
+
 def test_2027_non_final_unpublished_plan_and_2028_quarter_hour(
     series_reads: SeriesReads, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -1215,7 +1192,45 @@ def test_non_turkey_timezone_refused_and_workbook_variants(
     )
     wb_after = openpyxl.load_workbook(io.BytesIO(error_cost_workbook(after_res)), data_only=True)
     about_after = _about_map(wb_after)
-    assert "calculated afterwards" in str(about_after["Forecast note"])
+    assert "Model forecast." in str(about_after["Forecast note"])
+    assert "What would our model have forecast that day?" in str(about_after["Forecast note"])
+
+    mixed_res = replace(res_2027, compared_days=20, calculated_afterwards_days=12)
+    wb_mixed_en = openpyxl.load_workbook(io.BytesIO(error_cost_workbook(mixed_res)), data_only=True)
+    assert (
+        str(_about_map(wb_mixed_en)["Forecast note"])
+        == "Model forecast on 12 days, live forecast on the rest. "
+        "What would our model have forecast that day? "
+        "Calculated with the previous day's weather forecasts."
+    )
+    with translation.override("tr"):
+        wb_mixed_tr = openpyxl.load_workbook(
+            io.BytesIO(error_cost_workbook(mixed_res)), data_only=True
+        )
+    about_mixed_tr: dict[str, Any] = {
+        str(row[0]): row[1] for row in wb_mixed_tr["Bilgi"].iter_rows(min_row=2, values_only=True)
+    }
+    assert (
+        str(about_mixed_tr["Tahmin notu"]) == "12 günde model tahmini, kalanında canlı tahmin. "  # noqa: RUF001 -- Turkish copy.
+        "Modelimiz o gün çalışsaydı ne tahmin ederdi? "  # noqa: RUF001 -- Turkish copy.
+        "Bir gün önceki hava tahminleriyle hesaplandı."  # noqa: RUF001 -- Turkish copy.
+    )
+
+    unpriced_model_res = replace(
+        res_2027,
+        compared_hours=0,
+        compared_days=0,
+        calculated_afterwards_days=0,
+        days=tuple(replace(d, forecast_calculated_afterwards=True) for d in res_2027.days),
+    )
+    wb_unpriced = openpyxl.load_workbook(
+        io.BytesIO(error_cost_workbook(unpriced_model_res)), data_only=True
+    )
+    assert (
+        str(_about_map(wb_unpriced)["Model forecast"])
+        == "What would our model have forecast that day? "
+        "Calculated with the previous day's weather forecasts."
+    )
 
     # 2028-01 export (quarter-hour unsupported)
     monkeypatch.setattr(error_cost_month, "plant_today", lambda _plant, _now: date(2028, 1, 3))
@@ -1417,7 +1432,7 @@ def test_unrelated_ended_direction_rate_does_not_suppress_valid_hours(
     assert record(
         Entry(
             MarketDecision(
-                first_day=d_short,
+                first_day=date(2026, 11, 1),
                 title="End surplus discount only",
                 gazette_url="https://www.resmigazete.gov.tr/eskiler/2026/10/20261019-9.pdf",
                 article="Test 4",
@@ -1430,6 +1445,7 @@ def test_unrelated_ended_direction_rate_does_not_suppress_valid_hours(
     )
 
     body = read.read("error-cost", month="2026-11")
+    assert body["rates_missing_all"] is False
     by_day = {d["date"]: d for d in body["days"]}
     short_row = by_day[d_short.isoformat()]
     assert short_row["compared_hours"] == len(short_row["hours"])

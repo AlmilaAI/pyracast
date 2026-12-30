@@ -41,6 +41,7 @@
     "paste": "Saatlik veriler",
     "pasteHint": "Excel'den dört sütun yapıştırın: beklenen üretim, gerçekleşen üretim (lisanslı ve depolamalıda net), PTF, SMF. Her satır bir saattir.",
     "problems": {
+        "priceOutOfRange": "Piyasa fiyatı sınır dışında.",
         "missing": "Değer girin.",
         "notANumber": "Sayı girin.",
         "dotUnclear": "Nokta binlik mi ondalık mı belli değil. Binlik ayırıcı koymadan, ondalığı virgülle yazın.",

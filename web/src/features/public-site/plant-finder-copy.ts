@@ -8,7 +8,6 @@ export type PlantFinderCopy = Readonly<{
     notListed: string;
     approvedNote: string;
     showHistory: string;
-    trialNote: string;
     startTrial: string;
 }>;
 
@@ -17,26 +16,24 @@ export const plantFinderCopy: Readonly<
 > = {
     tr: {
         label: "Santralinizi bulun",
-        placeholder: "Santral adı veya EIC kodu",
+        placeholder: "Lisanslı santral adı veya EIC kodu",
         clear: "Temizle",
         countUnit: "santral",
-        notListed: "Listede yok mu? Hesap açın",
+        notListed: "Lisanssız veya listede yok mu? Hesap açın",
         approvedNote:
-            "Santraliniz onaylanınca geçmiş günler için tahminimizi, gerçek üretiminizi ve varsa ilk KGÜP’ünüzü saat saat karşılaştırabilirsiniz.",
+            "Santraliniz onaylanınca geçmiş günler için tahminimizi, üretiminizi ve varsa KGÜP’ünüzü saat saat karşılaştırabilirsiniz.",
         showHistory: "Hesap açın",
-        trialNote: "Ücretsiz deneme, taahhüt yok.",
         startTrial: "Hesap açın",
     },
     en: {
         label: "Find your plant in Türkiye",
-        placeholder: "Plant name or EIC code",
+        placeholder: "Licensed plant name or EIC code",
         clear: "Clear",
         countUnit: "plants",
-        notListed: "Not listed? Create an account",
+        notListed: "Unlicensed or not listed? Create an account",
         approvedNote:
-            "Once your plant is approved, compare forecasts, actual output and your first filed schedule, where available, hour by hour.",
+            "Once your plant is approved, compare forecasts, output and your KGÜP (production plan), where available, hour by hour.",
         showHistory: "Create an account",
-        trialNote: "Free trial, no commitment.",
         startTrial: "Create an account",
     },
 };

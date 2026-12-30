@@ -1,13 +1,18 @@
 """The hourly table behind a comparison mail, so its reader can count the figures again."""
 
 from collections.abc import Sequence
-from datetime import UTC, datetime
+from datetime import datetime
 
 from django.utils import translation
 
 from pyracast.outreach.departure import local
 from pyracast.outreach.figures import Hour, LeftOut, Origin, Period
-from pyracast.outreach.statement import coverage_text, span_name
+from pyracast.outreach.pack_copy import (
+    FIRST_KGUP_PLAN_SOURCE,
+    KGUP_METHOD,
+    MODEL_FORECAST_METHOD,
+)
+from pyracast.outreach.statement import coverage_text, forecast_label, span_name
 from pyracast.plants.report_identity import slug_part
 from pyracast.xlsx import (
     CellValue,
@@ -27,11 +32,9 @@ _ENERGY_DECIMALS = 3
 _COLUMNS = (
     Column("Saat başı", ColumnKind.MOMENT),  # noqa: RUF001 -- Turkish copy.
     Column("Üretim (MWh)", ColumnKind.NUMBER, decimals=_ENERGY_DECIMALS),
-    Column("İlk KGÜP (MWh)", ColumnKind.NUMBER, decimals=_ENERGY_DECIMALS),
-    Column("Pyracast (MWh)", ColumnKind.NUMBER, decimals=_ENERGY_DECIMALS),
+    Column("KGÜP (MWh)", ColumnKind.NUMBER, decimals=_ENERGY_DECIMALS),
     Column("KGÜP hatası (MWh)", ColumnKind.NUMBER, decimals=_ENERGY_DECIMALS),  # noqa: RUF001 -- Turkish copy.
-    Column("Pyracast hatası (MWh)", ColumnKind.NUMBER, decimals=_ENERGY_DECIMALS),  # noqa: RUF001 -- Turkish copy.
-    Column("Tahminin zamanı", ColumnKind.MOMENT),  # noqa: RUF001 -- Turkish copy.
+    Column("Tahmin hatası (MWh)", ColumnKind.NUMBER, decimals=_ENERGY_DECIMALS),  # noqa: RUF001 -- Turkish copy.
     Column("Hesaba katılmadı", ColumnKind.TEXT),  # noqa: RUF001 -- Turkish copy.
     Column("Devre dışı panel gücü (MWp)", ColumnKind.NUMBER, decimals=_ENERGY_DECIMALS),  # noqa: RUF001 -- Turkish copy.
 )
@@ -72,14 +75,18 @@ def _summary_sheet(
             FactRow("Dönem", text(span)),
             FactRow("Hesaba katılan", text(coverage_text(period))),  # noqa: RUF001 -- Turkish copy.
             FactRow(
-                "Ortalama saatlik hata, ilk KGÜP (MWh)",
+                "Ortalama saatlik hata, KGÜP (MWh)",
                 number(period.mean_plan_error, decimals=_ENERGY_DECIMALS),
             ),
             FactRow(
-                "Ortalama saatlik hata, Pyracast (MWh)",
+                f"Ortalama saatlik hata, {forecast_label(period.origin)} (MWh)",
                 number(period.mean_error, decimals=_ENERGY_DECIMALS),
             ),
         ]
+    if any(period.origin == Origin.ISSUED for period in periods):
+        facts.append(FactRow("Yöntem", text(KGUP_METHOD)))
+    if any(period.origin == Origin.RECALCULATED for period in periods):
+        facts.append(FactRow("Model tahmini", text(MODEL_FORECAST_METHOD)))
     facts += [
         FactRow(
             "Hata",
@@ -93,7 +100,7 @@ def _summary_sheet(
                 else "Uzlaştırma sayacı"  # noqa: RUF001 -- Turkish copy.
             ),
         ),
-        FactRow("KGÜP", text("EPİAŞ Şeffaflık Platformu, ilk sürüm")),  # noqa: RUF001 -- Turkish copy.
+        FactRow("KGÜP", text(FIRST_KGUP_PLAN_SOURCE)),
         FactRow("Verinin okunduğu zaman", moment(local(read_at))),
     ]
     return FactsSheet(name="Özet", header=("Bilgi", "Değer"), facts=tuple(facts))
@@ -101,27 +108,32 @@ def _summary_sheet(
 
 def _hours_sheet(periods: Sequence[Period]) -> TableSheet:
     months = {month.first: month for period in periods for month in period.months}
+    origins = {month.origin for month in months.values()}
+    mixed = len(origins) > 1
+    label = "Tahmin" if mixed else forecast_label(next(iter(origins)))
+    columns: tuple[Column, ...] = (
+        *_COLUMNS[:3],
+        Column(f"{label} (MWh)", ColumnKind.NUMBER, decimals=_ENERGY_DECIMALS),
+        *_COLUMNS[3:],
+    )
+    if mixed:
+        columns = (*columns, Column("Tahminin türü", ColumnKind.TEXT))
     rows = (
-        _row(hour, month.origin)
+        (*_row(hour), text(forecast_label(month.origin))) if mixed else _row(hour)
         for _, month in sorted(months.items(), key=lambda item: item[0])
         for hour in month.hours
     )
     return TableSheet(
         name="Saatler",
-        columns=_COLUMNS,
+        columns=columns,
         rows=rows,
         freeze_columns=1,
         auto_filter=True,
     )
 
 
-def _row(hour: Hour, origin: Origin) -> tuple[CellValue, ...]:
+def _row(hour: Hour) -> tuple[CellValue, ...]:
     errors, left_out = hour.errors, hour.left_out
-    made: CellValue = text(None)
-    if hour.issued_at is not None:
-        made = moment(local(hour.issued_at.astimezone(UTC)))
-    elif hour.forecast is not None and origin == Origin.RECALCULATED:
-        made = text("Sonradan hesaplandı")  # noqa: RUF001 -- Turkish copy.
     return (
         moment(local(hour.start)),
         number(hour.production, decimals=_ENERGY_DECIMALS),
@@ -129,7 +141,6 @@ def _row(hour: Hour, origin: Origin) -> tuple[CellValue, ...]:
         number(hour.forecast, decimals=_ENERGY_DECIMALS),
         number(errors.plan if errors else None, decimals=_ENERGY_DECIMALS),
         number(errors.ours if errors else None, decimals=_ENERGY_DECIMALS),
-        made,
         text(_LEFT_OUT[left_out] if left_out else None),
         _power_out(hour),
     )

@@ -44,6 +44,14 @@
       {% include "admin/workspace/rate_source.html" with row=item.row %}
       {% if not item.row.is_final %}<p>{% translate "Not final" %}</p>{% endif %}
       {% for title, value in item.values %}<div class="rate-pair">{{ title }} <b>{{ value }}</b></div>{% endfor %}
+      {% if item.can_update_source and can_change %}
+        <details><summary>{% translate "Update source link" %}</summary>
+          <form class="rate-actions" method="post">{% csrf_token %}<input type="hidden" name="revision" value="{{ revision|unlocalize }}">
+            <label class="field">{% translate "Official source link" %}<input type="url" name="gazette_url" maxlength="500" required></label>
+            <button class="btn" name="source" value="{{ item.row.pk|unlocalize }}">{% translate "Check decision" %}</button>
+          </form>
+        </details>
+      {% endif %}
       {% if item.can_move and can_change %}
         <details><summary>{% translate "Move first day" %}</summary>
           <form class="rate-actions" method="post">{% csrf_token %}<input type="hidden" name="revision" value="{{ revision|unlocalize }}">
@@ -78,36 +86,44 @@
   </form>
 {% elif mode == "check" %}
   <section class="panel rate-review">
-    <h2>{% if moved %}{{ decision.undoes.first_day|date:"j F Y" }} → {% endif %}{{ decision.first_day|date:"j F Y" }}{% if decision.undoes_id and not moved %} · {% translate "Undo" %}{% elif not decision.is_final %} · {% translate "Not final" %}{% endif %}</h2>
+    <h2>{% if moved %}{{ decision.undoes.first_day|date:"j F Y" }} → {% endif %}{{ decision.first_day|date:"j F Y" }}{% if decision.undoes_id and not moved and not source_only %} · {% translate "Undo" %}{% elif not decision.is_final %} · {% translate "Not final" %}{% endif %}</h2>
     {% include "admin/workspace/rate_source.html" with row=decision %}
     {% if decision.note %}<p>{{ decision.note }}</p>{% endif %}
     {% for day, changes in days %}
       {% if days|length > 1 %}<h3>{{ day|date:"j F Y" }}</h3>{% endif %}
       {% for change in changes %}
         <div class="rate-pair">{{ change.title }} <b>{% if change.before != change.after %}{{ change.before }} → {% endif %}{{ change.after }}</b></div>
-        {% if decision.undoes_id and change.rate %}<small>{{ change.rate.decision.first_day|date:"j F Y" }} · {% include "admin/workspace/rate_source.html" with row=change.rate.decision %}{% if not change.rate.decision.is_final %} · {% translate "Not final" %}{% endif %}</small>{% endif %}
+        {% if decision.undoes_id and change.rate and not source_only %}<small>{{ change.rate.decision.first_day|date:"j F Y" }} · {% include "admin/workspace/rate_source.html" with row=change.rate.decision %}{% if not change.rate.decision.is_final %} · {% translate "Not final" %}{% endif %}</small>{% endif %}
         {% if change.later and forloop.parentloop.last %}<small>{% translate "Next" %} · {{ change.later.decision.first_day|date:"j F Y" }}: {{ change.later_value }}</small>{% endif %}
       {% endfor %}
     {% endfor %}
   </section>
+  {% if not source_only %}
   <section class="panel rate-review">
     <h2>{% translate "Example for a licensed solar plant" %}</h2>
-    {% if effect %}
+    {% if effect == "ambiguous_ceiling" %}<p>{% translate "Which ceiling applies to the shortage is unclear" %}</p>
+    {% elif effect == "price_out_of_range" %}<p>{% translate "Market price outside limits, review required" %}</p>
+    {% elif effect %}
       <p>{{ effect.month|date:"F Y" }} · {% translate "Plan and sale of 10 MWh each hour" %}</p>
       <p>{% blocktranslate with hours=effect.hours changed=effect.changed %}The result changes in {{ changed }} of {{ hours }} hours.{% endblocktranslate %}</p>
       <div class="rate-pair">8 MWh <b>{{ effect.before.0|floatformat:"0g" }} TL → {{ effect.after.0|floatformat:"0g" }} TL</b></div>
       <div class="rate-pair">12 MWh <b>{{ effect.before.1|floatformat:"0g" }} TL → {{ effect.after.1|floatformat:"0g" }} TL</b></div>
     {% else %}<p>{% translate "The last month's prices, directions or rates are incomplete. The effect could not be calculated." %}</p>{% endif %}
   </section>
-  {% if past %}<p class="rate-alert">{% translate "Past months will change too." %}</p>{% endif %}
+  {% endif %}
+  {% if past and not source_only %}<p class="rate-alert">{% translate "Past months will change too." %}</p>{% endif %}
+  {% if unpriced %}<div class="rate-alert">
+    <strong>{% blocktranslate with day=unpriced|date:"j F Y" %}First day without an error cost: {{ day }}{% endblocktranslate %}</strong>
+    {% if passkey %}<label class="rate-end"><input type="checkbox" name="unpriced" value="yes" form="save-decision" required> {% translate "This is intended." %}</label>{% endif %}
+  </div>{% endif %}
   {% if not passkey %}<a class="text-link" href="{% url 'admin:workspace_passkeys' %}">{% translate "Add a passkey in the console to make changes." %}</a>
   {% else %}
-  <form class="form" method="post">{% csrf_token %}
+  <form class="form" id="save-decision" method="post">{% csrf_token %}
     <input type="hidden" name="ticket" value="{{ ticket }}">
     <label class="rate-end"><input type="checkbox" name="confirm" value="yes" required> {% translate "I checked the first day, source and rates." %}</label>
     <div class="rate-actions">
       <button type="submit" class="btn btn--primary">{% translate "Save" %}</button>
-      {% if not decision.undoes_id %}<button class="btn" name="edit" value="yes" formnovalidate>{% translate "Edit" %}</button>{% endif %}
+      {% if not decision.undoes_id and not source_only %}<button class="btn" name="edit" value="yes" formnovalidate>{% translate "Edit" %}</button>{% endif %}
     </div>
   </form>
   {% endif %}

@@ -5,6 +5,7 @@ from decimal import Decimal
 from importlib import import_module
 from pathlib import Path
 from threading import Barrier
+from typing import Any
 from unittest.mock import patch
 
 import pytest
@@ -73,7 +74,7 @@ def test_seed_and_daily_costs(monkeypatch: pytest.MonkeyPatch) -> None:
     prices = HourPrices(Decimal(100), Decimal(100), Direction.SURPLUS)
     monkeypatch.setattr(preview, "month_prices", lambda start, stop: [prices] * 720)
     effect = preview.preview(old, new, "imbalance", date(2026, 12, 27))
-    assert effect
+    assert isinstance(effect, preview.Effect)
     assert effect.changed == 720
     assert effect.month == DAY
     assert effect.before[1] == 412 * 720
@@ -86,6 +87,22 @@ def test_seed_and_daily_costs(monkeypatch: pytest.MonkeyPatch) -> None:
     assert preview.preview(new, on_day(lines, date(2028, 1, 1)), "imbalance", DAY) is None
 
 
+def test_preview_refuses_out_of_range_prices_and_missing_direction_rates(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    rates = on_day(timeline(history()), DAY)
+    high = HourPrices(Decimal("4500.01"), Decimal(4500), Direction.SURPLUS)
+    monkeypatch.setattr(preview, "month_prices", lambda start, stop: [high])
+    for group in ("kupst", "imbalance"):
+        assert preview.preview(rates, rates, group, DAY) == "price_out_of_range"
+
+    valid = HourPrices(Decimal(4500), Decimal(4000), Direction.SURPLUS)
+    monkeypatch.setattr(preview, "month_prices", lambda start, stop: [valid])
+    missing = rates.copy()
+    del missing["imbalance.l.surplus"]
+    assert preview.preview(rates, missing, "imbalance", DAY) is None
+
+
 def test_publication_is_private_atomic_and_recovers(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -93,7 +110,9 @@ def test_publication_is_private_atomic_and_recovers(
     file = tmp_path / "TR.json"
     publish()
     snapshot = json.loads(file.read_text())
-    assert snapshot["decisions"] == json.loads(SEED.read_text())["decisions"]
+    assert snapshot["decisions"] == json.loads(SEED.read_text())["decisions"] + json.loads(
+        SEED.with_name("price_limits.json").read_text()
+    )
     file.write_text("{")
     publish()
     assert json.loads(file.read_text()) == snapshot
@@ -264,6 +283,66 @@ def test_a_review_names_the_later_value_and_reopens_with_everything_typed() -> N
     wrong = client.post(path, {**data, floor: "4.500"})
     assert "data-error-summary" in wrong.text
     assert "Write decimals with a comma" in wrong.text
+
+
+def test_an_entry_that_leaves_days_without_a_cost_is_saved_only_when_meant() -> None:
+    path = reverse("admin:workspace_market_rules")
+    client, user = verified_admin()
+    key = PasskeyDevice().seed(user, "Console")
+    with_proof(client, user, "mfa", age=0, reauthenticated=True, type=key.type, id=key.pk)
+    entry = {
+        "group": "imbalance",
+        "title": "Change",
+        "article": "17",
+        "gazette_url": URL,
+        "final": "yes",
+    }
+    plain = {"imbalance.formula": "plain"}
+    ended = {
+        f"end_imbalance.{step}": "on"
+        for step in ("lowPriceThreshold", "lowPriceBase", "ceilingStep")
+    }
+
+    def review(first_day: str, values: dict[str, str]) -> Any:
+        data = {**entry, "first_day": first_day, "revision": revision(), **values}
+        return client.post(path, data)
+
+    def save(page: Any, **ticks: str) -> int:
+        data = {"ticket": page.context["ticket"], "confirm": "yes", **ticks}
+        return client.post(path, data).status_code
+
+    # The warning does not wait for a passkey, only the tick does.
+    stranger, _ = verified_admin()
+    seen = stranger.post(
+        path, {**entry, "first_day": "2027-02-01", "revision": revision(), **ended}
+    ).text
+    assert "First day without an error cost: 1 February 2027" in seen
+    assert 'name="unpriced"' not in seen
+
+    # The plain formula needs no steps: ending them with it or after it leaves every day priced.
+    assert review("2027-02-01", {**plain, **ended}).context["unpriced"] is None
+    assert save(review("2027-02-01", plain)) == 302
+    formula = revision()
+    assert save(review("2027-03-01", ended)) == 302
+
+    # Without the plain formula the stepped one is back, and from March its steps are missing.
+    # Moving it to April leaves that gap for a month, undoing it for good.
+    latest = revision()
+    move = client.post(path, {"move": formula, "first_day": "2027-04-01", "revision": latest})
+    undo = client.post(path, {"undo": formula, "revision": latest})
+    for page in (move, undo):
+        assert page.context["unpriced"] == date(2027, 3, 1)
+        assert "First day without an error cost: 1 March 2027" in page.text
+        assert 'name="unpriced"' in page.text
+        assert save(page) == 400
+    assert revision() == latest
+    assert save(undo, unpriced="yes") == 302
+    assert revision() > latest
+
+    # The rate of one system direction is enough. A day that had no cost before asks nothing.
+    for values in ({"end_imbalance.l.surplus": "on"}, {"balancing.quarterHour": "15"}):
+        assert review("2027-02-15", values).context["unpriced"] == date(2027, 2, 15)
+        assert review("2027-03-01", values).context["unpriced"] is None
 
 
 def test_an_end_never_falls_back_and_rows_cannot_change() -> None:
@@ -444,3 +523,222 @@ def test_day_rates_returns_none_imbalance_when_all_directions_end() -> None:
     resolved = day_rates(timeline(history()), DAY)
     assert resolved.imbalance_terms is None
     assert resolved.formula is None
+
+
+def test_delivery_limits_and_settlement_at_istanbul_midnight() -> None:
+    from datetime import UTC
+
+    from pyracast.error_cost import deviation_cost, imbalance_cost, shortage_price
+    from pyracast.market_rules.rates import day_rates
+
+    boundary = datetime(2026, 12, 31, 21, tzinfo=UTC)
+    lines = timeline(history())
+    for instant, ptf, smf in [(boundary - timedelta(hours=1), 4500, 4500), (boundary, 7500, 6000)]:
+        day = instant.astimezone(TIMEZONE).date()
+        rates = day_rates(lines, day)
+        assert rates.imbalance_terms
+        assert rates.deviation_terms
+        terms = rates.imbalance_terms[Direction.SHORT if day.year == 2026 else Direction.SURPLUS]
+        prices = HourPrices(
+            Decimal(ptf), Decimal(smf), Direction.SHORT if day.year == 2026 else Direction.SURPLUS
+        )
+        assert deviation_cost(Decimal(7), Decimal(8), prices, rates.deviation_terms) == (
+            135 if day.year == 2027 else 81
+        )
+        assert imbalance_cost(Decimal(7), Decimal(8), prices, terms) == (
+            "ambiguous_ceiling" if day.year == 2027 else Decimal("508.50")
+        )
+        assert shortage_price(prices, terms) == (
+            "ambiguous_ceiling" if day.year == 2027 else Decimal("5008.50")
+        )
+        for a, b in [(ptf + Decimal(".01"), smf), (ptf, smf + Decimal(".01")), (-1, 0)]:
+            invalid = HourPrices(Decimal(str(a)), Decimal(str(b)), prices.direction)
+            assert imbalance_cost(Decimal(9), Decimal(8), invalid, terms) == "price_out_of_range"
+
+
+def test_delivery_changes_inheritance_and_reversed_caps() -> None:
+    from pyracast.market_rules.rates import day_rates, price_limits
+    from pyracast.market_rules.register import valid_prices
+
+    ptf, smf, floor = "market.priceCeiling", "market.balancingPriceCeiling", "market.priceFloor"
+    first = date(2027, 1, 1)
+    for day, expected in [
+        (date(2024, 7, 1), 3000),
+        (date(2025, 4, 4), 3000),
+        (date(2025, 4, 5), 3400),
+        (date(2026, 4, 3), 3400),
+        (date(2026, 4, 4), 4500),
+    ]:
+        limits = price_limits(on_day(timeline(history()), day))
+        assert limits.floor == 0
+        assert limits.day_ahead == limits.balancing == expected
+    change = proposal(0)
+    change.decision.first_day = first + timedelta(days=1)
+    change.values.clear()
+    change.values.update({ptf: Decimal(5000)})
+    assert record(change, revision())
+    assert valid_prices(history())
+    changed = day_rates(timeline(history()), change.decision.first_day)
+    assert changed.imbalance_terms
+    assert changed.imbalance_terms[Direction.SHORT].limits.balancing == 6000
+    assert changed.used_entries[smf].decision.first_day == first
+    backdate = proposal(0)
+    backdate.decision.first_day = first
+    backdate.values.clear()
+    backdate.values.update({floor: Decimal(6000)})
+    assert not valid_prices([backdate, *history()])
+    assert not day_rates(timeline([backdate, *history()]), first).complete
+    backdate.values.clear()
+    backdate.values.update({floor: Decimal(5200)})
+    assert not valid_prices([backdate, *history()])
+    change_end = proposal(0)
+    change_end.decision.first_day = first + timedelta(days=2)
+    change_end.values.clear()
+    change_end.values.update({smf: None})
+    assert record(change_end, revision())
+    lines = timeline(history())
+    ended = day_rates(lines, change_end.decision.first_day)
+    assert smf not in ended.used_entries
+    assert ended.used_entries[ptf].decision == change.decision
+    assert ended.imbalance_terms
+    assert ended.imbalance_terms[Direction.SHORT].limits.balancing == 5000
+    for code in (ptf, floor):
+        assert not day_rates({k: v for k, v in lines.items() if k != code}, first).complete
+
+
+def test_split_prices_only_stop_a_billed_stepped_shortage(monkeypatch: pytest.MonkeyPatch) -> None:
+    from dataclasses import replace
+
+    from pyracast.error_cost import imbalance_cost, shortage_price
+    from pyracast.market_rules.rates import day_rates
+
+    day = date(2027, 1, 1)
+    lines = timeline(history())
+    terms = day_rates(lines, day).imbalance_terms
+    assert terms
+    stepped = terms[Direction.SHORT]
+    plain = replace(stepped, steps=None)
+    for a, b in [(7500, 6000), (7500, 5900), (5900, 6000), (6000, 5900), (6000, 6000)]:
+        hour = HourPrices(Decimal(a), Decimal(b), Direction.SHORT)
+        assert imbalance_cost(Decimal(7), Decimal(8), hour, stepped) == "ambiguous_ceiling"
+        assert imbalance_cost(Decimal(8), Decimal(8), hour, stepped) == 0
+        assert imbalance_cost(Decimal(9), Decimal(8), hour, stepped) == a - min(a, b) * Decimal(
+            "0.97"
+        )
+        assert shortage_price(hour, plain) == max(a, b) * Decimal("1.06")
+    for high in ["5999.999999", "6000.000001", "6100", "6500", "7499.999999"]:
+        price = Decimal(high)
+        hour = HourPrices(price, min(price, Decimal(6000)), Direction.SHORT)
+        for rule in (plain, stepped):
+            assert shortage_price(hour, rule) == price * Decimal("1.06")
+            assert imbalance_cost(Decimal(7), Decimal(8), hour, rule) == price * Decimal("0.06")
+    for direction in Direction:
+        hour = HourPrices(Decimal(7000), Decimal(7000), direction)
+        assert imbalance_cost(Decimal(7), Decimal(8), hour, terms[direction]) == (
+            210 if direction == Direction.BALANCED else "price_out_of_range"
+        )
+    rates = on_day(lines, day)
+    peak = HourPrices(Decimal(7500), Decimal(6000), Direction.SURPLUS)
+    old = day_rates(lines, date(2026, 12, 31)).imbalance_terms
+    assert old
+    assert (
+        imbalance_cost(Decimal(8), Decimal(10), peak, old[Direction.SURPLUS])
+        == "price_out_of_range"
+    )
+    monkeypatch.setattr(preview, "month_prices", lambda start, stop: [peak])
+    assert preview.preview(rates, rates, "imbalance", day) == "ambiguous_ceiling"
+    assert imbalance_cost(Decimal(7), Decimal(8), peak, plain) == 450
+    assert shortage_price(peak, plain) == 7950
+
+
+def test_source_only_confirmation_preserves_rates_and_undo_republishes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from pyracast.market_rules.publication import published_revision
+
+    monkeypatch.setattr(settings, "PYRACAST_MARKET_RULES_DIR", str(tmp_path))
+    path = reverse("admin:workspace_market_rules")
+    client, user = verified_admin()
+    key = PasskeyDevice().seed(user, "Console")
+    with_proof(client, user, "mfa", age=0, reauthenticated=True, type=key.type, id=key.pk)
+    source = history()[0]
+    assert source.decision.title.startswith("15201 ")
+    data = {"revision": revision(), "source": source.decision.pk}
+    assert client.post(path, {**data, "source": 0, "gazette_url": URL}).status_code == 400
+    unchanged = client.post(path, {**data, "gazette_url": source.decision.gazette_url})
+    assert unchanged.status_code == 302
+    assert revision() == source.decision.pk
+    for url in [
+        "epdk.gov.tr/a",
+        "http://epdk.gov.tr/a",
+        "https://epias.com.tr.example.com/a",
+        "https://user@epias.com.tr/a",
+        "https://www.epdk.gov.tr/",
+        "https://epdk.gov.tr:8443/a",
+    ]:
+        assert client.post(path, {**data, "gazette_url": url}).status_code == 302
+    for domain in ["epdk.gov.tr", "resmigazete.gov.tr", "epias.com.tr"]:
+        for prefix in ["", "www."]:
+            url = f"https://{prefix}{domain}/test"
+            assert client.post(path, {**data, "gazette_url": url}).context["ticket"]
+    ticket = client.post(
+        path, {**data, "gazette_url": URL, "market.priceCeiling": "1", "first_day": "2020-01-01"}
+    ).context["ticket"]
+    save = {"ticket": ticket, "confirm": "yes"}
+    assert client.post(path, save).status_code == 302
+    latest = revision()
+    assert client.post(path, save).status_code == 302
+    assert revision() == latest
+    corrected = history()[0]
+    assert corrected.values == source.values
+    assert corrected.decision.first_day == source.decision.first_day
+    assert corrected.decision.gazette_url == URL
+    assert corrected.decision.is_final
+    publish()
+    file = tmp_path / "TR.json"
+    assert published_revision(file) == latest
+    decisions = json.loads(file.read_text())["decisions"]
+    assert decisions[-1]["source"]["url"] == URL
+    assert decisions[-1]["sourceId"] == source.decision.source_id
+    assert len(decisions) == len(history()) - 1
+    move = client.post(path, {"revision": latest, "move": latest, "first_day": "2027-01-02"})
+    assert client.post(path, {**save, "ticket": move.context["ticket"]}).status_code == 302
+    lines = timeline(history())
+    code = "market.priceCeiling"
+    assert on_day(lines, date(2027, 1, 1))[code].values[code] == 4500
+    assert on_day(lines, date(2027, 1, 2))[code].values == corrected.values
+    back = client.post(path, {"revision": revision(), "undo": revision()})
+    assert client.post(path, {**save, "ticket": back.context["ticket"]}).status_code == 302
+    assert on_day(timeline(history()), date(2027, 1, 1))[code] == corrected
+    undo = client.post(path, {"revision": revision(), "undo": latest}).context["ticket"]
+    assert client.post(path, {**save, "ticket": undo}).status_code == 302
+    publish()
+    assert published_revision(file) == revision()
+    assert (
+        on_day(timeline(history()), source.decision.first_day)["market.priceCeiling"].decision
+        == source.decision
+    )
+
+
+def test_source_edit_cannot_revive_a_superseded_ceiling() -> None:
+    original = history()[0].decision
+    correction = proposal(7000).decision
+    correction.first_day = original.first_day
+    assert record(Entry(correction, {"market.priceCeiling": Decimal(7000)}), revision())
+    path = reverse("admin:workspace_market_rules")
+    client, _ = verified_admin()
+    assert (
+        f'name="source" value="{original.pk}"'
+        not in client.get(path, {"history": "1"}).content.decode()
+    )
+    response = client.post(
+        path, {"revision": revision(), "source": original.pk, "gazette_url": URL}
+    )
+    assert response.status_code == 302
+    assert revision() == correction.pk
+
+
+def test_official_links_ignore_case_in_scheme_and_host() -> None:
+    from pyracast.platform_admin.rate_forms import OfficialSourceField
+
+    assert OfficialSourceField().clean("HTTPS://www.EPDK.gov.tr/Detay/1").endswith("/Detay/1")

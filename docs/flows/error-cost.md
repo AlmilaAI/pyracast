@@ -7,6 +7,9 @@ against first-filed KGÜP plans ([MARKET.md](../MARKET.md)).
 
 - `src/pyracast/plants/error_cost_month.py` — `plant_month_error_cost` calculation.
 - `src/pyracast/plants/error_cost_workbook.py` — downloadable Excel error-cost workbook.
+- `tests/fixtures/settlement_cases.json` — hours priced from the law, without our code. The server
+  (`tests/test_settlement_cases.py`) and the public calculators
+  (`web/tests/settlement-cases.spec.ts`) must both match every one; add new cases there.
 
 ## How it works
 
@@ -20,6 +23,9 @@ against first-filed KGÜP plans ([MARKET.md](../MARKET.md)).
    estimates.
 
 ## Must hold
+
+- Resolve offer limits by Istanbul delivery day, even on D−1. Absent or ended SMF limits inherit that day's PTF ceiling and source. Preserve raw revisions. Check out-of-range prices and the balanced exception in [MARKET.md](../MARKET.md#what-an-error-costs).
+- A stepped shortage with ambiguous AFL excludes the pair once. Keep hourly KÜPST separate. Totals include only common priced hours and stay absent without any.
 
 - **Unpriced hours and settlement guard:** missing output, first plan, price, direction or rate
   leaves the hour unpriced; only priced hours determine the output basis, and missing readings

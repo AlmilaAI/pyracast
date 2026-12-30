@@ -1,6 +1,7 @@
 import styles from "./page.module.css";
 import { money } from "@/lib/content/figures";
 import { guidePath, instrumentSlugs } from "@/lib/content/paths";
+import { requestBundle } from "@/lib/content/request";
 import { formatDay } from "@/lib/format/time";
 import { imbalanceOfHour, imbalanceRules } from "@/lib/imbalance";
 import { kupstOfHour, kupstRules } from "@/lib/kupst";
@@ -15,6 +16,7 @@ import { clock, hourSpan } from "../gates";
 import kit from "../instrument.module.css";
 import { marketHours } from "../market-days";
 import { StepRows } from "../step-rows";
+import { konyaDaylight } from "./daylight";
 import { Doors } from "./doors";
 import { datedGates } from "./model";
 import { Stage } from "./stage";
@@ -32,6 +34,7 @@ function Cost({ rules }: { rules: MarketRuleBook }) {
         { ...sample, inGroup: false },
         settlement,
     );
+    if (netLoss === null) return null;
     const { amount } = kupstOfHour(sample, deviation);
     const { dayAheadPrice, systemMarginalPrice, direction } = market;
     const imbalance =
@@ -73,9 +76,14 @@ function Cost({ rules }: { rules: MarketRuleBook }) {
     );
 }
 
+export async function kgupGatesForDay(day: string) {
+    const bundle = await requestBundle();
+    return datedGates(bundle.ruleData.rules, day, konyaDaylight);
+}
+
 export default function Instrument({ day, ruleData }: InstrumentProps) {
     const { rules } = ruleData;
-    const gates = datedGates(rules, day);
+    const gates = datedGates(rules, day, konyaDaylight);
     if (!gates.length) return null;
     return (
         <Stage served={Math.floor(new Date().getTime() / 60_000)} gates={gates}>

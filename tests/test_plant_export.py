@@ -241,7 +241,7 @@ def test_plant_export_covers_capacity_step_outage_missing_days_and_no_plan(
     assert by_day[local_day(-3)][1] is None
     assert "Incomplete production" in str(by_day[local_day(-3)][3])
     assert "Outage" in str(by_day[local_day(-3)][3])
-    assert "Calculated afterwards" in str(by_day[local_day(-2)][3])
+    assert "Model forecast" in str(by_day[local_day(-2)][3])
 
     # Exact sum reconciliation between Hours and Daily for every complete day.
     for target in hour_dates:
@@ -270,7 +270,8 @@ def test_plant_export_covers_capacity_step_outage_missing_days_and_no_plan(
     assert [plant_sheet["A1"].value, plant_sheet["B1"].value] == ["Detail", "Value"]
     plant_rows = [list(row) for row in plant_sheet.iter_rows(values_only=True)]
     flat_text = [str(cell) for row in plant_rows for cell in row if cell is not None]
-    assert any("morning-before forecast" in cell for cell in flat_text)
+    assert any("day-ahead forecast" in cell for cell in flat_text)
+    assert any("What would our model have forecast that day?" in cell for cell in flat_text)
     assert "Türkiye time (UTC+3)" in flat_text
     assert "Capacity history" in flat_text
     assert "Licence and sales" in flat_text
