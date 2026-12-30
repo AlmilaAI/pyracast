@@ -386,6 +386,12 @@ def test_stale_notice_partial_loss_question_no_forecast_and_duplicate_filename(
         if language == "en"
         else "Tahmin güncellenemedi. Son güncelleme: 21 Aral\u0131k 2026, 08:00"
     )
+    preview, visible = html.split('class="mail-preheader"', 1)[1].split("</div>", 1)
+    tomorrow, today = ("135.80", "120.55") if language == "en" else ("135,80", "120,55")
+    assert preview.index(expected_stale) < preview.index(tomorrow)
+    for part in (body, visible.replace("</strong>", "")):
+        assert part.count(expected_stale) == 1
+        assert part.index(expected_stale) < part.index(tomorrow) < part.index(today)
     assert expected_stale in body
     assert expected_stale.replace(". ", ".</strong> ") in html or expected_stale in html
 
@@ -736,9 +742,10 @@ def test_kept_stop_figures_stale_notice_late_line_and_hourly_precision(language:
 
     book = load_workbook(BytesIO(b64decode(rendered["attachment_base64"])))
     sheet = book.worksheets[0]
-    assert (sheet["C7"].value, sheet["D7"].value) == (110.18, 135.8)
-    assert (sheet["C8"].value, sheet["D8"].value) == (120.55, None)
-    assert (sheet["C7"].number_format, sheet["D7"].number_format) == ("#,##0.00", "#,##0.00")
+    assert sheet["A6"].value == stale_text
+    assert (sheet["C8"].value, sheet["D8"].value) == (110.18, 135.8)
+    assert (sheet["C9"].value, sheet["D9"].value) == (120.55, None)
+    assert (sheet["C8"].number_format, sheet["D8"].number_format) == ("#,##0.00", "#,##0.00")
     rows = list(sheet.iter_rows(values_only=True))
     hourly_idx = next(
         i for i, row in enumerate(rows) if row[0] in ("Hourly values", "Saatlik değerler")

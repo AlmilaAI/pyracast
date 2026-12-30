@@ -1,0 +1,414 @@
+/* The hours of a day: the chart and, under its columns or below it, their table. */
+
+.chart {
+    margin-top: var(--space-3-5);
+}
+
+.key.key {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-1-5) var(--space-4-5);
+    margin: 0 0 var(--space-2);
+    font-size: 13px;
+    color: var(--muted);
+}
+
+.key > span {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-1-5);
+}
+
+.gapMark.gapMark {
+    width: 14px;
+    height: 11px;
+    border-radius: 2px;
+}
+
+.gapMark.gapMark,
+.column.missing {
+    background: repeating-linear-gradient(
+        45deg,
+        transparent 0 4px,
+        var(--amber-755) 4px 6px
+    );
+}
+
+.openRow,
+.plotRow,
+.hours {
+    display: grid;
+}
+
+.openRow {
+    margin-bottom: var(--space-1-5);
+}
+
+.open {
+    height: 22px;
+    border-bottom: 2px solid var(--teal-753);
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--teal-753);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.scale {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-end;
+    padding-right: var(--space-2);
+    font-size: 11.5px;
+    line-height: 1;
+    color: var(--muted);
+    font-variant-numeric: tabular-nums;
+    user-select: none;
+}
+
+/* Each value stands on its line, the zero just above the last one. */
+.scale > span {
+    flex: 1;
+    transform: translateY(-0.5em);
+}
+
+.scale > div {
+    height: 0;
+    transform: translateY(-1em);
+}
+
+.plot.plot {
+    position: relative;
+    height: 220px;
+    display: grid;
+    align-items: stretch;
+    gap: 0;
+    border-bottom: 1px solid var(--neutral-251);
+    background-image: linear-gradient(
+        to bottom,
+        var(--line) 1px,
+        transparent 1px
+    );
+}
+
+.plot.narrow {
+    height: 156px;
+}
+
+.column.column {
+    position: relative;
+    display: flex;
+    align-items: flex-end;
+    justify-content: center;
+    padding: 0 var(--space-0-5);
+    min-width: 0;
+}
+
+.narrow .column.column {
+    padding: 0 var(--space-0-25);
+}
+
+.column > .bar {
+    width: 100%;
+    flex: 1 1 auto;
+    background: var(--green-545);
+    border-radius: 3px 3px 0 0;
+    min-height: 0;
+}
+
+.column > .output {
+    background: var(--teal-753);
+}
+
+.column > .outlined {
+    background: transparent;
+    border: 2px solid var(--green-545);
+    border-bottom: 0;
+}
+
+.closed > .bar:not(.output) {
+    opacity: 0.42;
+}
+
+.column > .other {
+    position: absolute;
+    left: 22%;
+    right: 22%;
+    bottom: 0;
+    flex: none;
+    border-radius: 2px 2px 0 0;
+    background: var(--amber-329-a20);
+    border: 1px solid var(--amber-684);
+    border-bottom: 0;
+    pointer-events: none;
+}
+
+/* What the forecast lacks against what was filed, while it can still be changed. */
+.column > .short {
+    position: absolute;
+    left: 2px;
+    right: 2px;
+    flex: none;
+    background: var(--amber-220);
+    border-radius: 2px 2px 0 0;
+    pointer-events: none;
+}
+
+.narrow .column > .short {
+    left: 1px;
+    right: 1px;
+}
+
+.line {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    overflow: visible;
+    pointer-events: none;
+}
+
+.line > path {
+    fill: none;
+    stroke: var(--white);
+    stroke-width: 5;
+    vector-effect: non-scaling-stroke;
+}
+
+.line > path[data-line] {
+    stroke: var(--forest);
+    stroke-width: 2;
+}
+
+.line > path[data-line="dashed"] {
+    stroke-dasharray: 5 3;
+}
+
+.stop {
+    position: absolute;
+    bottom: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    text-align: center;
+    border: 1px dashed var(--green-286);
+    border-bottom: 0;
+    background: repeating-linear-gradient(
+        135deg,
+        var(--neutral-61) 0 6px,
+        var(--neutral-12) 6px 12px
+    );
+    font-size: 12.5px;
+    color: var(--ink);
+    line-height: 1.3;
+    padding: var(--space-1);
+    pointer-events: none;
+    overflow: hidden;
+}
+
+.slim span {
+    writing-mode: vertical-rl;
+    transform: rotate(180deg);
+    white-space: nowrap;
+}
+
+.hours {
+    margin-top: var(--space-1-25);
+    font-size: 11px;
+    text-align: center;
+    color: var(--muted);
+    font-variant-numeric: tabular-nums;
+}
+
+.section {
+    margin-top: var(--space-4);
+}
+
+.table.table {
+    width: 100%;
+    max-width: none;
+    border-collapse: collapse;
+    font-variant-numeric: tabular-nums;
+}
+
+.table.table :is(th, td) {
+    white-space: nowrap;
+    overflow-wrap: normal;
+}
+
+.table.table thead th {
+    font-size: 12px;
+    font-weight: 500;
+    color: var(--muted);
+}
+
+.table :is([data-closed], [data-closed] > *),
+.small {
+    color: var(--muted);
+}
+
+.large {
+    font-weight: 650;
+    color: var(--ink);
+}
+
+.act {
+    display: inline-block;
+    padding: var(--space-0-5) var(--space-1-5);
+    border-radius: 6px;
+    background: var(--amber-65);
+    color: var(--amber-755);
+    font-weight: 650;
+}
+
+/* The hour a link went to. */
+.table :is(tr, td):focus {
+    outline: 2px solid var(--teal-753);
+    outline-offset: -2px;
+    background: var(--teal-65);
+}
+
+.marks {
+    display: inline-flex;
+    gap: var(--space-1);
+    margin-left: var(--space-1);
+    font-size: 11px;
+    color: var(--muted);
+}
+
+/* ---- Under the columns of the chart ---- */
+.aligned.aligned {
+    table-layout: fixed;
+    font-size: 13.5px;
+    margin-top: var(--space-0-5);
+}
+
+.aligned.aligned :is(th, td) {
+    padding: var(--space-2) var(--space-0-5);
+    text-align: center;
+    line-height: 1.3;
+}
+
+.aligned.aligned thead th {
+    padding: var(--space-1-5) var(--space-0-5) var(--space-2);
+    border-bottom: 1px solid var(--line);
+}
+
+.aligned.aligned th:first-child {
+    width: 136px;
+    padding-left: 0;
+    text-align: left;
+}
+
+.aligned.aligned tbody th {
+    font-weight: 500;
+    font-size: 13px;
+    color: var(--ink);
+    padding-right: var(--space-2);
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.aligned tbody tr {
+    border-top: 1px solid var(--line);
+}
+
+.aligned tbody .difference {
+    border-top: 0;
+}
+
+.label {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-1-75);
+}
+
+.difference .label {
+    padding-left: var(--space-5-2);
+    color: var(--muted);
+}
+
+.aligned.aligned :is(th, td):last-child {
+    width: 92px;
+    border-left: 1px solid var(--line);
+}
+
+.aligned.aligned td:last-child {
+    font-weight: 600;
+}
+
+.aligned .marks {
+    display: flex;
+    flex-direction: column;
+    margin-left: 0;
+}
+
+/* ---- One below the other ---- */
+.stacked.stacked {
+    table-layout: auto;
+    font-size: 14px;
+}
+
+.stacked.stacked :is(th, td) {
+    height: 36px;
+    padding: var(--space-1) var(--space-0-5);
+    border-top: 1px solid var(--line);
+    text-align: right;
+}
+
+.stacked.stacked thead th {
+    height: auto;
+    padding: 0 var(--space-0-5) var(--space-1-75);
+    border-top: 0;
+    line-height: 1.25;
+    vertical-align: bottom;
+    white-space: normal;
+}
+
+/* The chart above it shows how each figure is drawn. */
+.stacked.stacked thead i {
+    display: none;
+}
+
+.stacked.stacked th:first-child {
+    width: auto;
+    padding-left: 0;
+    text-align: left;
+}
+
+.stacked.stacked tbody th:first-child {
+    font-weight: 400;
+}
+
+.stacked.stacked tfoot :is(th, td) {
+    border-top: 2px solid var(--line);
+    font-weight: 650;
+    color: var(--ink);
+}
+
+.stacked.stacked [data-first-open] > * {
+    border-top: 2px solid var(--teal-753);
+}
+
+.stacked.dense {
+    font-size: 12.5px;
+}
+
+.stacked.dense :is(th, td) {
+    padding-inline: var(--space-0-25);
+}
+
+.stacked.dense thead th {
+    font-size: 11px;
+    padding-bottom: var(--space-1-5);
+}
+
+@media (max-width: 360px) {
+    .stacked.stacked {
+        font-size: 12.5px;
+    }
+    .stacked.dense {
+        font-size: 11.5px;
+    }
+}

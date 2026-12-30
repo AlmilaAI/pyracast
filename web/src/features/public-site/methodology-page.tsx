@@ -24,7 +24,7 @@ const tocItems = [
     { id: "outage-separation", title: "Separating outages & curtailment" },
     {
         id: "live-vs-replay",
-        title: "Live issues vs. days calculated afterwards",
+        title: "Live forecasts vs. model forecasts",
     },
 ];
 
@@ -94,8 +94,8 @@ export function MethodologyPage() {
                                 The forecast updates as weather and plant
                                 records change. You choose when to receive it by
                                 email. Sales reports use one KGÜP forecast per
-                                day. We measure error in daylight and identify
-                                days calculated afterwards.
+                                day. We measure error in daylight and label
+                                model forecasts separately.
                             </p>
                         </header>
                     </div>
@@ -362,9 +362,7 @@ export function MethodologyPage() {
                             </section>
 
                             <section id="live-vs-replay">
-                                <h2>
-                                    Live issues vs. days calculated afterwards
-                                </h2>
+                                <h2>Live forecasts vs. model forecasts</h2>
                                 <p>
                                     A plant’s history can change when someone
                                     corrects an outage, capacity or meter
@@ -374,13 +372,12 @@ export function MethodologyPage() {
                                     offer.
                                 </p>
                                 <p>
-                                    For a{" "}
-                                    <strong>day calculated afterwards</strong>{" "}
-                                    we use weather published by the original
-                                    forecast time and the plant records
-                                    available when we recalculate. We label
-                                    these estimates separately. They never fill
-                                    gaps in a live sales comparison.
+                                    <strong>Model forecast:</strong> What would
+                                    our model have forecast that day? Calculated
+                                    with the previous day’s weather forecasts.
+                                    We label model forecasts separately, and
+                                    they never fill gaps in a live sales
+                                    comparison.
                                 </p>
                                 <p>
                                     For European portfolios settling on
@@ -427,9 +424,9 @@ export function MethodologyPage() {
                         </h2>
                         <p>
                             Start a free trial and upload past generation to
-                            inspect forecasts calculated afterwards beside your
-                            actual output—including fog days, clouds, and
-                            curtailed hours.
+                            inspect model forecasts beside your actual
+                            output—including fog days, clouds, and curtailed
+                            hours.
                         </p>
                         <div className={styles.ctaLinks}>
                             <a

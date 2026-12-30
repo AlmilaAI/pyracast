@@ -294,6 +294,7 @@ CUSTOMER_FIELDS = {
     "applied_revision_id",
     "arrays",
     "array_overrides",
+    "answered_at",
     "as_of",
     "assumed_state",
     "attention",

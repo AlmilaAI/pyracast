@@ -95,6 +95,7 @@ async function serve(
     sites: Site[],
     replies: Map<number, Reply>,
     language: "en" | "tr" = "en",
+    dates = new Map<number, string>(),
 ) {
     const account = await mockApi(page);
     const listed = { sites };
@@ -112,8 +113,8 @@ async function serve(
     );
     await page.route("**/api/**/forecast/?**", async (route: Route) => {
         const url = new URL(route.request().url());
-        expect(url.searchParams.get("date")).toBe(TOMORROW);
         const id = Number(/regions\/(\d+)\//.exec(url.pathname)![1]);
+        expect(url.searchParams.get("date")).toBe(dates.get(id) ?? TOMORROW);
         reads.push(id);
         busy.most = Math.max(busy.most, ++busy.now);
         const reply = (await replies.get(id)) ?? 404;
@@ -229,16 +230,30 @@ test("eight plants are read one after the other, and a gap keeps its column in t
             "Start",
             "End",
             ...[
-                "Ada",
+                "Ada · no forecast",
                 "Bağ",
                 "Çam · previous forecast",
                 "Dere",
                 "Ekin",
-                "Fidan",
+                "Fidan · unreadable",
                 "Göl",
                 "Hisar",
             ].map((name) => `${name} (MWh)`),
             "Total · includes a previous forecast (MWh)",
+        ],
+        [
+            "6/8 plants · 1 previous forecast · 1 without a forecast · 1 unreadable · No portfolio total",
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
         ],
         [
             "2026-11-11",
@@ -294,7 +309,12 @@ test("eight plants are read one after the other, and a gap keeps its column in t
     await expect(page.locator(".plant-row")).toHaveCount(7);
     const second = await saved();
     const rows = await downloadedRows(second);
-    expect(rows.map((row) => row.at(-1))).toEqual(["Total (MWh)", 7.12, 15.25]);
+    expect(rows.map((row) => row.at(-1))).toEqual([
+        "Total (MWh)",
+        null,
+        7.12,
+        15.25,
+    ]);
     expect(await downloadedPairs(second, "About")).toHaveProperty(
         "All plants total (MWh)",
     );
@@ -536,12 +556,24 @@ test("an old, a failed, an incomplete and a provisional forecast say so in the w
             "Start",
             "End",
             "Failed · previous forecast (MWh)",
-            "Gap (MWh)",
-            "Old (MWh)",
-            "Stopped (MWh)",
-            "Unknown (MWh)",
+            "Gap · incomplete (MWh)",
+            "Old · previous forecast (MWh)",
+            "Stopped · no forecast (MWh)",
+            "Unknown · no forecast (MWh)",
             "Young · provisional forecast (MWh)",
             "Total · includes provisional and previous forecasts (MWh)",
+        ],
+        [
+            "4/6 plants · 2 previous forecasts · 1 incomplete · 2 without a forecast · No portfolio total",
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
         ],
         [
             "2026-11-11",
@@ -631,6 +663,40 @@ test("without any forecast there is no file to offer", async ({ page }) => {
     await page.goto("/app/w/1/");
     await expect(line(page, "West")).toHaveText("No forecast for tomorrow.");
     await expect(page.getByRole("button", { name: FILE })).toHaveCount(0);
+});
+
+test("the plants stand on the page before the code of the download has arrived", async ({
+    page,
+}) => {
+    await serve(
+        page,
+        [site(11, "East"), site(12, "West")],
+        new Map<number, Reply>([
+            [11, forecast([4])],
+            [12, forecast([2])],
+        ]),
+    );
+    const released = Promise.withResolvers<void>();
+    let held = false;
+    await page.route("**/_next/static/**/*.js", async (route) => {
+        const response = await route.fetch();
+        const body = await response.text();
+        if (body.includes("portfolio-file")) {
+            held = true;
+            await released.promise;
+        }
+        await route.fulfill({ response, body });
+    });
+    await page.goto("/app/w/1/");
+    await expect(
+        page.getByRole("heading", { name: "Plants", level: 1 }),
+    ).toBeVisible();
+    await expect(line(page, "East")).toContainText("4.00 MWh");
+    await expect(line(page, "West")).toContainText("2.00 MWh");
+    expect(held).toBe(true);
+    await expect(page.getByRole("button", { name: FILE })).toHaveCount(0);
+    released.resolve();
+    await expect(page.getByRole("button", { name: FILE })).toBeEnabled();
 });
 
 test("all-plants tomorrow Excel stays disabled while a plant updates and marks a late or offline one", async ({
@@ -745,21 +811,23 @@ for (const language of ["en", "tr"] as const)
         const previousLine = fileArea.locator("p.fine");
         await expect(previousLine).toHaveText(
             tr
-                ? "Dosyada 2 santral için önceki tahmin var."
-                : "The file has a previous forecast for 2 plants.",
+                ? "3/3 santral · 2 önceki tahmin"
+                : "3/3 plants · 2 previous forecasts",
         );
 
         replies.set(13, forecast([3]));
         await page.clock.fastForward(SETTLED_BEAT_MS);
         await expect(previousLine).toHaveText(
             tr
-                ? "Dosyada 1 santral için önceki tahmin var."
-                : "The file has a previous forecast for one plant.",
+                ? "3/3 santral · 1 önceki tahmin"
+                : "3/3 plants · 1 previous forecast",
         );
 
         replies.set(12, forecast([2]));
         await page.clock.fastForward(SETTLED_BEAT_MS);
-        await expect(previousLine).toHaveCount(0);
+        await expect(previousLine).toHaveText(
+            tr ? "3/3 santral" : "3/3 plants",
+        );
     });
 
 test("mixed measurement bases stay separate in the all-plants download while keeping suspended and previous plants visible", async ({
@@ -819,9 +887,19 @@ test("mixed measurement bases stay separate in the all-plants download while kee
             "End",
             "East · Energy delivered to the grid (MWh)",
             "Roof · previous forecast · Inverter output (MWh)",
-            "Stopped · Energy delivered to the grid (MWh)",
+            "Stopped · no forecast · Energy delivered to the grid (MWh)",
             "Energy delivered to the grid · Total (MWh)",
             "Inverter output · Total · includes a previous forecast (MWh)",
+        ],
+        [
+            "2/3 plants · 1 previous forecast · 1 without a forecast · Separate totals by measurement basis · Daily total missing · Some hourly sums missing",
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
         ],
         ["2026-11-11", "09:00", "10:00", 6, 4, "No forecast", null, 4],
     ]);
@@ -834,6 +912,21 @@ test("mixed measurement bases stay separate in the all-plants download while kee
         "Roof · previous forecast · Inverter output (MWh)": 4,
         "Inverter output · Total · includes a previous forecast (MWh)": 4,
     });
+
+    listed.sites = [
+        ...sites,
+        withBasis(14, "New roof", "ac_generation", {
+            status: "suspended",
+            attention: "suspended",
+        }),
+    ];
+    await page.clock.fastForward(SETTLED_BEAT_MS);
+    const none =
+        "2/4 plants · 1 previous forecast · 2 without a forecast · No portfolio total";
+    await expect(page.locator(".portfolio-file p.fine")).toHaveText(none);
+    const blocked = await saved();
+    for (const sheet of [1, 2])
+        expect((await downloadedRows(blocked, sheet))[1]?.[0]).toBe(none);
 
     // Once all plants in both bases have fresh forecasts, both basis totals stay separate (6 and 4, never 10).
     listed.sites = sites.slice(0, 2);
@@ -850,6 +943,15 @@ test("mixed measurement bases stay separate in the all-plants download while kee
             "Roof · Inverter output (MWh)",
             "Energy delivered to the grid · Total (MWh)",
             "Inverter output · Total (MWh)",
+        ],
+        [
+            "2/2 plants · Separate totals by measurement basis",
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
         ],
         ["2026-11-11", "09:00", "10:00", 6, 4, 6, 4],
     ]);
@@ -923,6 +1025,15 @@ test("a stale forecast whose basis changed does not adopt the plant's newer net_
             "Energy delivered to the grid · Total (MWh)",
             "Inverter output · Total (MWh)",
         ],
+        [
+            "2/2 plants · Separate totals by measurement basis",
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+        ],
         ["2026-11-11", "09:00", "10:00", 6, 4, 6, 4],
     ]);
     expect(await downloadedPairs(withResultConfig, "About")).toMatchObject({
@@ -953,6 +1064,7 @@ test("a stale forecast whose basis changed does not adopt the plant's newer net_
             "Roof (MWh)",
             "Total (MWh)",
         ],
+        ["2/2 plants · No portfolio total", null, null, null, null, null],
         ["2026-11-11", "09:00", "10:00", 6, 4, null],
     ]);
     const mismatchedAbout = await downloadedPairs(withMismatchedId, "About");
@@ -961,4 +1073,264 @@ test("a stale forecast whose basis changed does not adopt the plant's newer net_
         "East · Energy delivered to the grid (MWh)": 6,
         "Roof (MWh)": 4,
     });
+});
+
+test("a hidden unread plant is reachable and retried alone without changing file scope", async ({
+    page,
+}) => {
+    const sites = Array.from({ length: 8 }, (_, i) =>
+        site(11 + i, i < 2 ? "Twin" : "Plant " + i),
+    );
+    const replies = new Map<number, Reply>(
+        sites.map(({ id }) => [id!, forecast([0])]),
+    );
+    replies.set(12, 503);
+    const { reads, busy } = await serve(page, sites, replies);
+    await page.goto("/app/w/1/");
+    const summary = page.locator(".portfolio-file p.fine");
+    const line = "7/8 plants · 1 unreadable · No portfolio total";
+    await expect(summary).toHaveText(line);
+    await page.getByRole("searchbox").fill("Plant 4");
+    const file = page.waitForEvent("download");
+    await page.getByRole("button", { name: FILE }).click();
+    for (const sheet of [1, 2])
+        expect((await downloadedRows(await file, sheet))[1]?.[0]).toBe(line);
+    await summary.getByRole("button", { name: "1 unreadable" }).press("Enter");
+    const row = page.locator("#tomorrow-12");
+    await expect(row).toBeFocused();
+    await expect(row).toContainText("cannot be read");
+    const retry = page.getByRole("button", { name: "Try again", exact: true });
+    const response = Promise.withResolvers<Forecast>();
+    replies.set(12, response.promise);
+    await retry.dblclick();
+    await expect(row).toContainText("Loading");
+    await expect(retry).toBeDisabled();
+    await expect(page.getByRole("button", { name: FILE })).toBeDisabled();
+    response.resolve(forecast([2], { freshness: "stale" }));
+    await expect(summary).toHaveText("8/8 plants · 1 previous forecast");
+    expect(reads).toEqual([11, 12, 13, 14, 15, 16, 17, 18, 12]);
+    expect(busy.most).toBe(1);
+    await expect(retry).toHaveCount(0);
+});
+
+test("offset daylight keeps the day sum while a missing contribution blanks only its hours", async ({
+    page,
+}) => {
+    const east = forecast([1, 2]);
+    const west = forecast([3, 4]);
+    west.result!.intervals = west.result!.intervals!.map((row) => ({
+        ...row,
+        start: new Date(Date.parse(row.start!) + 3600000).toISOString(),
+        end: new Date(Date.parse(row.end!) + 3600000).toISOString(),
+    }));
+    for (const data of [east, west]) {
+        const rows = data.result!.intervals!;
+        data.result!.daylight = {
+            status: "normal",
+            complete: true,
+            energy_mwh: data.result!.energy_mwh,
+            windows: [{ start: rows[0]!.start, end: rows[1]!.end }],
+        };
+    }
+    await serve(
+        page,
+        [site(11, "East"), site(12, "West")],
+        new Map([
+            [11, east],
+            [12, west],
+        ]),
+    );
+    await page.goto("/app/w/1/");
+    const notice = "2/2 plants · Some hourly sums missing";
+    await expect(page.locator(".portfolio-file p.fine")).toHaveText(notice);
+    const file = page.waitForEvent("download");
+    await page.getByRole("button", { name: FILE }).click();
+    const rows = await downloadedRows(await file);
+    expect(rows[1]?.[0]).toBe(notice);
+    expect(rows.slice(2).map((row) => row.at(-1))).toEqual([null, 5, null]);
+    expect(await downloadedPairs(await file, "About")).toHaveProperty(
+        "All plants total (MWh)",
+        10,
+    );
+});
+
+test("different local days keep common hours but never a combined daily amount", async ({
+    page,
+}) => {
+    await serve(
+        page,
+        [site(11, "East"), site(12, "West", { timezone: "Europe/Berlin" })],
+        new Map([
+            [11, forecast([1])],
+            [12, forecast([2], { timezone: "Europe/Berlin" })],
+        ]),
+    );
+    await page.goto("/app/w/1/");
+    const notice = "2/2 plants · Daily total missing";
+    await expect(page.locator(".portfolio-file p.fine")).toHaveText(notice);
+    const file = page.waitForEvent("download");
+    await page.getByRole("button", { name: FILE }).click();
+    const rows = await downloadedRows(await file);
+    expect(rows[0]?.[4]).toContain("2026-11-11 Europe/Berlin");
+    expect(rows[2]?.slice(0, 3)).toEqual(["2026-11-11", "06:00", "07:00"]);
+    expect(rows[1]?.[0]).toBe(notice);
+    expect(rows[2]?.at(-1)).toBe(3);
+    expect(await downloadedPairs(await file, "About")).not.toHaveProperty(
+        "All plants total (MWh)",
+    );
+});
+
+test("a refused refresh drops the previous value and a failed retry obeys the rate hold even without a file", async ({
+    page,
+}) => {
+    const replies = new Map<number, Reply>([
+        [11, forecast([5])],
+        [12, 503],
+    ]);
+    const { reads } = await serve(
+        page,
+        [site(11, "East"), site(12, "West")],
+        replies,
+    );
+    await page.goto("/app/w/1/");
+    const retry = page.getByRole("button", { name: "Try again", exact: true });
+    await expect(retry).toBeEnabled();
+    replies.set(11, 403);
+    await page.clock.fastForward(3 * SETTLED_BEAT_MS);
+    await expect(line(page, "East")).toContainText("cannot be read");
+    await expect(page.getByRole("button", { name: FILE })).toHaveCount(0);
+    await expect(retry).toBeEnabled();
+    const before = reads.length;
+    replies.set(12, 429);
+    await retry.click();
+    await expect(retry).toBeDisabled();
+    expect(reads.slice(before)).toEqual([12]);
+    await expect(page.locator(".portfolio-file p.fine")).toHaveText(
+        "0/2 plants · 2 unreadable",
+    );
+});
+
+test("a trimmed zero at sunrise cannot count as an available hourly sum", async ({
+    page,
+}) => {
+    await serve(
+        page,
+        [site(11, "East"), site(12, "West")],
+        new Map([
+            [11, forecast([0, 2])],
+            [12, forecast([0, null])],
+        ]),
+    );
+    await page.goto("/app/w/1/");
+    const file = page.waitForEvent("download");
+    await page.getByRole("button", { name: FILE }).click();
+    const rows = await downloadedRows(await file);
+    expect(rows.slice(2).map((row) => row.at(-1))).toEqual([null]);
+    const notice = "2/2 plants · 1 incomplete · No portfolio total";
+    await expect(page.locator(".portfolio-file p.fine")).toHaveText(notice);
+    expect(rows[1]?.[0]).toBe(notice);
+});
+
+test("an inactive first plant cannot set the hourly clock", async ({
+    page,
+}) => {
+    await serve(
+        page,
+        [
+            site(11, "Idle", { status: "suspended", attention: "suspended" }),
+            site(12, "West", { timezone: "Europe/Berlin" }),
+        ],
+        new Map([[12, forecast([4], { timezone: "Europe/Berlin" })]]),
+    );
+    await page.goto("/app/w/1/");
+    const file = page.waitForEvent("download");
+    await page.getByRole("button", { name: FILE }).click();
+    expect((await downloadedRows(await file))[2]?.slice(0, 3)).toEqual([
+        "2026-11-11",
+        "07:00",
+        "08:00",
+    ]);
+    expect((await downloadedPairs(await file, "About"))["Time zone"]).toContain(
+        "UTC+1",
+    );
+});
+
+test("retry of a cached empty answer waits for recovery across a poll", async ({
+    page,
+}) => {
+    const replies = new Map<number, Reply>([
+        [11, forecast([5])],
+        [12, waiting()],
+    ]);
+    const { reads, busy, listed } = await serve(
+        page,
+        [site(11, "East"), site(12, "West")],
+        replies,
+    );
+    await page.goto("/app/w/1/");
+    await expect(line(page, "West")).toContainText("No forecast");
+    replies.set(12, 503);
+    await page.clock.fastForward(3 * SETTLED_BEAT_MS);
+    const retry = page.getByRole("button", { name: "Try again", exact: true });
+    await expect(retry).toBeEnabled();
+    const response = Promise.withResolvers<Forecast>();
+    replies.set(12, response.promise);
+    const count = reads.length;
+    await retry.click();
+    await expect.poll(() => reads.slice(count)).toEqual([12]);
+    await expect(line(page, "West")).toContainText("Loading");
+    const file = page.getByRole("button", { name: FILE });
+    await expect(file).toBeDisabled();
+    replies.set(13, forecast([6]));
+    listed.sites = [...listed.sites, site(13, "South")];
+    await page.clock.fastForward(BEAT_MS);
+    await expect(line(page, "South")).toContainText("Loading");
+    expect(reads.slice(count)).toEqual([12]);
+    response.resolve(forecast([4]));
+    await expect(line(page, "South")).toContainText("6.00 MWh");
+    await expect(line(page, "West")).toContainText("4.00 MWh");
+    expect(reads.slice(count)).toEqual([12, 13]);
+    await expect(file).toBeEnabled();
+    expect(busy.most).toBe(1);
+});
+
+test("both local forecast dates survive a download across time zones", async ({
+    page,
+}) => {
+    await page.clock.setFixedTime(new Date("2026-11-10T19:00:00Z"));
+    const later = "2026-11-12";
+    const timezone = "Asia/Tokyo";
+    const east = forecast([4], { timezone, date: later });
+    east.result!.intervals![0] = {
+        start: later + "T06:00:00Z",
+        end: later + "T07:00:00Z",
+        energy_mwh: 4,
+        mean_power_mw: 4,
+    };
+    await serve(
+        page,
+        [site(11, "East", { timezone }), site(12, "West")],
+        new Map([
+            [11, east],
+            [12, forecast([2])],
+        ]),
+        "en",
+        new Map([[11, later]]),
+    );
+    await page.goto("/app/w/1/");
+    const file = page.waitForEvent("download");
+    await page.getByRole("button", { name: FILE }).click();
+    const download = await file;
+    expect(download.suggestedFilename()).toContain("2026-11-11-2026-11-12");
+    const about = await downloadedPairs(download, "About");
+    expect(about.Date).toBe("2026-11-11 / 2026-11-12");
+    expect(about["Time zone"]).toBe("UTC");
+    expect(
+        (await downloadedRows(download))
+            .slice(2)
+            .map((row) => [row[0], row.at(-1)]),
+    ).toEqual([
+        [TOMORROW, null],
+        [later, null],
+    ]);
 });

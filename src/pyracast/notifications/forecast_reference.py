@@ -18,6 +18,7 @@ from pyracast.plants.filed_plan import active_filed_plan_confirmations
 from pyracast.plants.models import LicenceKind, Plant
 from pyracast.plants.plan_source import MarketGate, gate_window, plan_submission_deadline
 from pyracast.plants.regime import plant_regime
+from pyracast.stored_data import CalculationOutOfRangeError, DamagedStoredDataError, log_fault
 
 INTRADAY_OPEN_CLOCK = time(18)
 REVISION_MINUTES = 30
@@ -173,6 +174,31 @@ def _select_live_source(plant: Plant, day: date, now: datetime, basis: str) -> R
     return None
 
 
+def _reference(
+    plant: Plant,
+    day: date,
+    today: date,
+    now: datetime,
+    figure: Mapping[str, Any] | None,
+) -> dict[str, object] | None:
+    config = plant.current_configuration
+    if config is None:
+        return None
+    basis = config.measurement_basis
+    if day < today:
+        pins = _plan_pins(plant, day, now, basis, include_published=False)
+        confirmed = _reference_from_rows("confirmed", pins.get("confirmed"))
+        return confirmed.raw_hours() if confirmed is not None else None
+    if (day - today).days > 1 or figure is None or now < plan_submission_deadline(day):
+        return None
+    # Select one source before comparing so gaps never admit another source.
+    selected = _select_live_source(plant, day, now, basis)
+    if selected is None:
+        return None
+    start, end = local_day_bounds(day, plant.region.timezone)
+    return selected.against(_hours(figure, start), _daylight_hours(start, end, figure))
+
+
 def forecast_comparison(
     plant: Plant,
     day: date,
@@ -181,28 +207,17 @@ def forecast_comparison(
     figure: Mapping[str, Any] | None,
 ) -> dict[str, object]:
     eligible = _kgup_eligible(plant, day)
-    deadline = plan_submission_deadline(day)
-    config = plant.current_configuration
-    offset = (day - today).days
     reference: dict[str, object] | None = None
-    if eligible and config:
-        if day < today:
-            pins = _plan_pins(plant, day, now, config.measurement_basis, include_published=False)
-            confirmed = _reference_from_rows("confirmed", pins.get("confirmed"))
-            if confirmed is not None:
-                reference = confirmed.raw_hours()
-        elif offset in (0, 1) and figure is not None and now >= deadline:
-            # Select one source before comparing so gaps never admit another source.
-            candidate = _select_live_source(plant, day, now, config.measurement_basis)
-            if candidate is not None:
-                start, end = local_day_bounds(day, plant.region.timezone)
-                reference = candidate.against(
-                    _hours(figure, start), _daylight_hours(start, end, figure)
-                )
+    if eligible:
+        try:
+            reference = _reference(plant, day, today, now, figure)
+        except (DamagedStoredDataError, CalculationOutOfRangeError) as error:
+            # The reference is an extra: a damaged record of it leaves the forecast as it is.
+            log_fault("plant", plant.pk, day, "forecast_reference", error)
     deadlines = (
         {
             "sale": gate_window(MarketGate.SALE, day).deadline,
-            "plan": deadline,
+            "plan": plan_submission_deadline(day),
             "intraday_open": datetime.combine(
                 day - timedelta(days=1), INTRADAY_OPEN_CLOCK, TIMEZONE
             ).astimezone(UTC),
@@ -210,7 +225,7 @@ def forecast_comparison(
             "revision_minutes": REVISION_MINUTES,
             "intraday_minutes": INTRADAY_MINUTES,
         }
-        if eligible and offset in (0, 1)
+        if eligible and (day - today).days in (0, 1)
         else None
     )
     return {

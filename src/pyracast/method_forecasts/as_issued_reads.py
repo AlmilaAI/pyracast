@@ -25,6 +25,7 @@ from pyracast.plants.plan_source import OfficialPlanHour
 from pyracast.plants.production import native_production_days
 from pyracast.regions.models import Region
 from pyracast.solar import daylight_window
+from pyracast.stored_data import decoding
 
 from .as_issued_scores import (
     AsIssuedReport,
@@ -150,13 +151,14 @@ def publication_times(
     checks = MethodCheck.objects.filter(job__plant_id=plant_id, job__slot_at__in=references)
     if require_evidence:
         checks = checks.filter(morning_phase("job__"))
-    recorded = {
-        (reference, day.get("label"), day.get("day")): finished
-        for reference, finished, days in checks.order_by("-finished_at").values_list(
-            "job__slot_at", "finished_at", "issued"
-        )
-        for day in days
-    }
+    recorded: dict[tuple[datetime, object, object], datetime] = {}
+    for check_id, reference, finished, days in checks.order_by("-finished_at").values_list(
+        "pk", "job__slot_at", "finished_at", "issued"
+    ):
+        with decoding("method_check", check_id):
+            recorded.update(
+                ((reference, day.get("label"), day.get("day")), finished) for day in days
+            )
     shown = {}
     for row in issues:
         finished = recorded.get(

@@ -4287,8 +4287,16 @@ export interface components {
             refresh_state?: components["schemas"]["RefreshStateEnum"];
             forecast_reasons: components["schemas"]["ForecastReasonOutput"][];
             plant_id: number;
-            /** Format: date-time */
+            /**
+             * Format: date-time
+             * @description How far the forecast itself reaches: on a past day its cutoff, not the present.
+             */
             as_of: string;
+            /**
+             * Format: date-time
+             * @description When the server gave this answer.
+             */
+            answered_at: string;
             configuration_id: number | null;
             issue?: components["schemas"]["IssueOutput"] | null;
             result: components["schemas"]["PlantForecastResultOutput"] | null;

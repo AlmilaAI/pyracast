@@ -12,6 +12,7 @@ from pyracast.accounts.authorization import Member
 from pyracast.accounts.models import Membership, SupportVisit, WorkspaceRole
 from pyracast.epias import TIMEZONE
 from pyracast.incidents.models import (
+    IncidentRevision,
     OutageCandidate,
     OutageCandidateKind,
     OutageReviewStatus,
@@ -725,3 +726,56 @@ def test_today_actual_hours_returns_finished_complete_readings_and_flags_provisi
     # Tomorrow must not return actual_hours.
     tomorrow_data = page(morning, now_at, day=TOMORROW)
     assert tomorrow_data["actual_hours"] == []
+
+
+def test_damaged_reference_records_drop_only_the_reference(
+    morning: Morning, caplog: pytest.LogCaptureFixture
+) -> None:
+    _publish(morning, READY, power=44)
+    stop = morning.outage(CLOSE - MINUTE, since=MIDNIGHT + 10 * HOUR, until=MIDNIGHT + 11 * HOUR)
+    morning.cancel(stop, CLOSE + MINUTE)
+    assert reference(morning, CLOSE + 2 * MINUTE, "kgup_forecast", READY)[10] == 0
+
+    def only_the_forecast_is_left(record: str) -> None:
+        caplog.clear()
+        with caplog.at_level("WARNING", logger="pyracast.stored_data"):
+            data = page(morning, CLOSE + 2 * MINUTE)
+        assert data["result"]["intervals"][10]["energy_mwh"] == 44
+        assert data["plan_deadlines"] is not None
+        assert data["reference"] is None
+        (fault,) = [row.getMessage() for row in caplog.records]
+        assert "step=forecast_reference" in fault
+        assert f"record={record}:" in fault
+
+    before = IncidentRevision.objects.get(incident=stop, revision=1)
+    whole = dict(before.snapshot)
+    IncidentRevision.objects.filter(pk=before.pk).update(
+        snapshot={key: value for key, value in whole.items() if key != "stations_out"}
+    )
+    only_the_forecast_is_left("incident_revision")
+
+    IncidentRevision.objects.filter(pk=before.pk).update(snapshot=whole)
+    MethodCheck.objects.create(
+        job=MethodSlotJob.objects.get(methodcheck__isnull=False),
+        check_at=READY + MINUTE,
+        started_at=READY + MINUTE,
+        finished_at=READY + MINUTE,
+        runs=[],
+        issued=[{"day": TOMORROW.isoformat(), "label": ["damaged"]}],
+        late_days=[],
+        meter_day_complete=True,
+    )
+    only_the_forecast_is_left("method_check")
+
+
+def test_the_answer_names_its_own_moment_beside_the_cutoff_of_a_past_forecast(
+    morning: Morning,
+) -> None:
+    row = _publish(morning, READY, power=40)
+    read_at = MIDNIGHT + 34 * HOUR
+    past = page(morning, read_at)
+    assert past["freshness"] == "archived"
+    assert datetime.fromisoformat(past["as_of"]) == row.cutoff_at
+    assert datetime.fromisoformat(past["answered_at"]) == read_at
+    coming = page(morning, READY + MINUTE)
+    assert datetime.fromisoformat(coming["answered_at"]) == READY + MINUTE

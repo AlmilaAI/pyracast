@@ -23,29 +23,29 @@ See `src/pyracast/plants/`.
 
 ## Today and tomorrow
 
-`src/pyracast/notifications/forecast_reference.py` applies the regime on delivery day D
-(excluding unlicensed days, even transmission or aggregator rows, while preserving
-unknown-regime and timezone rules). Before the [plan deadline](../MARKET.md#clock)
-(D−1 15:30 Istanbul), Forecast shows the current forecast alone with deadlines. From
-15:30, eligible days select one whole source before comparing — active confirmation
-(withdrawals applied first, matching basis), else compatible published first KGÜP
-(`src/pyracast/metering/official_schedules.py`, one snapshot, matching meter and basis),
-else `kgup_forecast` (`src/pyracast/method_forecasts/kgup_reads.py`). Gaps or zero
-overlap never admit another source; provisional comparisons are omitted. Today's finished
-hours with complete readings (`outlook_readings.py`) appear as output bars without mixing
-the forecast total; readings failures leave the forecast usable. Past automatic days reuse
-`/performance/` hours and allow a compatible active confirmation to supersede the plan
-there only.
+Before the [plan deadline](../MARKET.md#clock) Forecast shows the current forecast alone.
+From then on `src/pyracast/notifications/forecast_reference.py` picks one whole source for
+days under a licence or an unknown regime: the active confirmation, else the first
+published KGÜP (`src/pyracast/metering/official_schedules.py`), else the forecast standing
+at the deadline (`src/pyracast/method_forecasts/kgup_reads.py`). Gaps never admit another
+source; provisional forecasts get none, a damaged one is dropped.
+Today's finished hours show output bars only. Past automatic days
+reuse `/performance/` hours, where a confirmation supersedes the plan.
 
-`web/src/features/forecast/` drives totals, chart, table, jump link and deadlines from
-one hourly model using `display_units` `scale` and `hourly_decimals`. Differences
-subtract later minus earlier in integer display steps after hourly aggregation from
-plant-local midnight. Equal live columns and step line collapse only for complete
-comparable hours all equal. Open hours highlight after 15:30 at
-`max(0.1 MWh, 0.05 × inverter AC MW × 1 h)` when AC is known. Eligible plants see
-[standard deadlines](../MARKET.md#clock) (12:30, 15:30, 18:00, and on D both H−30 KGÜP
-and H−60 intraday cutoffs) with monotonic `as_of` clock resync and bounded post-gate
-refresh.
+`web/src/features/forecast/panel/day-view.ts` builds the one view that totals, chart,
+table and links read. The day's phase follows `answered_at`; `as_of` is a past forecast's
+cutoff. An earlier answer never replaces the shown one.
+Figures add up in displayed hourly steps. Each total needs its own daylight hours; a
+difference names the hours both figures have. Keep positive plans outside daylight. Only
+complete equal figures collapse. Open hours highlight from
+`max(0.1 MWh, 0.05 × inverter AC MW × 1 h)`. Plants that file see
+[standard deadlines](../MARKET.md#clock) even without a forecast; others no KGÜP word. PYS
+alone announces a bid extension.
+
+`forecast-actions.tsx` holds the only copy and Excel buttons and their reasons.
+Copy requires 24 complete local forecast or trial hours, zero-filling only confirmed night
+gaps. Serialize clipboard writes across selections. Conflicts block the rejected selection
+and stamp even after refresh failure. Unavailable trials alone leave base plans eligible.
 
 ## Must hold
 
@@ -62,5 +62,5 @@ refresh.
 
 ## Check
 
-Run `tests/test_forecast_reference.py`, `tests/test_filed_plan_confirmation.py` and
-`web/tests/app-interact.spec.ts` for selection, withdrawal, quarters and midnight rollover.
+Run `tests/test_forecast_reference.py`, `tests/test_filed_plan_confirmation.py`,
+`web/tests/app-interact.spec.ts` and `web/tests/return-hour-trial.spec.ts`.

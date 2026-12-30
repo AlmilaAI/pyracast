@@ -1,6 +1,6 @@
 "use client";
 import dynamic from "next/dynamic";
-import { useState, type ReactNode } from "react";
+import { useState, type ComponentProps, type ReactNode } from "react";
 import { useTranslations } from "next-intl";
 import type { Forecast } from "@/lib/api";
 import type { Loaded } from "@/lib/api/query";
@@ -18,68 +18,29 @@ const LastMailNotice = dynamic(
     { loading: () => null },
 );
 
-function forecastViewKey(forecast: Forecast) {
-    return `${forecast.plant_id}|${forecast.date}|${forecast.selection?.mode ?? ""}|${forecast.selection?.forecast_id ?? ""}|${forecast.result?.resolution_minutes ?? ""}`;
+/** An answer the server gave before the shown one never takes its place. */
+function useNewestAnswer(forecast: Forecast, sentAt: number) {
+    const [newest, setNewest] = useState({ forecast, sentAt });
+    if (
+        Date.parse(forecast.answered_at) <
+        Date.parse(newest.forecast.answered_at)
+    )
+        return newest;
+    if (newest.forecast !== forecast) setNewest({ forecast, sentAt });
+    return { forecast, sentAt };
 }
 
-function FreshForecastPanel({
+function NewestForecast({
     forecast,
     sentAt,
-    retrying,
-    refreshing,
-    readFailed,
-    productionFromFiles,
-    afterTotal,
-    comparison,
-    onRefresh,
-    onOpenExport,
-}: {
-    forecast: Forecast;
-    sentAt: number;
-    retrying: boolean;
-    refreshing: boolean;
-    readFailed: boolean;
-    productionFromFiles: boolean;
-    afterTotal?: ReactNode;
-    comparison?: Loaded<Performance>;
-    onRefresh?: () => void;
-    onOpenExport?: () => void;
-}) {
-    // Stale polls with an older server as_of cannot overwrite newer state or reopen gates.
-    const key = forecastViewKey(forecast);
-    const [latest, setLatest] = useState<{
-        key: string;
-        forecast: Forecast;
-        sentAt: number;
-    }>({ key, forecast, sentAt });
-    const incomingMs = Date.parse(forecast.as_of);
-    const storedMs = Date.parse(latest.forecast.as_of);
-    const shouldReplace =
-        latest.key !== key ||
-        !Number.isFinite(storedMs) ||
-        !Number.isFinite(incomingMs) ||
-        incomingMs >= storedMs;
-    if (shouldReplace && latest.forecast !== forecast) {
-        setLatest({ key, forecast, sentAt });
-    }
-    const shown = shouldReplace ? forecast : latest.forecast;
-    const shownSentAt = shouldReplace ? sentAt : latest.sentAt;
-
+    ...panel
+}: ComponentProps<typeof ForecastPanel>) {
+    const shown = useNewestAnswer(forecast, sentAt);
+    const { last_mail: lastMail } = shown.forecast;
     return (
         <>
-            {shown.last_mail && <LastMailNotice lastMail={shown.last_mail} />}
-            <ForecastPanel
-                forecast={shown}
-                sentAt={shownSentAt}
-                retrying={retrying}
-                refreshing={refreshing}
-                readFailed={readFailed}
-                productionFromFiles={productionFromFiles}
-                afterTotal={afterTotal}
-                comparison={comparison}
-                onRefresh={onRefresh}
-                onOpenExport={onOpenExport}
-            />
+            {lastMail && <LastMailNotice lastMail={lastMail} />}
+            <ForecastPanel {...shown} {...panel} />
         </>
     );
 }
@@ -104,7 +65,7 @@ export function PlantForecast({
             {resource ? (
                 <Resource resource={resource} loading={loading}>
                     {(forecast) => (
-                        <FreshForecastPanel
+                        <NewestForecast
                             forecast={forecast}
                             sentAt={resource.sentAt ?? resource.updatedAt}
                             retrying={Boolean(resource.retryAfter)}

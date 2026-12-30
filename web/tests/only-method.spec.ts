@@ -163,13 +163,9 @@ test("an irradiance address opens generation and a date change drops the view", 
     expect
         .soft(await panel.getByRole("heading", { level: 2 }).textContent())
         .toContain("11 November");
-    expect
-        .soft(
-            await panel
-                .getByRole("img", { name: "Hourly production (MWh)" })
-                .count(),
-        )
-        .toBe(1);
+    await expect(
+        panel.getByRole("img", { name: "Hourly production (MWh)" }),
+    ).toBeVisible();
     expect
         .soft(
             await page

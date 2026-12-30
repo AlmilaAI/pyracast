@@ -1,4 +1,6 @@
-{% load i18n %}{% autoescape off %}{% if update_lead %}{{ update_lead }}{% for line in update_details %}
+{% load i18n %}{% autoescape off %}{% if stale %}{{ stale }}{% if stale_time %} {{ stale_time }}{% endif %}
+
+{% endif %}{% if update_lead %}{{ update_lead }}{% for line in update_details %}
 {{ line }}{% endfor %}
 
 {% endif %}{% if heading %}{{ heading }}
@@ -34,9 +36,7 @@
 {{ hour }}{% for amount in amounts %}  {{ amount }}{% endfor %}{% endfor %}{% endif %}{% if not forloop.last %}
 
 {% else %}
-{% endif %}{% endfor %}{% if stale %}
-{{ stale }}{% if stale_time %} {{ stale_time }}{% endif %}
-{% endif %}{% endif %}{% if due_line %}
+{% endif %}{% endfor %}{% endif %}{% if due_line %}
 {{ due_line }}
 {% endif %}
 {{ action_label }}:

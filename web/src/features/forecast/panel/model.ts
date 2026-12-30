@@ -200,8 +200,14 @@ function intervalInstantKey(row: Pick<Interval, "start" | "end">): string {
     return `${Date.parse(row.start)}|${Date.parse(row.end)}`;
 }
 
-const byBounds = (rows: Interval[]) =>
-    new Map(rows.map((row) => [intervalInstantKey(row), row]));
+function byBounds(rows: Interval[]) {
+    const values = new Map<string, Interval | undefined>();
+    for (const row of rows) {
+        const key = intervalInstantKey(row);
+        values.set(key, values.has(key) ? undefined : row);
+    }
+    return values;
+}
 
 /** The day's intervals with the forecast to act on and, where there is one, the other figure. */
 export function forecastIntervals(
@@ -249,6 +255,15 @@ function plainFloatSum(values: readonly number[]): number {
     return total;
 }
 
+// A missing slot must not hide the surrounding zeros on an all-zero day.
+function visibleForecastInterval(unstopped: Interval[]) {
+    if (!unstopped.some(hasPositiveForecast))
+        return (row: Interval) => row.mean_power_mw != null;
+    const lit = byBounds(unstopped);
+    return (row: Interval) =>
+        hasPositiveForecast(lit.get(intervalInstantKey(row)));
+}
+
 function dayBoundsMs(
     rows: readonly Interval[],
     day: {
@@ -289,7 +304,9 @@ function fillQuarterHourSlots(
     for (const row of bucketRows) {
         const startMs = Date.parse(row.start);
         const endMs = Date.parse(row.end);
-        if (endMs - startMs === QUARTER_MS) byStart.set(startMs, row);
+        if (byStart.has(startMs) || endMs - startMs !== QUARTER_MS)
+            byStart.set(startMs, missingSlot(startMs, QUARTER_MS));
+        else byStart.set(startMs, row);
     }
     const filled: Interval[] = [];
     for (
@@ -313,7 +330,7 @@ export function quarterHourGroups(
     unstopped: Interval[] = rows,
     referenceHours?: ReadonlySet<number>,
 ): QuarterHourGroup[] {
-    if (rows.length === 0) return [];
+    if (!rows.length && !referenceHours?.size) return [];
     const [dayStartMs, dayEndMs] = dayBoundsMs(rows, day);
     const buckets = groupByElapsedHour(rows, {
         dayStartMs,
@@ -362,20 +379,13 @@ export function quarterHourGroups(
             other_energy_mwh: other.complete ? other.total : null,
         };
     });
-    const lit = byBounds(unstopped);
-    const positive = dataIntervalRange(
+    const visible = visibleForecastInterval(unstopped);
+    return dataIntervalRange(
         groups,
         (group) =>
             referenceHours?.has(Date.parse(group.start)) ||
-            group.rows.some((row) =>
-                hasPositiveForecast(lit.get(intervalInstantKey(row))),
-            ),
+            group.rows.some(visible),
     );
-    return positive.length
-        ? positive
-        : dataIntervalRange(groups, (group) =>
-              group.rows.some((row) => row.mean_power_mw != null),
-          );
 }
 
 export function daylightIntervals<T extends { start: string; end: string }>(
@@ -401,7 +411,13 @@ export function chartIntervals(
 ): Interval[] {
     if (referenceHours?.size) {
         const missing = new Set(referenceHours);
-        for (const row of rows) missing.delete(Date.parse(row.start));
+        const unique = new Map<number, Interval>();
+        for (const row of rows) {
+            const at = Date.parse(row.start);
+            missing.delete(at);
+            unique.set(at, unique.has(at) ? missingSlot(at, 3600000) : row);
+        }
+        rows = [...unique.values()];
         if (missing.size) {
             const gaps = [...missing].map((start) =>
                 missingSlot(start, 3_600_000),
@@ -411,16 +427,11 @@ export function chartIntervals(
             );
         }
     }
-    const lit = byBounds(unstopped);
-    const positive = dataIntervalRange(
+    const visible = visibleForecastInterval(unstopped);
+    return dataIntervalRange(
         rows,
-        (row) =>
-            referenceHours?.has(Date.parse(row.start)) ||
-            (lit.get(intervalInstantKey(row))?.mean_power_mw ?? 0) > 0,
+        (row) => referenceHours?.has(Date.parse(row.start)) || visible(row),
     );
-    return positive.length
-        ? positive
-        : dataIntervalRange(rows, (row) => row.mean_power_mw != null);
 }
 
 export type ChartScale = { top: number; values: number[]; decimals: number };

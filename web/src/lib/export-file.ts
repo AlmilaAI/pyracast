@@ -153,6 +153,7 @@ type ExportFactLabel =
 export type ExportFact = readonly [label: ExportFactLabel, value: ExportCell];
 
 export type ExportFile = {
+    notice?: string;
     filename: string;
     sheet: ExportSheetName;
     columns: readonly ColumnKind[];
@@ -178,6 +179,7 @@ type SheetFacts = {
 };
 
 export type Sheet = {
+    notice?: string;
     name: string;
     columns: readonly ColumnKind[];
     header: readonly string[];
@@ -245,6 +247,7 @@ export function readable(file: ExportFile, texts: ExportTexts): Sheet {
             : undefined;
     return {
         name: texts.sheet(file.sheet),
+        notice: file.notice,
         columns: file.columns,
         header: file.header.map((column) =>
             formatHeader(column, file.units, texts),

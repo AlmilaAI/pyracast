@@ -164,6 +164,7 @@ function comparisonDay(
         configuration_id: 31,
         forecast_reasons: [],
         as_of: asOf,
+        answered_at: asOf,
         kgup_eligible: true,
         inverter_capacity_mw: inverterCapacityMw,
         actual_hours: [],
@@ -239,7 +240,7 @@ test("Forecast shows largest open diff jump, compares above expanded quarters, a
         .last();
     await expect(hour).toContainText("−1,200");
     await jump.click();
-    await expect(hour).toHaveAttribute("data-focused", "true");
+    await expect(hour).toBeFocused();
     await hour.getByRole("button").click();
     await expect(table.locator(".forecast-quarter-row")).toHaveCount(4);
     expect(

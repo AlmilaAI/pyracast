@@ -1,16 +1,21 @@
 "use client";
 import { useTranslations } from "next-intl";
-import { Fragment, useEffect, useId, useRef, useState } from "react";
+import { Fragment, useId, useState, type ReactNode } from "react";
 import { MISSING } from "@/lib/format/number";
 import { useFormat } from "@/lib/format/use-format";
+import { useMediaQuery } from "@/ui/media-query";
 import { usePlantUnits } from "@/ui/plant-units";
+import { forecastGapId, forecastHourId } from "./day-forecast";
 import { HourToggle } from "./hour-toggle";
-import styles from "./panel/forecast-day-view.module.css";
 import type {
-    ComparisonSeries,
-    HourlyComparisonCell,
-    UnifiedDayModel,
-} from "./panel/hourly-model";
+    DayHour,
+    DayQuarter,
+    DayView,
+    HourMeasured,
+} from "./panel/day-view";
+import { SeriesMark, type FigureNames } from "./panel/figure-names";
+import { ForecastChart } from "./panel/forecast-chart";
+import styles from "./panel/forecast-hours.module.css";
 
 export type ForecastInterval = {
     start: string;
@@ -22,61 +27,9 @@ export type ForecastInterval = {
     other_energy_mwh?: number | null;
 };
 
-function swatchClass(lineStyle: ComparisonSeries["lineStyle"]) {
-    if (lineStyle === "solid") return `${styles.swatch} ${styles.swatchSolid}`;
-    if (lineStyle === "dashed")
-        return `${styles.swatch} ${styles.swatchDashed}`;
-    return styles.swatchNone;
-}
+type Energy = number | null | undefined;
 
-function DeltaContent({
-    cell,
-    closed,
-}: {
-    cell: HourlyComparisonCell | undefined;
-    closed: boolean;
-}) {
-    const t = useTranslations("Forecast");
-    const format = useFormat();
-    const units = usePlantUnits();
-    const text =
-        cell?.deltaMwh == null
-            ? MISSING
-            : format.signedHourly(cell.deltaMwh, units);
-    if (cell?.actionable) {
-        return (
-            <span
-                className={styles.actionPill}
-                aria-label={`${text} (${t("actionableHint")})`}
-            >
-                {text}
-            </span>
-        );
-    }
-    return (
-        <span
-            className={
-                cell?.significant
-                    ? styles.cellSignificant
-                    : closed
-                      ? styles.cellClosed
-                      : styles.cellSmall
-            }
-        >
-            {text}
-        </span>
-    );
-}
-
-function EnergyValue({
-    value,
-    power,
-    showPower = false,
-}: {
-    value: number | null | undefined;
-    power?: number | null;
-    showPower?: boolean;
-}) {
+function EnergyValue({ value, power }: { value: Energy; power?: Energy }) {
     const t = useTranslations("ForecastIntervals");
     const format = useFormat();
     const units = usePlantUnits();
@@ -84,16 +37,16 @@ function EnergyValue({
         <>
             <span
                 className="interval-value"
-                aria-hidden={value == null ? "true" : undefined}
+                aria-hidden={value == null || undefined}
             >
                 {value == null ? MISSING : format.hourly(value, units)}
             </span>
             {value == null && (
                 <span className="sr-only">{t("data_unavailable")}</span>
             )}
-            {showPower && (
+            {power !== undefined && (
                 <span className="sr-only">
-                    {power == null
+                    {power === null
                         ? t("_average_power_unavailable")
                         : t("average_power", {
                               power: format.summary(power, units),
@@ -105,615 +58,394 @@ function EnergyValue({
     );
 }
 
-function TotalValue({ value }: { value: number | null | undefined }) {
+function TotalValue({ value }: { value: Energy }) {
     const t = useTranslations("ForecastIntervals");
     const format = useFormat();
     const units = usePlantUnits();
+    if (value != null) return format.hourly(value, units);
     return (
         <>
-            <span aria-hidden={value == null ? "true" : undefined}>
-                {value == null ? MISSING : format.hourly(value, units)}
-            </span>
-            {value == null && (
-                <span className="sr-only">{t("data_unavailable")}</span>
-            )}
+            <span aria-hidden="true">{MISSING}</span>
+            <span className="sr-only">{t("data_unavailable")}</span>
         </>
     );
 }
 
-export function WideAlignedTable({
-    model,
-    otherName,
-    formatTime,
-    focusedStart,
-    label,
-}: {
-    model: UnifiedDayModel;
-    otherName?: string | null;
-    formatTime: (value: string) => string;
-    focusedStart?: string | null;
-    label: string;
-}) {
+function DifferenceValue({ delta, large, act }: Omit<HourMeasured, "value">) {
+    const t = useTranslations("Forecast");
+    const format = useFormat();
+    const units = usePlantUnits();
+    return (
+        <span
+            className={act ? styles.act : large ? styles.large : styles.small}
+        >
+            {delta == null ? MISSING : format.signedHourly(delta, units)}
+            {act && <span className="sr-only"> {t("kgupEditable")}</span>}
+        </span>
+    );
+}
+
+/** One figure across the hours: a row beside the chart's columns, or a column on a phone. */
+type Series = {
+    key: string;
+    label: ReactNode;
+    isDifference?: boolean;
+    hour: (hour: DayHour) => ReactNode;
+    quarter?: (quarter: DayQuarter) => ReactNode;
+    total: ReactNode;
+    isMissing: (hour: DayHour) => boolean;
+    gap?: DayHour["gap"];
+};
+
+function useSeries(view: DayView, names: FigureNames): Series[] {
     const t = useTranslations("ForecastIntervals");
     const format = useFormat();
     const units = usePlantUnits();
-    const focusRef = useRef<HTMLTableCellElement | null>(null);
-    const { rows, activeComparisons } = model;
+    const { against, other } = view;
+    return [
+        {
+            key: view.primary,
+            label: (
+                <>
+                    {against.length > 0 && <SeriesMark mark={view.primary} />}
+                    {names.primary}
+                </>
+            ),
+            hour: ({ value, power }) => (
+                <EnergyValue value={value} power={power} />
+            ),
+            quarter: ({ value, power }) => (
+                <EnergyValue value={value} power={power} />
+            ),
+            total: <TotalValue value={view.total} />,
+            isMissing: ({ value }) => value == null,
+            gap: "forecast",
+        },
+        ...against.flatMap(({ kind, line, value, delta }, index): Series[] => [
+            {
+                key: kind,
+                label: (
+                    <>
+                        <SeriesMark mark={line} />
+                        {names.column(kind)}
+                    </>
+                ),
+                hour: (hour) => (
+                    <EnergyValue value={hour.against[index]!.value} />
+                ),
+                quarter:
+                    kind === "forecast"
+                        ? ({ forecast }) => <EnergyValue value={forecast} />
+                        : undefined,
+                total: <TotalValue value={value} />,
+                isMissing: (hour) => hour.against[index]!.value == null,
+            },
+            {
+                key: `${kind}-difference`,
+                label: t("difference"),
+                isDifference: true,
+                hour: (hour) => <DifferenceValue {...hour.against[index]!} />,
+                total:
+                    delta == null ? MISSING : format.signedHourly(delta, units),
+                isMissing: (hour) => hour.against[index]!.delta == null,
+            },
+        ]),
+        ...(other
+            ? [
+                  {
+                      key: "other",
+                      label: (
+                          <>
+                              <SeriesMark mark="other" />
+                              {names.other}
+                          </>
+                      ),
+                      hour: ({ other: value, otherPower }: DayHour) => (
+                          <EnergyValue value={value} power={otherPower} />
+                      ),
+                      quarter: ({ other: value, otherPower }: DayQuarter) => (
+                          <EnergyValue value={value} power={otherPower} />
+                      ),
+                      total: <TotalValue value={other.total} />,
+                      isMissing: ({ other: value }: DayHour) => value == null,
+                      gap: "trial" as const,
+                  },
+              ]
+            : []),
+    ];
+}
 
-    useEffect(() => {
-        if (focusedStart && focusRef.current) {
-            focusRef.current.scrollIntoView({
-                block: "center",
-                behavior: "smooth",
-            });
-            focusRef.current.focus();
-        }
-    }, [focusedStart]);
+const gapTarget = (series: Series, hour: DayHour) =>
+    hour.gap && hour.gap === series.gap
+        ? { id: forecastGapId(hour.start), tabIndex: -1 }
+        : null;
 
-    if (!rows.length) return null;
-    const hasMissing = rows.some(
-        (row) =>
-            row.primaryMwh == null ||
-            (otherName && row.otherMwh == null) ||
-            activeComparisons.some((comp) => {
-                const idx = model.comparisons.findIndex(
-                    (c) => c.id === comp.id,
-                );
-                const cell = row.comparisons[idx];
-                return cell?.valueMwh == null || cell?.deltaMwh == null;
-            }),
-    );
-
+function HourMarks({ outage, curtailed }: DayHour) {
+    const t = useTranslations("ForecastPerformance");
+    if (!outage && !curtailed) return null;
     return (
-        <div className="interval-section">
-            <table className={`forecast-interval-table ${styles.wideTable}`}>
-                <caption className="sr-only">{label}</caption>
-                <colgroup>
-                    <col style={{ width: "136px" }} />
-                    {rows.map((row) => (
-                        <col key={row.key} />
+        <span className={styles.marks}>
+            {outage && <span>{t("outage")}</span>}
+            {curtailed && <span>{t("curtailed")}</span>}
+        </span>
+    );
+}
+
+type TableProps = {
+    tableRef: (table: HTMLTableElement | null) => void;
+    hours: DayHour[];
+    series: Series[];
+    label: string;
+    time: (value: string) => string;
+};
+
+/** The hours under the columns of the chart. */
+function AlignedTable({ tableRef, hours, series, label, time }: TableProps) {
+    const t = useTranslations("ForecastIntervals");
+    const units = usePlantUnits();
+    const jumpTo = series.findIndex((row) => row.isDifference);
+    return (
+        <table
+            ref={tableRef}
+            className={`forecast-interval-table ${styles.table} ${styles.aligned}`}
+        >
+            <caption className="sr-only">{label}</caption>
+            <thead>
+                <tr>
+                    <th scope="col">{units.energy}</th>
+                    {hours.map((hour) => (
+                        <th
+                            key={hour.start}
+                            scope="col"
+                            data-closed={hour.closed || undefined}
+                        >
+                            <time dateTime={hour.start}>
+                                {time(hour.start)}
+                            </time>
+                            <HourMarks {...hour} />
+                        </th>
                     ))}
-                    <col style={{ width: "92px" }} />
-                </colgroup>
-                <thead>
-                    <tr>
-                        <th scope="col">{units.energy}</th>
-                        {rows.map((row) => (
-                            <th
-                                key={row.key}
-                                scope="col"
-                                tabIndex={
-                                    focusedStart === row.start ? -1 : undefined
-                                }
-                                ref={
-                                    focusedStart === row.start
-                                        ? focusRef
-                                        : undefined
-                                }
-                                className={[
-                                    row.closed && styles.cellClosed,
-                                    focusedStart === row.start &&
-                                        styles.cellFocused,
-                                ]
-                                    .filter(Boolean)
-                                    .join(" ")}
-                            >
-                                <time dateTime={row.start}>
-                                    {formatTime(row.start)}
-                                </time>
-                            </th>
-                        ))}
-                        <th scope="col" className={styles.totalCol}>
-                            {t("total")}
-                        </th>
-                    </tr>
-                </thead>
-                <tbody>
-                    <tr>
+                    <th scope="col">{t("total")}</th>
+                </tr>
+            </thead>
+            <tbody>
+                {series.map((row, index) => (
+                    <tr
+                        key={row.key}
+                        className={
+                            row.isDifference ? styles.difference : undefined
+                        }
+                    >
                         <th scope="row">
-                            <span className={styles.rowLabel}>
-                                {activeComparisons.length > 0 && (
-                                    <i
-                                        className={`${styles.swatch} ${model.primaryKind === "output" ? styles.swatchOutput : styles.swatchForecast}`}
-                                        aria-hidden="true"
-                                    />
-                                )}
-                                {model.primaryLabel}
-                            </span>
+                            <span className={styles.label}>{row.label}</span>
                         </th>
-                        {rows.map((row) => (
+                        {hours.map((hour) => (
                             <td
-                                key={row.key}
-                                className={[
-                                    row.closed && styles.cellClosed,
-                                    focusedStart === row.start &&
-                                        styles.cellFocused,
-                                ]
-                                    .filter(Boolean)
-                                    .join(" ")}
+                                key={hour.start}
+                                data-closed={hour.closed || undefined}
+                                data-actionable={
+                                    (row.isDifference &&
+                                        hour.against.some(({ act }) => act)) ||
+                                    undefined
+                                }
+                                {...(index === jumpTo && {
+                                    id: forecastHourId(hour.start),
+                                    tabIndex: -1,
+                                })}
+                                {...gapTarget(row, hour)}
                             >
-                                <EnergyValue
-                                    value={row.primaryMwh}
-                                    power={row.primaryMeanPowerMw}
-                                    showPower={
-                                        row.primaryMeanPowerMw !== undefined
-                                    }
-                                />
+                                {row.hour(hour)}
                             </td>
                         ))}
-                        <td className={styles.totalCol}>
-                            <TotalValue value={model.primaryTotalMwh} />
-                        </td>
+                        <td>{row.total}</td>
                     </tr>
+                ))}
+            </tbody>
+        </table>
+    );
+}
 
-                    {activeComparisons.map((comp) => {
-                        const idx = model.comparisons.findIndex(
-                            (c) => c.id === comp.id,
-                        );
-                        return (
-                            <Fragment key={comp.id}>
-                                <tr>
-                                    <th scope="row">
-                                        <span className={styles.rowLabel}>
-                                            <i
-                                                className={swatchClass(
-                                                    comp.lineStyle,
-                                                )}
-                                                aria-hidden="true"
-                                            />
-                                            {comp.columnLabel}
-                                        </span>
-                                    </th>
-                                    {rows.map((row) => (
-                                        <td
-                                            key={row.key}
-                                            className={[
-                                                row.closed && styles.cellClosed,
-                                                focusedStart === row.start &&
-                                                    styles.cellFocused,
-                                            ]
-                                                .filter(Boolean)
-                                                .join(" ")}
+const COLUMN_WIDTHS: Record<number, string[]> = {
+    2: ["28%", "72%"],
+    3: ["22%", "39%", "39%"],
+    4: ["18%", "29%", "27%", "26%"],
+    5: ["16%", "21%", "21%", "21%", "21%"],
+    6: ["14%", "16%", "16%", "18%", "18%", "18%"],
+};
+
+/** The hours one below the other, with their quarters inside. */
+function HourTable({ tableRef, hours, series, label, time }: TableProps) {
+    const t = useTranslations("ForecastIntervals");
+    const units = usePlantUnits();
+    const tableId = useId();
+    const [open, setOpen] = useState<ReadonlySet<string>>(new Set());
+    const toggle = (start: string) =>
+        setOpen((current) => {
+            const next = new Set(current);
+            if (!next.delete(start)) next.add(start);
+            return next;
+        });
+    return (
+        <table
+            ref={tableRef}
+            className={`forecast-interval-table ${styles.table} ${styles.stacked} ${series.length > 3 ? styles.dense : ""}`}
+        >
+            <caption className="sr-only">{label}</caption>
+            <colgroup>
+                {COLUMN_WIDTHS[series.length + 1]?.map((width, index) => (
+                    <col key={index} style={{ width }} />
+                ))}
+            </colgroup>
+            <thead>
+                <tr>
+                    <th scope="col">{units.energy}</th>
+                    {series.map((column) => (
+                        <th scope="col" key={column.key}>
+                            {column.label}
+                        </th>
+                    ))}
+                </tr>
+            </thead>
+            <tbody>
+                {hours.map((hour, index) => {
+                    const { start, end, closed, quarters } = hour;
+                    const isOpen = open.has(start);
+                    const rowId = (quarter: number) =>
+                        `${tableId}-h${index}-q${quarter}`;
+                    const clock = (
+                        <>
+                            <time dateTime={start}>
+                                {quarters
+                                    ? `${time(start)}–${time(end)}`
+                                    : time(start)}
+                            </time>
+                            <HourMarks {...hour} />
+                        </>
+                    );
+                    return (
+                        <Fragment key={start}>
+                            <tr
+                                id={forecastHourId(start)}
+                                tabIndex={-1}
+                                className={
+                                    quarters ? "forecast-hour-row" : undefined
+                                }
+                                data-closed={closed || undefined}
+                                data-actionable={
+                                    hour.against.some(({ act }) => act) ||
+                                    undefined
+                                }
+                                data-first-open={
+                                    (!closed && hours[index - 1]?.closed) ||
+                                    undefined
+                                }
+                            >
+                                <th scope="row">
+                                    {quarters ? (
+                                        <HourToggle
+                                            open={isOpen}
+                                            rowIds={quarters.map((_, i) =>
+                                                rowId(i),
+                                            )}
+                                            onToggle={() => toggle(start)}
                                         >
-                                            <EnergyValue
-                                                value={
-                                                    row.comparisons[idx]
-                                                        ?.valueMwh
-                                                }
-                                            />
-                                        </td>
-                                    ))}
-                                    <td className={styles.totalCol}>
-                                        <TotalValue value={comp.totalMwh} />
+                                            {clock}
+                                        </HourToggle>
+                                    ) : (
+                                        clock
+                                    )}
+                                </th>
+                                {series.map((column) => (
+                                    <td
+                                        key={column.key}
+                                        {...gapTarget(column, hour)}
+                                    >
+                                        {column.hour(hour)}
                                     </td>
-                                </tr>
-                                <tr className={styles.diffRow}>
-                                    <th scope="row">
-                                        <span className={styles.diffLabel}>
-                                            {t("difference")}
-                                        </span>
-                                    </th>
-                                    {rows.map((row) => {
-                                        const cell = row.comparisons[idx];
-                                        return (
-                                            <td
-                                                key={row.key}
-                                                data-actionable={
-                                                    cell?.actionable ||
-                                                    undefined
-                                                }
-                                                className={
-                                                    focusedStart === row.start
-                                                        ? styles.cellFocused
-                                                        : undefined
-                                                }
-                                            >
-                                                <DeltaContent
-                                                    cell={cell}
-                                                    closed={row.closed}
-                                                />
+                                ))}
+                            </tr>
+                            {isOpen &&
+                                quarters?.map((quarter, i) => (
+                                    <tr
+                                        key={quarter.start}
+                                        id={rowId(i)}
+                                        className="forecast-quarter-row"
+                                        data-closed={closed || undefined}
+                                    >
+                                        <th scope="row">
+                                            <time dateTime={quarter.start}>
+                                                {`${time(quarter.start)}–${time(quarter.end)}`}
+                                            </time>
+                                        </th>
+                                        {series.map((column) => (
+                                            <td key={column.key}>
+                                                {column.quarter?.(quarter)}
                                             </td>
-                                        );
-                                    })}
-                                    <td className={styles.totalCol}>
-                                        {comp.totalDeltaMwh == null
-                                            ? MISSING
-                                            : format.signedHourly(
-                                                  comp.totalDeltaMwh,
-                                                  units,
-                                              )}
-                                    </td>
-                                </tr>
-                            </Fragment>
-                        );
-                    })}
-
-                    {otherName && (
-                        <tr>
-                            <th scope="row">
-                                <span className={styles.rowLabel}>
-                                    <i
-                                        className={`${styles.swatch} ${styles.swatchOther}`}
-                                        aria-hidden="true"
-                                    />
-                                    {otherName}
-                                </span>
-                            </th>
-                            {rows.map((row) => (
-                                <td
-                                    key={row.key}
-                                    className={
-                                        row.closed
-                                            ? styles.cellClosed
-                                            : undefined
-                                    }
-                                >
-                                    <EnergyValue
-                                        value={row.otherMwh}
-                                        power={row.otherMeanPowerMw}
-                                        showPower={
-                                            row.otherMeanPowerMw !== undefined
-                                        }
-                                    />
-                                </td>
-                            ))}
-                            <td className={styles.totalCol}>
-                                <TotalValue value={model.otherTotalMwh} />
-                            </td>
-                        </tr>
-                    )}
-                </tbody>
-            </table>
-            {hasMissing && (
-                <p className="fine">{t("_data_unavailable_not_zero")}</p>
-            )}
-        </div>
+                                        ))}
+                                    </tr>
+                                ))}
+                        </Fragment>
+                    );
+                })}
+            </tbody>
+            <tfoot>
+                <tr>
+                    <th scope="row">{t("total")}</th>
+                    {series.map((column) => (
+                        <td key={column.key}>{column.total}</td>
+                    ))}
+                </tr>
+            </tfoot>
+        </table>
     );
 }
 
 export function ForecastIntervals({
-    model,
-    resetKey,
-    otherName,
-    label,
-    formatTime,
-    focusedStart,
+    view,
+    names,
+    time,
+    timezone,
+    tableRef,
 }: {
-    model: UnifiedDayModel;
-    resetKey?: string;
-    otherName?: string | null;
-    label: string;
-    formatTime: (value: string) => string;
-    focusedStart?: string | null;
+    view: DayView;
+    names: FigureNames;
+    time: (value: string) => string;
+    timezone: string;
+    tableRef: (table: HTMLTableElement | null) => void;
 }) {
-    const t = useTranslations("ForecastIntervals");
-    const pf = useTranslations("ForecastPerformance");
-    const format = useFormat();
-    const units = usePlantUnits();
-    const tableId = useId();
-    const focusRowRef = useRef<HTMLTableRowElement | null>(null);
-    const [openState, setOpenState] = useState<{
-        resetKey: string | undefined;
-        keys: Set<string>;
-    }>(() => ({ resetKey, keys: new Set() }));
-    const openHours =
-        openState.resetKey === resetKey ? openState.keys : new Set<string>();
-    const toggleHour = (key: string) =>
-        setOpenState((current) => {
-            const next = new Set(
-                current.resetKey === resetKey ? current.keys : [],
-            );
-            if (next.has(key)) next.delete(key);
-            else next.add(key);
-            return { resetKey, keys: next };
-        });
-
-    useEffect(() => {
-        if (focusedStart && focusRowRef.current) {
-            focusRowRef.current.scrollIntoView({
-                block: "center",
-                behavior: "smooth",
-            });
-            focusRowRef.current.focus();
-        }
-    }, [focusedStart]);
-
-    const { rows, activeComparisons } = model;
-    if (!rows.length) return null;
-
-    const totalCols = 2 + activeComparisons.length * 2 + (otherName ? 1 : 0);
-    const colWidths =
-        totalCols >= 6
-            ? ["14%", "16%", "16%", "18%", "18%", "18%"]
-            : totalCols === 5
-              ? ["16%", "21%", "21%", "21%", "21%"]
-              : totalCols === 4
-                ? ["18%", "29%", "27%", "26%"]
-                : totalCols === 3
-                  ? ["22%", "39%", "39%"]
-                  : ["28%", "72%"];
-
-    const hasMissing = rows.some(
-        (row) =>
-            row.primaryMwh == null ||
-            (otherName && row.otherMwh == null) ||
-            activeComparisons.some((comp) => {
-                const idx = model.comparisons.findIndex(
-                    (c) => c.id === comp.id,
-                );
-                const cell = row.comparisons[idx];
-                return cell?.valueMwh == null || cell?.deltaMwh == null;
-            }),
-    );
-
+    const t = useTranslations("Forecast");
+    const intervals = useTranslations("ForecastIntervals");
+    const { hours } = view;
+    const wide = useMediaQuery("(min-width: 1140px)");
+    // The quarters open inside their hour, which only the stacked table has room for.
+    const aligned = wide && !hours.some((hour) => hour.quarters);
+    const series = useSeries(view, names);
+    const Table = aligned ? AlignedTable : HourTable;
     return (
-        <div className={`${styles.verticalWrap} interval-section`}>
-            <table
-                className={`forecast-interval-table ${styles.verticalTable} ${totalCols >= 5 ? styles.fiveCols : ""}`}
-            >
-                <caption className="sr-only">{label}</caption>
-                <colgroup>
-                    {colWidths.slice(0, totalCols).map((width, i) => (
-                        <col key={i} style={{ width }} />
-                    ))}
-                </colgroup>
-                <thead>
-                    <tr>
-                        <th scope="col">{units.energy}</th>
-                        <th scope="col">{model.primaryLabel}</th>
-                        {activeComparisons.map((comp) => (
-                            <Fragment key={comp.id}>
-                                <th scope="col">{comp.columnLabel}</th>
-                                <th scope="col">{t("difference")}</th>
-                            </Fragment>
-                        ))}
-                        {otherName && <th scope="col">{otherName}</th>}
-                    </tr>
-                </thead>
-                <tbody>
-                    {rows.map((row, index) => {
-                        const expandable = Boolean(
-                            row.quarters?.length || row.pastQuarters?.length,
-                        );
-                        const open = expandable && openHours.has(row.key);
-                        const quarterCount =
-                            row.quarters?.length ??
-                            row.pastQuarters?.length ??
-                            0;
-                        const rowIds = Array.from(
-                            { length: quarterCount },
-                            (_, i) => `${tableId}-h${index}-q${i}`,
-                        );
-                        const isFocused = focusedStart === row.start;
-                        const anyActionable = activeComparisons.some((comp) => {
-                            const idx = model.comparisons.findIndex(
-                                (c) => c.id === comp.id,
-                            );
-                            return row.comparisons[idx]?.actionable;
-                        });
-                        const timeNode = (
-                            <>
-                                <time dateTime={row.start}>
-                                    {expandable
-                                        ? `${formatTime(row.start)}–${formatTime(row.end)}`
-                                        : formatTime(row.start)}
-                                </time>
-                                {(row.outage || row.curtailed) && (
-                                    <span className={styles.rowMarks}>
-                                        {row.outage && (
-                                            <span>{pf("outage")}</span>
-                                        )}
-                                        {row.curtailed && (
-                                            <span>{pf("curtailed")}</span>
-                                        )}
-                                    </span>
-                                )}
-                            </>
-                        );
-                        return (
-                            <Fragment key={row.key}>
-                                <tr
-                                    ref={isFocused ? focusRowRef : undefined}
-                                    tabIndex={isFocused ? -1 : undefined}
-                                    className={
-                                        expandable
-                                            ? "forecast-hour-row"
-                                            : undefined
-                                    }
-                                    data-closed={row.closed || undefined}
-                                    data-first-open={row.firstOpen || undefined}
-                                    data-actionable={anyActionable || undefined}
-                                    data-focused={isFocused || undefined}
-                                >
-                                    <th scope="row">
-                                        {expandable ? (
-                                            <HourToggle
-                                                open={open}
-                                                rowIds={rowIds}
-                                                onToggle={() =>
-                                                    toggleHour(row.key)
-                                                }
-                                            >
-                                                {timeNode}
-                                            </HourToggle>
-                                        ) : (
-                                            timeNode
-                                        )}
-                                    </th>
-                                    <td>
-                                        <EnergyValue
-                                            value={row.primaryMwh}
-                                            power={row.primaryMeanPowerMw}
-                                            showPower={
-                                                row.primaryMeanPowerMw !==
-                                                undefined
-                                            }
-                                        />
-                                    </td>
-                                    {activeComparisons.map((comp) => {
-                                        const idx = model.comparisons.findIndex(
-                                            (c) => c.id === comp.id,
-                                        );
-                                        const cell = row.comparisons[idx];
-                                        return (
-                                            <Fragment key={comp.id}>
-                                                <td>
-                                                    <EnergyValue
-                                                        value={cell?.valueMwh}
-                                                    />
-                                                </td>
-                                                <td
-                                                    data-actionable={
-                                                        cell?.actionable ||
-                                                        undefined
-                                                    }
-                                                >
-                                                    <DeltaContent
-                                                        cell={cell}
-                                                        closed={row.closed}
-                                                    />
-                                                </td>
-                                            </Fragment>
-                                        );
-                                    })}
-                                    {otherName && (
-                                        <td>
-                                            <EnergyValue
-                                                value={row.otherMwh}
-                                                power={row.otherMeanPowerMw}
-                                                showPower={
-                                                    row.otherMeanPowerMw !==
-                                                    undefined
-                                                }
-                                            />
-                                        </td>
-                                    )}
-                                </tr>
-
-                                {open &&
-                                    row.quarters?.map((part, i) => (
-                                        <tr
-                                            key={part.start}
-                                            id={rowIds[i]}
-                                            className="forecast-quarter-row"
-                                            data-closed={
-                                                row.closed || undefined
-                                            }
-                                        >
-                                            <th scope="row">
-                                                <time dateTime={part.start}>
-                                                    {formatTime(part.start)}–
-                                                    {formatTime(part.end)}
-                                                </time>
-                                            </th>
-                                            <td>
-                                                <EnergyValue
-                                                    value={part.energy_mwh}
-                                                    power={part.mean_power_mw}
-                                                    showPower={
-                                                        "mean_power_mw" in part
-                                                    }
-                                                />
-                                            </td>
-                                            {activeComparisons.map((comp) => (
-                                                <Fragment key={comp.id}>
-                                                    <td />
-                                                    <td />
-                                                </Fragment>
-                                            ))}
-                                            {otherName && (
-                                                <td>
-                                                    <EnergyValue
-                                                        value={
-                                                            part.other_energy_mwh
-                                                        }
-                                                        power={
-                                                            part.other_mean_power_mw
-                                                        }
-                                                        showPower={
-                                                            "mean_power_mw" in
-                                                            part
-                                                        }
-                                                    />
-                                                </td>
-                                            )}
-                                        </tr>
-                                    ))}
-
-                                {open &&
-                                    row.pastQuarters?.map((part, i) => (
-                                        <tr
-                                            key={part.start}
-                                            id={rowIds[i]}
-                                            className="forecast-quarter-row"
-                                            data-closed
-                                        >
-                                            <th scope="row">
-                                                <time dateTime={part.start}>
-                                                    {formatTime(part.start)}–
-                                                    {formatTime(part.end)}
-                                                </time>
-                                            </th>
-                                            <td>
-                                                <EnergyValue
-                                                    value={
-                                                        part.actual_energy_mwh
-                                                    }
-                                                />
-                                            </td>
-                                            {activeComparisons.map((comp) => (
-                                                <Fragment key={comp.id}>
-                                                    <td>
-                                                        {comp.kind ===
-                                                            "forecast" && (
-                                                            <EnergyValue
-                                                                value={
-                                                                    part.forecast_energy_mwh
-                                                                }
-                                                            />
-                                                        )}
-                                                    </td>
-                                                    <td />
-                                                </Fragment>
-                                            ))}
-                                        </tr>
-                                    ))}
-                            </Fragment>
-                        );
-                    })}
-                </tbody>
-                <tfoot>
-                    <tr>
-                        <th scope="row">{t("total")}</th>
-                        <td>
-                            <TotalValue value={model.primaryTotalMwh} />
-                        </td>
-                        {activeComparisons.map((comp) => (
-                            <Fragment key={comp.id}>
-                                <td>
-                                    <TotalValue value={comp.totalMwh} />
-                                </td>
-                                <td>
-                                    {comp.totalDeltaMwh == null
-                                        ? MISSING
-                                        : format.signedHourly(
-                                              comp.totalDeltaMwh,
-                                              units,
-                                          )}
-                                </td>
-                            </Fragment>
-                        ))}
-                        {otherName && (
-                            <td>
-                                <TotalValue value={model.otherTotalMwh} />
-                            </td>
-                        )}
-                    </tr>
-                </tfoot>
-            </table>
-            {hasMissing && (
-                <p className="fine">{t("_data_unavailable_not_zero")}</p>
-            )}
-        </div>
+        <>
+            <ForecastChart
+                view={view}
+                names={names}
+                time={time}
+                timezone={timezone}
+                aligned={aligned}
+            />
+            <div className={`interval-section ${styles.section}`}>
+                <Table
+                    tableRef={tableRef}
+                    hours={hours}
+                    series={series}
+                    label={t("hourly_values")}
+                    time={time}
+                />
+                {hours.some((hour) =>
+                    series.some((row) => row.isMissing(hour)),
+                ) && (
+                    <p className="fine">
+                        {intervals("_data_unavailable_not_zero")}
+                    </p>
+                )}
+            </div>
+        </>
     );
 }

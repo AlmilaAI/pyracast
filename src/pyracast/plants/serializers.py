@@ -1476,7 +1476,10 @@ class PlantForecastOutput(SelectedForecastEnvelope):
     )
     forecast_reasons = ForecastReasonOutput(many=True)
     plant_id = serializers.IntegerField()
-    as_of = serializers.DateTimeField()
+    as_of = serializers.DateTimeField(
+        help_text="How far the forecast itself reaches: on a past day its cutoff, not the present."
+    )
+    answered_at = serializers.DateTimeField(help_text="When the server gave this answer.")
     configuration_id = serializers.IntegerField(allow_null=True)
     issue = IssueOutput(allow_null=True, default=None)
     result = PlantForecastResultField(allow_null=True)

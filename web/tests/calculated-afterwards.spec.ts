@@ -13,7 +13,7 @@ import { mockApi } from "./support/workspace";
 const labels = {
     en: {
         heading: "Friday 6 November",
-        tag: "Calculated afterwards",
+        tag: "Model forecast",
         date: "Friday 6 November",
         total: "Forecast",
         energy: "22.000\u00a0MWh",
@@ -24,11 +24,11 @@ const labels = {
         hourly: "Hourly values",
         column: "Forecast",
         issuedDetails:
-            /Forecast data:|Forecast of |Forecast made at |Model forecast|Calculated from the data|With outage|Closest to actual|technical details/i,
+            /Forecast data:|Forecast of |Forecast made at |Calculated from the data|With outage|Closest to actual|technical details/i,
     },
     tr: {
         heading: "6 Kasım Cuma",
-        tag: "Sonradan hesaplandı",
+        tag: "Model tahmini",
         date: "6 Kasım Cuma",
         total: "Tahmin",
         energy: "22,000\u00a0MWh",
@@ -39,7 +39,7 @@ const labels = {
         hourly: "Saatlik değerler",
         column: "Tahmin",
         issuedDetails:
-            /Tahmin verisi:|Model tahmini|Bir gün önceden bilinen|Kesinti dahil|gerçeğe en yakın|teknik bilgiler/i,
+            /Tahmin verisi:|Bir gün önceden bilinen|Kesinti dahil|gerçeğe en yakın|teknik bilgiler/i,
     },
 };
 

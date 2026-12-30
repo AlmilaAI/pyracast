@@ -1,14 +1,14 @@
 {
     "tolerancePercent": 3,
     "firstLoad": {
-        "/": 645091,
-        "/tr": 645091,
+        "/": 647000,
+        "/tr": 647000,
         "/app": 678228,
         "/app/w/[tenantId]": 736500,
         "/app/w/[tenantId]/inbox": 731543,
         "/app/w/[tenantId]/members": 705217,
         "/app/w/[tenantId]/trash": 700299,
-        "/app/w/[tenantId]/plants/[siteId]/[section]": 825518
+        "/app/w/[tenantId]/plants/[siteId]/[section]": 773500
     },
     "onDemand": {
         "PendingPlantSummary": 7854,
@@ -25,6 +25,8 @@
         "RegimeSection": 13211,
         "PlantOnboarding": 71761,
         "PortfolioExportPanel": 23621,
+        "TomorrowFile": 5938,
+        "ForecastIntervals": 7070,
         "tomorrowSheet": 7452,
         "NewWorkspaceDialog": 5233,
         "WorkspaceQuickSwitcher": 4871,
@@ -33,6 +35,7 @@
         "HourlyComparison": 6002,
         "ReturnHourTrialSection": 4520,
         "DayOutages": 2248,
+        "DayNotes": 5908,
         "ZeroPriceLine": 753,
         "LastMailNotice": 725,
         "OldProductionRecordNotice": 784,
@@ -42,7 +45,7 @@
         "turkish": 115050,
         "CityPicker": 2635
     },
-    "otherOnDemand": 170390,
+    "otherOnDemand": 161000,
     "instruments": {
         "guideShell": { "scriptGzip": 174520, "cssGzip": 20747 },
         "routes": [

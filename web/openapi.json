@@ -17512,7 +17512,13 @@
                     },
                     "as_of": {
                         "type": "string",
-                        "format": "date-time"
+                        "format": "date-time",
+                        "description": "How far the forecast itself reaches: on a past day its cutoff, not the present."
+                    },
+                    "answered_at": {
+                        "type": "string",
+                        "format": "date-time",
+                        "description": "When the server gave this answer."
                     },
                     "configuration_id": {
                         "type": "integer",
@@ -17574,6 +17580,7 @@
                     }
                 },
                 "required": [
+                    "answered_at",
                     "as_of",
                     "configuration_id",
                     "date",

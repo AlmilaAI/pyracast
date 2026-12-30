@@ -389,6 +389,8 @@ test.describe("a thumb over a drawing", () => {
                         { x: x + (dx * step) / 8, y: y + (dy * step) / 8 },
                     ],
                 });
+            // Chromium flings on lift unless the finger has rested for 80 ms, and scrollIntoView does not stop a fling.
+            if (dx || dy) await page.waitForTimeout(100);
             await cdp.send("Input.dispatchTouchEvent", {
                 type: "touchEnd",
                 touchPoints: [],

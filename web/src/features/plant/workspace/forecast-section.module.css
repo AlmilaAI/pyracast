@@ -34,16 +34,17 @@
 }
 
 @media (max-width: 640px) {
+    /* The days and the calendar share a line; the forecast time of a past day takes the next. */
     .dayRow.dayRow {
         display: flex;
-        flex-wrap: nowrap;
+        flex-wrap: wrap;
         align-items: center;
         gap: var(--space-1-5);
         margin-bottom: var(--space-3);
     }
     .dayRow.dayRow > :global(.day-choice) {
         grid-column: auto;
-        flex: 1 1 auto;
+        flex: 1 1 0;
         display: flex;
         flex-wrap: nowrap;
         gap: var(--space-1-5);

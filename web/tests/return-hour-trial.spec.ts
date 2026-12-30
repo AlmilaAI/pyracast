@@ -1,6 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import { formatDayOutageLines } from "../src/features/forecast/panel/day-outages";
-import type { ReturnHourTrialData } from "../src/features/forecast/panel/return-hour-trial";
+import type { ReturnHourTrialData } from "../src/features/forecast/panel/use-return-hour-trial";
 import type { Forecast } from "../src/lib/api";
 import { accessibilityViolations } from "./support/accessibility";
 import { test as browserTest } from "./support/test";
@@ -89,6 +89,7 @@ function dayForecast(
     return {
         date,
         as_of: NOW_ISO,
+        answered_at: NOW_ISO,
         timezone: "Europe/Istanbul",
         freshness: "fresh",
         configuration_id: 31,
@@ -171,6 +172,21 @@ function trialPayload(
 const copied = (page: Page) =>
     page.evaluate(() => (window as Window & { __c?: string[] }).__c ?? []);
 
+async function delayClipboard(page: Page, prior?: string) {
+    await page.evaluate((prior) => {
+        const state = window as Window & {
+            __c?: string[];
+            finish?: () => void;
+        };
+        if (prior) state.__c!.push(prior);
+        navigator.clipboard.writeText = (text) =>
+            new Promise<void>((resolve) => {
+                state.__c!.push(text);
+                state.finish = resolve;
+            });
+    }, prior);
+}
+
 async function setupPage(
     page: Page,
     {
@@ -181,7 +197,11 @@ async function setupPage(
         date = DAY,
     }: {
         lang?: "tr" | "en";
-        forecastBody: (url: string) => { status?: number; json: unknown };
+        forecastBody: (
+            url: string,
+        ) =>
+            | { status?: number; json: unknown }
+            | Promise<{ status?: number; json: unknown }>;
         returnHoursHandler?: (
             url: string,
         ) =>
@@ -232,9 +252,9 @@ async function setupPage(
             return route.fulfill({ status: answer.status, json: answer.json });
         });
     }
-    await page.route("**/plants/21/forecast/?*", (r) => {
+    await page.route("**/plants/21/forecast/?*", async (r) => {
         forecastCalls.push(r.request().url());
-        const res = forecastBody(r.request().url());
+        const res = await forecastBody(r.request().url());
         return r.fulfill({ status: res.status ?? 200, json: res.json });
     });
     await page.goto(`/app/w/1/plants/11/forecast/?date=${date}`);
@@ -378,7 +398,63 @@ browserTest(
 );
 
 browserTest(
-    "excel or return-hours 409 retires the stamp across failed refresh and held reopen until refresh succeeds with a new stamp",
+    "Excel 409 blocks ordinary plan writes until the replacement is displayed",
+    async ({ page }) => {
+        const held = Promise.withResolvers<void>();
+        let forecast = dayForecast(DAY, { normalAt: () => 5 });
+        let hold = false;
+        const { forecastCalls } = await setupPage(page, {
+            lang: "en",
+            forecastBody: async () => {
+                if (hold) await held.promise;
+                return { json: forecast };
+            },
+            exportHandler: () => ({ status: 409, json: { code: "conflict" } }),
+        });
+        const copy = page.getByRole("button", { name: "Copy 24 hours (MWh)" });
+        const download = page.getByRole("button", { name: "Download Excel" });
+        await copy.click();
+        await expect(page.getByText(/Copied 24 hourly/)).toBeVisible();
+        expect((await copied(page))[0]!.split("\n")[12]).toBe("5.000");
+        hold = true;
+        await download.click();
+        await expect.poll(() => forecastCalls.length).toBeGreaterThan(1);
+        await copy.evaluate((button: HTMLButtonElement) => button.click());
+        expect(await copied(page)).toHaveLength(1);
+        await expect(copy).toBeDisabled();
+        await expect(download).toBeDisabled();
+        await expect(copy).toHaveAccessibleDescription(
+            /The forecast changed.*clipboard may still/,
+        );
+        await expect(
+            page.getByText(/Copied 24 hourly|page was updated/),
+        ).toHaveCount(0);
+
+        // A successful read of the rejected stamp still cannot replace it.
+        const retry = page.getByRole("button", { name: "Refresh forecast" });
+        const same = page.waitForResponse(/plants\/21\/forecast\/\?/);
+        held.resolve();
+        await (await same).finished();
+        await expect(retry).toBeEnabled();
+        await expect(copy).toBeDisabled();
+        await expect(page.getByText(/page was updated/)).toHaveCount(0);
+        forecast = dayForecast(DAY, {
+            normalAt: () => 0,
+            figureStamp: "bbbbbbbbbbbbbbbb",
+        });
+        await retry.click();
+        await expect(copy).toBeEnabled();
+        await expect(page.getByText(/clipboard may still/)).toHaveCount(0);
+        expect(await copied(page)).toHaveLength(1);
+        await copy.click();
+        expect(
+            (await copied(page)).map((text) => text.split("\n")[12]),
+        ).toEqual(["5.000", "0.000"]);
+    },
+);
+
+browserTest(
+    "Excel and return-hours 409 block both plans through failed refresh and late clipboard completion",
     async ({ page }) => {
         let currentStamp = "6666666666666666";
         const forecastFor = (stamp: string) => {
@@ -398,19 +474,17 @@ browserTest(
         };
         let failForecast = false;
         let forceConflict = false;
-        let holdReturnHours = false;
+        const pending = Promise.withResolvers<void>();
         const { returnHoursCalls } = await setupPage(page, {
             lang: "en",
-            forecastBody: () => {
+            forecastBody: async () => {
+                if (forceConflict) await pending.promise;
                 if (failForecast)
                     return { status: 500, json: { code: "error" } };
                 const baseForecast = forecastFor(currentStamp);
                 return { json: baseForecast };
             },
-            returnHoursHandler: async (url) => {
-                if (holdReturnHours) {
-                    await new Promise(() => {});
-                }
+            returnHoursHandler: (url) => {
                 if (forceConflict)
                     return { status: 409, json: { code: "conflict" } };
                 const choice = Number(
@@ -427,7 +501,6 @@ browserTest(
             exportHandler: () => ({ status: 409, json: { code: "conflict" } }),
         });
 
-        // 1. Open, pick 11:00, close the trial -> discarded trial stays closed.
         const toggle = page.getByRole("button", { name: /Try another hour/ });
         await toggle.click();
         await page
@@ -439,47 +512,37 @@ browserTest(
         await toggle.click();
         await expect(toggle).toHaveAttribute("aria-expanded", "false");
 
-        // 2. Re-open, Excel returns 409 while forecast refresh fails -> stamp retires & cache clears.
         await toggle.click();
         await expect(
             page.getByRole("button", { name: "Copy trial (24 hours, MWh)" }),
         ).toBeVisible();
         failForecast = true;
+        const failedDownloadRefresh = page.waitForResponse(
+            (response) => response.status() === 500,
+        );
         await page.getByRole("button", { name: "Download Excel" }).click();
-        await expect(toggle).toHaveAttribute("aria-expanded", "false");
-        await expect(
-            page.getByRole("button", { name: "Copy 24 hours (MWh)" }),
-        ).toBeVisible();
-        await expect(
-            page.getByText(
-                "The forecast changed. Refresh to try return hours.",
-            ),
-        ).toBeVisible();
-
-        // 3. Reopening while refresh failed and return-hours is held NEVER serves cached trial values.
+        await failedDownloadRefresh;
+        const copy = page.getByRole("button", { name: "Copy 24 hours (MWh)" });
+        await expect(toggle).toBeDisabled();
+        await expect(copy).toBeDisabled();
+        await expect(copy).toHaveAccessibleDescription(
+            /The forecast changed.*clipboard may still/,
+        );
         const callsBeforeReopen = returnHoursCalls.length;
-        holdReturnHours = true;
-        await toggle.click();
+        await toggle.evaluate((button: HTMLButtonElement) => button.click());
         await expect(
             page.getByRole("combobox", { name: "Return hour" }),
         ).toHaveCount(0);
         await expect(
-            page.getByRole("button", { name: "Copy trial (24 hours, MWh)" }),
+            page.getByRole("button", { name: /Copy trial/ }),
         ).toHaveCount(0);
-        await expect(
-            page.getByRole("button", { name: "Copy 24 hours (MWh)" }),
-        ).toBeVisible();
         expect(returnHoursCalls.length).toBe(callsBeforeReopen);
 
-        // 4. Reader retries the refresh -> new valid stamp restores trial availability.
-        holdReturnHours = false;
         failForecast = false;
         currentStamp = "7777777777777777";
         await page.getByRole("button", { name: "Refresh forecast" }).click();
         await expect(
-            page.getByText(
-                "The forecast changed. Refresh to try return hours.",
-            ),
+            page.getByText(/The forecast changed. Refresh to continue/),
         ).toHaveCount(0);
         await toggle.click();
         await expect(
@@ -487,19 +550,36 @@ browserTest(
         ).toBeVisible();
         await toggle.click();
 
-        // 5. Return-hours 409 while refresh fails also retires the new stamp with refresh retry.
+        await expect(copy).toBeEnabled();
+        await delayClipboard(page);
+        await copy.click();
         failForecast = true;
         forceConflict = true;
+        const failed = page.waitForResponse(
+            (response) => response.status() === 500,
+        );
         await toggle.click();
-        await expect(toggle).toHaveAttribute("aria-expanded", "false");
+        await expect(toggle).toBeDisabled();
+        await expect(copy).toHaveAccessibleDescription(
+            /The forecast changed.*clipboard may still/,
+        );
+        await page.evaluate(() =>
+            (window as Window & { finish?: () => void }).finish!(),
+        );
+        await expect(copy).toBeDisabled();
+        await expect(page.getByText(/Copied 24 hourly/)).toHaveCount(0);
+        pending.resolve();
+        await failed;
+        await expect(copy).toBeDisabled();
+        expect(await copied(page)).toHaveLength(1);
+        failForecast = false;
+        currentStamp = "8888888888888888";
+        await page.getByRole("button", { name: "Refresh forecast" }).click();
+        await expect(copy).toBeEnabled();
+        await expect(toggle).toBeEnabled();
         await expect(
-            page.getByText(
-                "The forecast changed. Refresh to try return hours.",
-            ),
-        ).toBeVisible();
-        await expect(
-            page.getByRole("button", { name: "Refresh forecast" }),
-        ).toBeVisible();
+            page.getByText(/Copied 24 hourly|clipboard may still/),
+        ).toHaveCount(0);
     },
 );
 
@@ -588,6 +668,7 @@ browserTest(
         await expect(page.getByText("Loading hours…")).toBeVisible();
         await expect(copyButton).toBeDisabled();
 
+        await expect(page.getByText(/clipboard may still/i)).toHaveCount(0);
         // Immediately pick 11:00 (4) for Station 2 before 6,0 returns -> sends 6,4 (never 0,4).
         await second.selectOption("4");
         await expect(first).toHaveValue("6");
@@ -813,9 +894,7 @@ browserTest(
             page.getByText("Trial 25.00 MWh · Only you see this."),
         ).toBeVisible();
         await expect(
-            page.getByText(
-                "The forecast changed. Refresh to try return hours.",
-            ),
+            page.getByText(/The forecast changed. Refresh to continue/),
         ).toHaveCount(0);
         expect(forecastCalls.length).toBe(callsBeforeTrial409);
         await page
@@ -994,10 +1073,257 @@ test("formatDayOutageLines keeps empty input empty", () => {
         formatDayOutageLines([], ((k: string) => k) as never, {
             date: DAY,
             timezone: "Europe/Istanbul",
-            asOf: NOW_ISO,
+            today: DAY,
+            planOpen: true,
             units: ws.licensed100MwUnits,
             locale: "en",
             format: {} as never,
         }),
     ).toEqual([]);
 });
+
+browserTest(
+    "a trial with a missing quarter cannot copy a complete server column",
+    async ({ page }) => {
+        const forecast = dayForecast(DAY, {
+            normalAt: () => 5,
+            stoppedAt: () => 0,
+            otherAt: () => 5,
+            otherAssumption: "outage_over",
+            returnHoursAvailable: true,
+        });
+        const trial = trialPayload(DAY, 0, "en");
+        const result = buildResult(DAY, () => 1.25, 15);
+        result.intervals.splice(13 * 4 + 1, 1);
+        trial.result = result;
+        await setupPage(page, {
+            lang: "en",
+            forecastBody: () => ({ json: forecast }),
+            returnHoursHandler: () => ({ status: 200, json: { trial } }),
+        });
+        await page.getByRole("button", { name: /Try another hour/ }).click();
+        await expect(
+            page.getByRole("combobox", { name: "Return hour" }),
+        ).toBeVisible();
+        const btn = page.getByRole("button", {
+            name: "Copy trial (24 hours, MWh)",
+        });
+        await expect(btn).toBeDisabled();
+        await expect(btn).toHaveAccessibleDescription(/13:00–14:00/);
+        await page
+            .getByRole("link", { name: "Go to missing hour" })
+            .press("Enter");
+        await expect(page.locator("td:focus")).toContainText("—");
+        await expect(page.locator("td:focus").locator("..")).toContainText(
+            "13:00",
+        );
+        expect(await copied(page)).toEqual([]);
+    },
+);
+
+browserTest(
+    "only one clipboard write survives a trial switch and returning cannot restore feedback",
+    async ({ page }) => {
+        const forecast = dayForecast(DAY, {
+            normalAt: () => 5,
+            stoppedAt: () => 0,
+            otherAt: () => 5,
+            otherAssumption: "outage_over",
+            returnHoursAvailable: true,
+        });
+        await setupPage(page, {
+            lang: "en",
+            forecastBody: () => ({ json: forecast }),
+            returnHoursHandler: () => ({
+                status: 200,
+                json: { trial: trialPayload(DAY, 0, "en") },
+            }),
+        });
+        await delayClipboard(page, "prior");
+        const base = page.getByRole("button", { name: "Copy 24 hours (MWh)" });
+        await base.evaluate((node: HTMLButtonElement) => {
+            node.click();
+            node.click();
+        });
+        expect(await copied(page)).toHaveLength(2);
+        await expect(base).toBeDisabled();
+        const toggle = page.getByRole("button", { name: /Try another hour/ });
+        await toggle.click();
+        await expect(
+            page.getByRole("combobox", { name: "Return hour" }),
+        ).toBeVisible();
+        await expect(
+            page.getByRole("button", { name: /Copy trial/ }),
+        ).toBeDisabled();
+        await toggle.click();
+        await page.evaluate(() =>
+            (window as Window & { finish?: () => void }).finish!(),
+        );
+        await expect(base).toBeEnabled();
+        await expect(page.getByText(/Copied 24 hourly/)).toHaveCount(0);
+    },
+);
+
+browserTest(
+    "a failed trial keeps its disabled trial label until closed",
+    async ({ page }) => {
+        const forecast = dayForecast(DAY, {
+            normalAt: () => 5,
+            otherAt: () => 5,
+            otherAssumption: "outage_over",
+            returnHoursAvailable: true,
+        });
+        await setupPage(page, {
+            lang: "en",
+            forecastBody: () => ({ json: forecast }),
+            returnHoursHandler: () => ({ status: 503, json: {} }),
+        });
+        await page.getByRole("button", { name: /Try another hour/ }).click();
+        await expect(
+            page.getByText(/Could not load return hours/),
+        ).toBeVisible();
+        await expect(
+            page.getByRole("button", { name: /Copy trial/ }),
+        ).toBeDisabled();
+    },
+);
+browserTest(
+    "manual forecast identity resets trial even with an unchanged stamp",
+    async ({ page }) => {
+        const forecast = dayForecast(DAY, {
+            normalAt: () => 5,
+            otherAt: () => 5,
+            otherAssumption: "outage_over",
+            returnHoursAvailable: true,
+        });
+        forecast.selection = {
+            mode: "manual",
+            rule: null,
+            forecast_id: 1,
+            options: [],
+        };
+        const excel = Promise.withResolvers<void>();
+        const requested = Promise.withResolvers<void>();
+        const { forecastCalls } = await setupPage(page, {
+            exportHandler: async () => {
+                requested.resolve();
+                await excel.promise;
+                return { status: 409, json: { code: "conflict" } };
+            },
+            lang: "en",
+            forecastBody: () => ({ json: forecast }),
+            returnHoursHandler: () => ({
+                status: 200,
+                json: { trial: trialPayload(DAY, 0, "en") },
+            }),
+        });
+        const toggle = page.getByRole("button", { name: /Try another hour/ });
+        await toggle.click();
+        await expect(
+            page.getByRole("button", { name: /Copy trial/ }),
+        ).toBeEnabled();
+        await page.clock.fastForward(100_000);
+        await page.getByRole("button", { name: "Download Excel" }).click();
+        await requested.promise;
+        forecast.selection.forecast_id = 2;
+        await page.clock.fastForward(25_000);
+        await expect(toggle).toHaveAttribute("aria-expanded", "false");
+        const count = forecastCalls.length;
+        const response = page.waitForResponse(
+            (response) => response.status() === 409,
+        );
+        excel.resolve();
+        await (await response).finished();
+        const copy = page.getByRole("button", { name: "Copy 24 hours (MWh)" });
+        await copy.click();
+        await expect(page.getByText(/Copied 24 hourly/)).toBeVisible();
+        await expect(page.getByText(/The forecast changed/)).toHaveCount(0);
+        expect(forecastCalls).toHaveLength(count);
+    },
+);
+browserTest(
+    "a missing trial quarter remains visible above a full base bar",
+    async ({ page }) => {
+        const forecast = dayForecast(DAY, {
+            normalAt: () => 5,
+            otherAt: () => 5,
+            otherAssumption: "outage_over",
+            returnHoursAvailable: true,
+        });
+        forecast.result = buildResult(DAY, () => 1, 15);
+        const trial = trialPayload(DAY, 0, "en");
+        const result = buildResult(DAY, () => 1, 15);
+        result.intervals.splice(13 * 4 + 1, 1);
+        trial.result = result;
+        await setupPage(page, {
+            lang: "en",
+            forecastBody: () => ({ json: forecast }),
+            returnHoursHandler: () => ({ status: 200, json: { trial } }),
+        });
+        await page.getByRole("button", { name: /Try another hour/ }).click();
+        const gap = page.locator(".chart-column.missing");
+        await expect(gap).toHaveCount(1);
+        expect(
+            await gap.evaluate(
+                (e) => getComputedStyle(e, "::after").backgroundImage,
+            ),
+        ).toContain("repeating-linear-gradient");
+    },
+);
+
+browserTest(
+    "an unavailable trial without a conflict leaves the base copy eligible",
+    async ({ page }) => {
+        const forecast = dayForecast(DAY, {
+            normalAt: () => 5,
+            otherAt: () => 5,
+            otherAssumption: "outage_over",
+            returnHoursAvailable: true,
+        });
+        await setupPage(page, {
+            lang: "en",
+            forecastBody: () => ({ json: forecast }),
+            returnHoursHandler: () => ({
+                status: 200,
+                json: { figure_stamp: forecast.figure_stamp, trial: null },
+            }),
+        });
+        await page.getByRole("button", { name: /Try another hour/ }).click();
+        await expect(
+            page.getByText(/Return hours are unavailable/),
+        ).toBeVisible();
+        await expect(page.getByText(/The forecast changed/)).toHaveCount(0);
+        await page.getByRole("button", { name: "Copy 24 hours (MWh)" }).click();
+        expect((await copied(page))[0]!.split("\n")[12]).toBe("5.000");
+    },
+);
+
+browserTest(
+    "a delayed base write cannot report success after Excel rejects its stamp",
+    async ({ page }) => {
+        await page.setViewportSize({ width: 390, height: 844 });
+        const forecast = dayForecast(DAY, { normalAt: () => 5 });
+        await setupPage(page, {
+            lang: "tr",
+            forecastBody: () => ({ json: forecast }),
+            exportHandler: () => ({ status: 409, json: { code: "conflict" } }),
+        });
+        await delayClipboard(page);
+        const copy = page.getByRole("button", {
+            name: "24 saati kopyala (MWh)",
+        });
+        await copy.click();
+        await page.getByRole("button", { name: "Excel indir" }).click();
+        await expect(copy).toHaveAccessibleDescription(
+            /Tahmin değişti.*Panoda önceki plan kalmış olabilir/,
+        );
+        await page.evaluate(() =>
+            (window as Window & { finish?: () => void }).finish!(),
+        );
+        await expect(copy).toBeDisabled();
+        await expect(page.getByText(/24 saatlik değer kopyalandı/)).toHaveCount(
+            0,
+        );
+        expect(await copied(page)).toHaveLength(1);
+    },
+);

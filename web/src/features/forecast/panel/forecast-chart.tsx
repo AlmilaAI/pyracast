@@ -3,598 +3,315 @@ import { useTranslations } from "next-intl";
 import { scaleDecimal } from "@/lib/format/number";
 import { useFormat } from "@/lib/format/use-format";
 import { usePlantUnits } from "@/ui/plant-units";
-import styles from "./forecast-day-view.module.css";
-import type {
-    ComparisonSeries,
-    HourlyRow,
-    StopOverlay,
-    UnifiedDayModel,
-} from "./hourly-model";
+import type { DayHour, DayView } from "./day-view";
+import { SeriesMark, type FigureNames } from "./figure-names";
+import styles from "./forecast-hours.module.css";
 import { chartScale } from "./model";
 
-function buildStepPath(
-    rows: readonly HourlyRow[],
-    seriesIndex: number,
-    scaleFactor: number,
-    top: number,
-): string {
-    let d = "";
-    let penDown = false;
-    rows.forEach((row, index) => {
-        const raw = row.comparisons[seriesIndex]?.valueMwh;
-        if (raw == null || !Number.isFinite(raw)) {
-            penDown = false;
-            return;
+type Energy = number | null | undefined;
+type Percent = (energy: Energy) => number;
+
+const NARROW_STOP = 0.18;
+
+/** The figure the bars are measured against, as a line across the hours that have it. */
+function stepPath(values: readonly Energy[], percent: Percent): string {
+    let path = "";
+    let drawn = false;
+    values.forEach((value, index) => {
+        if (value != null) {
+            const y = 100 - percent(value);
+            path += `${drawn ? "L" : "M"}${index * 10} ${y}L${(index + 1) * 10} ${y}`;
         }
-        const scaled = scaleDecimal(raw, scaleFactor as 1 | 1000);
-        const y = (1 - scaled / top) * 100;
-        const x1 = index * 10;
-        const x2 = (index + 1) * 10;
-        d += `${penDown ? "L" : "M"}${x1} ${y}L${x2} ${y}`;
-        penDown = true;
+        drawn = value != null;
     });
-    return d;
+    return path;
 }
 
-function isCoveredByStop(index: number, stops: readonly StopOverlay[]) {
-    return stops.some(
-        (stop) => index >= stop.startIndex && index < stop.endIndex,
-    );
+/** Below the line where there is one, so the block never hides what was filed. */
+function stopHeight(line: readonly Energy[], percent: Percent) {
+    const filed = line.filter((value) => value != null && value > 0);
+    return filed.length
+        ? Math.max(18, Math.min(92, Math.min(...filed.map(percent)) - 3))
+        : 55;
 }
 
-function StopOverlayBlocks({
-    stops,
-    rows,
-    lineSeriesIndex,
-    scaleFactor,
-    top,
-    totalCount,
-    narrow,
-}: {
-    stops: readonly StopOverlay[];
-    rows: readonly HourlyRow[];
-    lineSeriesIndex: number;
-    scaleFactor: 1 | 1000;
-    top: number;
-    totalCount: number;
-    narrow: boolean;
-}) {
-    if (!stops.length || totalCount === 0) return null;
-    return (
-        <>
-            {stops.map((stop) => {
-                const span = stop.endIndex - stop.startIndex;
-                const slim = narrow && span / totalCount < 0.18;
-                let heightPct = 55;
-                if (lineSeriesIndex >= 0) {
-                    const lineVals = rows
-                        .slice(stop.startIndex, stop.endIndex)
-                        .map(
-                            (row) =>
-                                row.comparisons[lineSeriesIndex]?.valueMwh ??
-                                null,
-                        )
-                        .filter((v): v is number => v != null && v > 0);
-                    if (lineVals.length) {
-                        const minScaled = scaleDecimal(
-                            Math.min(...lineVals),
-                            scaleFactor,
-                        );
-                        heightPct = Math.max(
-                            18,
-                            Math.min(92, (minScaled / top) * 100 - 3),
-                        );
-                    }
-                }
-                return (
-                    <div
-                        key={`${stop.startIndex}-${stop.endIndex}`}
-                        className={`${styles.stopBlock} ${slim ? styles.stopBlockSlim : ""}`}
-                        style={{
-                            left: `calc(${stop.startIndex} * 100% / ${totalCount} + 2px)`,
-                            width: `calc(${span} * 100% / ${totalCount} - 4px)`,
-                            height: `${heightPct}%`,
-                        }}
-                    >
-                        <span>{stop.label}</span>
-                    </div>
-                );
-            })}
-        </>
-    );
-}
-
-type QuarterBar = {
-    key: string;
-    start: string;
-    barMwh: number | null;
-    otherMwh: number | null;
-    barKind: "forecast" | "output";
-    closed: boolean;
-};
-
-function QuarterBarColumns({
-    bars,
-    primaryLabel,
-    otherName,
-    unit,
+function HourColumn({
+    hour,
+    names,
+    against,
+    line,
+    stopped,
     outlined,
     time,
-    heightPct,
-    formatEnergy,
+    percent,
 }: {
-    bars: readonly QuarterBar[];
-    primaryLabel: string;
-    otherName: string | null;
-    unit: string;
+    hour: DayHour;
+    names: FigureNames;
+    against: DayView["against"];
+    line: number;
+    stopped: boolean;
     outlined: boolean;
     time: (value: string) => string;
-    heightPct: (energy: number | null | undefined) => string;
-    formatEnergy: (value: number | null | undefined) => string;
-}) {
-    return (
-        <>
-            {bars.map((bar) => (
-                <div
-                    key={bar.key}
-                    title={
-                        otherName
-                            ? `${time(bar.start)} · ${primaryLabel}: ${formatEnergy(bar.barMwh)} ${unit} · ${otherName}: ${formatEnergy(bar.otherMwh)} ${unit}`
-                            : `${time(bar.start)} · ${primaryLabel}: ${formatEnergy(bar.barMwh)} ${unit}`
-                    }
-                    className={[
-                        "chart-column",
-                        styles.col,
-                        bar.closed && styles.colClosed,
-                        bar.barMwh == null && "missing",
-                        bar.barMwh == null && styles.colMissing,
-                    ]
-                        .filter(Boolean)
-                        .join(" ")}
-                >
-                    <div
-                        className={[
-                            styles.bar,
-                            bar.barKind === "output" && styles.barOutput,
-                            outlined &&
-                                bar.barKind !== "output" &&
-                                (bar.barMwh ?? 0) > 0 &&
-                                styles.barOutlined,
-                        ]
-                            .filter(Boolean)
-                            .join(" ")}
-                        style={{ height: heightPct(bar.barMwh) }}
-                    />
-                    {otherName && bar.otherMwh != null && (
-                        <div
-                            className={styles.barOther}
-                            style={{ height: heightPct(bar.otherMwh) }}
-                        />
-                    )}
-                </div>
-            ))}
-        </>
-    );
-}
-
-function HourlyBarColumns({
-    model,
-    otherName,
-    lineDataIndex,
-    unit,
-    outlined,
-    time,
-    heightPct,
-    format,
-    units,
-    t,
-}: {
-    model: UnifiedDayModel;
-    otherName: string | null;
-    lineDataIndex: number;
-    unit: string;
-    outlined: boolean;
-    time: (value: string) => string;
-    heightPct: (energy: number | null | undefined) => string;
-    format: ReturnType<typeof useFormat>;
-    units: ReturnType<typeof usePlantUnits>;
-    t: ReturnType<typeof useTranslations<"Forecast">>;
-}) {
-    const { rows, activeComparisons, stops } = model;
-    return (
-        <>
-            {rows.map((row, index) => {
-                const compCell =
-                    lineDataIndex >= 0
-                        ? row.comparisons[lineDataIndex]
-                        : undefined;
-                const planVal = compCell?.valueMwh ?? null;
-                const barVal = row.barMwh;
-                const showMiss =
-                    Boolean(compCell?.actionable) &&
-                    planVal != null &&
-                    barVal != null &&
-                    planVal > barVal &&
-                    !isCoveredByStop(index, stops);
-
-                const parts = [
-                    `${time(row.start)} · ${row.barKind === "output" ? t("output") : model.primaryLabel} ${format.hourly(barVal, units)}`,
-                ];
-                if (row.barProvisional) {
-                    parts.push(t("provisionalOutput"));
-                }
-                for (const comp of activeComparisons) {
-                    const idx = model.comparisons.findIndex(
-                        (c) => c.id === comp.id,
-                    );
-                    const cell = row.comparisons[idx];
-                    if (cell) {
-                        parts.push(
-                            `${comp.columnLabel} ${format.hourly(cell.valueMwh, units)}, ${t("difference")} ${format.signedHourly(cell.deltaMwh, units)}`,
-                        );
-                    }
-                }
-                if (otherName) {
-                    parts.push(
-                        `${otherName} ${format.hourly(row.otherMwh, units)}`,
-                    );
-                }
-
-                return (
-                    <div
-                        key={row.key}
-                        title={`${parts.join(" · ")} ${unit}`}
-                        className={[
-                            "chart-column",
-                            styles.col,
-                            row.closed && styles.colClosed,
-                            barVal == null && "missing",
-                            barVal == null && styles.colMissing,
-                        ]
-                            .filter(Boolean)
-                            .join(" ")}
-                    >
-                        {showMiss && (
-                            <span
-                                className={styles.missFill}
-                                style={{
-                                    bottom: heightPct(barVal),
-                                    height: heightPct(planVal - barVal),
-                                }}
-                                aria-hidden="true"
-                            />
-                        )}
-                        <div
-                            className={[
-                                styles.bar,
-                                row.barKind === "output" && styles.barOutput,
-                                outlined &&
-                                    row.barKind !== "output" &&
-                                    (barVal ?? 0) > 0 &&
-                                    styles.barOutlined,
-                            ]
-                                .filter(Boolean)
-                                .join(" ")}
-                            style={{ height: heightPct(barVal) }}
-                        />
-                        {otherName && row.otherMwh != null && (
-                            <div
-                                className={styles.barOther}
-                                style={{
-                                    height: heightPct(row.otherMwh),
-                                }}
-                            />
-                        )}
-                    </div>
-                );
-            })}
-        </>
-    );
-}
-
-function ChartLegend({
-    model,
-    otherName,
-}: {
-    model: UnifiedDayModel;
-    otherName: string | null;
+    percent: Percent;
 }) {
     const t = useTranslations("Forecast");
-    if (!otherName && !model.hasTodayOutputBars) return null;
+    const format = useFormat();
+    const units = usePlantUnits();
+    const { bar, other } = hour;
+    const isOutput = bar.kind === "output";
+    const filed = hour.against[line];
+    const short =
+        filed?.act &&
+        !stopped &&
+        filed.value != null &&
+        bar.value != null &&
+        filed.value > bar.value
+            ? percent(filed.value) - percent(bar.value)
+            : 0;
+    const title = [
+        `${time(hour.start)} · ${isOutput ? names.name("output") : names.primary} ${format.hourly(bar.value, units)}`,
+        ...(bar.provisional ? [t("provisionalOutput")] : []),
+        ...against.map(({ kind }, index) => {
+            const { value, delta } = hour.against[index]!;
+            return `${names.column(kind)} ${format.hourly(value, units)}, ${t("difference")} ${format.signedHourly(delta, units)}`;
+        }),
+        ...(names.other
+            ? [`${names.other} ${format.hourly(other, units)}`]
+            : []),
+    ].join(" · ");
     return (
-        <div className={`${styles.chartLegend} chart-legend`}>
-            {model.hasTodayOutputBars && (
-                <span className={styles.chartLegendItem}>
-                    <i
-                        className={`${styles.swatch} ${styles.swatchOutput}`}
-                        aria-hidden="true"
-                    />
-                    {model.hasProvisionalOutput
-                        ? `${t("output")} (${t("provisionalOutput")})`
-                        : t("output")}
-                </span>
-            )}
-            <span className={styles.chartLegendItem}>
-                <i
-                    className={`${styles.swatch} ${styles.swatchForecast}`}
+        <div
+            title={`${title} ${units.energy}`}
+            className={[
+                "chart-column",
+                styles.column,
+                hour.closed && styles.closed,
+                (bar.value == null || hour.gap) && `missing ${styles.missing}`,
+            ]
+                .filter(Boolean)
+                .join(" ")}
+        >
+            {short > 0 && (
+                <span
+                    className={styles.short}
+                    style={{
+                        bottom: `${percent(bar.value)}%`,
+                        height: `${short}%`,
+                    }}
                     aria-hidden="true"
                 />
-                {model.primaryLabel}
-            </span>
-            {otherName && (
-                <span className={styles.chartLegendItem}>
-                    <i
-                        className={`${styles.swatch} ${styles.swatchOther}`}
-                        aria-hidden="true"
-                    />
-                    {otherName}
-                </span>
+            )}
+            <div
+                className={[
+                    styles.bar,
+                    isOutput
+                        ? styles.output
+                        : outlined && (bar.value ?? 0) > 0 && styles.outlined,
+                ]
+                    .filter(Boolean)
+                    .join(" ")}
+                style={{ height: `${percent(bar.value)}%` }}
+            />
+            {other != null && (
+                <div
+                    className={styles.other}
+                    style={{ height: `${percent(other)}%` }}
+                />
             )}
         </div>
     );
 }
 
-function chartLayoutData(
-    model: UnifiedDayModel,
-    scale: 1 | 1000,
-): {
-    lineComp: ComparisonSeries | null;
-    lineDataIndex: number;
-    quarterBars: QuarterBar[];
-    useQuarterBars: boolean;
-    top: number;
-    values: number[];
-    decimals: number;
-} {
-    const { rows, activeComparisons } = model;
-    const lineCompIndex = activeComparisons.findIndex(
-        (item) => item.lineStyle !== "none",
+function ChartKey({ view, names }: { view: DayView; names: FigureNames }) {
+    const t = useTranslations("Forecast");
+    const { hours } = view;
+    const produced =
+        view.primary === "forecast"
+            ? hours.filter(({ bar }) => bar.kind === "output")
+            : [];
+    const gap = hours.find((hour) => hour.gap)?.gap;
+    return (
+        <>
+            {(produced.length > 0 || names.other) && (
+                <div className={`${styles.key} chart-legend`}>
+                    {produced.length > 0 && (
+                        <span>
+                            <SeriesMark mark="output" />
+                            {produced.some(({ bar }) => bar.provisional)
+                                ? `${names.name("output")} (${t("provisionalOutput")})`
+                                : names.name("output")}
+                        </span>
+                    )}
+                    <span>
+                        <SeriesMark mark="forecast" />
+                        {names.primary}
+                    </span>
+                    {names.other && (
+                        <span>
+                            <SeriesMark mark="other" />
+                            {names.other}
+                        </span>
+                    )}
+                </div>
+            )}
+            {gap && (
+                <div className={styles.key}>
+                    <span>
+                        <i className={styles.gapMark} aria-hidden="true" />
+                        {t(
+                            gap === "trial"
+                                ? "missingTrial"
+                                : "missingForecast",
+                        )}
+                    </span>
+                </div>
+            )}
+        </>
     );
-    const lineComp: ComparisonSeries | null =
-        lineCompIndex >= 0 ? (activeComparisons[lineCompIndex] ?? null) : null;
-    const lineDataIndex = lineComp
-        ? model.comparisons.findIndex((item) => item.id === lineComp.id)
-        : -1;
-    const shown = (energy: number | null | undefined) =>
-        scaleDecimal(energy ?? 0, scale);
-    const quarterBars: QuarterBar[] = model.isQuarter
-        ? rows.flatMap((row) =>
-              (row.quarters ?? []).map((q) => ({
-                  key: `${q.start}|${q.end}`,
-                  start: q.start,
-                  barMwh: q.energy_mwh ?? null,
-                  otherMwh: q.other_energy_mwh ?? null,
-                  barKind: row.barKind,
-                  closed: row.closed,
-              })),
-          )
-        : [];
-    const useQuarterBars = model.isQuarter && quarterBars.length > 0;
-    const peak = Math.max(
-        0,
-        ...(useQuarterBars
-            ? quarterBars.flatMap((q) => [shown(q.barMwh), shown(q.otherMwh)])
-            : rows.flatMap((row) => [
-                  shown(row.barMwh),
-                  shown(row.otherMwh),
-                  ...(lineDataIndex >= 0
-                      ? [shown(row.comparisons[lineDataIndex]?.valueMwh)]
-                      : []),
-              ])),
-    );
-    const { top, values, decimals } = chartScale(peak);
-    return {
-        lineComp,
-        lineDataIndex,
-        quarterBars,
-        useQuarterBars,
-        top,
-        values,
-        decimals,
-    };
 }
 
+/** The hours of the day as bars; quarters stay in the table. */
 export function ForecastChart({
-    model,
-    otherName,
+    view,
+    names,
     time,
     timezone,
-    wideAligned = false,
+    aligned,
 }: {
-    model: UnifiedDayModel;
-    otherName: string | null;
+    view: DayView;
+    names: FigureNames;
     time: (value: string) => string;
     timezone: string;
-    wideAligned?: boolean;
+    /** Whether the columns stand above those of the table. */
+    aligned: boolean;
 }) {
     const t = useTranslations("Forecast");
     const format = useFormat();
     const units = usePlantUnits();
-    const unit = units.energy;
-    const { rows, stops, firstOpenIndex, mode } = model;
-    if (!rows.length) return null;
-
-    const outlined = mode === "retrospective";
-    const {
-        lineComp,
-        lineDataIndex,
-        quarterBars,
-        useQuarterBars,
-        top,
-        values,
-        decimals,
-    } = chartLayoutData(model, units.scale);
-    const heightPct = (energy: number | null | undefined) =>
-        `${Math.max(0, Math.min(100, (scaleDecimal(energy ?? 0, units.scale) / top) * 100))}%`;
-    const stepPath =
-        !useQuarterBars && lineComp && lineDataIndex >= 0
-            ? buildStepPath(rows, lineDataIndex, units.scale, top)
-            : "";
-    const title = t(
-        useQuarterBars ? "quarter_production" : "hourly_production",
-        { unit },
+    const { hours, against, stops, firstOpen } = view;
+    const line = against.findIndex((figure) => figure.line);
+    const lineValues = hours.map((hour) => hour.against[line]?.value);
+    const { top, values, decimals } = chartScale(
+        scaleDecimal(
+            Math.max(
+                0,
+                ...hours.flatMap((hour, index) => [
+                    hour.bar.value ?? 0,
+                    hour.other ?? 0,
+                    lineValues[index] ?? 0,
+                ]),
+            ),
+            units.scale,
+        ),
     );
-    const count = useQuarterBars ? quarterBars.length : rows.length;
-    const gridTemplate = wideAligned
-        ? `136px repeat(${count}, minmax(0, 1fr)) 92px`
-        : `38px repeat(${count}, minmax(0, 1fr))`;
-    const hourGridTemplate = wideAligned
-        ? `136px repeat(${rows.length}, minmax(0, 1fr)) 92px`
-        : `38px repeat(${rows.length}, minmax(0, 1fr))`;
-
+    const percent: Percent = (energy) =>
+        Math.min(100, (scaleDecimal(energy ?? 0, units.scale) / top) * 100);
+    const path = line < 0 ? "" : stepPath(lineValues, percent);
+    const columns = {
+        gridTemplateColumns: aligned
+            ? `136px repeat(${hours.length}, minmax(0, 1fr)) 92px`
+            : `38px repeat(${hours.length}, minmax(0, 1fr))`,
+    };
     return (
-        <div className={styles.chartSection}>
-            <ChartLegend model={model} otherName={otherName} />
-
-            {firstOpenIndex != null && (
-                <div
-                    className={styles.openBracketRow}
-                    style={{ gridTemplateColumns: hourGridTemplate }}
-                >
-                    <div />
-                    {firstOpenIndex > 0 && (
-                        <div
-                            style={{ gridColumn: `2 / span ${firstOpenIndex}` }}
-                        />
-                    )}
+        <div className={styles.chart}>
+            <ChartKey view={view} names={names} />
+            {firstOpen != null && (
+                <div className={styles.openRow} style={columns}>
                     <div
-                        className={styles.openBracket}
+                        className={styles.open}
                         style={{
-                            gridColumn: `${2 + firstOpenIndex} / ${2 + rows.length}`,
+                            gridColumn: `${2 + firstOpen} / ${2 + hours.length}`,
                         }}
                     >
                         {t("kgupEditable")}
                     </div>
-                    {wideAligned && <div />}
                 </div>
             )}
-
-            <div
-                className={styles.plotRow}
-                style={{ gridTemplateColumns: gridTemplate }}
-            >
+            <div className={styles.plotRow} style={columns}>
                 <div
-                    className={`${styles.yAxis} chart-values`}
+                    className={`${styles.scale} chart-values`}
                     aria-hidden="true"
                 >
-                    {values.toReversed().map((val) => (
-                        <span key={val}>
-                            {format.summary(val, {
+                    {values.toReversed().map((value) => (
+                        <span key={value}>
+                            {format.summary(value, {
                                 scale: 1,
                                 summary_decimals: decimals,
                             })}
                         </span>
                     ))}
-                    <div className={styles.yAxisSpacer}>0</div>
+                    <div>0</div>
                 </div>
-
                 <div
                     className={[
                         "chart",
-                        outlined && "outlined",
-                        useQuarterBars && "quarter",
                         styles.plot,
-                        !wideAligned && styles.plotNarrow,
+                        view.calculatedAfterwards && "outlined",
+                        !aligned && styles.narrow,
                     ]
                         .filter(Boolean)
                         .join(" ")}
                     style={{
-                        gridColumn: `2 / ${2 + count}`,
-                        gridTemplateColumns: `repeat(${count}, minmax(0, 1fr))`,
+                        gridColumn: `2 / ${2 + hours.length}`,
+                        gridTemplateColumns: `repeat(${hours.length}, minmax(0, 1fr))`,
                         backgroundSize: `100% ${100 / Math.max(1, values.length)}%`,
                     }}
                     role="img"
-                    aria-label={title}
+                    aria-label={t("hourly_production", { unit: units.energy })}
                 >
-                    {useQuarterBars ? (
-                        <QuarterBarColumns
-                            bars={quarterBars}
-                            primaryLabel={model.primaryLabel}
-                            otherName={otherName}
-                            unit={unit}
-                            outlined={outlined}
+                    {hours.map((hour, index) => (
+                        <HourColumn
+                            key={hour.start}
+                            hour={hour}
+                            names={names}
+                            against={against}
+                            line={line}
+                            stopped={stops.some(
+                                ({ from, to }) => index >= from && index < to,
+                            )}
+                            outlined={view.calculatedAfterwards}
                             time={time}
-                            heightPct={heightPct}
-                            formatEnergy={(v) => format.hourly(v, units)}
+                            percent={percent}
                         />
-                    ) : (
-                        <HourlyBarColumns
-                            model={model}
-                            otherName={otherName}
-                            lineDataIndex={lineDataIndex}
-                            unit={unit}
-                            outlined={outlined}
-                            time={time}
-                            heightPct={heightPct}
-                            format={format}
-                            units={units}
-                            t={t}
-                        />
-                    )}
-
-                    <StopOverlayBlocks
-                        stops={stops}
-                        rows={rows}
-                        lineSeriesIndex={lineDataIndex}
-                        scaleFactor={units.scale}
-                        top={top}
-                        totalCount={rows.length}
-                        narrow={!wideAligned}
-                    />
-
-                    {stepPath && (
+                    ))}
+                    {stops.map(({ from, to }) => (
+                        <div
+                            key={`${from}-${to}`}
+                            className={`${styles.stop} ${!aligned && (to - from) / hours.length < NARROW_STOP ? styles.slim : ""}`}
+                            style={{
+                                left: `calc(${(from / hours.length) * 100}% + 2px)`,
+                                width: `calc(${((to - from) / hours.length) * 100}% - 4px)`,
+                                height: `${stopHeight(lineValues.slice(from, to), percent)}%`,
+                            }}
+                        >
+                            <span>{t("outageShort")}</span>
+                        </div>
+                    ))}
+                    {path && (
                         <svg
-                            className={styles.stepSvg}
-                            viewBox={`0 0 ${count * 10} 100`}
+                            className={styles.line}
+                            viewBox={`0 0 ${hours.length * 10} 100`}
                             preserveAspectRatio="none"
                             aria-hidden="true"
                         >
-                            <path
-                                d={stepPath}
-                                fill="none"
-                                stroke="var(--white)"
-                                strokeWidth="5"
-                                vectorEffect="non-scaling-stroke"
-                            />
-                            <path
-                                d={stepPath}
-                                fill="none"
-                                stroke="var(--forest)"
-                                strokeWidth="2"
-                                strokeDasharray={
-                                    lineComp?.lineStyle === "dashed"
-                                        ? "5 3"
-                                        : undefined
-                                }
-                                vectorEffect="non-scaling-stroke"
-                            />
+                            <path d={path} />
+                            <path d={path} data-line={against[line]!.line} />
                         </svg>
                     )}
                 </div>
-
-                {wideAligned && <div />}
             </div>
-
-            {!wideAligned && (
+            {!aligned && (
                 <div
-                    className={styles.narrowAxis}
-                    style={{ gridTemplateColumns: hourGridTemplate }}
+                    className={styles.hours}
+                    style={columns}
                     aria-hidden="true"
                 >
-                    <div />
-                    {rows.map((row) => {
-                        const hh = format
-                            .clock(row.start, timezone)
-                            .slice(0, 2);
-                        return (
-                            <div
-                                key={row.key}
-                                className={`${styles.narrowTick} ${row.closed ? styles.narrowTickClosed : ""}`}
-                            >
-                                {hh}
-                            </div>
-                        );
-                    })}
+                    <span />
+                    {hours.map(({ start }) => (
+                        <span key={start}>
+                            {format.clock(start, timezone).slice(0, 2)}
+                        </span>
+                    ))}
                 </div>
             )}
         </div>

@@ -303,6 +303,7 @@ def plant_outlook(
             )
             outlook.update(
                 _plant_identity(plant),
+                answered_at=now,
                 forecast_basis=forecast_basis(chosen) if forecast_basis else None,
                 forecast_update=_forecast_update_payload(
                     plant,
@@ -512,6 +513,7 @@ def _closed_day(
     return {
         **missing_forecast(plant, target_date, now),
         **_plant_identity(plant),
+        "answered_at": now,
         "forecasts_off_since": forecasts_off_since(plant.region, now),
         "forecast_basis": None,
         "forecast_update": NO_FORECAST_UPDATE,
