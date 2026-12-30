@@ -59,6 +59,65 @@ test("signup entry opens registration with public information links", async ({
     ).toBeVisible();
 });
 
+test("signup steps distinguish licensed EIC from unlicensed Excel/CSV and omit school from Microsoft hint", async ({
+    page,
+}) => {
+    for (const viewport of [
+        { width: 390, height: 844 },
+        { width: 1440, height: 900 },
+    ]) {
+        await page.setViewportSize(viewport);
+        for (const [lang, expectedStep, forbidden, expectedHint] of [
+            [
+                "tr",
+                /Lisanslı santrallerde EIC kodunu bağlayın; lisanssızda saatlik üretim veya şebekeye verilen enerjiyi Excel ya da CSV olarak yükleyin/,
+                /okul/i,
+                "Outlook, Microsoft 365 veya iş hesabınızı kullanın.",
+            ],
+            [
+                "en",
+                /Link an EIC code for licensed plants, or upload hourly production or grid-export readings in Excel or CSV for unlicensed plants/,
+                /school/i,
+                "Use your Outlook, Microsoft 365 or work account.",
+            ],
+        ] as const) {
+            await mockApi(page, { anonymous: true });
+            await page.route("**/api/session/", (route) =>
+                route.fulfill({
+                    json: { authenticated: false, language: lang },
+                }),
+            );
+            await page.route("**/api/auth/browser/v1/config", (route) =>
+                route.fulfill({
+                    json: {
+                        status: 200,
+                        data: {
+                            socialaccount: {
+                                providers: [
+                                    { id: "google" },
+                                    { id: "microsoft" },
+                                ],
+                            },
+                        },
+                    },
+                }),
+            );
+            await page.goto(`/app/?signup=1&language=${lang}`);
+            await expect(page.locator("main")).toContainText(expectedStep);
+            await expect(page.locator("main")).toContainText(expectedHint);
+            await expect(page.locator("main")).not.toContainText(forbidden);
+            expect(
+                await page.evaluate(
+                    () =>
+                        document.documentElement.scrollWidth <=
+                        window.innerWidth,
+                ),
+                `${lang} signup overflow at ${viewport.width}px`,
+            ).toBe(true);
+        }
+    }
+});
+
 for (const [flow, title] of [
     ["verify_email", "Verify your email"],
     ["mfa_authenticate", "Two-step verification"],

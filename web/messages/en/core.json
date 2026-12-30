@@ -28,7 +28,7 @@
             "step1": "Confirm your account",
             "step2": "Add your plant",
             "step3": "You can upload your production file while the plant is under review",
-            "step4": "Upload production data or link a market code; the first forecast opens once production and weather data are ready"
+            "step4": "Link an EIC code for licensed plants, or upload hourly production or grid-export readings in Excel or CSV for unlicensed plants; the first forecast opens once data and weather are ready"
         },
         "access": "Account access",
         "signIn": "Sign in",
@@ -423,7 +423,7 @@
             "google": "Connect Google",
             "microsoft": "Connect Microsoft"
         },
-        "microsoftHint": "Use your Outlook, Microsoft 365, work or school account.",
+        "microsoftHint": "Use your Outlook, Microsoft 365 or work account.",
         "emailDivider": "or with email",
         "providersUnread": "Other ways to sign in could not be loaded. Trying again.",
         "completeSignup": "Complete your account",
