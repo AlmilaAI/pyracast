@@ -65,8 +65,12 @@ def write_snapshot(file: Path) -> None:
         "decisions": [public_decision(e) for e in reversed(active(entries))],
     }
     data["checksum"] = _checksum(data["decisions"])
+    replace_file(file, json.dumps(data, ensure_ascii=False).encode())
+
+
+def replace_file(file: Path, content: bytes) -> None:
     with NamedTemporaryFile(dir=file.parent, delete_on_close=False) as stream:
-        stream.write(json.dumps(data, ensure_ascii=False).encode())
+        stream.write(content)
         stream.flush()
         os.fsync(stream.fileno())
         temp = Path(stream.name)
