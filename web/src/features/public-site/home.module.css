@@ -537,6 +537,22 @@
 .vision p {
     margin-top: var(--space-4);
 }
+@media (max-width: 1360px) {
+    .mnt button {
+        display: inline-flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: flex-start;
+        padding-block: var(--space-1-5);
+        line-height: 1.15;
+    }
+    .mnt:not(:has([data-lead])) button {
+        justify-content: center;
+    }
+    .mnt [data-lead] {
+        margin-inline-start: 0;
+    }
+}
 @media (max-width: 1160px) {
     .row {
         column-gap: 2%;
@@ -566,20 +582,6 @@
     .mk,
     .sun {
         font-size: 0.75rem;
-    }
-    .mnt button {
-        display: inline-flex;
-        flex-direction: column;
-        align-items: center;
-        justify-content: flex-start;
-        padding-block: var(--space-1-5);
-        line-height: 1.15;
-    }
-    .mnt:not(:has([data-lead])) button {
-        justify-content: center;
-    }
-    .mnt [data-lead] {
-        margin-inline-start: 0;
     }
 }
 @media (max-width: 900px) {

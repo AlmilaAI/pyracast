@@ -2718,3 +2718,72 @@ test("320px phone keeps province retry visible without overlapping mount buttons
     );
     await checkNoOverlap("320px retry live night");
 });
+
+test("1240px evening preview keeps all four timeline labels separated with shared mount baseline and single-line MWh", async ({
+    page,
+}) => {
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await page.setExtraHTTPHeaders({
+        "cf-ipcountry": "TR",
+        "cf-ipcity": "Kahramanmaras",
+    });
+    await page.clock.setFixedTime(new Date("2026-12-29T18:30:00Z"));
+    await page.setViewportSize({ width: 1240, height: 900 });
+    await page.goto("/tr/");
+    await expect(page.locator('[data-page="home"]')).toHaveAttribute(
+        "data-solar-ready",
+        "",
+    );
+    await page.evaluate(() => document.fonts.ready);
+
+    const strip = page.locator("[data-solar-strip]");
+    const metrics = await strip.evaluate((root) => {
+        const axis = root.querySelector("input[type='range']")!.parentElement!;
+        const labels = [
+            ...axis.children[0]!.children,
+            ...axis.children[1]!.children,
+        ]
+            .map((el) => ({
+                text: el.textContent?.trim() ?? "",
+                rect: el.getBoundingClientRect(),
+            }))
+            .sort((a, b) => a.rect.left - b.rect.left);
+        const buttons = root.querySelectorAll<HTMLButtonElement>(
+            "[data-solar-mount] button",
+        );
+        const [tBtn, fBtn] = [buttons[0]!, buttons[1]!];
+        const lineBottom = (btn: HTMLButtonElement) => {
+            const range = document.createRange();
+            range.selectNodeContents(btn.querySelector("[data-name]")!);
+            return range.getBoundingClientRect().bottom;
+        };
+        const figRange = document.createRange();
+        figRange.selectNodeContents(root.querySelector("strong .figure")!);
+        return {
+            labelCount: labels.length,
+            gaps: labels.slice(1).map((cur, i) => ({
+                pair: `${labels[i]!.text} -> ${cur.text}`,
+                gap: cur.rect.left - labels[i]!.rect.right,
+            })),
+            heightDiff: Math.abs(
+                tBtn.getBoundingClientRect().height -
+                    fBtn.getBoundingClientRect().height,
+            ),
+            baselineDiff: Math.abs(lineBottom(tBtn) - lineBottom(fBtn)),
+            figLines: figRange.getClientRects().length,
+        };
+    });
+
+    expect(metrics.labelCount).toBe(4);
+    for (const { pair, gap } of metrics.gaps) {
+        expect(gap, `1240px gap (${pair})`).toBeGreaterThanOrEqual(4);
+    }
+    expect(metrics.heightDiff, "1240px same button height").toBeLessThanOrEqual(
+        0.5,
+    );
+    expect(
+        metrics.baselineDiff,
+        "1240px shared mount baseline",
+    ).toBeLessThanOrEqual(0.5);
+    expect(metrics.figLines, "1240px single-line MWh").toBe(1);
+});
