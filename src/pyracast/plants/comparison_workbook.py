@@ -13,6 +13,7 @@ from pyracast.plants.performance import (
     ComparisonResult,
     LeftOutCause,
 )
+from pyracast.plants.plan_comparison import SHARE_QUANTUM, rounded_decimal
 from pyracast.plants.report_identity import (
     ReportIdentity,
     export_stem,
@@ -48,6 +49,16 @@ def comparison_filename(data: ComparisonResult) -> str:
 
 def _scaled_decimal(units: DisplayUnits, value: Decimal | None, *, decimals: int) -> CellValue:
     return number(units.scale_decimal_mwh(value), decimals=decimals)
+
+
+def _share_label(name: str) -> str:
+    return f"{name} {_('Error / production')} (%)"
+
+
+def _percentage(value: Decimal | None) -> CellValue:
+    return number(
+        None if value is None else rounded_decimal(value, quantum=SHARE_QUANTUM) * 100, decimals=1
+    )
 
 
 def _forecast_time(day_row: ComparedDay, zone: ZoneInfo) -> CellValue:
@@ -149,8 +160,6 @@ def _about_facts(
 ) -> tuple[FactRow, ...]:
     identity = _identity(data)
     decimals = units.summary_decimals
-    every_plan_copied = 0 < data.copied_plan_days == data.compared_days
-    forecast_name = _("Pyracast and first KGÜP") if every_plan_copied else "Pyracast"
     rows: list[FactRow] = [
         FactRow(_("Workspace"), text(identity.workspace_label)),
         FactRow(_("Plant"), text(identity.plant_label)),
@@ -165,24 +174,22 @@ def _about_facts(
         *([FactRow(_("Forecast time"), text(data.forecast_time))] if data.forecast_time else []),
         FactRow(_("Coverage"), text(_coverage_label(data, is_quarter=is_quarter))),
         FactRow(
-            _error_total_label(forecast_name, units, is_quarter=is_quarter),
+            _error_total_label("Pyracast", units, is_quarter=is_quarter),
             _scaled_decimal(units, data.forecast_error_total_mwh, decimals=decimals),
         ),
         FactRow(
-            _error_average_label(forecast_name, units, is_quarter=is_quarter),
+            _error_average_label("Pyracast", units, is_quarter=is_quarter),
             _scaled_decimal(units, data.forecast_error_average_mwh, decimals=decimals),
         ),
+        FactRow(_share_label("Pyracast"), _percentage(data.forecast_error_share)),
     ]
-    if data.plan_state != "none" and not every_plan_copied:
+    if data.plan_state != "none":
         if data.plan_state == "late":
             plan_total: CellValue = text(_("After 15:30"))
             plan_average: CellValue = text(_("After 15:30"))
-        elif data.plan_state == "paired":
+        else:
             plan_total = _scaled_decimal(units, data.plan_error_total_mwh, decimals=decimals)
             plan_average = _scaled_decimal(units, data.plan_error_average_mwh, decimals=decimals)
-        else:
-            plan_total = number(None)
-            plan_average = number(None)
         rows.extend(
             (
                 FactRow(
@@ -193,6 +200,7 @@ def _about_facts(
                     _error_average_label(_("First KGÜP"), units, is_quarter=is_quarter),
                     plan_average,
                 ),
+                FactRow(_share_label(_("First KGÜP")), _percentage(data.plan_error_share)),
             )
         )
     rows.append(
@@ -235,13 +243,22 @@ def _what_is_counted(
 
 def _plan_text(data: ComparisonResult) -> str:
     first_version = _("The first version filed for the day")
-    if not 0 < data.copied_plan_days < data.compared_days:
+    if not data.copied_plan_days:
         return first_version
-    copied = _("the same as the Pyracast forecast on %(copied)d of %(days)d days") % {
-        "copied": data.copied_plan_days,
-        "days": data.compared_days,
-    }
-    return f"{first_version}; {copied}"
+    if data.compared_days == 1:
+        copied = _(
+            "Rounded to the precision of the filed plan, "
+            "the Pyracast forecast matches KGÜP on the only day compared."
+        )
+    else:
+        copied = _(
+            "Rounded to the precision of the filed plan, "
+            "the Pyracast forecast matches KGÜP on %(copied)d of %(days)d days."
+        ) % {
+            "copied": data.copied_plan_days,
+            "days": data.compared_days,
+        }
+    return f"{first_version}. {copied}"
 
 
 def _left_out_text(data: ComparisonResult, *, is_quarter: bool) -> str:
@@ -292,6 +309,12 @@ def _day_columns(
             decimals=decimals,
         ),
         *plan_column,
+        Column(_share_label("Pyracast"), ColumnKind.NUMBER, decimals=1),
+        *(
+            (Column(_share_label("KGÜP"), ColumnKind.NUMBER, decimals=1),)
+            if show_plan_columns
+            else ()
+        ),
         Column(_("Provisional"), ColumnKind.TEXT),
         Column(_("Status"), ColumnKind.TEXT),
     )
@@ -316,10 +339,12 @@ def _day_rows(
             day(day_row.date),
             _forecast_time(day_row, zone),
             *update_cell,
-            integer(day_row.compared_intervals),
+            integer(day_row.score_intervals),
             _scaled_decimal(units, day_row.compared_production_mwh, decimals=decimals),
             _scaled_decimal(units, day_row.forecast_error_total_mwh, decimals=decimals),
             *plan_cell,
+            _percentage(day_row.forecast_error_share),
+            *((_percentage(day_row.plan_error_share),) if show_plan_columns else ()),
             text(_("Yes") if day_row.provisional_production != "none" else None),
             text(
                 " · ".join(
@@ -334,7 +359,7 @@ def _day_rows(
                             if day_row.forecast_update_state and day_row.compared_intervals
                             else None,
                             _("Outage") if any(h.outage for h in day_row.hours) else None,
-                            _("Same")
+                            _("Match after rounding to KGÜP precision")
                             if day_row.plan_is_compared_forecast
                             else _reason_label(day_row.reason),
                         ),
@@ -391,9 +416,7 @@ def _interval_rows(
             plan_cells: tuple[CellValue, ...] = (
                 (
                     _scaled_decimal(units, hour.planned_energy_mwh, decimals=decimals),
-                    _scaled_decimal(units, hour.plan_error_mwh, decimals=decimals)
-                    if hour.scored
-                    else number(None),
+                    _scaled_decimal(units, hour.plan_error_mwh, decimals=decimals),
                 )
                 if show_plan_columns
                 else ()

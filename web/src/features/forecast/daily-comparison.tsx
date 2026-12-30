@@ -7,8 +7,6 @@ import {
     useSyncExternalStore,
 } from "react";
 import type { PlantScope } from "@/lib/api";
-import { useFormat } from "@/lib/format/use-format";
-import { usePlantUnits } from "@/ui/plant-units";
 import { ScrollRegion } from "@/ui/scroll-region";
 import { ComparisonDate } from "./comparison-date";
 import {
@@ -16,12 +14,8 @@ import {
     ComparisonUpdate,
     useComparisonReason,
 } from "./comparison-day";
-import {
-    planIsComparedForecast,
-    type ComparisonDayData,
-    type Performance,
-} from "./comparison-figures";
-import { MissingCell } from "./comparison-scores";
+import { type ComparisonDayData, type Performance } from "./comparison-figures";
+import { ShareCells } from "./comparison-scores";
 
 const PAGE_SIZE = 30;
 const SPLIT_VIEW_QUERY = "(min-width: 1200px)";
@@ -62,8 +56,6 @@ export function DailyComparison({
     onCloseDay: () => void;
 }) {
     const t = useTranslations("ForecastPerformance");
-    const format = useFormat();
-    const units = usePlantUnits();
     const reason = useComparisonReason();
     const tableId = useId();
     const heading = useRef<HTMLHeadingElement>(null);
@@ -80,6 +72,7 @@ export function DailyComparison({
         isSplit,
         SERVER_FALSE,
     );
+    const showPlan = data.plan_state !== "none";
     const days = data.days.toReversed();
     const openableDays = days.filter((day) => day.hours.length > 0);
     const explicitSelected = selectedDay
@@ -87,7 +80,9 @@ export function DailyComparison({
         : undefined;
     const selected =
         explicitSelected ??
-        openableDays.find((day) => day.compared_intervals > 0) ??
+        openableDays.find(
+            (day) => day.compared_intervals > 0 || day.score_intervals > 0,
+        ) ??
         openableDays[0];
     const detailPresented = splitView || explicitSelected != null;
     const openableIndex = selected ? openableDays.indexOf(selected) : -1;
@@ -120,18 +115,13 @@ export function DailyComparison({
         }
     }, [selectedDay, page]);
 
-    const showPlanColumns =
-        data.plan_state === "paired" || data.plan_state === "missing";
     const firstDay = days[0];
     const includeYear =
         firstDay != null &&
         days.length > 1 &&
         days.some(({ date }) => date.slice(0, 4) !== firstDay.date.slice(0, 4));
     const quarterly = data.comparison_interval_minutes === 15;
-    const label = t(
-        quarterly ? "average_quarter_error" : "average_hourly_error",
-        { unit: units.energy },
-    );
+    const label = t("error_share");
 
     function choose(day: string, focusHeading = true) {
         lastClosed.current = null;
@@ -162,7 +152,7 @@ export function DailyComparison({
     }
 
     function comparedPart(day: ComparisonDayData) {
-        const compared = day.compared_intervals;
+        const compared = day.score_intervals ?? day.compared_intervals;
         const total = day.hours.length;
         if (compared === 0 || compared >= total) return undefined;
         return t(quarterly ? "compared_quarters" : "compared_hours", {
@@ -172,39 +162,14 @@ export function DailyComparison({
     }
 
     function rowCells(day: ComparisonDayData) {
-        if (day.compared_intervals === 0) {
+        if (!(day.score_intervals ?? day.compared_intervals)) {
             return (
-                <td colSpan={showPlanColumns ? 2 : 1} className="fine">
+                <td colSpan={showPlan ? 2 : 1} className="fine">
                     {reason(day.reason)}
                 </td>
             );
         }
-        const forecast = day.forecast_error_average_mwh;
-        const plan = day.plan_error_average_mwh;
-        const shown = (value: number | null) =>
-            value == null ? undefined : format.summary(value, units);
-        const differs =
-            !planIsComparedForecast(day) && shown(forecast) !== shown(plan);
-        const cell = (value: number | null, other: number | null) => (
-            <td>
-                {value == null ? (
-                    <MissingCell />
-                ) : differs && other != null && value < other ? (
-                    <strong>
-                        {shown(value)}
-                        <span className="sr-only"> {t("lower_error")}</span>
-                    </strong>
-                ) : (
-                    shown(value)
-                )}
-            </td>
-        );
-        return (
-            <>
-                {cell(forecast, plan)}
-                {showPlanColumns && cell(plan, forecast)}
-            </>
-        );
+        return <ShareCells source={day} showPlan={showPlan} />;
     }
 
     return (
@@ -255,12 +220,8 @@ export function DailyComparison({
                         <thead>
                             <tr>
                                 <th scope="col">{t("date")}</th>
-                                <th scope="col">
-                                    {t(showPlanColumns ? "pyracast" : "error")}
-                                </th>
-                                {showPlanColumns && (
-                                    <th scope="col">{t("kgup")}</th>
-                                )}
+                                <th scope="col">{t("pyracast")}</th>
+                                {showPlan && <th scope="col">{t("kgup")}</th>}
                             </tr>
                         </thead>
                         <tbody>

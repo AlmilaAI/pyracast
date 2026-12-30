@@ -284,6 +284,49 @@ test("hourly intervals stay on one line on a phone", async ({ page }) => {
     expect(onOneLine).toEqual(onOneLine.map(() => true));
 });
 
+test("an unlinked plant shows only Pyracast in both partial months", async ({
+    page,
+}) => {
+    const base = methodComparison();
+    const dates = ["2026-10-31", "2026-11-01"] as const;
+    const days = dates.map((date) => ({
+        ...base.days![1]!,
+        date,
+        forecast_slot_at: null,
+        hours: [comparisonHour(date, 11, 12, 10)],
+    }));
+    await mockHourlyComparison(page, "en", "viewer", () => ({
+        ...base,
+        start_date: dates[0],
+        end_date: dates[1],
+        forecast_error_total_mwh: 4,
+        forecast_error_average_mwh: 2,
+        forecast_error_share: 0.2,
+        days,
+        months: days.map(({ date }) => ({
+            start_date: date,
+            end_date: date,
+            requested_days: 1,
+            compared_days: 1,
+            daylight_intervals: 1,
+            compared_intervals: 1,
+            forecast_error_share: 0.2,
+            plan_error_share: null,
+            plan_state: "none" as const,
+            lower_error: null,
+        })),
+    }));
+    await page.goto(
+        `${plantPath}/production/?view=comparison&start=${dates[0]}&end=${dates[1]}`,
+    );
+    const months = page.locator(".comparison-months");
+    await expect(months.getByRole("columnheader")).toHaveText([
+        "Month",
+        "Pyracast",
+    ]);
+    await expect(months.getByRole("cell")).toHaveText(["20.0%", "20.0%"]);
+});
+
 test("comparison keeps the published forecast beside actual production", async ({
     page,
 }) => {
@@ -296,10 +339,13 @@ test("comparison keeps the published forecast beside actual production", async (
     const comparison = await openComparison(page);
     const list = comparison.locator(".comparison-list-table");
     await expect(list.locator("tbody tr")).toHaveCount(2);
-    await expect(list.getByRole("columnheader")).toHaveText(["Date", "Error"]);
+    await expect(list.getByRole("columnheader")).toHaveText([
+        "Date",
+        "Pyracast",
+    ]);
     await expect(
         list.getByRole("row", { name: /^11 Nov/ }).locator("th,td"),
-    ).toHaveText(["11 Nov", "2.00"]);
+    ).toHaveText(["11 Nov", "20.0%"]);
     await expect(
         comparison.getByText(
             /Daily error rate|Absolute error as % of production|Closest to actual of recent forecasts/,
@@ -420,7 +466,7 @@ for (const language of ["en", "tr"] as const) {
         );
         await expect(start).toHaveCount(0);
         await expect(
-            comparison.locator(".comparison-error-summary"),
+            comparison.locator(".comparison-error-card tbody tr").first(),
         ).toContainText(tr ? "2,00" : "2.00");
         const download = comparison.getByRole("button", {
             name: tr ? "Excel indir" : "Download Excel",
@@ -908,7 +954,7 @@ test("available forecast days and inline reasons appear in one table without day
     await expect(
         comparison.getByRole("heading", {
             level: 3,
-            name: "Hourly error",
+            name: "Hourly error (MWh)",
             exact: true,
         }),
     ).toBeVisible();
@@ -1326,7 +1372,7 @@ test("a provisional day before final ones is marked beside its date", async ({
     await expect(
         comparison.getByRole("heading", {
             level: 3,
-            name: "Hourly error",
+            name: "Hourly error (MWh)",
             exact: true,
         }),
     ).toBeVisible();
@@ -1336,7 +1382,7 @@ test("a provisional day before final ones is marked beside its date", async ({
             name: "9 Nov 2026 – 10 Nov 2026",
         }),
     ).toBeVisible();
-    for (const name of ["Date", "Error"])
+    for (const name of ["Date", "Pyracast"])
         await expect(
             comparison
                 .locator(".comparison-list-table")
@@ -1458,7 +1504,7 @@ test("one compared hour leads the results and can be downloaded", async ({
         `${plantPath}/production/?view=comparison&start=${date}&end=${date}`,
     );
     await expect(page.locator(".comparison-score")).toContainText(
-        "Hourly error",
+        "Hourly error (MWh)",
     );
     await expect(
         page.getByRole("button", { name: "Download Excel", exact: true }),

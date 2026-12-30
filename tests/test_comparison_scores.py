@@ -316,10 +316,13 @@ def test_range_hourly_totals_match_workbook_errors_on_compared_days(
         hourly_header, *hourly_rows = hourly.values
         day_column = daily_header.index("Date")
         plan_err_col = daily_header.index("KGÜP hourly error, total (MWh)")
+        forecast_err_col = daily_header.index("Pyracast hourly error, total (MWh)")
         compared = {
             day_cell.date()
             for row in daily_rows
-            if isinstance(day_cell := row[day_column], datetime) and row[plan_err_col] is not None
+            if isinstance(day_cell := row[day_column], datetime)
+            and row[plan_err_col] is not None
+            and row[forecast_err_col] is not None
         }
         assert compared == {local_day(-2), local_day(-1)}
         start_column = hourly_header.index("Start")
@@ -972,6 +975,7 @@ def test_five_kw_sub_wh_quarter_forecast_agrees_with_hourly_plan_over_http(
     single = read.read("performance", **_range_query(-1, -1))
     assert single["display_units"]["energy"] == "kWh"
     assert single["display_units"]["hourly_decimals"] == 2
+    assert (single["forecast_error_share"], single["plan_error_share"]) == (0.005, 0)
     assert single["comparison_interval_minutes"] == 60
     assert single["plan_state"] == "paired"
     assert all(row["forecast_error_mwh"] == 0.0 for row in single["days"][0]["hours"])
@@ -1604,3 +1608,129 @@ def test_error_share_uses_scored_totals_handles_zero_outages_and_quarters(
     assert quarter["comparison_interval_minutes"] == 15
     assert quarter["forecast_error_share"] == pytest.approx(0.032)
     assert quarter["days"][0]["forecast_error_share"] == pytest.approx(0.032)
+
+
+def test_shares_use_joint_hours_and_each_month_chooses_its_own_days(
+    series_reads: SeriesReads,
+) -> None:
+    from pyracast.metering.models import OfficialScheduleHour
+
+    read = series_reads
+    mapping = official_mapping(read, MeasurementBasis.NET_EXPORT)
+    read.meter(-1, 0, by_hour={11: 2, 12: 8, 13: 30})
+    read.issue(-1, issued_at=_morning(-1), power_mw=0, by_hour={11: 4, 12: 6})
+    official_day(read, mapping, -1, energy={11: 1, 12: 9})
+    start = plan_day_start(read, -1)
+    OfficialScheduleHour.objects.filter(snapshot__mapping=mapping).exclude(
+        interval_start__in=[start + h * HOUR for h in (11, 12)]
+    ).delete()
+    read.meter(-9, 20)
+    read.issue(-9, issued_at=_morning(-9), power_mw=21)
+    read.meter(-10, 8)
+    official_day(read, mapping, -10, energy=dict.fromkeys(range(24), 6))
+    answer = read.read("performance", **_range_query(-10))
+    october, november = answer["months"]
+    for row in (answer, november, answer["days"][-1]):
+        assert (row["forecast_error_share"], row["plan_error_share"]) == (0.4, 0.2)
+        assert row["compared_intervals"] == 2
+    assert (october["start_date"], october["end_date"]) == ("2026-10-30", "2026-10-31")
+    assert (october["compared_days"], october["requested_days"]) == (1, 2)
+    assert (october["forecast_error_share"], october["plan_error_share"]) == (0.05, None)
+    assert answer["days"][0]["plan_error_share"] == 0.25
+    assert answer["compared_days"] == 1
+
+
+def test_hidden_daily_production_counts_towards_the_period(series_reads: SeriesReads) -> None:
+    read = series_reads
+    mapping = official_mapping(read, MeasurementBasis.NET_EXPORT)
+    for offset, actual in ((-3, 0.459), (-2, 0.46), (-1, 1)):
+        read.meter(offset, actual)
+        read.issue(offset, issued_at=_morning(offset), power_mw=3)
+        official_day(read, mapping, offset, energy=dict.fromkeys(range(24), 1))
+    answer = read.read("performance", **_range_query(-3))
+    low, edge, high = answer["days"]
+    for row in (low, edge):
+        assert row["forecast_error_share"] is row["plan_error_share"] is None
+    assert (high["forecast_error_share"], high["plan_error_share"]) == (2, 0)
+    assert (answer["forecast_error_share"], answer["plan_error_share"]) == (3.69, 0.563)
+
+
+def test_confirmed_stop_keeps_error_and_coverage_without_diluting_exposure(
+    series_reads: SeriesReads,
+) -> None:
+    from pyracast.incidents.operations import save_incident
+
+    read = series_reads
+    enrol_capacity(read.plant, read.system.admin, NOW, (Row(1, HISTORY_FROM, 10, 10),))
+    mapping = official_mapping(read, MeasurementBasis.NET_EXPORT)
+    official_day(read, mapping, -1, energy={7: 1, 15: Decimal("0.7"), 16: Decimal("0.7")})
+    read.meter(-1, 0, by_hour={15: 0.7, 16: 0.7})
+    read.issue(-1, issued_at=_morning(-1), power_mw=0.77)
+    start = plan_day_start(read, -1)
+    ProductionObservation.objects.filter(plant=read.plant, starts_at=start + 17 * HOUR).delete()
+    save_incident(
+        Member(read.system.member),
+        read.system.tenant.pk,
+        read.system.region.pk,
+        read.plant.pk,
+        kind="grid",
+        title="",
+        notes="",
+        starts_at=start + 7 * HOUR,
+        ends_at=start + 15 * HOUR,
+        effect="plant_stopped",
+        stations_out=[],
+        available_dc_mw=None,
+    )
+    answer = read.read("performance", **_range_query(-1))
+    assert answer["compared_intervals"] == 10
+    assert answer["forecast_error_total_mwh"] == 0.14
+    assert (answer["forecast_error_share"], answer["plan_error_share"]) == (0.1, 0.714)
+    result = production_comparison(
+        read.plant,
+        official_plan_read=OFFICIAL_PLAN_READ,
+        start_date=local_day(-1),
+        end_date=local_day(-1),
+    )
+    assert result.days[0].exposure_mwh == Decimal("0.10")
+    assert result.compared_production_mwh == Decimal("1.40")
+
+
+def test_plan_only_months_cross_new_year_and_use_dated_capacity(series_reads: SeriesReads) -> None:
+    read = series_reads
+    first, last = date(2025, 12, 31), date(2026, 1, 1)
+    offsets = [(day - local_day(0)).days for day in (first, last)]
+    enrol_capacity(
+        read.plant,
+        read.system.admin,
+        NOW,
+        (
+            Row(1, last, 2, 10, inverter_capacity_mw=8),
+            Row(2, date(2026, 1, 2), 2, 20),
+        ),
+    )
+    mapping = official_mapping(read, MeasurementBasis.NET_EXPORT, first_offset=offsets[0])
+    for offset, actual in zip(offsets, (0.04, 0.06), strict=True):
+        read.meter(offset, actual)
+        official_day(read, mapping, offset, energy=dict.fromkeys(range(24), Decimal("0.08")))
+    answer = read.read("performance", **_range_query(*offsets))
+    december, january = answer["months"]
+    assert december["start_date"] == december["end_date"] == first.isoformat()
+    assert january["start_date"] == january["end_date"] == last.isoformat()
+    assert december["plan_error_share"] is None
+    assert january["plan_error_share"] == 0.333
+    assert answer["forecast_error_share"] is None
+    assert answer["plan_error_share"] == 0.6
+    assert answer["compared_days"] == 2
+
+
+def test_no_capacity_uses_half_a_summary_step_only(series_reads: SeriesReads) -> None:
+    read = series_reads
+    mapping = official_mapping(read, MeasurementBasis.NET_EXPORT)
+    for offset, actual in ((-2, 0.005), (-1, 0.006)):
+        read.meter(offset, 0, by_hour={12: actual})
+        official_day(read, mapping, offset, energy={12: 0})
+    enrol_capacity(read.plant, read.system.admin, NOW, ())
+    first, second = read.compare(-2, -1)
+    assert first["plan_error_share"] is None
+    assert second["plan_error_share"] == 1

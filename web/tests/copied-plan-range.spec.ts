@@ -17,8 +17,10 @@ function planDay(date: string, copied: boolean) {
         forecast_slot_at: `${date}T05:40:00Z`,
         plan_state: "paired" as const,
         compared_intervals: 4,
-        forecast_error_total_mwh: copied ? 8.02 : 4,
+        forecast_error_total_mwh: copied ? 8.04 : 4,
         forecast_error_average_mwh: copied ? 2.01 : 1,
+        forecast_error_share: copied ? 0.201 : 0.1,
+        plan_error_share: 0.2,
         plan_error_total_mwh: 8,
         plan_error_average_mwh: 2,
         lower_error: copied ? null : ("forecast" as const),
@@ -26,7 +28,7 @@ function planDay(date: string, copied: boolean) {
             ? { kind: "compared" as const, forecast_time: null }
             : null,
         hours: hours.map((hour) =>
-            comparisonHour(date, hour, copied ? 12.004 : 11, 10, {
+            comparisonHour(date, hour, copied ? 12.01 : 11, 10, {
                 planned: 12,
                 lowerError: copied ? null : "forecast",
             }),
@@ -36,7 +38,7 @@ function planDay(date: string, copied: boolean) {
 
 function range(ownDays: number) {
     const days = dates.map((date, index) => planDay(date, index >= ownDays));
-    const forecastTotal = ownDays * 4 + (days.length - ownDays) * 8.02;
+    const forecastTotal = ownDays * 4 + (days.length - ownDays) * 8.04;
     return {
         ...hourlyComparison(),
         start_date: dates[0]!,
@@ -48,6 +50,8 @@ function range(ownDays: number) {
         plan_state: "paired" as const,
         forecast_error_total_mwh: forecastTotal,
         forecast_error_average_mwh: forecastTotal / 12,
+        forecast_error_share: ownDays ? 0.167 : 0.201,
+        plan_error_share: 0.2,
         plan_error_total_mwh: 24,
         plan_error_average_mwh: 2,
         lower_error: ownDays > 0 ? ("forecast" as const) : null,
@@ -55,19 +59,22 @@ function range(ownDays: number) {
     };
 }
 
-for (const { language, both, plan, someDays } of [
+for (const { language, plan, allDays, someDays } of [
     {
         language: "en",
-        both: "Pyracast and first KGÜP",
         plan: "First KGÜP",
+        allDays:
+            "Rounded to the precision of the filed plan, the Pyracast forecast matches KGÜP on 3 of 3 days.",
         someDays:
-            "The plan is the same as the Pyracast forecast on 2 of 3 days.",
+            "Rounded to the precision of the filed plan, the Pyracast forecast matches KGÜP on 2 of 3 days.",
     },
     {
         language: "tr",
-        both: "Pyracast ve ilk KGÜP",
         plan: "İlk KGÜP",
-        someDays: "KGÜP, 3 günün 2 gününde Pyracast tahminiyle aynı.",
+        allDays:
+            "KGÜP hassasiyetine yuvarlanan Pyracast tahmini 3 günün 3 gününde planla eşleşiyor.",
+        someDays:
+            "KGÜP hassasiyetine yuvarlanan Pyracast tahmini 3 günün 2 gününde planla eşleşiyor.",
     },
 ] as const)
     for (const width of [390, 1280])
@@ -85,8 +92,17 @@ for (const { language, both, plan, someDays } of [
             const marked = overview.locator(".comparison-lower-error");
 
             await page.goto(address);
-            await expect(overview.getByRole("rowheader")).toHaveText([both]);
+            await expect(overview.getByRole("rowheader")).toHaveText([
+                "Pyracast",
+                plan,
+            ]);
             await expect(marked).toHaveCount(0);
+            await expect(overview.getByText(allDays)).toBeVisible();
+            await expect(
+                overview.locator(".comparison-error-card tbody td:last-child"),
+            ).toHaveText(
+                language === "tr" ? ["%20,1", "%20,0"] : ["20.1%", "20.0%"],
+            );
             await expect(overview.getByText(someDays)).toHaveCount(0);
             expect(await accessibilityViolations(page)).toEqual([]);
 
