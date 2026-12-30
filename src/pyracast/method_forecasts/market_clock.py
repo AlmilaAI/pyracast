@@ -6,7 +6,7 @@ from math import isclose
 from typing import Any, Literal, cast
 from zoneinfo import ZoneInfo
 
-from django.db.models import OuterRef, Subquery
+from django.db.models import OuterRef, QuerySet, Subquery
 from django.utils import timezone
 
 from pyracast.accounts.authorization import WorkspaceAccess, authorize
@@ -230,15 +230,13 @@ def market_gates(delivery_day: date, now: datetime) -> MarketGates:
     )
 
 
-def _morning_cutoff(delivery_day: date) -> datetime:
+def morning_cutoff(delivery_day: date) -> datetime:
     return datetime.combine(
         delivery_day - timedelta(days=1), MORNING_CUTOFF_CLOCK, MARKET_ZONE
     ).astimezone(UTC)
 
 
-def _select_morning_key(
-    plant_id: int, delivery_day: date, known_by: datetime
-) -> tuple[int | None, int | None]:
+def morning_issues(plant_id: int, delivery_day: date, known_by: datetime) -> QuerySet[MethodIssue]:
     prev_start, prev_end = local_day_bounds(delivery_day - timedelta(days=1), MARKET_ZONE.key)
     latest_version = (
         MethodIssueVersion.objects.filter(
@@ -249,7 +247,7 @@ def _select_morning_key(
         .order_by("-version_number")
         .values("pk")[:1]
     )
-    chosen = (
+    return (
         MethodIssue.objects.customer_visible()
         .filter(
             issue_at_current_basis(),
@@ -265,10 +263,14 @@ def _select_morning_key(
             issued_at__lte=known_by,
         )
         .annotate(morning_version_id=Subquery(latest_version))
-        .only("pk")
         .order_by("-reference_at", "-slot_at", "-issued_at", "-pk")
-        .first()
     )
+
+
+def _select_morning_key(
+    plant_id: int, delivery_day: date, known_by: datetime
+) -> tuple[int | None, int | None]:
+    chosen = morning_issues(plant_id, delivery_day, known_by).only("pk").first()
     if chosen is None:
         return None, None
     return chosen.pk, getattr(chosen, "morning_version_id", None)
@@ -1064,7 +1066,7 @@ def plant_market_clock(
                 unavailable_reason="configuration_unavailable",
             )
         with stored_data("plant", plant.pk, delivery_day, "market_clock"):
-            morning_known_by = min(now, _morning_cutoff(delivery_day))
+            morning_known_by = min(now, morning_cutoff(delivery_day))
             morning_issue_id, morning_version_id = _select_morning_key(
                 plant.pk, delivery_day, morning_known_by
             )

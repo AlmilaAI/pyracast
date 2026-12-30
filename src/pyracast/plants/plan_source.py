@@ -88,7 +88,7 @@ def is_plan_day(
     return active is not None and active.licence_kind == LicenceKind.LICENSED
 
 
-def files_plan(timezone_name: str, regime: PlantRegimeRow | None) -> bool:
+def files_plan(timezone_name: str, regime: PlantRegimeRow | RegimeRow | None) -> bool:
     """Whether somebody files a production plan with the plant's forecast, also where nothing is
     recorded yet; `is_plan_day` asks for a plan to compare with."""
     return timezone_name == MARKET_ZONE.key and (

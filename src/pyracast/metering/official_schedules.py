@@ -1199,9 +1199,9 @@ def plan_matches_meter(plant_path: str, checked_code: BaseExpression | Combinabl
     return Q(IsNull(checked_code, False), IsNull(meter, False), Exact(checked_code, meter))
 
 
-def official_schedule_hours(
+def official_schedule_rows(
     plant: Plant, start: datetime, end: datetime, *, known_by: datetime | None = None
-) -> list[OfficialPlanHour]:
+) -> QuerySet[OfficialScheduleHour]:
     if timezone.is_naive(start) or timezone.is_naive(end):
         raise ValueError("Expected a timezone-aware interval")
     start, end = start.astimezone(UTC), end.astimezone(UTC)
@@ -1230,7 +1230,7 @@ def official_schedule_hours(
     known_basis = confirmations.order_by("-starts_on", "-confirmed_at", "-pk").values(
         "measurement_basis"
     )[:1]
-    hours = (
+    return (
         OfficialScheduleHour.objects.filter(
             interval_start__gte=start,
             interval_start__lte=end - HOUR,
@@ -1248,15 +1248,20 @@ def official_schedule_hours(
             ),
         )
         .order_by("interval_start")
-        .values_list(
-            "interval_start",
-            "planned_mwh",
-            "snapshot__retrieved_at",
-            "active_basis",
-            "snapshot_id",
-            "snapshot__mapping_id",
-            "matches_meter",
-        )
+    )
+
+
+def official_schedule_hours(
+    plant: Plant, start: datetime, end: datetime, *, known_by: datetime | None = None
+) -> list[OfficialPlanHour]:
+    hours = official_schedule_rows(plant, start, end, known_by=known_by).values_list(
+        "interval_start",
+        "planned_mwh",
+        "snapshot__retrieved_at",
+        "active_basis",
+        "snapshot_id",
+        "snapshot__mapping_id",
+        "matches_meter",
     )
     return [
         OfficialPlanHour(
