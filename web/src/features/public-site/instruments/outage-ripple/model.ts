@@ -176,7 +176,6 @@ function dayOffsetBetween(targetDay: string, shownDay: string): number {
     );
 }
 
-// Until the reader picks a day, a typed start >12 h after now means yesterday.
 export function inferStartDay(
     today: string,
     nowClockMin: number,
@@ -375,6 +374,12 @@ function buildMessage(params: {
         lines.push(dbpLine);
     }
     lines.push("Dönüş saati veya güç değişirse yeniden yazacağız.");
+    if (
+        seller === "aggregator" &&
+        lines.some((line) => /EAK|KGÜP/.test(line))
+    ) {
+        lines.push("EAK ve KGÜP'ü biz veriyorsak onları biz güncelleriz.");
+    }
     return lines.join("\n");
 }
 

@@ -86,7 +86,9 @@ function revised(
     const typedStart = patch.startClockMin;
     const startDay =
         patch.startDay ??
-        (typedStart !== undefined && !prev.startDayChosen
+        (typedStart !== undefined &&
+        !prev.startDayChosen &&
+        (prev.startDay === null || prev.startDay === today)
             ? inferStartDay(today, nowClockMin, typedStart)
             : (prev.startDay ?? today));
     const next = { ...prev, ...patch, startDay, isExample: false };
@@ -326,7 +328,8 @@ export function OutageRippleStage({
         resetCopy();
         setStartText(raw);
         const parsed = parseClock(raw);
-        if (parsed === null) return;
+        // Two digits can be the hour or the prefix of a compact clock.
+        if (parsed === null || raw.trim().length === 2) return;
         setStartProblem(undefined);
         edit({ startClockMin: parsed });
     };
@@ -458,7 +461,12 @@ export function OutageRippleStage({
         }
     };
 
-    const stale = Boolean(mwProblem || startProblem || returnProblem);
+    const returnFieldProblem =
+        returnProblem ??
+        (evaluation.endMin < evaluation.startMin
+            ? "Dönüş, başlangıçtan önce. Saatlerden birini düzeltin."
+            : undefined);
+    const stale = Boolean(mwProblem || startProblem || returnFieldProblem);
 
     const handleMessageAction = async () => {
         if (
@@ -631,9 +639,11 @@ export function OutageRippleStage({
                                 inputMode="numeric"
                                 autoComplete="off"
                                 spellCheck={false}
-                                aria-invalid={Boolean(returnProblem)}
+                                aria-invalid={Boolean(returnFieldProblem)}
                                 aria-describedby={
-                                    returnProblem ? returnErrorId : undefined
+                                    returnFieldProblem
+                                        ? returnErrorId
+                                        : undefined
                                 }
                                 readOnly={!enabled}
                                 value={returnText}
@@ -662,9 +672,9 @@ export function OutageRippleStage({
                             {startProblem}
                         </small>
                     )}
-                    {returnProblem && (
+                    {returnFieldProblem && (
                         <small id={returnErrorId} className={kit.inlineProblem}>
-                            {returnProblem}
+                            {returnFieldProblem}
                         </small>
                     )}
                 </div>

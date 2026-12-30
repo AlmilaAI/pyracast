@@ -475,6 +475,38 @@ test("outage model judges gates at askedAt, handles yesterday starts, DBP regime
     expect(customEval.tomorrowLine).toContain("son 14:15");
 });
 
+test("only aggregator messages that name EAK or KGÜP end with the filing clarification", () => {
+    const clarification =
+        "EAK ve KGÜP'ü biz veriyorsak onları biz güncelleriz.";
+    const overnight = {
+        ...DEFAULT_INPUT,
+        startMin: 10 * 60,
+        returnClockMin: 9 * 60,
+        nowMin: 11 * 60,
+        isExample: false,
+    };
+    const both = evaluateOutage(overnight, rules2026).messageText;
+    expect(both).toContain("EAK ve KGÜP'ünü (son 15:30)");
+    expect(both.split("\n").at(-1)).toBe(clarification);
+
+    const planOnly = evaluateOutage(
+        { ...overnight, nowMin: 16 * 60 },
+        rules2026,
+    ).messageText;
+    expect(planOnly).toContain("KGÜP'ü güncelleyin");
+    expect(planOnly.split("\n").at(-1)).toBe(clarification);
+
+    const own = evaluateOutage(
+        { ...overnight, seller: "own" },
+        rules2026,
+    ).messageText;
+    expect(own).toContain("EAK ve KGÜP'ünü (son 15:30)");
+    expect(own).not.toContain(clarification);
+    expect(evaluateOutage(DEFAULT_INPUT, rules2026).messageText).not.toContain(
+        clarification,
+    );
+});
+
 test("MW parser validates decimal comma/point, bounds, and shared unclear-dot message", () => {
     expect(readLossMw("10")).toEqual({ value: 10 });
     expect(readLossMw("12,5")).toEqual({ value: 12.5 });
@@ -876,6 +908,93 @@ test.describe("fixed-clock regression: gates judged at askedAt, yesterday start 
         await expect(message).toContainText(
             "Beklenen dönüş: 1 Ocak 2027 09:00",
         );
+    });
+
+    test("correcting an inferred past start clock keeps the start and return dates", async ({
+        page,
+    }) => {
+        await page.clock.install({ time: new Date("2026-12-31T08:40:00Z") });
+        await page.setViewportSize({ width: 1440, height: 900 });
+        await page.goto(outageRipplePath);
+
+        const daySelect = page.getByLabel("Başlangıç günü");
+        const start = page.getByLabel("Başladı");
+        const message = page.locator("#ariza-etkisi details pre");
+        await start.fill("23:50");
+        await expect(daySelect).toHaveValue("2026-12-30");
+        await expect(message).toContainText("Başlangıç: 30 Aralık 2026 23:50");
+        await expect(message).toContainText(
+            "Beklenen dönüş: 31 Aralık 2026 14:05",
+        );
+
+        await start.fill("23:35");
+        await expect(daySelect).toHaveValue("2026-12-30");
+        await expect(message).toContainText("Başlangıç: 30 Aralık 2026 23:35");
+        await expect(message).toContainText(
+            "Beklenen dönüş: 31 Aralık 2026 14:05",
+        );
+
+        await daySelect.selectOption("2026-12-31");
+        await expect(message).toContainText("Başlangıç: 31 Aralık 2026 23:35");
+        await expect(message).toContainText(
+            "Beklenen dönüş: 1 Ocak 2027 14:05",
+        );
+
+        await page.clock.setSystemTime(new Date("2026-12-31T06:00:00Z"));
+        await page.reload();
+        await start.fill("");
+        await start.pressSequentially("230");
+        await start.blur();
+        await expect(message).toContainText("Başlangıç: 31 Aralık 2026 02:30");
+
+        await start.fill("23");
+        await start.press("Enter");
+        await expect(message).toContainText("Başlangıç: 30 Aralık 2026 23:00");
+    });
+
+    test("a retained return before the corrected start blocks sharing until repaired", async ({
+        page,
+    }) => {
+        await page.clock.install({ time: new Date("2026-12-30T05:30:00Z") });
+        await page.setViewportSize({ width: 1440, height: 900 });
+        await page.goto(outageRipplePath);
+
+        const daySelect = page.getByLabel("Başlangıç günü");
+        const start = page.getByLabel("Başladı");
+        const end = page.getByLabel("Dönecek");
+        const answer = page.locator("#yanit");
+        const message = page.locator("#ariza-etkisi details pre");
+        const copy = page.getByRole("button", { name: "Mesajı kopyala" });
+        await daySelect.selectOption("2026-12-29");
+        await daySelect.selectOption("2026-12-30");
+        await start.fill("08:00");
+        await end.fill("09:00");
+        await expect(message).toContainText(
+            "Beklenen dönüş: 30 Aralık 2026 09:00",
+        );
+        await expect(copy).toBeEnabled();
+
+        await page.clock.fastForward("24:00:00");
+        await expect(daySelect.locator("option:checked")).toHaveText("dün");
+        await start.fill("10:00");
+        await expect(message).toContainText("Başlangıç: 30 Aralık 2026 10:00");
+        await expect(message).toContainText(
+            "Beklenen dönüş: 30 Aralık 2026 09:00",
+        );
+        await expect(end).toHaveAccessibleDescription(
+            "Dönüş, başlangıçtan önce. Saatlerden birini düzeltin.",
+        );
+        await expect(end).toHaveAttribute("aria-invalid", "true");
+        await expect(answer).toHaveAttribute("data-stale", "true");
+        await expect(copy).toBeDisabled();
+
+        await end.fill("09:30");
+        await expect(message).toContainText(
+            "Beklenen dönüş: 31 Aralık 2026 09:30",
+        );
+        await expect(end).toHaveAttribute("aria-invalid", "false");
+        await expect(answer).toHaveAttribute("data-stale", "false");
+        await expect(copy).toBeEnabled();
     });
 
     test("page open across midnight keeps absolute start date and advances gates as minutes pass", async ({
