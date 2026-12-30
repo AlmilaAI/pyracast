@@ -141,6 +141,9 @@ test("outage model judges gates at askedAt, handles yesterday starts, DBP regime
     expect(coming.headline).toBe(
         "Dâhilî Bilgi Platformu'na (DBP) girin, son 11:05.",
     );
+    expect(coming.notes).toContain(
+        "Açıklamadan önce işlem yapmayın; eksik üretim için elektrik almak da buna dâhil.",
+    );
 
     // Exact boundary: minute on a gate is shut (hour 12: sale 11:00, plan 11:30)
     const hour12At = (nowMin: number) =>
@@ -781,7 +784,7 @@ test("interactive desktop flow: inputs, seller choice, validation, drag handles,
     await expect(page.locator("#yanit")).toContainText("TEİAŞ'a da bildirin");
     await expect(messageDetails.locator("pre")).toContainText("Arıza bilgisi");
     await expect(messageDetails.locator("pre")).toContainText(
-        "DBP girişi: son 11:05",
+        "DBP girişi: son 11:05; satış açıklamadan sonra düzeltilir",
     );
 
     // Return before start -> "yarın" label + tomorrow line
