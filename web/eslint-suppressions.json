@@ -39,11 +39,6 @@
       "count": 1
     }
   },
-  "src/features/forecast/panel/forecast-summary.tsx": {
-    "complexity": {
-      "count": 1
-    }
-  },
   "src/features/inbox/request/request-detail.tsx": {
     "complexity": {
       "count": 1

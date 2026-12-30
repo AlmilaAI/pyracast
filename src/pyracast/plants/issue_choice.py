@@ -38,7 +38,7 @@ from pyracast.plants.issued_forecasts import (
     issues_by_id,
     versions_by_id,
 )
-from pyracast.plants.method_outlook import MorningForecast, OutageReplay
+from pyracast.plants.method_outlook import OutageReplay
 from pyracast.plants.models import MethodIssue, MethodIssueVersion, Plant
 from pyracast.plants.plan_comparison import load_official_plan_hours
 from pyracast.plants.plan_source import (
@@ -58,7 +58,6 @@ class Chosen:
     selection: ForecastSelection | None
     version: MethodIssueVersion | None = None
     known: KnownOutages = field(default_factory=KnownOutages)
-    morning: MorningForecast | None = None
 
 
 def forward_issues_with_version(
@@ -426,7 +425,6 @@ def chosen_days(
     preloaded_production: Mapping[date, NativeProductionDay] | None = None,
     replay: OutageReplay | None = None,
     include_retrospective: bool = False,
-    include_morning: bool = False,
 ) -> dict[date, Chosen]:
     days = [first + timedelta(days=offset) for offset in range((last - first).days + 1)]
     today = plant_today(plant, now)
@@ -436,7 +434,6 @@ def chosen_days(
         known_by=now,
         today=today,
         include_retrospective=include_retrospective,
-        include_morning=include_morning,
     )
     selected: dict[date, tuple[ForecastSelection, ForecastOption | None]] = {}
     for day in days:
@@ -466,7 +463,6 @@ def chosen_days(
         snapshot = known_by_day(plant, days, now, preloaded_production or {})
 
     picks = [picked for _, picked in selected.values() if picked is not None]
-    picks.extend(found.morning.values())
     issues = issues_by_id(plant.pk, {picked.forecast_id for picked in picks})
     versions = versions_by_id(
         plant.pk, {picked.version_id for picked in picks if picked.version_id is not None}
@@ -479,15 +475,6 @@ def chosen_days(
                 for o in picks
             ),
         )
-    mornings = {
-        day: MorningForecast(
-            issues[early.forecast_id],
-            versions[early.version_id] if early.version_id is not None else None,
-            early.committed_at or early.fetched_at,
-            found.has_incidents,
-        )
-        for day, early in found.morning.items()
-    }
     return dict.fromkeys(days, Chosen(None, None)) | {
         day: Chosen(None, selection)
         if picked is None
@@ -501,7 +488,6 @@ def chosen_days(
             )
             if snapshot
             else KnownOutages(),
-            mornings.get(day),
         )
         for day, (selection, picked) in selected.items()
     }

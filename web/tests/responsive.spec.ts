@@ -350,13 +350,7 @@ for (const language of ["en", "tr"] as const) {
         );
         await page.goto(`${plantPath}/forecast/?date=${methodDate}`);
         const panel = page.locator("section.panel");
-        await expect(
-            panel.getByRole("heading", {
-                level: 2,
-                name: tr ? "Üretim tahmini" : "Production forecast",
-            }),
-        ).toBeVisible();
-        await expect(panel.locator(".section-heading")).toContainText(
+        await expect(panel.locator(".forecast-heading h2")).toHaveText(
             tr ? "Dün, 11 Kasım Çarşamba" : "Yesterday, Wednesday 11 November",
         );
         await expect(
@@ -506,7 +500,7 @@ for (const width of [320, 390, 768, 1440]) {
                 exact: true,
             })
             .waitFor();
-        await expect(page.getByText(/^Prepared /)).toBeVisible();
+        await expect(page.getByText(/^(?:Updated|Prepared) /)).toBeVisible();
         await fits(page, "Plant forecast", audit);
         await page.screenshot({
             path: testInfo.outputPath("forecast.png"),

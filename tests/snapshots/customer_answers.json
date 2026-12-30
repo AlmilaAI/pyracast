@@ -2732,6 +2732,8 @@
       "/api/tenants/1/regions/1/plants/1/forecast/?date=2026-11-09": [
         200,
         {
+          "actual_hours": [],
+          "answered_at": "2026-11-09T13:00:00Z",
           "as_of": "2026-11-09T13:00:00+00:00",
           "assumed_state": null,
           "configuration_id": 1,
@@ -2762,12 +2764,21 @@
           "forecasts_off_since": null,
           "freshness": "missing",
           "has_confirmed_file": false,
+          "inverter_capacity_mw": null,
           "issue": null,
+          "kgup_eligible": true,
           "last_mail": null,
           "old_production_day": null,
           "other_figure": null,
           "outage_scenario": null,
-          "plan_deadlines": null,
+          "plan_deadlines": {
+            "day_start": "2026-11-08T21:00:00Z",
+            "intraday_minutes": 60,
+            "intraday_open": "2026-11-08T15:00:00Z",
+            "plan": "2026-11-08T12:30:00Z",
+            "revision_minutes": 30,
+            "sale": "2026-11-08T09:30:00Z"
+          },
           "plant_id": 1,
           "plant_name": "Plant",
           "price_awaited": false,
@@ -6908,6 +6919,8 @@
       "/api/tenants/1/regions/1/plants/1/forecast/?date=2026-11-09": [
         200,
         {
+          "actual_hours": [],
+          "answered_at": "2026-11-09T13:00:00Z",
           "as_of": "2026-11-09T13:00:00+00:00",
           "assumed_state": null,
           "configuration_id": 1,
@@ -6938,12 +6951,21 @@
           "forecasts_off_since": null,
           "freshness": "missing",
           "has_confirmed_file": false,
+          "inverter_capacity_mw": null,
           "issue": null,
+          "kgup_eligible": true,
           "last_mail": null,
           "old_production_day": null,
           "other_figure": null,
           "outage_scenario": null,
-          "plan_deadlines": null,
+          "plan_deadlines": {
+            "day_start": "2026-11-08T21:00:00Z",
+            "intraday_minutes": 60,
+            "intraday_open": "2026-11-08T15:00:00Z",
+            "plan": "2026-11-08T12:30:00Z",
+            "revision_minutes": 30,
+            "sale": "2026-11-08T09:30:00Z"
+          },
           "plant_id": 1,
           "plant_name": "Plant",
           "price_awaited": false,

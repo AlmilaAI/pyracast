@@ -11071,6 +11071,27 @@
                 "type": "string",
                 "description": "* `pending` - No one has marked this seen yet\n* `acknowledged` - Seen\n* `stale` - Changed since seen"
             },
+            "ActualHourOutput": {
+                "type": "object",
+                "properties": {
+                    "start": {
+                        "type": "string",
+                        "format": "date-time"
+                    },
+                    "end": {
+                        "type": "string",
+                        "format": "date-time"
+                    },
+                    "energy_mwh": {
+                        "type": "number",
+                        "format": "double"
+                    },
+                    "provisional": {
+                        "type": "boolean"
+                    }
+                },
+                "required": ["end", "energy_mwh", "provisional", "start"]
+            },
             "AddedAddressOutput": {
                 "type": "object",
                 "properties": {
@@ -13732,9 +13753,9 @@
                 "required": ["at", "hours", "kind"]
             },
             "ForecastReferenceOutputKindEnum": {
-                "enum": ["morning", "sent", "confirmed", "published"],
+                "enum": ["kgup_forecast", "confirmed", "published"],
                 "type": "string",
-                "description": "* `morning` - morning\n* `sent` - sent\n* `confirmed` - confirmed\n* `published` - published"
+                "description": "* `kgup_forecast` - kgup_forecast\n* `confirmed` - confirmed\n* `published` - published"
             },
             "ForecastSelectionOutput": {
                 "type": "object",
@@ -17292,15 +17313,29 @@
                         "type": "string",
                         "format": "date-time"
                     },
+                    "intraday_open": {
+                        "type": "string",
+                        "format": "date-time"
+                    },
                     "day_start": {
                         "type": "string",
                         "format": "date-time"
                     },
                     "revision_minutes": {
                         "type": "integer"
+                    },
+                    "intraday_minutes": {
+                        "type": "integer"
                     }
                 },
-                "required": ["day_start", "plan", "revision_minutes", "sale"]
+                "required": [
+                    "day_start",
+                    "intraday_minutes",
+                    "intraday_open",
+                    "plan",
+                    "revision_minutes",
+                    "sale"
+                ]
             },
             "PlanForecastMatchOutput": {
                 "type": "object",
@@ -17576,6 +17611,15 @@
                         ],
                         "nullable": true
                     },
+                    "kgup_eligible": {
+                        "type": "boolean",
+                        "default": false
+                    },
+                    "inverter_capacity_mw": {
+                        "type": "number",
+                        "format": "double",
+                        "nullable": true
+                    },
                     "reference": {
                         "allOf": [
                             {
@@ -17591,6 +17635,12 @@
                             }
                         ],
                         "nullable": true
+                    },
+                    "actual_hours": {
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/components/schemas/ActualHourOutput"
+                        }
                     },
                     "tenant_id": {
                         "type": "integer"
@@ -17680,7 +17730,13 @@
                     },
                     "as_of": {
                         "type": "string",
-                        "format": "date-time"
+                        "format": "date-time",
+                        "description": "How far the forecast itself reaches: on a past day its cutoff, not the present."
+                    },
+                    "answered_at": {
+                        "type": "string",
+                        "format": "date-time",
+                        "description": "When the server gave this answer."
                     },
                     "configuration_id": {
                         "type": "integer",
@@ -17747,6 +17803,7 @@
                     }
                 },
                 "required": [
+                    "answered_at",
                     "as_of",
                     "configuration_id",
                     "date",

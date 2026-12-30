@@ -44,7 +44,7 @@ def test_a_support_visit_opens_forecast_edits_with_a_passkey_and_leaves(
     # The screen rounds the float's shortest decimal, as JSON carries it and Intl formats it.
     energy = Decimal(str(issued.payloads["60"]["daylight"]["energy_mwh"]))
     assert energy > 0
-    total = energy.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+    total = energy.quantize(Decimal("0.001"), rounding=ROUND_HALF_UP)
     other = seed_other_workspace()
     origin = f"http://localhost:{web_gateway.server_port}"
     with live_settings(origin):
@@ -58,7 +58,7 @@ def test_a_support_visit_opens_forecast_edits_with_a_passkey_and_leaves(
             BROWSER_SUPPORT_TENANT=str(accounts.system.tenant.pk),
             BROWSER_SUPPORT_OTHER=str(other.tenant.pk),
             BROWSER_DATE=days.target.isoformat(),
-            BROWSER_FORECAST_TOTAL=f"{total:,.2f} MWh",
+            BROWSER_FORECAST_TOTAL=f"{total:,.3f} MWh",
         )
     assert SupportRead.objects.filter(
         visit__user=accounts.console,

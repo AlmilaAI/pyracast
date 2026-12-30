@@ -1507,6 +1507,15 @@ export interface components {
          * @enum {string}
          */
         AcknowledgementStatusEnum: "pending" | "acknowledged" | "stale";
+        ActualHourOutput: {
+            /** Format: date-time */
+            start: string;
+            /** Format: date-time */
+            end: string;
+            /** Format: double */
+            energy_mwh: number;
+            provisional: boolean;
+        };
         AddedAddressOutput: {
             /** Format: email */
             address: string;
@@ -2676,14 +2685,13 @@ export interface components {
             hours: components["schemas"]["ReferenceHourOutput"][];
         };
         /**
-         * @description * `morning` - morning
-         *     * `sent` - sent
+         * @description * `kgup_forecast` - kgup_forecast
          *     * `confirmed` - confirmed
          *     * `published` - published
          * @enum {string}
          */
         ForecastReferenceOutputKindEnum:
-            "morning" | "sent" | "confirmed" | "published";
+            "kgup_forecast" | "confirmed" | "published";
         /** @description Which forecast the answer shows: chosen automatically by `rule`, or by the reader. */
         ForecastSelectionOutput: {
             mode: components["schemas"]["SelectionModeEnum"];
@@ -4184,8 +4192,11 @@ export interface components {
             /** Format: date-time */
             plan: string;
             /** Format: date-time */
+            intraday_open: string;
+            /** Format: date-time */
             day_start: string;
             revision_minutes: number;
+            intraday_minutes: number;
         };
         PlanForecastMatchOutput: {
             kind: components["schemas"]["PlanForecastMatchOutputKindEnum"];
@@ -4310,9 +4321,14 @@ export interface components {
                   )
                 | null;
             selection: components["schemas"]["ForecastSelectionOutput"] | null;
+            /** @default false */
+            kgup_eligible?: boolean;
+            /** Format: double */
+            inverter_capacity_mw?: number | null;
             reference?: components["schemas"]["ForecastReferenceOutput"] | null;
             plan_deadlines?:
                 components["schemas"]["PlanDeadlinesOutput"] | null;
+            actual_hours?: components["schemas"]["ActualHourOutput"][];
             tenant_id: number;
             workspace_name: string;
             region_id: number;
@@ -4347,8 +4363,16 @@ export interface components {
             refresh_state?: components["schemas"]["RefreshStateEnum"];
             forecast_reasons: components["schemas"]["ForecastReasonOutput"][];
             plant_id: number;
-            /** Format: date-time */
+            /**
+             * Format: date-time
+             * @description How far the forecast itself reaches: on a past day its cutoff, not the present.
+             */
             as_of: string;
+            /**
+             * Format: date-time
+             * @description When the server gave this answer.
+             */
+            answered_at: string;
             configuration_id: number | null;
             issue?: components["schemas"]["IssueOutput"] | null;
             result: components["schemas"]["PlantForecastResultOutput"] | null;

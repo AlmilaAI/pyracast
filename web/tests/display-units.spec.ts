@@ -275,9 +275,9 @@ for (const { language, width, height } of MATRIX) {
             page.getByText(tr ? "3.457\u00a0kWh" : "3,457\u00a0kWh"),
         ).toBeVisible();
         await expect(
-            page.getByText(
-                tr ? "Saatlik üretim (kWh)" : "Hourly production (kWh)",
-            ),
+            page.getByRole("img", {
+                name: tr ? "Saatlik üretim (kWh)" : "Hourly production (kWh)",
+            }),
         ).toBeVisible();
         const table = page.getByRole("table", {
             name: tr ? "Saatlik değerler" : "Hourly values",
@@ -332,12 +332,12 @@ for (const language of ["en", "tr"] as const) {
 
         await page.goto("/app/w/1/plants/11/forecast/?date=2026-11-11");
         await expect(
-            page.getByText(tr ? "136,8\u00a0kWh" : "136.8\u00a0kWh"),
+            page.getByText(tr ? "36,6\u00a0kWh" : "36.6\u00a0kWh").first(),
         ).toBeVisible();
         await expect(
-            page.getByText(
-                tr ? "Saatlik üretim (kWh)" : "Hourly production (kWh)",
-            ),
+            page.getByRole("img", {
+                name: tr ? "Saatlik üretim (kWh)" : "Hourly production (kWh)",
+            }),
         ).toBeVisible();
         await expectNoHorizontalOverflow(page);
         const bars = page.locator(".chart-column > div");
@@ -359,7 +359,7 @@ for (const language of ["en", "tr"] as const) {
         scenario = true;
         await page.goto("/app/w/1/plants/11/forecast/?date=2026-11-12");
         await expect(
-            page.getByText(tr ? "68,4\u00a0kWh" : "68.4\u00a0kWh"),
+            page.getByText(tr ? "18,3\u00a0kWh" : "18.3\u00a0kWh").first(),
         ).toBeVisible();
         await expect.poll(peakHeight).toBeCloseTo(81.2, 1);
     });

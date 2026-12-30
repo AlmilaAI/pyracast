@@ -40,41 +40,41 @@ async function openForecast(
     await page
         .getByRole("link", { name: /East array|Antalya solar park/ })
         .click();
-    return page.locator(
-        "section.panel :is(.section-heading, .day-totals) .fine",
-    );
+    return page.locator("section.panel");
 }
 
-test("a current forecast shows only when it was prepared", async ({ page }) => {
-    const lines = await openForecast(page, { freshness: "fresh" });
-    await expect(lines).toHaveText([
+test("a current past forecast shows its day heading and prepared time", async ({
+    page,
+}) => {
+    const panel = await openForecast(page, { freshness: "fresh" });
+    await expect(panel.locator(".forecast-heading h2")).toHaveText(
         "Saturday 14 November",
-        `Prepared ${shown}`,
-    ]);
-    await expect(page.locator("section.panel .tag")).toHaveCount(0);
+    );
+    await expect(panel.getByText(`Prepared ${shown}`)).toBeVisible();
+    await expect(panel.locator(".tag")).toHaveCount(0);
 });
 
 test("a forecast whose newer data did not come shows a warning notice", async ({
     page,
 }) => {
-    const lines = await openForecast(page, {
+    const panel = await openForecast(page, {
         freshness: "stale",
         stale_reason: "collection_overdue",
     });
-    await expect(lines).toHaveText([
+    await expect(panel.locator(".forecast-heading h2")).toHaveText(
         "Saturday 14 November",
-        `Prepared ${shown}`,
-    ]);
-    await expect(page.locator("section.panel .notice.warning")).toHaveText([
+    );
+    await expect(panel.getByText(`Prepared ${shown}`)).toBeVisible();
+    await expect(panel.locator(".notice.warning")).toHaveText([
         "No newer forecast could be made; the one shown is older.",
     ]);
-    await expect(page.locator("section.panel .tag")).toHaveCount(0);
+    await expect(panel.locator(".tag")).toHaveCount(0);
 });
 
-test("tomorrow's heading names the relative day and weekday and never duplicates the forecast time beside an update tag", async ({
+test("tomorrow's heading names the relative day and weekday and shows its update time once", async ({
     page,
 }) => {
-    const lines = await openForecast(
+    const panel = await openForecast(
         page,
         {
             date: "2026-12-22",
@@ -86,8 +86,9 @@ test("tomorrow's heading names the relative day and weekday and never duplicates
         },
         "2026-12-21T10:00:00Z",
     );
-    await expect(lines).toHaveText(["Tomorrow, Tuesday 22 December"]);
-    await expect(page.locator("section.panel .tag")).toHaveText([
-        "Updated 12:15",
-    ]);
+    await expect(panel.locator(".forecast-heading h2")).toHaveText(
+        "Tomorrow, Tuesday 22 December",
+    );
+    await expect(panel.getByText("Updated 12:15")).toBeVisible();
+    await expect(panel.getByText(/^Prepared /)).toHaveCount(0);
 });
