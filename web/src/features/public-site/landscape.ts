@@ -945,40 +945,44 @@ function drawSky(
         c.globalAlpha = sunAlpha;
         c.translate(sunX, sunY);
         c.scale(1, sx / sy);
-        for (let i = 0; i < 72; i++) {
-            const a = (i * Math.PI) / 36;
-            const u = Math.cos(a);
-            const v = Math.sin(a);
-            const n = radius + (i % 6 ? 17 : 22);
-            openPoly(
-                c,
-                i % 6 ? paint.tick : paint.longTick,
-                [
-                    [u * (radius + 12), v * (radius + 12)],
-                    [u * n, v * n],
-                ],
-                1,
-            );
-        }
-        dot(c, 0, 0, radius + 10, paint.ring, 0.85);
-        dot(
-            c,
-            0,
-            0,
-            radius,
-            linearGrad(
-                c,
-                0,
-                -radius,
-                0,
-                radius,
-                paint.discTop,
-                paint.discCentre,
-                paint.discBase,
-            ),
-        );
+        drawSun(c, radius);
         c.restore();
     }
+}
+
+export function drawSun(c: CanvasRenderingContext2D, radius: number) {
+    for (let i = 0; i < 72; i++) {
+        const a = (i * Math.PI) / 36;
+        const u = Math.cos(a);
+        const v = Math.sin(a);
+        const n = radius + (i % 6 ? 17 : 22);
+        openPoly(
+            c,
+            i % 6 ? paint.tick : paint.longTick,
+            [
+                [u * (radius + 12), v * (radius + 12)],
+                [u * n, v * n],
+            ],
+            1,
+        );
+    }
+    dot(c, 0, 0, radius + 10, paint.ring, 0.85);
+    dot(
+        c,
+        0,
+        0,
+        radius,
+        linearGrad(
+            c,
+            0,
+            -radius,
+            0,
+            radius,
+            paint.discTop,
+            paint.discCentre,
+            paint.discBase,
+        ),
+    );
 }
 
 function drawWindFarm(c: CanvasRenderingContext2D, sx: number, sy: number) {
