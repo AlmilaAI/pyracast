@@ -34,7 +34,7 @@ export function whoPays({
     if (kind === "licensed" || kind === "storage")
         return {
             lead: "Kim öder?",
-            body: "Kendi satan santralde siz. Toplayıcıyla çalışıyorsanız toplayıcının hesabına yazılır, payınızı sözleşmeniz belirler.",
+            body: "Kendiniz satıyorsanız siz. Toplayıcıyla çalışıyorsanız payınızı sözleşmeniz belirler.",
             yekdem,
         };
     if (kind === "unlicensedDistribution")

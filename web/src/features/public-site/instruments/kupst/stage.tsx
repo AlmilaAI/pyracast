@@ -141,13 +141,17 @@ function Ask(props: StageProps) {
                   : "Her satıra PTF ve SMF ekleyin."
               : view.netDraw
                 ? copy.problems.negativeProduction
-                : !view.priced
-                  ? "Fiyat eksik. “Değiştir” bölümünde PTF ve SMF'yi girin."
-                  : show === "example"
-                    ? `Günün toplamı ${day}`
-                    : show === "sheet"
-                      ? `${label}: ${amount}`
-                      : null;
+                : view.stale &&
+                    (view.problems.dayAheadPrice ||
+                        view.problems.systemMarginalPrice)
+                  ? "“Değiştir” bölümündeki hatalı değeri düzeltin."
+                  : !view.priced
+                    ? "Fiyat eksik. “Değiştir” bölümünde PTF ve SMF'yi girin."
+                    : show === "example"
+                      ? `Günün toplamı ${day}`
+                      : show === "sheet"
+                        ? `${label}: ${amount}`
+                        : null;
     const abovePlan =
         show === "sheet"
             ? view.charges.some((charge) => charge.producedMwh > charge.planMwh)
@@ -270,7 +274,16 @@ function Settings({ days: ranges, directions, source, period }: StageProps) {
                 hasPrices ? view.charge.systemMarginalPrice : undefined
             }
             missingPrices={missingPrices}
-            typedPrices={hasPrices && view.typedPrices}
+            assumedPrices={hasPrices && view.typedPrices}
+            hourlyPrices={
+                hasPrices &&
+                view.show === "sheet" &&
+                view.sheetPriceSource !== "uniform"
+                    ? view.sheetPriceSource === "day"
+                        ? "günün saatlik fiyatları"
+                        : "saatlik fiyatlarınız"
+                    : undefined
+            }
             plantName={copy.kinds[kind].name}
             faults={
                 kind === "licensed" && faults

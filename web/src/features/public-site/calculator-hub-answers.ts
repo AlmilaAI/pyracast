@@ -172,12 +172,10 @@ export type SelfConsumptionHubAnswer = {
 
 export function hubSelfConsumptionAnswer(): SelfConsumptionHubAnswer {
     const result = evaluateSelfConsumption(SELF_CONSUMPTION_DEFAULT);
-    const startHour = result.optimal?.bestStartHour ?? result.input.startHour;
+    const startHour = result.optimal.bestStartHour;
     return {
         example: `${formatKwTr(result.input.loadKw)}, ${result.input.durationHours} saat`,
-        answer: result.optimal
-            ? `${formatWindow(startHour, result.input.durationHours)} arasında`
-            : "—",
+        answer: `${formatWindow(startHour, result.input.durationHours)} arasında`,
         solarKw: BASE_SOLAR_KW,
         baseloadKw: result.input.baseloadKw,
         loadKw: result.input.loadKw,

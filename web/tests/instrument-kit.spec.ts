@@ -280,7 +280,7 @@ test("drawing helpers project a reversed axis and close no gaps", () => {
 test("whoPays maps every plant kind, balance group and licensed excess production", () => {
     expect(whoPays({ kind: "licensed" })).toEqual({
         lead: "Kim öder?",
-        body: "Kendi satan santralde siz. Toplayıcıyla çalışıyorsanız toplayıcının hesabına yazılır, payınızı sözleşmeniz belirler.",
+        body: "Kendiniz satıyorsanız siz. Toplayıcıyla çalışıyorsanız payınızı sözleşmeniz belirler.",
         yekdem: undefined,
     });
     expect(whoPays({ kind: "licensed", abovePlan: true }).yekdem).toBe(
@@ -288,7 +288,7 @@ test("whoPays maps every plant kind, balance group and licensed excess productio
     );
     expect(whoPays({ kind: "storage", abovePlan: true })).toEqual({
         lead: "Kim öder?",
-        body: "Kendi satan santralde siz. Toplayıcıyla çalışıyorsanız toplayıcının hesabına yazılır, payınızı sözleşmeniz belirler.",
+        body: "Kendiniz satıyorsanız siz. Toplayıcıyla çalışıyorsanız payınızı sözleşmeniz belirler.",
         yekdem: undefined,
     });
     expect(whoPays({ kind: "licensed", inGroup: true })).toEqual({

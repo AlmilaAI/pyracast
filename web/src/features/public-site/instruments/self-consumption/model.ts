@@ -1,3 +1,8 @@
+import {
+    dotUnclearText,
+    readNumber,
+} from "@/features/public-site/number-input";
+
 const HOURS = [
     0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20,
     21, 22, 23,
@@ -33,30 +38,28 @@ export const DEFAULT_STATE: SelfConsumptionInput = {
 
 export type HourEnergyBalance = {
     hour: number;
-    solarKw: number | null;
+    solarKw: number;
     baseloadKw: number;
     loadKw: number;
     totalDemandKw: number;
-    gridImportKwh: number | null;
-    selfConsumptionKwh: number | null;
-    surplusKwh: number | null;
-    incrementalGridKwh: number | null;
-    incrementalSolarKwh: number | null;
+    gridImportKwh: number;
+    selfConsumptionKwh: number;
+    surplusKwh: number;
+    incrementalGridKwh: number;
+    incrementalSolarKwh: number;
 };
 
 type ScheduleMetrics = {
     hours: readonly HourEnergyBalance[];
-    missingHours: readonly number[];
-    loadWindowMissing: boolean;
     loadWorkKwh: number;
-    totalSolarKwh: number | null;
+    totalSolarKwh: number;
     totalDemandKwh: number;
-    totalGridKwh: number | null;
-    totalSelfKwh: number | null;
-    totalSurplusKwh: number | null;
-    incrementalGridKwh: number | null;
-    incrementalSolarKwh: number | null;
-    solarHeadroomKwh: number | null;
+    totalGridKwh: number;
+    totalSelfKwh: number;
+    totalSurplusKwh: number;
+    incrementalGridKwh: number;
+    incrementalSolarKwh: number;
+    solarHeadroomKwh: number;
 };
 
 type OptimalSchedule = {
@@ -65,30 +68,24 @@ type OptimalSchedule = {
     loadWorkKwh: number;
     incrementalGridKwh: number;
     incrementalSolarKwh: number;
-    totalGridKwh: number | null;
-    totalSelfKwh: number | null;
-    solarHeadroomKwh: number;
     hours: readonly HourEnergyBalance[];
 };
 
-export type AllStartsEqualReason =
-    "no-solar" | "solar-below-baseload" | "solar-covers-all" | "uniform";
+type AllStartsEqualReason = "no-solar" | "solar-below-baseload";
 
 export type SelfConsumptionEvaluation = {
     input: SelfConsumptionInput;
     maxStartHour: number;
     current: ScheduleMetrics;
-    optimal: OptimalSchedule | null;
-    avoidableGridKwh: number | null;
-    isOptimal: boolean;
-    allStartsEqual: boolean;
+    optimal: OptimalSchedule;
+    avoidableGridKwh: number;
     allStartsEqualReason: AllStartsEqualReason | null;
 };
 
 const EPS = 1e-9;
 
 function roundValue(value: number): number {
-    const rounded = Math.round(value * 100) / 100;
+    const rounded = Math.round(value * 1e6) / 1e6;
     return Object.is(rounded, -0) ? 0 : rounded;
 }
 
@@ -153,28 +150,12 @@ function scaledSolarProfile(solarPeakKw: number): readonly number[] {
     return BASE_SOLAR_KW.map((kw) => roundValue(kw * scale));
 }
 
-function resolveSolarProfile(
-    solarPeakKw: number,
-    customSolarKw?: readonly (number | null)[],
-): readonly (number | null)[] {
-    if (!customSolarKw) return scaledSolarProfile(solarPeakKw);
-    return HOURS.map((hour) => {
-        const value = customSolarKw[hour];
-        if (value === null || value === undefined || !Number.isFinite(value)) {
-            return null;
-        }
-        return Math.max(0, roundValue(value));
-    });
-}
-
 function evaluateSchedule(
     input: SelfConsumptionInput,
-    baseProfile: readonly (number | null)[],
+    solarProfile: readonly number[],
 ): ScheduleMetrics {
     const endHour = input.startHour + input.durationHours;
     const hours: HourEnergyBalance[] = [];
-    const missingHours: number[] = [];
-    let loadWindowMissing = false;
 
     let totalSolar = 0;
     let totalDemand = 0;
@@ -186,29 +167,11 @@ function evaluateSchedule(
     let solarHeadroom = 0;
 
     for (const hour of HOURS) {
-        const solarKw = baseProfile[hour] ?? null;
+        const solarKw = solarProfile[hour]!;
         const inWindow = hour >= input.startHour && hour < endHour;
         const loadKw = inWindow ? input.loadKw : 0;
         const totalDemandKw = roundValue(input.baseloadKw + loadKw);
         totalDemand += totalDemandKw;
-
-        if (solarKw === null) {
-            missingHours.push(hour);
-            if (inWindow) loadWindowMissing = true;
-            hours.push({
-                hour,
-                solarKw: null,
-                baseloadKw: input.baseloadKw,
-                loadKw,
-                totalDemandKw,
-                gridImportKwh: null,
-                selfConsumptionKwh: null,
-                surplusKwh: null,
-                incrementalGridKwh: null,
-                incrementalSolarKwh: null,
-            });
-            continue;
-        }
 
         const gridImportKwh = roundValue(Math.max(0, totalDemandKw - solarKw));
         const selfConsumptionKwh = roundValue(Math.min(solarKw, totalDemandKw));
@@ -242,48 +205,27 @@ function evaluateSchedule(
         });
     }
 
-    const complete = missingHours.length === 0;
-    const loadWorkKwh = roundValue(input.loadKw * input.durationHours);
-    const incGridOut = loadWindowMissing ? null : roundValue(incrementalGrid);
-    const incSolarOut = loadWindowMissing ? null : roundValue(incrementalSolar);
-
     return {
         hours,
-        missingHours,
-        loadWindowMissing,
-        loadWorkKwh,
-        totalSolarKwh: complete ? roundValue(totalSolar) : null,
+        loadWorkKwh: roundValue(input.loadKw * input.durationHours),
+        totalSolarKwh: roundValue(totalSolar),
         totalDemandKwh: roundValue(totalDemand),
-        totalGridKwh: complete ? roundValue(totalGrid) : null,
-        totalSelfKwh: complete ? roundValue(totalSelf) : null,
-        totalSurplusKwh: complete ? roundValue(totalSurplus) : null,
-        incrementalGridKwh: incGridOut,
-        incrementalSolarKwh: incSolarOut,
-        solarHeadroomKwh: loadWindowMissing ? null : roundValue(solarHeadroom),
+        totalGridKwh: roundValue(totalGrid),
+        totalSelfKwh: roundValue(totalSelf),
+        totalSurplusKwh: roundValue(totalSurplus),
+        incrementalGridKwh: roundValue(incrementalGrid),
+        incrementalSolarKwh: roundValue(incrementalSolar),
+        solarHeadroomKwh: roundValue(solarHeadroom),
     };
 }
 
 export function evaluateSelfConsumption(
     rawInput: SelfConsumptionInput,
-    customSolarKw?: readonly (number | null)[],
 ): SelfConsumptionEvaluation {
     const input = clampState(rawInput);
     const maxStartHour = maxStartForDuration(input.durationHours);
-    const profile = resolveSolarProfile(input.solarPeakKw, customSolarKw);
+    const profile = scaledSolarProfile(input.solarPeakKw);
     const current = evaluateSchedule(input, profile);
-
-    if (current.missingHours.length > 0) {
-        return {
-            input,
-            maxStartHour,
-            current,
-            optimal: null,
-            avoidableGridKwh: null,
-            isOptimal: false,
-            allStartsEqual: false,
-            allStartsEqualReason: null,
-        };
-    }
 
     let minIncGrid = Number.POSITIVE_INFINITY;
     const candidates: { startHour: number; metrics: ScheduleMetrics }[] = [];
@@ -294,20 +236,20 @@ export function evaluateSelfConsumption(
                 ? current
                 : evaluateSchedule({ ...input, startHour }, profile);
         candidates.push({ startHour, metrics });
-        if (metrics.incrementalGridKwh! < minIncGrid - EPS) {
-            minIncGrid = metrics.incrementalGridKwh!;
+        if (metrics.incrementalGridKwh < minIncGrid - EPS) {
+            minIncGrid = metrics.incrementalGridKwh;
         }
     }
 
     const tied = candidates.filter(
-        (c) => Math.abs(c.metrics.incrementalGridKwh! - minIncGrid) <= EPS,
+        (c) => Math.abs(c.metrics.incrementalGridKwh - minIncGrid) <= EPS,
     );
     // Break ties by highest remaining solar production after covering baseload + load,
     // then earliest start hour.
     let chosen = tied[0]!;
     for (const candidate of tied.slice(1)) {
-        const candidateHeadroom = candidate.metrics.solarHeadroomKwh ?? -1;
-        const chosenHeadroom = chosen.metrics.solarHeadroomKwh ?? -1;
+        const candidateHeadroom = candidate.metrics.solarHeadroomKwh;
+        const chosenHeadroom = chosen.metrics.solarHeadroomKwh;
         if (candidateHeadroom > chosenHeadroom + EPS) {
             chosen = candidate;
         }
@@ -317,32 +259,22 @@ export function evaluateSelfConsumption(
         bestStartHour: chosen.startHour,
         tiedStartHours: tied.map((c) => c.startHour),
         loadWorkKwh: chosen.metrics.loadWorkKwh,
-        incrementalGridKwh: chosen.metrics.incrementalGridKwh!,
-        incrementalSolarKwh: chosen.metrics.incrementalSolarKwh!,
-        totalGridKwh: chosen.metrics.totalGridKwh,
-        totalSelfKwh: chosen.metrics.totalSelfKwh,
-        solarHeadroomKwh: chosen.metrics.solarHeadroomKwh ?? 0,
+        incrementalGridKwh: chosen.metrics.incrementalGridKwh,
+        incrementalSolarKwh: chosen.metrics.incrementalSolarKwh,
         hours: chosen.metrics.hours,
     };
 
-    const allStartsEqual = tied.length === maxStartHour + 1;
-    let allStartsEqualReason: AllStartsEqualReason | null = null;
-    if (allStartsEqual) {
-        if ((current.totalSolarKwh ?? 0) <= EPS && input.baseloadKw <= EPS) {
-            allStartsEqualReason = "no-solar";
-        } else if (optimal.incrementalSolarKwh <= EPS && input.loadKw > EPS) {
-            allStartsEqualReason = "solar-below-baseload";
-        } else if (optimal.incrementalGridKwh <= EPS) {
-            allStartsEqualReason = "solar-covers-all";
-        } else {
-            allStartsEqualReason = "uniform";
-        }
-    }
+    // The curve always has dark hours, so every start draws alike only when the sun never helps.
+    const allStartsEqualReason =
+        tied.length <= maxStartHour
+            ? null
+            : input.solarPeakKw <= EPS && input.baseloadKw <= EPS
+              ? "no-solar"
+              : "solar-below-baseload";
 
     const avoidableGridKwh = roundValue(
-        Math.max(0, current.incrementalGridKwh! - optimal.incrementalGridKwh),
+        Math.max(0, current.incrementalGridKwh - optimal.incrementalGridKwh),
     );
-    const isOptimal = avoidableGridKwh <= EPS;
 
     return {
         input,
@@ -350,45 +282,33 @@ export function evaluateSelfConsumption(
         current,
         optimal,
         avoidableGridKwh,
-        isOptimal,
-        allStartsEqual,
         allStartsEqualReason,
     };
 }
 
-function parseTurkishDecimal(raw: string): number | null {
-    const trimmed = raw.trim().replace(/\s+/g, "");
-    if (!trimmed) return null;
-    let normalized = trimmed;
-    if (normalized.includes(",")) {
-        const parts = normalized.split(",");
-        if (parts.length !== 2) return null;
-        const [intPart, decPart] = parts;
-        if (!/^\d{1,3}(\.\d{3})*$|^\d+$/.test(intPart!)) return null;
-        if (!/^\d+$/.test(decPart!)) return null;
-        normalized = `${intPart!.replace(/\./g, "")}.${decPart!}`;
-    } else if (normalized.includes(".")) {
-        if (/^\d{1,3}(\.\d{3})+$/.test(normalized)) {
-            normalized = normalized.replace(/\./g, "");
-        } else if (!/^\d+\.\d+$/.test(normalized)) {
-            return null;
-        }
-    } else if (!/^\d+$/.test(normalized)) {
-        return null;
-    }
-    const parsed = Number(normalized);
-    return Number.isFinite(parsed) ? parsed : null;
+function readKw(
+    raw: string,
+    refusal: string,
+    accepts: (kw: number) => boolean,
+): { value?: number; problem?: string } {
+    const read = readNumber(raw);
+    if ("problem" in read)
+        return {
+            problem: read.problem === "dotUnclear" ? dotUnclearText : refusal,
+        };
+    const value = roundValue(read.value);
+    return accepts(value) ? { value } : { problem: refusal };
 }
 
-export function parseLoadKw(raw: string): { value?: number; problem?: string } {
-    const parsed = parseTurkishDecimal(raw);
-    if (parsed === null || parsed <= 0) {
-        return { problem: "0'dan büyük bir kW değeri girin." };
-    }
-    if (parsed > LOAD_MAX_KW) {
-        return { problem: "En çok 100.000 kW girebilirsiniz." };
-    }
-    return { value: roundValue(parsed) };
+export function parseLoadKw(raw: string) {
+    const read = readKw(
+        raw,
+        "0'dan büyük bir kW değeri girin.",
+        (kw) => kw > 0,
+    );
+    return (read.value ?? 0) > LOAD_MAX_KW
+        ? { problem: "En çok 100.000 kW girebilirsiniz." }
+        : read;
 }
 
 export function parseDurationHours(raw: string): {
@@ -406,15 +326,15 @@ export function parseDurationHours(raw: string): {
     return { value: parsed };
 }
 
-export function parseSiteKw(raw: string): { value?: number; problem?: string } {
-    const parsed = parseTurkishDecimal(raw);
-    if (parsed === null || parsed < 0) {
-        return { problem: "0 veya daha büyük bir kW değeri girin." };
-    }
-    if (parsed > SITE_KW_MAX) {
-        return { problem: "En çok 1.000.000 kW girebilirsiniz." };
-    }
-    return { value: roundValue(parsed) };
+export function parseSiteKw(raw: string) {
+    const read = readKw(
+        raw,
+        "0 veya daha büyük bir kW değeri girin.",
+        (kw) => kw >= 0,
+    );
+    return (read.value ?? 0) > SITE_KW_MAX
+        ? { problem: "En çok 1.000.000 kW girebilirsiniz." }
+        : read;
 }
 
 export function formatHour(hour: number): string {
@@ -428,6 +348,11 @@ export function formatWindow(startHour: number, durationHours: number): string {
 const wholeNumberTrFormat = new Intl.NumberFormat("tr-TR", {
     useGrouping: true,
     maximumFractionDigits: 0,
+});
+
+// A small remainder stays visible instead of reading as zero.
+const smallNumberTrFormat = new Intl.NumberFormat("tr-TR", {
+    maximumSignificantDigits: 1,
 });
 
 function isAsciiDigits(value: string): boolean {
@@ -447,8 +372,9 @@ function stripTrailingZeros(fraction: string): string {
     return fraction.slice(0, end);
 }
 
-export function formatNumberTr(value: number | null, maxDecimals = 2): string {
-    if (value === null || !Number.isFinite(value)) return "—";
+export function formatNumberTr(value: number, maxDecimals = 2): string {
+    if (value !== 0 && Math.abs(value) < 10 ** -maxDecimals)
+        return smallNumberTrFormat.format(value);
     const factor = 10 ** maxDecimals;
     const rounded = Math.round(value * factor) / factor;
     const isNegative = rounded < 0;
@@ -465,13 +391,11 @@ export function formatNumberTr(value: number | null, maxDecimals = 2): string {
         : `${prefix}${intPart}`;
 }
 
-export function formatKwhTr(value: number | null): string {
-    if (value === null || !Number.isFinite(value)) return "—";
+export function formatKwhTr(value: number): string {
     return `${formatNumberTr(value)} kWh`;
 }
 
-export function formatKwTr(value: number | null): string {
-    if (value === null || !Number.isFinite(value)) return "—";
+export function formatKwTr(value: number): string {
     return `${formatNumberTr(value)} kW`;
 }
 
@@ -495,9 +419,5 @@ export function equalStartsHeadline(reason: AllStartsEqualReason): string {
             return "Saat fark etmez: güneş üretimi sıfır.";
         case "solar-below-baseload":
             return "Saat fark etmez: güneş sabit yükü karşılamaya yetmiyor.";
-        case "solar-covers-all":
-            return "Saat fark etmez: güneş bu yükü her saatte karşılıyor.";
-        case "uniform":
-            return "Saat fark etmez: her başlangıçta şebekeden aynı miktar çekilir.";
     }
 }

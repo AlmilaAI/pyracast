@@ -253,11 +253,8 @@ function Ask(props: StageProps) {
                 inGroup={seller && plant.inGroup}
                 abovePlan={read.producedMwh > read.planMwh}
             />
-            {seller && view.priced && (
-                <details
-                    className={`${kit.fold} ${shared.compare}`}
-                    data-stale={view.stale}
-                >
+            {seller && view.priced && !view.stale && (
+                <details className={`${kit.fold} ${shared.compare}`}>
                     <summary>Uzlaştırma bildirimiyle karşılaştır</summary>
                     <p>{paymentOf(view)}</p>
                 </details>
@@ -341,7 +338,7 @@ function Settings({ days, source, period }: StageProps) {
     const ptf = useField("dayAheadPrice");
     const smf = useField("systemMarginalPrice");
     const plan = useField("planMwh");
-    const hasPrices = priced || needsDirection;
+    const hasPrices = (priced || needsDirection) && !stale;
     return (
         <Assumptions
             day={day}
@@ -349,8 +346,8 @@ function Settings({ days, source, period }: StageProps) {
             systemMarginalPrice={
                 hasPrices ? read.systemMarginalPrice : undefined
             }
-            missingPrices={!hasPrices}
-            typedPrices={!view.known && hasPrices}
+            missingPrices={!hasPrices && !stale}
+            assumedPrices={!view.known && hasPrices}
             plantName={plants.kinds[kind].name}
             faults={
                 kind === "licensed" && faults

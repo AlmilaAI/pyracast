@@ -105,6 +105,13 @@ test("calculator hub answer models compute exact values and handle KGÜP edges (
     expect(night.answer).toMatch(/^Yarın \d{2}:00–\d{2}:00:/);
 
     // Unknown gates degrade cleanly without throwing
+    // The gates of 10 December say nothing about the 11th once their rule has ended.
+    const ended = computeKgupHubAnswer(
+        dated.filter(({ day }) => day === "2026-12-10"),
+        new Date("2026-12-10T16:00:00Z"),
+    );
+    expect(ended.available).toBe(false);
+
     const unknown = computeKgupHubAnswer([], new Date("2026-12-10T07:20:00Z"));
     expect(unknown.available).toBe(false);
     expect(unknown.answer).toBe("Bu günün piyasa saatleri bilinmiyor.");
@@ -441,7 +448,19 @@ test("nav targets, calculator back bars, breadcrumbs, and /tr/rehber/#hesaplayic
     await expect(strip).toBeVisible();
     const firstStripLink = strip.locator("a").first();
     await expect(firstStripLink).toContainText("Tüm hesaplayıcılar");
-    await expect(firstStripLink).toHaveAttribute("href", calculatorHubPath);
+    // The query steps past the old permanent redirect some browsers still keep.
+    await expect(firstStripLink).toHaveAttribute(
+        "href",
+        `${calculatorHubPath}?liste=1`,
+    );
+    await firstStripLink.click();
+    await expect(page.locator("main h1")).toHaveText(
+        "Güneş santrali hesaplayıcıları",
+    );
+    await expect(page.locator('link[rel="canonical"]')).toHaveAttribute(
+        "href",
+        `https://pyracast.app${calculatorHubPath}`,
+    );
 
     // Guides under /tr/rehber/ keep their back link to /tr/rehber/
     await page.goto(kgupPath);

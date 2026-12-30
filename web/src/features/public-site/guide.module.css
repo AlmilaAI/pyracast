@@ -56,7 +56,7 @@
         position: sticky;
         top: 0;
     }
-    .page.page section[id],
+    .page.page :is(section, form)[id],
     .page :is(input, summary, a) {
         scroll-margin-top: var(--space-20);
     }

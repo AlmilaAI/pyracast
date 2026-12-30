@@ -140,13 +140,13 @@ function buildTopics(
     }
     add("plan", "Üretim planı ve KÜPST", {
         question: clippingLabTitle,
-        type: "Deney",
+        type: "Hesaplayıcı",
         href: clippingLabPath,
     });
     add("toplayici", "Toplayıcı ve arıza bildirimi", {
         question:
-            "Köşk veya inverter arızasında hangi saatler açık, DBP süresi ne zaman biter?",
-        type: "Arıza simülatörü",
+            "Arıza oldu: kime, kaça kadar haber vermeliyim, hangi saat hâlâ düzeltilebilir?",
+        type: "Hesaplayıcı",
         href: marketPages.outageCalculator.path,
     });
     add("kgup", "KGÜP ve piyasa saatleri", {
@@ -157,7 +157,7 @@ function buildTopics(
     });
     add("lisanssiz", "Lisanssız GES ve öz tüketim", {
         question: "Güneş varken hangi yükü hangi saatte çalıştırmalıyım?",
-        type: "Öz tüketim simülatörü",
+        type: "Hesaplayıcı",
         href: marketPages.selfConsumptionCalculator.path,
     });
     return [...grouped.values()];
@@ -292,7 +292,8 @@ function buildCalculators(articles: readonly GuideArticle[]): CalculatorLink[] {
     const items: CalculatorLink[] = [
         {
             label: "Tüm hesaplayıcılar",
-            href: calculatorHubPath,
+            // Browsers that kept the old permanent redirect of the bare path come back here.
+            href: `${calculatorHubPath}?liste=1`,
             keywords: "tüm hesaplayıcılar hesapla araçlar",
         },
     ];

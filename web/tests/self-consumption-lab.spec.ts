@@ -4,7 +4,6 @@ import { expect, test } from "./support/test";
 import budget from "../bundle-budget.json";
 import { gzipBytes } from "../testing/bundle-budget";
 import {
-    BASE_SOLAR_KW,
     DEFAULT_STATE,
     clampState,
     equalStartsHeadline,
@@ -87,18 +86,18 @@ async function waitForScrollSettle(page: Page) {
         .toBe(true);
 }
 
-test("self-consumption model satisfies conservation laws, peak scaling, ties, equal-starts cases, parsers, and missing intervals", () => {
+test("self-consumption model satisfies conservation laws, peak scaling, ties, equal-starts cases and parsers", () => {
     // Default: 600 kW solar, 300 kW baseload, 200 kW x 3 h, dragged 08:00-11:00
     const def = evaluateSelfConsumption(DEFAULT_STATE);
     expect(def.current.loadWorkKwh).toBe(600);
     expect(def.current.incrementalGridKwh).toBe(480);
     expect(def.current.incrementalSolarKwh).toBe(120);
-    expect(def.optimal?.bestStartHour).toBe(12);
-    expect(def.optimal?.tiedStartHours).toEqual([11, 12]);
-    expect(def.optimal?.incrementalSolarKwh).toBe(600);
-    expect(def.optimal?.incrementalGridKwh).toBe(0);
+    expect(def.optimal.bestStartHour).toBe(12);
+    expect(def.optimal.tiedStartHours).toEqual([11, 12]);
+    expect(def.optimal.incrementalSolarKwh).toBe(600);
+    expect(def.optimal.incrementalGridKwh).toBe(0);
     expect(def.avoidableGridKwh).toBe(480);
-    expect(def.allStartsEqual).toBe(false);
+    expect(def.allStartsEqualReason).toBeNull();
     expect(formatTieNoteTr(12, [11, 12])).toBe(
         "11:00 başlangıcı da aynı sonucu verir.",
     );
@@ -113,15 +112,16 @@ test("self-consumption model satisfies conservation laws, peak scaling, ties, eq
     // Conservation laws across hours
     const midday = evaluateSelfConsumption({ ...DEFAULT_STATE, startHour: 12 });
     expect(def.current.totalDemandKwh).toBe(midday.current.totalDemandKwh);
-    expect(def.current.totalGridKwh! - midday.current.totalGridKwh!).toBe(480);
-    expect(midday.current.totalSelfKwh! - def.current.totalSelfKwh!).toBe(480);
+    expect(def.current.totalGridKwh - midday.current.totalGridKwh).toBe(480);
+    expect(midday.current.totalSelfKwh - def.current.totalSelfKwh).toBe(480);
     for (const run of [def, midday]) {
+        expect(run.current.totalSelfKwh + run.current.totalGridKwh).toBeCloseTo(
+            run.current.totalDemandKwh,
+            6,
+        );
         expect(
-            run.current.totalSelfKwh! + run.current.totalGridKwh!,
-        ).toBeCloseTo(run.current.totalDemandKwh, 6);
-        expect(
-            run.current.totalSelfKwh! + run.current.totalSurplusKwh!,
-        ).toBeCloseTo(run.current.totalSolarKwh!, 6);
+            run.current.totalSelfKwh + run.current.totalSurplusKwh,
+        ).toBeCloseTo(run.current.totalSolarKwh, 6);
     }
 
     // Scaling the sample curve with custom solar AC peak kW (1.200 kW = 2x)
@@ -134,8 +134,8 @@ test("self-consumption model satisfies conservation laws, peak scaling, ties, eq
     });
     expect(doubled.current.hours[13]!.solarKw).toBe(1200);
     expect(doubled.current.incrementalGridKwh).toBe(960);
-    expect(doubled.optimal?.bestStartHour).toBe(12);
-    expect(doubled.optimal?.incrementalGridKwh).toBe(0);
+    expect(doubled.optimal.bestStartHour).toBe(12);
+    expect(doubled.optimal.incrementalGridKwh).toBe(0);
 
     // Decimal load and up to 12 hours duration
     const decimalLoad = evaluateSelfConsumption({
@@ -148,6 +148,16 @@ test("self-consumption model satisfies conservation laws, peak scaling, ties, eq
     expect(decimalLoad.current.loadWorkKwh).toBe(150);
     expect(decimalLoad.maxStartHour).toBe(12);
 
+    // 4 W above the 200 kW surplus at 11:00 is drawn from the grid, not rounded away.
+    const justOver = evaluateSelfConsumption({
+        ...DEFAULT_STATE,
+        loadKw: 200.004,
+        startHour: 11,
+    });
+    expect(justOver.current.incrementalGridKwh).toBeCloseTo(0.004, 6);
+    expect(justOver.optimal.tiedStartHours).toEqual([12]);
+    expect(formatKwhTr(justOver.avoidableGridKwh)).toBe("0,004 kWh");
+
     // All-starts-equal: solar below baseload
     const belowBase = evaluateSelfConsumption({
         solarPeakKw: 600,
@@ -156,7 +166,6 @@ test("self-consumption model satisfies conservation laws, peak scaling, ties, eq
         durationHours: 3,
         startHour: 8,
     });
-    expect(belowBase.allStartsEqual).toBe(true);
     expect(belowBase.allStartsEqualReason).toBe("solar-below-baseload");
     expect(equalStartsHeadline(belowBase.allStartsEqualReason!)).toBe(
         "Saat fark etmez: güneş sabit yükü karşılamaya yetmiyor.",
@@ -170,17 +179,7 @@ test("self-consumption model satisfies conservation laws, peak scaling, ties, eq
         durationHours: 2,
         startHour: 8,
     });
-    expect(noSolar.allStartsEqual).toBe(true);
     expect(noSolar.allStartsEqualReason).toBe("no-solar");
-
-    // All-starts-equal: solar covers load at every start hour (custom 24h profile)
-    const highEveryHour = Array.from({ length: 24 }, () => 1000);
-    const coveredAll = evaluateSelfConsumption(DEFAULT_STATE, highEveryHour);
-    expect(coveredAll.allStartsEqual).toBe(true);
-    expect(coveredAll.allStartsEqualReason).toBe("solar-covers-all");
-    expect(equalStartsHeadline(coveredAll.allStartsEqualReason!)).toContain(
-        "her saatte",
-    );
 
     // End-of-day clamping and non-finite guards
     expect(
@@ -202,23 +201,16 @@ test("self-consumption model satisfies conservation laws, peak scaling, ties, eq
         }),
     ).toEqual(DEFAULT_STATE);
 
-    // Missing interval preservation: null stays null, never 0 or fake optimum
-    const oneMissing = BASE_SOLAR_KW.map((kw, h) => (h === 12 ? null : kw));
-    const missingEval = evaluateSelfConsumption(
-        { ...DEFAULT_STATE, startHour: 12 },
-        oneMissing,
-    );
-    expect(missingEval.current.hours[12]!.solarKw).toBeNull();
-    expect(missingEval.current.incrementalGridKwh).toBeNull();
-    expect(missingEval.optimal).toBeNull();
-    expect(formatKwhTr(missingEval.current.incrementalGridKwh)).toBe("—");
-
     // Parsers: Turkish comma/dot, thousands grouping, bounds
     expect(parseLoadKw("200").value).toBe(200);
     expect(parseLoadKw("12,5").value).toBe(12.5);
-    expect(parseLoadKw("100.000").value).toBe(100_000);
+    expect(parseLoadKw("0.500").value).toBe(0.5);
+    expect(parseLoadKw("0,004").value).toBe(0.004);
+    expect(parseLoadKw("1.500").problem).toContain("Nokta binlik mi");
+    expect(parseSiteKw("1.500").problem).toContain("Nokta binlik mi");
+    expect(parseLoadKw("100000").value).toBe(100_000);
     expect(parseLoadKw("0").problem).toBeDefined();
-    expect(parseLoadKw("100.001").problem).toBeDefined();
+    expect(parseLoadKw("100001").problem).toBeDefined();
     expect(parseDurationHours("1").value).toBe(1);
     expect(parseDurationHours("12").value).toBe(12);
     expect(parseDurationHours("13").problem).toBeDefined();

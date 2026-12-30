@@ -65,6 +65,11 @@ test("clipping model covers full absorption, partial absorption, unprotected los
     expect(highRatio.lostAcEnergyMwh).toBe(0);
     expect(highRatio.coverageKind).toBe("full");
 
+    // The typed ratio counts as typed: 12.46 MW x 0.8 dips to 9.968 MW at 13:00, 8 kWh lost.
+    const typedRatio = evaluateClipping(1.246, 20, 13);
+    expect(typedRatio.dcAcRatio).toBe(1.246);
+    expect(typedRatio.lostAcEnergyMwh).toBe(0.01);
+
     // Zero cloud -> no loss, clear sky message.
     const clear = evaluateClipping(1.4, 0, 12.5);
     expect(clear.coverageKind).toBe("none");
@@ -74,6 +79,7 @@ test("clipping model covers full absorption, partial absorption, unprotected los
     // Parsers
     expect(parseDcAcRatio("1,4").value).toBe(1.4);
     expect(parseDcAcRatio("1.85").value).toBe(1.85);
+    expect(parseDcAcRatio("1,246").value).toBe(1.246);
     expect(parseDcAcRatio("2").value).toBe(2);
     expect(parseDcAcRatio("0,9").problem).toBeDefined();
     expect(parseDcAcRatio("2,1").problem).toBeDefined();

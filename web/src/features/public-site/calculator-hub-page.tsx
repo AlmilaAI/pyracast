@@ -245,6 +245,11 @@ export function CalculatorHubPage() {
                                     <div className={styles.costMeta}>
                                         <span>{cost.caseLine}</span>
                                         <span>{cost.priceLine}</span>
+                                        <span>
+                                            Bilgi amaçlıdır; kesin tutar
+                                            EPİAŞ&apos;ın uzlaştırma
+                                            bildirimindedir.
+                                        </span>
                                     </div>
                                     <p className={styles.costPayer}>
                                         <strong>Kim öder?</strong> Lisanslı ve

@@ -19,8 +19,14 @@ export const amountOf = (value: number | null) =>
 const plantName = ({ plant }: View) => plants.kinds[plant.kind].name;
 
 export function noticesOf(view: View) {
-    const { seller, deviation, rules, needsDirection, priced } = view;
+    const { seller, deviation, rules, needsDirection, priced, problems } = view;
+    const hiddenProblem =
+        priced &&
+        (problems.dayAheadPrice ||
+            problems.systemMarginalPrice ||
+            (seller && problems.planMwh));
     return [
+        hiddenProblem && "“Değiştir” bölümündeki hatalı değeri düzeltin.",
         seller &&
             needsDirection &&
             "PTF ve SMF eşit. “Değiştir” bölümünde sistem yönünü seçin.",
@@ -34,7 +40,7 @@ export function noticesOf(view: View) {
         deviation &&
             Object.values(deviation).some((rate) => rate.isFinal === false) &&
             "Sapma bedeli kesinleşmedi.",
-    ].filter((notice) => notice !== false);
+    ].filter((notice) => typeof notice === "string");
 }
 
 export function lineOf({ seller, priced, unit, needsDirection }: View) {
@@ -66,6 +72,10 @@ export function paymentOf({ settlement: s }: View) {
         return "Satışla üretim eşit; bildirimde dengesizlik satırı çıkmaz. KÜPST ayrı satırdadır.";
     if (!s.billedMwh)
         return "Farkın tamamı grup sınırı içinde kaldı; bireysel dengesizlik satırı çıkmaz. KÜPST ayrı satırdadır.";
+    const statement = s.inGroup
+        ? "Grup sorumlusunun bildiriminde"
+        : "Bildirimde";
+    const seen = s.inGroup ? "yer alır" : "görürsünüz";
     const scope = s.inGroup
         ? `grup sınırı dışındaki ${energy(s.billedMwh)}`
         : `bu ${energy(s.billedMwh)}`;
@@ -73,10 +83,10 @@ export function paymentOf({ settlement: s }: View) {
     const sale = lira(s.dayAheadAmount);
     const loss = lira(s.netLoss);
     if (s.kind === "negative")
-        return `Bildirimde ${scope} için ${epias} borç görürsünüz. Aynı enerji için satış geliriniz ${sale}; kaybınız aradaki ${loss}. KÜPST ayrı satırdadır.`;
+        return `${statement} ${scope} için ${epias} borç ${seen}. Aynı enerjinin PTF karşılığı ${sale}; kaybınız aradaki ${loss}. KÜPST ayrı satırdadır.`;
     if (s.epiasDirection === "takes")
-        return `Bildirimde ${scope} için ${epias} borç görürsünüz. PTF ile satılsaydı geliriniz ${sale} olurdu; toplam kaybınız ${loss}. KÜPST ayrı satırdadır.`;
-    return `Bildirimde ${scope} için ${epias} alacak görürsünüz. PTF ile satılsaydı geliriniz ${sale} olurdu; kaybınız aradaki ${loss}. KÜPST ayrı satırdadır.`;
+        return `${statement} ${scope} için ${epias} borç ${seen}. PTF ile satılsaydı geliriniz ${sale} olurdu; toplam kaybınız ${loss}. KÜPST ayrı satırdadır.`;
+    return `${statement} ${scope} için ${epias} alacak ${seen}. PTF ile satılsaydı geliriniz ${sale} olurdu; kaybınız aradaki ${loss}. KÜPST ayrı satırdadır.`;
 }
 
 export function summaryOf(view: View) {

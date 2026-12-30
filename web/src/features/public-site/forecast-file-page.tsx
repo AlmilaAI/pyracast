@@ -31,9 +31,9 @@ const relatedLinks = [
     },
     {
         href: marketPages.outageCalculator.path,
-        title: "Arıza simülatörü",
+        title: "Arıza: kime, kaça kadar?",
         description:
-            "Köşk veya inverter devre dışı kalınca kalan kapasite ve DBP süresini görün.",
+            "Kime haber vereceğinizi ve hangi saatin hâlâ düzeltilebileceğini görün.",
     },
 ] as const;
 

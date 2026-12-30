@@ -157,7 +157,7 @@ test("the rulers of the sum lead the same hour and the page sends nothing", asyn
     await expect(sum(page)).toContainText("En yüksek fiyat: PTF");
     await expect(sum(page)).not.toContainText("olmasaydı");
     await expect(assumptions(page)).toContainText(
-        /10 Aralık 2026 · .*sizin fiyatınız/,
+        /10 Aralık 2026 · .*fiyat varsayımı/,
     );
     await field(page, "SMF (TL/MWh)").fill("2.500,00");
     await expect(sum(page)).toContainText("En yüksek fiyat: SMF");
@@ -929,7 +929,7 @@ test("a licensed plant reopens the refused date immediately", async ({
     await field(page, "SMF (TL/MWh)").fill("2500");
     await expect(result(page)).toHaveText(/^150,00\sTL$/);
     await expect(assumptions(page)).toContainText(
-        /15 Haziran 2026 · .*sizin fiyatınız/,
+        /15 Haziran 2026 · .*fiyat varsayımı/,
     );
 });
 
@@ -1113,7 +1113,7 @@ test("assumptions bar wraps within two lines at 390 and Kim öder follows plant 
     });
     expect(lineCount).toBeLessThanOrEqual(2);
     await expect(form).toContainText(
-        "Kim öder? Kendi satan santralde siz. Toplayıcıyla çalışıyorsanız toplayıcının hesabına yazılır, payınızı sözleşmeniz belirler.",
+        "Kim öder? Kendiniz satıyorsanız siz. Toplayıcıyla çalışıyorsanız payınızı sözleşmeniz belirler.",
     );
     await expect(form).not.toContainText("YEKDEM'deyseniz");
 
@@ -1134,7 +1134,7 @@ test("assumptions bar wraps within two lines at 390 and Kim öder follows plant 
     await expect(bar).toContainText("Depolamalı GES");
     await expect(bar).not.toContainText("30+ arıza");
     await expect(form).toContainText(
-        "Kim öder? Kendi satan santralde siz. Toplayıcıyla çalışıyorsanız toplayıcının hesabına yazılır, payınızı sözleşmeniz belirler.",
+        "Kim öder? Kendiniz satıyorsanız siz. Toplayıcıyla çalışıyorsanız payınızı sözleşmeniz belirler.",
     );
     await expect(form).not.toContainText("YEKDEM'deyseniz");
 
@@ -1152,4 +1152,30 @@ test("assumptions bar wraps within two lines at 390 and Kim öder follows plant 
     await kind.selectOption("unlicensedTransmission");
     await expect(form).toContainText("Kim öder? KÜPST'yi santral sahibi öder.");
     await expect(selfLink).toHaveCount(0);
+});
+
+test("another plant is the reader's own case and a pasted day names no single price", async ({
+    page,
+}) => {
+    await page.goto(guide.path);
+    await fold(page, settings);
+    await expect(
+        instrument(page).getByText("Örnek", { exact: true }),
+    ).toBeVisible();
+    await instrument(page)
+        .getByLabel("Santral türü")
+        .selectOption({ label: "Depolamalı GES" });
+    await expect(result(page)).toHaveText(/^480,00\sTL$/);
+    await expect(
+        instrument(page).getByText("Sizin hesabınız", { exact: true }),
+    ).toBeVisible();
+
+    await fold(page, paste);
+    await field(page, "Plan ve üretim (isteğe bağlı: PTF, SMF)").fill(
+        Array.from({ length: 24 }, (_, hour) =>
+            hour === 13 ? "10\t8\t600\t400" : "0\t0\t750\t750",
+        ).join("\n"),
+    );
+    await expect(assumptions(page)).toContainText("saatlik fiyatlarınız");
+    await expect(assumptions(page)).not.toContainText("PTF");
 });

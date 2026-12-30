@@ -5,6 +5,7 @@ import {
     NumberField,
     useClientEnabled,
 } from "@/features/public-site/calculator-parts";
+import { formatInputNumber } from "@/features/public-site/number-input";
 import { DragRange } from "../drag-range";
 import { linearScale } from "../drawing";
 import { InlineNumber } from "../inline-number";
@@ -91,28 +92,15 @@ function niceYMax(maxKw: number): { yMax: number; ticks: readonly number[] } {
 }
 
 function buildStepPath(
-    values: readonly (number | null)[],
+    values: readonly number[],
     yScale: (kw: number) => number,
 ): string {
-    const parts: string[] = [];
-    let drawing = false;
-    for (let h = 0; h < 24; h++) {
-        const kw = values[h];
-        if (kw === null || kw === undefined) {
-            drawing = false;
-            continue;
-        }
-        const x1 = roundCoord(xScale(h));
-        const x2 = roundCoord(xScale(h + 1));
-        const y = roundCoord(yScale(kw));
-        if (!drawing) {
-            parts.push(`M${x1},${y} H${x2}`);
-            drawing = true;
-        } else {
-            parts.push(`V${y} H${x2}`);
-        }
-    }
-    return parts.join(" ");
+    return values
+        .map((kw, hour) => {
+            const start = hour === 0 ? `M${roundCoord(xScale(0))},` : "V";
+            return `${start}${roundCoord(yScale(kw))} H${roundCoord(xScale(hour + 1))}`;
+        })
+        .join(" ");
 }
 
 function SelfConsumptionDrawing({
@@ -125,17 +113,17 @@ function SelfConsumptionDrawing({
     onDragStart: (hour: number) => void;
 }) {
     const hatchId = useId();
-    const { input, maxStartHour, current, optimal, allStartsEqual } =
+    const { input, maxStartHour, current, optimal, allStartsEqualReason } =
         evaluation;
     const peakDemand = input.baseloadKw + input.loadKw;
     const peakSolar = Math.max(
         input.solarPeakKw,
-        ...current.hours.map((h) => h.solarKw ?? 0),
+        ...current.hours.map((h) => h.solarKw),
     );
     let peakSolarHour = 13;
     let peakSolarVal = 0;
     for (const slot of current.hours) {
-        const kw = slot.solarKw ?? 0;
+        const kw = slot.solarKw;
         if (kw > peakSolarVal) {
             peakSolarVal = kw;
             peakSolarHour = slot.hour;
@@ -149,6 +137,7 @@ function SelfConsumptionDrawing({
         () => niceYMax(Math.max(peakSolar, peakDemand)),
         [peakSolar, peakDemand],
     );
+    const unitKw = yMax >= 10_000 ? 1000 : 1;
     const yScale = useMemo(
         () => linearScale([0, yMax], [PAD_T + PLOT_H, PAD_T]),
         [yMax],
@@ -168,9 +157,9 @@ function SelfConsumptionDrawing({
     );
 
     const bestStart =
-        !allStartsEqual && optimal !== null ? optimal.bestStartHour : null;
+        allStartsEqualReason === null ? optimal.bestStartHour : null;
     const bestHours: readonly HourEnergyBalance[] =
-        bestStart !== null && optimal
+        bestStart !== null
             ? optimal.hours.slice(bestStart, bestStart + input.durationHours)
             : [];
     const draggedHours: readonly HourEnergyBalance[] = current.hours.slice(
@@ -222,7 +211,7 @@ function SelfConsumptionDrawing({
         const sx1 = xScale(slot.hour);
         const sx2 = xScale(slot.hour + 1);
         if (sx2 >= dragLabelLeft && sx1 <= dragLabelRight) {
-            const kw = slot.solarKw ?? 0;
+            const kw = slot.solarKw;
             if (kw > maxKwUnderDragLabel) maxKwUnderDragLabel = kw;
         }
     }
@@ -303,7 +292,7 @@ function SelfConsumptionDrawing({
                                         textAnchor="end"
                                         className={styles.axisLabel}
                                     >
-                                        {formatNumberTr(kw, 0)}
+                                        {formatNumberTr(kw / unitKw)}
                                     </text>
                                 </g>
                             );
@@ -314,7 +303,7 @@ function SelfConsumptionDrawing({
                             textAnchor="end"
                             className={styles.axisUnit}
                         >
-                            kW
+                            {unitKw === 1 ? "kW" : "MW"}
                         </text>
 
                         {HOUR_TICKS.map((hour) => {
@@ -368,7 +357,7 @@ function SelfConsumptionDrawing({
                     {/* Solar hourly columns and curve */}
                     <g data-testid="solar-columns" aria-hidden="true">
                         {current.hours.map((slot) => {
-                            const kw = slot.solarKw ?? 0;
+                            const kw = slot.solarKw;
                             if (kw <= 0) return null;
                             const x = roundCoord(
                                 xScale(slot.hour) + colGap / 2,
@@ -425,8 +414,8 @@ function SelfConsumptionDrawing({
                                 const sw = roundCoord(
                                     xScale(slot.hour + 1) - sx,
                                 );
-                                const solarPart = slot.incrementalSolarKwh ?? 0;
-                                const gridPart = slot.incrementalGridKwh ?? 0;
+                                const solarPart = slot.incrementalSolarKwh;
+                                const gridPart = slot.incrementalGridKwh;
                                 const solarTopY = roundCoord(
                                     yScale(input.baseloadKw + solarPart),
                                 );
@@ -502,8 +491,8 @@ function SelfConsumptionDrawing({
                                 const sw = roundCoord(
                                     xScale(slot.hour + 1) - sx,
                                 );
-                                const solarPart = slot.incrementalSolarKwh ?? 0;
-                                const gridPart = slot.incrementalGridKwh ?? 0;
+                                const solarPart = slot.incrementalSolarKwh;
+                                const gridPart = slot.incrementalGridKwh;
                                 const solarTopY = roundCoord(
                                     yScale(input.baseloadKw + solarPart),
                                 );
@@ -585,16 +574,16 @@ export function SelfConsumptionStage() {
     const [edited, setEdited] = useState(false);
 
     const [loadText, setLoadText] = useState(() =>
-        formatNumberTr(DEFAULT_STATE.loadKw),
+        formatInputNumber(DEFAULT_STATE.loadKw),
     );
     const [durationText, setDurationText] = useState(() =>
         String(DEFAULT_STATE.durationHours),
     );
     const [solarText, setSolarText] = useState(() =>
-        formatNumberTr(DEFAULT_STATE.solarPeakKw),
+        formatInputNumber(DEFAULT_STATE.solarPeakKw),
     );
     const [baseText, setBaseText] = useState(() =>
-        formatNumberTr(DEFAULT_STATE.baseloadKw),
+        formatInputNumber(DEFAULT_STATE.baseloadKw),
     );
 
     const [loadProblem, setLoadProblem] = useState<string>();
@@ -603,13 +592,8 @@ export function SelfConsumptionStage() {
     const [baseProblem, setBaseProblem] = useState<string>();
 
     const evaluation = useMemo(() => evaluateSelfConsumption(state), [state]);
-    const {
-        input,
-        optimal,
-        avoidableGridKwh,
-        allStartsEqual,
-        allStartsEqualReason,
-    } = evaluation;
+    const { input, optimal, avoidableGridKwh, allStartsEqualReason } =
+        evaluation;
 
     const handleLoadChange = (raw: string) => {
         setEdited(true);
@@ -666,7 +650,7 @@ export function SelfConsumptionStage() {
     };
 
     const handleSettleLoad = () => {
-        if (!loadProblem) setLoadText(formatNumberTr(input.loadKw));
+        if (!loadProblem) setLoadText(formatInputNumber(input.loadKw));
     };
 
     const handleSettleDuration = () => {
@@ -674,8 +658,8 @@ export function SelfConsumptionStage() {
     };
 
     const handleSettleSite = () => {
-        if (!solarProblem) setSolarText(formatNumberTr(input.solarPeakKw));
-        if (!baseProblem) setBaseText(formatNumberTr(input.baseloadKw));
+        if (!solarProblem) setSolarText(formatInputNumber(input.solarPeakKw));
+        if (!baseProblem) setBaseText(formatInputNumber(input.baseloadKw));
     };
 
     const handleDragStart = (nextHour: number) => {
@@ -690,35 +674,26 @@ export function SelfConsumptionStage() {
         input.solarPeakKw === BASE_SOLAR_PEAK_KW &&
         input.baseloadKw === DEFAULT_STATE.baseloadKw;
 
-    const bestWindow = optimal
-        ? formatWindow(optimal.bestStartHour, input.durationHours)
-        : "—";
+    const bestWindow = formatWindow(optimal.bestStartHour, input.durationHours);
     const draggedWindow = formatWindow(input.startHour, input.durationHours);
 
-    const bigAnswer =
-        allStartsEqual && allStartsEqualReason
-            ? equalStartsHeadline(allStartsEqualReason)
-            : optimal
-              ? `${bestWindow} arasında`
-              : "—";
+    const bigAnswer = allStartsEqualReason
+        ? equalStartsHeadline(allStartsEqualReason)
+        : `${bestWindow} arasında`;
 
-    const breakdownLine = optimal
-        ? `${formatKwhTr(optimal.loadWorkKwh)} yük: ${formatNumberTr(optimal.incrementalSolarKwh)} güneşten, ${formatNumberTr(optimal.incrementalGridKwh)} şebekeden.`
-        : null;
+    const breakdownLine = `${formatKwhTr(optimal.loadWorkKwh)} yük: ${formatNumberTr(optimal.incrementalSolarKwh)} güneşten, ${formatNumberTr(optimal.incrementalGridKwh)} şebekeden.`;
 
-    const compareLine =
-        optimal && !allStartsEqual
-            ? avoidableGridKwh !== null && avoidableGridKwh > 0
-                ? `${draggedWindow} arasında çalışırsa şebekeden ${formatKwhTr(avoidableGridKwh)} daha çekilir.`
-                : input.startHour === optimal.bestStartHour
-                  ? `${draggedWindow} en düşük şebeke çekişli aralık.`
-                  : `${draggedWindow} arasında da şebekeden aynı miktar çekilir.`
-            : null;
+    const compareLine = allStartsEqualReason
+        ? null
+        : avoidableGridKwh > 0
+          ? `${draggedWindow} arasında çalışırsa şebekeden ${formatKwhTr(avoidableGridKwh)} daha çekilir.`
+          : input.startHour === optimal.bestStartHour
+            ? `${draggedWindow} en düşük şebeke çekişli aralık.`
+            : `${draggedWindow} arasında da şebekeden aynı miktar çekilir.`;
 
-    const tieLine =
-        optimal && !allStartsEqual
-            ? formatTieNoteTr(optimal.bestStartHour, optimal.tiedStartHours)
-            : null;
+    const tieLine = allStartsEqualReason
+        ? null
+        : formatTieNoteTr(optimal.bestStartHour, optimal.tiedStartHours);
 
     return (
         <form
@@ -760,14 +735,12 @@ export function SelfConsumptionStage() {
                 >
                     <output
                         className={styles.answer}
-                        data-equal={allStartsEqual || undefined}
+                        data-equal={allStartsEqualReason !== null || undefined}
                         data-testid="best-window-answer"
                     >
                         {bigAnswer}
                     </output>
-                    {breakdownLine && (
-                        <p data-testid="load-breakdown">{breakdownLine}</p>
-                    )}
+                    <p data-testid="load-breakdown">{breakdownLine}</p>
                     {compareLine && (
                         <p data-testid="drag-comparison">{compareLine}</p>
                     )}

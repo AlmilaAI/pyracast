@@ -45,7 +45,7 @@ const CLEAR_SHAPE: readonly number[] = SAMPLE_HOURS.map((hour) => {
 
 function clampRatio(value: number): number {
     if (!Number.isFinite(value)) return DEFAULT_DC_AC_RATIO;
-    return Math.min(DC_AC_MAX, Math.max(DC_AC_MIN, roundTo(value, 100)));
+    return Math.min(DC_AC_MAX, Math.max(DC_AC_MIN, value));
 }
 
 function clampCloudDepth(value: number): number {
@@ -149,21 +149,14 @@ export type ClippingEvaluation = {
     cloudHour: number;
     yMaxMw: number;
     peakClippedMw: number;
-    peakAbsorbedMw: number;
-    peakAcLossMw: number;
     dcDropEnergyMwh: number;
     hasSubHundredthDcDrop: boolean;
     absorbedEnergyMwh: number;
     hasSubHundredthAbsorbed: boolean;
     lostAcEnergyMwh: number;
     hasSubHundredthLoss: boolean;
-    clearAcEnergyMwh: number;
-    deliveredAcEnergyMwh: number;
-    acAtCloudCenterMw: number;
-    dcCloudAtCenterMw: number;
     fullyAbsorbed: boolean;
     coverageKind: CoverageKind;
-    cloudCenterX: number;
     cloudCenterPct: number;
     clearDcMw: readonly number[];
     cloudDcMw: readonly number[];
@@ -197,12 +190,9 @@ export function evaluateClipping(
     const absorbedMw: number[] = [];
     const absorbedLowerNums: number[] = [];
 
-    let peakAbsorbed = 0;
-    let peakAcLoss = 0;
-
     for (let i = 0; i < SAMPLE_HOURS.length; i++) {
         const h = SAMPLE_HOURS[i]!;
-        const dcClear = roundTo(dcPeak * CLEAR_SHAPE[i]!, 10000);
+        const dcClear = roundTo(dcPeak * CLEAR_SHAPE[i]!, 1e6);
         const acClear = Math.min(dcClear, AC_CAP_MW);
         const dist = Math.abs(h - cloudHour);
         const atten =
@@ -211,7 +201,7 @@ export function evaluateClipping(
                   0.5 *
                   (1 + Math.cos((Math.PI * dist) / CLOUD_HALF_WIDTH_H))
                 : 0;
-        const dcAfter = roundTo(dcClear * (1 - atten), 10000);
+        const dcAfter = roundTo(dcClear * (1 - atten), 1e6);
         const acAfter = Math.min(dcAfter, AC_CAP_MW);
         const dcDip = Math.max(0, dcClear - dcAfter);
         const loss = Math.max(0, acClear - acAfter);
@@ -222,9 +212,6 @@ export function evaluateClipping(
         cloudDcMw.push(dcAfter);
         acCloudMw.push(acAfter);
         absorbedMw.push(absorbed);
-
-        if (absorbed > peakAbsorbed) peakAbsorbed = absorbed;
-        if (loss > peakAcLoss) peakAcLoss = loss;
 
         absorbedLowerNums.push(
             dcClear > AC_CAP_MW ? Math.max(dcAfter, AC_CAP_MW) : dcClear,
@@ -256,14 +243,6 @@ export function evaluateClipping(
                 ? "partial"
                 : "unprotected";
 
-    const centerIndex = Math.round(
-        (cloudHour - DAY_START_HOUR) / SAMPLE_STEP_H,
-    );
-    const clampedIndex = Math.max(
-        0,
-        Math.min(SAMPLE_HOURS.length - 1, centerIndex),
-    );
-
     const acPath = linePath(SAMPLE_HOURS, acCloudMw, yMaxMw);
     const acAreaPath = `${acPath} L${formatCoord(CLIP_RIGHT)} ${formatCoord(CLIP_BOTTOM)} L${formatCoord(CLIP_LEFT)} ${formatCoord(CLIP_BOTTOM)} Z`;
 
@@ -273,21 +252,14 @@ export function evaluateClipping(
         cloudHour,
         yMaxMw,
         peakClippedMw: Math.max(0, roundTo(dcPeak - AC_CAP_MW, 100)),
-        peakAbsorbedMw: roundTo(peakAbsorbed, 100),
-        peakAcLossMw: roundTo(peakAcLoss, 100),
         dcDropEnergyMwh: dcDropRounded,
         hasSubHundredthDcDrop,
         absorbedEnergyMwh: absorbedRounded,
         hasSubHundredthAbsorbed,
         lostAcEnergyMwh: lostRounded,
         hasSubHundredthLoss,
-        clearAcEnergyMwh: roundTo(clearEnergy, 100),
-        deliveredAcEnergyMwh: roundTo(deliveredEnergy, 100),
-        acAtCloudCenterMw: roundTo(acCloudMw[clampedIndex]!, 100),
-        dcCloudAtCenterMw: roundTo(cloudDcMw[clampedIndex]!, 100),
         fullyAbsorbed,
         coverageKind,
-        cloudCenterX: hourToX(cloudHour),
         cloudCenterPct: hourToPct(cloudHour),
         clearDcMw,
         cloudDcMw,
@@ -323,7 +295,7 @@ export function parseDcAcRatio(raw: string): {
     if (!Number.isFinite(parsed) || parsed < DC_AC_MIN || parsed > DC_AC_MAX) {
         return { problem: "1,0 ile 2,0 arasında bir oran girin." };
     }
-    return { value: roundTo(parsed, 100) };
+    return { value: parsed };
 }
 
 export function parseCloudDepth(raw: string): {
@@ -345,13 +317,13 @@ const trTrimmedTwo = new Intl.NumberFormat("tr-TR", {
     minimumFractionDigits: 0,
     maximumFractionDigits: 2,
 });
-const trOneToTwo = new Intl.NumberFormat("tr-TR", {
+const trRatio = new Intl.NumberFormat("tr-TR", {
     minimumFractionDigits: 1,
-    maximumFractionDigits: 2,
+    maximumFractionDigits: 4,
 });
 
 export function formatRatio(ratio: number): string {
-    return trOneToTwo.format(ratio);
+    return trRatio.format(ratio);
 }
 
 function formatEnergyMwh(mwh: number, hasSubHundredth = false): string {

@@ -26,14 +26,14 @@ export function computeKgupHubAnswer(
     dated: DatedGates,
     now: Date,
 ): KgupHubAnswer {
-    if (!dated.length) {
+    const view = dated.length ? kgupViewOf(dated, now, kgupStart) : null;
+    // An open page or a rule that ends must not borrow another day's gates.
+    if (!view || !dated.some(({ day }) => day === view.day))
         return {
             available: false,
             answer: "Bu günün piyasa saatleri bilinmiyor.",
             clockLabel: null,
         };
-    }
-    const view = kgupViewOf(dated, now, kgupStart);
     const body = answerText(view).replace(/\.$/, "");
     const span = hourSpan(view.hour);
     const prefix = view.tomorrow ? `Yarın ${span}` : span;

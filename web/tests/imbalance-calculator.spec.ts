@@ -91,7 +91,7 @@ test("three days price the same miss while the sun and the sale stay", async ({
         /10 Aralık 2026 · PTF\s2\.450 · SMF\s3\.200\sTL\/MWh · Lisanslı GES · satış = plan/,
     );
     await expect(form(page)).toContainText(
-        "Kim öder? Kendi satan santralde siz. Toplayıcıyla çalışıyorsanız toplayıcının hesabına yazılır, payınızı sözleşmeniz belirler.",
+        "Kim öder? Kendiniz satıyorsanız siz. Toplayıcıyla çalışıyorsanız payınızı sözleşmeniz belirler.",
     );
     await expect(form(page)).toContainText(
         /1\sMWh eksik 942\sTL, 1\sMWh fazla 73,50\sTL/,
@@ -384,7 +384,7 @@ test("a date brings its prices and the reader's own hour stays one press away", 
     await form(page).getByLabel("Saat", { exact: true }).selectOption("6");
     await expect(field(page, "SMF (TL/MWh)")).toHaveValue("700");
     await expect(assumptions(page)).toContainText(
-        /15 Kasım 2026 · .*sizin fiyatınız/,
+        /15 Kasım 2026 · .*fiyat varsayımı/,
     );
 });
 
@@ -427,7 +427,7 @@ test("the SMF on the price ruler and the sun move the same hour by keyboard", as
     await expect(price(page)).toContainText(/2\sMWh × 942\sTL = 1\.884\sTL/);
     await compare(page).click();
     await expect(compare(page).locator("..")).toContainText(
-        /Bildirimde bu 2\sMWh için 6\.784\sTL borç görürsünüz\. Aynı enerji için satış geliriniz 4\.900\sTL; kaybınız aradaki 1\.884\sTL\. KÜPST ayrı satırdadır\./,
+        /Bildirimde bu 2\sMWh için 6\.784\sTL borç görürsünüz\. Aynı enerjinin PTF karşılığı 4\.900\sTL; kaybınız aradaki 1\.884\sTL\. KÜPST ayrı satırdadır\./,
     );
     await smf.press("ArrowRight");
     await expect(loss(page)).toHaveText(lira("1.937"));
@@ -787,7 +787,7 @@ test("changing direction in 2027 keeps the zero-price hour manual back in 2026",
     await expect(loss(page)).toHaveText(lira("212"));
     await expect(direction).toHaveValue("deficit");
     await expect(assumptions(page)).toContainText(
-        /20 Aralık 2026 · .*sizin fiyatınız/,
+        /20 Aralık 2026 · .*fiyat varsayımı/,
     );
 
     await years.getByRole("button", { name: "2027" }).click();
@@ -796,7 +796,7 @@ test("changing direction in 2027 keeps the zero-price hour manual back in 2026",
     await button(page, "Sizin saatiniz").click();
     await years.getByRole("button", { name: "2026" }).click();
     await expect(assumptions(page)).toContainText(
-        /20 Aralık 2026 · .*sizin fiyatınız/,
+        /20 Aralık 2026 · .*fiyat varsayımı/,
     );
     await expect(direction).toHaveValue("deficit");
 });
@@ -921,5 +921,44 @@ test("assumptions bar wraps within two lines at 390 and Kim öder covers plant k
     );
     await expect(form(page)).toContainText(
         "Dengesizlik, satışı yapan tedarik şirketine veya toplayıcıya yazılır.",
+    );
+});
+
+test("a value that cannot be read takes the comparison away and is named outside the closed settings", async ({
+    page,
+}) => {
+    await page.goto(guide.path);
+    await settings(page);
+    await field(page, "KGÜP (MWh)").fill("x");
+    await form(page).getByLabel("Tarih").fill("2026-12-20");
+    await expect(field(page, "PTF (TL/MWh)")).toHaveValue("0");
+    await expect(assumptions(page)).toContainText("20 Aralık 2026");
+    await expect(assumptions(page)).not.toContainText("2.450");
+    await expect(compare(page)).toHaveCount(0);
+    await expect(form(page)).toContainText(
+        "“Değiştir” bölümündeki hatalı değeri düzeltin.",
+    );
+    await field(page, "KGÜP (MWh)").fill("10");
+    await expect(compare(page)).toBeVisible();
+});
+
+test("the comparison names no sale income for a net draw and the group's own statement for a member", async ({
+    page,
+}) => {
+    await page.goto(guide.path);
+    await settings(page);
+    await sale(page).fill("0");
+    await made(page).fill("-0,5");
+    await field(page, "PTF (TL/MWh)").fill("2000");
+    await field(page, "SMF (TL/MWh)").fill("2200");
+    await compare(page).click();
+    await expect(compare(page).locator("..")).toContainText(
+        /borç görürsünüz\. Aynı enerjinin PTF karşılığı 1\.000\sTL/,
+    );
+    await sale(page).fill("10");
+    await made(page).fill("13");
+    await form(page).getByLabel("Dengeden sorumlu grupta (DSG)").check();
+    await expect(compare(page).locator("..")).toContainText(
+        /Grup sorumlusunun bildiriminde grup sınırı dışındaki 2,35\sMWh için .* alacak yer alır\./,
     );
 });

@@ -17,8 +17,8 @@ export const clippingLabSources = [
         url: "https://iea-pvps.org/research-tasks/solar-resource-for-high-penetration-and-large-scale-applications/",
     },
     {
-        title: "PVsyst — Physical models and inverter operating limits",
-        url: "https://www.pvsyst.com/help/physical-models-used/time-definition-in-pvsyst.html",
+        title: "PVsyst — Inverter Operating Limits",
+        url: "https://www.pvsyst.com/help/physical-models-used/grid-inverter/inverter-operating-limits.html",
     },
 ] as const;
 
