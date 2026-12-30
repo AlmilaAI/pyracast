@@ -371,7 +371,14 @@ function buildMessage(params: {
         const dbpLine = meetsPlantThreshold
             ? `${dbpPrefix} ${deadlineClause}`
             : `${dbpPrefix} gerekiyorsa ${deadlineClause}`;
-        lines.push(dbpLine);
+        const saleCanChange =
+            !unchangedLine &&
+            (saleAndPlanHours.length > 0 || tomorrowLine !== null);
+        lines.push(
+            saleCanChange
+                ? `${dbpLine}; satış açıklamadan sonra düzeltilir`
+                : dbpLine,
+        );
     }
     lines.push("Dönüş saati veya güç değişirse yeniden yazacağız.");
     if (
@@ -436,7 +443,7 @@ function dbpDecisionCopy(params: {
     const notes: readonly string[] = dbpInForce
         ? [
               meetsPlantThreshold
-                  ? "Açıklamadan önce işlem yapmayın; satışı geri almak da buna dâhil."
+                  ? "Açıklamadan önce işlem yapmayın; eksik üretim için elektrik almak da buna dâhil."
                   : "Açıklama gerekiyorsa önce açıklayın, sonra işlem yapın.",
               "İletime bağlıysanız zorunlu kaybı TEİAŞ'a da bildirin.",
           ]

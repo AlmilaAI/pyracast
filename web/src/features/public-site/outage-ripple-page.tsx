@@ -106,8 +106,8 @@ export function OutageRipplePage() {
                                 : "."}{" "}
                             Yenilenebilir enerji kaynak garantisi (YEK-G)
                             kapsamındaki tesiste MW eşiği aranmaz. Açıklamadan
-                            önce işlem yapılmaz; satışı geri almak da buna
-                            dâhildir.
+                            önce işlem yapılmaz; eksik üretim için elektrik
+                            almak da buna dâhildir.
                         </li>
                         {rules && (
                             <li>
