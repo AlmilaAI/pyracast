@@ -1,5 +1,5 @@
 {
-    "about": "Hours of a licensed solar plant, priced by hand from \"What an error costs\" in docs/MARKET.md. MWh, TL/MWh, TL; day is the Istanbul day of start (UTC). settled: imbalance on the statement, received positive, paid negative. loss: cost of the error against selling the same output at PTF. kupst: deviation charge. reason: why the hour has no amount. All figures are invented.",
+    "about": "Hours of a licensed solar plant, priced without our code from \"What an error costs\" in docs/MARKET.md, 2025 from EPDK decision 13025 and the EPİAŞ coefficients. MWh, TL/MWh, TL; day is the Istanbul day of start (UTC). settled: imbalance on the statement, received positive, paid negative. loss: cost of the error against selling the same output at PTF. kupst: deviation charge. reason: why the hour has no amount. All figures are invented.",
     "cases": [
         {"id": "own-long", "start": "2026-11-10T09:00Z", "day": "2026-11-10", "ptf": "2000", "smf": "1500", "direction": "surplus", "sold": "8", "plan": "8", "produced": "9", "settled": "1410", "loss": "590", "kupst": "36"},
         {"id": "own-short-with-the-system-long", "start": "2026-11-10T09:00Z", "day": "2026-11-10", "ptf": "2000", "smf": "1500", "direction": "surplus", "sold": "8", "plan": "8", "produced": "7", "settled": "-2060", "loss": "60", "kupst": "36"},
