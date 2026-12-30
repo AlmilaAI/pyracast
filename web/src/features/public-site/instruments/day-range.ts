@@ -11,13 +11,13 @@ export type DayRange = { start: string; end: string | undefined };
 
 /** Both charges are settled by the hour until quarter-hour balancing starts, if a day is set for it. */
 export function imbalanceDays(rules: MarketRuleBook): DayRange {
-    const starts = imbalanceRequiredRuleIds
-        .filter((id) => id !== "balancing.quarterHour")
-        .map((id) => rules[id]![0].validFrom);
-    return hourlyRange(
-        rules,
-        starts.reduce((latest, day) => (day > latest ? day : latest)),
-    );
+    let start = rules["imbalance.formula"]![0].validFrom;
+    for (const id of imbalanceRequiredRuleIds) {
+        if (id === "balancing.quarterHour") continue;
+        const day = rules[id]![0].validFrom;
+        if (day > start) start = day;
+    }
+    return hourlyRange(rules, start);
 }
 
 export function hourlyDays(rules: MarketRuleBook, firstRule: string): DayRange {
