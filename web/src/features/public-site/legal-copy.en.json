@@ -420,12 +420,12 @@
     },
     "contact": {
         "title": "Contact",
-        "intro": "Who operates Pyracast, where it is hosted and how to reach us.",
+        "intro": "Write or call us for a talk, an offer or a multi-plant portfolio.",
         "updated": "2026-12-30",
         "sections": [
             {
                 "id": "operator",
-                "title": "Operator and hosting details",
+                "title": "Imprint",
                 "paragraphs": [
                     "Identifying and hosting details published under Turkish Law 5651 Art. 3 and its regulation."
                 ],
