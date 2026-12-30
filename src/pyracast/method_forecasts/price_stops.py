@@ -1,87 +1,42 @@
 from collections.abc import Collection, Iterator, Mapping, Sequence
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date, datetime
-from itertools import batched
 from math import isfinite
 
 from django.db import connection
 
 from pyracast.db import read_snapshot
+from pyracast.epias import TIMEZONE
 from pyracast.plants.models import Plant
 from pyracast.solar import daylight_window
 
 from .price_stop_inputs import (
+    DAY,
     HOUR,
     Inputs,
     Meter,
     Payment,
     Price,
     Prices,
-    histories,
     inputs,
-    midnight,
     prices,
+    prices_before_filing,
+    reading_groups,
 )
 from .price_stop_rule import (
     LAG,
     Auto,
-    Change,
     Decision,
     Evidence,
-    Figure,
     History,
-    Interval,
     Limit,
     Mode,
     Off,
     Pay,
-    adjust,
     decide,
     is_called,
-    total,
 )
-
-
-@dataclass(frozen=True, slots=True)
-class Delivery:
-    """One Istanbul day in start order from midnight, including missing intervals."""
-
-    day: date
-    plant_id: int
-    configuration_id: int
-    issue_id: int
-    version_id: int | None
-    intervals: Figure
-
-    def __post_init__(self) -> None:
-        if len(self.intervals) not in (24, 96) or any(
-            row.mwh is not None and (not isfinite(row.mwh) or row.mwh < 0) for row in self.intervals
-        ):
-            raise ValueError("Expected a complete grid of nonnegative or missing MWh")
-
-
-@dataclass(frozen=True, slots=True)
-class Preview:
-    delivery: Delivery
-    as_of: datetime
-    mode: Mode
-    meter: Meter
-    ac_mw: float | None
-    payment: Payment
-    evidence: Evidence
-    prices: Prices
-    decision: Decision
-    changes: tuple[Change, ...]
-    effective: Figure
-
-    @property
-    def original(self) -> Figure:
-        return self.delivery.intervals
-
-    @property
-    def total_mwh(self) -> float | None:
-        return total(self.effective)
 
 
 @dataclass(frozen=True, slots=True)
@@ -98,6 +53,8 @@ class Call:
     prices: Prices
     decision: Decision
     hours: tuple[Price, ...]
+    # The first day after it on which the plant's pay lets no stop be expected.
+    until: date | None
 
 
 def _term(data: Inputs, day: date) -> Payment | None:
@@ -106,16 +63,32 @@ def _term(data: Inputs, day: date) -> Payment | None:
     )
 
 
+def is_market_paid(term: Payment) -> bool:
+    """By the plant's own record; the public support register can only speak against it."""
+    return term.firm == Pay.MARKET and term.pay in (Pay.MARKET, Pay.UNKNOWN)
+
+
+def paid_until(terms: Sequence[Payment], day: date) -> date | None:
+    """The first day, not before this one's term, that the market does not pay."""
+    return next(
+        (
+            term.effective
+            for term in terms
+            if (term.until is None or term.until > day) and not is_market_paid(term)
+        ),
+        None,
+    )
+
+
 def _call(
     data: Inputs,
     term: Payment,
-    history: History,
+    evidence: Evidence,
     day: date,
     ptf: Prices,
     as_of: datetime,
     mode: Mode,
 ) -> Call:
-    evidence = history.through(day - LAG, term.start)
     decision = decide(evidence, term.pay, mode, ptf.bounds)
     ac = data.ac(day)
     if not ptf.hours and decision.limit is not None:
@@ -151,6 +124,7 @@ def _call(
                 ),
             )
         ),
+        paid_until(data.terms, day),
     )
 
 
@@ -164,46 +138,25 @@ def _calls(
     }
     first = min(active.values(), default=min(terms))
     ptf = prices(min(first, min(terms)), set(terms), as_of)
-    streams = histories(data, ptf, first, {d - LAG for d in active}, as_of) if active else {}
+    dates = {d - LAG for d in active}
+    streams = {
+        day: stream
+        for group, readings in (reading_groups(data, ptf, first, dates, as_of) if active else ())
+        for stream in (History(readings),)
+        for day in group
+    }
     return {
         day: _call(
-            data, terms[day], streams.get(day - LAG) or History(()), day, ptf[day], as_of, mode
+            data,
+            term,
+            (streams.get(day - LAG) or History(())).through(day - LAG, term.start),
+            day,
+            ptf[day],
+            as_of,
+            mode,
         )
-        for day in sorted(terms)
+        for day, term in sorted(terms.items())
     }
-
-
-def _preview(call: Call, day: Delivery, mode: Mode) -> Preview:
-    called = {price.start: price for price in call.hours}
-    changes = []
-    result: list[Interval] = []
-    rows_an_hour = batched(day.intervals, len(day.intervals) // 24, strict=True)
-    for hour, rows in enumerate(rows_an_hour):
-        price = called.get(midnight(day.day) + hour * HOUR)
-        updated, change = (
-            (rows, None)
-            if price is None or call.ac_mw is None
-            else adjust(rows, hour, price.value, call.ac_mw, mode)
-        )
-        result.extend(updated)
-        if change:
-            changes.append(change)
-    decision = call.decision
-    if decision.limit is not None and not changes:
-        decision = Decision(decision.limit, "no eligible forecast hour")
-    return Preview(
-        day,
-        call.as_of,
-        mode,
-        call.meter,
-        call.ac_mw,
-        call.payment,
-        call.evidence,
-        call.prices,
-        decision,
-        tuple(changes),
-        tuple(result) if changes else day.intervals,
-    )
 
 
 DEFAULT = Auto()
@@ -227,7 +180,9 @@ def _snapshot(as_of: datetime) -> Iterator[None]:
     yield
 
 
-def price_stop_calls(plant: Plant, days: Collection[date], *, as_of: datetime) -> dict[date, Call]:
+def price_stop_calls(
+    plant: Plant, days: Collection[date], *, as_of: datetime, mode: Mode = DEFAULT
+) -> dict[date, Call]:
     """The learned limit and the called hours of each day, as the records of `as_of` tell them.
 
     What the plant did counts through two days before each day. A day before the present meter,
@@ -236,25 +191,51 @@ def price_stop_calls(plant: Plant, days: Collection[date], *, as_of: datetime) -
     with _snapshot(as_of):
         data = inputs(plant, as_of)
         terms = {day: term for day in days if (term := _term(data, day)) is not None}
-        return _calls(data, terms, as_of, DEFAULT) if terms else {}
+        return _calls(data, terms, as_of, mode) if terms else {}
 
 
-def price_stop_forecasts(
-    plant: Plant, days: Sequence[Delivery], *, as_of: datetime, mode: Mode = DEFAULT
-) -> tuple[Preview, ...]:
-    """Preview original post-outage figures in input order. As-of is not a filing receipt."""
-    if as_of.utcoffset() is None or any(d.plant_id != plant.pk for d in days):
-        raise ValueError("Expected an aware cutoff and one scoped plant")
-    if not days:
-        return ()
+@dataclass(frozen=True, slots=True)
+class PastStops:
+    """The stops for the price of past days by the rule: `told` with what was known the afternoon
+    before, `seen` with the readings of the day too and only where the plant stood."""
+
+    told: Mapping[date, Call]
+    seen: Mapping[date, Call]
+    terms: tuple[Payment, ...]
+
+
+def past_price_stops(plant: Plant, last: date, *, as_of: datetime) -> PastStops:
+    """The days through `last` on which the market paid the plant, from its present meter on."""
     with _snapshot(as_of):
         data = inputs(plant, as_of)
-        known = {c.pk for c in data.configurations}
-        terms = {}
-        for row in days:
-            term = _term(data, row.day)
-            if term is None or row.configuration_id not in known:
-                raise ValueError("Stale forecast site, meter or basis")
-            terms[row.day] = term
-        calls = _calls(data, terms, as_of, mode)
-    return tuple(_preview(calls[row.day], row, mode) for row in days)
+        first = data.terms[0].effective
+        days = (first + offset * DAY for offset in range((last - first).days + 1))
+        terms = {day: term for day in days if (term := _term(data, day)) and is_market_paid(term)}
+        told: dict[date, Call] = {}
+        seen: dict[date, Call] = {}
+        if not terms:
+            return PastStops(told, seen, data.terms)
+        begun = min(term.start for term in terms.values())
+        ptf = prices(begun, set(terms), as_of)
+        in_time = prices_before_filing(ptf)
+        dates = {date for day in terms for date in (day - LAG, day)}
+        for group, readings in reading_groups(data, ptf, begun, dates, as_of):
+            rows = list(readings)
+            stood = {(row.day, row.hour) for row in rows if row.stood}
+            before, through = History(rows), History(rows)
+            for day in group:
+                if term := terms.get(after := day + LAG):
+                    evidence = before.through(day, term.start)
+                    told[after] = _call(data, term, evidence, after, in_time[after], as_of, DEFAULT)
+                if term := terms.get(day):
+                    evidence = through.through(day, term.start)
+                    call = _call(data, term, evidence, day, ptf[day], as_of, DEFAULT)
+                    seen[day] = replace(
+                        call,
+                        hours=tuple(
+                            price
+                            for price in call.hours
+                            if (day, price.start.astimezone(TIMEZONE).hour) in stood
+                        ),
+                    )
+        return PastStops(told, seen, data.terms)

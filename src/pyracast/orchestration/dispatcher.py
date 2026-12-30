@@ -55,6 +55,7 @@ from pyracast.method_forecasts.background_admission import (
 )
 from pyracast.method_forecasts.morning_schedule import morning_opportunity_open
 from pyracast.method_forecasts.open_stop_runtime import check_open_stops
+from pyracast.method_forecasts.price_stop_past import enter_past_price_stops
 from pyracast.method_forecasts.price_stop_runtime import enter_price_stops
 from pyracast.method_forecasts.scheduler import dispatch_method_issues
 from pyracast.method_forecasts.stop_judgement_runtime import dispatch_stop_judgements
@@ -128,9 +129,18 @@ def _published(operation: Callable[[], int]) -> Callable[[], PhaseOutcome]:
 
 
 def _method(actors: Mapping[str, Actor[[int], None]], now: datetime) -> PhaseOutcome:
+    past = ""
+    try:
+        # Before the first forecast of a new plant, which must not learn from them.
+        enter_past_price_stops(now)
+    except Exception as error:
+        past = type(error).__name__
+        log_failure(logger, "past_price_stops_failed", error)
+        close_old_connections()
     outcome = dispatch_method_issues(
         actors[MORNING_WEATHER.actor], actors[METHOD_ISSUE.actor], now=now
     )
+    outcome = PhaseOutcome(outcome.published, outcome.error or past)
     try:
         published = dispatch_access_probe(actors[WEATHER_ACCESS.actor], now=now)
     except Exception as error:

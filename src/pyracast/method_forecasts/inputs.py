@@ -791,8 +791,20 @@ def _outages_read(
     """The knowledge time is the meter's cutoff, so records and the hours they describe agree."""
     _, target_end = local_day_bounds(max(target_days), site.plant.timezone)
     return select_incidents(
-        site.facts.plant_id, window.start, max(window.end, target_end), window.cutoff
+        site.facts.plant_id,
+        window.start,
+        max(window.end, target_end),
+        window.cutoff,
+        learning=True,
     )
+
+
+def _kept_from_the_meter(
+    site: WeatherSite, outages: tuple[IncidentEvidence, ...], target_days: tuple[date, ...]
+) -> tuple[IncidentEvidence, ...]:
+    """The records without the stops for the price that a forecast of these days learns from."""
+    start, _ = local_day_bounds(min(target_days), site.plant.timezone)
+    return tuple(row for row in outages if row.learnt_from is None or start < row.learnt_from)
 
 
 def _left_out(
@@ -850,7 +862,7 @@ def history_refusal(
     work = shared or SharedWork()
     first = history_start(site.facts.history_from, site.capacity)
     window = meter_window(site, None)
-    outages = _outages_read(site, window, target_days)
+    outages = _kept_from_the_meter(site, _outages_read(site, window, target_days), target_days)
     revision_ids = sorted(row.revision_id for row in outages)
     configurations, watermark = meter_configuration_snapshot(site.facts.plant, window.cutoff)
     plain = meter_configurations_at(site.facts.plant, window.cutoff)
@@ -1198,7 +1210,7 @@ def _prepare_base(
         site,
         work,
         window,
-        meter_outages_rows,
+        _kept_from_the_meter(site, meter_outages_rows, days),
         snapshot_ids=options.get("snapshot_ids"),
         meter_evidence_id_cutoff=options.get("meter_evidence_id_cutoff"),
         meter_withdrawal_ids=options.get("meter_withdrawal_ids"),

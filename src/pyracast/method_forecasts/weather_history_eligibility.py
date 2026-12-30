@@ -367,7 +367,7 @@ def meter_evidence(plant: Plant, site: HistorySite, now: datetime) -> MeterEvide
     evidence = batched_meter_evidence({plant.pk: window}, now, {plant.pk: source})[plant.pk]
     if evidence.observation_id is None:
         return evidence
-    incidents = select_incidents(plant.pk, start, end, now)
+    incidents = select_incidents(plant.pk, start, end, now, learning=True)
     return replace(evidence, incident_revisions=tuple(sorted(row.revision_id for row in incidents)))
 
 

@@ -1,6 +1,6 @@
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass
-from datetime import datetime, timedelta
+from dataclasses import dataclass, replace
+from datetime import date, datetime, timedelta
 from math import isfinite
 from typing import Any, cast
 from uuid import UUID, uuid5
@@ -60,7 +60,7 @@ from pyracast.plants.capacity import (
 )
 from pyracast.plants.display_units import plant_display_units
 from pyracast.plants.forecast_update_wakes import request_forward_forecast_update
-from pyracast.plants.intervals import Span
+from pyracast.plants.intervals import Span, merge_spans
 from pyracast.plants.models import MeasurementBasis, Plant, PlantConfiguration
 from pyracast.plants.production import plant_today
 from pyracast.plants.regime import with_latest_regime
@@ -350,7 +350,7 @@ def _write(
         else None
     )
     current_fields = tuple(getattr(row, field) for field in FORECAST_AFFECTING_INCIDENT_FIELDS)
-    forecast_changed = previous is None or previous != current_fields
+    forecast_changed = previous is None or previous != current_fields or price_call is not None
     row.save()
     revision = IncidentRevision.objects.create(
         incident=row,
@@ -383,7 +383,13 @@ def _write(
             plant.forecast_updates_dirty_since = now
         if wake and actor is not None:
             request_forward_forecast_update(plant.pk)
-    if forecast_changed and effects.intersection((*WHOLE_PLANT_EFFECTS, OutageEffect.GRID_LIMIT)):
+    # What the system adds to the past later does not raise the question of a stop again.
+    asks_again = actor is not None or row.ends_at is None or row.ends_at > now
+    if (
+        forecast_changed
+        and asks_again
+        and effects.intersection((*WHOLE_PLANT_EFFECTS, OutageEffect.GRID_LIMIT))
+    ):
         whole_plant_record_changed(plant.pk, min(starts), now)
     return row
 
@@ -557,15 +563,19 @@ def _held_price_calls(
 
 
 def _displace_price_calls(plant: Plant, row: PlantIncident) -> None:
-    """A person's plan takes its hours from the system's price stops, which keep the others."""
-    if row.cancelled_at is not None or not row.planned or row.ends_at is None:
+    """What a person plans or saw takes its hours from the like of the system's price stops, which
+    keep the others."""
+    if row.cancelled_at is not None or row.effect not in WHOLE_PLANT_EFFECTS:
         return
-    for held, call in _held_price_calls(plant, row.starts_at, row.ends_at):
-        if held.pk == row.pk:
+    now = timezone.now()
+    span = row.starts_at, row.ends_at or max(row.starts_at, now)
+    for held, call in _held_price_calls(plant, *span):
+        if held.pk == row.pk or held.planned != row.planned:
             continue
         _revise_price_call(plant, held, call, cancel=True)
-        for rest in call.runs([(row.starts_at, row.ends_at)]):
-            _enter_price_call(plant, rest)
+        stated_at = min(now, held.starts_at) if held.planned else None
+        for rest in call.runs([span]):
+            _enter_price_call(plant, rest, stated_at=stated_at)
 
 
 def settle_price_calls(
@@ -588,6 +598,59 @@ def settle_price_calls(
             changed = True
             _revise_price_call(plant, row, run or held, cancel=run is None)
     for run in wanted.values():
+        changed = True
+        _enter_price_call(plant, run, stated_at=stated_at)
+    if changed:
+        request_forward_forecast_update(plant.pk)
+    return changed
+
+
+@dataclass(frozen=True, slots=True)
+class PastPriceStops:
+    """What the system would have told about past days, and what it only saw afterwards.
+
+    `told` holds each call with the moment at which the system would have entered it.
+    """
+
+    told: Sequence[tuple[PriceCall, datetime]]
+    seen: Sequence[PriceCall]
+    # The first day without such stops after a day, by the plant's pay.
+    until: Callable[[date], datetime | None]
+
+
+def settle_past_price_calls(plant: Plant, period: Span, past: PastPriceStops) -> bool:
+    """Whether the system's price stops of past days had to change to be those of `past`. A stop
+    that was entered before its hours was told and stays. Hours that a person recorded are left
+    alone. The caller holds the plant lock."""
+    zone = ZoneInfo(plant.region.timezone)
+    held = _held_price_calls(plant, *period)
+    was_told = {row.pk for row, _ in held if row.planned and row.created_at < row.starts_at}
+    decided = hours_people_decided(plant.pk, *period, observed=True)
+    told_before = [
+        (row.starts_at, cast(datetime, row.ends_at)) for row, _ in held if row.pk in was_told
+    ]
+    wanted = {
+        (True, run.starts_at, run.ends_at): (run, stated_at)
+        for call, stated_at in past.told
+        for run in call.runs(decided)
+    } | {
+        (False, run.starts_at, run.ends_at): (run, None)
+        for call in past.seen
+        for run in call.runs(merge_spans([*decided, *told_before]))
+    }
+    changed = False
+    for row, call in held:
+        if row.pk in was_told:
+            run: PriceCall | None = replace(
+                call, until=past.until(row.starts_at.astimezone(zone).date())
+            )
+        else:
+            run, _ = wanted.pop((row.planned, row.starts_at, call.ends_at), (None, None))
+        # The limit and the prices stay as they were first told.
+        if run is None or run.until != call.until:
+            changed = True
+            _revise_price_call(plant, row, run or call, cancel=run is None)
+    for run, stated_at in wanted.values():
         changed = True
         _enter_price_call(plant, run, stated_at=stated_at)
     if changed:

@@ -1,3 +1,4 @@
+from collections.abc import Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from datetime import date, datetime, timedelta
@@ -14,8 +15,8 @@ from pyracast.epias import TIMEZONE
 from pyracast.market_rules.models import MarketDecision
 from pyracast.market_rules.register import Entry, record, revision
 from pyracast.metering.market_price_models import MarketPrice, PriceSeries
-from pyracast.method_forecasts.price_stop_rule import Interval, Limit, Off
-from pyracast.method_forecasts.price_stops import Delivery, price_stop_forecasts
+from pyracast.method_forecasts.price_stop_rule import Limit, Mode, Off
+from pyracast.method_forecasts.price_stops import DEFAULT, Call, price_stop_calls
 from pyracast.plants.capacity import Values
 from pyracast.plants.models import Plant
 from pyracast.plants.operations import create_plant
@@ -25,23 +26,24 @@ from tests.support.domain import System, make_system
 from tests.support.price_stops import DAY, HOUR, MONDAY, meter, prices, site
 from tests.support.price_stops import market_fixture as market_fixture
 from tests.support.production_history import upload
-from tests.support.series_reads import SeriesReads
-from tests.support.series_reads import series_reads_fixture as series_reads_fixture
 
 pytestmark = pytest.mark.django_db(transaction=True)
 ARRIVAL = datetime(2026, 12, 22, 13, 8, tzinfo=TIMEZONE)
 
 
-def delivery(plant: Plant, offset: int, quarters: bool = False) -> Delivery:
-    assert plant.current_configuration_id
-    return Delivery(
-        (MONDAY + offset * DAY).date(),
-        plant.pk,
-        plant.current_configuration_id,
-        42,
-        None,
-        (Interval(0.25),) * 96 if quarters else (Interval(1),) * 24,
-    )
+def on(offset: int) -> date:
+    return (MONDAY + offset * DAY).date()
+
+
+def calls(
+    plant: Plant, days: Sequence[date], *, as_of: datetime, mode: Mode = DEFAULT
+) -> tuple[Call, ...]:
+    found = price_stop_calls(plant, days, as_of=as_of, mode=mode)
+    return tuple(found[day] for day in days)
+
+
+def hours(call: Call) -> tuple[int, ...]:
+    return tuple(price.start.astimezone(TIMEZONE).hour for price in call.hours)
 
 
 def test_same_eic_two_workspaces_and_repeatable_corrections(
@@ -55,7 +57,7 @@ def test_same_eic_two_workspaces_and_repeatable_corrections(
     upload(other, second, [meter(-2, "1"), meter(0, "1"), meter(1, "1")])
     for i in range(6):
         prices(i, now)
-    days = [delivery(plant, n) for n in (2, 3, 4)]
+    days = [on(n) for n in (2, 3, 4)]
 
     def correct() -> None:
         try:
@@ -65,41 +67,34 @@ def test_same_eic_two_workspaces_and_repeatable_corrections(
 
     with read_snapshot():
         with CaptureQueriesContext(connection) as queries:
-            wed, thu, fri = price_stop_forecasts(plant, days, as_of=now)
-        assert not wed.changes
-        assert not fri.changes
-        assert thu.effective[12].mwh == 0
-        assert thu.original[12].mwh == 1
+            wed, thu, fri = calls(plant, days, as_of=now)
+        assert not wed.hours
+        assert not fri.hours
+        assert hours(thu) == (12,)
         assert thu.evidence.cheap_count == 2
         assert fri.evidence.last_stops == 0
         with ThreadPoolExecutor(1) as pool:
             pool.submit(correct).result(timeout=10)
         with CaptureQueriesContext(connection) as one:
-            assert price_stop_forecasts(plant, [days[1]], as_of=now) == (thu,)
+            assert calls(plant, [days[1]], as_of=now) == (thu,)
         assert len(queries) == len(one)
     with read_snapshot():
-        assert not price_stop_forecasts(plant, [days[1]], as_of=now)[0].changes
-        assert not price_stop_forecasts(second, [delivery(second, 4)], as_of=now)[0].changes
-        with pytest.raises(ValueError, match="scoped plant"):
-            price_stop_forecasts(second, days, as_of=now)
+        assert not calls(plant, [days[1]], as_of=now)[0].hours
+        assert not calls(second, [on(4)], as_of=now)[0].hours
 
 
-def test_late_prices_and_sparse_revisions_preserve_quarters(
-    market: None, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_late_prices_and_sparse_revisions(market: None, monkeypatch: pytest.MonkeyPatch) -> None:
     owner, plant = site("office")
     filing = MONDAY + 5 * DAY + timedelta(hours=15, minutes=30)
     monkeypatch.setattr(timezone, "now", lambda: filing)
     upload(owner, plant, [meter(0, "1")])
-    day = delivery(plant, 6, True)
+    day = on(6)
     limit = Limit(Decimal("170.01"))
 
     def preview(now: datetime) -> tuple[int, ...]:
         with read_snapshot():
-            (result,) = price_stop_forecasts(plant, [day], as_of=now, mode=limit)
-        assert result.original == day.intervals
-        assert result.total_mwh == 24 - len(result.changes)
-        return tuple(c.hour for c in result.changes)
+            (result,) = calls(plant, [day], as_of=now, mode=limit)
+        return hours(result)
 
     prices(
         6,
@@ -115,15 +110,8 @@ def test_late_prices_and_sparse_revisions_preserve_quarters(
     assert preview(ARRIVAL + 2 * HOUR) == (11, 12)
     assert preview(ARRIVAL) == (11, 12)
     with read_snapshot():
-        (result,) = price_stop_forecasts(plant, [day], as_of=ARRIVAL, mode=Limit(Decimal(0)))
-        assert result.effective[48:52] == (Interval(0),) * 4
-        assert not price_stop_forecasts(plant, [day], as_of=ARRIVAL, mode=Off())[0].changes
-        incomplete = replace(
-            day, intervals=(*day.intervals[:48], Interval(None, False), *day.intervals[49:])
-        )
-        (missing,) = price_stop_forecasts(plant, [incomplete], as_of=ARRIVAL, mode=limit)
-        assert missing.total_mwh is None
-        assert missing.effective[49].mwh == 0.25
+        assert hours(calls(plant, [day], as_of=ARRIVAL, mode=Limit(Decimal(0)))[0]) == (12,)
+        assert not calls(plant, [day], as_of=ARRIVAL, mode=Off())[0].hours
 
 
 def test_price_incident_needs_meter_and_does_not_hide_correction_or_physical_loss(
@@ -156,8 +144,8 @@ def test_price_incident_needs_meter_and_does_not_hide_correction_or_physical_los
         )
 
     def check(at: datetime) -> tuple[int, int]:
-        (result,) = price_stop_forecasts(plant, [delivery(plant, 3)], as_of=at)
-        return result.evidence.cheap_count, len(result.changes)
+        (result,) = calls(plant, [on(3)], as_of=at)
+        return result.evidence.cheap_count, len(result.hours)
 
     loss("price")
     assert check(now) == (2, 1)
@@ -193,49 +181,14 @@ def test_empty_fixed_spell_resets_history_and_late_payment_revision_is_pinned(
         recorded_at=now + HOUR,
         origin=RegimeOrigin.WORKSPACE,
     )
-    days = [delivery(plant, i) for i in (3, 4, 5)]
-    assert price_stop_forecasts(plant, days, as_of=now)[0].changes
-    last, after, later = price_stop_forecasts(plant, days, as_of=now + HOUR, mode=Limit(Decimal(0)))
+    days = [on(i) for i in (3, 4, 5)]
+    assert calls(plant, days, as_of=now)[0].hours
+    last, after, later = calls(plant, days, as_of=now + HOUR, mode=Limit(Decimal(0)))
     assert last.payment.pay == "protected"
-    assert not last.changes
+    assert not last.hours
     assert after.payment.start == start + 2 * DAY
     assert after.evidence.cheap_count == 0
-    assert not later.changes
-
-
-def test_stored_full_stops_and_unknown_loss_preserve_original(series_reads: SeriesReads) -> None:
-    from pyracast.method_forecasts.price_stop_delivery import stored_delivery
-    from pyracast.plants.incident_forecasts import known_outages
-    from tests.support.domain import NOW
-    from tests.support.incidents import incident
-
-    read = series_reads
-    issue = read.issue(0, power_mw=8)
-    issue.refresh_from_db()
-    start = datetime.combine(issue.target_date, datetime.min.time(), TIMEZONE)
-    incident(read.system, read.plant, start + 11 * HOUR, start + 12 * HOUR)
-    incident(read.system, read.plant, start + 12 * HOUR, start + 13 * HOUR, effect="unknown")
-    with read_snapshot():
-        known = known_outages(read.plant.pk, start, start + DAY, NOW)
-        for resolution in [60, 15]:
-            d = stored_delivery(
-                read.plant, issue, None, known, as_of=NOW, resolution_minutes=resolution
-            )
-            n = len(d.intervals) // 24
-            assert all(r.mwh == 0 for r in d.intervals[11 * n : 12 * n])
-            assert "unknown_outage_impact" in d.intervals[12 * n].flags
-            assert d.intervals[12 * n].mwh == 8 / n
-    assert issue.payloads is not None
-    assert issue.payloads["60"]["intervals"][11]["energy_mwh"] == 8
-    with pytest.raises(ValueError, match="unavailable"):
-        stored_delivery(
-            read.plant, issue, None, known, as_of=issue.issued_at - HOUR, resolution_minutes=60
-        )
-    issue.payloads["60"]["intervals"][0]["start"] = start.replace(minute=5).isoformat()
-    with pytest.raises(ValueError, match="tile"):
-        stored_delivery(
-            read.plant, issue, None, replace(known, stops=()), as_of=NOW, resolution_minutes=60
-        )
+    assert not later.hours
 
 
 def test_incomplete_expensive_correction_and_retry_are_not_cheap_history(
@@ -248,30 +201,26 @@ def test_incomplete_expensive_correction_and_retry_are_not_cheap_history(
     prices(0, now)
     prices(1, now, 1, **{"12": "0"})
     prices(3, now)
-    days = [delivery(plant, 3)]
+    days = [on(3)]
 
     def check(step: int) -> tuple[int, int]:
-        (preview,) = price_stop_forecasts(plant, days, as_of=now + step * HOUR)
-        return preview.evidence.cheap_count, len(preview.changes)
+        (preview,) = calls(plant, days, as_of=now + step * HOUR)
+        return preview.evidence.cheap_count, len(preview.hours)
 
     assert check(0) == (1, 0)
     prices(1, now + HOUR, 2, **{str(i): "500" for i in range(24) if i != 12})
     assert check(1) == (2, 1)
-    (missing,) = price_stop_forecasts(plant, [delivery(plant, 4)], as_of=now + HOUR)
+    (missing,) = calls(plant, [on(4)], as_of=now + HOUR)
     assert missing.decision.reason == "no complete final price day"
     prices(1, now + 2 * HOUR, 3, **{"12": "0"})
     assert check(2) == (2, 1)
     prices(1, now + 3 * HOUR, 4, **{"12": "400"})
     assert check(3) == (1, 0)
-    with pytest.raises(ValueError, match="Stale forecast"):
-        price_stop_forecasts(plant, [replace(days[0], configuration_id=-1)], as_of=now)
-    assert price_stop_forecasts(plant, [], as_of=now) == ()
-    with pytest.raises(ValueError, match="nonnegative"):
-        replace(days[0], intervals=())
+    assert calls(plant, [], as_of=now) == ()
     with pytest.raises(ValueError, match="Istanbul"):
-        price_stop_forecasts(plant, days, as_of=MONDAY - 20 * DAY)
+        calls(plant, days, as_of=MONDAY - 20 * DAY)
     with pytest.raises(ValueError, match="read snapshot"), transaction.atomic():
-        price_stop_forecasts(plant, days, as_of=now)
+        calls(plant, days, as_of=now)
 
 
 def test_meter_change_disconnect_and_public_conflict(
@@ -285,26 +234,24 @@ def test_meter_change_disconnect_and_public_conflict(
     monkeypatch.setattr(timezone, "now", lambda: now)
     upload(owner, plant, [meter(0, "1")])
     prices(6, now)
-    day = delivery(plant, 6)
+    day = on(6)
     mode = Limit(Decimal(0))
-    assert price_stop_forecasts(plant, [day], as_of=now, mode=mode)[0].changes
+    assert calls(plant, [day], as_of=now, mode=mode)[0].hours
     activate_configuration(
         owner.member, plant, owner.region, PlantParameters("Site", date(2026, 10, 2))
     )
-    assert price_stop_forecasts(plant, [day], as_of=now, mode=mode)[0].changes
+    assert calls(plant, [day], as_of=now, mode=mode)[0].hours
     detach(monkeypatch, plant, owner.admin, now + HOUR)
-    (blocked,) = price_stop_forecasts(plant, [day], as_of=now + HOUR, mode=mode)
+    (blocked,) = calls(plant, [day], as_of=now + HOUR, mode=mode)
     assert blocked.payment.pay == "unverified identity"
-    assert not blocked.changes
+    assert not blocked.hours
     attach(monkeypatch, plant, owner.admin, now + 2 * HOUR, Meter(3208, code="40W000005014943Y"))
     plant.refresh_from_db()
-    new = delivery(plant, 6)
-    (protected,) = price_stop_forecasts(plant, [new], as_of=now + 2 * HOUR, mode=mode)
+    new = on(6)
+    (protected,) = calls(plant, [new], as_of=now + 2 * HOUR, mode=mode)
     assert protected.payment.pay == "protected"
-    assert not protected.changes
-    with pytest.raises(ValueError, match="Stale forecast"):
-        price_stop_forecasts(plant, [day], as_of=now + 2 * HOUR)
-    assert price_stop_forecasts(plant, [day], as_of=now, mode=mode)[0].changes
+    assert not protected.hours
+    assert calls(plant, [day], as_of=now, mode=mode)[0].hours
 
 
 def test_a_battery_behind_the_meter_and_a_stale_location(
@@ -331,75 +278,13 @@ def test_a_battery_behind_the_meter_and_a_stale_location(
         ),
     )
     prices(5, now)
-    day = delivery(plant, 5)
-    (preview,) = price_stop_forecasts(plant, [day], as_of=now, mode=Limit(Decimal(0)))
+    day = on(5)
+    (preview,) = calls(plant, [day], as_of=now, mode=Limit(Decimal(0)))
     assert preview.decision.reason == "no panel-only capacity"
     assert preview.evidence.last_output == MONDAY.date()
     plant.region_id += 1
     with pytest.raises(ValueError, match="Stale plant location"):
-        price_stop_forecasts(plant, [day], as_of=now)
-
-
-@pytest.mark.parametrize("whole", [False, True])
-def test_historical_loss_uses_capacity_at_cutoff(series_reads: SeriesReads, whole: bool) -> None:
-    from pyracast.incidents.operations import save_incident
-    from pyracast.method_forecasts.part_out import DayWithoutLosses
-    from pyracast.method_forecasts.price_stop_delivery import stored_delivery
-    from pyracast.plants.capacity import plant_capacity, record_capacity
-    from pyracast.plants.incident_forecasts import known_outages
-    from pyracast.plants.models import CapacityOrigin
-    from pyracast.shared_correction.part_out import WholeHour, WholePlantDay
-    from tests.support.domain import NOW
-
-    read = series_reads
-    stages: dict[str, object] = {
-        "whole_plant": DayWithoutLosses(
-            WholePlantDay(76, tuple(WholeHour(8, ()) for _ in range(24))), (), 0.0
-        ).as_dict()
-    }
-    issue = read.issue(0, power_mw=8, stages=stages if whole else None)
-    issue.refresh_from_db()
-    start = datetime.combine(issue.target_date, datetime.min.time(), TIMEZONE)
-    save_incident(
-        Member(read.system.member),
-        read.system.tenant.pk,
-        read.system.region.pk,
-        read.plant.pk,
-        kind="grid",
-        title="Grid restriction",
-        notes="",
-        starts_at=start + 11 * HOUR,
-        ends_at=start + 12 * HOUR,
-        effect="grid_limit",
-        grid_limit_mw=1,
-        stations_out=[],
-        available_dc_mw=None,
-    )
-    with read_snapshot():
-        known = known_outages(read.plant.pk, start, start + DAY, NOW)
-        d = stored_delivery(read.plant, issue, None, known, as_of=NOW, resolution_minutes=60)
-    if not whole:
-        assert d.intervals[11].mwh is None
-        assert "outage_update_pending" in d.intervals[11].flags
-        return
-    assert d.intervals[11].mwh == pytest.approx(1)
-    revision, rows = plant_capacity(read.plant)
-    record_capacity(
-        read.plant,
-        tuple(replace(row, export_limit_mw=70) for row in rows),
-        actor=read.system.member,
-        origin=CapacityOrigin.SYSTEM,
-        revision=revision + 1,
-        recorded_at=NOW + HOUR,
-    )
-    with read_snapshot():
-        assert (
-            stored_delivery(read.plant, issue, None, known, as_of=NOW, resolution_minutes=60) == d
-        )
-        later = stored_delivery(
-            read.plant, issue, None, known, as_of=NOW + HOUR, resolution_minutes=60
-        )
-        assert later.intervals[11].mwh is None
+        calls(plant, [day], as_of=now)
 
 
 def test_manual_output_and_unpriced_day_do_not_substitute_for_final_prices(
@@ -418,10 +303,10 @@ def test_manual_output_and_unpriced_day_do_not_substitute_for_final_prices(
     )
     upload(system, plant, [meter(0, "1")])
     prices(5, now)
-    start = delivery(plant, 0)
-    day = delivery(plant, 5)
+    start = on(0)
+    day = on(5)
     mode = Limit(Decimal(0))
-    (missing,) = price_stop_forecasts(plant, [start], as_of=now, mode=mode)
+    (missing,) = calls(plant, [start], as_of=now, mode=mode)
     assert not missing.evidence.last_output
     ended = MarketDecision(
         first_day=now.date(),
@@ -431,7 +316,7 @@ def test_manual_output_and_unpriced_day_do_not_substitute_for_final_prices(
         title="End price bounds",
     )
     assert record(Entry(ended, {"market.priceCeiling": None}), revision())
-    (invalid,) = price_stop_forecasts(plant, [day], as_of=now, mode=mode)
+    (invalid,) = calls(plant, [day], as_of=now, mode=mode)
     assert invalid.decision.reason == "invalid firm limit"
     assert len(invalid.prices.hours) == 24
     MarketPrice.objects.create(
@@ -441,7 +326,7 @@ def test_manual_output_and_unpriced_day_do_not_substitute_for_final_prices(
         first_seen_at=now,
         publication=2,
     )
-    (malformed,) = price_stop_forecasts(plant, [day], as_of=now, mode=mode)
+    (malformed,) = calls(plant, [day], as_of=now, mode=mode)
     assert not malformed.prices.hours
 
 
@@ -497,35 +382,35 @@ def test_provisional_stops_train_the_limit_only_with_a_reliable_clock(
             prices(i, now)
             if i < 3:
                 acquisition(source, day=MONDAY.date() + i * DAY, values=settled)
-        first, last = delivery(plant, 2), delivery(plant, 4)
-        early_day, recovered = price_stop_forecasts(plant, [first, last], as_of=now)
+        first, last = on(2), on(4)
+        early_day, recovered = calls(plant, [first, last], as_of=now)
         assert early_day.evidence.cheap_count == 0
         assert recovered.evidence.cheap_count == 3
-        assert price_stop_forecasts(plant, [first], as_of=now) == (early_day,)
+        assert calls(plant, [first], as_of=now) == (early_day,)
         return
     for i in (0, 1):
         prices(i, now)
         acquisition(source, day=MONDAY.date() + i * DAY, values=["0"] * 24)
     prices(3, now)
-    (preview,) = price_stop_forecasts(plant, [delivery(plant, 3)], as_of=now)
+    (preview,) = calls(plant, [on(3)], as_of=now)
     assert preview.evidence.first_output == MONDAY.date() - 20 * DAY
     assert preview.evidence.cheap_count == (0 if shifted else 2)
-    assert bool(preview.changes) is not shifted
+    assert bool(preview.hours) is not shifted
 
     market_from(owner, plant, date(2026, 12, 1), now)
     acquisition(source, day=MONDAY.date() - 2 * DAY, values=early if shifted else settled)
-    november, december = delivery(plant, -14), delivery(plant, 3)
+    november, december = on(-14), on(3)
     with read_snapshot():
         with CaptureQueriesContext(connection) as single:
-            (alone,) = price_stop_forecasts(plant, [december], as_of=now)
+            (alone,) = calls(plant, [december], as_of=now)
         with CaptureQueriesContext(connection) as batch:
-            prior, together = price_stop_forecasts(plant, [november, december], as_of=now)
+            prior, together = calls(plant, [november, december], as_of=now)
         assert len(single) == len(batch)
         assert alone == together
-        assert price_stop_forecasts(plant, [december, november], as_of=now) == (alone, prior)
+        assert calls(plant, [december, november], as_of=now) == (alone, prior)
     assert alone.evidence.first_output == (None if shifted else MONDAY.date() - 2 * DAY)
     assert alone.evidence.cheap_count == (0 if shifted else 2)
-    assert alone.effective[12].mwh == (1 if shifted else 0)
+    assert hours(alone) == (() if shifted else (12,))
 
 
 def test_first_connection_separates_manual_history_and_restores_provider(
@@ -548,17 +433,16 @@ def test_first_connection_separates_manual_history_and_restores_provider(
     upload(owner, plant, [meter(-2, "1"), meter(0), meter(1)])
     for offset in (0, 1, 3):
         prices(offset, before)
-    day = delivery(plant, 3)
-    (manual,) = price_stop_forecasts(plant, [day], as_of=before)
-    assert manual.changes
+    day = on(3)
+    (manual,) = calls(plant, [day], as_of=before)
+    assert manual.hours
     link = attach(monkeypatch, plant, owner.admin, before + HOUR, Meter(2, 77))
     plant.refresh_from_db()
     assert plant.current_configuration
-    assert plant.current_configuration.pk == day.configuration_id
-    (empty,) = price_stop_forecasts(plant, [day], as_of=before + HOUR)
+    (empty,) = calls(plant, [day], as_of=before + HOUR)
     assert empty.evidence.last_output is None
-    assert not empty.changes
-    assert price_stop_forecasts(plant, [day], as_of=before) == (manual,)
+    assert not empty.hours
+    assert calls(plant, [day], as_of=before) == (manual,)
     for offset in (-2, 0, 1):
         acquisition(
             (plant.current_configuration, link),
@@ -567,7 +451,7 @@ def test_first_connection_separates_manual_history_and_restores_provider(
             collected_at=before + 2 * HOUR,
             available_at=before + 2 * HOUR,
         )
-    (provider,) = price_stop_forecasts(plant, [day], as_of=before + 2 * HOUR)
+    (provider,) = calls(plant, [day], as_of=before + 2 * HOUR)
     assert (provider.evidence.cheap_count, provider.evidence.cheap_stops) == (2, 0)
 
 
@@ -584,8 +468,8 @@ def test_location_cutoff_and_partial_daylight(
     monkeypatch.setattr(timezone, "now", lambda: now)
     upload(owner, plant, [meter(0, "1")])
     prices(5, now)
-    day = delivery(plant, 5)
-    original = price_stop_forecasts(plant, [day], as_of=now)
+    day = on(5)
+    original = calls(plant, [day], as_of=now)
     later = now + HOUR
     monkeypatch.setattr(timezone, "now", lambda: later)
     change = request_location_change(
@@ -598,26 +482,22 @@ def test_location_cutoff_and_partial_daylight(
     )
     approve_location_change(owner.admin, change.pk, expected_revision=change.base_revision)
     plant.refresh_from_db()
-    assert price_stop_forecasts(plant, [day], as_of=now) == original
+    assert calls(plant, [day], as_of=now) == original
     with pytest.raises(ValueError, match="Stale plant location"):
-        price_stop_forecasts(plant, [day], as_of=later)
+        calls(plant, [day], as_of=later)
     owner.region.refresh_from_db()
     set_review_status(owner.region, RegionStatus.APPROVED, now=later)
     activate_configuration(
         owner.member, plant, owner.region, PlantParameters("Site", date(2026, 10, 1))
     )
-    with pytest.raises(ValueError, match="Stale forecast"):
-        price_stop_forecasts(plant, [day], as_of=later)
-    assert price_stop_forecasts(plant, [day], as_of=now) == original
+    assert calls(plant, [day], as_of=now) == original
     end = now + 6 * DAY
     monkeypatch.setattr(timezone, "now", lambda: end)
     upload(owner, plant, [meter(6, "1")])
     prices(10, end, 1, **{str(i): "0" for i in range(24)})
-    (manual,) = price_stop_forecasts(
-        plant, [delivery(plant, 10)], as_of=end, mode=Limit(Decimal(0))
-    )
+    (manual,) = calls(plant, [on(10)], as_of=end, mode=Limit(Decimal(0)))
     # Sunset is between 17:00 and 17:30 Istanbul at the new site.
-    assert [c.hour for c in manual.changes] == list(range(7, 18))
+    assert hours(manual) == tuple(range(7, 18))
 
 
 def test_missing_day_keeps_validation_and_evidence_reasons(
@@ -625,25 +505,21 @@ def test_missing_day_keeps_validation_and_evidence_reasons(
 ) -> None:
     _, plant = site("no-price")
     now = MONDAY + 5 * DAY
-    day = delivery(plant, 5)
+    day = on(5)
     for value in ("NaN", "-1", "4500.01", "1.001"):
-        (preview,) = price_stop_forecasts(plant, [day], as_of=now, mode=Limit(Decimal(value)))
+        (preview,) = calls(plant, [day], as_of=now, mode=Limit(Decimal(value)))
         assert preview.decision.reason == "invalid firm limit"
-    (valid,) = price_stop_forecasts(plant, [day], as_of=now, mode=Limit(Decimal(0)))
+    (valid,) = calls(plant, [day], as_of=now, mode=Limit(Decimal(0)))
     assert valid.prices.bounds == (Decimal(0), Decimal(4500))
     assert valid.decision.reason == "no own output in spell"
 
 
-def test_disabled_preview_only_reads_delivery_prices(market: None) -> None:
-    from pyracast.method_forecasts.price_stop_delivery import StoredReader
-
+def test_a_plant_switched_off_only_reads_delivery_prices(market: None) -> None:
     _, plant = site("off")
-    with pytest.raises(ValueError, match="No capacity"):
-        StoredReader(plant, MONDAY - 20 * DAY)
     now = MONDAY + 5 * DAY
     prices(5, now)
     with CaptureQueriesContext(connection) as queries:
-        (off,) = price_stop_forecasts(plant, [delivery(plant, 5)], as_of=now, mode=Off())
+        (off,) = calls(plant, [on(5)], as_of=now, mode=Off())
     assert len(off.prices.hours) == 24
     sql = " ".join(q["sql"] for q in queries)
     assert "plants_productionobservation" not in sql
@@ -689,22 +565,20 @@ def test_partial_grid_output_closes_refused_zeros(
         expected_revision=card.revision,
         decision=RejectCandidate("Meter failed"),
     )
-    (result,) = price_stop_forecasts(plant, [delivery(plant, 5)], as_of=now)
+    (result,) = calls(plant, [on(5)], as_of=now)
     assert result.evidence.stop_dates == (MONDAY.date() + 2 * DAY, MONDAY.date() + 3 * DAY)
     assert result.evidence.cheap_count == 2
-    assert result.changes
+    assert result.hours
 
     # The grid-limited production resolved the meter question before the pay change.
     # No positive output or cheap votes from that earlier spell may enter the fit.
     market_from(owner, plant, MONDAY.date() + 2 * DAY, now)
-    before, after = delivery(plant, 1), delivery(plant, 5)
+    before, after = on(1), on(5)
     with read_snapshot():
-        (alone,) = price_stop_forecasts(plant, [after], as_of=now, mode=Limit(Decimal(0)))
-        _, together = price_stop_forecasts(
-            plant, [before, after], as_of=now, mode=Limit(Decimal(0))
-        )
+        (alone,) = calls(plant, [after], as_of=now, mode=Limit(Decimal(0)))
+        _, together = calls(plant, [before, after], as_of=now, mode=Limit(Decimal(0)))
     assert alone == together
     assert alone.evidence.first_output is None
     assert alone.evidence.cheap_count == 0
     assert alone.evidence.last_output == MONDAY.date() + 3 * DAY
-    assert alone.changes
+    assert alone.hours

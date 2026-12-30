@@ -1,9 +1,12 @@
-from collections.abc import Iterator, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from copy import copy
 from dataclasses import dataclass, replace
 from datetime import date, datetime, time, timedelta
 from decimal import Decimal
 from itertools import groupby
+
+from django.db.models import F, Min
+from django.db.models.functions import TruncDate
 
 from pyracast.epias import TIMEZONE
 from pyracast.incidents.evidence import every_false_zeros, select_incidents
@@ -32,13 +35,14 @@ from pyracast.plants.models import (
     PlantRegime,
 )
 from pyracast.plants.observations import select_manual_observations
+from pyracast.plants.plan_source import plan_submission_deadline
 from pyracast.plants.regime import RegimeRow, paid_market_price, regime_rows
 from pyracast.plants.standing import rated_power_mw
 from pyracast.regions.models import LocationChangeStatus, RegionLocationChangeRequest
 from pyracast.solar import sun_degrees
 
 from .clock_evidence import ClockMask, Sun, clock_mask
-from .price_stop_rule import HIGHEST_LIMIT, Bounds, History, Pay, Reading
+from .price_stop_rule import HIGHEST_LIMIT, Bounds, Pay, Reading
 from .price_support import Support, match_support
 
 DAY = timedelta(days=1)
@@ -103,6 +107,35 @@ def prices(first: date, deliveries: set[date], as_of: datetime) -> dict[date, Pr
         ):
             result[day] = Prices(hours, bounds)
     return result
+
+
+def prices_before_filing(ptf: Mapping[date, Prices]) -> dict[date, Prices]:
+    """The prices of each day as they stood when its plan could still be filed.
+
+    The hour at which older prices came out is not on record: all those of the days before the
+    first one whose prices were stored ahead count as published in time.
+    """
+    watched: date | None = (
+        MarketPrice.objects.filter(series=PriceSeries.DAY_AHEAD)
+        .annotate(
+            day=TruncDate("starts_at", tzinfo=TIMEZONE),
+            seen_on=TruncDate("first_seen_at", tzinfo=TIMEZONE),
+        )
+        .filter(seen_on__lt=F("day"))
+        .aggregate(first=Min("day"))["first"]
+    )
+
+    def in_time(day: date, known: Prices) -> Prices:
+        deadline = plan_submission_deadline(day)
+        if (
+            watched is None
+            or day < watched
+            or all(price.first_seen_at < deadline for price in known.hours)
+        ):
+            return known
+        return prices(day, {day}, deadline - datetime.resolution)[day]
+
+    return {day: in_time(day, known) for day, known in ptf.items()}
 
 
 @dataclass(frozen=True, slots=True)
@@ -356,15 +389,16 @@ def _clock_groups(
     yield group, previous
 
 
-def histories(
+def reading_groups(
     data: Inputs, ptf: dict[date, Prices], first: date, dates: set[date], as_of: datetime
-) -> dict[date, History]:
+) -> Iterator[tuple[list[date], Iterator[Reading]]]:
+    """Of the days until which the readings count, those that the same readings serve, in order."""
     # Clock shifts and false zeros follow the meter across changes in pay.
     # Only the price fit starts over at the payment boundary.
     start, end = data.meter.since, midnight(max(dates) + DAY)
     fit_start = max(start, midnight(first))
     if not data.rows or end <= fit_start:
-        return {}
+        return
     plant_id = data.configurations[-1].plant_id
     physical = tuple(
         r
@@ -384,7 +418,6 @@ def histories(
         and (r.source, r.starts_at.astimezone(TIMEZONE).date()) not in paired.invalid
     ]
     zeros = every_false_zeros(plant_id, as_of)
-    result = {}
     for group, mask in _clock_groups(data, paired, dates, as_of):
         reliable = [r for r in valid if not mask or not mask.excludes(r)]
         # A constrained plant can prove that production resumed without
@@ -402,9 +435,7 @@ def histories(
             and not overlaps_any(blocked, r.starts_at, r.ends_at)
             and not overlaps_any(false, r.starts_at, r.ends_at)
         ]
-        stream = History(readings(data, ptf, usable))
-        result.update(dict.fromkeys(group, stream))
-    return result
+        yield group, readings(data, ptf, usable)
 
 
 def readings(
