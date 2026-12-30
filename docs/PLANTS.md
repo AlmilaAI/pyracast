@@ -17,7 +17,7 @@ Stopping incentives need meter evidence.
 
 - Licensed transmission in 2026 [14204] costs 109.68 + 60.71 = 170.39 TL/MWh injected. Verify 2027 tariffs and observed stopping separately.
 - When a plant paid a fixed price stands at a price of zero, look for an instruction or a fault first: stopping for the price would cost it money. Where support is on no public record, ask the office: "Piyasa fiyatı sıfırken santrali durdurursanız gelir kaybeder misiniz?"
-- A blank support end is unknown and counts as supported. EPİAŞ's hourly supported solar total (service 5.245) shows a plant's first month, for GES-4 up to six months before the tender estimate.
+- A blank support end is unknown and counts as supported. EPİAŞ's hourly supported solar total (service 5.245) shows a plant's first month, for GES-4 often months before the tender estimate.
 - Show the cost of an error as the plant's own only where the plant carries it. Promise an unlicensed owner neither market savings nor that an error is free.
 - For 2027 distinguish the 300 kWh supplier-choice limit (RG 2026/12/20261227-4.pdf, 15162 arts. 1–2) from last-resort supply thresholds (RG 2026/10/20261031-9.pdf, 15005 art. 1). In an industrial zone check its own distribution table (RG 2026/12/20261227-3.pdf, 15143).
 - For unlicensed netting ask which consumption sites are grouped. Standalone consumption can count alongside 5(1)(ç) and (h). Cogeneration surplus normally stays onsite. Check call-letter eligibility before 2 April 2026 for the exception (RG 2026/12/20261223-12.pdf, 15129 arts. 1–3).
