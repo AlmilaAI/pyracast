@@ -9,7 +9,6 @@ at-most-once rules live in [ARCHITECTURE.md](../ARCHITECTURE.md#background-work)
   (slots, windows, initial schedule); `update_assessment.py`, `update_delivery.py`,
   `delivery_ends.py`; `jobs.py`, `email_replacement.py`.
 - `src/pyracast/retention.py` — post-delivery cleanup of rendered bytes and recipient addresses.
-- Related: [zero-price-hours.md](zero-price-hours.md) (one-shot zero-price question emails).
 
 ## Settings
 
@@ -38,7 +37,7 @@ at-most-once rules live in [ARCHITECTURE.md](../ARCHITECTURE.md#background-work)
 3. **Contents:** match Forecast figures, [display units](plant-details.md) and rounding
    (tomorrow first, daylight only, zero for stopped hours, "—" for incomplete, grid maxima
    listed without triggering separate mail). Prompt open/just-ended outages (except price-only
-   stops; see [zero-price-hours.md](zero-price-hours.md)).
+   stops, which are named as such; see [low-price-stops.md](low-price-stops.md)).
 
 ## Must hold
 
