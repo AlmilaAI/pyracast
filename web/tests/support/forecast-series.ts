@@ -2,6 +2,7 @@ import type { components } from "../../src/lib/schema";
 import type { Page } from "@playwright/test";
 import {
     answer,
+    comparisonEvidence,
     mockApi,
     paged,
     region,
@@ -198,10 +199,10 @@ export function comparisonHour(
         (!outage && !curtailed && actual !== null && forecast !== null);
     const forecastError =
         scored && actual !== null && forecast !== null
-            ? forecast - actual
+            ? actual - forecast
             : null;
     const planError =
-        scored && actual !== null && planned !== null ? planned - actual : null;
+        scored && actual !== null && planned !== null ? actual - planned : null;
     let lowerError: "forecast" | "plan" | null = options.lowerError ?? null;
     if (
         options.lowerError === undefined &&
@@ -322,6 +323,7 @@ export function hourlyComparison(): HourlyAnswer {
         days: [
             {
                 date: "2026-11-09",
+                evidence: comparisonEvidence(),
                 reason: "forecast_not_available",
                 forecast_slot_at: null,
                 provisional_production: "none",
@@ -341,6 +343,7 @@ export function hourlyComparison(): HourlyAnswer {
                 reason: null,
                 forecast_slot_at: "2026-11-09T06:00:00Z",
                 provisional_production: "none",
+                evidence: comparisonEvidence(),
                 plan_state: "none",
                 compared_intervals: 3,
                 forecast_error_total_mwh: 10.5,
@@ -361,6 +364,7 @@ export function hourlyComparison(): HourlyAnswer {
                 reason: null,
                 forecast_slot_at: forecastIssue.slot_at,
                 provisional_production: "some",
+                evidence: comparisonEvidence("some"),
                 plan_state: "none",
                 compared_intervals: 9,
                 forecast_error_total_mwh: 31.5,

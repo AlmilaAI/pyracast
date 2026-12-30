@@ -1,6 +1,8 @@
 import { useLocale, useTranslations } from "next-intl";
 import { useFormat } from "@/lib/format/use-format";
 
+import type { ComparisonDayData } from "./comparison-figures";
+
 const compactDates = new Map<string, Intl.DateTimeFormat>();
 
 function shortTurkishDate(value: string, timeZone: string, year?: "numeric") {
@@ -22,15 +24,16 @@ export function ComparisonDate({
     date,
     includeYear,
     provisional,
-    modelForecast,
+    forecastName,
     provisionalForecast,
     sameAsForecast,
     comparedPart,
 }: {
     date: string;
     includeYear: boolean;
-    provisional: boolean;
-    modelForecast: boolean;
+    provisional: ComparisonDayData["evidence"]["provisional"];
+    /** Only where the column is headed by another forecast. */
+    forecastName?: string;
     provisionalForecast: boolean;
     sameAsForecast: boolean;
     comparedPart?: string;
@@ -52,8 +55,17 @@ export function ComparisonDate({
     return (
         <>
             <time dateTime={date}>{label}</time>
-            {provisional && <span className="fine"> {t("provisional")}</span>}
-            {modelForecast && <div className="fine">{t("names.model")}</div>}
+            {provisional !== "none" && (
+                <span className="fine">
+                    {" "}
+                    {t(
+                        provisional === "some"
+                            ? "partly_provisional"
+                            : "provisional",
+                    )}
+                </span>
+            )}
+            {forecastName && <div className="fine">{forecastName}</div>}
             {comparedPart && <div className="fine">{comparedPart}</div>}
             {sameAsForecast && (
                 <div className="fine">{t("same_as_forecast")}</div>

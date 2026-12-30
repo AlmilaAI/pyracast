@@ -6,6 +6,7 @@ import {
     plantPath,
 } from "./support/forecast-series";
 import { expect, test } from "./support/test";
+import { comparisonEvidence } from "./support/workspace";
 
 const estimated = "2026-12-01";
 const live = "2026-12-02";
@@ -67,6 +68,10 @@ function record(query: URLSearchParams) {
     ].filter(({ date }) => date >= (query.get("start_date") ?? updated));
     return {
         ...hourlyComparison(),
+        evidence: comparisonEvidence(
+            "none",
+            days[0]!.date === estimated ? 1 : 0,
+        ),
         first_forecast_date: estimated,
         first_daily_forecast_date: live,
         start_date: days[0]!.date,
@@ -100,7 +105,7 @@ for (const { language, copy } of [
             wholeCoverage:
                 "Common hours · 3 days · 15 of 18 hours · 1 day model forecast",
             dailyCoverage: "Common hours · 2 days · 10 of 12 hours",
-            rows: [/KGÜP forecast.*Pyracast/, /KGÜP.*EPİAŞ/],
+            rows: [/KGÜP forecast.*Pyracast/, /KGÜP.*Plant/],
             stations: "In service: 23/28 stations, 107.18 MWp (since 2 Dec)",
             match: "KGÜP matches our rounded 08:40 forecast in all 5 compared hours.",
         },
@@ -114,7 +119,7 @@ for (const { language, copy } of [
             wholeCoverage:
                 "Ortak saatler · 3 gün · 18 saatten 15 saat · 1 gün model tahmini",
             dailyCoverage: "Ortak saatler · 2 gün · 12 saatten 10 saat",
-            rows: [/KGÜP tahmini.*Pyracast/, /KGÜP.*EPİAŞ/],
+            rows: [/KGÜP tahmini.*Pyracast/, /KGÜP.*Santral/],
             stations:
                 "Devrede: 23/28 istasyon, 107,18 MWp (2 Ara tarihinden beri)",
             match: "KGÜP, karşılaştırılan 5 saatin tümünde yuvarlanmış 08:40 tahminimizle aynı.",
@@ -131,8 +136,12 @@ for (const { language, copy } of [
             await page.goto(page0);
             const range = page.getByLabel(copy.range, { exact: true });
             const coverage = page.locator(".comparison-coverage");
+            if (width === 390)
+                await page.locator(".comparison-disclosure").click();
             await range.selectOption({ label: copy.whole });
             await expect(coverage).toHaveText(copy.wholeCoverage);
+            if (width === 390)
+                await page.locator(".comparison-disclosure").click();
             await range.selectOption({ label: copy.daily });
             await expect(page).toHaveURL(
                 `${page0}&start=${live}&end=${updated}`,

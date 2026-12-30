@@ -17,6 +17,8 @@ const labels = {
         excel: "Download Excel",
         provisional: "Provisional",
         difference: "Difference",
+        smallNumbers:
+            "Small numbers show output − forecast and output − KGÜP. Bold marks the closer value.",
         outage: "Outage",
         lowerError: "lower error",
         first: "11 Nov 2026",
@@ -31,6 +33,8 @@ const labels = {
         excel: "Excel indir",
         provisional: "Geçici",
         difference: "Fark",
+        smallNumbers:
+            "Küçük sayılar üretim − tahmin ve üretim − KGÜP farklarıdır. Kalın değer üretime daha yakındır.",
         outage: "Kesinti",
         lowerError: "daha az hata",
         first: "11 Kasım 2026",
@@ -342,7 +346,18 @@ test("the Excel download fits the viewport and keeps the results in place", asyn
         expect(button.y).toBeGreaterThanOrEqual(0);
         expect(button.y + button.height).toBeLessThanOrEqual(844);
 
-        await page.getByLabel("Date range", { exact: true }).focus();
+        const filters = page.locator(".comparison-disclosure");
+        if (width < 600) {
+            await filters.focus();
+            await page.keyboard.press("Enter");
+            await expect(
+                page.getByLabel("Date range", { exact: true }),
+            ).toBeVisible();
+            await page.keyboard.press("Escape");
+            await expect(filters).toBeFocused();
+        } else {
+            await page.getByLabel("Date range", { exact: true }).focus();
+        }
         await page.keyboard.press("Tab");
         await expect(download).toBeFocused();
         expect(await resultPosition()).toEqual(before);
@@ -401,18 +416,13 @@ for (const language of ["en", "tr"] as const) {
         const rows = page.locator(".comparison-hours tbody tr");
         await expect(page.locator(".comparison-hours thead th")).toHaveText(
             language === "tr"
-                ? ["Saat", "Üretim", "KGÜP tahminifark", "KGÜPfark"]
-                : [
-                      "Hour",
-                      "Output",
-                      "KGÜP forecastdifference",
-                      "KGÜPdifference",
-                  ],
+                ? ["Saat", "Üretim", "KGÜP tahmini", "KGÜP"]
+                : ["Hour", "Output", "KGÜP forecast", "KGÜP"],
         );
         const firstCells = rows.nth(0).locator("td");
         await expect(
             page.locator(".comparison-hours-section > p.fine"),
-        ).toHaveCount(0);
+        ).toHaveText(words.smallNumbers);
         await expect(
             rows.nth(0).locator("th .comparison-hour-difference"),
         ).toHaveCount(0);
@@ -423,13 +433,13 @@ for (const language of ["en", "tr"] as const) {
             language === "en" ? "1.240" : "1,240",
         );
         await expect(firstCells.nth(1)).toContainText(
-            language === "en" ? "+0.006" : "+0,006",
+            language === "en" ? "−0.006" : "−0,006",
         );
         await expect(firstCells.nth(2)).toContainText(
             language === "en" ? "1.230" : "1,230",
         );
         await expect(firstCells.nth(2)).toContainText(
-            language === "en" ? "−0.004" : "−0,004",
+            language === "en" ? "+0.004" : "+0,004",
         );
         await expect(firstCells.nth(2).locator("strong")).toHaveCount(1);
         await expect(
@@ -500,7 +510,7 @@ for (const language of ["en", "tr"] as const) {
         const rows = page.locator(".comparison-hours tbody tr");
         await expect(rows).toHaveCount(3);
         await expect(rows.nth(0).locator("td").nth(2)).toHaveText(
-            language === "en" ? "+1.000" : "+1,000",
+            language === "en" ? "−1.000" : "−1,000",
         );
         await expect(rows.nth(1).locator("th")).toHaveText(
             `11:00–12:00 ${words.outage}`,

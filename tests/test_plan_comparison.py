@@ -304,6 +304,9 @@ def test_plan_results_only_carry_slim_customer_fields_and_ignore_company_plans(
     assert "dispatch-sheet-1" not in str(public)
     assert "retrieved_at" not in str(public)
     assert set(public["days"][0]) == {
+        "evidence",
+        "worst_plan",
+        "worst_forecast",
         "date",
         "reason",
         "forecast_name",
@@ -444,10 +447,11 @@ def test_automatic_kgup_exports_plain_comparison_without_an_official_plan(
         plan_share = "KGÜP Error / output (%)"
         facts = {str(label): value for label, value in wb["About"].values}
         assert (plan_share in labels) is expect_kgup_column
-        assert (plan_share in facts) is expect_kgup_column
+        about_share = "KGÜP (production plan) Error / output (%)"
+        assert (about_share in facts) is expect_kgup_column
         if expect_kgup_column:
             assert row[labels.index(plan_share)] is None
-            assert facts[plan_share] is None
+            assert facts[about_share] is None
     finally:
         wb.close()
 
@@ -599,9 +603,11 @@ def test_lower_error_hour_and_summary_shown_value_tie_rule() -> None:
 
     # Per hour: the difference is that of the two shown figures, and a tie of it returns None.
     actual = Decimal("77.6")
-    assert shown_difference(Decimal("76.5"), actual, quantum=Decimal(1)) == Decimal(-1)
-    over = shown_difference(Decimal("10.0004"), Decimal(0), quantum=q_hour)
-    under = shown_difference(Decimal("-9.9996"), Decimal(0), quantum=q_hour)
+    assert shown_difference(actual=actual, expected=Decimal("76.5"), quantum=Decimal(1)) == Decimal(
+        1
+    )
+    over = shown_difference(actual=Decimal(0), expected=Decimal("10.0004"), quantum=q_hour)
+    under = shown_difference(actual=Decimal(0), expected=Decimal("-9.9996"), quantum=q_hour)
     assert lower_error_hour(over, under) is None
     assert lower_error_hour(None, Decimal("1")) is None
     assert lower_error_hour(Decimal("1"), None) is None
@@ -904,7 +910,7 @@ def test_plan_matches_newest_other_pre_1530_forecast_version_and_leaves_no_plan_
         -2, issued_at=datetime.combine(local_day(-3), time(9, 50), MARKET_ZONE), power_mw=12.0
     )
 
-    # Day -1: Automatic picks 12:50 (closest to actual 15), while plan equals 09:50 as updated at
+    # Day -1: 12:50 stood last before 15:30, while the plan equals 09:50 as updated at
     # 15:00 (even though 09:50 later got a post-15:30 version) and 08:50 also matches.
     deadline = plan_submission_deadline(local_day(-1))
     read.meter(-1, 15.0)

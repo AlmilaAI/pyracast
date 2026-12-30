@@ -763,7 +763,7 @@ def test_comparison_scoring_head_to_head_and_workbook_preserve_plant_precision(
     start2, _ = local_day_bounds(day2, ISTANBUL_ZONE)
 
     # Day 1: every daylight hour has 0.004 MWh (4 kWh) absolute error, with alternating signs so
-    # daily total is 0.556 MWh actual vs 0.552 MWh forecast (-0.004 error) and hourly_mae = 0.004.
+    # Output 0.556 MWh less forecast 0.552 MWh gives +0.004 MWh.
     day1_actual = {12: 0.456, **{h: 0.010 for h in (*range(7, 12), *range(13, 18))}}
     day1_forecast = {
         12: 0.452,
@@ -832,7 +832,7 @@ def test_comparison_scoring_head_to_head_and_workbook_preserve_plant_precision(
     )
     assert noon_hour["actual_energy_mwh"] == 0.456
     assert noon_hour["forecast_energy_mwh"] == 0.452
-    assert noon_hour["forecast_error_mwh"] == -0.004
+    assert noon_hour["forecast_error_mwh"] == 0.004
 
     # Two-day automatic head-to-head check: preserves sub-0.01 MWh precision across range.
     multi_resp = client.get(

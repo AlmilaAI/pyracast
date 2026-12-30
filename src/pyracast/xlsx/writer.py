@@ -5,7 +5,7 @@ from io import BytesIO
 from typing import IO, Any
 
 import xlsxwriter
-from xlsxwriter.utility import xl_col_to_name
+from xlsxwriter.utility import xl_col_to_name, xl_rowcol_to_cell
 
 from pyracast.brand import MARK_PNG_PIXELS, mark_png
 from pyracast.xlsx.model import (
@@ -19,6 +19,7 @@ from pyracast.xlsx.model import (
     DocumentSheet,
     EmptyCell,
     FactsSheet,
+    InternalLink,
     LookupCell,
     NumberCell,
     TableSheet,
@@ -136,6 +137,16 @@ def _write_cell(
 ) -> None:
     if isinstance(cell, EmptyCell):
         return
+    if isinstance(cell, InternalLink):
+        address = xl_rowcol_to_cell(cell.row, cell.column)
+        sheet.write_url(
+            row,
+            col,
+            f"internal:{_sheet_ref(cell.sheet)}!{address}",
+            styles.link(align=align, indent=indent),
+            sanitize_text(cell.value),
+        )
+        return
     if isinstance(cell, TextCell):
         sheet.write_string(
             row, col, sanitize_text(cell.value), styles.text(align=align, indent=indent)
@@ -143,7 +154,10 @@ def _write_cell(
         return
     if isinstance(cell, NumberCell):
         sheet.write_number(
-            row, col, cell.value, styles.number(cell.decimals, align=align, indent=indent)
+            row,
+            col,
+            cell.value,
+            styles.number(cell.decimals, align=align, indent=indent, signed=cell.signed),
         )
         return
     if isinstance(cell, LookupCell):

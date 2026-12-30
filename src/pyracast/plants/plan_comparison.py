@@ -120,9 +120,9 @@ def rounded_decimal(value: Decimal, *, quantum: Decimal) -> Decimal:
     return rounded if rounded else Decimal(0).quantize(quantum)
 
 
-def shown_difference(value: Decimal, actual: Decimal, *, quantum: Decimal) -> Decimal:
+def shown_difference(*, actual: Decimal, expected: Decimal, quantum: Decimal) -> Decimal:
     """The difference of the two rounded figures, so that a row adds up as it is read."""
-    return rounded_decimal(value, quantum=quantum) - rounded_decimal(actual, quantum=quantum)
+    return rounded_decimal(actual, quantum=quantum) - rounded_decimal(expected, quantum=quantum)
 
 
 def lower_error_hour(

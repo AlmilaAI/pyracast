@@ -21,30 +21,13 @@ import {
 import { useComparisonNames } from "./comparison-names";
 import { MissingCell } from "./comparison-scores";
 import { HourToggle } from "./hour-toggle";
-import { worstScoredInterval, type WorstInterval } from "./worst-interval";
 
 type Clock = (value: Instant) => string;
 type FlashState = { key: string; phase: "peak" | "fade" } | null;
-type JumpRequest = { seq: number; key: string } | null;
+type JumpRequest = { key: string; trigger: HTMLButtonElement } | null;
 
 const rowKey = (row: Pick<ComparisonInterval, "start" | "end">) =>
     `${row.start}/${row.end}`;
-
-const JUMP_BANNER_STYLE: CSSProperties = {
-    width: "100%",
-    flexWrap: "wrap",
-    justifyContent: "space-between",
-    textAlign: "left",
-    fontWeight: 400,
-    fontVariantNumeric: "tabular-nums",
-    borderLeft: "4px solid var(--amber-684)",
-};
-
-const JUMP_ACTION_STYLE: CSSProperties = {
-    color: "var(--teal-753)",
-    fontWeight: 600,
-    whiteSpace: "nowrap",
-};
 
 function isInterruptedScroll(result: unknown): boolean {
     return (
@@ -168,39 +151,62 @@ function ComparedCells({
     );
 }
 
+type Target = {
+    name: string;
+    row: ComparisonInterval;
+    side: "forecast" | "plan";
+    difference: number;
+    ties: number;
+};
+
+function jumpTarget(
+    day: ComparisonDayData,
+    side: Target["side"],
+    name: string,
+): Target | null {
+    const worst = side === "forecast" ? day.worst_forecast : day.worst_plan;
+    if (!worst) return null;
+    const row = day.hours.find((hour) => hour.start === worst.start);
+    if (!row) return null;
+    const difference =
+        side === "forecast" ? row.forecast_error_mwh : row.plan_error_mwh;
+    return difference
+        ? { name, row, side, difference, ties: worst.ties }
+        : null;
+}
+
 function WorstJumpBanner({
-    worst,
+    target,
     clock,
-    buttonRef,
     onJump,
 }: {
-    worst: WorstInterval;
+    target: Target;
     clock: Clock;
-    buttonRef: RefObject<HTMLButtonElement | null>;
-    onJump: () => void;
+    onJump: (key: string, trigger: HTMLButtonElement) => void;
 }) {
     const t = useTranslations("ForecastPerformance");
     const format = useFormat();
     const units = usePlantUnits();
-    const interval = `${clock(worst.row.start)}–${clock(worst.row.end)}`;
-    const value = `${format.signedHourly(worst.row.forecast_error_mwh, units)}\u00A0${units.energy}`;
+    const { name, row, difference, ties } = target;
+    const interval = `${clock(row.start)}–${clock(row.end)}`;
+    const value = `${format.signedHourly(difference, units)}\u00A0${units.energy}`;
     return (
         <button
-            ref={buttonRef}
             type="button"
-            className="button secondary"
-            style={JUMP_BANNER_STYLE}
-            onClick={onJump}
+            className="button secondary comparison-jump"
+            onClick={(event) => onJump(rowKey(row), event.currentTarget)}
         >
             <span>
-                {t("largest_diff", { interval, value })}
-                {worst.ties > 0 &&
-                    ` (${t("largest_diff_tied", { count: worst.ties })})`}
+                <span className="sr-only">
+                    {t("largest_diff")} · {t("actual")} −{" "}
+                </span>
+                {name} · {interval}
+                {ties > 0 && ` (${t("largest_diff_tied", { count: ties })})`}
             </span>
-            <span style={JUMP_ACTION_STYLE}>
-                {t("largest_diff_jump")}
-                <span aria-hidden="true"> →</span>
-            </span>
+            <strong>
+                {value} <span aria-hidden="true">→</span>
+                <span className="sr-only"> {t("largest_diff_jump")}</span>
+            </strong>
         </button>
     );
 }
@@ -311,8 +317,12 @@ function HourlyComparisonBody({
         intervalMinutes === 15
             ? comparedQuarterHours(day, timezone)
             : undefined;
-    const worst = worstScoredInterval(rows, groups);
-    const worstKey = worst ? rowKey(worst.row) : null;
+    const showPlanColumns =
+        day.plan_state === "paired" || day.plan_state === "missing";
+    const jumps = [
+        jumpTarget(day, "forecast", names.forecast(day.forecast_name)),
+        showPlanColumns ? jumpTarget(day, "plan", names.beside(beside)) : null,
+    ].filter((target) => target !== null);
 
     const [openHours, setOpenHours] = useState<Record<string, boolean>>({});
     const [jumpRequest, setJumpRequest] = useState<JumpRequest>(null);
@@ -322,30 +332,33 @@ function HourlyComparisonBody({
     );
     const [flash, setFlash] = useState<FlashState>(null);
     const targetRowRef = useRef<HTMLTableRowElement | null>(null);
-    const jumpButtonRef = useRef<HTMLButtonElement | null>(null);
+    const worstKey = jumps.find(
+        (target) => rowKey(target.row) === jumpRequest?.key,
+    )
+        ? (jumpRequest?.key ?? null)
+        : null;
 
-    const handleJump = () => {
-        if (!worst) return;
-        const { hourStart } = worst;
+    const handleJump = (key: string, trigger: HTMLButtonElement) => {
+        const hourStart = groups?.find((group) =>
+            group.quarters.some((row) => rowKey(row) === key),
+        )?.hour.start;
         if (hourStart != null) {
             setOpenHours((prev) =>
                 prev[hourStart] ? prev : { ...prev, [hourStart]: true },
             );
         }
-        setJumpRequest((prev) => ({
-            seq: (prev?.seq ?? 0) + 1,
-            key: rowKey(worst.row),
-        }));
+        setFlash(null);
+        setJumpRequest({ key, trigger });
     };
 
     useEffect(() => {
-        if (!jumpRequest) return;
+        if (!jumpRequest || !worstKey) return;
         const row = targetRowRef.current;
         if (!row || row.dataset.rowKey !== jumpRequest.key) return;
         let cancelled = false;
         let frame1 = 0;
         let frame2 = 0;
-        const trigger = jumpButtonRef.current;
+        const { trigger } = jumpRequest;
         const reduced = window.matchMedia(
             "(prefers-reduced-motion: reduce)",
         ).matches;
@@ -388,10 +401,7 @@ function HourlyComparisonBody({
             window.cancelAnimationFrame(frame1);
             window.cancelAnimationFrame(frame2);
         };
-    }, [jumpRequest]);
-
-    const showPlanColumns =
-        day.plan_state === "paired" || day.plan_state === "missing";
+    }, [jumpRequest, worstKey]);
     const planMatch = day.plan_matches_forecast;
     const planMatchText =
         planMatch?.kind === "compared"
@@ -401,10 +411,8 @@ function HourlyComparisonBody({
                   time: planMatch.forecast_time,
                   count: day.compared_intervals,
               });
-    const small = showPlanColumns && (
-        <span className="comparison-hour-difference">
-            {t("small_difference")}
-        </span>
+    const hasDifferences = rows.some(
+        (row) => row.forecast_error_mwh != null || row.plan_error_mwh != null,
     );
     const label = t("hours_heading", { unit: units.energy });
     const clock = format.intervals(
@@ -434,17 +442,37 @@ function HourlyComparisonBody({
 
     return (
         <section className="comparison-hours-section">
-            <Heading>{label}</Heading>
+            <Heading>
+                {jumps.length > 0 && (
+                    <span className="fine" aria-hidden="true">
+                        {t("largest_diff")}
+                    </span>
+                )}{" "}
+                {label}
+            </Heading>
             {planMatchText && (
                 <p className="comparison-plan-match">{planMatchText}</p>
             )}
-            {worst && (
-                <WorstJumpBanner
-                    worst={worst}
-                    clock={clock}
-                    buttonRef={jumpButtonRef}
-                    onJump={handleJump}
-                />
+            {hasDifferences && (
+                <p className="fine">
+                    {showPlanColumns
+                        ? t("small_numbers_note", {
+                              beside: beside ?? "plan",
+                          })
+                        : t("difference_note")}
+                </p>
+            )}
+            {jumps.length > 0 && (
+                <div className="button-group comparison-jumps">
+                    {jumps.map((jump) => (
+                        <WorstJumpBanner
+                            key={jump.side}
+                            target={jump}
+                            clock={clock}
+                            onJump={handleJump}
+                        />
+                    ))}
+                </div>
             )}
             <ScrollRegion label={label}>
                 <table className="comparison-values comparison-hours">
@@ -457,13 +485,11 @@ function HourlyComparisonBody({
                             <th scope="col">{t("actual")}</th>
                             <th scope="col">
                                 {names.forecast(day.forecast_name)}
-                                {small}
                             </th>
                             <th scope="col">
                                 {showPlanColumns
                                     ? names.beside(beside)
                                     : t("difference")}
-                                {small}
                             </th>
                         </tr>
                     </thead>

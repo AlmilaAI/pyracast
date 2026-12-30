@@ -101,13 +101,14 @@ const nameOf = (score: Named) =>
           ? ("forecast" as const)
           : ("plan" as const);
 
-/** The names of a comparison without a market choice, where a spec does not set its own. */
+/** What a comparison without a market choice says of itself, where a spec does not set its own. */
 function namedComparison(
     value: Mock<Schemas["PerformanceOutput"]>,
 ): Mock<Schemas["PerformanceOutput"]> {
     const { days, months } = value;
     const named = <T extends Named>(score: T) => ({
         forecast_name: nameOf(score),
+        evidence: comparisonEvidence(),
         ...score,
     });
     return {
@@ -116,7 +117,24 @@ function namedComparison(
         beside: nameOf(value) === "plan" ? "plan" : null,
         ...named(value),
         ...(days && { days: days.map(named) }),
-        ...(months && { months: months.map(named) }),
+        ...(months && {
+            months: months.map((month) => ({
+                forecast_name: nameOf(month),
+                ...month,
+            })),
+        }),
+    };
+}
+
+export function comparisonEvidence(
+    provisional: Schemas["PerformanceDay"]["evidence"]["provisional"] = "none",
+    calculated_afterwards_days = 0,
+): Schemas["PerformanceDay"]["evidence"] {
+    return {
+        provisional,
+        calculated_afterwards_days,
+        gap_mwh: null,
+        per_interval: false,
     };
 }
 
@@ -150,6 +168,9 @@ export function missingPerformanceDay(
         date,
         reason,
         forecast_name: "forecast",
+        evidence: comparisonEvidence(),
+        worst_forecast: null,
+        worst_plan: null,
         forecast_slot_at: null,
         forecast_updated_at: null,
         forecast_calculated_afterwards: false,

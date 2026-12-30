@@ -324,7 +324,7 @@ def test_the_file_says_what_it_counts(series_reads: SeriesReads, language: str) 
     else:
         expected = {
             "Coverage": f"1 day \u00b7 {counted} hours",
-            "KGÜP hourly error, average (MWh)": (10 * 3 + 27) / 11,
+            "KGÜP (production plan) hourly error, average (MWh)": (10 * 3 + 27) / 11,
             "Error": "Absolute difference from production in every hour",
             "Production": "Uploaded or typed in",
             "KGÜP": "The first version filed for the day",

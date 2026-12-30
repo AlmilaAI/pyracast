@@ -994,7 +994,7 @@ def test_review_fixes_past_day_parity_dirty_update_counted_losses_and_damaged_ou
     tom_start, _tom_end = local_day_bounds(tomorrow, "Europe/Istanbul")
 
     # F01: Past day with morning issue (9.0 MW) vs newer issue (20.0 MW) and metered 9.0 MWh/h:
-    # single-plant plant_outlook picks the 9.0 MW issue (closest to production = 18.0 MWh),
+    # single-plant plant_outlook picks the 9.0 MW issue (the last before 15:30 of the day before),
     # NOT the newer 20.0 MW issue; portfolio must match plant_outlook identically.
     from typing import cast
 

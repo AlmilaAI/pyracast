@@ -21,6 +21,10 @@ Every spreadsheet must open cleanly in Excel (desktop and mobile), LibreOffice a
 - Dates stand once per row: beside a date column, start/end show clock time only; outages keep full timestamps because they may span days.
 - No locale tags in number or date formats (`dd mmm yyyy`, `hh:mm`, `#,##0.000`).
 - Every used column sets width in `8..40` sized for wide month names, separators and UTC offsets (wrapping longer text). Non-finite/missing values write empty cells; pre-1900 dates write ISO text; text clamps at 32,767 chars and never writes formulas or URLs.
+- Comparison uses three numeric format sections for positive, negative and unsigned zero
+  differences. Only an explicit `InternalLink` supplies a generated sheet name and zero-based
+  row and column to [write_url](https://xlsxwriter.readthedocs.io/worksheet.html#worksheet-write-url).
+  The writer generates the internal address. Labels stay literal, including in constant memory.
 - Interactive return-hour formulas (forecast workbooks with 1–3 running outages without a known end and complete scenario data) emit plain Excel-97 lookup formulas (`ROUND`, `SUM`, `INDEX`, `IF`, `ISERROR`, `ISNUMBER`, `AND`, `MOD`, `ABS`, `SUMPRODUCT`, `EXACT`, `NA` — never `IFERROR`), backed by a `veryHidden` lookup sheet and mandatory cached `<v>` results; no macros, no hidden rows, and user text stays literal `@`-formatted text.
 - No Excel tables; `auto_filter=True` is set on multi-day range files, comparisons, error cost, outreach comparison tables and evidence/trial packs.
 - Time zones use customer wording (`Türkiye saati (UTC+3)` / `Türkiye time (UTC+3)`, or UTC offset elsewhere).

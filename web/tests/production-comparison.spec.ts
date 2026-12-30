@@ -5,6 +5,7 @@ import { readFile } from "node:fs/promises";
 import { accessibilityViolations } from "./support/accessibility";
 import {
     answer,
+    comparisonEvidence,
     firstAccount,
     missingPerformanceDay,
     mockApi,
@@ -262,7 +263,7 @@ test("hourly intervals stay on one line on a phone", async ({ page }) => {
     expect(onOneLine).toEqual(onOneLine.map(() => true));
 });
 
-test("an unlinked plant shows only Pyracast in both partial months", async ({
+test("an unlinked plant shows only Forecast in both partial months", async ({
     page,
 }) => {
     const base = methodComparison();
@@ -697,6 +698,7 @@ test("a one-year custom period paginates the daily table without hiding forecast
         });
     });
     await page.goto(`${plantPath}/production/?view=comparison`);
+    await page.locator(".comparison-disclosure").click();
     const range = page.getByLabel("Date range", { exact: true });
     await range.selectOption("custom_range");
     await expect(range).toHaveValue("custom_range");
@@ -870,6 +872,7 @@ test("available forecast days and inline reasons appear in one table without day
                 compared_intervals: 8,
                 plan_state: "none",
                 all_provisional: true,
+                evidence: comparisonEvidence("all"),
                 forecast_error_total_mwh: 16,
                 forecast_error_average_mwh: 2,
                 plan_error_total_mwh: null,
@@ -890,6 +893,7 @@ test("available forecast days and inline reasons appear in one table without day
                         reason: null,
                         forecast_slot_at: "2026-11-09T06:00:00Z",
                         provisional_production: "all",
+                        evidence: comparisonEvidence("all"),
                         plan_state: "none",
                         compared_intervals: 1,
                         forecast_error_total_mwh: 2,
@@ -912,6 +916,7 @@ test("available forecast days and inline reasons appear in one table without day
         comparison.locator(".comparison-list-table").getByRole("row"),
     ).toHaveCount(31);
     expect(query).toBe("");
+    await page.locator(".comparison-disclosure").click();
     await comparison
         .getByLabel("Date range", { exact: true })
         .selectOption("last_month");
@@ -943,6 +948,7 @@ test("available forecast days and inline reasons appear in one table without day
     await expect(
         comparison.locator(".comparison-list-table tbody"),
     ).toContainText("No forecast");
+    await page.locator(".comparison-disclosure").click();
     await comparison
         .getByLabel("Date range", { exact: true })
         .selectOption("custom_range");
@@ -1081,25 +1087,28 @@ test("the comparison toolbar aligns on desktop and wraps inside a narrow phone",
     );
 
     await page.setViewportSize({ width: 320, height: 844 });
-    const phone = await Promise.all(
-        [range, choice, download].map((control) => control.boundingBox()),
+    const disclosure = page.getByRole("button", {
+        name: /Period and forecast/,
+    });
+    await expect(range).toBeHidden();
+    const [filters, excel] = await Promise.all([
+        disclosure.boundingBox(),
+        download.boundingBox(),
+    ]);
+    expect(filters!.x + filters!.width).toBeLessThanOrEqual(excel!.x);
+    await disclosure.press("Enter");
+    await expect(range).toBeVisible();
+    const [phoneRange, phoneChoice] = await Promise.all(
+        [range, choice].map((control) => control.boundingBox()),
     );
-    const [phoneRange, phoneChoice, phoneDownload] = phone;
-    expect(phoneRange!.x + phoneRange!.width).toBeLessThanOrEqual(
-        phoneDownload!.x,
+    expect(phoneRange!.y).toBeGreaterThanOrEqual(excel!.y + excel!.height);
+    expect(phoneChoice!.y).toBeGreaterThanOrEqual(
+        phoneRange!.y + phoneRange!.height,
     );
-    expect(phoneRange!.y + phoneRange!.height).toBeCloseTo(
-        phoneDownload!.y + phoneDownload!.height,
-        0,
-    );
-    expect(phoneDownload!.y + phoneDownload!.height).toBeLessThanOrEqual(
-        phoneChoice!.y,
-    );
-    expect(phoneChoice!.x).toBeCloseTo(phoneRange!.x, 0);
-    expect(phoneChoice!.x + phoneChoice!.width).toBeCloseTo(
-        phoneDownload!.x + phoneDownload!.width,
-        0,
-    );
+    expect(phoneChoice!.width).toBeCloseTo(phoneRange!.width, 0);
+    await choice.getByRole("button").first().press("Escape");
+    await expect(disclosure).toBeFocused();
+    await expect(choice).toBeHidden();
     expect(
         await page.evaluate(() => document.documentElement.scrollWidth),
     ).toBe(320);
@@ -1132,6 +1141,11 @@ test("a long Turkish date range and its editor fit a narrow phone", async ({
     await page.goto(
         `${plantPath}/production/?view=comparison&start=2025-12-31&end=2026-09-30`,
     );
+    const disclosure = page.getByRole("button", {
+        name: /Tarih aralığı · 31 Ara 2025/,
+    });
+    await expect(disclosure).not.toContainText("Otomatik");
+    await disclosure.click();
     const range = page.getByRole("combobox", {
         name: "Tarih aralığı",
         exact: true,
@@ -1146,7 +1160,7 @@ test("a long Turkish date range and its editor fit a narrow phone", async ({
     await expect(download).toBeVisible();
     const rangeBox = (await range.boundingBox())!;
     const downloadBox = (await download.boundingBox())!;
-    expect(rangeBox.y + rangeBox.height).toBeLessThanOrEqual(downloadBox.y);
+    expect(downloadBox.y + downloadBox.height).toBeLessThanOrEqual(rangeBox.y);
     expect(rangeBox.x + rangeBox.width).toBeCloseTo(
         downloadBox.x + downloadBox.width,
         0,
@@ -1164,8 +1178,10 @@ test("a long Turkish date range and its editor fit a narrow phone", async ({
         expect(box.x + box.width).toBeLessThanOrEqual(320);
     }
     await page.getByRole("button", { name: "Göster", exact: true }).click();
-    await expect(range).toHaveValue("applied_custom");
-    await expect(range).toBeFocused();
+    await expect(page.locator(".comparison-range select")).toHaveValue(
+        "applied_custom",
+    );
+    await expect(disclosure).toBeFocused();
     await expect(start).toBeHidden();
     expect(
         await page.evaluate(() => document.documentElement.scrollWidth),
@@ -1319,12 +1335,16 @@ test("a provisional day before final ones is marked beside its date", async ({
                 plan_error_total_mwh: null,
                 plan_error_average_mwh: null,
                 lower_error: null,
+                evidence: comparisonEvidence("some"),
                 days: ["2026-11-09", "2026-11-10"].map(
                     (d, index): PerformanceDay => ({
                         date: d,
                         reason: null,
                         forecast_slot_at: "2026-11-08T06:00:00Z",
-                        provisional_production: index === 0 ? "some" : "none",
+                        provisional_production: index === 0 ? "all" : "none",
+                        evidence: comparisonEvidence(
+                            index === 0 ? "all" : "none",
+                        ),
                         plan_state: "none",
                         compared_intervals: 1,
                         forecast_error_total_mwh: 1,
@@ -1366,7 +1386,7 @@ test("a provisional day before final ones is marked beside its date", async ({
         comparison.locator(".comparison-list-table").getByRole("rowheader"),
     ).toHaveText(["10 Nov", "9 Nov Provisional"]);
     await expect(comparison.locator(".comparison-coverage")).toHaveText(
-        "2 days · 2 hours",
+        "2 days · 2 hours · Partly provisional output",
     );
 });
 

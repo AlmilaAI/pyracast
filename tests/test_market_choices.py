@@ -235,8 +235,8 @@ def test_outages_change_every_figure_of_a_day_and_never_its_rounds(
     def stop(until: int, incident: PlantIncident | None = None) -> PlantIncident:
         return save_incident(
             *scope,
-            incident_id=incident and incident.pk,
-            expected_revision=incident and incident.revision,
+            incident_id=incident.pk if incident else None,
+            expected_revision=incident.revision if incident else None,
             kind="grid",
             title="Outage",
             notes="",
@@ -392,7 +392,11 @@ def test_the_workbook_holds_the_view_on_the_screen(series_reads: SeriesReads, ga
     assert f"-comparison{suffix}.xlsx" in export["Content-Disposition"]
     workbook = load_workbook(BytesIO(export.content))
     try:
-        about = dict(workbook["About"].iter_rows(min_row=2, max_col=2, values_only=True))
+        about = {
+            str(label): value
+            for label, value in workbook["About"].iter_rows(min_row=2, max_col=2, values_only=True)
+        }
+        day_title, day_row = workbook["Days"].iter_rows(values_only=True)
         title, *rows = workbook["Hours"].iter_rows(values_only=True)
     finally:
         workbook.close()
@@ -401,9 +405,9 @@ def test_the_workbook_holds_the_view_on_the_screen(series_reads: SeriesReads, ga
     assert title[3:8] == (
         f"Output ({unit})",
         f"{names[gate]} ({unit})",
-        f"{names[gate]} \u2212 output ({unit})",
+        f"Output \u2212 {names[gate]} ({unit})",
         f"{beside} ({unit})",
-        f"{beside} \u2212 output ({unit})",
+        f"Output \u2212 {beside} ({unit})",
     )
     assert [row[3:8] for row in rows] == [
         (
@@ -415,8 +419,17 @@ def test_the_workbook_holds_the_view_on_the_screen(series_reads: SeriesReads, ga
         )
         for hour in shown["days"][0]["hours"]
     ]
+    gap = shown["evidence"]["gap_mwh"]
+    side = names[gate] if shown["lower_error"] == "forecast" else beside
+    verdict = f"{side} is closer by {gap:.2f} MWh." if gap else "Equal errors"
+    assert (about["Result"], day_row[day_title.index("Result")]) == (verdict, verdict)
+    assert {f"{name}, largest difference" for name in (names[gate], beside)} <= set(day_title)
     if gate == "intraday":
-        times = {row[1].hour: row[title.index("Forecast time")] for row in rows}
+        times = {
+            row[1].hour: row[title.index("Forecast time")]
+            for row in rows
+            if isinstance(row[1], (datetime, time))
+        }
         local = [issue.slot_at.astimezone(ISTANBUL).replace(tzinfo=None) for issue in issues]
         assert (times[8], times[12], times[16]) == (local[2], local[3], local[4])
 

@@ -120,9 +120,9 @@ def test_issue_options_and_pick_loading_use_a_statement_each(
             today=local_day(0),
             plan_deadline=lambda _day: None,
         ).by_day
-    for target, rows in for_plans.items():
-        assert [option.forecast_id for option in rows] == [row.pk for row in expected[target]]
-        assert all((option.intervals is None) == (target >= local_day(0)) for option in rows)
+    for target, choices in for_plans.items():
+        assert [option.forecast_id for option in choices] == [row.pk for row in expected[target]]
+        assert all((option.intervals is None) == (target >= local_day(0)) for option in choices)
     with django_assert_num_queries(0):
         assert not issue_options(read.plant.pk, [], known_by=NOW, today=local_day(0)).by_day
     with django_assert_num_queries(1):

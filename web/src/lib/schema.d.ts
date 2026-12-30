@@ -1949,6 +1949,8 @@ export interface components {
          */
         DatedRowStateEnum: "current" | "planned" | "past";
         DayErrorCostOutput: {
+            compared_basis: components["schemas"]["ProductionBasisEnum"];
+            excluded_basis: components["schemas"]["ProductionBasisEnum"];
             /** Format: date */
             date: string;
             compared_hours: number;
@@ -2306,6 +2308,8 @@ export interface components {
             | "feed_token_in_url"
             | "proof_unavailable";
         ErrorCostOutput: {
+            compared_basis: components["schemas"]["ProductionBasisEnum"];
+            excluded_basis: components["schemas"]["ProductionBasisEnum"];
             tenant_id: number;
             workspace_name: string;
             region_id: number;
@@ -2343,6 +2347,8 @@ export interface components {
                 [key: string]: number;
             };
             billing_segments: components["schemas"]["BillingSegmentOutput"][];
+            compared_billing: components["schemas"]["BillingSegmentOutput"][];
+            excluded_billing: components["schemas"]["BillingSegmentOutput"][];
             has_fixed_support: boolean;
             imbalance_not_final_year: number | null;
             any_rate_not_final: boolean;
@@ -3951,6 +3957,9 @@ export interface components {
          */
         PanelWashingEnum: "robot" | "tractor" | "crew" | "rain";
         PerformanceDay: {
+            evidence: components["schemas"]["ScoreEvidenceOutput"];
+            worst_forecast: components["schemas"]["WorstIntervalOutput"] | null;
+            worst_plan: components["schemas"]["WorstIntervalOutput"] | null;
             /** Format: date */
             date: string;
             forecast_name: components["schemas"]["ForecastNameEnum"];
@@ -4081,6 +4090,7 @@ export interface components {
                       | components["schemas"]["NullEnum"]
                   )
                 | null;
+            evidence: components["schemas"]["ScoreEvidenceOutput"];
             tenant_id: number;
             workspace_name: string;
             region_id: number;
@@ -5500,6 +5510,13 @@ export interface components {
          */
         SchemeKindEnum:
             "market" | "yekdem" | "yeka" | "unlicensed_purchase" | "other";
+        ScoreEvidenceOutput: {
+            provisional: components["schemas"]["ProvisionalProductionEnum"];
+            calculated_afterwards_days: number;
+            /** Format: double */
+            gap_mwh: number | null;
+            per_interval: boolean;
+        };
         SeenAllOutput: {
             marked: number;
         };
@@ -6008,6 +6025,11 @@ export interface components {
          * @enum {string}
          */
         WorkspaceRoleEnum: "admin" | "viewer";
+        WorstIntervalOutput: {
+            /** Format: date-time */
+            start: string;
+            ties: number;
+        };
         /**
          * @description * `no` - No
          *     * `yes` - Yes, nothing goes to the grid

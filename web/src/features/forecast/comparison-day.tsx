@@ -74,13 +74,28 @@ export function ComparisonDay({
         day.compared_intervals === 0
             ? reason(day.reason, day.forecast_name)
             : "";
+    const scored = day.score_intervals ?? day.compared_intervals;
+    const coverage = t(
+        intervalMinutes === 15 ? "compared_quarters" : "compared_hours",
+        { compared: scored, total: day.hours.length },
+    );
+    const { provisional } = day.evidence;
     const title = (
         <h3
             ref={heading}
             tabIndex={inRange ? -1 : undefined}
             aria-live={inRange ? "polite" : undefined}
         >
-            <time dateTime={day.date}>{format.day(day.date)}</time>
+            <time dateTime={day.date}>{format.day(day.date)}</time>{" "}
+            {provisional !== "none" && (
+                <span className="fine">
+                    {t(
+                        provisional === "some"
+                            ? "partly_provisional"
+                            : "provisional_production",
+                    )}
+                </span>
+            )}
         </h3>
     );
     return (
@@ -106,9 +121,6 @@ export function ComparisonDay({
                 ) : (
                     title
                 )}
-                {day.provisional_production !== "none" && (
-                    <span className="fine">{t("provisional_production")}</span>
-                )}
                 <ComparisonUpdate day={day} />
             </div>
             {day.assumed_state && (
@@ -132,6 +144,11 @@ export function ComparisonDay({
                     intervalMinutes={intervalMinutes}
                     source={day}
                     beside={beside}
+                    coverage={
+                        day.plan_state === "paired"
+                            ? [t("paired_coverage"), coverage].join(" · ")
+                            : coverage
+                    }
                 />
             )}
             {day.hours.length > 0 && (

@@ -29,9 +29,11 @@ const labels = {
         export: "Download Excel",
         previous: "Previous day",
         next: "Next day",
-        provisional: "Provisional production",
+        provisional: "Partly provisional output",
         provisionalForecast: "Provisional forecast",
         outage: "Outage",
+        smallNumbers:
+            "Small numbers show output − forecast and output − KGÜP. Bold marks the closer value.",
         lowerError: "lower error",
     },
     tr: {
@@ -44,9 +46,11 @@ const labels = {
         export: "Excel indir",
         previous: "Önceki gün",
         next: "Sonraki gün",
-        provisional: "Geçici üretim",
+        provisional: "Kısmen geçici üretim",
         provisionalForecast: "Geçici tahmin",
         outage: "Kesinti",
+        smallNumbers:
+            "Küçük sayılar üretim − tahmin ve üretim − KGÜP farklarıdır. Kalın değer üretime daha yakındır.",
         lowerError: "daha az hata",
     },
 } as const;
@@ -206,6 +210,7 @@ for (const language of ["en", "tr"] as const) {
                     end_date: methodDate,
                     requested_days: 7,
                     compared_days: 6,
+                    evidence: day11.evidence,
                     compared_intervals: 12,
                     plan_state: "paired" as const,
                     all_provisional: false,
@@ -241,8 +246,8 @@ for (const language of ["en", "tr"] as const) {
         ).toBeVisible();
         await expect(page.locator(".comparison-coverage")).toHaveText(
             tr
-                ? "Ortak saatler · 7 günden 6 gün · 12 saat · 11 Kasım 2026 tarihinden beri üretim geçici"
-                : "Common hours · 6 of 7 days · 12 hours · production provisional since 11 Nov 2026",
+                ? "Ortak saatler · 7 günden 6 gün · 12 saat · Kısmen geçici üretim"
+                : "Common hours · 6 of 7 days · 12 hours · Partly provisional output",
         );
         await expect(
             page.locator(".comparison-list-table tbody"),
@@ -278,7 +283,7 @@ for (const language of ["en", "tr"] as const) {
         // Keyboard Tab order reaches Download Excel then row buttons with ::after outline.
         const excel = page.getByRole("button", { name: copy.export });
         const rowButtons = page.locator(".comparison-list-table tbody button");
-        await page.getByLabel(tr ? "Tarih aralığı" : "Date range").focus();
+        await page.locator(".comparison-disclosure").focus();
         await page.keyboard.press("Tab");
         await expect(excel).toBeFocused();
         await page.keyboard.press("Tab");
@@ -370,6 +375,12 @@ for (const language of ["en", "tr"] as const) {
                 forecast_error_average_mwh: 1,
                 forecast_error_share: 0.075,
                 plan_error_share: 0.15,
+                evidence: {
+                    gap_mwh: 3,
+                    per_interval: false,
+                    provisional: "none" as const,
+                    calculated_afterwards_days: 1,
+                },
                 plan_error_total_mwh: 6,
                 plan_error_average_mwh: 2,
                 lower_error: "forecast" as const,
@@ -400,6 +411,12 @@ for (const language of ["en", "tr"] as const) {
                 forecast_error_average_mwh: 1,
                 forecast_error_share: 0.075,
                 plan_error_share: 0.15,
+                evidence: {
+                    gap_mwh: 3,
+                    per_interval: false,
+                    provisional: "none" as const,
+                    calculated_afterwards_days: 1,
+                },
                 plan_error_total_mwh: 6,
                 plan_error_average_mwh: 2,
                 lower_error: "forecast" as const,
@@ -474,7 +491,7 @@ for (const language of ["en", "tr"] as const) {
             // hour 3 has Kesinti/Outage; hour 4 has —.
             await expect(
                 page.locator(".comparison-hours-section > p.fine"),
-            ).toHaveCount(0);
+            ).toHaveText(copy.smallNumbers);
             const hourRows = page.locator(".comparison-hours tbody tr");
             await expect(hourRows).toHaveCount(4);
             await expect(
@@ -482,7 +499,7 @@ for (const language of ["en", "tr"] as const) {
             ).toHaveCount(0);
             await expect(
                 hourRows.nth(0).locator("td").nth(1).locator("strong"),
-            ).toContainText(tr ? "+1,000" : "+1.000");
+            ).toContainText(tr ? "−1,000" : "−1.000");
             await expect(
                 hourRows.nth(2).locator("th .comparison-hour-difference"),
             ).toHaveText(copy.outage);

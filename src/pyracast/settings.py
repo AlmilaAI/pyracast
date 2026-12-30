@@ -283,6 +283,8 @@ SPECTACULAR_SETTINGS = {
         "pyracast.api.schema.stored_vocabularies",
     ],
     "ENUM_NAME_OVERRIDES": {
+        "ProductionBasisEnum": ("settled", "provisional", "none"),
+        "ProvisionalProductionEnum": ("none", "some", "all"),
         "ErrorCode": "pyracast.errors.ErrorCode",
         "LanguageEnum": "pyracast.accounts.models.Language",
         "RequesterRoleEnum": "pyracast.outreach.models.RequesterRole",

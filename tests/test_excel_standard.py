@@ -112,7 +112,7 @@ def _build_server_comparison() -> bytes:
         actual_energy_mwh=Decimal("10.000"),
         forecast_energy_mwh=Decimal("10.500"),
         planned_energy_mwh=None,
-        forecast_error_mwh=Decimal("0.500"),
+        forecast_error_mwh=Decimal("-0.500"),
         plan_error_mwh=None,
         lower_error=None,
         provisional_production=False,

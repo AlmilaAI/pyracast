@@ -3,7 +3,7 @@ import { shiftDay } from "@/lib/format/time";
 import { MISSING } from "@/lib/format/number";
 import { useFormat } from "@/lib/format/use-format";
 import { usePlantUnits } from "@/ui/plant-units";
-import type { Performance } from "./comparison-figures";
+import type { ComparisonDayData, Performance } from "./comparison-figures";
 import { useComparisonNames } from "./comparison-names";
 
 type Month = Performance["months"][number];
@@ -35,11 +35,14 @@ export function ErrorCard({
     intervalMinutes,
     source,
     beside,
+    coverage,
 }: {
     headingLevel: "h3" | "h4";
     intervalMinutes: number;
-    source: ErrorSource;
+    source: ErrorSource &
+        Pick<ComparisonDayData, "evidence" | "compared_intervals">;
     beside: Performance["beside"];
+    coverage: string;
 }) {
     const t = useTranslations("ForecastPerformance");
     const format = useFormat();
@@ -47,9 +50,31 @@ export function ErrorCard({
     const names = useComparisonNames();
     const { forecast_error_total_mwh: forecast, plan_error_total_mwh: plan } =
         source;
-    const same =
-        format.summary(forecast, units) === format.summary(plan, units) &&
-        source.forecast_error_share === source.plan_error_share;
+    const locale = useLocale();
+    const evidence = source.evidence;
+    const gap = evidence.gap_mwh;
+    const paired =
+        source.plan_state === "paired" &&
+        source.compared_intervals > 0 &&
+        forecast != null &&
+        plan != null;
+    const winner = paired && gap != null && gap > 0 ? source.lower_error : null;
+    const decimals = units.summary_decimals + (units.scale === 1000 ? 3 : 0);
+    const verdict =
+        winner && gap != null
+            ? t(evidence.per_interval ? "closer_average" : "closer", {
+                  side:
+                      winner === "forecast"
+                          ? names.forecast(source.forecast_name)
+                          : names.beside(beside),
+                  gap: new Intl.NumberFormat(locale, {
+                      minimumFractionDigits: decimals,
+                      maximumFractionDigits: decimals,
+                  }).format(gap),
+              })
+            : paired && gap === 0
+              ? t("equal_errors")
+              : null;
     const row = (
         side: "forecast" | "plan",
         label: string,
@@ -57,7 +82,7 @@ export function ErrorCard({
         total: number | null,
         share: number | null,
     ) => {
-        const marked = !same && source.lower_error === side;
+        const marked = winner === side && !evidence.per_interval;
         return (
             <tr className={marked ? "comparison-lower-error" : undefined}>
                 <th scope="row">
@@ -86,6 +111,18 @@ export function ErrorCard({
     };
     return (
         <section className="comparison-score">
+            <p
+                className={
+                    "date" in source ? "fine" : "fine comparison-coverage"
+                }
+            >
+                {coverage}
+            </p>
+            {verdict && (
+                <p className="comparison-verdict">
+                    <strong>{verdict}</strong>
+                </p>
+            )}
             <Heading>
                 {t(
                     intervalMinutes === 15

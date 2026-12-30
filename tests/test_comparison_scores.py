@@ -48,6 +48,7 @@ from tests.support.series_reads import (
     official_day,
     official_mapping,
     plan_day_start,
+    retrospective_plan_issue,
 )
 from tests.support.series_reads import series_reads_fixture as series_reads_fixture
 from tests.support.settlement_snapshots import settlement
@@ -326,8 +327,8 @@ def test_range_hourly_totals_match_workbook_errors_on_compared_days(
         }
         assert compared == {local_day(-2), local_day(-1)}
         start_column = hourly_header.index("Start")
-        forecast_column = hourly_header.index("KGÜP forecast \u2212 output (MWh)")
-        plan_column = hourly_header.index("KGÜP \u2212 output (MWh)")
+        forecast_column = hourly_header.index("Output \u2212 KGÜP forecast (MWh)")
+        plan_column = hourly_header.index("Output \u2212 KGÜP (MWh)")
         paired = [
             (
                 start_cell.date(),
@@ -379,7 +380,7 @@ def test_a_row_adds_up_while_averages_come_from_unrounded_values(
     assert (hour["actual_energy_mwh"], hour["forecast_energy_mwh"], hour["forecast_error_mwh"]) == (
         0.605,
         2.676,
-        2.071,
+        -2.071,
     )
     assert Decimal(str(day["forecast_error_average_mwh"])) == Decimal("2.07")
     assert answer["forecast_error_average_mwh"] == day["forecast_error_average_mwh"]
@@ -390,7 +391,7 @@ def test_a_row_adds_up_while_averages_come_from_unrounded_values(
     )
     wb = load_workbook(BytesIO(export.content))
     try:
-        assert wb["Hours"]["F6"].value == 2.071
+        assert wb["Hours"]["F6"].value == -2.071
     finally:
         wb.close()
 
@@ -408,7 +409,7 @@ def test_the_closer_side_of_a_row_follows_its_shown_differences(series_reads: Se
         for hour in day["hours"]
         if hour["actual_energy_mwh"]
     ]
-    assert shown == [(0.003, -0.003, None), (0.003, -0.002, "plan")]
+    assert shown == [(-0.003, 0.003, None), (-0.003, 0.002, "plan")]
     # 0.0022 + 0.0022 against 0.0034 + 0.0024
     assert (day["forecast_error_total_mwh"], day["plan_error_total_mwh"]) == (0.0, 0.01)
 
@@ -423,13 +424,64 @@ def test_opposite_tenth_mwh_differences_count_as_equal(series_reads: SeriesReads
     answer = read.read("performance")
     [day] = answer["days"]
     [hour] = [row for row in day["hours"] if row["actual_energy_mwh"] == 0.20]
-    assert hour["forecast_error_mwh"] == 0.10
-    assert hour["plan_error_mwh"] == -0.10
+    assert hour["forecast_error_mwh"] == -0.10
+    assert hour["plan_error_mwh"] == 0.10
     assert hour["lower_error"] is None
     assert day["forecast_error_total_mwh"] == day["plan_error_total_mwh"] == 0.10
     assert day["forecast_error_average_mwh"] == day["plan_error_average_mwh"] == 0.01
     assert day["lower_error"] is None
     assert answer["lower_error"] is None
+
+
+def test_paired_period_keeps_the_other_days_own_evidence_in_excel(
+    series_reads: SeriesReads,
+) -> None:
+    read = series_reads
+    configuration = read.plant.current_configuration
+    assert configuration is not None
+    conn = meter_source(read.plant, read.system.member)
+    mapping = official_mapping(read, MeasurementBasis.NET_EXPORT)
+    for offset in (-2, -1):
+        settlement(
+            conn,
+            configuration,
+            local_day(offset),
+            source_kind="realtime_generation",
+            identity={"id": 2, "eic": "40X000000000001R", "name": "Plant"},
+        )
+        retrospective_plan_issue(read, offset, time(8, 50), power_mw=5)
+    settlement(conn, configuration, local_day(-1), hours=range(12))
+    official_day(read, mapping, -2, energy=dict.fromkeys(range(24), 7))
+    query = _range_query(-2)
+    answer = read.read("performance", **query)
+    paired, single = answer["days"]
+    assert paired["plan_state"] == "paired"
+    assert single["plan_error_total_mwh"] is None
+    assert answer["compared_days"] == 1
+    assert answer["evidence"] == paired["evidence"]
+    assert paired["evidence"]["provisional"] == "all"
+    assert single["evidence"]["provisional"] == "some"
+    assert (
+        paired["evidence"]["calculated_afterwards_days"]
+        == single["evidence"]["calculated_afterwards_days"]
+        == 1
+    )
+    for language, yes, partial, afterwards in (
+        ("en", "Yes", "Partly provisional", "Model forecast"),
+        ("tr", "Evet", "K\u0131smen geçici üretim", "Model tahmini"),
+    ):
+        response = read.client.get(
+            read.path("performance/export"), query, headers={"Accept-Language": language}
+        )
+        assert response.status_code == 200
+        book = load_workbook(BytesIO(response.content))
+        try:
+            first, second = list(book.worksheets[0].values)[1:]
+            assert first[-2] == yes
+            assert second[-2] == partial
+            assert first[1] == second[1] == afterwards
+        finally:
+            book.close()
 
 
 @pytest.mark.parametrize(("language", "yes"), [("en", "Yes"), ("tr", "Evet")])
@@ -478,7 +530,14 @@ def test_provisional_production_follows_effective_measurements_in_api_and_excel(
         daily_flags = [
             row[prov_col] for row in days_rows[header_idx + 1 :] if row and row[0] is not None
         ]
-        assert daily_flags == [yes, yes, None, yes]
+        assert daily_flags == [
+            yes,
+            "Partly provisional" if language == "en" else "K\u0131smen geçici üretim",
+            None,
+            None,
+        ]
+        assert answer["evidence"]["provisional"] == "some"
+        assert days[-1]["evidence"]["provisional"] == "none"
         hour_headers = [str(c.value or "") for c in hourly[1]]
         h_prov_col = hour_headers.index("Provisional" if language == "en" else "Geçici")
         rows = list(hourly.iter_rows(min_row=2, values_only=True))
@@ -1367,6 +1426,9 @@ def test_shown_value_tie_rule_marks_neither_side_on_equal_displayed_values(
     assert ans_biii["forecast_error_average_mwh"] == 0.0
     assert ans_biii["plan_error_average_mwh"] == 0.01
     assert ans_biii["lower_error"] == "forecast"
+    assert ans_biii["evidence"]["per_interval"]
+    assert ans_biii["evidence"]["gap_mwh"] == 0.01
+    assert ans_bii["evidence"]["gap_mwh"] == 0
 
 
 def test_licensed_plan_comparison_queries_stay_constant_between_7_and_30_days(

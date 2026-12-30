@@ -39,7 +39,7 @@ function hourOf(
         planned_energy_mwh: total("planned_energy_mwh"),
         forecast_error_mwh:
             scored && actual != null && forecast != null
-                ? sumMwh([forecast, -actual])
+                ? sumMwh([actual, -forecast])
                 : null,
         plan_error_mwh: null,
         lower_error: null,
@@ -77,40 +77,4 @@ export function comparedQuarterHours(
         ),
         quarters: rows,
     }));
-}
-
-type MarkedRange =
-    { kind: "none" | "all" | "scattered" } | { kind: "since"; date: string };
-
-const isProvisional = (day: ComparisonDayData) =>
-    day.provisional_production !== "none";
-
-export function provisionalRange(
-    days: readonly ComparisonDayData[],
-): MarkedRange {
-    const produced = days.filter(
-        (day) =>
-            isProvisional(day) ||
-            day.hours.some((hour) => hour.actual_energy_mwh != null),
-    );
-    const index = produced.findIndex(isProvisional);
-    const first = produced[index];
-    if (!first) return { kind: "none" };
-    if (!produced.slice(index).every(isProvisional))
-        return { kind: "scattered" };
-    return index === 0 ? { kind: "all" } : { kind: "since", date: first.date };
-}
-
-/** Of the days the period counts, those with a model forecast. */
-export function modelForecastDays({
-    days,
-    plan_state,
-}: Pick<Performance, "days" | "plan_state">) {
-    return days.filter(
-        (day) =>
-            day.forecast_name === "model" &&
-            (plan_state === "paired"
-                ? day.plan_state === "paired"
-                : day.compared_intervals > 0),
-    ).length;
 }

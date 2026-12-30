@@ -85,8 +85,8 @@ def test_plan_head_to_head_scores_stopped_hours_and_uses_the_latest_version(
     for h in stopped_hours:
         assert h["outage"] is True
         assert h["scored"] is True
-        assert h["plan_error_mwh"] == 5
-        assert h["forecast_error_mwh"] == -20
+        assert h["plan_error_mwh"] == -5
+        assert h["forecast_error_mwh"] == 20
         assert h["lower_error"] == "plan"
 
     # Filing closes entry for new issues. Corrections to eligible issues still apply.
@@ -225,8 +225,8 @@ def test_changed_version_committed_before_1530_wins_head_to_head_in_api_and_work
         assert hour["outage"] is True
         assert hour["scored"] is True
         assert hour["forecast_energy_mwh"] == 0
-        assert hour["forecast_error_mwh"] == -20
-        assert hour["plan_error_mwh"] == 5
+        assert hour["forecast_error_mwh"] == 20
+        assert hour["plan_error_mwh"] == -5
         assert hour["lower_error"] == "plan"
 
     export = read.client.get(
@@ -264,8 +264,8 @@ def test_changed_version_committed_before_1530_wins_head_to_head_in_api_and_work
         hourly_sheet = wb["Hours"]
         hourly_headers = [str(cell.value or "") for cell in hourly_sheet[1]]
         pyracast_col = hourly_headers.index("KGÜP forecast (MWh)")
-        pyracast_diff_col = hourly_headers.index("KGÜP forecast \u2212 output (MWh)")
-        plan_diff_col = hourly_headers.index("KGÜP \u2212 output (MWh)")
+        pyracast_diff_col = hourly_headers.index("Output \u2212 KGÜP forecast (MWh)")
+        plan_diff_col = hourly_headers.index("Output \u2212 KGÜP (MWh)")
         status_col = hourly_headers.index("Status")
         hourly_rows = list(hourly_sheet.iter_rows(min_row=2, values_only=True))
         versioned_daylight = [
@@ -273,11 +273,11 @@ def test_changed_version_committed_before_1530_wins_head_to_head_in_api_and_work
         ]
         stopped_workbook_rows = [row for row in hourly_rows if row[status_col] == "Outage"]
         assert len(versioned_daylight) >= 16
-        assert all(row[pyracast_diff_col] == pytest.approx(1.0) for row in versioned_daylight)
-        assert all(row[plan_diff_col] == pytest.approx(5.0) for row in versioned_daylight)
+        assert all(row[pyracast_diff_col] == pytest.approx(-1.0) for row in versioned_daylight)
+        assert all(row[plan_diff_col] == pytest.approx(-5.0) for row in versioned_daylight)
         assert len(stopped_workbook_rows) == 2
-        assert all(row[pyracast_diff_col] == -20 for row in stopped_workbook_rows)
-        assert all(row[plan_diff_col] == 5 for row in stopped_workbook_rows)
+        assert all(row[pyracast_diff_col] == 20 for row in stopped_workbook_rows)
+        assert all(row[plan_diff_col] == -5 for row in stopped_workbook_rows)
     finally:
         wb.close()
 

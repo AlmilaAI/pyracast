@@ -1,0 +1,334 @@
+import { useLocale, useTranslations } from "next-intl";
+import { Notice } from "@/ui/ui";
+import { MissingCell } from "./comparison-scores";
+import {
+    formatAbsWholeTl,
+    formatDayShort,
+    formatDayWithYear,
+    formatWholeTl,
+    wholeTl,
+    type BillingSegment,
+    type ErrorCostData,
+    type ErrorCostDay,
+} from "./error-cost-format";
+
+export function DifferenceText({
+    difference,
+    locale,
+}: {
+    difference?: string | null;
+    locale: string;
+}) {
+    const t = useTranslations("ErrorCost");
+    if (difference == null) return <MissingCell />;
+    const diff = wholeTl(difference);
+    if (diff < 0) {
+        return (
+            <span className="error-cost-diff error-cost-diff-less">
+                {t("diff_less", { amount: formatAbsWholeTl(diff, locale) })}
+            </span>
+        );
+    }
+    if (diff > 0) {
+        return (
+            <span className="error-cost-diff error-cost-diff-more">
+                {t("diff_more", { amount: formatAbsWholeTl(diff, locale) })}
+            </span>
+        );
+    }
+    return <span className="error-cost-diff">{t("diff_same")}</span>;
+}
+
+function CostFigures({
+    title,
+    plan,
+    forecast,
+    difference,
+    locale,
+    showPlan,
+}: {
+    title: string;
+    plan: string | null;
+    forecast: string;
+    difference?: string | null;
+    locale: string;
+    showPlan: boolean;
+}) {
+    const t = useTranslations("ErrorCost");
+    return (
+        <section className="error-cost-figures">
+            <h3>{title}</h3>
+            <dl className="error-cost-rows">
+                {showPlan && plan != null && (
+                    <div className="error-cost-row">
+                        <dt>{t("by_plan")}</dt>
+                        <dd className="error-cost-num">
+                            {formatWholeTl(wholeTl(plan), locale)}
+                        </dd>
+                    </div>
+                )}
+                <div className="error-cost-row">
+                    <dt>{t("by_forecast")}</dt>
+                    <dd className="error-cost-num">
+                        {formatWholeTl(wholeTl(forecast), locale)}
+                    </dd>
+                </div>
+                {showPlan && plan != null && (
+                    <div className="error-cost-row error-cost-row-diff">
+                        <dt>{t("with_forecast")}</dt>
+                        <dd className="error-cost-num">
+                            <DifferenceText
+                                difference={difference}
+                                locale={locale}
+                            />
+                        </dd>
+                    </div>
+                )}
+            </dl>
+        </section>
+    );
+}
+
+function ScopeNote({
+    basis,
+    segments,
+    showPlan,
+    year,
+}: {
+    basis: ErrorCostData["production_basis"];
+    segments: BillingSegment[];
+    showPlan: boolean;
+    year: number | null;
+}) {
+    const locale = useLocale();
+    const t = useTranslations("ErrorCost");
+    const first = segments[0];
+    const parties =
+        first &&
+        segments.every(
+            (segment) =>
+                segment.seller === first.seller &&
+                segment.seller_other === first.seller_other,
+        )
+            ? [first]
+            : segments;
+    const billed = parties.map((segment) => {
+        const seller =
+            segment.seller === "other"
+                ? segment.seller_other || t("seller_other")
+                : t(`seller_${segment.seller}`);
+        if (parties.length === 1) return seller;
+        const firstDay = formatDayShort(segment.from_day, locale);
+        const span =
+            segment.from_day === segment.to_day
+                ? firstDay
+                : `${firstDay}–${formatDayShort(segment.to_day, locale)}`;
+        return t("billed_span", { span, seller });
+    });
+    return (
+        <>
+            <p className="fine error-cost-basis">
+                {basis === "settled"
+                    ? t("basis_settled")
+                    : basis === "provisional"
+                      ? t("basis_provisional")
+                      : t("basis_estimated")}{" "}
+                {showPlan ? t("basis_first_plan") : t("plan_unpublished_2027")}
+            </p>
+            <p className="fine">
+                {t("billed_to", { seller: billed.join(" · ") })}{" "}
+                {segments.some((s) => s.seller === "self") && t("billed_self")}{" "}
+                {segments.some((s) => s.seller !== "self") && t("billed_other")}
+            </p>
+            {year != null && (
+                <Notice>{t("imbalance_not_final", { year })}</Notice>
+            )}
+        </>
+    );
+}
+
+const NOT_CALCULATED_ORDER = [
+    "missing_output",
+    "missing_plan",
+    "missing_price",
+    "price_out_of_range",
+    "ambiguous_ceiling",
+    "curtailed",
+    "grid_outage",
+    "rate_missing",
+    "quarter_hour",
+] as const;
+
+function ExcludedHoursSection({
+    loaded,
+    billing,
+    year,
+    locale,
+    showPlan,
+}: {
+    loaded: ErrorCostData | ErrorCostDay;
+    billing: BillingSegment[];
+    year: number | null;
+    locale: string;
+    showPlan: boolean;
+}) {
+    const t = useTranslations("ErrorCost");
+    const hasNonCompared =
+        loaded.no_forecast_hours > 0 || loaded.not_calculated_hours > 0;
+    if (!hasNonCompared) return null;
+
+    const plan = showPlan ? loaded.no_forecast_plan : null;
+    const formatPair = (pair: { imbalance_tl: string; kupst_tl: string }) =>
+        t("excluded_amounts", {
+            imbalance: formatWholeTl(wholeTl(pair.imbalance_tl), locale),
+            kupst: formatWholeTl(wholeTl(pair.kupst_tl), locale),
+        });
+
+    return (
+        <section className="error-cost-excluded">
+            <h3>{showPlan ? t("excluded_title_plan") : t("excluded_title")}</h3>
+            <ul className="error-cost-excluded-list">
+                {loaded.no_forecast_hours > 0 && (
+                    <li>
+                        <span>
+                            {t(
+                                plan
+                                    ? "excluded_plan_only"
+                                    : "excluded_no_forecast",
+                                {
+                                    count: loaded.no_forecast_hours,
+                                },
+                            )}
+                        </span>
+                        {plan && (
+                            <>
+                                <ScopeNote
+                                    basis={loaded.excluded_basis}
+                                    segments={billing}
+                                    showPlan
+                                    year={year}
+                                />
+                                <span className="error-cost-num">
+                                    {formatPair(plan)}
+                                </span>
+                            </>
+                        )}
+                    </li>
+                )}
+                {NOT_CALCULATED_ORDER.map((reason) => {
+                    const count = loaded.not_calculated_by_reason[reason];
+                    if (!count) return null;
+                    return (
+                        <li key={reason}>
+                            <span>{t(`excluded_${reason}`, { count })}</span>
+                        </li>
+                    );
+                })}
+            </ul>
+        </section>
+    );
+}
+
+export function CostEstimate({
+    data,
+    day,
+}: {
+    data: ErrorCostData;
+    day?: ErrorCostDay;
+}) {
+    const t = useTranslations("ErrorCost");
+    const locale = useLocale();
+    const loaded = day ?? data;
+    const showPlan = data.plan_mode !== "unpublished_2027";
+    const days = day ? 1 : data.compared_days;
+    const afterwards = day
+        ? Number(day.forecast_calculated_afterwards)
+        : data.calculated_afterwards_days;
+    const sellers =
+        day &&
+        data.billing_segments.filter(
+            (segment) =>
+                segment.from_day <= day.date && day.date <= segment.to_day,
+        );
+    const period = day
+        ? formatDayWithYear(day.date, locale)
+        : new Intl.DateTimeFormat(locale, {
+              day: "numeric",
+              month: "long",
+              year: "numeric",
+              timeZone: "UTC",
+          }).formatRange(new Date(data.start_date), new Date(data.end_date));
+    return (
+        <>
+            {loaded.compared_hours > 0 && loaded.compared_forecast ? (
+                <section className="error-cost-card">
+                    <strong>{period}</strong>
+                    <p className="fine error-cost-coverage">
+                        {t("compared_coverage", {
+                            hours: loaded.compared_hours,
+                            days,
+                        })}
+                    </p>
+                    {afterwards > 0 && (
+                        <p className="fine">
+                            {day
+                                ? t("day_calculated_afterwards")
+                                : afterwards === days
+                                  ? t("calculated_afterwards_all")
+                                  : t("calculated_afterwards_some", {
+                                        count: afterwards,
+                                    })}
+                        </p>
+                    )}
+                    <ScopeNote
+                        basis={loaded.compared_basis}
+                        segments={sellers ?? data.compared_billing}
+                        showPlan={showPlan}
+                        year={data.imbalance_not_final_year}
+                    />
+                    <div className="error-cost-cards">
+                        <CostFigures
+                            title={t("imbalance_title")}
+                            plan={loaded.compared_plan?.imbalance_tl ?? null}
+                            forecast={loaded.compared_forecast.imbalance_tl}
+                            difference={
+                                loaded.compared_difference?.imbalance_tl ?? null
+                            }
+                            locale={locale}
+                            showPlan={showPlan}
+                        />
+                        <CostFigures
+                            title={t("kupst_title")}
+                            plan={loaded.compared_plan?.kupst_tl ?? null}
+                            forecast={loaded.compared_forecast.kupst_tl}
+                            difference={
+                                loaded.compared_difference?.kupst_tl ?? null
+                            }
+                            locale={locale}
+                            showPlan={showPlan}
+                        />
+                    </div>
+                </section>
+            ) : (
+                <Notice>
+                    {day ? t("day_no_compared") : t("empty_nothing_to_compare")}
+                </Notice>
+            )}
+            {loaded.compared_hours === 0 && !showPlan && (
+                <p className="fine">{t("plan_unpublished_2027")}</p>
+            )}
+            <p className="fine">
+                {t("past_outages")}{" "}
+                {loaded.outage_hours > 0 &&
+                    t("outage_count", { count: loaded.outage_hours })}
+            </p>
+            <ExcludedHoursSection
+                loaded={loaded}
+                billing={sellers ?? data.excluded_billing}
+                year={data.imbalance_not_final_year}
+                locale={locale}
+                showPlan={showPlan}
+            />
+        </>
+    );
+}

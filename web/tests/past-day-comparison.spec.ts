@@ -58,7 +58,7 @@ function quarterHour(
         actual_energy_mwh: actual,
         forecast_energy_mwh: forecast,
         planned_energy_mwh: null,
-        forecast_error_mwh: scored ? forecast - actual : null,
+        forecast_error_mwh: scored ? actual - forecast : null,
         plan_error_mwh: null,
         lower_error: null,
         provisional_production: false,

@@ -9,7 +9,7 @@ import {
     plantPath,
 } from "./support/forecast-series";
 import { expect, test } from "./support/test";
-import { mockApi } from "./support/workspace";
+import { comparisonEvidence, mockApi } from "./support/workspace";
 
 type Gate = components["schemas"]["MarketChoiceEnum"];
 
@@ -37,7 +37,11 @@ const words = {
         },
         plant: "Plant",
         table: ["Hour", "Output"],
-        difference: "difference",
+        closer: {
+            sale: "KGÜP is closer by 13.50 MWh.",
+            plan: "KGÜP is closer by 4.50 MWh.",
+            intraday: "Intraday forecast is closer by 8.00 MWh.",
+        },
         missing: "No intraday forecast",
         download: "Download Excel",
         period: "Date range",
@@ -60,7 +64,11 @@ const words = {
         },
         plant: "Santral",
         table: ["Saat", "Üretim"],
-        difference: "fark",
+        closer: {
+            sale: "KGÜP 13,50 MWh daha yakın.",
+            plan: "KGÜP 4,50 MWh daha yakın.",
+            intraday: "GİP tahmini 8,00 MWh daha yakın.",
+        },
         missing: "GİP tahmini yok",
         download: "Excel indir",
         period: "Tarih aralığı",
@@ -80,8 +88,13 @@ function marketDay(query: URLSearchParams, gates: Gate[]) {
     const gate = gates.includes(asked) ? asked : "plan";
     const intraday = gate === "intraday";
     const beside = intraday ? forecasts.plan : Array<number>(9).fill(9.5);
+    const lead = missed(beside) - missed(forecasts[gate]);
     const score = {
         forecast_name: gate,
+        evidence: {
+            ...comparisonEvidence("all"),
+            gap_mwh: Math.abs(lead),
+        },
         plan_state: "paired" as const,
         compared_intervals: 9,
         forecast_error_total_mwh: missed(forecasts[gate]),
@@ -140,6 +153,13 @@ for (const language of ["en", "tr"] as const) {
                     marketDay(query, gates),
                 );
                 await page.setViewportSize({ width, height: 844 });
+                await page.goto(`${address}${day}&gate=intraday`);
+                if (width === 390) {
+                    const hour = page.locator(".comparison-hours tbody td");
+                    await expect(hour.first()).toBeVisible();
+                    const { y } = (await hour.first().boundingBox())!;
+                    expect(y + 24).toBeLessThanOrEqual(844);
+                }
                 await page.goto(address + day);
                 const group = page.getByRole("group", {
                     name: copy.group,
@@ -150,6 +170,11 @@ for (const language of ["en", "tr"] as const) {
                         name: label(gate),
                         exact: true,
                     });
+                const fold = page.locator(".comparison-disclosure");
+                if (width < 600) {
+                    await expect(group).toBeHidden();
+                    await fold.click();
+                }
                 await expect(group.getByRole("button")).toHaveCount(
                     gates.length,
                 );
@@ -179,11 +204,14 @@ for (const language of ["en", "tr"] as const) {
                     );
                     await expect(
                         page.locator(".comparison-hours thead th"),
-                    ).toHaveText([
-                        ...copy.table,
-                        copy.names[gate] + copy.difference,
-                        beside + copy.difference,
-                    ]);
+                    ).toHaveText([...copy.table, copy.names[gate], beside]);
+                    await expect(
+                        page.locator(".comparison-verdict"),
+                    ).toHaveText(copy.closer[gate]);
+                    if (width < 600)
+                        await expect(fold).toContainText(
+                            ` · ${copy.names[gate]}`,
+                        );
                     expect(
                         await page.evaluate(
                             () => document.documentElement.scrollWidth,

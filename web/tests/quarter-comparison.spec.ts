@@ -13,6 +13,7 @@ import {
 import { expect, test } from "./support/test";
 import {
     answer,
+    comparisonEvidence,
     defaultDisplayUnits,
     firstAccount,
     mockApi,
@@ -44,7 +45,7 @@ function quarterHours(
         actual_energy_mwh: actualMwh,
         forecast_energy_mwh: forecastMwh,
         planned_energy_mwh: null,
-        forecast_error_mwh: forecastMwh - actualMwh,
+        forecast_error_mwh: actualMwh - forecastMwh,
         plan_error_mwh: null,
         lower_error: null,
         provisional_production: false,
@@ -61,10 +62,11 @@ function quarterDay(
     count = 4,
 ) {
     const hours = quarterHours(date, actualMwh, forecastMwh, count);
-    const diff = Math.abs(forecastMwh - actualMwh);
+    const diff = Math.abs(actualMwh - forecastMwh);
     return {
         date,
         reason: null,
+        evidence: comparisonEvidence(),
         forecast_slot_at: forecastIssue.slot_at,
         provisional_production: "none" as const,
         plan_state: "none" as const,
@@ -342,7 +344,7 @@ for (const language of ["en", "tr"] as const) {
             "▸09:00–10:00",
             number("40.0"),
             number("50.0"),
-            number("+10.0"),
+            number("−10.0"),
         ]);
         const missing = tr ? "—Değer yok." : "—No value.";
         await expect(row(1)).toHaveText([
@@ -355,8 +357,17 @@ for (const language of ["en", "tr"] as const) {
             tr ? "▸11:00–12:00 Kesinti" : "▸11:00–12:00 Outage",
             number("40.0"),
             number("50.0"),
-            number("+10.0"),
+            number("−10.0"),
         ]);
+        await expect(
+            page.getByText(
+                tr
+                    ? "Fark = üretim − tahmin."
+                    : "Difference = output − forecast.",
+                { exact: true },
+            ),
+        ).toBeVisible();
+
         const hour = page.getByRole("button", { name: "10:00–11:00" });
         await hour.click();
         await expect(hour).toHaveAttribute("aria-expanded", "true");

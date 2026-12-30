@@ -7,6 +7,7 @@ import {
     plantPath,
 } from "./support/forecast-series";
 import { expect, test } from "./support/test";
+import { comparisonEvidence } from "./support/workspace";
 
 const first = "2026-11-09";
 const second = "2026-11-10";
@@ -19,7 +20,7 @@ const words = {
         days: "3 days · 3 hours",
         counted: (count: number) =>
             `${count} ${count === 1 ? "day" : "days"} model forecast`,
-        provisional: "production provisional since 11 Nov 2026",
+        provisional: "Partly provisional output",
         back: "Back to days",
     },
     tr: {
@@ -27,7 +28,7 @@ const words = {
         live: "Tahmin",
         days: "3 gün · 3 saat",
         counted: (count: number) => `${count} gün model tahmini`,
-        provisional: "11 Kasım 2026 tarihinden beri üretim geçici",
+        provisional: "Kısmen geçici üretim",
         back: "Günlere dön",
     },
 } as const;
@@ -39,6 +40,7 @@ function comparedDays(modelDays: readonly string[]) {
         start_date: first,
         end_date: methodDate,
         requested_days: 3,
+        evidence: comparisonEvidence("some", modelDays.length),
         compared_days: 3,
         compared_intervals: 3,
         forecast_name:
@@ -49,6 +51,10 @@ function comparedDays(modelDays: readonly string[]) {
             forecast_name: modelDays.includes(date)
                 ? ("model" as const)
                 : ("forecast" as const),
+            evidence: comparisonEvidence(
+                date === methodDate ? "all" : "none",
+                modelDays.includes(date) ? 1 : 0,
+            ),
             forecast_slot_at: "2026-11-08T05:40:00Z",
             forecast_calculated_afterwards: modelDays.includes(date),
             provisional_production:

@@ -977,7 +977,22 @@ class PlanForecastMatchOutput(serializers.Serializer[dict[str, Any]]):
     forecast_time = serializers.RegexField(FORECAST_TIME_PATTERN, allow_null=True)
 
 
+class ScoreEvidenceOutput(serializers.Serializer[Any]):
+    provisional = serializers.ChoiceField(choices=("none", "some", "all"))
+    calculated_afterwards_days = serializers.IntegerField()
+    gap_mwh = serializers.FloatField(allow_null=True)
+    per_interval = serializers.BooleanField()
+
+
+class WorstIntervalOutput(serializers.Serializer[Any]):
+    start = serializers.DateTimeField()
+    ties = serializers.IntegerField()
+
+
 class PerformanceDay(serializers.Serializer[dict[str, Any]]):
+    evidence = ScoreEvidenceOutput()
+    worst_forecast = WorstIntervalOutput(allow_null=True)
+    worst_plan = WorstIntervalOutput(allow_null=True)
     date = serializers.DateField()
     forecast_name = serializers.ChoiceField(choices=FORECAST_NAMES)
     reason = serializers.ChoiceField(choices=DayReason.choices, allow_null=True)
@@ -1017,6 +1032,7 @@ class PerformanceMonth(serializers.Serializer[dict[str, Any]]):
 
 
 class PerformanceOutput(PerformanceMonth):
+    evidence = ScoreEvidenceOutput()
     tenant_id = serializers.IntegerField()
     workspace_name = serializers.CharField()
     region_id = serializers.IntegerField()
@@ -1647,6 +1663,8 @@ class HourErrorCostOutput(serializers.Serializer[Any]):
 
 
 class DayErrorCostOutput(serializers.Serializer[Any]):
+    compared_basis = serializers.ChoiceField(choices=("settled", "provisional", "none"))
+    excluded_basis = serializers.ChoiceField(choices=("settled", "provisional", "none"))
     date = serializers.DateField()
     compared_hours = serializers.IntegerField()
     outage_hours = serializers.IntegerField()
@@ -1664,6 +1682,8 @@ class DayErrorCostOutput(serializers.Serializer[Any]):
 
 
 class ErrorCostOutput(serializers.Serializer[Any]):
+    compared_basis = serializers.ChoiceField(choices=("settled", "provisional", "none"))
+    excluded_basis = serializers.ChoiceField(choices=("settled", "provisional", "none"))
     tenant_id = serializers.IntegerField()
     workspace_name = serializers.CharField()
     region_id = serializers.IntegerField()
@@ -1692,6 +1712,8 @@ class ErrorCostOutput(serializers.Serializer[Any]):
     not_calculated_hours = serializers.IntegerField()
     not_calculated_by_reason = serializers.DictField(child=serializers.IntegerField())
     billing_segments = BillingSegmentOutput(many=True)
+    compared_billing = BillingSegmentOutput(many=True)
+    excluded_billing = BillingSegmentOutput(many=True)
     has_fixed_support = serializers.BooleanField()
     imbalance_not_final_year = serializers.IntegerField(allow_null=True)
     any_rate_not_final = serializers.BooleanField()

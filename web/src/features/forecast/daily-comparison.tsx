@@ -44,7 +44,6 @@ function revealHeading(heading: HTMLHeadingElement | null, focus: boolean) {
 export function DailyComparison({
     scope,
     data,
-    markProvisional,
     caption,
     selectedDay,
     onChooseDay,
@@ -52,7 +51,6 @@ export function DailyComparison({
 }: {
     scope: PlantScope;
     data: Performance;
-    markProvisional: boolean;
     caption: string;
     selectedDay?: string;
     onChooseDay: (day: string) => void;
@@ -155,6 +153,20 @@ export function DailyComparison({
         onCloseDay();
     }
 
+    function inSummary(day: ComparisonDayData) {
+        if (data.plan_state === "paired") return day.plan_state === "paired";
+        return (
+            data.forecast_error_total_mwh == null || day.compared_intervals > 0
+        );
+    }
+
+    function forecastNote({ forecast_name: name }: ComparisonDayData) {
+        const headed = data.forecast_name;
+        return name !== headed && (name === "model" || headed === "model")
+            ? names.forecast(name)
+            : undefined;
+    }
+
     function comparedPart(day: ComparisonDayData) {
         const compared = day.score_intervals ?? day.compared_intervals;
         const total = day.hours.length;
@@ -181,7 +193,7 @@ export function DailyComparison({
             <section className="comparison-list">
                 <h3>{label}</h3>
                 {pageCount > 1 && (
-                    <div className="comparison-pages">
+                    <div className="toolbar comparison-pages">
                         <p className="fine" role="status">
                             {t("daily_page", {
                                 first: offset + 1,
@@ -239,20 +251,20 @@ export function DailyComparison({
                                 const openable = day.hours.length > 0;
                                 const active =
                                     openable && day.date === activeDate;
-                                const provisional =
-                                    markProvisional &&
-                                    day.provisional_production !== "none";
+                                const summarized = inSummary(day);
                                 const dateCell = (
                                     <>
                                         <ComparisonDate
                                             date={day.date}
                                             includeYear={includeYear}
-                                            provisional={provisional}
-                                            modelForecast={
-                                                data.forecast_name !==
-                                                    "model" &&
-                                                day.forecast_name === "model"
+                                            provisional={
+                                                summarized &&
+                                                data.evidence.provisional ===
+                                                    "all"
+                                                    ? "none"
+                                                    : day.evidence.provisional
                                             }
+                                            forecastName={forecastNote(day)}
                                             provisionalForecast={
                                                 day.provisional_record_days !=
                                                 null

@@ -122,7 +122,7 @@ def test_curtailed_hours_never_change_which_forecast_stands(series_reads: Series
     def chosen() -> int | None:
         day = local_day(-1)
         issue = chosen_days(read.plant, day, day, now=NOW)[day].issue
-        return issue and issue.pk
+        return issue.pk if issue else None
 
     assert chosen() == standing
     _mark_curtailed(read)

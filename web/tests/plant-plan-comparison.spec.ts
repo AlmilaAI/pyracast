@@ -7,7 +7,7 @@ import {
     plantPath,
 } from "./support/forecast-series";
 import { expect, test } from "./support/test";
-import { missingPerformanceDay } from "./support/workspace";
+import { comparisonEvidence, missingPerformanceDay } from "./support/workspace";
 import type { Page } from "@playwright/test";
 
 const comparison = `${plantPath}/production/?view=comparison`;
@@ -36,6 +36,14 @@ const scoredPlanDay = {
     plan_error_total_mwh: 12.77,
     plan_error_average_mwh: 2.55,
     lower_error: "forecast" as const,
+    evidence: {
+        gap_mwh: 5.77,
+        per_interval: false,
+        provisional: "all" as const,
+        calculated_afterwards_days: 0,
+    },
+    worst_forecast: { start: dayHours[3]!.start, ties: 0 },
+    worst_plan: { start: dayHours[4]!.start, ties: 0 },
     hours: dayHours,
 };
 
@@ -74,6 +82,9 @@ for (const language of ["en", "tr"] as const) {
     const errorTitle = tr ? "Saatlik hata (MWh)" : "Hourly error (MWh)";
     const daysTitle = tr ? "Hata / üretim" : "Error / output";
     const hoursTitle = tr ? "Saatler (MWh)" : "Hours (MWh)";
+    const smallNumbersNote = tr
+        ? "Küçük sayılar üretim − tahmin ve üretim − KGÜP farklarıdır. Kalın değer üretime daha yakındır."
+        : "Small numbers show output − forecast and output − KGÜP. Bold marks the closer value.";
     const backLabel = tr ? "Günlere dön" : "Back to days";
     const previousLabel = tr ? "Önceki gün" : "Previous day";
     const nextLabel = tr ? "Sonraki gün" : "Next day";
@@ -86,6 +97,11 @@ for (const language of ["en", "tr"] as const) {
             ...scoredPlanDay,
             date: previousDate,
             provisional_production: "none" as const,
+            evidence: {
+                ...scoredPlanDay.evidence,
+                gap_mwh: 3,
+                provisional: "none" as const,
+            },
             forecast_error_total_mwh: 9.0,
             forecast_error_average_mwh: 1.8,
             forecast_error_share: 0.167,
@@ -117,6 +133,12 @@ for (const language of ["en", "tr"] as const) {
                 forecast_error_average_mwh: 1.6,
                 forecast_error_share: 0.148,
                 plan_error_share: 0.174,
+                evidence: {
+                    gap_mwh: 2.77,
+                    per_interval: false,
+                    provisional: "some",
+                    calculated_afterwards_days: 0,
+                },
                 plan_error_total_mwh: 18.77,
                 plan_error_average_mwh: 1.88,
                 lower_error: "forecast" as const,
@@ -164,8 +186,8 @@ for (const language of ["en", "tr"] as const) {
         // Range coverage line.
         await expect(page.locator(".comparison-coverage")).toHaveText(
             tr
-                ? "Ortak saatler · 2 gün · 10 saat · 3 Aralık 2026 tarihinden beri üretim geçici"
-                : "Common hours · 2 days · 10 hours · production provisional since 3 Dec 2026",
+                ? "Ortak saatler · 2 gün · 10 saat · Kısmen geçici üretim"
+                : "Common hours · 2 days · 10 hours · Partly provisional output",
         );
 
         // Days table: the shares of the card; day 1 bolds Pyracast, day 2 bolds KGÜP; desktop omits phone nav controls.
@@ -223,17 +245,12 @@ for (const language of ["en", "tr"] as const) {
         ).toBeVisible();
         await expect(
             page.locator(".comparison-hours-section > p.fine"),
-        ).toHaveCount(0);
+        ).toHaveText(smallNumbersNote);
         const hourly = page.locator(".comparison-hours");
         await expect(hourly.getByRole("columnheader")).toHaveText(
             tr
-                ? ["Saat", "Üretim", "KGÜP tahminifark", "KGÜPfark"]
-                : [
-                      "Hour",
-                      "Output",
-                      "KGÜP forecastdifference",
-                      "KGÜPdifference",
-                  ],
+                ? ["Saat", "Üretim", "KGÜP tahmini", "KGÜP"]
+                : ["Hour", "Output", "KGÜP forecast", "KGÜP"],
         );
         await expect(
             hourly.locator("tbody th .comparison-hour-difference"),
@@ -260,6 +277,7 @@ for (const language of ["en", "tr"] as const) {
             ...scoredPlanDay,
             date: d,
             provisional_production: "none" as const,
+            evidence: { ...comparisonEvidence(), gap_mwh: 333.33 },
             compared_intervals: 12,
             forecast_error_total_mwh: index === 1 ? 1456.78 : 1234.56,
             forecast_error_average_mwh: index === 1 ? 121.4 : 102.88,
@@ -278,6 +296,11 @@ for (const language of ["en", "tr"] as const) {
             compared_intervals: 36,
             plan_state: "paired" as const,
             all_provisional: false,
+            evidence: {
+                ...scoredPlanDay.evidence,
+                gap_mwh: 1111.11,
+                provisional: "none",
+            },
             forecast_error_total_mwh: 12345.67,
             forecast_error_average_mwh: 342.94,
             plan_error_total_mwh: 11234.56,
@@ -396,6 +419,12 @@ for (const language of ["en", "tr"] as const) {
                     {
                         ...scoredPlanDay,
                         provisional_production: "none" as const,
+                        evidence: {
+                            gap_mwh: tied ? 0 : 0.01,
+                            per_interval: !tied,
+                            provisional: "none",
+                            calculated_afterwards_days: 0,
+                        },
                         compared_intervals: tied ? 1 : 2,
                         forecast_error_total_mwh: tied ? 10.004 : 0.009,
                         forecast_error_average_mwh: tied ? 10.004 : 0.0045,
@@ -429,7 +458,7 @@ for (const language of ["en", "tr"] as const) {
                 0,
             );
             await expect(
-                page.locator(".comparison-results strong"),
+                page.locator(".comparison-error-card strong"),
             ).toHaveCount(0);
             await expect(
                 page.locator(".comparison-results .sr-only", {
@@ -449,23 +478,142 @@ for (const language of ["en", "tr"] as const) {
                 : ["0.01", "0.1%", "0.01", "0.1%"],
         );
         await expect(card.locator(".comparison-lower-error")).toHaveCount(0);
+        await expect(page.locator(".comparison-verdict")).toHaveText(
+            tr
+                ? "KGÜP tahmini saat başına 0,01 MWh daha yakın."
+                : "KGÜP forecast is closer by 0.01 MWh per hour.",
+        );
     });
 
-    test(`missing KGÜP day shows dashes without hiding its forecast error and all-provisional marks coverage once in ${language}`, async ({
+    test(`a forecast-only day keeps its own labels outside a fully provisional paired score in ${language}`, async ({
         page,
     }) => {
         const missingPlanDay = {
             ...scoredPlanDay,
             date: previousDate,
             plan_state: "missing" as const,
+            provisional_production: "some" as const,
+            forecast_calculated_afterwards: true,
+            evidence: comparisonEvidence("some", 1),
+            worst_plan: null,
+            worst_forecast: { start: "2026-12-02T07:00:00Z", ties: 0 },
+            compared_intervals: 2,
+            forecast_error_total_mwh: 2,
+            forecast_error_average_mwh: 1,
+            forecast_error_share: 0.1,
             plan_error_share: null,
             plan_error_total_mwh: null,
             plan_error_average_mwh: null,
             lower_error: null,
             hours: [
                 comparisonHour(previousDate, 10, 12.0, 10.0, {
+                    provisional: true,
                     planned: null,
                     lowerError: null,
+                }),
+                comparisonHour(previousDate, 11, 10, 10),
+            ],
+        };
+        const paired = {
+            ...scoredPlanDay,
+            forecast_calculated_afterwards: true,
+            evidence: {
+                ...scoredPlanDay.evidence,
+                calculated_afterwards_days: 1,
+            },
+        };
+        await mockHourlyComparison(page, language, "viewer", () => ({
+            ...hourlyComparison(),
+            start_date: previousDate,
+            end_date: date,
+            requested_days: 2,
+            compared_days: 1,
+            compared_intervals: 5,
+            forecast_name: "model" as const,
+            plan_state: "paired" as const,
+            all_provisional: false,
+            evidence: paired.evidence,
+            forecast_error_total_mwh: 7.0,
+            forecast_error_average_mwh: 1.4,
+            forecast_error_share: 0.13,
+            plan_error_share: 0.236,
+            plan_error_total_mwh: 12.77,
+            plan_error_average_mwh: 2.55,
+            lower_error: "forecast" as const,
+            days: [missingPlanDay, paired],
+        }));
+        await page.clock.setFixedTime(new Date("2026-12-04T12:00:00Z"));
+        await page.setViewportSize({ width: 1280, height: 844 });
+        await page.goto(`${comparison}&start=${previousDate}&end=${date}`);
+
+        await expect(page.locator(".comparison-coverage")).toHaveText(
+            tr
+                ? "Ortak saatler · 2 günden 1 gün · 5 saat · Geçici üretim"
+                : "Common hours · 1 of 2 days · 5 hours · Provisional production",
+        );
+        const rows = page.locator(".comparison-list-table tbody tr");
+        const missingRow = rows.last();
+        const provisional = tr
+            ? "Kısmen geçici üretim"
+            : "Partly provisional output";
+        const model = tr ? "Model tahmini" : "Model forecast";
+        await expect(
+            page.locator(".comparison-list-table thead th").nth(1),
+        ).toHaveText(model);
+        await expect(rows.first().locator("th .fine")).toHaveCount(0);
+        await expect(missingRow.locator("th .fine")).toHaveText([provisional]);
+        await expect(missingRow.locator("td").nth(0)).toHaveText(
+            tr ? "%10,0" : "10.0%",
+        );
+        await expect(missingRow.locator("td").nth(1)).toContainText("—");
+        await missingRow.getByRole("button").click();
+        const heading = page.locator(".comparison-day-heading");
+        await expect(heading).toContainText(provisional);
+        const dayCard = page.locator(".comparison-day .comparison-error-card");
+        await expect(dayCard.locator("tbody th").first()).toContainText(model);
+        await expect(
+            dayCard.locator("tbody tr").nth(1).locator("td").nth(0),
+        ).toContainText("—");
+        await expect(
+            dayCard.locator("tbody tr").nth(1).locator("td").nth(1),
+        ).toContainText("—");
+        await expect(
+            page.locator(".comparison-hours tbody td").last(),
+        ).toContainText("—");
+    });
+
+    test(`a plan-only day keeps its own label outside a fully provisional forecast score in ${language}`, async ({
+        page,
+    }) => {
+        const forecastOnly = {
+            ...scoredPlanDay,
+            plan_state: "missing" as const,
+            evidence: comparisonEvidence("all"),
+            worst_plan: null,
+            plan_error_share: null,
+            plan_error_total_mwh: null,
+            plan_error_average_mwh: null,
+            lower_error: null,
+            hours: dayHours.map((hour) => ({
+                ...hour,
+                planned_energy_mwh: null,
+                plan_error_mwh: null,
+                lower_error: null,
+            })),
+        };
+        const planOnly = {
+            ...missingPerformanceDay(previousDate, "forecast_not_available"),
+            score_intervals: 1,
+            plan_error_share: 0.227,
+            plan_error_total_mwh: 2.27,
+            plan_error_average_mwh: 2.27,
+            plan_state: "missing" as const,
+            evidence: comparisonEvidence("all"),
+            hours: [
+                comparisonHour(previousDate, 12, null, 10.0, {
+                    planned: 12.27,
+                    provisional: true,
+                    scored: false,
                 }),
             ],
         };
@@ -476,52 +624,25 @@ for (const language of ["en", "tr"] as const) {
             requested_days: 2,
             compared_days: 1,
             compared_intervals: 5,
-            plan_state: "paired" as const,
+            plan_state: "missing" as const,
             all_provisional: true,
+            evidence: forecastOnly.evidence,
             forecast_error_total_mwh: 7.0,
             forecast_error_average_mwh: 1.4,
             forecast_error_share: 0.13,
-            plan_error_share: 0.236,
-            plan_error_total_mwh: 12.77,
-            plan_error_average_mwh: 2.55,
-            lower_error: "forecast" as const,
-            days: [missingPlanDay, scoredPlanDay],
+            days: [planOnly, forecastOnly],
         }));
         await page.clock.setFixedTime(new Date("2026-12-04T12:00:00Z"));
-        await page.setViewportSize({ width: 1280, height: 844 });
         await page.goto(`${comparison}&start=${previousDate}&end=${date}`);
 
-        // Coverage line includes partial days + Provisional suffix, and list omits redundant row tags.
-        await expect(page.locator(".comparison-coverage")).toHaveText(
-            tr
-                ? "Ortak saatler · 2 günden 1 gün · 5 saat · Geçici üretim"
-                : "Common hours · 1 of 2 days · 5 hours · Provisional production",
+        await expect(page.locator(".comparison-coverage")).toContainText(
+            tr ? "Geçici üretim" : "Provisional production",
         );
-        await expect(
-            page
-                .locator(".comparison-list-table tbody tr th")
-                .getByText(tr ? "Geçici" : "Provisional"),
-        ).toHaveCount(0);
-
-        // Missing-KGÜP day row shows forecast error and — in KGÜP column.
-        const missingRow = page
-            .locator(".comparison-list-table tbody tr")
-            .nth(1);
-        await expect(missingRow.locator("td").nth(0)).toHaveText(
-            tr ? "%13,0" : "13.0%",
+        const rows = page.locator(".comparison-list-table tbody tr");
+        await expect(rows.first().locator("th .fine")).toHaveCount(0);
+        await expect(rows.last().locator("th .fine")).toHaveText(
+            tr ? "Geçici" : "Provisional",
         );
-        await expect(missingRow.locator("td").nth(1)).toContainText("—");
-        await missingRow.getByRole("button").click();
-        const dayCard = page.locator(".comparison-day .comparison-error-card");
-        await expect(
-            dayCard.locator("tbody tr").nth(1).locator("td").nth(0),
-        ).toContainText("—");
-        await expect(
-            dayCard.locator("tbody tr").nth(1).locator("td").nth(1),
-        ).toContainText("—");
-        await expect(
-            page.locator(".comparison-hours tbody td").last(),
-        ).toContainText("—");
     });
 
     test(`plan day without a forecast before filing still shows open KGÜP hours with inline reason in ${language}`, async ({
@@ -584,6 +705,7 @@ for (const language of ["en", "tr"] as const) {
             ...scoredPlanDay,
             date,
             provisional_production: "none" as const,
+            evidence: comparisonEvidence(),
             compared_intervals: 4,
             forecast_error_share: 0.155,
             plan_error_share: 0.154,
@@ -619,6 +741,7 @@ for (const language of ["en", "tr"] as const) {
             ...scoredPlanDay,
             date: previousDate,
             provisional_production: "none" as const,
+            evidence: { ...comparisonEvidence(), gap_mwh: 4 },
             compared_intervals: 4,
             forecast_error_total_mwh: 4.0,
             forecast_error_average_mwh: 1.0,
@@ -679,8 +802,8 @@ for (const language of ["en", "tr"] as const) {
         );
         await expect(page.locator(".comparison-range-overview")).toContainText(
             tr
-                ? "KGÜP, 2 günün 1 gününde yuvarlanmış Pyracast tahminiyle aynı."
-                : "KGÜP matches the rounded Pyracast forecast on 1 of 2 days.",
+                ? "KGÜP, 2 günün 1 gününde yuvarlanmış tahminle aynı."
+                : "KGÜP matches the rounded forecast on 1 of 2 days.",
         );
 
         const matchLabel = tr ? "Yuvarlanınca aynı" : "Same when rounded";
@@ -699,7 +822,7 @@ for (const language of ["en", "tr"] as const) {
         const dayCard = page.locator(".comparison-day .comparison-error-card");
         await expect(dayCard.locator("tbody tr th")).toHaveText([
             tr ? /KGÜP tahmini.*Pyracast/ : /KGÜP forecast.*Pyracast/,
-            /KGÜP.*EPİAŞ/,
+            tr ? /KGÜP.*Santral/ : /KGÜP.*Plant/,
         ]);
         await expect(dayCard.locator("tbody tr td:last-child")).toHaveText(
             tr ? ["%15,5", "%15,4"] : ["15.5%", "15.4%"],
@@ -709,8 +832,8 @@ for (const language of ["en", "tr"] as const) {
         ).toHaveCount(0);
         await expect(page.locator(".comparison-plan-match")).toHaveText(
             tr
-                ? "KGÜP, karşılaştırılan 4 saatin tümünde yuvarlanmış Pyracast tahminiyle aynı."
-                : "KGÜP matches the rounded Pyracast forecast in all 4 compared hours.",
+                ? "KGÜP, karşılaştırılan 4 saatin tümünde yuvarlanmış tahminle aynı."
+                : "KGÜP matches the rounded forecast in all 4 compared hours.",
         );
         await expect(page.locator(".comparison-hours strong")).toHaveCount(0);
 
@@ -746,6 +869,7 @@ test("visibility refresh updates error figures and lower-error highlight cleanly
         const winner = refreshed ? ("plan" as const) : ("forecast" as const);
         const day = {
             ...scoredPlanDay,
+            evidence: { ...comparisonEvidence(), gap_mwh: 2 },
             compared_intervals: 1,
             forecast_error_total_mwh: fcTotal,
             forecast_error_average_mwh: fcTotal,
@@ -878,6 +1002,7 @@ for (const language of ["en", "tr"] as const) {
             ...scoredPlanDay,
             date: last,
             provisional_production: "none" as const,
+            evidence: { ...comparisonEvidence(), gap_mwh: 2 },
             forecast_slot_at: "2025-12-31T06:50:00Z",
             compared_intervals: 2,
             score_intervals: 2,
@@ -989,3 +1114,106 @@ for (const language of ["en", "tr"] as const) {
         }
     });
 }
+
+for (const language of ["en", "tr"] as const) {
+    test(`phone shows the first interval and both signed destinations in ${language}`, async ({
+        page,
+    }) => {
+        const tr = language === "tr";
+        await mockHourlyComparison(page, language, "viewer", (query) => {
+            const single = query.get("start_date") === date;
+            return {
+                ...hourlyComparison(),
+                ...scoredPlanDay,
+                start_date: single ? date : previousDate,
+                end_date: date,
+                requested_days: single ? 1 : 2,
+                compared_days: 1,
+                days: single
+                    ? [scoredPlanDay]
+                    : [missingPerformanceDay(previousDate), scoredPlanDay],
+            };
+        });
+        await page.clock.setFixedTime(new Date("2026-12-04T12:00:00Z"));
+        await page.emulateMedia({ reducedMotion: "reduce" });
+        await page.setViewportSize({ width: 390, height: 844 });
+        const firstRow = async (selector: string) => {
+            const first = page.locator(selector + " tbody tr").first();
+            await expect(first).toBeVisible();
+            await page.evaluate(() =>
+                window.scrollTo({ top: 0, behavior: "instant" }),
+            );
+            expect(await page.evaluate(() => window.scrollY)).toBe(0);
+            const bottoms = await first.locator("th, td").evaluateAll((cells) =>
+                cells.map((cell) => {
+                    const walker = document.createTreeWalker(
+                        cell,
+                        NodeFilter.SHOW_TEXT,
+                    );
+                    let node = walker.nextNode();
+                    while (node && !node.textContent?.trim())
+                        node = walker.nextNode();
+                    if (!node) throw new Error("Missing first row text");
+                    const range = document.createRange();
+                    range.selectNodeContents(node);
+                    return range.getBoundingClientRect().bottom;
+                }),
+            );
+            expect(Math.max(...bottoms)).toBeLessThanOrEqual(844);
+        };
+        await page.goto(`${comparison}&start=${date}&end=${date}`);
+        await firstRow(".comparison-hours");
+        await expect(page.locator(".comparison-verdict")).toHaveText(
+            tr
+                ? "KGÜP tahmini 5,77 MWh daha yakın."
+                : "KGÜP forecast is closer by 5.77 MWh.",
+        );
+        const links = page.locator(".comparison-jump");
+        await expect(links).toHaveCount(2);
+        for (const [i, delta] of ["−3", "−5"].entries()) {
+            const button = links.nth(i);
+            const value = delta + (tr ? ",000" : ".000");
+            await expect(button).toContainText(value);
+            await button.press("Enter");
+            const target = page
+                .locator(".comparison-hours tbody tr")
+                .nth(i + 3);
+            await expect(target).toBeFocused();
+            await expect(target.locator("td").nth(i + 1)).toContainText(value);
+        }
+        await checkWidths(page, [320, 390]);
+        await page.goto(`${comparison}&start=${previousDate}&end=${date}`);
+        await firstRow(".comparison-list-table");
+        await expect(page.locator(".comparison-disclosure")).toContainText(
+            tr ? "2–3 Ara 2026" : /2\s*–\s*3 Dec 2026/,
+        );
+        await page.locator(".comparison-date-button").first().click();
+        await firstRow(".comparison-hours");
+    });
+}
+
+test("daily labels use the provisional share of scored hours", async ({
+    page,
+}) => {
+    await mockHourlyComparison(page, "en", "viewer", () => ({
+        ...hourlyComparison(),
+        ...scoredPlanDay,
+        start_date: "2026-12-01",
+        end_date: date,
+        requested_days: 3,
+        compared_days: 3,
+        evidence: { ...scoredPlanDay.evidence, provisional: "some" },
+        days: (["none", "some", "all"] as const).map((provisional, i) => ({
+            ...scoredPlanDay,
+            date: "2026-12-0" + (i + 1),
+            provisional_production: i === 2 ? "all" : "some",
+            evidence: { ...scoredPlanDay.evidence, provisional },
+        })),
+    }));
+    await page.goto(comparison + "&start=2026-12-01&end=" + date);
+    const headers = page.locator(".comparison-list-table tbody th");
+    await expect(headers).toHaveCount(3);
+    await expect(headers.last()).not.toContainText(/provisional/i);
+    await expect(headers.nth(1)).toContainText("Partly provisional output");
+    await expect(headers.first()).toContainText("Provisional");
+});

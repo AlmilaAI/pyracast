@@ -1,7 +1,5 @@
 import type { Page } from "@playwright/test";
 import type { components } from "../src/lib/schema";
-import { comparedQuarterHours } from "../src/features/forecast/comparison-figures";
-import { worstScoredInterval } from "../src/features/forecast/worst-interval";
 import { accessibilityViolations } from "./support/accessibility";
 import {
     comparisonHour,
@@ -53,7 +51,7 @@ function quarterRow(
         options.error !== undefined
             ? options.error
             : scored && actual !== null && forecast !== null
-              ? forecast - actual
+              ? actual - forecast
               : null;
     return {
         start: new Date(startMs).toISOString(),
@@ -77,7 +75,10 @@ function buildDay(
     intervalMinutes: 15 | 60 = 60,
     options: {
         units?: DisplayUnits;
-        planState?: "none" | "paired";
+        planState?: "none" | "paired" | "missing";
+        worst?: number;
+        ties?: number;
+        worstPlan?: number;
     } = {},
 ) {
     const units = options.units ?? defaultDisplayUnits;
@@ -101,8 +102,18 @@ function buildDay(
               )
             : null;
     const base = hourlyComparison();
+    const target = (index: number, ties = 0) => ({
+        start: hours[index]!.start,
+        ties,
+    });
+
     const day = {
         ...missingPerformanceDay(date),
+        worst_forecast:
+            options.worst == null ? null : target(options.worst, options.ties),
+        worst_plan:
+            options.worstPlan == null ? null : target(options.worstPlan),
+        score_intervals: scored.length,
         date,
         reason:
             scored.length === 0 ? ("incomplete_or_invalid_day" as const) : null,
@@ -172,73 +183,6 @@ async function routePlant(
     );
 }
 
-test("worstScoredInterval selects largest scored miss, ignores excluded/curtailed/null/zero and picks earliest start on ties", () => {
-    const excludedOutage: PerformanceHour = {
-        ...comparisonHour(methodDate, 9, 12, 2, {
-            outage: true,
-            scored: false,
-        }),
-        forecast_error_mwh: 10,
-    };
-    const curtailed: PerformanceHour = {
-        ...comparisonHour(methodDate, 10, 14, 5, {
-            curtailed: true,
-            scored: false,
-        }),
-        forecast_error_mwh: 9,
-    };
-    const missing = comparisonHour(methodDate, 11, 10, null);
-    const smaller = comparisonHour(methodDate, 12, 10.5, 10);
-    const worst = comparisonHour(methodDate, 14, 10, 11.84);
-    const result = worstScoredInterval([
-        excludedOutage,
-        curtailed,
-        missing,
-        smaller,
-        worst,
-    ]);
-    expect(result).toEqual({ row: worst, hourStart: null, ties: 0 });
-
-    const tieFirst = comparisonHour(methodDate, 10, 10.3, 10.1);
-    const tieSecond = comparisonHour(methodDate, 13, 10.2, 10.4);
-    const tieThird = comparisonHour(methodDate, 15, 9.6, 9.4);
-    // Out-of-order input still chooses the earliest timestamp.
-    expect(worstScoredInterval([tieThird, tieSecond, tieFirst])).toEqual({
-        row: tieFirst,
-        hourStart: null,
-        ties: 2,
-    });
-
-    expect(
-        worstScoredInterval([
-            comparisonHour(methodDate, 10, 5, 5),
-            comparisonHour(methodDate, 11, 8, 8),
-        ]),
-    ).toBeNull();
-    expect(
-        worstScoredInterval([excludedOutage, curtailed, missing]),
-    ).toBeNull();
-
-    const quarters = [
-        quarterRow(methodDate, 14, 0, 2.0, 0.0, {
-            outage: true,
-            scored: false,
-            error: 2.0,
-        }),
-        quarterRow(methodDate, 14, 15, 1.0, 2.45),
-        quarterRow(methodDate, 14, 30, 1.2, 1.1),
-        quarterRow(methodDate, 14, 45, 1.3, 1.2),
-    ];
-    const day = buildDay(methodDate, quarters, 15).days[0]!;
-    const groups = comparedQuarterHours(day, region.timezone);
-    const worstQuarter = worstScoredInterval(quarters, groups);
-    expect(worstQuarter).toEqual({
-        row: quarters[1],
-        hourStart: groups[0]!.hour.start,
-        ties: 0,
-    });
-});
-
 for (const language of ["tr", "en"] as const) {
     const tr = language === "tr";
 
@@ -272,7 +216,7 @@ for (const language of ["tr", "en"] as const) {
         ];
 
         await mockHourlyComparison(page, language, "viewer", () =>
-            buildDay(methodDate, hours, 60),
+            buildDay(methodDate, hours, 60, { worst: 7 }),
         );
 
         for (const viewport of [
@@ -286,8 +230,8 @@ for (const language of ["tr", "en"] as const) {
 
             const banner = page.getByRole("button", {
                 name: tr
-                    ? /En büyük fark 14:00–15:00, −1,840\sMWh.*Satıra git/
-                    : /Largest difference 14:00–15:00, −1\.840\sMWh.*Jump to row/,
+                    ? /En büyük fark · Üretim − Tahmin · 14:00–15:00 \+1,840\sMWh.*Satıra git/
+                    : /Largest difference · Output − Forecast · 14:00–15:00 \+1\.840\sMWh.*Jump to row/,
             });
             await expect(banner).toBeVisible();
             await expect(banner).toHaveCSS(
@@ -341,15 +285,15 @@ for (const language of ["tr", "en"] as const) {
         ];
 
         await mockHourlyComparison(page, language, "viewer", () =>
-            buildDay(methodDate, hours, 60),
+            buildDay(methodDate, hours, 60, { worst: 1, ties: 2 }),
         );
         await page.setViewportSize({ width: 1440, height: 900 });
         await page.goto(`${comparison}&start=${methodDate}&end=${methodDate}`);
 
         const banner = page.getByRole("button", {
             name: tr
-                ? /En büyük fark 10:00–11:00, −1,500\sMWh \(\+2 eşit\).*Satıra git/
-                : /Largest difference 10:00–11:00, −1\.500\sMWh \(\+2 tied\).*Jump to row/,
+                ? /En büyük fark · Üretim − Tahmin · 10:00–11:00 \(\+2 eşit\) \+1,500\sMWh.*Satıra git/
+                : /Largest difference · Output − Forecast · 10:00–11:00 \(\+2 tied\) \+1\.500\sMWh.*Jump to row/,
         });
         await expect(banner).toBeVisible();
         await banner.click();
@@ -399,9 +343,9 @@ for (const language of ["tr", "en"] as const) {
         ];
 
         const day1 = buildDay(earlier, day1Hours, 15).days[0]!;
-        const day2 = buildDay(methodDate, day2Hours, 15).days[0]!;
+        const day2 = buildDay(methodDate, day2Hours, 15, { worst: 9 }).days[0]!;
         const range = {
-            ...buildDay(methodDate, day2Hours, 15),
+            ...buildDay(methodDate, day2Hours, 15, { worst: 9 }),
             start_date: earlier,
             end_date: methodDate,
             requested_days: 2,
@@ -437,8 +381,8 @@ for (const language of ["tr", "en"] as const) {
 
             const banner = page.getByRole("button", {
                 name: tr
-                    ? /En büyük fark 14:15–14:30, −1,250\sMWh.*Satıra git/
-                    : /Largest difference 14:15–14:30, −1\.250\sMWh.*Jump to row/,
+                    ? /En büyük fark · Üretim − Tahmin · 14:15–14:30 \+1,250\sMWh.*Satıra git/
+                    : /Largest difference · Output − Forecast · 14:15–14:30 \+1\.250\sMWh.*Jump to row/,
             });
             await expect(banner).toBeVisible();
             await banner.click();
@@ -496,7 +440,7 @@ test("jump banner respects prefers-reduced-motion: reduce with instant scroll, s
         comparisonHour(methodDate, 11, 11.0, 10.8),
     ];
     await mockHourlyComparison(page, "en", "viewer", () =>
-        buildDay(methodDate, hours, 60),
+        buildDay(methodDate, hours, 60, { worst: 1 }),
     );
     await page.addInitScript(() => {
         const calls: ScrollIntoViewOptions[] = [];
@@ -525,7 +469,7 @@ test("jump banner respects prefers-reduced-motion: reduce with instant scroll, s
     await page.emulateMedia({ reducedMotion: "reduce" });
     await page.goto(`${comparison}&start=${methodDate}&end=${methodDate}`);
     const banner = page.getByRole("button", {
-        name: /Largest difference 10:00–11:00, −2\.250\sMWh.*Jump to row/,
+        name: /Largest difference · Output − Forecast · 10:00–11:00 \+2\.250\sMWh.*Jump to row/,
     });
     await banner.click();
 
@@ -576,14 +520,18 @@ test("paired KGÜP day and scored outage row preserve WCAG AA contrast during hi
         }),
     ];
     await mockHourlyComparison(page, "tr", "viewer", () =>
-        buildDay(methodDate, pairedHours, 60, { planState: "paired" }),
+        buildDay(methodDate, pairedHours, 60, {
+            planState: "paired",
+            worst: 1,
+            worstPlan: 1,
+        }),
     );
     await page.emulateMedia({ reducedMotion: "reduce" });
     await page.setViewportSize({ width: 390, height: 844 });
     await page.goto(`${comparison}&start=${methodDate}&end=${methodDate}`);
 
     const banner = page.getByRole("button", {
-        name: /En büyük fark 11:00–12:00, \+2,000\sMWh.*Satıra git/,
+        name: /En büyük fark · Üretim − Tahmin · 11:00–12:00 −2,000\sMWh.*Satıra git/,
     });
     await banner.click();
     const outageRow = page.locator(".comparison-hours tbody tr").filter({
@@ -593,20 +541,26 @@ test("paired KGÜP day and scored outage row preserve WCAG AA contrast during hi
     await expect(outageRow).toHaveCSS("background-color", "rgb(254, 242, 223)");
     expect(await accessibilityViolations(page)).toEqual([]);
 
+    await page.locator(".comparison-jump").last().press("Enter");
+    await expect(outageRow).toBeFocused();
+
     // Unlicensed kWh plant displays kWh (never MWh) and fits 320px width with zero overflow.
     const kwhHours: PerformanceHour[] = [
         comparisonHour(methodDate, 10, 0.05, 0.042),
         comparisonHour(methodDate, 11, 0.06, 0.095),
     ];
     await mockHourlyComparison(page, "tr", "viewer", () =>
-        buildDay(methodDate, kwhHours, 60, { units: unlicensed800KwUnits }),
+        buildDay(methodDate, kwhHours, 60, {
+            units: unlicensed800KwUnits,
+            worst: 1,
+        }),
     );
     await routePlant(page, 60, unlicensed800KwUnits);
     await page.setViewportSize({ width: 320, height: 844 });
     await page.goto(`${comparison}&start=${methodDate}&end=${methodDate}`);
 
     const kwhBanner = page.getByRole("button", {
-        name: /En büyük fark 11:00–12:00, −35\skWh.*Satıra git/,
+        name: /En büyük fark · Üretim − Tahmin · 11:00–12:00 \+35\skWh.*Satıra git/,
     });
     await expect(kwhBanner).toBeVisible();
     await expect(page.locator(".comparison-results")).not.toContainText(/MWh/);
@@ -626,6 +580,7 @@ test("same-day live refresh changing the worst hour updates the banner without s
             comparisonHour(methodDate, 14, 10.0, 10.5),
         ],
         60,
+        { worst: 0 },
     );
     const refreshedPayload = buildDay(
         methodDate,
@@ -634,6 +589,7 @@ test("same-day live refresh changing the worst hour updates the banner without s
             comparisonHour(methodDate, 14, 10.0, 13.5),
         ],
         60,
+        { worst: 1 },
     );
     let refreshed = false;
     await mockHourlyComparison(page, "en", "viewer", () =>
@@ -642,7 +598,7 @@ test("same-day live refresh changing the worst hour updates the banner without s
     await page.goto(`${comparison}&start=${methodDate}&end=${methodDate}`);
 
     const firstBanner = page.getByRole("button", {
-        name: /Largest difference 10:00–11:00, −2\.000\sMWh.*Jump to row/,
+        name: /Largest difference · Output − Forecast · 10:00–11:00 \+2\.000\sMWh.*Jump to row/,
     });
     await firstBanner.click();
     const row10 = page.locator(".comparison-hours tbody tr").filter({
@@ -671,7 +627,7 @@ test("same-day live refresh changing the worst hour updates the banner without s
     await response;
     await expect(
         page.getByRole("button", {
-            name: /Largest difference 14:00–15:00, −3\.500\sMWh.*Jump to row/,
+            name: /Largest difference · Output − Forecast · 14:00–15:00 \+3\.500\sMWh.*Jump to row/,
         }),
     ).toBeVisible();
     await expect(download).toBeFocused();
@@ -700,4 +656,40 @@ test("all-missing and all-excluded days hide the jump banner cleanly", async ({
         page.getByRole("button", { name: /En büyük fark/ }),
     ).toHaveCount(0);
     expect(await accessibilityViolations(page)).toEqual([]);
+});
+
+test("a plan-only peak jumps without a scored forecast and respects interrupted focus", async ({
+    page,
+}) => {
+    const hour = {
+        ...comparisonHour(methodDate, 10, null, 0, {
+            planned: 22,
+            scored: false,
+        }),
+        plan_error_mwh: -22,
+    };
+    await mockHourlyComparison(page, "en", "viewer", () =>
+        buildDay(methodDate, [hour], 60, {
+            worstPlan: 0,
+            planState: "missing",
+        }),
+    );
+    await page.goto(`${comparison}&start=${methodDate}&end=${methodDate}`);
+    const jump = page.locator(".comparison-jump");
+    await expect(jump).toHaveCount(1);
+    await expect(jump).toContainText("−22.000");
+    const row = page.locator(".comparison-hours tbody tr");
+    await row.evaluate((element) => {
+        Object.defineProperty(element, "scrollIntoView", {
+            configurable: true,
+            value: () => {
+                Reflect.deleteProperty(element, "scrollIntoView");
+                return Promise.resolve({ interrupted: true });
+            },
+        });
+    });
+    await jump.press("Enter");
+    await expect(jump).toBeFocused();
+    await jump.press("Enter");
+    await expect(row).toBeFocused();
 });
