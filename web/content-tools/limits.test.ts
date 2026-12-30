@@ -1,6 +1,10 @@
+import { loadRuleDataFrom, buildContentBundle } from "./package";
+import { kupstDays } from "../src/features/public-site/instruments/day-range";
+import { ruleIdsOfArticle } from "../src/lib/content/impact";
+
 import { parseRuleData } from "./rules-schema";
 import { priceLimits } from "../src/lib/market-rules";
-import { readDay } from "../src/features/public-site/kupst-input";
+import { readDay, readHour } from "../src/features/public-site/kupst-input";
 import { kupstRules, kupstOfHour } from "../src/lib/kupst";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
@@ -219,4 +223,66 @@ await test("only a billed stepped shortage at exact AFL equality is unresolved",
                 read.row === 2,
         );
     }
+});
+
+await test("local content includes both appended decisions", () => {
+    const book = loadRuleDataFrom("../content").rules;
+    assert.equal(priceLimits(book, day)?.balancingPriceCeiling.value, 6000);
+    assert.equal(priceLimits(book, "2025-01-01")?.priceCeiling.value, 3000);
+    assert.equal(kupstDays(book, "licensed").start, "2025-01-01");
+});
+await test("rolled back KÜPST starts with common price limits and omits the optional rule", () => {
+    const book = marketRates(old);
+    assert.equal(kupstDays(book, "licensed").start, "2025-04-05");
+});
+await test("an embedded KÜPST only refers to published limits", () => {
+    const article = buildContentBundle(
+        "../content",
+        "2026-12-27",
+    ).bundle!.articles.find((a) => a.meta.slug === "kupst-nedir")!;
+    article.answer = [
+        {
+            tag: "calc",
+            title: "KÜPST",
+            inputs: {
+                kind: "kupst",
+                plant: "licensed",
+                plan: 8,
+                actual: 7,
+                ptf: 2000,
+                smf: 2000,
+            },
+        },
+    ];
+    for (const [rates, expected] of [
+        [marketRates(old), false],
+        [marketRates(snapshot(prices)), true],
+    ] as const) {
+        const ids = ruleIdsOfArticle(
+            article,
+            loadRuleDataFrom("../content", rates),
+        );
+        assert.equal(ids.includes(code), expected);
+    }
+});
+await test("each refused KÜPST price has its own field error", () => {
+    const limits = priceLimits(marketRates(snapshot(prices)), day)!;
+    assert.deepEqual(
+        readHour(
+            {
+                dayAheadPrice: "8000",
+                systemMarginalPrice: "6500",
+                planMwh: "10",
+                producedMwh: "8",
+            },
+            "licensed",
+            limits,
+        ),
+        {
+            problems: {
+                dayAheadPrice: "priceOutOfRange",
+                systemMarginalPrice: "priceOutOfRange",
+            },
+        },
+    );
 });

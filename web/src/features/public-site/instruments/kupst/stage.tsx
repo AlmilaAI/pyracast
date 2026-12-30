@@ -1,4 +1,5 @@
 "use client";
+import { readNumber } from "@/features/public-site/number-input";
 import { PriceSources } from "@/features/public-site/price-sources";
 import { priceMessage } from "@/lib/content/price-message";
 
@@ -142,6 +143,15 @@ function useField(field: HourField) {
     };
 }
 
+function needsPrices(view: View) {
+    if (view.show === "own")
+        return (
+            view.problems.dayAheadPrice === "missing" ||
+            view.problems.systemMarginalPrice === "missing"
+        );
+    return !view.priced && !view.badField;
+}
+
 function Ask(props: StageProps) {
     const { view, act } = useCase();
     const { show, hours, picked, label, sheet, whole } = view;
@@ -161,12 +171,10 @@ function Ask(props: StageProps) {
                     : "Her satıra PTF ve SMF ekleyin."
                 : view.netDraw
                   ? copy.problems.negativeProduction
-                  : view.stale &&
-                      (view.problems.dayAheadPrice ||
-                          view.problems.systemMarginalPrice)
-                    ? "“Değiştir” bölümündeki hatalı değeri düzeltin."
+                  : needsPrices(view)
+                    ? "Fiyat eksik. “Değiştir” bölümünde PTF ve SMF'yi girin."
                     : !view.priced
-                      ? "Fiyat eksik. “Değiştir” bölümünde PTF ve SMF'yi girin."
+                      ? "Hatalı değeri düzeltin."
                       : show === "example"
                         ? `Günün toplamı ${day}`
                         : show === "sheet"
@@ -264,12 +272,18 @@ function Ask(props: StageProps) {
 }
 
 function canSelectDirection(view: View) {
+    if (!view.typedPrices) return false;
+    if (view.canOpenImbalance) return true;
+    if (view.show !== "own") return false;
+    const ptf = readNumber(view.text.dayAheadPrice);
+    const smf = readNumber(view.text.systemMarginalPrice);
+    const { priceCeiling, balancingPriceCeiling } = view.rules.limits;
     return (
-        view.typedPrices &&
-        (view.canOpenImbalance ||
-            (view.show === "own" &&
-                view.problems.systemMarginalPrice === "priceOutOfRange" &&
-                view.charge.dayAheadPrice === view.charge.systemMarginalPrice))
+        "value" in ptf &&
+        "value" in smf &&
+        ptf.value === smf.value &&
+        ptf.value > balancingPriceCeiling.value &&
+        ptf.value <= priceCeiling.value
     );
 }
 
@@ -308,7 +322,7 @@ function Settings({ days: ranges, directions, source, period }: StageProps) {
         view.requestedDay === undefined &&
         !view.pending &&
         !view.netDraw &&
-        !view.priced;
+        needsPrices(view);
     return (
         <Assumptions
             day={view.day}
@@ -408,8 +422,8 @@ function Settings({ days: ranges, directions, source, period }: StageProps) {
                     </Labelled>
                 )}
                 <p>
-                    {view.requestedDay !==
-                    undefined ? null : view.canUsePrice || view.netDraw ? (
+                    {view.requestedDay !== undefined ||
+                    view.typedPrices ? null : view.dayPrices?.length ? (
                         <>{period} fiyatları tarihle gelir. </>
                     ) : (
                         <strong>

@@ -25,13 +25,6 @@ type Handle = {
     onChange: (value: number) => void;
 };
 
-export function priceHandle(low: number, high: number) {
-    return {
-        range: [low, high] as const,
-        step: (high - low) % 25 === 0 ? 25 : 0.000001,
-    };
-}
-
 const lanes: Lane[] = ["high", "above", "below", "low"];
 const at = (place: number) => ({ "--at": place }) as CSSProperties;
 
@@ -129,7 +122,14 @@ export function Ruler({
                             step={handle.step}
                             value={handle.at}
                             valueText={handle.valueText}
-                            onChange={handle.onChange}
+                            onChange={
+                                handle.range
+                                    ? (value) =>
+                                          handle.onChange(
+                                              Number(value.toFixed(6)),
+                                          )
+                                    : handle.onChange
+                            }
                             className={styles.railRange}
                         />
                         <i

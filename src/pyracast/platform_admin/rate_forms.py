@@ -76,12 +76,12 @@ class RateField(forms.CharField):
 class OfficialSourceField(forms.URLField):
     def clean(self, value: Any) -> str:
         url = str(super().clean(value))
-        if not str(value).strip().startswith("https://"):
+        if not str(value).strip().lower().startswith("https://"):
             raise ValidationError(_("Enter a valid URL."))
         parsed = urlsplit(url)
         if (
             parsed.scheme != "https"
-            or parsed.netloc.removeprefix("www.")
+            or parsed.netloc.lower().removeprefix("www.")
             not in {"resmigazete.gov.tr", "epdk.gov.tr", "epias.com.tr"}
             or parsed.path in {"", "/"}
         ):

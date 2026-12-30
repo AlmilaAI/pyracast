@@ -804,6 +804,54 @@ def test_tenancy_viewer_access_and_ineligible_plants(series_reads: SeriesReads) 
     assert read.client.get(read.path("error-cost/export"), {"month": "2026-11"}).status_code == 404
 
 
+@pytest.mark.parametrize(
+    ("forecast", "ptf", "reason"),
+    [(True, 7500, "ambiguous_ceiling"), (False, 8000, "price_out_of_range")],
+)
+def test_unpublished_january_keeps_price_gaps_without_any_compared_hour(
+    series_reads: SeriesReads,
+    monkeypatch: pytest.MonkeyPatch,
+    forecast: bool,
+    ptf: int,
+    reason: str,
+) -> None:
+    from pyracast.metering.models import OfficialScheduleJob
+    from tests.support.job_states import await_official_schedule_publication
+
+    read = series_reads
+    _seed_licensed_regime(read)
+    now = datetime(2027, 1, 3, 10, tzinfo=UTC)
+    monkeypatch.setattr("pyracast.plants.error_cost_month.timezone.now", lambda: now)
+    day = date(2027, 1, 1)
+    offset = (day - local_day(0)).days
+    _seed_market_day(day, ptf=Decimal(ptf), smf=Decimal(6000), direction=BalanceDirection.SURPLUS)
+    read.meter(offset, energy_mwh=7)
+    if forecast:
+        slot = datetime.combine(date(2026, 12, 31), time(8, 40), MARKET_ZONE).astimezone(UTC)
+        read.issue(offset, slot_at=slot, issued_at=slot, power_mw=8)
+    job = OfficialScheduleJob.objects.create(
+        mapping=official_mapping(read, MeasurementBasis.AC_GENERATION, first_offset=offset - 5),
+        target_date=day,
+        available_at=datetime.combine(day, time(16), MARKET_ZONE).astimezone(UTC),
+    )
+    await_official_schedule_publication(job, now=now, partial=False, competing=(), expect_next=None)
+    body = read.read("error-cost", month="2027-01")
+    hours = body["days"][0]["hours"]
+    assert hours
+    assert all(hour["reason"] == reason for hour in hours)
+    assert body["plan_mode"] == "unpublished_2027"
+    assert body["compared_hours"] == 0
+    assert body["compared_forecast"] is None
+    if forecast:
+        assert hours[0]["forecast_kupst_tl"] == "135.00"
+        response = read.client.get(read.path("error-cost/export"), {"month": "2027-01"})
+        sheet = load_workbook(BytesIO(response.content), data_only=True).worksheets[1]
+        assert any(
+            "Which ceiling applies to the shortage is unclear" in row and 135 in row
+            for row in sheet.values
+        )
+
+
 def test_2027_non_final_unpublished_plan_and_2028_quarter_hour(
     series_reads: SeriesReads, monkeypatch: pytest.MonkeyPatch
 ) -> None:

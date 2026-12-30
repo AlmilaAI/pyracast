@@ -1,5 +1,5 @@
-import { createHash } from "node:crypto";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { freshRegister } from "./content-tools/fresh-register";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
@@ -15,27 +15,9 @@ import { coverageRun, serverOrigin, webServer } from "./tests/support/server";
 if (!process.env.PYRACAST_MARKET_RULES_DIR) {
     const dir = mkdtempSync(path.join(tmpdir(), "market-rules-"));
     process.on("exit", () => rmSync(dir, { recursive: true, force: true }));
-    const load = (name: string) =>
-        JSON.parse(
-            readFileSync(
-                path.resolve(
-                    __dirname,
-                    "../src/pyracast/market_rules/migrations",
-                    name,
-                ),
-                "utf8",
-            ),
-        );
-    const decisions = [
-        ...load("TR.json").decisions,
-        ...load("price_limits.json"),
-    ];
-    const checksum = createHash("sha256")
-        .update(JSON.stringify(decisions))
-        .digest("hex");
     writeFileSync(
         path.join(dir, "TR.json"),
-        JSON.stringify({ revision: decisions.length, decisions, checksum }),
+        JSON.stringify(freshRegister(__dirname)),
     );
     process.env.PYRACAST_MARKET_RULES_DIR = dir;
 }

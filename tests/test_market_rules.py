@@ -587,6 +587,7 @@ def test_source_only_confirmation_preserves_rates_and_undo_republishes(
     assert source.decision.title.startswith("15201 ")
     data = {"revision": revision(), "source": source.decision.pk}
     for url in [
+        "epdk.gov.tr/a",
         "http://epdk.gov.tr/a",
         "https://epias.com.tr.example.com/a",
         "https://user@epias.com.tr/a",
@@ -614,8 +615,20 @@ def test_source_only_confirmation_preserves_rates_and_undo_republishes(
     publish()
     file = tmp_path / "TR.json"
     assert published_revision(file) == latest
-    assert json.loads(file.read_text())["decisions"][-1]["source"]["url"] == URL
-    undo = client.post(path, {"revision": latest, "undo": latest}).context["ticket"]
+    decisions = json.loads(file.read_text())["decisions"]
+    assert decisions[-1]["source"]["url"] == URL
+    assert decisions[-1]["sourceId"] == source.decision.source_id
+    assert len(decisions) == len(history()) - 1
+    move = client.post(path, {"revision": latest, "move": latest, "first_day": "2027-01-02"})
+    assert client.post(path, {**save, "ticket": move.context["ticket"]}).status_code == 302
+    lines = timeline(history())
+    code = "market.priceCeiling"
+    assert on_day(lines, date(2027, 1, 1))[code].values[code] == 4500
+    assert on_day(lines, date(2027, 1, 2))[code].values == corrected.values
+    back = client.post(path, {"revision": revision(), "undo": revision()})
+    assert client.post(path, {**save, "ticket": back.context["ticket"]}).status_code == 302
+    assert on_day(timeline(history()), date(2027, 1, 1))[code] == corrected
+    undo = client.post(path, {"revision": revision(), "undo": latest}).context["ticket"]
     assert client.post(path, {**save, "ticket": undo}).status_code == 302
     publish()
     assert published_revision(file) == revision()
@@ -623,3 +636,27 @@ def test_source_only_confirmation_preserves_rates_and_undo_republishes(
         on_day(timeline(history()), source.decision.first_day)["market.priceCeiling"].decision
         == source.decision
     )
+
+
+def test_source_edit_cannot_revive_a_superseded_ceiling() -> None:
+    original = history()[0].decision
+    correction = proposal(7000).decision
+    correction.first_day = original.first_day
+    assert record(Entry(correction, {"market.priceCeiling": Decimal(7000)}), revision())
+    path = reverse("admin:workspace_market_rules")
+    client, _ = verified_admin()
+    assert (
+        f'name="source" value="{original.pk}"'
+        not in client.get(path, {"history": "1"}).content.decode()
+    )
+    response = client.post(
+        path, {"revision": revision(), "source": original.pk, "gazette_url": URL}
+    )
+    assert response.status_code == 302
+    assert revision() == correction.pk
+
+
+def test_official_links_ignore_case_in_scheme_and_host() -> None:
+    from pyracast.platform_admin.rate_forms import OfficialSourceField
+
+    assert OfficialSourceField().clean("HTTPS://www.EPDK.gov.tr/Detay/1").endswith("/Detay/1")

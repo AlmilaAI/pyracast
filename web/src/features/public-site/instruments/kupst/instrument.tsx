@@ -9,7 +9,7 @@ import { kupstCalculatorRuleIds, selectRules } from "@/lib/market-rules";
 import type { InstrumentProps } from "@/features/public-site/guide-route";
 import imbalance from "@/features/public-site/imbalance-calculator.tr.json";
 import { caseFragment } from "../case-fragment";
-import { hourlyDays, noon, sampleDay as preferredDay } from "../day-range";
+import { kupstDays, noon, sampleDay as preferredDay } from "../day-range";
 import { GateTrack } from "../gate-track";
 import { clock, gatesOf, hourSpan } from "../gates";
 import { marketHours, marketSample } from "../market-days";
@@ -48,10 +48,7 @@ export default function Instrument({ ruleData: { rules } }: InstrumentProps) {
             days={Object.fromEntries(
                 plantKinds
                     .filter((kind) => rules[`kupst.tolerance.${kind}`])
-                    .map((kind) => [
-                        kind,
-                        hourlyDays(rules, `kupst.tolerance.${kind}`),
-                    ]),
+                    .map((kind) => [kind, kupstDays(rules, kind)]),
             )}
             directions={imbalance.directions}
             source={{ title, url }}

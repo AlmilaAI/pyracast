@@ -3,6 +3,7 @@ import { test, expect } from "./support/test";
 import { readBundle } from "../src/lib/content/store";
 import { marketPages } from "../src/lib/public-metadata";
 import {
+    priceHandle,
     scaleTop,
     share,
 } from "../src/features/public-site/instruments/money-scale";
@@ -1267,5 +1268,78 @@ test("January price fields, ruler and pasted rows use the two delivery limits", 
             /2\. satır: SMF için 0 ile 6\.000/,
         );
         await expect(result(page)).toHaveText("—");
+    }
+});
+
+test("unlicensed plants can revise the balanced direction independently of energy", async ({
+    page,
+}) => {
+    await page.goto(guide.path);
+    await fold(page, settings);
+    const form = instrument(page);
+    const ptf = field(page, "Gün öncesi fiyatı (PTF, TL/MWh)");
+    const smf = field(page, "Sistem fiyatı (SMF, TL/MWh)");
+    await form
+        .getByLabel("Santral türü")
+        .selectOption("unlicensedTransmission");
+    await form.getByLabel("Tarih").fill("2027-01-01");
+    await expect(ptf).toHaveValue("");
+    const plan = field(page, "Planladığınız üretim (MWh)");
+    await plan.fill("");
+    await ptf.fill("7000");
+    await smf.fill("7000,00");
+    const direction = form.getByLabel("Sistem yönü");
+    await expect(direction).toBeVisible();
+    await direction.selectOption("balanced");
+    await expect(assumptions(page)).not.toContainText("fiyat eksik");
+    await expect(caption(page)).not.toContainText("Fiyat eksik");
+    await plan.fill("8");
+    await expect(form).not.toContainText("PTF ve SMF'yi girin");
+    await expect(direction).toHaveValue("balanced");
+    await expect(result(page)).not.toHaveText("—");
+    await direction.selectOption("surplus");
+    await expect(result(page)).toHaveText("—");
+    await expect(smf).toHaveAccessibleDescription(/SMF için 0 ile 6\.000/);
+    await ptf.fill("7001");
+    await expect(direction).toHaveCount(0);
+});
+
+test("a rejected price does not hide the published day or the other price error", async ({
+    page,
+}) => {
+    await page.goto(guide.path);
+    await fold(page, settings);
+    const ptf = field(page, "Gün öncesi fiyatı (PTF, TL/MWh)");
+    const smf = field(page, "Sistem fiyatı (SMF, TL/MWh)");
+    await ptf.fill("8000");
+    await smf.fill("6500");
+    await expect(assumptions(page)).not.toContainText("fiyat eksik");
+    await expect(instrument(page)).not.toContainText(
+        "Bu günün fiyatı burada yok",
+    );
+    await expect(ptf).toHaveAccessibleDescription(/PTF için 0 ile 4\.500/);
+    await expect(smf).toHaveAccessibleDescription(/SMF için 0 ile 4\.500/);
+});
+
+test("a price ruler with an irregular ceiling has usable keys and exact endpoints", async ({
+    page,
+}) => {
+    for (const [low, high] of [
+        [0, 4510],
+        [1.1, 4510.123456],
+    ] as const) {
+        const { range, step } = priceHandle(low, high);
+        await page.setContent(
+            `<input type="range" min="${range[0]}" max="${range[1]}" step="${step}">`,
+        );
+        const slider = page.getByRole("slider");
+        await slider.press("End");
+        await expect(slider).toHaveValue(String(high));
+        await slider.press("ArrowLeft");
+        expect(high - Number(await slider.inputValue())).toBeGreaterThanOrEqual(
+            1,
+        );
+        await slider.press("Home");
+        await expect(slider).toHaveValue(String(low));
     }
 });

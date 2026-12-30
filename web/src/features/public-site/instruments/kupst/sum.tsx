@@ -10,7 +10,8 @@ import {
 import copy from "@/features/public-site/kupst-calculator.tr.json";
 import { countsConsumption } from "@/features/public-site/kupst-input";
 import { Article } from "../article";
-import { Ruler, priceHandle } from "../ruler";
+import { Ruler } from "../ruler";
+import { priceHandle } from "../money-scale";
 import { useCase } from "./case";
 import { chargeWithoutFloor, type View } from "./model";
 import shared from "../stage.module.css";

@@ -442,6 +442,8 @@ def _classify_hour(
     imb_terms = imb_terms_map.get(prices.direction)
     if imb_terms is None:
         return not_calculated("rate_missing")
+    if not imb_terms.limits.accepts(prices):
+        return not_calculated("price_out_of_range")
     actual = interval.actual_energy_mwh
     plan = interval.planned_energy_mwh
     forecast = interval.forecast_energy_mwh
@@ -460,8 +462,6 @@ def _classify_hour(
     forecast_imb = (
         imbalance_cost(actual, forecast, prices, imb_terms) if forecast is not None else None
     )
-    if plan_imb == "price_out_of_range" or forecast_imb == "price_out_of_range":
-        return not_calculated("price_out_of_range")
     forecast_kupst = (
         deviation_cost(actual, forecast, prices, dev_terms) if forecast is not None else None
     )
@@ -767,7 +767,12 @@ def month_error_cost(
         for comp_day in comparison.days
     )
 
-    if standalone_2027 and any(day.compared_hours > 0 for day in built_days):
+    if standalone_2027 and any(
+        day.compared_hours
+        or "ambiguous_ceiling" in day.not_calculated_by_reason
+        or "price_out_of_range" in day.not_calculated_by_reason
+        for day in built_days
+    ):
         plan_mode: PlanMode = "unpublished_2027"
     elif has_any_plan:
         plan_mode = "paired"

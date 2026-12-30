@@ -18,28 +18,39 @@ def append_limits(
     with transaction.atomic(using=database):
         with schema_editor.connection.cursor() as cursor:
             cursor.execute("LOCK TABLE market_rules_marketdecision IN SHARE ROW EXCLUSIVE MODE")
+        # A valued replacement supersedes its entire chain. A cancellation
+        # only hides its immediate target, restoring that target's predecessor.
+        targets: dict[int, int | None] = dict(
+            decisions.order_by("-pk").values_list("pk", "undoes_id")
+        )
+        active = set(values.values_list("decision_id", flat=True))
+        hidden = set[int]()
+        for pk, target in targets.items():
+            if pk in hidden:
+                continue
+            while target:
+                hidden.add(target)
+                target = targets[target] if pk in active else None
+        active.difference_update(hidden)
         for row in json.loads(Path(__file__).with_name("price_limits.json").read_text()):
             day = date.fromisoformat(row["firstDay"])
             source = row["source"]
             source_id = row["sourceId"]
             # Reversal appends a cancellation. Never replace an operator's decision or correction.
-            previous = (
-                decisions.filter(first_day=day, source_id=source_id, recorded_by=None)
-                .order_by("-pk")
-                .first()
-            )
+            previous = None
             if undo:
-                if not previous or previous.undoes_id or decisions.filter(undoes=previous).exists():
+                previous = decisions.filter(
+                    pk__in=active,
+                    first_day=day,
+                    source_id=source_id,
+                    recorded_by=None,
+                    undoes__isnull=True,
+                ).first()
+                if previous is None:
                     continue
-            elif (
-                values.filter(decision__first_day=day, code__in=row["values"])
-                .exclude(
-                    decision__in=decisions.filter(
-                        source_id=source_id, recorded_by=None, undoes__isnull=False
-                    ).values("undoes_id")
-                )
-                .exists()
-            ):
+            elif values.filter(
+                decision_id__in=active, decision__first_day=day, code__in=row["values"]
+            ).exists():
                 continue
             decision = decisions.create(
                 first_day=day,

@@ -1,3 +1,4 @@
+from collections import Counter
 from collections.abc import Iterator
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
@@ -89,16 +90,17 @@ def _list(entries: list[Entry], today: date) -> dict[str, Any]:
     }
 
 
-def effective_ids(entries: list[Entry]) -> set[int]:
-    return {row.decision.pk for rows in timeline(entries).values() for row in rows}
+def _visible_counts(entries: list[Entry]) -> Counter[int]:
+    return Counter(row.decision.pk for rows in timeline(entries).values() for row in rows)
 
 
 def _history(entries: list[Entry]) -> list[dict[str, Any]]:
-    visible = effective_ids(entries)
+    visible = _visible_counts(entries)
     return [
         {
             "row": e.decision,
             "values": [(_(RULES[k].title), display(k, e)) for k in e.values],
+            "can_update_source": bool(e.values) and visible[e.decision.pk] == len(e.values),
             "can_move": e.decision.pk in visible,
             "can_undo": e.decision.pk in visible and e.decision.recorded_by_id is not None,
         }
@@ -112,7 +114,7 @@ def _replacement(data: dict[str, str], entries: list[Entry], operator: int) -> E
     if moving and "undo" in data:
         return None
     target = data["move"] if moving else data["undo"]
-    shown = effective_ids(entries)
+    shown = _visible_counts(entries)
     found = next(
         (e for e in entries if e.decision.pk in shown and str(e.decision.pk) == target), None
     )
@@ -127,20 +129,21 @@ def _replacement(data: dict[str, str], entries: list[Entry], operator: int) -> E
             return None
         if day == row.first_day:
             return None
-    return Entry(
-        MarketDecision(
-            first_day=day,
-            title=row.title,
-            gazette_url=row.gazette_url,
-            article=row.article,
-            source_id=row.source_id or f"decision{row.pk}",
-            note=row.note,
-            read_on=row.read_on,
-            recorded_by_id=operator,
-            is_final=row.is_final,
-            undoes=row,
-        ),
-        found.values if moving else {},
+    return Entry(_successor(row, day, operator), found.values if moving else {})
+
+
+def _successor(row: MarketDecision, day: date, operator: int) -> MarketDecision:
+    return MarketDecision(
+        first_day=day,
+        title=row.title,
+        gazette_url=row.gazette_url,
+        article=row.article,
+        source_id=row.source_id or f"decision{row.pk}",
+        note=row.note,
+        read_on=row.read_on,
+        recorded_by_id=operator,
+        is_final=row.is_final,
+        undoes=row,
     )
 
 
@@ -158,6 +161,7 @@ def _check(entries: list[Entry], proposal: Entry, today: date) -> dict[str, Any]
     target = proposal.decision.undoes_id
     codes = proposal.values or next(e.values for e in entries if e.decision.pk == target)
     days = _affected_days(proposal)
+    source_only = bool(target and proposal.values and len(days) == 1)
 
     def changes(day: date) -> Iterator[dict[str, Any]]:
         before, after = on_day(old, day), on_day(new, day)
@@ -174,10 +178,13 @@ def _check(entries: list[Entry], proposal: Entry, today: date) -> dict[str, Any]
 
     return {
         "decision": proposal.decision,
-        "moved": bool(target and proposal.values),
+        "source_only": source_only,
+        "moved": bool(target and proposal.values and len(days) > 1),
         "days": [(day, list(changes(day))) for day in days],
         "past": days[0] < today,
-        "effect": preview(
+        "effect": None
+        if source_only
+        else preview(
             on_day(old, days[0]), on_day(new, days[0]), group_of(next(iter(codes))), today
         ),
     }
@@ -277,7 +284,6 @@ class RatesPage:
             return self.save(proposal)
         return self.render(
             "check",
-            source_only="source" in data,
             ticket=signing.dumps((self.operator, data), salt=SALT),
             **_check(self.entries, proposal, self.today),
         )
@@ -291,17 +297,12 @@ class RatesPage:
         return proposal
 
     def source(self, data: dict[str, str]) -> Entry | HttpResponse:
-        lines = timeline(self.entries)
         original = next((e for e in self.entries if str(e.decision.pk) == data["source"]), None)
         if not original:
             return HttpResponseBadRequest()
         row = original.decision
-        values = {
-            code: value
-            for code, value in original.values.items()
-            if original in lines.get(code, [])
-        }
-        if not values:
+        # Replacing a partially superseded decision would revive the overridden values.
+        if not original.values or _visible_counts(self.entries)[row.pk] != len(original.values):
             return self.stale()
         try:
             url = OfficialSourceField(max_length=500).clean(data.get("gazette_url", ""))
@@ -309,19 +310,10 @@ class RatesPage:
             return self.refuse(error.messages[0])
         if row.gazette_url == url:
             return self.stale()
-        return Entry(
-            MarketDecision(
-                first_day=row.first_day,
-                title=row.title,
-                gazette_url=url,
-                article=row.article,
-                note=row.note,
-                is_final=row.is_final,
-                read_on=self.today,
-                recorded_by_id=self.operator,
-            ),
-            values,
-        )
+        replacement = _successor(row, row.first_day, self.operator)
+        replacement.gazette_url = url
+        replacement.read_on = self.today
+        return Entry(replacement, original.values)
 
     def decision(self, data: dict[str, str]) -> Entry | HttpResponse:
         group = data.get("group", "")

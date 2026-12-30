@@ -3,7 +3,8 @@
 import { decimal, energy, energyPrice, percent } from "@/lib/content/figures";
 import { imbalanceOfHour } from "@/lib/imbalance";
 import { Article } from "../article";
-import { Ruler, priceHandle } from "../ruler";
+import { Ruler } from "../ruler";
+import { priceHandle } from "../money-scale";
 import shared from "../stage.module.css";
 import { useCase } from "./case";
 import { amountOf, baseOf, lira } from "./texts";

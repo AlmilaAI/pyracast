@@ -1,4 +1,4 @@
-import { invalidPrice, type PriceLimits } from "@/lib/market-rules";
+import { invalidPrices, type PriceLimits } from "@/lib/market-rules";
 import type { Hour, PlantKind } from "@/lib/kupst";
 import {
     readNumber,
@@ -51,15 +51,12 @@ export function readHour(
         if ("problem" in read) problems[field] = read.problem;
         else hour[field] = read.value;
     }
-    if (!problems.dayAheadPrice && !problems.systemMarginalPrice) {
-        const field = limits
-            ? invalidPrice(hour, limits, balanced)
-            : hour.dayAheadPrice < 0
-              ? "dayAheadPrice"
-              : hour.systemMarginalPrice < 0
-                ? "systemMarginalPrice"
-                : undefined;
-        if (field) problems[field] = "priceOutOfRange";
+    if (limits) {
+        for (const field of invalidPrices(hour, limits, balanced))
+            problems[field] ??= "priceOutOfRange";
+    } else {
+        for (const field of ["dayAheadPrice", "systemMarginalPrice"] as const)
+            if (hour[field] < 0) problems[field] = "priceOutOfRange";
     }
     return Object.keys(problems).length ? { problems } : { hour };
 }

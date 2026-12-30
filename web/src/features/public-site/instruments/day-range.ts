@@ -1,3 +1,4 @@
+import type { PlantKind } from "@/lib/kupst";
 import { formatDay, shiftDay } from "@/lib/format/time";
 import type { MarketRuleBook } from "@/lib/market-rules";
 
@@ -9,17 +10,27 @@ export type DayRange = { start: string; end: string | undefined };
 /** Both charges are settled by the hour until quarter-hour balancing starts, if a day is set for it. */
 export function hourlyDays(
     rules: MarketRuleBook,
-    firstRule: string | readonly string[],
+    required: readonly string[],
 ): DayRange {
     const quarterHour = rules["balancing.quarterHour"]?.[0];
     return {
-        start: (typeof firstRule === "string" ? [firstRule] : firstRule)
+        start: required
             .filter((id) => id !== "balancing.quarterHour")
-            .map((id) => rules[id]![0].validFrom)
+            .flatMap((id) => rules[id]?.[0].validFrom ?? [])
             .sort()
             .at(-1)!,
         end: quarterHour && shiftDay(quarterHour.validFrom, -1),
     };
+}
+
+export function kupstDays(rules: MarketRuleBook, kind: PlantKind) {
+    return hourlyDays(rules, [
+        `kupst.tolerance.${kind}`,
+        `kupst.coefficient.${kind}`,
+        "kupst.priceFloor",
+        "market.priceFloor",
+        "market.priceCeiling",
+    ]);
 }
 
 export function dayProblem(

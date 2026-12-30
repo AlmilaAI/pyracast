@@ -17,7 +17,7 @@ without rebuilding app images, alongside console-owned market rates.
 
 ## Market rates
 
-Confirm dated decisions in **Piyasa oranları** by passkey. Corrections append history, including source updates (Gazette, EPDK or EPİAŞ HTTPS links).
+Confirm dated decisions in **Piyasa oranları** by passkey. Source corrections (Gazette, EPDK or EPİAŞ HTTPS links) preserve history and source IDs. Only decisions with no superseded rates qualify.
 
 - The console owns `kupst.*`, `imbalance.*`, `market.priceFloor`, `market.priceCeiling`,
   `market.balancingPriceCeiling`, `yekdem.solarJ` and `balancing.quarterHour`; `web/src/lib/content/market-file.ts` refuses
@@ -26,7 +26,7 @@ Confirm dated decisions in **Piyasa oranları** by passkey. Corrections append h
   opening the site. The web server reads it without the API; content checks and the watcher
   read `https://pyracast.app/market-rules.json`. Missing files, damaged checksums and unreadable known rates suppress outputs.
   Unknown rates or formulas leave other rates usable on rollback.
-- Set `PYRACAST_MARKET_RULES_DIR` to a local export for current previews. Deploy compatible readers before publication. After reversal republish and verify both delivery boundaries. Retain console support for historical codes.
+- Set `PYRACAST_MARKET_RULES_DIR` to override fresh-install rates in local builds and browser tests. Deploy compatible readers before publication. After reversal republish and verify both delivery boundaries. Retain console support for historical codes.
 
 ## How it works
 
