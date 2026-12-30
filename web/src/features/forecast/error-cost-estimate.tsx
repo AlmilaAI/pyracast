@@ -177,6 +177,7 @@ function ExcludedHoursSection({
         loaded.no_forecast_hours > 0 || loaded.not_calculated_hours > 0;
     if (!hasNonCompared) return null;
 
+    const plan = showPlan ? loaded.no_forecast_plan : null;
     const formatPair = (pair: { imbalance_tl: string; kupst_tl: string }) =>
         t("excluded_amounts", {
             imbalance: formatWholeTl(wholeTl(pair.imbalance_tl), locale),
@@ -190,11 +191,16 @@ function ExcludedHoursSection({
                 {loaded.no_forecast_hours > 0 && (
                     <li>
                         <span>
-                            {t("excluded_no_forecast", {
-                                count: loaded.no_forecast_hours,
-                            })}
+                            {t(
+                                plan
+                                    ? "excluded_plan_only"
+                                    : "excluded_no_forecast",
+                                {
+                                    count: loaded.no_forecast_hours,
+                                },
+                            )}
                         </span>
-                        {showPlan && loaded.no_forecast_plan && (
+                        {plan && (
                             <>
                                 <ScopeNote
                                     basis={loaded.excluded_basis}
@@ -203,7 +209,7 @@ function ExcludedHoursSection({
                                     year={year}
                                 />
                                 <span className="error-cost-num">
-                                    {formatPair(loaded.no_forecast_plan)}
+                                    {formatPair(plan)}
                                 </span>
                             </>
                         )}

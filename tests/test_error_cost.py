@@ -911,10 +911,35 @@ def test_2027_non_final_unpublished_plan_and_2028_quarter_hour(
     assert body_2027["compared_forecast"] is not None
     assert body_2027["compared_difference"] is None
     unpriced = next(row for row in body_2027["days"] if row["date"] == jan2.isoformat())
-    assert unpriced["no_forecast_hours"] > 0
+    assert body_2027["no_forecast_hours"] == unpriced["no_forecast_hours"] == 11
     assert body_2027["no_forecast_plan"] is None
     assert body_2027["excluded_billing"] == []
     assert body_2027["excluded_basis"] == unpriced["excluded_basis"] == "none"
+
+    for language, title, hours, warning in (
+        (
+            "en",
+            "No-forecast hours",
+            "11 hours",
+            "Per-plant plans are not published for this period.",
+        ),
+        ("tr", "Tahmini olmayan saatler", "11 saat", "Bu dönem için plan yay\u0131mlanm\u0131yor."),
+    ):
+        response = read.client.get(
+            read.path("error-cost/export"),
+            {"month": "2027-01"},
+            headers={"Accept-Language": language},
+        )
+        assert response.status_code == 200
+        book = load_workbook(BytesIO(response.content))
+        try:
+            facts = {str(row[0]): row[1] for row in book.worksheets[-1].values}
+            assert warning in str(facts)
+            assert facts.get(title) == hours
+            assert "KGÜP" not in str(facts)
+            assert "Plan only" not in str(facts)
+        finally:
+            book.close()
 
     # Published 2027 plan with incompatible measurement basis must NOT claim unpublished!
     official_day(read, bad_mapping, (jan1 - local_day(0)).days, energy=dict.fromkeys(range(24), 10))

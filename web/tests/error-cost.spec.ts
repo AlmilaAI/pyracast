@@ -262,12 +262,16 @@ test("whole-TL half-up rounding, diffs, negative gains, and month routes", () =>
     ).toEqual({ view: "error-cost", month: "2026-11", day: "2026-11-30" });
 });
 
-async function serveMonth(page: Page, data: ErrorCostOutput) {
+async function serveMonth(
+    page: Page,
+    data: ErrorCostOutput,
+    language: "tr" | "en" = "tr",
+) {
     const plantRow = licensedPlant();
     const account = await mockApi(page);
     await page.route("**/api/session/", (route) =>
         route.fulfill({
-            json: { ...sessionIdentity(account.current), language: "tr" },
+            json: { ...sessionIdentity(account.current), language },
         }),
     );
     await page.route("**/api/tenants/1/regions/11/plants/", (route) =>
@@ -839,7 +843,7 @@ test("excel download, month and day navigation, metric switch, and day edge hour
     await expect(page).not.toHaveURL(/month=2026-10/);
 });
 
-test("error-cost renders unsupported, missing-rate, unpublished 2027, billing, and multi-rate states", async ({
+test("error-cost renders unsupported, missing-rate, billing, and multi-rate states", async ({
     page,
 }) => {
     const account = await mockApi(page);
@@ -865,10 +869,10 @@ test("error-cost renders unsupported, missing-rate, unpublished 2027, billing, a
             start_date: "2026-09-01",
             end_date: "2026-09-30",
             production_basis: "settled",
-            plan_mode: "unpublished_2027",
-            imbalance_not_final_year: 2027,
-            compared_plan: null,
-            compared_difference: null,
+            excluded_basis: "none",
+            excluded_billing: [],
+            no_forecast_hours: 0,
+            no_forecast_plan: null,
             has_fixed_support: true,
             fault_surcharge_segments: [
                 {
@@ -966,15 +970,7 @@ test("error-cost renders unsupported, missing-rate, unpublished 2027, billing, a
                 },
             ],
             days: [
-                makeDay("2026-09-10", {
-                    compared_hours: 0,
-                    no_forecast_hours: 2,
-                    compared_plan: null,
-                    compared_forecast: null,
-                    compared_difference: null,
-                    forecast_calculated_afterwards: false,
-                    hours: [],
-                }),
+                makeDay("2026-09-10"),
                 makeDay("2026-09-11", {
                     compared_hours: 0,
                     not_calculated_hours: 1,
@@ -1183,3 +1179,114 @@ test("a January gap retains the published prices and both hourly deviation charg
         "1.860",
     );
 });
+
+for (const language of ["en", "tr"] as const) {
+    test(`unpublished plan keeps unpriced hours separate in ${language}`, async ({
+        page,
+    }) => {
+        const tr = language === "tr";
+        const first = "2027-01-01";
+        const second = "2027-01-02";
+        const seller = {
+            seller: "self" as const,
+            seller_other: null,
+            from_day: first,
+            to_day: first,
+        };
+        const forecast = { imbalance_tl: "3575.00", kupst_tl: "0.00" };
+        const noPlan = {
+            compared_plan: null,
+            compared_difference: null,
+            no_forecast_plan: null,
+            excluded_basis: "none" as const,
+            forecast_calculated_afterwards: false,
+        };
+        const hours = (day: string) =>
+            Array.from({ length: 11 }, (_, index) => {
+                const compared = day === first;
+                const hour = makeHour(index + 7, {
+                    group: compared ? "compared" : "no_forecast",
+                    planned_energy_mwh: null,
+                    plan_imbalance_tl: null,
+                    plan_kupst_tl: null,
+                    forecast_energy_mwh: compared ? 9.5 : null,
+                    forecast_imbalance_tl: compared ? "325.00" : null,
+                    forecast_kupst_tl: compared ? "0.00" : null,
+                    provisional_production: true,
+                });
+                return {
+                    ...hour,
+                    start: hour.start.replace("2026-11-30", day),
+                    end: hour.end.replace("2026-11-30", day),
+                };
+            });
+        await serveMonth(
+            page,
+            baseErrorCost({
+                ...noPlan,
+                month: "2027-01",
+                start_date: first,
+                end_date: "2027-01-03",
+                month_end: "2027-01-31",
+                evaluated_at: "2027-01-04T10:00:00Z",
+                is_partial_month: true,
+                plan_mode: "unpublished_2027",
+                imbalance_not_final_year: 2027,
+                billing_segments: [{ ...seller, to_day: "2027-01-03" }],
+                compared_billing: [seller],
+                excluded_billing: [],
+                rates_used: [],
+                fault_surcharge_segments: [],
+                compared_days: 1,
+                compared_hours: 11,
+                compared_forecast: forecast,
+                calculated_afterwards_days: 0,
+                no_forecast_hours: 11,
+                days: [
+                    makeDay(first, {
+                        ...noPlan,
+                        compared_basis: "provisional",
+                        compared_hours: 11,
+                        compared_forecast: forecast,
+                        forecast_slot_at: "2026-12-31T05:40:00Z",
+                        hours: hours(first),
+                    }),
+                    makeDay(second, {
+                        ...noPlan,
+                        compared_basis: "none",
+                        compared_hours: 0,
+                        compared_forecast: null,
+                        no_forecast_hours: 11,
+                        forecast_slot_at: null,
+                        hours: hours(second),
+                    }),
+                ],
+            }),
+            language,
+        );
+        await page.goto(errorCostUrl.replace("2026-11", "2027-01"));
+        const warning = tr
+            ? "Bu dönem için plan yayımlanmıyor."
+            : "Per-plant plans are not published for this period.";
+        const excluded = page.locator(".error-cost-excluded-list");
+        const check = async () => {
+            await expect(
+                page.getByText(warning, { exact: false }),
+            ).toBeVisible();
+            await expect
+                .soft(excluded)
+                .toHaveText(
+                    tr ? "Tahminsiz 11 saat" : "11 hours without a forecast",
+                );
+        };
+        await expect(page.locator(".error-cost-card")).toContainText(
+            tr ? "3.575 TL" : "3,575 TL",
+        );
+        await check();
+        await page
+            .getByRole("button", { name: tr ? /2 Ocak/ : /January 2/ })
+            .click();
+        await expect(page.locator(".error-cost-card")).toHaveCount(0);
+        await check();
+    });
+}

@@ -48,6 +48,7 @@ from tests.support.series_reads import (
     official_day,
     official_mapping,
     plan_day_start,
+    retrospective_plan_issue,
 )
 from tests.support.series_reads import series_reads_fixture as series_reads_fixture
 from tests.support.settlement_snapshots import settlement
@@ -430,6 +431,57 @@ def test_opposite_tenth_mwh_differences_count_as_equal(series_reads: SeriesReads
     assert day["forecast_error_average_mwh"] == day["plan_error_average_mwh"] == 0.01
     assert day["lower_error"] is None
     assert answer["lower_error"] is None
+
+
+def test_paired_period_keeps_the_other_days_own_evidence_in_excel(
+    series_reads: SeriesReads,
+) -> None:
+    read = series_reads
+    configuration = read.plant.current_configuration
+    assert configuration is not None
+    conn = meter_source(read.plant, read.system.member)
+    mapping = official_mapping(read, MeasurementBasis.NET_EXPORT)
+    for offset in (-2, -1):
+        settlement(
+            conn,
+            configuration,
+            local_day(offset),
+            source_kind="realtime_generation",
+            identity={"id": 2, "eic": "40X000000000001R", "name": "Plant"},
+        )
+        retrospective_plan_issue(read, offset, time(8, 50), power_mw=5)
+    settlement(conn, configuration, local_day(-1), hours=range(12))
+    official_day(read, mapping, -2, energy=dict.fromkeys(range(24), 7))
+    query = _range_query(-2)
+    answer = read.read("performance", **query)
+    paired, single = answer["days"]
+    assert paired["plan_state"] == "paired"
+    assert single["plan_error_total_mwh"] is None
+    assert answer["compared_days"] == 1
+    assert answer["evidence"] == paired["evidence"]
+    assert paired["evidence"]["provisional"] == "all"
+    assert single["evidence"]["provisional"] == "some"
+    assert (
+        paired["evidence"]["calculated_afterwards_days"]
+        == single["evidence"]["calculated_afterwards_days"]
+        == 1
+    )
+    for language, yes, partial, afterwards in (
+        ("en", "Yes", "Partly provisional", "Calculated afterwards"),
+        ("tr", "Evet", "K\u0131smen geçici üretim", "Sonradan hesapland\u0131"),
+    ):
+        response = read.client.get(
+            read.path("performance/export"), query, headers={"Accept-Language": language}
+        )
+        assert response.status_code == 200
+        book = load_workbook(BytesIO(response.content))
+        try:
+            first, second = list(book.worksheets[0].values)[1:]
+            assert first[-2] == yes
+            assert second[-2] == partial
+            assert first[1] == second[1] == afterwards
+        finally:
+            book.close()
 
 
 @pytest.mark.parametrize(("language", "yes"), [("en", "Yes"), ("tr", "Evet")])

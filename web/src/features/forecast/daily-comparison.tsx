@@ -154,6 +154,13 @@ export function DailyComparison({
         onCloseDay();
     }
 
+    function inSummary(day: ComparisonDayData) {
+        if (data.plan_state === "paired") return day.plan_state === "paired";
+        return (
+            data.forecast_error_total_mwh == null || day.compared_intervals > 0
+        );
+    }
+
     function comparedPart(day: ComparisonDayData) {
         const compared = day.score_intervals ?? day.compared_intervals;
         const total = day.hours.length;
@@ -232,19 +239,23 @@ export function DailyComparison({
                                 const openable = day.hours.length > 0;
                                 const active =
                                     openable && day.date === activeDate;
+                                const summarized = inSummary(day);
                                 const dateCell = (
                                     <>
                                         <ComparisonDate
                                             date={day.date}
                                             includeYear={includeYear}
                                             provisional={
+                                                summarized &&
                                                 data.evidence.provisional ===
-                                                "all"
+                                                    "all"
                                                     ? "none"
                                                     : day.evidence.provisional
                                             }
                                             calculatedAfterwards={
-                                                !allAfterwards &&
+                                                !(
+                                                    summarized && allAfterwards
+                                                ) &&
                                                 day.forecast_calculated_afterwards
                                             }
                                             provisionalForecast={

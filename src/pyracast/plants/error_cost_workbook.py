@@ -387,8 +387,10 @@ def _excluded_about_facts(data: MonthErrorCost) -> list[FactRow]:
         label = ngettext("%(count)d hour", "%(count)d hours", data.no_forecast_hours) % {
             "count": data.no_forecast_hours
         }
-        rows.append(FactRow(_("Plan only without a forecast"), text(label)))
-        if plan := data.no_forecast_plan:
+        plan = data.no_forecast_plan
+        title = _("Plan only without a forecast") if plan is not None else _("No-forecast hours")
+        rows.append(FactRow(title, text(label)))
+        if plan is not None:
             rows.append(
                 FactRow(
                     _("Plan-only basis"), text(_basis_label(cost_basis(data.days, "no_forecast")))
