@@ -32,6 +32,7 @@ from pyracast.error_cost import (
     Direction,
     HourPrices,
     ImbalanceTerms,
+    PriceLimits,
     PriceSteps,
     deviation_cost,
     imbalance_cost,
@@ -143,12 +144,14 @@ INTERIM_NOW = datetime(2026, 11, 10, 10, 0, tzinfo=MARKET_ZONE).astimezone(UTC)
 STEPPED_SHORT = ImbalanceTerms(
     Decimal("0.06"),
     Decimal("0.03"),
-    PriceSteps(Decimal("100"), Decimal("100"), Decimal("4500"), Decimal("1.05")),
+    PriceSteps(Decimal("100"), Decimal("100"), Decimal("1.05")),
+    PriceLimits(Decimal(0), Decimal(4500), Decimal(4500)),
 )
 STEPPED_SURPLUS = ImbalanceTerms(
     Decimal("0.03"),
     Decimal("0.06"),
-    PriceSteps(Decimal("100"), Decimal("100"), Decimal("4500"), Decimal("1.05")),
+    PriceSteps(Decimal("100"), Decimal("100"), Decimal("1.05")),
+    PriceLimits(Decimal(0), Decimal(4500), Decimal(4500)),
 )
 DEV_2026 = DeviationTerms(Decimal("0.08"), Decimal("0.05"), Decimal("750"))
 
@@ -850,6 +853,8 @@ def test_evaluate_paired_costs_exact_money1_math_and_exclusion_buckets() -> None
     expected_fc_kupst = deviation_cost(Decimal("10"), Decimal("11"), hp, DEV_2026)
     expected_plan_imb = imbalance_cost(Decimal("10"), Decimal("13"), hp, STEPPED_SHORT)
     expected_plan_kupst = deviation_cost(Decimal("10"), Decimal("13"), hp, DEV_2026)
+    assert isinstance(expected_fc_imb, Decimal)
+    assert isinstance(expected_plan_imb, Decimal)
     assert summary.forecast is not None
     assert summary.plan is not None
     assert summary.forecast.imbalance_tl == expected_fc_imb.quantize(Decimal("0.01"))
@@ -2582,3 +2587,23 @@ def test_review_regressions_h1_h2_h7_l3_on_real_postgres(
     )
     assert isinstance(future_default, PackRefused)
     assert future_default.refusals[0].code == PackRefusalCode.HOLIDAY_CALENDAR_UNKNOWN
+
+
+@pytest.mark.django_db
+def test_one_ambiguous_shortage_excludes_both_references_from_the_pack() -> None:
+    day = date(2027, 1, 1)
+    hour = _make_hour(day, 9, actual="9", forecast="8", plan="10")
+    result = evaluate_paired_costs(
+        [hour],
+        timezone_name=MARKET_ZONE.key,
+        first_day=day,
+        last_day=day,
+        regime_rows=(),
+        capacity_rows=(),
+        prices={hour.start: MarketHourPrice(Decimal(7500), Decimal(6000), Direction.SURPLUS)},
+    )
+    assert result.priced_hours == 0
+    assert result.unpriced_by_reason == {"ambiguous_ceiling": 1}
+    assert result.forecast is None
+    assert result.plan is None
+    assert result.delta_tl is None

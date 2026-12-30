@@ -118,6 +118,8 @@ _ALLOWED_UNPRICED_REASONS: tuple[str, ...] = (
     "curtailed",
     "grid_outage",
     "missing_direction",
+    "ambiguous_ceiling",
+    "price_out_of_range",
     "missing_price",
     "quarter_hour",
     "rate_missing",

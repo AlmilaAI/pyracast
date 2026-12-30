@@ -7,10 +7,17 @@ export const noon = 12;
 export type DayRange = { start: string; end: string | undefined };
 
 /** Both charges are settled by the hour until quarter-hour balancing starts, if a day is set for it. */
-export function hourlyDays(rules: MarketRuleBook, firstRule: string): DayRange {
+export function hourlyDays(
+    rules: MarketRuleBook,
+    firstRule: string | readonly string[],
+): DayRange {
     const quarterHour = rules["balancing.quarterHour"]?.[0];
     return {
-        start: rules[firstRule]![0].validFrom,
+        start: (typeof firstRule === "string" ? [firstRule] : firstRule)
+            .filter((id) => id !== "balancing.quarterHour")
+            .map((id) => rules[id]![0].validFrom)
+            .sort()
+            .at(-1)!,
         end: quarterHour && shiftDay(quarterHour.validFrom, -1),
     };
 }

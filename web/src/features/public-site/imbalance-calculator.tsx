@@ -1,4 +1,6 @@
 "use client";
+import { PriceSources } from "./price-sources";
+import { priceMessage, priceIssue } from "@/lib/content/price-message";
 
 import { useState } from "react";
 import type { ImbalanceInputs } from "@/lib/content/blocks";
@@ -140,11 +142,17 @@ export function ImbalanceBlock({
     const activeDirection = enabled ? direction : initialHour.direction;
     const activeDay = enabled ? day : initialDay;
     const rules = imbalanceRules(ruleData.rules, activeDirection, activeDay);
-    const read = readImbalanceHour(typed, rules);
+    const read = readImbalanceHour(
+        typed,
+        rules,
+        activeDirection === "balanced",
+    );
     const problems = "problems" in read ? read.problems : {};
     const problemText = (name: ImbalanceField) => {
         const code = problems[name];
         if (!code) return undefined;
+        if (code === "priceOutOfRange" && rules)
+            return priceMessage(name, rules);
         return withFigures(
             copy.problems[code],
             ruleData,
@@ -278,7 +286,10 @@ export function ImbalanceBlock({
                     </p>
                 )}
             </div>
-            {rules && settlement ? (
+            {rules && <PriceSources limits={rules} />}
+            {settlement?.netLoss === null ? (
+                <p role="status">{priceIssue[settlement.pricingCase]}</p>
+            ) : rules && settlement ? (
                 <ImbalanceResult
                     settlement={settlement}
                     rules={rules}

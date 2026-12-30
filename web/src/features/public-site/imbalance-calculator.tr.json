@@ -23,9 +23,9 @@
         "notANumber": "Sayı girin.",
         "dotUnclear": "Nokta binlik mi ondalık mı belli değil. Binlik ayırıcı koymadan, ondalığı virgülle yazın.",
         "negativeSold": "Net alış (sıfırdan küçük satış) bu hesaplayıcının dışındadır.",
-        "priceOutOfRange": "Fiyat {rule:market.priceFloor} ile {rule:market.priceCeiling} arasında olmalıdır."
+        "priceOutOfRange": "Fiyatı kontrol edin."
     },
-    "noRule": "Hesaplayıcı {from:market.priceCeiling} – {before:balancing.quarterHour} arasındaki günleri kapsar. Seçtiğiniz tarih bu aralığın dışında.",
+    "noRule": "Bu gün için saatlik dengesizlik oranları yok. Başka bir gün seçin.",
     "output": {
         "netLoss": "Net dengesizlik kaybı",
         "netLossIndividual": "Grup dışı net kayıp",

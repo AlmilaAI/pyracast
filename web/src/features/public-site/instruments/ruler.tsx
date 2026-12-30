@@ -16,6 +16,7 @@ export type RulerMark = Part & {
     look: "plan" | "stop" | "dot" | "none";
 };
 type Handle = {
+    range?: readonly [number, number];
     at: number;
     name: string;
     step: number;
@@ -23,6 +24,13 @@ type Handle = {
     valueText: string;
     onChange: (value: number) => void;
 };
+
+export function priceHandle(low: number, high: number) {
+    return {
+        range: [low, high] as const,
+        step: (high - low) % 25 === 0 ? 25 : 0.000001,
+    };
+}
 
 const lanes: Lane[] = ["high", "above", "below", "low"];
 const at = (place: number) => ({ "--at": place }) as CSSProperties;
@@ -41,6 +49,7 @@ export function Ruler({
     const scale = linearScale(domain, [0, 100]);
     const place = (value: number) =>
         Math.min(100, Math.max(0, Number(scale(value).toFixed(3))));
+    const [min, max] = handle?.range ?? domain;
     const labels = [
         ...spans.map(({ id, from, to, label }) => ({
             id,
@@ -76,7 +85,16 @@ export function Ruler({
     return (
         <div className={styles.ruler}>
             {lanes.slice(0, 2).map(lane)}
-            <div className={styles.rail} data-slim={!handle}>
+            <div
+                className={styles.rail}
+                data-slim={!handle}
+                style={
+                    {
+                        "--range-start": `${place(min)}%`,
+                        "--range-width": `${place(max) - place(min)}%`,
+                    } as CSSProperties
+                }
+            >
                 {spans.map(({ id, from, to, look }) => (
                     <span
                         key={id}
@@ -106,8 +124,8 @@ export function Ruler({
                     <>
                         <DragRange
                             label={handle.name}
-                            min={domain[0]}
-                            max={domain[1]}
+                            min={min}
+                            max={max}
                             step={handle.step}
                             value={handle.at}
                             valueText={handle.valueText}

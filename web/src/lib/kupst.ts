@@ -1,6 +1,9 @@
 import Decimal from "big.js";
 import {
     ruleOn,
+    priceLimits,
+    invalidPrice,
+    type PriceLimits,
     ruleOnOrAfter,
     type KupstRuleId,
     type MarketRule,
@@ -31,6 +34,7 @@ export type Charge = Hour & {
 };
 
 export type KupstRules = {
+    limits: PriceLimits;
     priceFloor: MarketRule;
     tolerance: MarketRule;
     coefficient: MarketRule;
@@ -54,8 +58,9 @@ export function kupstRules(
     const tolerance = ruleOn(rules, `kupst.tolerance.${kind}`, day);
     const coefficient = ruleOn(rules, coefficientId(kind, manyFaults), day);
     const hourly = !ruleOn(rules, "balancing.quarterHour", day);
-    return priceFloor && tolerance && coefficient && hourly
-        ? { priceFloor, tolerance, coefficient }
+    const limits = priceLimits(rules, day);
+    return limits && priceFloor && tolerance && coefficient && hourly
+        ? { priceFloor, tolerance, coefficient, limits }
         : undefined;
 }
 
@@ -95,7 +100,7 @@ export function kupstExample(
     const plant = inputs?.plant ?? "licensed";
     const hour = inputs?.hour ?? exampleHour;
     const selected = kupstRules(rules, plant, false, day);
-    if (!selected) return null;
+    if (!selected || invalidPrice(hour, selected.limits)) return null;
     const { priceFloor } = selected;
     return {
         rules: selected,

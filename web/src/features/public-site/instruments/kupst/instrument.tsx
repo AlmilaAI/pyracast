@@ -31,11 +31,7 @@ export function KupstFrame({
 }: InstrumentProps & { children: ReactNode }) {
     return (
         <CaseProvider
-            book={selectRules(rules, [
-                ...kupstCalculatorRuleIds,
-                "market.priceFloor",
-                "market.priceCeiling",
-            ])}
+            book={selectRules(rules, kupstCalculatorRuleIds)}
             day={sampleDay}
             prices={marketHours(sampleDay)}
         >
@@ -76,6 +72,7 @@ function TwoCharges({ ruleData: { rules } }: InstrumentProps) {
         { ...hour, soldMwh: hour.planMwh, inGroup: false },
         settlement,
     );
+    if (netLoss === null) return null;
     const link = imbalanceFields({
         day,
         picked: market.hour,

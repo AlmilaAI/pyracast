@@ -1,3 +1,6 @@
+import { createHash } from "node:crypto";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
 import {
@@ -8,10 +11,34 @@ import {
 import { partIdentity } from "./testing/merge-coverage";
 import { coverageRun, serverOrigin, webServer } from "./tests/support/server";
 
-process.env.PYRACAST_MARKET_RULES_DIR ??= path.resolve(
-    __dirname,
-    "../src/pyracast/market_rules/migrations",
-);
+// Exercise the complete register on a fresh install, including append-only migrations.
+if (!process.env.PYRACAST_MARKET_RULES_DIR) {
+    const dir = mkdtempSync(path.join(tmpdir(), "market-rules-"));
+    process.on("exit", () => rmSync(dir, { recursive: true, force: true }));
+    const load = (name: string) =>
+        JSON.parse(
+            readFileSync(
+                path.resolve(
+                    __dirname,
+                    "../src/pyracast/market_rules/migrations",
+                    name,
+                ),
+                "utf8",
+            ),
+        );
+    const decisions = [
+        ...load("TR.json").decisions,
+        ...load("price_limits.json"),
+    ];
+    const checksum = createHash("sha256")
+        .update(JSON.stringify(decisions))
+        .digest("hex");
+    writeFileSync(
+        path.join(dir, "TR.json"),
+        JSON.stringify({ revision: decisions.length, decisions, checksum }),
+    );
+    process.env.PYRACAST_MARKET_RULES_DIR = dir;
+}
 
 // bundle.json is never committed; compile it once in the coordinator process before workers load specs.
 if (!process.env.PYRACAST_CONTENT_DIR && !process.env.TEST_WORKER_INDEX) {

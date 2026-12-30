@@ -73,6 +73,24 @@ class RateField(forms.CharField):
         return amount / 100 if self.rule.unit == "ratio" else amount
 
 
+class OfficialSourceField(forms.URLField):
+    def clean(self, value: Any) -> str:
+        url = str(super().clean(value))
+        if not str(value).strip().startswith("https://"):
+            raise ValidationError(_("Enter a valid URL."))
+        parsed = urlsplit(url)
+        if (
+            parsed.scheme != "https"
+            or parsed.netloc.removeprefix("www.")
+            not in {"resmigazete.gov.tr", "epdk.gov.tr", "epias.com.tr"}
+            or parsed.path in {"", "/"}
+        ):
+            raise ValidationError(
+                _("Paste an HTTPS decision link from the Official Gazette, EPDK or EPİAŞ.")
+            )
+        return url
+
+
 class DecisionForm(forms.Form):
     revision = forms.IntegerField(widget=forms.HiddenInput)
     first_day = forms.DateField(
@@ -80,7 +98,7 @@ class DecisionForm(forms.Form):
         widget=forms.DateInput(format="%Y-%m-%d", attrs={"type": "date"}),
     )
     title = forms.CharField(label=gettext_lazy("Decision title and number"), max_length=240)
-    gazette_url = forms.URLField(label=gettext_lazy("Official Gazette link"), max_length=500)
+    gazette_url = OfficialSourceField(label=gettext_lazy("Official source link"), max_length=500)
     article = forms.CharField(label=gettext_lazy("Article"), max_length=200)
     final = forms.ChoiceField(
         label=gettext_lazy("Is it final?"),
@@ -120,17 +138,6 @@ class DecisionForm(forms.Form):
             self.rows.append(
                 (code, self[code], unit, display(code, current.get(code)), self["end_" + code])
             )
-
-    def clean_gazette_url(self) -> str:
-        url = str(self.cleaned_data["gazette_url"])
-        parsed = urlsplit(url)
-        if (
-            parsed.scheme != "https"
-            or parsed.netloc not in {"www.resmigazete.gov.tr", "resmigazete.gov.tr"}
-            or parsed.path in {"", "/"}
-        ):
-            raise ValidationError(_("Paste the decision link from resmigazete.gov.tr."))
-        return url
 
     def clean(self) -> dict[str, Any]:
         data = super().clean() or {}

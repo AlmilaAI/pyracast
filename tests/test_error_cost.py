@@ -21,6 +21,7 @@ from pyracast.error_cost import (
     Direction,
     HourPrices,
     ImbalanceTerms,
+    PriceLimits,
     PriceSteps,
     deviation_cost,
     imbalance_cost,
@@ -75,19 +76,24 @@ pytestmark = pytest.mark.django_db(transaction=True)
 STEPPED_2026_SHORT = ImbalanceTerms(
     Decimal("0.06"),
     Decimal("0.03"),
-    PriceSteps(Decimal("100"), Decimal("100"), Decimal("4500"), Decimal("1.05")),
+    PriceSteps(Decimal("100"), Decimal("100"), Decimal("1.05")),
+    PriceLimits(Decimal(0), Decimal(4500), Decimal(4500)),
 )
 STEPPED_2026_SURPLUS = ImbalanceTerms(
     Decimal("0.03"),
     Decimal("0.06"),
-    PriceSteps(Decimal("100"), Decimal("100"), Decimal("4500"), Decimal("1.05")),
+    PriceSteps(Decimal("100"), Decimal("100"), Decimal("1.05")),
+    PriceLimits(Decimal(0), Decimal(4500), Decimal(4500)),
 )
 STEPPED_2026_BALANCED = ImbalanceTerms(
     Decimal("0.03"),
     Decimal("0.03"),
-    PriceSteps(Decimal("100"), Decimal("100"), Decimal("4500"), Decimal("1.05")),
+    PriceSteps(Decimal("100"), Decimal("100"), Decimal("1.05")),
+    PriceLimits(Decimal(0), Decimal(4500), Decimal(4500)),
 )
-PLAIN_2025 = ImbalanceTerms(Decimal("0.03"), Decimal("0.03"), None)
+PLAIN_2025 = ImbalanceTerms(
+    Decimal("0.03"), Decimal("0.03"), None, PriceLimits(Decimal(0), Decimal(3400), Decimal(3400))
+)
 DEV_2026 = DeviationTerms(Decimal("0.08"), Decimal("0.05"), Decimal("750"))
 DEV_2025 = DeviationTerms(Decimal("0.10"), Decimal("0.03"), Decimal("750"))
 
@@ -293,8 +299,17 @@ def _seed_day_data(
         ("9", "8", "2000", "1500", Direction.SURPLUS, PLAIN_2025, DEV_2025, "545", "12"),
         # cases.json 2025-zero-price: plain -> imb 0, dev 4.5
         ("9", "8", "0", "0", Direction.SURPLUS, PLAIN_2025, DEV_2025, "0", "4.5"),
-        # Negative imbalance cost (gain) when price is negative
-        ("7", "8", "-100", "-100", Direction.BALANCED, PLAIN_2025, DEV_2025, "-3", "4.5"),
+        (
+            "7",
+            "8",
+            "-100",
+            "-100",
+            Direction.BALANCED,
+            PLAIN_2025,
+            DEV_2025,
+            "price_out_of_range",
+            "4.5",
+        ),
     ],
 )
 def test_pure_error_cost_formulas_match_law_cases(
@@ -309,7 +324,9 @@ def test_pure_error_cost_formulas_match_law_cases(
     exp_kupst: str,
 ) -> None:
     prices = HourPrices(Decimal(ptf), Decimal(smf), direction)
-    assert imbalance_cost(Decimal(output), Decimal(ref), prices, terms) == Decimal(exp_imb)
+    assert imbalance_cost(Decimal(output), Decimal(ref), prices, terms) == (
+        exp_imb if exp_imb == "price_out_of_range" else Decimal(exp_imb)
+    )
     assert deviation_cost(Decimal(output), Decimal(ref), prices, dev_terms) == Decimal(exp_kupst)
 
 

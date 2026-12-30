@@ -1,3 +1,4 @@
+import { invalidPrice, type PriceLimits } from "@/lib/market-rules";
 import type { Hour, PlantKind } from "@/lib/kupst";
 import {
     readNumber,
@@ -17,6 +18,7 @@ export type HourText = Record<HourField, string>;
 
 export type InputProblem =
     | NumberProblem
+    | "priceOutOfRange"
     | "negativePlan"
     | "negativeProduction"
     | "fourColumns"
@@ -39,6 +41,8 @@ function readField(field: HourField, text: string, kind: PlantKind): Read {
 export function readHour(
     text: HourText,
     kind: PlantKind,
+    limits?: PriceLimits,
+    balanced = false,
 ): { hour: Hour } | { problems: Partial<Record<HourField, InputProblem>> } {
     const problems: Partial<Record<HourField, InputProblem>> = {};
     const hour = {} as Hour;
@@ -46,6 +50,16 @@ export function readHour(
         const read = readField(field, text[field], kind);
         if ("problem" in read) problems[field] = read.problem;
         else hour[field] = read.value;
+    }
+    if (!problems.dayAheadPrice && !problems.systemMarginalPrice) {
+        const field = limits
+            ? invalidPrice(hour, limits, balanced)
+            : hour.dayAheadPrice < 0
+              ? "dayAheadPrice"
+              : hour.systemMarginalPrice < 0
+                ? "systemMarginalPrice"
+                : undefined;
+        if (field) problems[field] = "priceOutOfRange";
     }
     return Object.keys(problems).length ? { problems } : { hour };
 }
@@ -73,15 +87,16 @@ export function dayRows(text: string) {
         .map(cellsOf);
 }
 
-export function readDay(text: string, kind: PlantKind) {
-    return readRows(dayRows(text), kind, 4);
+export function readDay(text: string, kind: PlantKind, limits?: PriceLimits) {
+    return readRows(dayRows(text), kind, 4, limits);
 }
 
 export function readRows(
     lines: string[][],
     kind: PlantKind,
     width: 2 | 4,
-): { hours: Hour[] } | { problem: InputProblem; row?: number } {
+    limits?: PriceLimits,
+): { hours: Hour[] } | { problem: InputProblem; row?: number; field?: string } {
     const rows =
         width === 4 && lines[0] && isHeaderRow(lines[0])
             ? lines.slice(1)
@@ -101,10 +116,14 @@ export function readRows(
         const read = readHour(
             { planMwh, producedMwh, dayAheadPrice, systemMarginalPrice },
             kind,
+            width === 4 ? limits : undefined,
         );
         if ("problems" in read)
             return {
                 problem: Object.values(read.problems)[0]!,
+                ...(Object.values(read.problems)[0] === "priceOutOfRange"
+                    ? { field: Object.keys(read.problems)[0] }
+                    : {}),
                 row: index + 1,
             };
         hours.push(read.hour);

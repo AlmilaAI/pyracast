@@ -28,7 +28,13 @@ from pyracast.market_rules.register import (
     timeline,
     valid_prices,
 )
-from pyracast.platform_admin.rate_forms import GROUPS, DecisionForm, display, group_of
+from pyracast.platform_admin.rate_forms import (
+    GROUPS,
+    DecisionForm,
+    OfficialSourceField,
+    display,
+    group_of,
+)
 
 if TYPE_CHECKING:
     from pyracast.platform_admin.site import PlatformAdminSite
@@ -259,14 +265,19 @@ class RatesPage:
             return self.write(group, self.form(group, initial=initial))
         if data.get("revision") != str(self.latest):
             return self.stale()
-        read = self.replacement if "undo" in data or "move" in data else self.decision
-        proposal = read(data)
+        if "source" in data:
+            proposal = self.source(data)
+        elif "undo" in data or "move" in data:
+            proposal = self.replacement(data)
+        else:
+            proposal = self.decision(data)
         if isinstance(proposal, HttpResponse):
             return proposal
         if ticket:
             return self.save(proposal)
         return self.render(
             "check",
+            source_only="source" in data,
             ticket=signing.dumps((self.operator, data), salt=SALT),
             **_check(self.entries, proposal, self.today),
         )
@@ -278,6 +289,39 @@ class RatesPage:
         if not valid_prices([proposal, *self.entries]):
             return self.refuse(_("The ceiling must exceed the minimum price."))
         return proposal
+
+    def source(self, data: dict[str, str]) -> Entry | HttpResponse:
+        lines = timeline(self.entries)
+        original = next((e for e in self.entries if str(e.decision.pk) == data["source"]), None)
+        if not original:
+            return HttpResponseBadRequest()
+        row = original.decision
+        values = {
+            code: value
+            for code, value in original.values.items()
+            if original in lines.get(code, [])
+        }
+        if not values:
+            return self.stale()
+        try:
+            url = OfficialSourceField(max_length=500).clean(data.get("gazette_url", ""))
+        except forms.ValidationError as error:
+            return self.refuse(error.messages[0])
+        if row.gazette_url == url:
+            return self.stale()
+        return Entry(
+            MarketDecision(
+                first_day=row.first_day,
+                title=row.title,
+                gazette_url=url,
+                article=row.article,
+                note=row.note,
+                is_final=row.is_final,
+                read_on=self.today,
+                recorded_by_id=self.operator,
+            ),
+            values,
+        )
 
     def decision(self, data: dict[str, str]) -> Entry | HttpResponse:
         group = data.get("group", "")

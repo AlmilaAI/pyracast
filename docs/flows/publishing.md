@@ -17,20 +17,16 @@ without rebuilding app images, alongside console-owned market rates.
 
 ## Market rates
 
-Console operators enter dated decisions in **Piyasa oranları** and confirm with a passkey;
-corrections append decisions and never overwrite history.
+Confirm dated decisions in **Piyasa oranları** by passkey. Corrections append history, including source updates (Gazette, EPDK or EPİAŞ HTTPS links).
 
 - The console owns `kupst.*`, `imbalance.*`, `market.priceFloor`, `market.priceCeiling`,
-  `yekdem.solarJ` and `balancing.quarterHour`; `web/src/lib/content/market-file.ts` refuses
+  `market.balancingPriceCeiling`, `yekdem.solarJ` and `balancing.quarterHour`; `web/src/lib/content/market-file.ts` refuses
   them in `content/rules/TR/rules.json`.
 - The dispatcher writes `TR.json` after each decision; releases and restores write it before
   opening the site. The web server reads it without the API; content checks and the watcher
-  read `https://pyracast.app/market-rules.json`. A missing or damaged file hides affected
-  outputs rather than showing stale numbers. A rate or formula the running web
-  version does not know is left out and the others stay, so a release can be rolled back after a
-  new kind of rate. A known rate that cannot be read refuses the file.
-- Local previews need `PYRACAST_MARKET_RULES_DIR` set to the absolute path of
-  `src/pyracast/market_rules/migrations` or a local export.
+  read `https://pyracast.app/market-rules.json`. Missing files, damaged checksums and unreadable known rates suppress outputs.
+  Unknown rates or formulas leave other rates usable on rollback.
+- Set `PYRACAST_MARKET_RULES_DIR` to a local export for current previews. Deploy compatible readers before publication. After reversal republish and verify both delivery boundaries. Retain console support for historical codes.
 
 ## How it works
 

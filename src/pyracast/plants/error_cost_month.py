@@ -53,6 +53,8 @@ type NotCalculatedReason = Literal[
     "missing_output",
     "missing_plan",
     "missing_price",
+    "ambiguous_ceiling",
+    "price_out_of_range",
 ]
 type PlanMode = Literal["paired", "no_plan", "unpublished_2027"]
 type ProductionBasis = Literal["settled", "provisional", "none"]
@@ -66,6 +68,8 @@ NOT_CALCULATED_REASONS: tuple[NotCalculatedReason, ...] = (
     "missing_output",
     "missing_plan",
     "missing_price",
+    "ambiguous_ceiling",
+    "price_out_of_range",
 )
 
 
@@ -392,7 +396,11 @@ def _classify_hour(
     smf = market_price.balancing if market_price is not None else None
     direction = market_price.direction if market_price is not None else None
 
-    def not_calculated(reason: NotCalculatedReason) -> HourErrorCost:
+    def not_calculated(
+        reason: NotCalculatedReason,
+        plan_dev: Decimal | None = None,
+        forecast_dev: Decimal | None = None,
+    ) -> HourErrorCost:
         return HourErrorCost(
             start=start_utc,
             end=end_utc,
@@ -406,9 +414,9 @@ def _classify_hour(
             smf=smf,
             direction=direction,
             plan_imbalance_tl=None,
-            plan_kupst_tl=None,
+            plan_kupst_tl=plan_dev,
             forecast_imbalance_tl=None,
-            forecast_kupst_tl=None,
+            forecast_kupst_tl=forecast_dev,
             provisional_production=interval.provisional_production,
             settled_production=interval.settled_production,
         )
@@ -449,34 +457,21 @@ def _classify_hour(
         else None
     )
 
-    if forecast is None:
-        return HourErrorCost(
-            start=start_utc,
-            end=end_utc,
-            outage=interval.outage,
-            group="no_forecast",
-            reason=None,
-            actual_mwh=actual,
-            plan_mwh=plan,
-            forecast_mwh=None,
-            ptf=ptf,
-            smf=smf,
-            direction=direction,
-            plan_imbalance_tl=plan_imb,
-            plan_kupst_tl=plan_kupst,
-            forecast_imbalance_tl=None,
-            forecast_kupst_tl=None,
-            provisional_production=interval.provisional_production,
-            settled_production=interval.settled_production,
-        )
-
-    forecast_imb = imbalance_cost(actual, forecast, prices, imb_terms)
-    forecast_kupst = deviation_cost(actual, forecast, prices, dev_terms)
+    forecast_imb = (
+        imbalance_cost(actual, forecast, prices, imb_terms) if forecast is not None else None
+    )
+    if plan_imb == "price_out_of_range" or forecast_imb == "price_out_of_range":
+        return not_calculated("price_out_of_range")
+    forecast_kupst = (
+        deviation_cost(actual, forecast, prices, dev_terms) if forecast is not None else None
+    )
+    if isinstance(plan_imb, str) or isinstance(forecast_imb, str):
+        return not_calculated("ambiguous_ceiling", plan_kupst, forecast_kupst)
     return HourErrorCost(
         start=start_utc,
         end=end_utc,
         outage=interval.outage,
-        group="compared",
+        group="no_forecast" if forecast is None else "compared",
         reason=None,
         actual_mwh=actual,
         plan_mwh=plan,
