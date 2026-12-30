@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
 import { expect, test } from "@playwright/test";
 import { marketRates } from "@/lib/content/market-file";
 import { ruleOn } from "@/lib/market-rules";
@@ -55,31 +56,55 @@ test("a rate of a newer release leaves the known rates in place", () => {
     );
 });
 
-test("a rate that cannot be read ends on its first day, the others go on", () => {
-    const unreadable: Values = {
-        "imbalance.formula": ["later", "choice"],
-        "market.priceCeiling": ["7500", "EUR/MWh"],
-        "market.priceFloor": ["1.000,00", "TL/MWh"],
-        "imbalance.k.deficit": ["6", "ratio"],
-    };
+test("an unknown formula ends the known one, the other rates go on", () => {
     const rates = marketRates(
         file(
-            decision("2026-01-01", {
-                ...known,
-                "market.priceFloor": ["0", "TL/MWh"],
-                "imbalance.k.deficit": ["0.06", "ratio"],
-                "imbalance.l.deficit": ["0.03", "ratio"],
+            decision("2026-01-01", known),
+            decision("2028-01-01", {
+                "imbalance.formula": ["later", "choice"],
             }),
-            decision("2028-01-01", unreadable),
         ),
     );
 
-    for (const code of Object.keys(unreadable)) {
-        expect(ruleOn(rates, code, "2027-12-31"), code).toBeDefined();
-        expect(ruleOn(rates, code, "2028-01-01"), code).toBeUndefined();
-    }
-    expect(ruleOn(rates, "imbalance.l.deficit", "2028-01-01")?.value).toBe(
-        0.03,
+    expect(ruleOn(rates, "imbalance.formula", "2027-12-31")?.formula).toBe(
+        "stepped",
+    );
+    expect(ruleOn(rates, "imbalance.formula", "2028-01-01")).toBeUndefined();
+    expect(ruleOn(rates, "market.priceCeiling", "2028-01-01")?.value).toBe(
+        4500,
+    );
+});
+
+test("a known rate that cannot be read refuses the file", () => {
+    const refused: [Values, string][] = [
+        [{ "balancing.quarterHour": ["15", "min"] }, "Invalid unit"],
+        [{ "kupst.coefficient.licensed": ["5", "percent"] }, "Invalid unit"],
+        [{ "imbalance.k.deficit": ["6", "count"] }, "Invalid unit"],
+        [{ "imbalance.formula": ["stepped", "count"] }, "Invalid unit"],
+        [{ "imbalance.k.deficit": ["6", "ratio"] }, "Invalid rate"],
+        [{ "market.priceCeiling": ["7.500,00", "TL/MWh"] }, "Invalid rate"],
+    ];
+    for (const [values, reason] of refused)
+        expect(
+            () =>
+                marketRates(
+                    file(
+                        decision("2026-01-01", known),
+                        decision("2027-01-01", values),
+                    ),
+                ),
+            JSON.stringify(values),
+        ).toThrow(reason);
+});
+
+test("every rate of the register's own file is known", () => {
+    const seed = JSON.parse(
+        readFileSync("../src/pyracast/market_rules/migrations/TR.json", "utf8"),
+    ) as ReturnType<typeof file>;
+    const codes = seed.decisions.flatMap(({ values }) => Object.keys(values));
+
+    expect(Object.keys(marketRates(seed)).sort()).toEqual(
+        [...new Set(codes)].sort(),
     );
 });
 

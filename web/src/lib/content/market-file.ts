@@ -15,7 +15,40 @@ export const isRate = (code: string) =>
         code,
     );
 
-const units = ["ratio", "count", "minutes", "TL/MWh"] as const;
+// Every rate this version calculates with, with its unit in src/pyracast/market_rules/catalog.py.
+const knownRates = new Map<string, MarketRule["unit"] | "choice">([
+    ["imbalance.formula", "choice"],
+    ["imbalance.lowPriceThreshold", "TL/MWh"],
+    ["imbalance.lowPriceBase", "TL/MWh"],
+    ["imbalance.ceilingStep", "ratio"],
+    ["imbalance.groupLimit", "ratio"],
+    ["imbalance.k.deficit", "ratio"],
+    ["imbalance.l.deficit", "ratio"],
+    ["imbalance.k.surplus", "ratio"],
+    ["imbalance.l.surplus", "ratio"],
+    ["imbalance.k.balanced", "ratio"],
+    ["imbalance.l.balanced", "ratio"],
+    ["market.priceFloor", "TL/MWh"],
+    ["market.priceCeiling", "TL/MWh"],
+    ["yekdem.solarJ", "ratio"],
+    ["balancing.quarterHour", "minutes"],
+    ["kupst.priceFloor", "TL/MWh"],
+    ["kupst.tolerance.licensed", "ratio"],
+    ["kupst.coefficient.licensed", "ratio"],
+    ["kupst.manyFaults", "count"],
+    ["kupst.coefficient.licensedManyFaults", "ratio"],
+    ["kupst.tolerance.storage", "ratio"],
+    ["kupst.coefficient.storage", "ratio"],
+    ["kupst.tolerance.unlicensedTransmission", "ratio"],
+    ["kupst.coefficient.unlicensedTransmission", "ratio"],
+    ["kupst.tolerance.unlicensedDistribution", "ratio"],
+    ["kupst.coefficient.unlicensedDistribution", "ratio"],
+    ["kupst.coefficient.aggregatorGroup", "ratio"],
+    ["kupst.tolerance.wind", "ratio"],
+    ["kupst.tolerance.consumptionOfCategories", "ratio"],
+    ["kupst.tolerance.otherConsumption", "ratio"],
+    ["kupst.coefficient.consumption", "ratio"],
+]);
 
 const day = z.string().refine(isIsoDay);
 const decision = z.object({
@@ -36,30 +69,29 @@ const snapshot = z.object({
     decisions: z.array(decision).min(1),
 });
 
-type Meaning = Pick<MarketRule, "formula" | "unit" | "value">;
-
-function meaning(code: string, raw: string | null, unit: string) {
-    if (raw === null) return null;
-    if (code === "imbalance.formula")
-        return unit === "choice" && (raw === "plain" || raw === "stepped")
-            ? ({
-                  formula: raw,
-                  value: raw === "plain" ? 0 : 1,
-                  unit: "count",
-              } satisfies Meaning)
-            : null;
-    const known = units.find((name) => name === unit);
-    if (
-        !known ||
-        !/^\d{1,8}(?:\.\d{1,6})?$/.test(raw) ||
-        (known === "ratio" && Number(raw) > 1)
-    )
+function meaning(
+    code: string,
+    raw: string,
+    printed: string,
+): Pick<MarketRule, "formula" | "unit" | "value"> | null {
+    const unit = knownRates.get(code);
+    if (!unit || unit !== printed) throw new Error("Invalid unit");
+    if (unit === "choice") {
+        if (raw === "plain") return { formula: raw, value: 0, unit: "count" };
+        if (raw === "stepped") return { formula: raw, value: 1, unit: "count" };
         return null;
-    return { value: Number(raw), unit: known } satisfies Meaning;
+    }
+    if (
+        !/^\d{1,8}(?:\.\d{1,6})?$/.test(raw) ||
+        (unit === "ratio" && Number(raw) > 1)
+    )
+        throw new Error("Invalid rate");
+    return { value: Number(raw), unit };
 }
 
-// The file can come from a newer release. What this one cannot read ends that rate alone from its
-// first day: the other rates stay, and the older value is never used in its place.
+// The file can come from a newer release. A rate this one does not know is skipped, a formula it does
+// not know ends the known one. A known rate that cannot be read refuses the file: without it an
+// amount could be wrong instead of missing.
 export function marketRates(input: unknown): MarketRuleBook {
     const { decisions, checksum } = snapshot.parse(input);
     if (
@@ -78,11 +110,11 @@ export function marketRates(input: unknown): MarketRuleBook {
         values,
     } of decisions) {
         for (const [code, [raw, unit]] of Object.entries(values)) {
-            if (!isRate(code)) continue;
+            if (!knownRates.has(code)) continue;
             const dates =
                 lines.get(code) ?? new Map<string, MarketRule | null>();
             lines.set(code, dates);
-            const read = meaning(code, raw, unit);
+            const read = raw === null ? null : meaning(code, raw, unit);
             dates.set(
                 firstDay,
                 read && {
