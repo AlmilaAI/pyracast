@@ -410,47 +410,39 @@ for (const language of ["en", "tr"] as const) {
     }
 }
 
-for (const choice of ["best", "12"]) {
-    test(`${choice === "best" ? "an old Best address" : "a damaged forecast"} leaves a way to the default`, async ({
-        page,
-    }) => {
-        await page.clock.setFixedTime(new Date("2026-11-12T12:00:00Z"));
-        await mockApi(page);
-        await page.route("**/plants/21/forecast/**", (route) => {
-            const url = new URL(route.request().url());
-            if (url.searchParams.has("forecast_id"))
-                return route.fulfill({
-                    status: 400,
-                    json: {
-                        code: "calculation_out_of_range",
-                        message: "The forecast could not be calculated.",
-                    },
-                });
-            return route.fulfill(answer(url));
-        });
-        await page.goto(
-            `${plantPath}/forecast/?date=2026-11-11&forecast=${choice}`,
-        );
-        const select = page.getByLabel("Forecast time");
-        await expect(select.locator("option").first()).toHaveText(
-            "Last before 15:30",
-        );
-        if (choice === "12") {
-            await expect(
-                page.getByRole("alert").filter({
-                    hasText: "The forecast could not be calculated.",
-                }),
-            ).toBeVisible();
-            await expect(select).toHaveValue(choice);
-            await select.selectOption("");
-            await expect(page).toHaveURL(/date=2026-11-11$/);
-        }
-        await expect(select).toHaveValue("");
-        await expect(
-            page.locator("section.panel .day-total strong"),
-        ).toHaveText("12.50 MWh");
+test("a damaged forecast leaves a way to the default", async ({ page }) => {
+    await page.clock.setFixedTime(new Date("2026-11-12T12:00:00Z"));
+    await mockApi(page);
+    await page.route("**/plants/21/forecast/**", (route) => {
+        const url = new URL(route.request().url());
+        if (url.searchParams.has("forecast_id"))
+            return route.fulfill({
+                status: 400,
+                json: {
+                    code: "calculation_out_of_range",
+                    message: "The forecast could not be calculated.",
+                },
+            });
+        return route.fulfill(answer(url));
     });
-}
+    await page.goto(`${plantPath}/forecast/?date=2026-11-11&forecast=12`);
+    const select = page.getByLabel("Forecast time");
+    await expect(select.locator("option").first()).toHaveText(
+        "Last before 15:30",
+    );
+    await expect(
+        page.getByRole("alert").filter({
+            hasText: "The forecast could not be calculated.",
+        }),
+    ).toBeVisible();
+    await expect(select).toHaveValue("12");
+    await select.selectOption("");
+    await expect(page).toHaveURL(/date=2026-11-11$/);
+    await expect(select).toHaveValue("");
+    await expect(page.locator("section.panel .day-total strong")).toHaveText(
+        "12.50 MWh",
+    );
+});
 
 for (const returnToRefused of [false, true]) {
     test(

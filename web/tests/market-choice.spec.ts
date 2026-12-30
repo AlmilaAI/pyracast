@@ -125,30 +125,18 @@ for (const language of ["en", "tr"] as const) {
         ["plan", "intraday"],
         ["sale", "plan", "intraday"],
     ] as Gate[][]) {
-        test(`the reader picks one of ${gates.length} market decisions in ${language}`, async ({
-            page,
-        }) => {
-            const copy = words[language];
-            const label = (gate: Gate) =>
-                gate === "plan" && !gates.includes("sale")
-                    ? copy.joint
-                    : copy.buttons[gate];
-            const requests = await mockHourlyComparison(
+        const copy = words[language];
+        const label = (gate: Gate) =>
+            gate === "plan" && !gates.includes("sale")
+                ? copy.joint
+                : copy.buttons[gate];
+        for (const width of [320, 390, 1440])
+            test(`the reader picks one of ${gates.length} market decisions in ${language} at ${width} px`, async ({
                 page,
-                language,
-                "viewer",
-                (query) => marketDay(query, gates),
-            );
-            const exports: string[] = [];
-            await page.route("**/plants/21/performance/export/**", (route) => {
-                exports.push(new URL(route.request().url()).search);
-                return route.fulfill({
-                    contentType:
-                        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-                    body: "comparison-workbook",
-                });
-            });
-            for (const width of [320, 390, 1440]) {
+            }) => {
+                await mockHourlyComparison(page, language, "viewer", (query) =>
+                    marketDay(query, gates),
+                );
                 await page.setViewportSize({ width, height: 844 });
                 await page.goto(address + day);
                 const group = page.getByRole("group", {
@@ -211,7 +199,27 @@ for (const language of ["en", "tr"] as const) {
                                 node.clientHeight >= 43,
                         ),
                     ).toBe(true);
-            }
+            });
+
+        test(`the file and another period keep one of ${gates.length} market decisions in ${language}`, async ({
+            page,
+        }) => {
+            const requests = await mockHourlyComparison(
+                page,
+                language,
+                "viewer",
+                (query) => marketDay(query, gates),
+            );
+            const exports: string[] = [];
+            await page.route("**/plants/21/performance/export/**", (route) => {
+                exports.push(new URL(route.request().url()).search);
+                return route.fulfill({
+                    contentType:
+                        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                    body: "comparison-workbook",
+                });
+            });
+            await page.goto(address + day);
             await page
                 .getByRole("button", { name: label("intraday"), exact: true })
                 .click();

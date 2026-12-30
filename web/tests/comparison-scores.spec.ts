@@ -437,14 +437,14 @@ for (const language of ["en", "tr"] as const) {
             await expect(listRows.nth(0).locator("th .fine")).toHaveText(
                 tr
                     ? [
-                          "3/4 saat",
                           "Model tahmini",
+                          "3/4 saat",
                           "Tahmin güncellenemedi.",
                           "· Kesinti",
                       ]
                     : [
-                          "3 of 4 hours",
                           "Model forecast",
+                          "3 of 4 hours",
                           "Forecast update failed.",
                           "· Outage",
                       ],
