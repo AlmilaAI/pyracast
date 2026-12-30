@@ -50,6 +50,7 @@ from pyracast.plants.plan_source import plan_submission_deadline
 from pyracast.plants.present_version import (
     at_the_morning,
     holding,
+    issued_the_morning_before,
     of_another_version,
     reserve,
 )
@@ -959,6 +960,17 @@ def _live_is_shown(plant_id: int, known_by: datetime) -> Q:
     )
     held = Q(_held(plant_id, known_by))
     return (held & ~of_another_version() & ~reserve()) | (~held & ~Q(Exists(calculated)))
+
+
+def days_shown_live(plant_id: int, days: Collection[date], known_by: datetime) -> frozenset[date]:
+    """The past days for which nothing has to be calculated: what is shown of them is a live
+    forecast from the morning before."""
+    shown = _paid_issues(plant_id, known_by).filter(
+        _live_is_shown(plant_id, known_by),
+        origin=MethodIssueOrigin.LIVE,
+        target_date__in=days,
+    )
+    return frozenset(issued_the_morning_before(shown).values_list("target_date", flat=True))
 
 
 def _retrospective_issues(

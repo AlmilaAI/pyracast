@@ -112,6 +112,12 @@ msgstr[0] "%(count)s gün boş: %(reasons)s."
 msgstr[1] "%(count)s gün boş: %(reasons)s."
 
 #, python-format
+msgid "%(count)s day stays empty: its live forecast cannot be used"
+msgid_plural "%(count)s days stay empty: their live forecasts cannot be used"
+msgstr[0] "%(count)s gün boş kalır: canlı tahmini kullanılamıyor"
+msgstr[1] "%(count)s gün boş kalır: canlı tahminleri kullanılamıyor"
+
+#, python-format
 msgid "%(count)s day was calculated by the present method."
 msgid_plural "%(count)s days were calculated by the present method."
 msgstr[0] "%(count)s gün bugünkü yöntemle hesaplandı."
@@ -3834,6 +3840,9 @@ msgstr "Bugün gidecek müşteri e-postası yok."
 msgid "No data"
 msgstr "Veri yok"
 
+msgid "No day is left to renew."
+msgstr "Yenilenecek gün kalmadı."
+
 msgid "No day is waiting to be tried again."
 msgstr "Yeniden denenecek gün yok."
 
@@ -3856,9 +3865,6 @@ msgstr ""
 
 msgid "No forecast emails yet."
 msgstr "Henüz tahmin e-postası yok."
-
-msgid "No forecast of an earlier method is left."
-msgstr "Eski yöntemden tahmin kalmadı."
 
 msgid "No forecast yet."
 msgstr "Henüz tahmin yok."
@@ -3953,8 +3959,8 @@ msgstr "Bu santralin şimdi gönderilebilecek dönemi yok."
 msgid "No plant can be compared yet."
 msgstr "Henüz karşılaştırılabilecek santral yok."
 
-msgid "No plant has a forecast of an earlier method."
-msgstr "Hiçbir santralde eski yöntemden tahmin yok."
+msgid "No plant has a day to renew."
+msgstr "Yenilenecek günü olan santral yok."
 
 msgid "No plant has been submitted for this location."
 msgstr "Bu konum için santral başvurusu yapılmamış."

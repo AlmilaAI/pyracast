@@ -7,7 +7,7 @@ import { solarDay } from "./solar";
 
 const day = "2026-12-10";
 const hours = marketHours(day, 9, 16);
-const output = solarDay(konya, day, 10).hours;
+const output = solarDay(konya, day).hours;
 const roundMwh = (n: number) => Number(n.toFixed(2));
 const cloud: Record<number, number> = { 12: -0.5, 13: -2, 14: -1.5, 15: -0.5 };
 
@@ -19,7 +19,7 @@ export function pricedDay(rules: MarketRuleBook) {
     if (!deviation || settlement.some((rule) => !rule)) return null;
 
     const columns = hours.flatMap(({ hour, direction, ...price }, index) => {
-        const soldMwh = roundMwh(output[hour]!.fixed);
+        const soldMwh = roundMwh(output[hour]!.tracker);
         const cost = (change: number, revise = false) => {
             const producedMwh = roundMwh(soldMwh + change);
             const planMwh = revise ? producedMwh : soldMwh;
@@ -50,6 +50,7 @@ export function pricedDay(rules: MarketRuleBook) {
         if (!short || !extra || !cloudCost || !fault || !revised) return [];
         return {
             hour,
+            ...price,
             soldMwh,
             costs: { short, extra, cloud: cloudCost, fault, revised },
         };
@@ -61,10 +62,7 @@ export function pricedDay(rules: MarketRuleBook) {
         ),
     );
     return {
-        date: new Date(day).toLocaleDateString("tr-TR", {
-            dateStyle: "long",
-            timeZone: "Europe/Istanbul",
-        }),
+        date: day,
         columns,
         scale,
     };

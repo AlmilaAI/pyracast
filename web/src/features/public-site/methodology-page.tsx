@@ -1,5 +1,9 @@
 import { eu15Path } from "@/lib/eu15-metadata";
 import {
+    kgupAccuracyOpen,
+    kgupAccuracyPath,
+} from "@/lib/kgup-accuracy-metadata";
+import {
     methodologyPath,
     methodologySources,
     methodologyStructuredGraph,
@@ -386,6 +390,15 @@ export function MethodologyPage() {
                                     </a>
                                     .
                                 </p>
+
+                                {kgupAccuracyOpen() && (
+                                    <p>
+                                        <a href={kgupAccuracyPath("en")}>
+                                            Model forecast and first KGÜP at
+                                            licensed solar plants in Türkiye
+                                        </a>
+                                    </p>
+                                )}
 
                                 <h3>Primary sources</h3>
                                 <ol className={styles.sources}>

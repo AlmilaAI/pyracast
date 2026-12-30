@@ -6,7 +6,10 @@ import {
     percent,
 } from "@/lib/content/figures";
 import { formatDay } from "@/lib/format/time";
-import type { ImbalancePricingCase } from "@/lib/imbalance";
+import type {
+    ImbalancePricingCase,
+    ImbalanceSettlement,
+} from "@/lib/imbalance";
 import tr from "@/features/public-site/imbalance-calculator.tr.json";
 import plants from "@/features/public-site/kupst-calculator.tr.json";
 import { priceIssue } from "@/lib/content/price-message";
@@ -40,7 +43,14 @@ export function noticesOf(view: View) {
             "Fiyat eksik. “Değiştir” bölümünde PTF ve SMF'yi girin.",
         !deviation && "Bu gün için sapma bedeli oranı eksik.",
         seller &&
-            Object.values(rules).some((rate) => rate.isFinal === false) &&
+            // A provisional stepped formula shows as two amounts, where they differ.
+            Object.values({
+                ...rules,
+                formula:
+                    rules.formula.formula === "stepped"
+                        ? undefined
+                        : rules.formula,
+            }).some((rate) => rate?.isFinal === false) &&
             "Dengesizlik hesabı kesinleşmedi.",
         deviation &&
             Object.values({ ...deviation, ...deviation.limits }).some(
@@ -50,12 +60,19 @@ export function noticesOf(view: View) {
     ].filter((notice) => typeof notice === "string");
 }
 
-export function lineOf({ seller, priced, unit, needsDirection }: View) {
+export function lineOf(view: View) {
+    const { seller, priced, unit, otherUnit, needsDirection } = view;
     if (!seller)
         return "Lisanssız GES piyasada satış yapamaz. Dengesizlik, satışı yapan tedarik şirketine veya toplayıcıya yazılır. Çekişi üretimden düşmeyin.";
     if (needsDirection) return null;
     if (!priced) return "Fiyatlar girilince iki yönün bedeli burada görünür.";
-    return `${energy(1)} eksik ${amountOf(unit.short)}, ${energy(1)} fazla ${amountOf(unit.long)}`;
+    const side = (name: string, at: "short" | "long") =>
+        `${energy(1)} ${name} ${amountOf(unit[at])}${
+            view.unconfirmed[at]
+                ? ` (kesinleşmedi; eşiksiz ${amountOf(otherUnit![at])})`
+                : ""
+        }`;
+    return `${side("eksik", "short")}, ${side("fazla", "long")}`;
 }
 
 const bases: Record<ImbalancePricingCase, string> = {
@@ -74,8 +91,13 @@ export function baseOf(pricingCase: ImbalancePricingCase, dayAhead: boolean) {
         : name;
 }
 
-export function paymentOf({ settlement: s }: View) {
-    if (s.netLoss === null) return priceIssue[s.pricingCase];
+export function paymentOf({ settlement: s, unconfirmed }: View) {
+    const text =
+        s.netLoss === null ? priceIssue[s.pricingCase] : statementOf(s);
+    return unconfirmed.hour ? `Eşikli metin (kesinleşmedi): ${text}` : text;
+}
+
+function statementOf(s: ImbalanceSettlement) {
     if (s.kind === "balanced")
         return "Satışla üretim eşit; bildirimde dengesizlik satırı çıkmaz. KÜPST ayrı satırdadır.";
     if (!s.billedMwh)
@@ -100,8 +122,10 @@ export function paymentOf({ settlement: s }: View) {
 export function summaryOf(view: View) {
     const { day, label, seller, read, loss, cost, total, settlement } = view;
     const { soldMwh, producedMwh, planMwh } = read;
+    const { ruleDate, other } = view;
     return [
         `${plantName(view)} · ${formatDay("tr", day)} · ${label}`,
+        ...(ruleDate === day ? [] : [`Kurallar: ${formatDay("tr", ruleDate)}`]),
         `${seller ? `Satış ${energy(soldMwh)}, ` : ""}üretim ${energy(producedMwh)}, plan ${energy(planMwh)}`,
         `PTF ${energyPrice(read.dayAheadPrice)}, SMF ${energyPrice(read.systemMarginalPrice)}, ${tr.directions[read.direction]}`,
         ...(settlement.inGroup
@@ -115,5 +139,10 @@ export function summaryOf(view: View) {
         ...(seller ? [`Dengesizlik ${amountOf(loss)}`] : []),
         `KÜPST ${amountOf(cost)}`,
         ...(total === null ? [] : [`Toplam ${lira(total)}`]),
+        ...(other
+            ? [
+                  `Kesinleşmedi: yukarıdaki tutar eşikli metne göre. Eşiksiz metinde dengesizlik ${amountOf(other.loss)}${other.total === null ? "" : `, toplam ${lira(other.total)}`}.`,
+              ]
+            : []),
     ].join("\n");
 }

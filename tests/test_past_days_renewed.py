@@ -1,16 +1,17 @@
 from datetime import UTC, date, datetime, time, timedelta
 from functools import partial
-from typing import Any
+from typing import Any, Literal
 from zoneinfo import ZoneInfo
 
 import pytest
-from django.db.models import QuerySet
+from django.db.models import ProtectedError, QuerySet
 from django.urls import reverse
 
+from pyracast.background.deadlines import LEASE
 from pyracast.method_forecasts import retrospective_runtime
 from pyracast.method_forecasts.calculation import Calculation
 from pyracast.method_forecasts.issue import SERVED, calculations_in_turn
-from pyracast.method_forecasts.models import RetrospectiveRequest
+from pyracast.method_forecasts.models import RetrospectiveRequest, RetrospectiveUnit
 from pyracast.method_forecasts.other_versions import other_version_days
 from pyracast.method_forecasts.retrospective import (
     computable_period,
@@ -21,9 +22,10 @@ from pyracast.method_forecasts.retrospective import (
 )
 from pyracast.method_forecasts.retrospective_runtime import deliver_retrospective_unit
 from pyracast.method_forecasts.scheduler import regions_with_stopped_forecasts
-from pyracast.notifications.issue_mail_status import forget_forecasts
 from pyracast.notifications.models import NotificationDelivery
 from pyracast.orchestration.kinds import RETROSPECTIVE_UNIT
+from pyracast.orchestration.reconcile import reconcile
+from pyracast.plants.issued_forecasts import recalculated_issues
 from pyracast.plants.method_outlook import has_settled_forecast
 from pyracast.plants.models import (
     ForecastUpdateState,
@@ -32,7 +34,6 @@ from pyracast.plants.models import (
     MethodIssueOrigin,
     MethodIssueRefusal,
     MethodIssueVersion,
-    Plant,
     PlantMethodFacts,
 )
 from pyracast.plants.present_version import PRESENT_VERSION
@@ -41,7 +42,7 @@ from pyracast.shared_correction import centre_version
 from pyracast.shared_correction.centre_version import OPEN_BLEND_V6, OPEN_BLEND_V7
 from tests.support.api import verified_admin
 from tests.support.concurrency import committed_elsewhere
-from tests.support.incidents import incident
+from tests.support.meter_periods import legacy_staging
 from tests.support.method_issues import (
     VERSION,
     capacity_of,
@@ -56,7 +57,10 @@ from tests.support.past_days import (
     LAST,
     PRODUCTION_FROM,
     QUALIFYING,
+    correct,
+    correct_meter_point,
     deliver,
+    inverters_at_the_export_limit,
     planned_days,
     plans_nothing,
     production_arrives,
@@ -96,11 +100,13 @@ def live(
     )
 
 
-def calculated(site: Morning, day: date, version: str = OPEN_BLEND_V6) -> MethodIssue:
+def calculated(
+    site: Morning, day: date, version: str = OPEN_BLEND_V6, *, later: timedelta = timedelta(0)
+) -> MethodIssue:
     return held_issue(
         site.facts,
         day=day,
-        slot=day_ahead_slot(day).slot_at,
+        slot=day_ahead_slot(day).slot_at + later,
         issued_at=site.now,
         version=version,
     )
@@ -194,71 +200,366 @@ def test_the_version_that_holds_a_day_is_the_first_that_makes_one() -> None:
     )
 
 
-def test_a_press_leaves_one_forecast_a_day_and_the_mails_as_they_were(ready: Morning) -> None:
+def test_a_press_renews_what_was_calculated_and_keeps_what_was_issued_live(ready: Morning) -> None:
     last, middle, first = QUALIFYING
     calculated(ready, first)
+    calculated(ready, middle)
     early = live(ready, middle, days_before=2)
-    old = live(ready, middle, version=OPEN_BLEND_V6)
-    version = updated(ready, old)
-    reserve = live(ready, last, diagnostics=RESERVE)
+    old = live(ready, last)
     coming = live(ready, last + STEP, version=VERSION)
-    mails = [
-        mail(ready, first - STEP, tomorrow=None),
-        mail(ready, first, tomorrow=old),
-        mail(ready, middle, today=old, tomorrow=reserve),
-        mail(ready, last, today=reserve, tomorrow=coming),
-    ]
-    NotificationDelivery.objects.filter(pk=mails[1].pk).update(method_issue_version=version)
-    unlinked = [
-        "method_issue_id",
-        "method_issue_version_id",
-        "tomorrow_overlay_revision_ids",
-        "tomorrow_served_minutes",
-        "tomorrow_update_status",
-        "today_issue_id",
-        "today_issue_version_id",
-        "today_overlay_revision_ids",
-        "today_served_minutes",
-        "today_update_status",
-    ]
+    mail(ready, first, today=None, tomorrow=early)
+    mail(ready, middle, today=early, tomorrow=old)
+    mail(ready, last, today=old, tomorrow=coming)
     before = kept(NotificationDelivery.objects.all())
-    request = press(ready)
-    assert MethodIssue.objects.filter(pk__in=(early.pk, old.pk, reserve.pk)).count() == 3
-    assert finish(request) == [("replaced", "")] * 3
-    for day in QUALIFYING:
-        assert forecasts(ready, day) == [(VERSION, "retrospective")]
-    assert not MethodIssueVersion.objects.exists()
-    assert not MethodIssueRefusal.objects.exists()
-    after = kept(NotificationDelivery.objects.all())
-    empty = [None, None, None, None, ""]
-    assert [[row[name] for name in unlinked] for row in after] == [
-        empty + empty,
-        empty + empty,
-        empty + empty,
-        [coming.pk, None, [], 60, "failed", *empty],
-    ]
-    for old_row, new_row in zip(before, after, strict=True):
-        assert {k: v for k, v in old_row.items() if k not in unlinked} == {
-            k: v for k, v in new_row.items() if k not in unlinked
-        }
+    assert finish(press(ready)) == [("already_there", ""), ("replaced", ""), ("replaced", "")]
+    assert forecasts(ready, first) == [(VERSION, "retrospective")]
+    assert forecasts(ready, middle) == [(OPEN_BLEND_V6, "live"), (VERSION, "retrospective")]
+    assert forecasts(ready, last) == [(OPEN_BLEND_V6, "live")]
     assert forecasts(ready, last + STEP) == [(VERSION, "live")]
+    assert kept(NotificationDelivery.objects.all()) == before
     plans_nothing(ready)
+
+
+# What a past day can hold of live rounds, and how a day without a calculation ends then.
+LATER_LOOK = timedelta(minutes=45)
+STANDS, COMPUTED = ("already_there", ""), ("computed", "")
+ISSUED_LIVE: dict[str, tuple[dict[str, Any], tuple[str, str]]] = {
+    "older method, first look": ({}, STANDS),
+    "older method, later look": ({"later": LATER_LOOK}, STANDS),
+    "older method, two mornings before": ({"days_before": 2}, COMPUTED),
+    "reserve, first look": ({"version": VERSION, "diagnostics": RESERVE}, STANDS),
+    "reserve, later look": (
+        {"version": VERSION, "diagnostics": RESERVE, "later": LATER_LOOK},
+        STANDS,
+    ),
+    "failed, first look": (
+        {"version": VERSION, "status": "too_few_members"},
+        ("not_computed", "too_few_members"),
+    ),
+    "failed by an older method, later look": (
+        {"later": LATER_LOOK, "status": "too_few_members"},
+        COMPUTED,
+    ),
+}
+
+
+def shown_calculation(site: Morning, day: date) -> int | None:
+    today = site.now.astimezone(ZoneInfo(site.system.region.timezone)).date()
+    issue = recalculated_issues(site.plant.pk, day, day, today, known_by=site.now).get(day)
+    return None if issue is None else issue.pk
+
+
+@pytest.mark.parametrize("refused", [False, True])
+@pytest.mark.parametrize("round_", [row for row, _ in ISSUED_LIVE.values()], ids=ISSUED_LIVE)
+def test_a_calculation_never_touches_what_was_issued_live(
+    ready: Morning, round_: dict[str, Any], refused: bool
+) -> None:
+    issued = live(ready, LAST, **round_)
+    earlier = calculated(ready, LAST, later=2 * HOUR)
+    if issued.status == "issued":
+        updated(ready, issued)
+        mail(ready, LAST - STEP, tomorrow=issued)
+        mail(ready, LAST, today=issued)
+        update_state(ready, issued)
+    tables: tuple[QuerySet[Any], ...] = (
+        MethodIssue.objects.filter(origin=MethodIssueOrigin.LIVE),
+        MethodIssueVersion.objects.all(),
+        MethodIssueRefusal.objects.all(),
+        NotificationDelivery.objects.all(),
+        ForecastUpdateState.objects.all(),
+    )
+    before = [kept(rows) for rows in tables]
+    if refused:
+        fake_version(ready.monkeypatch, status="missing_hours")
+
+    ended = finish(press(ready, LAST))
+
+    assert ended == [("not_computed", "missing_hours") if refused else ("replaced", "")]
+    assert [kept(rows) for rows in tables] == before
+    assert not MethodIssue.objects.filter(pk=earlier.pk).exists()
+    calculated_now = [] if refused else [(VERSION, "retrospective")]
+    assert [row for row in forecasts(ready, LAST) if row[1] != "live"] == calculated_now
+    assert other_version_days([ready.plant.pk]) == {ready.plant.pk: frozenset()}
+    assert LAST not in planned_days(ready)
+
+
+@pytest.mark.parametrize(("round_", "ended"), ISSUED_LIVE.values(), ids=ISSUED_LIVE)
+def test_a_day_without_a_calculation_is_saved_only_where_its_live_forecast_is_shown(
+    ready: Morning, round_: dict[str, Any], ended: tuple[str, str]
+) -> None:
+    issued = live(ready, LAST, **round_)
+    before = kept(MethodIssue.objects.filter(pk=issued.pk))
+    assert finish(press(ready, LAST)) == [ended]
+    assert kept(MethodIssue.objects.filter(pk=issued.pk)) == before
+    assert (shown_calculation(ready, LAST) is not None) == (ended == COMPUTED)
+    assert LAST not in planned_days(ready)
+
+
+@pytest.mark.parametrize(
+    ("later", "ended"),
+    [(LATER_LOOK, COMPUTED), (timedelta(0), ("not_computed", "superseded_inputs"))],
+    ids=["later look", "first look"],
+)
+def test_a_live_forecast_of_an_earlier_meter_point_does_not_count_as_saved(
+    ready: Morning, later: timedelta, ended: tuple[str, str]
+) -> None:
+    inverters_at_the_export_limit(ready)
+    issued = live(ready, LAST, version=VERSION, later=later)
+    ready.now += HOUR
+    correct_meter_point(ready)
+    production_arrives(ready)
+    ready.now += HOUR
+    before = kept(MethodIssue.objects.filter(pk=issued.pk))
+    assert finish(press(ready, LAST)) == [ended]
+    assert kept(MethodIssue.objects.filter(pk=issued.pk)) == before
+
+
+@pytest.mark.parametrize("round_", [row for row, _ in ISSUED_LIVE.values()], ids=ISSUED_LIVE)
+def test_a_calculation_that_readers_show_follows_a_correction_beside_a_live_round(
+    ready: Morning, round_: dict[str, Any]
+) -> None:
+    issued = live(ready, LAST, **round_)
+    # Estimates of an older morning time are not at the slot of the first look.
+    estimate = calculated(ready, LAST, VERSION, later=2 * HOUR)
+    for day in QUALIFYING[1:]:
+        calculated(ready, day, VERSION)
+    before = kept(MethodIssue.objects.filter(pk=issued.pk))
+    assert shown_calculation(ready, LAST) == estimate.pk
+    ready.now += HOUR
+    correct(ready, PRODUCTION_FROM, 11)
+    ready.now += HOUR
+    assert planned_days(ready) == QUALIFYING
+    assert (LAST, "replaced", "") in deliver(ready)
+    shown_now = shown_calculation(ready, LAST)
+    assert shown_now not in (None, estimate.pk)
+    assert not MethodIssue.objects.filter(pk=estimate.pk).exists()
+    assert kept(MethodIssue.objects.filter(pk=issued.pk)) == before
+
+
+def protected(site: Morning, issue: MethodIssue) -> None:
+    """Named by a version and a refusal, as only live forecasts can be."""
+    with legacy_staging(
+        ("plants_methodissueversion", "methodissueversion_guard"),
+        ("plants_methodissuerefusal", "methodissuerefusal_guard"),
+    ):
+        updated(site, issue)
+
+
+def assert_given_up(site: Morning, unit: RetrospectiveUnit, before: list[dict[str, Any]]) -> None:
+    assert (unit.status, unit.attempts) == ("done", 3)
+    assert (unit.outcome, unit.reason) == ("not_computed", "attempts_exhausted")
+    assert RetrospectiveRequest.objects.get().status == "finished"
+    assert kept(MethodIssue.objects.all()) == before
+    assert LAST not in planned_days(site)
+    [named] = all_plants(site.now)
+    assert named.kept == {LAST: "attempts_exhausted"}
+
+
+def linked_before_the_guard(site: Morning, day: date, **sides: Any) -> NotificationDelivery:
+    table = "notifications_notificationdelivery"
+    with legacy_staging(
+        (table, "notificationdelivery_figure_identity_guard"),
+        (table, "notificationdelivery_update_mail_guard"),
+    ):
+        return mail(site, day, **sides)
+
+
+SIDES = {"tomorrow": "method_issue_id", "today": "today_issue_id"}
+
+
+@pytest.mark.parametrize("held", [False, True], ids=["replaced", "beside the live one"])
+@pytest.mark.parametrize("side", SIDES)
+def test_an_old_email_lets_a_calculation_go_and_keeps_its_live_one(
+    ready: Morning, side: str, held: bool
+) -> None:
+    [other_side] = SIDES.keys() - {side}
+    gone = calculated(ready, LAST, later=HOUR)
+    if held:
+        live(ready, LAST, version=VERSION)
+    day = LAST if side == "today" else LAST - STEP
+    neighbour = live(ready, day + (side == "today") * STEP, version=VERSION)
+    sent = linked_before_the_guard(ready, day, **{side: gone, other_side: neighbour})
+    before = kept(NotificationDelivery.objects.all())[0]
+
+    assert finish(press(ready, LAST)) == [STANDS if held else ("replaced", "")]
+
+    assert not MethodIssue.objects.filter(pk=gone.pk).exists()
+    after = kept(NotificationDelivery.objects.filter(pk=sent.pk))[0]
+    changed = {name for name, value in after.items() if value != before[name]}
+    assert changed == {
+        SIDES[side],
+        f"{side}_overlay_revision_ids",
+        f"{side}_served_minutes",
+        f"{side}_update_status",
+    }
+    assert after[SIDES[side]] is None
+    assert after[SIDES[other_side]] == neighbour.pk
+
+
+def test_a_calculation_that_cannot_be_cleared_is_given_up_after_its_tries(ready: Morning) -> None:
+    live(ready, QUALIFYING[-1], version=VERSION)
+    live(ready, LAST, version=VERSION)
+    protected(ready, calculated(ready, LAST, later=HOUR))
+    before = kept(MethodIssue.objects.all())
+    unit = press(ready, LAST).units.get()
+    tried = []
+    while unit.status != "done":
+        RETROSPECTIVE_UNIT.deliver(unit.pk)
+        unit.refresh_from_db()
+        tried.append((unit.status, unit.attempts))
+        assert len(tried) < 9
+        ready.now = max(ready.now, unit.available_at)
+    assert tried == [("retry", 1), ("retry", 2), ("retry", 3), ("done", 3)]
+    assert_given_up(ready, unit, before)
+
+
+def test_a_calculation_that_cannot_be_replaced_is_given_up_after_its_tries(ready: Morning) -> None:
+    live(ready, QUALIFYING[-1], version=VERSION)
+    protected(ready, calculated(ready, LAST))
+    before = kept(MethodIssue.objects.all())
+    unit = press(ready, LAST).units.get()
+    for _ in range(3):
+        with pytest.raises(ProtectedError):
+            RETROSPECTIVE_UNIT.deliver(unit.pk)
+        ready.now += LEASE
+    RETROSPECTIVE_UNIT.deliver(unit.pk)
+    unit.refresh_from_db()
+    assert_given_up(ready, unit, before)
+
+
+def only_the_last_day_is_left(site: Morning) -> None:
+    """The last day is of the present version's time and the only one with anything to do."""
+    live(site, QUALIFYING[-1], version=VERSION)
+    calculated(site, QUALIFYING[1], VERSION)
+
+
+@pytest.mark.parametrize("refused", [False, True], ids=["calculated", "refused"])
+@pytest.mark.parametrize("during", [False, True], ids=["before the claim", "during the work"])
+def test_a_live_round_that_takes_the_slot_sends_the_day_back_to_planning(
+    ready: Morning, during: bool, refused: bool
+) -> None:
+    only_the_last_day_is_left(ready)
+    earlier = calculated(ready, LAST, later=HOUR)
+    request = press(ready, LAST)
+    status: Literal["issued", "missing_hours"] = "missing_hours" if refused else "issued"
+
+    def arrives() -> None:
+        if not MethodIssue.objects.filter(target_date=LAST, origin="live").exists():
+            committed_elsewhere(
+                lambda: live(ready, LAST, version=VERSION, status="too_few_members")
+            )
+
+    if during:
+        fake_version(ready.monkeypatch, status=status, before_return=arrives)
+    else:
+        arrives()
+
+    assert finish(request) == [("not_computed", "superseded_inputs")]
+
+    assert MethodIssue.objects.filter(pk=earlier.pk).exists()
+    fake_version(ready.monkeypatch, status=status)
+    assert planned_days(ready) == [LAST]
+    ended = ("not_computed", "missing_hours") if refused else ("replaced", "")
+    assert deliver(ready) == [(LAST, *ended)]
+    assert other_version_days([ready.plant.pk]) == {ready.plant.pk: frozenset()}
+    plans_nothing(ready)
+
+
+# A live round at the estimate's own slot, and how its day ends once the leftovers are gone.
+KEEPS_THE_SLOT: dict[str, tuple[dict[str, Any], tuple[str, str]]] = {
+    name: ISSUED_LIVE[name] for name in ("older method, first look", "failed, first look")
+}
+
+
+@pytest.mark.parametrize(("round_", "ended"), KEEPS_THE_SLOT.values(), ids=KEEPS_THE_SLOT)
+def test_leftovers_go_although_the_records_change_while_their_day_waits(
+    ready: Morning, round_: dict[str, Any], ended: tuple[str, str]
+) -> None:
+    only_the_last_day_is_left(ready)
+    issued = live(ready, LAST, **round_)
+    unseen = live(ready, LAST, origin=MethodIssueOrigin.SHADOW)
+    assert planned_days(ready) == [LAST]
+    ready.now += HOUR
+    correct(ready, PRODUCTION_FROM, 11)
+    reconcile(ready.now)
+
+    request = RetrospectiveRequest.objects.get()
+    assert finish(request) == [ended]
+
+    assert not MethodIssue.objects.filter(pk=unseen.pk).exists()
+    assert MethodIssue.objects.filter(pk=issued.pk).exists()
+    assert other_version_days([ready.plant.pk]) == {ready.plant.pk: frozenset()}
+
+
+@pytest.mark.parametrize(("round_", "ended"), KEEPS_THE_SLOT.values(), ids=KEEPS_THE_SLOT)
+def test_a_leftover_from_two_mornings_before_goes_beside_a_live_round(
+    ready: Morning, round_: dict[str, Any], ended: tuple[str, str]
+) -> None:
+    only_the_last_day_is_left(ready)
+    issued = live(ready, LAST, **round_)
+    leftover = calculated(ready, LAST, later=-STEP)
+
+    assert finish(press(ready, LAST)) == [ended]
+
+    assert not MethodIssue.objects.filter(pk=leftover.pk).exists()
+    assert MethodIssue.objects.filter(pk=issued.pk).exists()
+    assert other_version_days([ready.plant.pk]) == {ready.plant.pk: frozenset()}
+    plans_nothing(ready)
+
+
+def test_a_day_that_lost_its_live_forecast_while_it_waited_is_not_called_saved(
+    ready: Morning,
+) -> None:
+    inverters_at_the_export_limit(ready)
+    live(ready, LAST, version=VERSION)
+    leftover = calculated(ready, LAST, later=HOUR)
+    request = press(ready, LAST)
+    ready.now += HOUR
+    correct_meter_point(ready)
+    production_arrives(ready)
+    assert finish(request) == [("not_computed", "superseded_inputs")]
+    assert MethodIssue.objects.filter(pk=leftover.pk).exists()
+    assert finish(press(ready, LAST)) == [("replaced", "")]
+    assert other_version_days([ready.plant.pk]) == {ready.plant.pk: frozenset()}
+
+
+def test_a_day_refused_before_still_loses_its_leftovers(ready: Morning) -> None:
+    only_the_last_day_is_left(ready)
+    round_, ended = KEEPS_THE_SLOT["failed, first look"]
+    live(ready, LAST, **round_)
+    assert finish(press(ready, LAST)) == [ended]
+    plans_nothing(ready)
+    live(ready, LAST, origin=MethodIssueOrigin.SHADOW)
+    assert planned_days(ready) == [LAST]
+    assert deliver(ready) == [(LAST, *ended)]
+    assert other_version_days([ready.plant.pk]) == {ready.plant.pk: frozenset()}
+    plans_nothing(ready)
+
+
+def test_days_issued_live_are_never_planned(ready: Morning) -> None:
+    last, middle, first = QUALIFYING
+    live(ready, first, version=VERSION)
+    live(ready, middle)
+    live(ready, last, version=VERSION, diagnostics=RESERVE)
+    assert first_live_issue_day(ready.plant) == first
+    plans_nothing(ready)
+    assert all_plants(ready.now) == []
 
 
 def test_a_press_asks_for_the_days_that_are_left_and_leaves_none(ready: Morning) -> None:
     plant = ready.plant.pk
     short_record, before_the_weather, gap = date(2025, 11, 5), date(2026, 3, 20), date(2026, 11, 20)
-    live(ready, short_record)
-    calculated(ready, before_the_weather)
-    live(ready, LAST + STEP)
-    live(ready, LAST, version=VERSION, diagnostics=RESERVE)
-    live(ready, QUALIFYING[1], version=VERSION)
-    live(ready, QUALIFYING[1], later=HOUR)
-    live(ready, QUALIFYING[2], status="missing_hours")
-    unseen = QUALIFYING[2] - STEP
+    last, middle, issued_live = QUALIFYING
+    unseen = issued_live - STEP
+    for day in (short_record, before_the_weather, last):
+        calculated(ready, day)
+    live(ready, middle, version=VERSION)
+    calculated(ready, middle, later=HOUR)
+    live(ready, issued_live)
     live(ready, unseen, origin=MethodIssueOrigin.SHADOW)
+    live(ready, last + STEP)
     left = other_version_days([plant])[plant]
-    assert left == {short_record, before_the_weather, unseen, *QUALIFYING}
+    assert left == {short_record, before_the_weather, unseen, middle, last}
     [named] = all_plants(ready.now)
     assert named.left == left
 
@@ -278,45 +579,38 @@ def test_a_press_asks_for_the_days_that_are_left_and_leaves_none(ready: Morning)
     for day in left:
         assert bool(forecasts(ready, day)) == (day not in named.out_of_reach)
     assert forecasts(ready, gap) == []
-    assert forecasts(ready, LAST + STEP) == [(OPEN_BLEND_V6, "live")]
+    for day in (issued_live, last + STEP):
+        assert forecasts(ready, day) == [(OPEN_BLEND_V6, "live")]
 
 
-def test_an_interrupted_renewal_leaves_every_forecast_and_link(ready: Morning) -> None:
-    old = live(ready, LAST)
-    updated(ready, old)
+def test_an_interrupted_renewal_leaves_every_forecast(ready: Morning) -> None:
+    calculated(ready, LAST)
     live(ready, LAST, days_before=2)
-    mail(ready, LAST, today=old)
     unit = press(ready, LAST).units.get()
-    tables: tuple[QuerySet[Any], ...] = (
-        MethodIssue.objects.all(),
-        MethodIssueVersion.objects.all(),
-        MethodIssueRefusal.objects.all(),
-        NotificationDelivery.objects.all(),
-    )
-    before = [kept(rows) for rows in tables]
+    before = kept(MethodIssue.objects.all())
 
     def interrupt(*_args: object, **_kwargs: object) -> None:
-        assert not MethodIssue.objects.exists()
+        assert forecasts(ready, LAST) == [(OPEN_BLEND_V6, "live")]
         raise RuntimeError("interrupted insert")
 
     with ready.monkeypatch.context() as failure:
         failure.setattr(MethodIssue.objects, "bulk_create", interrupt)
         with pytest.raises(RuntimeError, match="interrupted insert"):
-            deliver_retrospective_unit(unit.pk, forget_mails=forget_forecasts)
-    assert [kept(rows) for rows in tables] == before
+            deliver_retrospective_unit(unit.pk)
+    assert kept(MethodIssue.objects.all()) == before
 
 
 @pytest.mark.parametrize(
     ("status", "reason", "left"),
     [
         ("missing_hours", "missing_hours", []),
-        ("method_error", "method_error", [(OPEN_BLEND_V6, "live")]),
+        ("method_error", "method_error", [(OPEN_BLEND_V6, "retrospective")]),
     ],
 )
 def test_a_day_keeps_its_old_forecast_after_a_fault_and_not_without_data(
     ready: Morning, status: Any, reason: str, left: list[tuple[str, str]]
 ) -> None:
-    live(ready, LAST)
+    calculated(ready, LAST)
     fake_version(ready.monkeypatch, status=status)
     request = press(ready, LAST)
     finish(request)
@@ -350,7 +644,7 @@ def test_only_a_press_takes_an_outdated_estimate_whose_day_lacks_data(ready: Mor
 
 def test_older_days_wait_for_the_press_and_later_ones_renew_themselves(ready: Morning) -> None:
     for day in QUALIFYING:
-        live(ready, day, later=HOUR)
+        calculated(ready, day, later=HOUR)
     assert first_live_issue_day(ready.plant) is None
     plans_nothing(ready)
     live(ready, QUALIFYING[1], version=VERSION)
@@ -359,7 +653,7 @@ def test_older_days_wait_for_the_press_and_later_ones_renew_themselves(ready: Mo
     assert deliver(ready) == [(LAST, "replaced", ""), (QUALIFYING[1], "already_there", "")]
     assert forecasts(ready, LAST) == [(VERSION, "retrospective")]
     assert forecasts(ready, QUALIFYING[1]) == [(VERSION, "live")]
-    assert forecasts(ready, QUALIFYING[2]) == [(OPEN_BLEND_V6, "live")]
+    assert forecasts(ready, QUALIFYING[2]) == [(OPEN_BLEND_V6, "retrospective")]
     plans_nothing(ready)
 
 
@@ -372,8 +666,8 @@ def test_a_new_present_version_renews_the_one_it_follows(ready: Morning) -> None
     issue_only_by(ready.monkeypatch, newest)
     last, middle, first = QUALIFYING
     live(ready, first, version=newest)
-    live(ready, middle, version=OPEN_BLEND_V7)
-    live(ready, last, version="unknown-release")
+    calculated(ready, middle, OPEN_BLEND_V7)
+    calculated(ready, last, "unknown-release")
     assert planned_days(ready) == [middle]
 
 
@@ -382,11 +676,11 @@ def test_days_of_a_version_turned_back_from_wait_for_the_press(ready: Morning, l
     issue_only_by(ready.monkeypatch, OPEN_BLEND_V6)
     last, middle, first = QUALIFYING
     live(ready, first, version=OPEN_BLEND_V6)
-    live(ready, middle, version=later)
+    calculated(ready, middle, later)
     live(ready, last, version=OPEN_BLEND_V6)
-    live(ready, last, version=later, later=HOUR)
+    calculated(ready, last, later, later=HOUR)
     plans_nothing(ready)
-    assert forecasts(ready, middle) == [(later, "live")]
+    assert forecasts(ready, middle) == [(later, "retrospective")]
     assert finish(press(ready)) == [
         ("already_there", ""),
         ("replaced", ""),
@@ -400,8 +694,10 @@ def test_days_of_a_version_turned_back_from_wait_for_the_press(ready: Morning, l
 def test_a_forecast_that_comes_during_a_calculation_stands_alone(
     ready: Morning, shown_before: bool
 ) -> None:
-    origin = MethodIssueOrigin.LIVE if shown_before else MethodIssueOrigin.SHADOW
-    live(ready, LAST, later=HOUR, origin=origin)
+    if shown_before:
+        calculated(ready, LAST, later=HOUR)
+    else:
+        live(ready, LAST, later=HOUR, origin=MethodIssueOrigin.SHADOW)
 
     def another_comes() -> None:
         committed_elsewhere(lambda: live(ready, LAST, version=VERSION))
@@ -411,44 +707,20 @@ def test_a_forecast_that_comes_during_a_calculation_stands_alone(
     assert forecasts(ready, LAST) == [(VERSION, "live")]
 
 
-def test_the_day_of_a_reserve_is_put_right_alone_and_follows_a_late_outage(ready: Morning) -> None:
-    for day in QUALIFYING[1:]:
-        live(ready, day)
-    live(ready, LAST, diagnostics=RESERVE)
-    assert planned_days(ready) == [LAST]
-    assert deliver(ready) == [(LAST, "replaced", "")]
-    plans_nothing(ready)
-    ready.now += HOUR
-    starts_at = datetime.combine(LAST, time(9), UTC)
-    row = incident(ready.system, ready.plant, starts_at, starts_at + HOUR)
-    assert planned_days(ready) == [LAST]
-    assert deliver(ready) == [(LAST, "replaced", "")]
-    renewed = MethodIssue.objects.get(target_date=LAST)
-    assert renewed.inputs["incident_revision_ids"] == [row.revisions.get().pk]
-
-
-def test_a_forecast_from_two_mornings_before_or_a_refused_one_holds_no_day(ready: Morning) -> None:
-    early = live(ready, LAST, version=VERSION, days_before=2)
-    refused = live(ready, QUALIFYING[1], version=VERSION, status="too_few_members")
-    assert planned_days(ready) == QUALIFYING
-    assert deliver(ready) == [(day, "computed", "") for day in QUALIFYING]
-    assert MethodIssue.objects.filter(pk=early.pk).exists()
-    assert not MethodIssue.objects.filter(pk=refused.pk).exists()
-    assert forecasts(ready, QUALIFYING[1]) == [(VERSION, "retrospective")]
-
-
-def test_a_failed_calculation_takes_a_refused_forecast_of_another_version_too(
+def test_a_forecast_from_two_mornings_before_leaves_its_day_to_the_calculation(
     ready: Morning,
 ) -> None:
-    live(ready, LAST, status="too_few_members")
-    fake_version(ready.monkeypatch, status="missing_hours")
-    assert finish(press(ready, LAST)) == [("not_computed", "missing_hours")]
-    assert forecasts(ready, LAST) == []
+    live(ready, LAST, version=VERSION, days_before=2)
+    live(ready, QUALIFYING[1], version=VERSION, status="too_few_members", later=LATER_LOOK)
+    assert planned_days(ready) == QUALIFYING
+    assert deliver(ready) == [(day, "computed", "") for day in QUALIFYING]
+    assert forecasts(ready, LAST) == [(VERSION, "live"), (VERSION, "retrospective")]
+    assert forecasts(ready, QUALIFYING[1]) == [(VERSION, "retrospective"), (VERSION, "live")]
 
 
-def test_a_day_too_early_to_calculate_loses_its_old_forecast_at_the_press(site: Morning) -> None:
+def test_a_day_too_early_to_calculate_loses_its_old_calculation_at_the_press(site: Morning) -> None:
     early = date(2025, 12, 5)
-    live(site, early)
+    calculated(site, early)
     period = computable_period(site.plant, site.now)
     assert period is not None
     assert (period.first, period.last) == (early, LAST)
@@ -462,7 +734,7 @@ def test_a_day_too_early_to_calculate_loses_its_old_forecast_at_the_press(site: 
 def test_older_production_reopens_a_day_refused_for_its_short_record(site: Morning) -> None:
     weather_arrives(site)
     production_arrives(site, PRODUCTION_FROM + 30 * STEP)
-    live(site, LAST)
+    calculated(site, LAST)
     fake_version(site.monkeypatch, status="short_meter_history")
     assert finish(press(site, LAST)) == [("not_computed", "short_meter_history")]
     fake_version(site.monkeypatch)
@@ -491,7 +763,7 @@ def test_older_production_that_came_during_a_calculation_reopens_its_day(site: M
     ("record_days", "outcome", "reason"),
     [(8, "replaced", ""), (7, "not_computed", "short_meter_history")],
 )
-def test_the_reserve_of_a_short_record_is_renewed_with_that_record(
+def test_a_calculation_of_a_short_record_is_renewed_with_that_record(
     site: Morning, record_days: int, outcome: str, reason: str
 ) -> None:
     weather_arrives(site)
@@ -507,7 +779,8 @@ def test_the_reserve_of_a_short_record_is_renewed_with_that_record(
         reason="Metering started later",
     )
     production_arrives(site, LAST - record_days * STEP)
-    live(site, LAST, diagnostics=RESERVE)
+    live(site, LAST - STEP, version=VERSION)
+    calculated(site, LAST)
     assert planned_days(site) == [LAST]
     assert deliver(site) == [(LAST, outcome, reason)]
     assert forecasts(site, LAST) == ([] if reason else [(VERSION, "retrospective")])
@@ -518,37 +791,11 @@ def test_a_leftover_beside_the_present_estimate_goes_once(ready: Morning) -> Non
     for day in QUALIFYING[1:]:
         live(ready, day, version=VERSION)
     calculated(ready, LAST, VERSION)
-    live(ready, LAST, later=HOUR)
+    calculated(ready, LAST, later=HOUR)
     assert planned_days(ready) == [LAST]
     assert deliver(ready) == [(LAST, "already_there", "")]
     assert forecasts(ready, LAST) == [(VERSION, "retrospective")]
     plans_nothing(ready)
-
-
-def test_an_update_follows_the_forecasts_that_are_left(ready: Morning) -> None:
-    gone = live(ready, LAST)
-    coming = live(ready, LAST + STEP, version=VERSION)
-    shared = update_state(ready, gone, coming)
-    other = live(ready, LAST + 2 * STEP, version=VERSION)
-    untouched = update_state(ready, other)
-    Plant.objects.filter(pk=ready.plant.pk).update(
-        forecast_updates_dirty_since=None, forecast_update_progress={"after": [str(LAST)]}
-    )
-    finish(press(ready, LAST))
-    assert not ForecastUpdateState.objects.filter(pk=shared.pk).exists()
-    assert ForecastUpdateState.objects.filter(pk=untouched.pk).exists()
-    ready.plant.refresh_from_db()
-    assert ready.plant.forecast_updates_dirty_since == ready.now
-    assert ready.plant.forecast_update_progress is None
-
-
-def test_an_update_of_the_deleted_forecast_alone_goes_with_it(ready: Morning) -> None:
-    update_state(ready, live(ready, LAST))
-    Plant.objects.filter(pk=ready.plant.pk).update(forecast_updates_dirty_since=None)
-    finish(press(ready, LAST))
-    assert not ForecastUpdateState.objects.exists()
-    ready.plant.refresh_from_db()
-    assert ready.plant.forecast_updates_dirty_since is None
 
 
 def test_a_past_day_is_not_claimed_beside_the_daily_mail(ready: Morning) -> None:
@@ -569,7 +816,7 @@ def test_a_calculation_of_another_version_is_never_stored(
     ready: Morning, held_before: bool
 ) -> None:
     if held_before:
-        live(ready, LAST)
+        calculated(ready, LAST)
     unit = press(ready, LAST).units.get()
     compute = retrospective_runtime.compute_retrospective
 
@@ -582,21 +829,18 @@ def test_a_calculation_of_another_version_is_never_stored(
     deliver_retrospective_unit(unit.pk)
     unit.refresh_from_db()
     assert unit.reason == "method_error"
-    assert forecasts(ready, LAST) == ([(OPEN_BLEND_V6, "live")] if held_before else [])
+    assert forecasts(ready, LAST) == ([(OPEN_BLEND_V6, "retrospective")] if held_before else [])
 
 
 @pytest.mark.parametrize("status", ["sent", "uncertain"])
-def test_a_firm_that_got_a_forecast_by_mail_had_one_whatever_is_renewed(
+def test_a_firm_that_got_a_forecast_by_mail_had_one_though_no_row_is_left(
     ready: Morning, status: str
 ) -> None:
     settled = partial(has_settled_forecast, ready.plant.pk, ready.now)
     stopped = partial(regions_with_stopped_forecasts, ready.now)
     assert not settled()
     assert list(stopped()) == []
-    old = live(ready, LAST)
-    mail(ready, LAST, today=old, status=status)
-    finish(press(ready, LAST))
-    assert not MethodIssue.objects.filter(origin=MethodIssueOrigin.LIVE).exists()
+    mail(ready, LAST, today=None, status=status)
     assert settled()
     assert list(stopped()) == [ready.plant.region_id]
 
@@ -618,7 +862,7 @@ def shown(read: SeriesReads, offset: int) -> tuple[bool, float | None, bool]:
     return calculated_afterwards, total, compared["compared_intervals"] > 0
 
 
-def test_a_day_shows_a_figure_before_during_and_after_its_renewal(
+def test_a_day_with_a_live_forecast_and_an_estimate_shows_one_of_them(
     series_reads: SeriesReads, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     read = series_reads
@@ -889,7 +1133,7 @@ def test_a_later_round_alone_is_shown_and_the_morning_is_still_calculated(ready:
     plans_nothing(site)
 
 
-def test_a_present_later_round_is_shown_before_and_after_the_old_morning_is_renewed(
+def test_old_morning_beside_a_present_later_round_stays_and_leaves_it_its_day(
     ready: Morning,
 ) -> None:
     site = _december_ready(ready)
@@ -897,55 +1141,27 @@ def test_a_present_later_round_is_shown_before_and_after_the_old_morning_is_rene
     later = _make_readable_live(site, DEC_DAY, LATER_ROUND, version=VERSION, power_mw=20.0)
     _make_readable_live(site, DEC_NOW.date() + STEP, MORNING, version=VERSION, power_mw=10.0)
 
-    before = _surfaces(site, DEC_DAY)
-    assert before["page"]["selection"]["forecast_id"] == later.pk
-    assert before["page"]["retrospective"] is None
-    assert not before["compared"]["forecast_calculated_afterwards"]
-    assert before["compared"]["compared_intervals"] > 0
-    assert datetime.fromisoformat(before["compared"]["forecast_slot_at"]) == later.slot_at
-    assert not before["saved"]["calculated_afterwards"]
-    total = before["page"]["result"]["daylight"]["energy_mwh"]
-    assert before["saved"]["total_mwh"] == pytest.approx(total)
-    assert before["workbook_forecast_sum"] == pytest.approx(total)
-    assert before["workbook_times"] == ["2026-12-09 10:45:00"]
-    assert before["perf"]["first_daily_forecast_date"] is None
+    seen = _surfaces(site, DEC_DAY)
+    assert seen["page"]["selection"]["forecast_id"] == later.pk
+    assert seen["page"]["retrospective"] is None
+    assert not seen["compared"]["forecast_calculated_afterwards"]
+    assert seen["compared"]["compared_intervals"] > 0
+    assert datetime.fromisoformat(seen["compared"]["forecast_slot_at"]) == later.slot_at
+    assert not seen["saved"]["calculated_afterwards"]
+    total = seen["page"]["result"]["daylight"]["energy_mwh"]
+    assert seen["saved"]["total_mwh"] == pytest.approx(total)
+    assert seen["workbook_forecast_sum"] == pytest.approx(total)
+    assert seen["workbook_times"] == ["2026-12-09 10:45:00"]
+    assert seen["perf"]["first_daily_forecast_date"] is None
     assert first_live_issue_day(site.plant) == DEC_NOW.date() + STEP
-    assert before["old_days"] == {DEC_DAY}
-    assert not any(alarm in before["alarms"] for alarm in ("tomorrow_missing", "forecasts_stopped"))
-    [listed] = all_plants(site.now)
-    assert listed.left == {DEC_DAY}
+    assert not any(alarm in seen["alarms"] for alarm in ("tomorrow_missing", "forecasts_stopped"))
+    assert seen["old_days"] == frozenset()
+    assert all_plants(site.now) == []
 
+    before = kept(MethodIssue.objects.all())
     verified_admin()[0].post(reverse("admin:workspace_renew_all"))
-    request = RetrospectiveRequest.objects.get()
-    assert finish(request) == [("replaced", "")]
-
+    assert not RetrospectiveRequest.objects.exclude(origin="automatic").exists()
+    assert finish(press(site, DEC_DAY, DEC_DAY)) == [("already_there", "")]
+    assert kept(MethodIssue.objects.all()) == before
     after = _surfaces(site, DEC_DAY)
-    assert after["page"]["selection"]["forecast_id"] == later.pk
-    for surface in ("compared", "saved", "workbook_forecast_sum", "workbook_times"):
-        assert after[surface] == before[surface]
-    assert after["old_days"] == frozenset()
-    assert not any(row.left for row in all_plants(site.now))
-    assert not any(alarm in after["alarms"] for alarm in ("tomorrow_missing", "forecasts_stopped"))
-    assert DEC_DAY not in planned_days(site)
-
-
-def test_a_refused_renewal_lists_the_day_as_empty_and_leaves_the_later_round(
-    ready: Morning,
-) -> None:
-    site = _december_ready(ready)
-    _make_readable_live(site, DEC_DAY, MORNING, version=OPEN_BLEND_V6, power_mw=10.0)
-    later = _make_readable_live(site, DEC_DAY, LATER_ROUND, version=VERSION, power_mw=20.0)
-    fake_version(site.monkeypatch, status="missing_hours")
-
-    verified_admin()[0].post(reverse("admin:workspace_renew_all"))
-    request = RetrospectiveRequest.objects.get()
-    assert finish(request) == [("not_computed", "missing_hours")]
-
-    after = _surfaces(site, DEC_DAY)
-    assert after["old_days"] == frozenset()
-    assert after["page"]["selection"]["forecast_id"] == later.pk
-    assert after["page"]["retrospective"] is None
-    assert after["compared"]["reason"] is None
-    assert after["saved"]["total_mwh"] is not None
-    [listed] = all_plants(site.now)
-    assert listed.empty == {DEC_DAY: "missing_hours"}
+    assert (after["compared"], after["saved"]) == (seen["compared"], seen["saved"])

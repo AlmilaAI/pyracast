@@ -38,7 +38,6 @@ from pyracast.method_forecasts.retrospective_runtime import (
     compute_retrospective,
     deliver_retrospective_unit,
 )
-from pyracast.notifications.issue_mail_status import forget_forecasts
 from pyracast.notifications.models import NotificationDelivery, ReminderSchedule
 from pyracast.orchestration.reconcile import reconcile
 from pyracast.plants.api import OFFICIAL_PLAN_READ
@@ -474,11 +473,8 @@ def test_whole_plant_scoping_preserves_version_reserve_held_and_json_null_distin
             issued_at=slot.slot_at,
             diagnostics={"reserve_for": reserve_value},
         )
-        with CaptureQueriesContext(connection) as reserve_queries:
-            [assessment] = classify_slots(site.plant, site.facts, capacity, (slot,), site.now)
-        assert assessment.state == SlotState.OTHER_VERSION
-        assert assessment.reserve
-        assert not any('"stages"' in query["sql"] for query in reserve_queries)
+        [assessment] = classify_slots(site.plant, site.facts, capacity, (slot,), site.now)
+        assert assessment.state == SlotState.HELD_LIVE
 
     held_slot = day_ahead_slot(days[3])
     held_issue(
@@ -636,9 +632,7 @@ def test_interrupted_insert_rolls_back_and_redelivery_replaces_only_once(site: M
     assert (unit.attempts, unit.outcome, unit.request.status) == (2, "replaced", "finished")
 
 
-def delivery(site: Morning, old: MethodIssue, field: str, *, legacy: bool = False) -> None:
-    from tests.support.meter_periods import legacy_staging
-
+def delivery(site: Morning, old: MethodIssue, field: str) -> None:
     schedule, _ = ReminderSchedule.objects.get_or_create(
         region=site.system.region, defaults={"effective_from": NOW}
     )
@@ -650,27 +644,7 @@ def delivery(site: Morning, old: MethodIssue, field: str, *, legacy: bool = Fals
         "preparation_deadline": site.now + HOUR,
         field: old,
     }
-    if legacy:
-        with legacy_staging(
-            ("notifications_notificationdelivery", "notificationdelivery_figure_identity_guard")
-        ):
-            NotificationDelivery.objects.create(**kwargs)
-    else:
-        NotificationDelivery.objects.create(**kwargs)
-
-
-@pytest.mark.parametrize("field", ["method_issue", "today_issue"])
-def test_a_sent_email_lets_the_estimate_go(site: Morning, field: str) -> None:
-    old = stale(site)
-    unit = queue(site).units.get()
-    delivery(site, old, field, legacy=True)
-    deliver_retrospective_unit(unit.pk, forget_mails=forget_forecasts)
-    unit.refresh_from_db()
-    assert (unit.outcome, unit.reason) == ("replaced", "")
-    assert MethodIssue.objects.get().pk != old.pk
-    assert getattr(NotificationDelivery.objects.get(), field) is None
-    reconcile(site.now)
-    assert RetrospectiveRequest.objects.count() == 1
+    NotificationDelivery.objects.create(**kwargs)
 
 
 def test_late_delivery_waits_for_the_locked_estimate_and_cannot_commit(site: Morning) -> None:
@@ -855,14 +829,19 @@ def test_two_scans_and_a_manual_start_share_one_open_request(site: Morning) -> N
     assert RetrospectiveUnit.objects.filter(status="pending").count() == 1
 
 
-def test_a_failed_live_morning_leaves_its_day_to_the_calculation(site: Morning) -> None:
+def test_a_failed_live_morning_stays_and_its_day_is_not_calculated(site: Morning) -> None:
     morning_rows(site, refused=True)
+    live = stored(MethodIssue.objects.filter(origin="live"))
     site.now = EDIT
     selection = read_selection(site.plant, site.now)
     assert selection is not None
     assert selection.period is not None
     assert selection.period.last == (EDIT - STEP).date()
-    assert manual(site, FIRST_MORNING.date() + STEP).units.get().status == "pending"
+    unit = manual(site, FIRST_MORNING.date() + STEP).units.get()
+    assert (unit.status, unit.outcome) == ("done", "not_computed")
+    refused = MethodIssue.objects.get(origin="live", target_date=unit.target_date)
+    assert unit.reason == refused.status != "issued"
+    assert stored(MethodIssue.objects.filter(origin="live")) == live
 
 
 def test_first_morning_keeps_its_live_issue_and_refreshes_the_estimate(site: Morning) -> None:
@@ -1082,9 +1061,7 @@ def test_a_missing_day_is_estimated_at_the_corrected_meter_point(
 
 
 @pytest.mark.parametrize("reserve", [True, False], ids=["morning-reserve", "older-version"])
-def test_renewal_keeps_the_filed_plan_when_its_forecast_is_replaced(
-    site: Morning, reserve: bool
-) -> None:
+def test_a_filed_plan_keeps_the_forecast_it_copied(site: Morning, reserve: bool) -> None:
     from tests.support.filed_plans import declaration, filed_url, signed_in
     from tests.support.method_email import issue
     from tests.support.updated_forecast_mail import lowered_version
@@ -1123,22 +1100,20 @@ def test_renewal_keeps_the_filed_plan_when_its_forecast_is_replaced(
     row = confirmations.get()
     assert (row.method_issue_id, row.method_issue_version_id) == (old.pk, version.pk)
     assert row.incident_revision_ids == [stop.revisions.get().pk]
-    hours = row.hours.order_by("starts_at")
-    before = list(hours.values())
-    assert len(before) == 24
-    with pytest.raises(IntegrityError, match="immutable"):
-        confirmations.update(method_issue=None, method_issue_version=None, figure_stamp="")
+    assert row.hours.count() == 24
+    plans: tuple[QuerySet[Any], ...] = (
+        confirmations.all(),
+        row.hours.all(),
+        MethodIssue.objects.filter(pk=old.pk),
+        old.versions.all(),
+    )
+    before = [stored(rows) for rows in plans]
     with pytest.raises(IntegrityError, match="immutable"):
         confirmations.update(method_issue_version=None)
 
     site.now = EDIT
-    replace_all(manual(site))
-    assert not MethodIssue.objects.filter(pk=old.pk).exists()
-    row.refresh_from_db()
-    assert row.method_issue_id is row.method_issue_version_id is None
-    assert row.figure_stamp == forecast["figure_stamp"]
-    assert row.incident_revision_ids == [stop.revisions.get().pk]
-    assert row.copied_from_trial
-    assert list(hours.values()) == before
-    with pytest.raises(IntegrityError, match="immutable"):
-        confirmations.update(incident_revision_ids=[])
+    unit = manual(site).units.get()
+    deliver_retrospective_unit(unit.pk)
+    unit.refresh_from_db()
+    assert (unit.outcome, unit.reason) == ("already_there", "")
+    assert [stored(rows) for rows in plans] == before
