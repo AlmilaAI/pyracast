@@ -2,6 +2,8 @@
 with the live readings as they stood and once in the terms of the settled ones."""
 
 import logging
+from calendar import monthrange
+from collections import defaultdict
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
@@ -9,19 +11,20 @@ from typing import cast
 
 import numpy as np
 from django.db import OperationalError
-from django.db.models import F, Max
+from django.db.models import Count, F
+from django.db.models.functions import TruncMonth
 from django.utils import timezone
 
 from pyracast.background.draining import DRAINING
 from pyracast.epias import TIMEZONE
 from pyracast.local_time import local_day_bounds
-from pyracast.metering.models import EpiasSnapshot, EpiasSourceKind, carries_reading
+from pyracast.metering.models import EpiasSnapshot, EpiasSourceKind, carries_hours
 from pyracast.plants.measurements import meter_configurations_at, select_configuration_meter
 from pyracast.plants.models import MethodIssue, PlantConfiguration
 from pyracast.plants.morning_work import issuable_plant
 from pyracast.plants.present_version import holding
 
-from .background_admission import Resource, free_places, may_prepare_past
+from .background_admission import BackgroundKind, Resource, free_places, may_prepare_past
 from .background_candidates import ranked_background_candidates
 from .clock_evidence import daylight_of
 from .inputs import recorded_call
@@ -34,8 +37,6 @@ from .settled_terms_score import switched_off
 from .yesterday_comparison import powers_again, prepared_again
 
 DAY = timedelta(days=1)
-# No plant's readings wait longer for their settlement than this.
-_LOOK_BACK = timedelta(days=100)
 logger = logging.getLogger(__name__)
 
 
@@ -54,26 +55,28 @@ def _month_after(month: date) -> date:
 
 
 def _settled_months(now: datetime) -> Iterator[tuple[int, date]]:
-    """The last two whole settled months of each plant, the older one first."""
-    newest = (
+    """The last two months of each plant whose every hour is settled, the older one first."""
+    this_month = now.astimezone(TIMEZONE).date().replace(day=1)
+    held = (
         EpiasSnapshot.objects.filter(
-            carries_reading(),
+            carries_hours(24),
             issuable_plant("connection__plant__"),
             connection__enabled=True,
             source_kind=EpiasSourceKind.SETTLEMENT_INJECTION,
             available_at__lte=now,
-            target_date__gte=now.astimezone(TIMEZONE).date() - _LOOK_BACK,
+            target_date__gte=previous(previous(previous(this_month))),
         )
-        .order_by("connection__plant_id")
-        .values_list("connection__plant_id")
-        .annotate(Max("target_date"))
+        .annotate(month=TruncMonth("target_date"))
+        .order_by("connection__plant_id", "month")
+        .values_list("connection__plant_id", "month")
+        .annotate(Count("target_date", distinct=True))
     )
-    for plant_id, last in newest:
-        month = last.replace(day=1)
-        if last + DAY != _month_after(month):
-            month = previous(month)
-        yield plant_id, previous(month)
-        yield plant_id, month
+    whole: defaultdict[int, list[date]] = defaultdict(list)
+    for plant_id, month, days in held:
+        if days == monthrange(month.year, month.month)[1]:
+            whole[plant_id].append(month)
+    for plant_id, months in whole.items():
+        yield from ((plant_id, month) for month in months[-2:])
 
 
 def _open_months(now: datetime) -> list[tuple[int, date]]:
@@ -83,12 +86,12 @@ def _open_months(now: datetime) -> list[tuple[int, date]]:
     return [each for each in _settled_months(now) if each not in finished]
 
 
-def _place_is_free(now: datetime) -> bool:
-    """Nothing that anybody waits for gives this work a turn; it only fills an idle place."""
+def _place_is_free(now: datetime, held: int) -> bool:
+    """Nothing that anybody waits for gives this work a turn. It uses the place of a kept past."""
     return (
         not DRAINING.is_set()
         and may_prepare_past(now)
-        and free_places(now, Resource.COMPUTATION) > 0
+        and free_places(now, Resource.COMPUTATION, exclude=(BackgroundKind.KEPT_PAST, held)) > 0
         and next(ranked_background_candidates(now, Resource.COMPUTATION), None) is None
     )
 
@@ -194,11 +197,12 @@ def _advance(plant_id: int, month: date, work: PassWork) -> bool:
     )
 
 
-def compare_settled_months(may_start: Callable[[], bool]) -> None:
-    """Goes on where the last call ended, as long as the place stays idle."""
+def compare_settled_months(held: int, may_start: Callable[[], bool]) -> None:
+    """Goes on where the last call ended, as long as nothing else wants the place of the kept
+    past `held`, whose lease the caller keeps meanwhile."""
 
     def goes_on() -> bool:
-        return may_start() and _place_is_free(timezone.now())
+        return may_start() and _place_is_free(timezone.now(), held)
 
     if not goes_on():
         return

@@ -1,6 +1,7 @@
 from collections.abc import Callable
 from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
+from functools import partial
 
 import numpy as np
 import pytest
@@ -13,6 +14,7 @@ from pyracast.forecast_method.contract import FloatArray
 from pyracast.local_time import local_day_bounds
 from pyracast.metering.models import EpiasConnection
 from pyracast.method_forecasts import past_delivery, past_schedule, settled_month
+from pyracast.method_forecasts.background_admission import Resource, free_places
 from pyracast.method_forecasts.models import (
     KeptPast,
     MethodCheck,
@@ -45,6 +47,7 @@ from tests.support.morning_history import (
     REFERENCE,
     TODAY,
     TOMORROW,
+    make_tracker_site,
     run_morning_schedule,
 )
 from tests.support.plant_operations import replace_capacity_rows
@@ -56,7 +59,7 @@ pytestmark = pytest.mark.django_db(transaction=True)
 RECORD_DAYS = 45
 LAST_SETTLED = TODAY - 10 * DAY
 LATE = 2
-NOVEMBER, DECEMBER = date(2026, 11, 1), date(2026, 12, 1)
+DECEMBER = date(2026, 12, 1)
 # A night in January, when nothing else is due.
 LATER = datetime(2027, 1, 20, 20, tzinfo=UTC)
 
@@ -168,13 +171,20 @@ def test_a_day_is_judged_by_the_two_forecasts_its_morning_could_have_made(
     assert added < 0
 
 
-def _always() -> bool:
-    return True
-
-
 def _december_settled(plant: Plant, monkeypatch: pytest.MonkeyPatch) -> None:
-    _settle(plant, date(2026, 12, 31), date(2026, 12, 31))
+    _settle(plant, DECEMBER, date(2026, 12, 31))
     monkeypatch.setattr(timezone, "now", lambda: LATER)
+
+
+def _compare(may_start: Callable[[], bool] = lambda: True) -> None:
+    """In the place of a kept past, whose lease stands meanwhile."""
+    held, _ = KeptPast.objects.update_or_create(
+        plant_id=MethodIssue.objects.values_list("plant_id", flat=True)[0],
+        target_date=LATER.date() + DAY,
+        defaults={"members": b"members", "lease_expires_at": LATER + timedelta(minutes=5)},
+    )
+    assert free_places(LATER, Resource.COMPUTATION) == 0
+    compare_settled_months(held.pk, may_start)
 
 
 def _three_days(plant: Plant) -> list[date]:
@@ -203,24 +213,32 @@ def _record(monkeypatch: pytest.MonkeyPatch, then: Callable[[date], None]) -> li
     return seen
 
 
-def test_the_last_two_settled_months_are_added_up_once(
+def test_a_month_is_added_up_once_when_its_every_hour_is_settled(
     plant: Plant, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     days = _three_days(plant)
+    middle = date(2026, 12, 15)
+    _settle(plant, DECEMBER, middle - DAY)
+    _settle(plant, middle + DAY, date(2026, 12, 31))
     monkeypatch.setattr(timezone, "now", lambda: LATER)
     seen = _record(monkeypatch, lambda _: None)
-    compare_settled_months(_always)
-    assert seen == []
-    _december_settled(plant, monkeypatch)
-    compare_settled_months(_always)
-    compare_settled_months(_always)
+    _compare()
+    whole = _values(_energies(middle))
+    settled = partial(acquisition, _source(plant), "settlement_injection", day=middle)
+    settled(values=[*whole[:23], None])
+    _compare()
+    # November is whole and holds no forecast.
+    assert [row.month.month for row in SettledTermsMonth.objects.all()] == [11]
+    settled(values=whole, minute=5)
+    _compare()
+    _compare()
     assert seen == days
-    assert set(
-        SettledTermsMonth.objects.values_list(
-            "month", "through", "different_days", "energy_mwh", "added_miss_mwh", "finished_at"
-        )
-    ) >= {(DECEMBER, days[-1], 3, 300, 6, LATER), (NOVEMBER, None, 0, 0, 0, LATER)}
-    assert switched_off(plant.pk, LATER)
+    empty, month = SettledTermsMonth.objects.order_by("month")
+    assert (empty.energy_mwh, empty.finished_at) == (0, LATER)
+    assert (month.month, month.through, month.finished_at) == (DECEMBER, days[-1], LATER)
+    assert (month.different_days, month.energy_mwh, month.added_miss_mwh) == (3, 300, 6)
+    # One month alone is no verdict.
+    assert not switched_off(plant.pk, LATER)
 
 
 def test_a_release_or_waiting_work_stops_it_before_the_next_day(
@@ -230,28 +248,30 @@ def test_a_release_or_waiting_work_stops_it_before_the_next_day(
     _december_settled(plant, monkeypatch)
     seen = _record(monkeypatch, lambda _: DRAINING.set())
     try:
-        compare_settled_months(_always)
+        _compare()
     finally:
         DRAINING.clear()
     assert seen == days[:1]
 
+    other = make_tracker_site(label="other")[-1]
+
     def another_waits(_: date) -> None:
         KeptPast.objects.create(
-            plant=plant, target_date=LATER.date() + DAY, members=b"members", due_at=LATER
+            plant=other, target_date=LATER.date() + DAY, members=b"members", due_at=LATER
         )
 
     seen = _record(monkeypatch, another_waits)
-    compare_settled_months(_always)
+    _compare()
     assert seen == days[1:2]
-    compare_settled_months(_always)
+    _compare()
     assert seen == days[1:2]
-    KeptPast.objects.all().delete()
+    KeptPast.objects.filter(plant=other).delete()
     seen = _record(monkeypatch, lambda _: None)
-    compare_settled_months(lambda: not seen)
+    _compare(lambda: not seen)
     assert seen == days[2:]
     row = SettledTermsMonth.objects.get(month=DECEMBER)
     assert (row.different_days, row.finished_at) == (3, None)
-    compare_settled_months(_always)
+    _compare()
     row.refresh_from_db()
     assert row.finished_at == LATER
 
@@ -267,7 +287,7 @@ def test_a_day_that_fails_says_nothing_and_a_lost_database_stops_the_pass(
 
     _record(monkeypatch, lose_the_database)
     with pytest.raises(OperationalError):
-        compare_settled_months(_always)
+        _compare()
     row = SettledTermsMonth.objects.get(month=DECEMBER)
     assert (row.through, row.finished_at) == (None, None)
 
@@ -276,7 +296,7 @@ def test_a_day_that_fails_says_nothing_and_a_lost_database_stops_the_pass(
             raise ValueError("unreadable")
 
     _record(monkeypatch, fail_once)
-    compare_settled_months(_always)
+    _compare()
     row.refresh_from_db()
     assert (row.through, row.different_days, row.energy_mwh) == (days[2], 2, 200)
 
@@ -287,14 +307,18 @@ def test_it_follows_a_kept_past_and_never_harms_it(
     days = _three_days(plant)
     _december_settled(plant, monkeypatch)
     monkeypatch.setattr(past_delivery, "prepare_plant", lambda *_, **__: True)
+    none_free: list[bool] = []
     row = KeptPast.objects.create(
         plant=plant, target_date=LATER.date() + DAY, members=b"members", due_at=LATER
     )
-    seen = _record(monkeypatch, lambda _: None)
+    seen = _record(
+        monkeypatch, lambda _: none_free.append(free_places(LATER, Resource.COMPUTATION) == 0)
+    )
     past_delivery.deliver_past(row.pk)
     assert seen == days
+    assert none_free == [True] * 3
 
-    def fail(_: Callable[[], bool]) -> None:
+    def fail(*_: object) -> None:
         raise RuntimeError
 
     monkeypatch.setattr(past_delivery, "compare_settled_months", fail)

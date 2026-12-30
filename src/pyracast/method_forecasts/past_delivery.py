@@ -1,5 +1,6 @@
 import logging
 import time
+from collections.abc import Callable
 from datetime import datetime, timedelta
 
 from django.db.models import Case, F, Q, Value, When
@@ -82,23 +83,22 @@ def _prepare_claimed(claimed: KeptPast, now: datetime) -> None:
     _settle(claimed, now, done=done)
 
 
-def deliver_past(pk: int) -> None:
-    entered = time.monotonic()
-    _deliver(pk)
+def _use_the_rest(pk: int, may_start: Callable[[], bool]) -> None:
     try:
-        compare_settled_months(lambda: time.monotonic() - entered < _LAST_START.total_seconds())
+        compare_settled_months(pk, may_start)
     except Exception as error:
         logger.warning("settled_terms_unavailable reason=%s", type(error).__name__)
 
 
-def _deliver(pk: int) -> None:
-    now = timezone.now()
+def deliver_past(pk: int) -> None:
+    entered, now = time.monotonic(), timezone.now()
     try:
         claimed = _claim(pk, now)
         if not claimed:
             return
         try:
             _prepare_claimed(claimed, now)
+            _use_the_rest(pk, lambda: time.monotonic() - entered < _LAST_START.total_seconds())
         finally:
             _release(claimed)
     except Exception as error:

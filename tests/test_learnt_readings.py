@@ -6,8 +6,11 @@ import numpy as np
 import pytest
 from django.utils import timezone
 
+from pyracast.accounts.authorization import Member
 from pyracast.epias import TIMEZONE
 from pyracast.forecast_method.contract import FloatArray, MeterHour, PlantFacts, Site
+from pyracast.incidents.models import StopDecision, StopVerdict
+from pyracast.incidents.operations import save_incident
 from pyracast.local_time import local_day_bounds
 from pyracast.method_forecasts import yesterday
 from pyracast.method_forecasts.clock_evidence import effect
@@ -44,9 +47,16 @@ class Meter:
     """A plant whose live meter shows each hour `LATE` hours after the settled one."""
 
     def __init__(
-        self, monkeypatch: pytest.MonkeyPatch, settled_days: int, *, broken_days: int = 0
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        settled_days: int,
+        *,
+        broken_days: int = 0,
+        stood: slice | None = None,
     ) -> None:
+        """`stood` are hours of the day before the last without output."""
         system, plant = neutral_plant(monkeypatch)
+        self.member = Member(system.member)
         configuration = plant.current_configuration
         assert configuration is not None
         self.configuration: PlantConfiguration = configuration
@@ -68,6 +78,8 @@ class Meter:
         weather = random.uniform(0.4, 1, (len(self.days), 1))
         clouds = random.uniform(0.8, 1, (len(self.days), 24))
         self.truth: FloatArray = np.round(PROFILE * weather * clouds, 3)
+        if stood:
+            self.truth[-2, stood] = 0
         live = np.roll(self.truth.ravel(), LATE).reshape(self.truth.shape)
         if broken_days:
             live[-broken_days:] = np.roll(self.truth, -LATE, axis=1)[-broken_days:]
@@ -138,24 +150,11 @@ def test_a_stored_forecast_is_replayed_by_its_own_record(
 ) -> None:
     meter = Meter(monkeypatch, 30)
     chosen = prepare(meter.site, SLOT, {})
-    day = chosen.target_days[0]
-    held = held_issue(
-        meter.site.facts,
-        day=day,
-        slot=SLOT,
-        origin=MethodIssueOrigin.LIVE,
-        issued_at=SLOT,
-        cutoff_at=SLOT,
-        inputs=chosen.manifest | {"target_runs": chosen.target_runs[day.isoformat()]},
-    )
     # Neither the switch nor what became known since changes what it learnt from.
     monkeypatch.setattr(present_version, "SETTLED_TERMS", False)
     for n in range(1, OPEN_DAYS + 1):
         meter.settle(LAST_SETTLED + n * DAY)
-    held.refresh_from_db()
-    replay = recorded_call(held).prepare()
-    assert replay.meter == chosen.meter
-    assert recorded_inputs_match(held, replay)
+    assert _replayed(meter, chosen).meter == chosen.meter
 
 
 def test_a_persons_own_entry_stands(monkeypatch: pytest.MonkeyPatch, switched_on: None) -> None:
@@ -179,6 +178,67 @@ def test_a_persons_own_entry_stands(monkeypatch: pytest.MonkeyPatch, switched_on
     truth = {hour.start: hour.energy_mwh for hour in meter.hours(LAST - DAY)}
     assert learnt[noon] == 1.234
     assert learnt[noon + HOUR] == pytest.approx(truth[noon + HOUR], abs=1e-4)
+
+
+def _replayed(meter: Meter, chosen: Prepared) -> Prepared:
+    day = chosen.target_days[0]
+    held = held_issue(
+        meter.site.facts,
+        day=day,
+        slot=SLOT,
+        origin=MethodIssueOrigin.LIVE,
+        issued_at=SLOT,
+        cutoff_at=SLOT,
+        inputs=chosen.manifest | {"target_runs": chosen.target_runs[day.isoformat()]},
+    )
+    held.refresh_from_db()
+    replay = recorded_call(held).prepare()
+    assert recorded_inputs_match(held, replay)
+    return replay
+
+
+@pytest.mark.parametrize("recorded", [False, True], ids=["found by its zeros", "entered"])
+def test_a_stop_leaves_out_the_hours_it_stood_and_no_others(
+    monkeypatch: pytest.MonkeyPatch, switched_on: None, recorded: bool
+) -> None:
+    meter = Meter(monkeypatch, 30, stood=slice(9, 12))
+    noon = local_day_bounds(LAST - DAY, TIMEZONE.key)[0] + 12 * HOUR
+    monkeypatch.setattr(timezone, "now", lambda: SLOT - HOUR)
+    if recorded:
+        # A person enters when the plant stood, not when the live meter shows it.
+        plant = meter.configuration.plant
+        save_incident(
+            meter.member,
+            plant.region.tenant_id,
+            plant.region_id,
+            plant.pk,
+            kind="grid",
+            title="Grid stopped",
+            notes="",
+            starts_at=noon - 3 * HOUR,
+            ends_at=noon,
+            effect="plant_stopped",
+            stations_out=[],
+            available_dc_mw=None,
+        )
+    else:
+        StopDecision.objects.create(
+            plant_id=meter.configuration.plant_id,
+            starts_at=noon,
+            ends_at=noon + 3 * HOUR,
+            still_standing=False,
+            verdict=StopVerdict.OLDER,
+            engine_version="stops-1",
+            evidence={"proven": [(noon + n * HOUR).isoformat() for n in range(3)]},
+            decided_at=SLOT - 2 * HOUR,
+        )
+    chosen = prepare(meter.site, SLOT, {})
+    learnt = dict(_of(chosen, meter.first))
+    produced = {hour.start: hour.energy_mwh for hour in meter.hours(meter.first)}
+    for n in range(3):
+        del produced[noon - (n + 1) * HOUR]
+    assert learnt == pytest.approx(produced, abs=1e-4)
+    assert _replayed(meter, chosen).meter == chosen.meter
 
 
 def test_too_short_a_proof_leaves_the_readings_as_they_are(
@@ -236,27 +296,32 @@ def test_two_settled_months_that_were_worse_switch_it_off_until_two_are_not(
     def is_on() -> bool:
         return "provisional_clock" in prepare(meter.site, SLOT, {}).manifest
 
-    def finished(month: date, added: float, at: datetime = SLOT - HOUR) -> None:
+    def finished(
+        month: int, added: float, energy: float = 1000, at: datetime = SLOT - HOUR
+    ) -> None:
         SettledTermsMonth.objects.create(
             plant_id=meter.configuration.plant_id,
-            month=month,
-            energy_mwh=1000,
+            month=date(2026, month, 1),
+            energy_mwh=energy,
             added_miss_mwh=added,
             finished_at=at,
         )
 
-    finished(date(2026, 7, 1), 50)
+    finished(5, 50)
+    # One month is no two, and one without a comparison is none.
+    finished(6, 0, energy=0)
     assert is_on()
-    finished(date(2026, 9, 1), 7)
+    finished(7, -44.1)
     assert is_on()
-    finished(date(2026, 10, 1), -1, SLOT + HOUR)
-    # 0.6 of 2,000 MWh, and unknown to a forecast made before it was found.
+    finished(8, 50.2, at=SLOT + HOUR)
+    # Unknown to a forecast made before it was found.
     assert is_on()
-    SettledTermsMonth.objects.filter(month__month=10).update(finished_at=SLOT - HOUR)
-    assert is_on()
-    SettledTermsMonth.objects.filter(month__month=10).update(added_miss_mwh=-0.9)
+    SettledTermsMonth.objects.filter(month__month=8).update(finished_at=SLOT - HOUR)
     assert not is_on()
-    SettledTermsMonth.objects.filter(month__month=10).update(finished_at=None)
+    finished(9, 0, energy=0)
+    finished(10, 0, energy=0)
+    assert not is_on()
+    SettledTermsMonth.objects.filter(month__month=10).update(energy_mwh=1000, added_miss_mwh=-44.2)
     assert is_on()
 
 
