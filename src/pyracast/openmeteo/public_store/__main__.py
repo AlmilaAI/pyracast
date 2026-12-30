@@ -6,7 +6,12 @@ from datetime import datetime
 from pyracast.background.child import limit_child
 from pyracast.openmeteo.client import OpenMeteoError
 from pyracast.openmeteo.public_store.child import CHILD_SECONDS
-from pyracast.openmeteo.public_store.named_run import BATCH_STREAMS, read_named_runs
+from pyracast.openmeteo.public_store.named_run import (
+    BATCH_STREAMS,
+    PointAnswer,
+    RunOrder,
+    read_orders,
+)
 from pyracast.openmeteo.public_store.objects import store_client
 from pyracast.openmeteo.series import Model, Point
 
@@ -28,25 +33,24 @@ def _failure(error: OpenMeteoError) -> dict[str, object]:
     return payload
 
 
-try:
-    points = [Point(*point) for point in order["points"]]
-    with store_client(connections=BATCH_STREAMS) as client:
-        answers = read_named_runs(
-            client,
-            Model(order["model"]),
-            points,
-            datetime.fromisoformat(order["run"]),
-            order["hours"],
-        )
-except OpenMeteoError as error:
-    json.dump(_failure(error), sys.stdout)
-else:
-    json.dump(
-        {
-            "points": [
-                _failure(answer) if isinstance(answer, OpenMeteoError) else answer
-                for answer in answers
-            ]
-        },
-        sys.stdout,
+def _points(answer: list[PointAnswer] | OpenMeteoError) -> dict[str, object]:
+    if isinstance(answer, OpenMeteoError):
+        return _failure(answer)
+    return {
+        "points": [
+            _failure(point) if isinstance(point, OpenMeteoError) else point for point in answer
+        ]
+    }
+
+
+runs = [
+    RunOrder(
+        Model(run["model"]),
+        tuple(Point(*point) for point in run["points"]),
+        datetime.fromisoformat(run["run"]),
+        run["hours"],
     )
+    for run in order["runs"]
+]
+with store_client(connections=BATCH_STREAMS) as client:
+    json.dump({"runs": [_points(answer) for answer in read_orders(client, runs)]}, sys.stdout)

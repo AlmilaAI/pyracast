@@ -1,5 +1,5 @@
 from collections.abc import Callable, Mapping, Sequence
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import Executor, ThreadPoolExecutor
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from itertools import product
@@ -186,44 +186,82 @@ def _not_ready() -> OpenMeteoError:
     return OpenMeteoError(NOT_READY, retryable=True)
 
 
+type PointAnswer = dict[str, object] | OpenMeteoError
+
+
+@dataclass(frozen=True, slots=True)
+class RunOrder:
+    model: Model
+    points: tuple[Point, ...]
+    run: datetime
+    hours: int
+
+
 def read_named_runs(
     client: httpx.Client, model: Model, points: Sequence[Point], run: datetime, hours: int
-) -> list[dict[str, object] | OpenMeteoError]:
+) -> list[PointAnswer]:
     batch = len(points) > 1
     objects = SharedObjects(client, _BATCH_LIMITS) if batch else StoreObjects(client)
+    pool = ThreadPoolExecutor(BATCH_STREAMS if batch else SIDE_BY_SIDE)
+    try:
+        return _read_run(objects, pool, RunOrder(model, tuple(points), run, hours))
+    finally:
+        pool.shutdown(cancel_futures=True)
+
+
+def read_orders(
+    client: httpx.Client, orders: Sequence[RunOrder]
+) -> list[list[PointAnswer] | OpenMeteoError]:
+    """Each run has its own answer; the ground and the grid that runs share are read once."""
+    if len(orders) == 1:
+        (only,) = orders
+        return [
+            _attempt(lambda: read_named_runs(client, only.model, only.points, only.run, only.hours))
+        ]
+    objects = SharedObjects(client, _BATCH_LIMITS)
+    # A run waits for its parts and no part waits for a run, so the two need separate threads.
+    parts = ThreadPoolExecutor(BATCH_STREAMS)
+    runs = ThreadPoolExecutor(len(orders))
+    try:
+        return list(
+            runs.map(lambda order: _attempt(lambda: _read_run(objects, parts, order)), orders)
+        )
+    finally:
+        runs.shutdown(cancel_futures=True)
+        parts.shutdown(cancel_futures=True)
+
+
+def _read_run(objects: StoreObjects, pool: Executor, order: RunOrder) -> list[PointAnswer]:
+    model, points, run, hours = order.model, order.points, order.run, order.hours
     domain = _DOMAINS[model]
     names = (*domain.light_names, *_STATES)
     try:
         _require_complete(objects, domain, run)
-        pool = ThreadPoolExecutor(BATCH_STREAMS if batch else SIDE_BY_SIDE)
-        try:
-            opening = {
-                name: pool.submit(_open_field, objects, domain, run, hours, name) for name in names
-            }
-            locating = pool.map(
-                lambda point: _attempt(lambda: read_place(objects, model, point)), points
+        opening = {
+            name: pool.submit(_open_field, objects, domain, run, hours, name) for name in names
+        }
+        locating = pool.map(
+            lambda point: _attempt(lambda: read_place(objects, model, point)), points
+        )
+        files = {name: waiting.result() for name, waiting in opening.items()}
+        places = list(locating)
+        cells = {
+            (place.cell.row, place.cell.column): place.cell
+            for place in places
+            if isinstance(place, Place)
+        }
+        jobs = list(product(cells, names))
+        values = dict(
+            zip(
+                jobs,
+                pool.map(lambda job: _attempt(lambda: files[job[1]].at(cells[job[0]])), jobs),
+                strict=True,
             )
-            files = {name: waiting.result() for name, waiting in opening.items()}
-            places = list(locating)
-            cells = {
-                (place.cell.row, place.cell.column): place.cell
-                for place in places
-                if isinstance(place, Place)
-            }
-            jobs = list(product(cells, names))
-            values = dict(
-                zip(
-                    jobs,
-                    pool.map(lambda job: _attempt(lambda: files[job[1]].at(cells[job[0]])), jobs),
-                    strict=True,
-                )
-            )
-        finally:
-            pool.shutdown(cancel_futures=True)
+        )
     except ObjectMissingError:
         raise _not_ready() from None
 
-    def answer(place: Place | OpenMeteoError) -> dict[str, object] | OpenMeteoError:
+    def answer(place: Place | OpenMeteoError) -> PointAnswer:
         if isinstance(place, OpenMeteoError):
             return place
         at = (place.cell.row, place.cell.column)
