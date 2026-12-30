@@ -137,9 +137,8 @@ function SecretDialog({
     }, []);
 
     const closeDialog = () => {
-        const dialog = dialogRef.current;
-        if (dialog?.open) dialog.close();
-        else onClose();
+        dialogRef.current?.close();
+        onClose();
     };
 
     return (
