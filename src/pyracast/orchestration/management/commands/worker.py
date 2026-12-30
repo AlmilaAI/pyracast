@@ -50,9 +50,9 @@ class Command(BaseCommand):
                     pass
                 finally:
                     DRAINING.set()
-                    try:
-                        worker.stop(timeout=DRAIN_MILLISECONDS)
-                    finally:
-                        DRAINING.clear()
+                    worker.stop(timeout=DRAIN_MILLISECONDS)
             finally:
-                broker.close()
+                try:
+                    broker.close()
+                finally:
+                    DRAINING.clear()
