@@ -33,19 +33,21 @@ ahead; later refreshes incorporate newer weather, readings, capacity or outage e
    outage losses. Missing centre runs alone remain retryable.
    Outage, stop-refusal or capacity commits assess today and tomorrow immediately; older days
    and recovery stay on dispatcher rounds (`forecast_update_reconcile.py`).
-4. **Selection:** `of_the_morning` (`present_version.py`) scores days, clears missing-tomorrow
-   alarms and sets `morning_reference`; screens, downloads and updated emails show the newest
-   round ([forecast-and-comparison.md](forecast-and-comparison.md),
-   [forecast-email.md](forecast-email.md)).
+4. **Selection** differs for [Comparison](forecast-and-comparison.md) and
+   [mail](forecast-email.md). `of_the_morning` governs retention and missing-tomorrow alarms.
+5. **Sales** (`kgup_reads.py`) freeze the latest compatible paid D−1 live round.
+   Require publication evidence (day check or successful refresh) and revision commitment
+   before [KGÜP filing](../MARKET.md#clock) and by read time. Replay outages known then.
+   Never select by output or fill gaps. See `test_trial_adoption.py` and `test_sales_packs.py`.
 
 ## Must hold
 
-- **Single standing issue and shadow isolation:** at most one customer issue stands per plant,
-  slot and day. Every customer reader calls `MethodIssue.objects.customer_visible()`, and the
+- **Isolation** allows one customer issue per plant, slot and day. Readers use
+  `MethodIssue.objects.customer_visible()`. The
   PostgreSQL trigger in `src/pyracast/schema_objects.py` refuses email deliveries linked to
   `origin='shadow'` issues.
-- **Immutability and recorded-input corrections:** live issues (`origin='live'`) stay immutable
-  for mail recovery and scoring. Outage or capacity edits append `MethodIssueVersion` (or
+- **Corrections** preserve immutable live issues for recovery and scoring. Outage or
+  capacity edits append `MethodIssueVersion` (or
   `MethodIssueRefusal`) from recorded weather and pre-exclusion meters without calling
   providers — bounding meter inputs no later than the target day's local midnight
   (`forecast_update_runtime.py`) so later-learned readings never leak into past calculations,

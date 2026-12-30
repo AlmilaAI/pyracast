@@ -327,7 +327,7 @@ def test_an_issued_month_says_so_beside_recalculated_ones() -> None:
     statement = write_statement(PLANT, compared.month, compared.longest, public=False)
     assert statement["origin"] == ""
     ours, recalculated = statement["blocks"]
-    assert "saat 12.00’den önce" in ours["origin"]  # noqa: RUF001 -- Turkish copy.
+    assert "saat 15:30'dan önce" in ours["origin"]
     assert "sonradan hesapland" in recalculated["origin"]
     assert "uzlaştırma" in statement["source"]  # noqa: RUF001 -- Turkish copy.
 
@@ -392,7 +392,7 @@ def test_a_period_over_new_year_names_both_years() -> None:
         ),
         (
             month(NOVEMBER, change=without_plan(20)),
-            "The first KGÜP is missing on 11 of 30 days.",
+            "KGÜP (production plan) is missing on 11 of 30 days.",
             "bir sonuç için veri yeterli değil",
         ),
         (
@@ -433,8 +433,8 @@ def test_the_table_names_no_method() -> None:
         "Santral",
         "Dönem",
         "Hesaba katılan",  # noqa: RUF001 -- Turkish copy.
-        "Ortalama saatlik hata, ilk KGÜP (MWh)",
-        "Ortalama saatlik hata, Pyracast (MWh)",
+        "Ortalama saatlik hata, KGÜP (MWh)",
+        "Ortalama saatlik hata, Sonradan hesaplanan tahmin (MWh)",
         "Hata",
         "Üretim",
         "KGÜP",

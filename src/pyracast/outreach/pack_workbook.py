@@ -9,8 +9,9 @@ from pyracast.outreach.departure import local
 from pyracast.outreach.pack_copy import (
     ANNUAL_ENERGY_LABELS,
     COST_BASIS_TEXT,
-    CUTOFF_CAVEAT,
     ERROR_COST_CAVEAT,
+    FIRST_KGUP_PLAN_SOURCE,
+    FORECAST_NOTE,
     FORECAST_ORIGIN_LABELS,
     LEFT_OUT_LABELS,
     METER_STATUS_LABELS,
@@ -52,11 +53,10 @@ _TL_DECIMALS = 2
 _HOUR_COLUMNS = (
     Column("Saat başı", ColumnKind.MOMENT),
     Column("Üretim (MWh)", ColumnKind.NUMBER, decimals=_ENERGY_DECIMALS),
-    Column("İlk KGÜP (MWh)", ColumnKind.NUMBER, decimals=_ENERGY_DECIMALS),
-    Column("Pyracast (MWh)", ColumnKind.NUMBER, decimals=_ENERGY_DECIMALS),
+    Column("KGÜP (MWh)", ColumnKind.NUMBER, decimals=_ENERGY_DECIMALS),
+    Column("KGÜP tahmini (MWh)", ColumnKind.NUMBER, decimals=_ENERGY_DECIMALS),
     Column("KGÜP hatası (MWh)", ColumnKind.NUMBER, decimals=_ENERGY_DECIMALS),
-    Column("Pyracast hatası (MWh)", ColumnKind.NUMBER, decimals=_ENERGY_DECIMALS),
-    Column("Tahminin zamanı", ColumnKind.MOMENT),
+    Column("Tahmin hatası (MWh)", ColumnKind.NUMBER, decimals=_ENERGY_DECIMALS),
     Column("Hesaba katılmadı", ColumnKind.TEXT),
     Column("Devre dışı panel gücü (MWp)", ColumnKind.NUMBER, decimals=_ENERGY_DECIMALS),
     Column("Ölçümün durumu", ColumnKind.TEXT),
@@ -80,29 +80,31 @@ def _cost_facts(costs: CostSummary) -> list[FactRow]:
             FactRow("Tahmini hata maliyeti", text("Bu dönem için hesaplanamadı")),
         ]
     is_partial = costs.priced_hours < costs.total_paired_hours
-    fc_label = "Ara toplam, Pyracast (TL)" if is_partial else "Tahmini hata maliyeti, Pyracast (TL)"
-    plan_label = (
-        "Ara toplam, ilk KGÜP (TL)" if is_partial else "Tahmini hata maliyeti, ilk KGÜP (TL)"
+    fc_label = (
+        "Ara toplam, KGÜP tahmini (TL)"
+        if is_partial
+        else "Tahmini hata maliyeti, KGÜP tahmini (TL)"
     )
+    plan_label = "Ara toplam, KGÜP (TL)" if is_partial else "Tahmini hata maliyeti, KGÜP (TL)"
     rows: list[FactRow] = [
         FactRow("Maliyeti hesaplanan saat", integer(costs.priced_hours)),
         FactRow(
             "Maliyeti hesaplanamayan saat", integer(costs.total_paired_hours - costs.priced_hours)
         ),
         FactRow(
-            "Dengesizlik, Pyracast (TL)", number(costs.forecast.imbalance_tl, decimals=_TL_DECIMALS)
+            "Dengesizlik, KGÜP tahmini (TL)",
+            number(costs.forecast.imbalance_tl, decimals=_TL_DECIMALS),
         ),
+        FactRow("Dengesizlik, KGÜP (TL)", number(costs.plan.imbalance_tl, decimals=_TL_DECIMALS)),
         FactRow(
-            "Dengesizlik, ilk KGÜP (TL)", number(costs.plan.imbalance_tl, decimals=_TL_DECIMALS)
+            "Sapma bedeli, KGÜP tahmini (TL)",
+            number(costs.forecast.kupst_tl, decimals=_TL_DECIMALS),
         ),
-        FactRow(
-            "Sapma bedeli, Pyracast (TL)", number(costs.forecast.kupst_tl, decimals=_TL_DECIMALS)
-        ),
-        FactRow("Sapma bedeli, ilk KGÜP (TL)", number(costs.plan.kupst_tl, decimals=_TL_DECIMALS)),
+        FactRow("Sapma bedeli, KGÜP (TL)", number(costs.plan.kupst_tl, decimals=_TL_DECIMALS)),
         FactRow(fc_label, number(costs.forecast.total_tl, decimals=_TL_DECIMALS)),
         FactRow(plan_label, number(costs.plan.total_tl, decimals=_TL_DECIMALS)),
         FactRow("Tahmini hata maliyeti farkı (TL)", number(costs.delta_tl, decimals=_TL_DECIMALS)),
-        FactRow("Pyracast − ilk KGÜP", text(COST_BASIS_TEXT)),
+        FactRow("KGÜP tahmini − KGÜP", text(COST_BASIS_TEXT)),
         FactRow("Hesabın dayanağı", text(ERROR_COST_CAVEAT)),
     ]
     if costs.any_rate_not_final:
@@ -122,11 +124,6 @@ def _hour_row(hour: PackHour) -> tuple[CellValue, ...]:
         and hour.forecast_mwh is not None
         and hour.actual_mwh is not None
         else None
-    )
-    made: CellValue = (
-        moment(local(hour.forecast_available_at.astimezone(UTC)))
-        if hour.forecast_available_at is not None
-        else text(None)
     )
     power_out: CellValue
     if hour.power_out_mwp is not None:
@@ -148,7 +145,6 @@ def _hour_row(hour: PackHour) -> tuple[CellValue, ...]:
         number(hour.forecast_mwh, decimals=_ENERGY_DECIMALS),
         number(plan_err, decimals=_ENERGY_DECIMALS),
         number(fc_err, decimals=_ENERGY_DECIMALS),
-        made,
         text(reason_text),
         power_out,
         text(meter_text),
@@ -180,11 +176,11 @@ def evidence_pack_workbook(pack: EvidencePack) -> bytes:
             number(pack.coverage.coverage_percent, decimals=1),
         ),
         FactRow(
-            "Ortalama saatlik hata, Pyracast (MWh)",
+            "Ortalama saatlik hata, KGÜP tahmini (MWh)",
             number(pack.forecast_mae_mwh, decimals=_ENERGY_DECIMALS),
         ),
         FactRow(
-            "Ortalama saatlik hata, ilk KGÜP (MWh)",
+            "Ortalama saatlik hata, KGÜP (MWh)",
             number(pack.kgup_mae_mwh, decimals=_ENERGY_DECIMALS),
         ),
         FactRow(
@@ -200,11 +196,9 @@ def evidence_pack_workbook(pack: EvidencePack) -> bytes:
                 else "EPİAŞ Şeffaflık Platformu, uzlaştırmaya esas veriş miktarı (UEVM)"
             ),
         ),
-        FactRow("KGÜP", text("EPİAŞ Şeffaflık Platformu, ilk KGÜP")),
-        FactRow("Tahminin sabitlendiği saat", text(pack.provenance.cutoff_local)),
-        FactRow("İlk KGÜP için son bildirim saati", text(pack.provenance.kgup_deadline_local)),
+        FactRow("KGÜP", text(FIRST_KGUP_PLAN_SOURCE)),
         FactRow("Sonradan hesaplanan gün sayısı", integer(pack.provenance.recalculated_days)),
-        FactRow("Saat farkı notu", text(CUTOFF_CAVEAT)),
+        FactRow("Yöntem", text(FORECAST_NOTE)),
         *_cost_facts(pack.costs),
     ]
     summary = FactsSheet(name="Özet", header=("Bilgi", "Değer"), facts=tuple(facts))
@@ -248,13 +242,24 @@ def trial_pack_workbook(pack: TrialPack) -> bytes:
         FactRow("Karşılaştırılan saat", integer(tr.paired_hours)),
         FactRow("Beklenen gündüz saati", integer(tr.expected_hours)),
         FactRow(
-            "Ortalama saatlik hata, Pyracast (MWh)",
+            "Ortalama saatlik hata, KGÜP tahmini (MWh)",
             number(tr.forecast_mae_mwh, decimals=_ENERGY_DECIMALS),
         ),
-        FactRow(
-            "Ortalama saatlik hata, ilk KGÜP (MWh)",
-            number(tr.kgup_mae_mwh, decimals=_ENERGY_DECIMALS),
-        ),
+    ]
+    if tr.paired_plan_hours:
+        facts += [
+            FactRow("KGÜP", text(FIRST_KGUP_PLAN_SOURCE)),
+            FactRow("KGÜP ile karşılaştırılan saat", integer(tr.paired_plan_hours)),
+            FactRow(
+                "Aynı saatlerde ortalama hata, KGÜP tahmini (MWh)",
+                number(tr.paired_forecast_mae_mwh, decimals=_ENERGY_DECIMALS),
+            ),
+            FactRow(
+                "Aynı saatlerde ortalama hata, KGÜP (MWh)",
+                number(tr.kgup_mae_mwh, decimals=_ENERGY_DECIMALS),
+            ),
+        ]
+    facts += [
         FactRow(
             "Hatanın en yüksek olduğu gün",
             day(tr.worst_day.day) if tr.worst_day is not None else text(None),
@@ -277,7 +282,7 @@ def trial_pack_workbook(pack: TrialPack) -> bytes:
             else text(None),
         ),
         FactRow("Denemenin kapanışı", text(settlement_review_sentence(pack.settlement.review_on))),
-        FactRow("Saat farkı notu", text(CUTOFF_CAVEAT)),
+        FactRow("Yöntem", text(FORECAST_NOTE)),
         *_cost_facts(pack.costs),
     ]
     summary = FactsSheet(name="Özet", header=("Bilgi", "Değer"), facts=tuple(facts))

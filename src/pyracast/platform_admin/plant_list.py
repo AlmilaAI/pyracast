@@ -81,7 +81,7 @@ LISTED_BECAUSE = {
 
 # The query value of each rank on the plant list, and its words there.
 SEEN_BY: Mapping[CustomerRank, tuple[str, StrPromise]] = {
-    CustomerRank.MAILED: ("mailed", gettext_lazy("Daily email goes out")),
+    CustomerRank.MAILED: ("mailed", gettext_lazy("Forecast email active")),
     CustomerRank.VISIBLE: ("visible", gettext_lazy("Customer can open it")),
     CustomerRank.SILENT: ("silent", gettext_lazy("Only Pyracast")),
 }

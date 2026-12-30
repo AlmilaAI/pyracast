@@ -8,7 +8,7 @@ export const methodologyUpdated = "2026-12-30";
 const methodologyPublished = "2026-12-29";
 export const methodologyTitle = "How we measure solar forecast accuracy";
 export const methodologyDescription =
-    "How Pyracast scores solar forecasts at fixed morning cutoffs, separates outages and curtailment, compares past days, and labels days calculated afterwards.";
+    "How Pyracast compares the KGÜP forecast with the production plan and output, separates outages and curtailment, compares past days, and labels days calculated afterwards.";
 
 export function hasTurkishMethodologyGuide(
     bundle:

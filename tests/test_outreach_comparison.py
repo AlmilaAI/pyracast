@@ -1,6 +1,6 @@
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
-from datetime import date, datetime, timedelta
+from datetime import date, time, timedelta
 from decimal import ROUND_HALF_UP, Decimal
 from io import BytesIO
 from uuid import UUID, uuid4
@@ -47,6 +47,7 @@ from tests.support.compared_month import (
     team_member,
 )
 from tests.support.domain import NOW
+from tests.support.invariants import stored_again
 from tests.support.outreach import (
     CONNECTED,
     Mailbox,
@@ -172,14 +173,14 @@ def test_mail_table_and_record_say_the_same_and_no_correction_changes_them(
     errors = [(Decimal(str(r[4])), Decimal(str(r[5]))) for r in rows if r[4] is not None]
     assert len(rows) == len(month.hours)
     assert len(errors) == len(month.counted)
-    assert {(str(r[0])[:10], r[8]) for r in rows if r[8] is not None} == {("2026-10-08", 42)}
+    assert {(str(r[0])[:10], r[7]) for r in rows if r[7] is not None} == {("2026-10-08", 42)}
     plan_error = sum((error for error, _ in errors), Decimal()) / len(errors)
     our_error = sum((error for _, error in errors), Decimal()) / len(errors)
     text = OutreachMail.objects.get().text
-    assert f"İlk KGÜP: {shown(plan_error)}" in text
-    assert f"Pyracast: {shown(our_error)}" in text
+    assert f"KGÜP: {shown(plan_error)}" in text
+    assert f"Sonradan hesaplanan tahmin: {shown(our_error)}" in text
     assert "8 Ekim" in text
-    assert text.index("Saat saat") < text.index("İlk KGÜP") < text.index("Tabloyu göndereyim")
+    assert text.index("Saat saat") < text.index("KGÜP") < text.index("Tabloyu göndereyim")
     block = frozen[0]["blocks"][0]
     assert (block["plan"], block["ours"]) == (shown(plan_error), shown(our_error))
 
@@ -208,31 +209,50 @@ def test_the_table_goes_once_as_the_file_that_was_frozen(series_reads: SeriesRea
     ((name, content, _type),) = sent.attachments
     assert name.endswith("-2026-10-2026-10.xlsx")
     assert content == bytes(Comparison.objects.get().table)
-    assert "İlk KGÜP" not in str(sent.body)
+    assert "KGÜP" not in str(sent.body)
 
     twice = write(plant, team(plant.firm), Comparison.objects.get(), OutreachKind.TABLE)
     with pytest.raises(DomainError, match="got this comparison before"):
         plan(operator, twice, NOW)
 
 
-def test_an_issued_month_counts_the_last_forecast_of_the_day_before_until_noon(
+def test_an_older_method_cannot_turn_a_live_month_into_an_estimate(
+    series_reads: SeriesReads,
+) -> None:
+    plant = planned_plant(series_reads)
+    plant.issue(OCTOBER, energies(3))
+    stored_again(MethodIssue.objects.get(plant=series_reads.plant), version="open-blend-v6")
+    plant.recalculate(DAYS[1], energies())
+    plant.measure(DAYS[1], energies())
+    month = compare_plant(series_reads.plant, NOW).figures.month
+    assert month.origin == Origin.ISSUED
+    assert not month.counted
+    assert all(hour.forecast is None for hour in month.hours)
+
+
+def test_an_issued_month_counts_the_last_forecast_of_the_day_before_filing(
     series_reads: SeriesReads,
 ) -> None:
     plant = planned_plant(series_reads)
     missing = DAYS[9]
     for day in DAYS:
         plant.measure(day, energies())
-        plant.issue(day, energies(3), days_before=2 if day == missing else 1)
+        plant.issue(
+            day,
+            energies(3),
+            clock=time(10) if day == missing else time(8),
+            days_before=2 if day == missing else 1,
+        )
     plant.issue(DAYS[0], energies(), clock=(NOW.replace(hour=14, minute=0)).time())
     figures = compare_plant(series_reads.plant, NOW).figures
     month = figures.month
-    assert (month.origin, month.reason, month.percent) == (Origin.ISSUED, None, 25)
+    assert (month.origin, month.reason, month.percent) == (Origin.ISSUED, None, 27)
     assert (month.days, month.counted_days) == (31, 30)
     assert month.largest_gap == (LeftOut.NO_FORECAST, 1)
-    assert month.errors.ours * 4 == month.errors.plan * 3
+    assert all(hour.forecast == hour.production for hour in month.counted if hour.day == DAYS[0])
     assert all(hour.issued_at is not None for hour in month.counted)
     table = load_workbook(BytesIO(bytes(freeze(plant).table)))["Saatler"]
-    assert table["G2"].value == datetime(2026, 9, 30, 8)
+    assert table["G1"].value == "Hesaba katılmadı"  # noqa: RUF001
 
 
 @pytest.mark.parametrize(
@@ -316,7 +336,7 @@ def test_a_small_part_out_all_month_is_named_and_no_stop(series_reads: SeriesRea
     comparison = freeze(plant)
     assert "8 Ekim" in comparison.statement["blocks"][0]["later_outages"]
     sheet = load_workbook(BytesIO(bytes(comparison.table)))["Saatler"]
-    title, *out = (row[0] for row in sheet.iter_rows(min_col=9, max_col=9, values_only=True))
+    title, *out = (row[0] for row in sheet.iter_rows(min_col=8, max_col=8, values_only=True))
     assert title == "Devre dışı panel gücü (MWp)"  # noqa: RUF001 -- Turkish copy.
     assert set(out) == {9}
 
@@ -359,7 +379,7 @@ def test_a_stop_is_told_with_its_hours(
     drawn = render_to_string("mail/comparison.html", {"comparison": comparison.statement})
     assert f'font-size:15px;">{block["ours"]}</td>' in drawn
     table = load_workbook(BytesIO(bytes(comparison.table)))["Saatler"]
-    assert {row[8] for row in table.iter_rows(min_row=2, values_only=True)} == {None, out}
+    assert {row[7] for row in table.iter_rows(min_row=2, values_only=True)} == {None, out}
 
 
 def test_without_a_capacity_row_the_clock_is_not_proven(series_reads: SeriesReads) -> None:

@@ -3,7 +3,7 @@ from __future__ import annotations
 from collections import defaultdict
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from datetime import UTC, date, datetime, time, timedelta
+from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from typing import Any, Final, cast
 from zoneinfo import ZoneInfo
@@ -20,32 +20,29 @@ from pyracast.errors import DomainError, ErrorCode, ForbiddenError
 from pyracast.incidents.evidence import IncidentEvidence, every_false_zeros, select_incidents
 from pyracast.local_time import local_day_bounds
 from pyracast.metering.official_schedules import official_schedule_hours
-from pyracast.method_forecasts.as_issued_reads import (
-    SpanCandidates,
-    daylight_hours,
-    span_candidates,
-)
+from pyracast.method_forecasts.as_issued_reads import daylight_hours
+from pyracast.method_forecasts.kgup_reads import KgupDay, kgup_forecast_days
 from pyracast.outreach.models import LastMailDay, LastMailDayEnd
 from pyracast.plants.capacity import Row as CapacityRow
 from pyracast.plants.capacity import in_force, local_day, plant_capacity
 from pyracast.plants.compared_hours import as_decimal, curtailed_hours
-from pyracast.plants.comparison_figure import comparison_figure, parse_figure_intervals
 from pyracast.plants.false_zeros import false_zero_spans
-from pyracast.plants.forecast_selection import ForecastOption, IntervalKey, is_day_ahead
+from pyracast.plants.forecast_selection import IntervalKey
 from pyracast.plants.intervals import Span, overlaps_any
-from pyracast.plants.issued_forecasts import LiveIssue
 from pyracast.plants.measurements import MeterHoursBySource, meter_hours_by_source
 from pyracast.plants.meter_outages import MeterOutages
-from pyracast.plants.method_outlook import provisional_record_days
 from pyracast.plants.models import (
     MeasurementBasis,
-    MethodIssueVersion,
     Plant,
     PlantConfiguration,
     eligible_update_plant,
 )
 from pyracast.plants.plan_comparison import match_plan_to_forecast
-from pyracast.plants.plan_source import PLAN_GATE_DEADLINE, OfficialPlanHour
+from pyracast.plants.plan_source import (
+    PLAN_GATE_DEADLINE,
+    OfficialPlanHour,
+    plan_submission_deadline,
+)
 from pyracast.plants.production import native_production_days
 from pyracast.platform_admin.trial_adoption_scores import (
     WINDOWS,
@@ -57,8 +54,7 @@ from pyracast.platform_admin.trial_adoption_scores import (
 )
 
 READ_LIMIT: Final[timedelta] = timedelta(seconds=15)
-MORNING_DECISION: Final[time] = time(9)
-METHOD_VERSION: Final[int] = 1
+METHOD_VERSION: Final[int] = 2
 _HOUR: Final[timedelta] = timedelta(hours=1)
 _MAX_WINDOW_DAYS: Final[int] = max(days for days, _prior in WINDOWS)
 
@@ -78,7 +74,7 @@ class TrialAdoption:
             "timezone": self.timezone_name,
             "trial_started_at": self.trial_started_at.astimezone(MARKET_ZONE).isoformat(),
             "plan_source": "epias_first_kgup",
-            "forecast_decision": f"{MORNING_DECISION:%H:%M}",
+            "forecast_decision": f"{PLAN_GATE_DEADLINE:%H:%M}",
             "method_version": METHOD_VERSION,
             "windows": {key: window.as_dict() for key, window in self.windows.items()},
             "engagement": {
@@ -173,79 +169,6 @@ def _day_capacity(
     return None, False
 
 
-def _hourly_decimal_map(
-    plant_id: int,
-    day: date,
-    row: LiveIssue,
-    version: MethodIssueVersion | None,
-) -> dict[IntervalKey, Decimal]:
-    figure = comparison_figure(
-        row.issue, context="trial_adoption", resolution_minutes=60, version=version
-    )
-    if figure.reason is not None:
-        return {}
-    parsed = parse_figure_intervals(
-        plant_id, day, figure, target_minutes=60, context="trial_adoption"
-    )
-    return {key: value for key, value in parsed.items() if value is not None}
-
-
-def _prefiling_options(
-    plant_id: int,
-    day: date,
-    candidates: SpanCandidates,
-    now: datetime,
-) -> list[ForecastOption]:
-    prefiling_limit = min(
-        now,
-        datetime.combine(day - timedelta(days=1), PLAN_GATE_DEADLINE, MARKET_ZONE)
-        - datetime.resolution,
-    )
-    options: list[ForecastOption] = []
-    for row in candidates.by_day.get(day, ()):
-        if not is_day_ahead(row.issue.slot_at, day, MARKET_ZONE):
-            continue
-        if candidates.shown_at[row.issue.pk] > prefiling_limit:
-            continue
-        eligible_versions = [
-            version for version in row.versions if version.committed_at <= prefiling_limit
-        ]
-        for version in eligible_versions:
-            if provisional_record_days(row.issue, version) is not None:
-                continue
-            intervals = _hourly_decimal_map(plant_id, day, row, version)
-            if not intervals:
-                continue
-            options.append(
-                ForecastOption(
-                    forecast_id=row.issue.pk,
-                    fetched_at=row.issue.issued_at,
-                    day_ahead=True,
-                    intervals=intervals,
-                    slot_at=row.issue.slot_at,
-                    version_id=version.pk,
-                    committed_at=version.committed_at,
-                    of_the_morning=row.is_morning,
-                )
-            )
-        if provisional_record_days(row.issue, None) is None:
-            intervals = _hourly_decimal_map(plant_id, day, row, None)
-            if intervals:
-                options.append(
-                    ForecastOption(
-                        forecast_id=row.issue.pk,
-                        fetched_at=row.issue.issued_at,
-                        day_ahead=True,
-                        intervals=intervals,
-                        slot_at=row.issue.slot_at,
-                        version_id=None,
-                        committed_at=None,
-                        of_the_morning=row.is_morning,
-                    )
-                )
-    return options
-
-
 def _meter_and_exclusion_state(
     plant: Plant,
     configuration: PlantConfiguration,
@@ -323,13 +246,11 @@ def _is_hour_excluded(
 
 def _build_day_input(
     *,
-    plant: Plant,
     configuration: PlantConfiguration,
     day: date,
     trial_started_at: datetime,
-    now: datetime,
     plans: Mapping[date, _DayPlan],
-    candidates: SpanCandidates,
+    forecast: KgupDay,
     capacity_rows: Sequence[CapacityRow],
     meters: MeterHoursBySource,
     outages_by_source: Mapping[MeterSource, tuple[IncidentEvidence, ...]],
@@ -340,8 +261,7 @@ def _build_day_input(
     capacity_mwh, capacity_is_dc_fallback = _day_capacity(
         capacity_rows, day, configuration.measurement_basis
     )
-    morning_limit = datetime.combine(day - timedelta(days=1), MORNING_DECISION, MARKET_ZONE)
-    if morning_limit < trial_started_at:
+    if trial_started_at >= plan_submission_deadline(day):
         return AdoptionDayInput(
             day=day,
             capacity_mwh=capacity_mwh,
@@ -371,51 +291,17 @@ def _build_day_input(
             excluded_reason=plan_day.error,
         )
 
-    decision_cutoff = min(now, morning_limit)
-    shown = next(
-        (
-            row
-            for row in candidates.by_day.get(day, ())
-            if row.is_morning
-            and is_day_ahead(row.issue.slot_at, day, MARKET_ZONE)
-            and candidates.shown_at[row.issue.pk] <= decision_cutoff
-        ),
-        None,
-    )
-    if shown is None:
-        reason = "recalculated" if day in candidates.recalculated else "no_live_forecast"
+    selected = forecast.selected
+    if selected is None or selected.intervals is None:
         return AdoptionDayInput(
             day=day,
             capacity_mwh=capacity_mwh,
             capacity_is_dc_fallback=capacity_is_dc_fallback,
             total_daylight_hours=len(total_daylight),
             hours=(),
-            excluded_reason=reason,
-        )
-
-    version = next(
-        (ver for ver in shown.versions if ver.committed_at <= decision_cutoff),
-        None,
-    )
-    if provisional_record_days(shown.issue, version) is not None:
-        return AdoptionDayInput(
-            day=day,
-            capacity_mwh=capacity_mwh,
-            capacity_is_dc_fallback=capacity_is_dc_fallback,
-            total_daylight_hours=len(total_daylight),
-            hours=(),
-            excluded_reason="provisional_forecast",
-        )
-
-    morning_intervals = _hourly_decimal_map(plant.pk, day, shown, version)
-    if not morning_intervals:
-        return AdoptionDayInput(
-            day=day,
-            capacity_mwh=capacity_mwh,
-            capacity_is_dc_fallback=capacity_is_dc_fallback,
-            total_daylight_hours=len(total_daylight),
-            hours=(),
-            excluded_reason="invalid_forecast",
+            excluded_reason="no_live_forecast"
+            if forecast.status in ("live_late", "missing")
+            else forecast.status,
         )
 
     paired: list[AdoptionHour] = []
@@ -424,7 +310,7 @@ def _build_day_input(
     for hour in total_daylight:
         key = (hour, hour + _HOUR)
         planned_mwh = plan_day.hours.get(hour)
-        forecast_mwh = morning_intervals.get(key)
+        forecast_mwh = selected.intervals.get(key)
         if planned_mwh is None or forecast_mwh is None:
             continue
         source = _meter_source_for(hour, meters)
@@ -441,13 +327,13 @@ def _build_day_input(
         compared_plan[key] = planned_mwh
         compared_forecast[key] = forecast_mwh
 
-    exact_morning_match = False
+    exact_kgup_forecast_match = False
     exact_other_prefiling_match = False
     if compared_plan:
-        options = _prefiling_options(plant.pk, day, candidates, now)
+        options = forecast.alternatives
         match = match_plan_to_forecast(compared_plan, compared_forecast, options, MARKET_ZONE)
         if match is not None:
-            exact_morning_match = match.kind == "compared"
+            exact_kgup_forecast_match = match.kind == "compared"
             exact_other_prefiling_match = match.kind == "other"
 
     return AdoptionDayInput(
@@ -456,7 +342,7 @@ def _build_day_input(
         capacity_is_dc_fallback=capacity_is_dc_fallback,
         total_daylight_hours=len(total_daylight),
         hours=tuple(paired),
-        exact_morning_match=exact_morning_match,
+        exact_kgup_forecast_match=exact_kgup_forecast_match,
         exact_other_prefiling_match=exact_other_prefiling_match,
     )
 
@@ -498,7 +384,7 @@ def trial_adoption(
 
             _rev, capacity_rows = plant_capacity(plant)
             plans = _plans_by_day(plant, configuration, start, end, read_at)
-            candidates = span_candidates(plant.pk, first_day, last_day, read_at)
+            forecasts = kgup_forecast_days(plant, first_day, last_day, read_at, check_copies=True)
             meters, outages_by_source, curtailed, false_zeros_by_source = (
                 _meter_and_exclusion_state(
                     plant,
@@ -520,20 +406,18 @@ def trial_adoption(
 
     day_inputs = tuple(
         _build_day_input(
-            plant=plant,
             configuration=configuration,
-            day=first_day + timedelta(days=offset),
+            day=day,
             trial_started_at=trial_started,
-            now=read_at,
             plans=plans,
-            candidates=candidates,
+            forecast=forecast,
             capacity_rows=capacity_rows,
             meters=meters,
             outages_by_source=outages_by_source,
             curtailed=curtailed,
             false_zeros_by_source=false_zeros_by_source,
         )
-        for offset in range(_MAX_WINDOW_DAYS)
+        for day, forecast in forecasts.items()
     )
     windows = score_adoption_windows(day_inputs, last_day=last_day)
     return TrialAdoption(

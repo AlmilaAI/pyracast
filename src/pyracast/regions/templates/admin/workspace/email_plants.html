@@ -4,7 +4,7 @@
 {% block extrahead %}<script src="{% static 'pyracast/admin-plant-leads.js' %}" defer></script>{% endblock %}
 {% block heading %}{{ title }}{% endblock %}
 {% block backlink %}<a class="back-link" href="{% url 'admin:workspace_emails' %}">{% translate "Emails" %}</a>{% endblock %}
-{% block lead %}<p class="lead">{% translate "Our mean hourly error in daylight beside the first KGÜP." %} {% blocktranslate with date=closes_on|date:"j F" %}{{ next_month }} can be compared from {{ date }}.{% endblocktranslate %}</p>{% endblock %}
+{% block lead %}<p class="lead">{% translate "Mean absolute error in daylight compared with KGÜP (production plan)." %} {% blocktranslate with date=closes_on|date:"j F" %}{{ next_month }} can be compared from {{ date }}.{% endblocktranslate %}</p>{% endblock %}
 {% block content %}<div data-plant-leads>
   {% if plants %}
   <p class="row-meta" role="status" data-reading-state data-finished="{% translate "All plants are read." %}" data-incomplete="{% translate "Some plants could not be read." %}">{% blocktranslate count counter=plants|length %}Reading {{ counter }} plant, about a second each.{% plural %}Reading {{ counter }} plants, about a second each.{% endblocktranslate %}</p>
