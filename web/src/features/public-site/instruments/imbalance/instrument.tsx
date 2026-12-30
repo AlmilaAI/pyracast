@@ -19,7 +19,6 @@ import { CaseProvider, type Decision } from "./case";
 import { Days } from "./days";
 import { Price } from "./price";
 import { Stage } from "./stage";
-import { Years } from "./years";
 
 const readyDays = [
     { id: preferredDay, label: "10 Aralık\neksik pahalı" },
@@ -100,6 +99,7 @@ function gateChanges(rules: MarketRuleBook) {
 
 export function ImbalanceFrame({
     ruleData: { rules },
+    day: today,
     sampleDay,
     children,
 }: InstrumentProps & { children: ReactNode }) {
@@ -107,6 +107,7 @@ export function ImbalanceFrame({
         <CaseProvider
             decisions={decisionsOf(rules)}
             day={sampleDay}
+            today={today}
             ready={Object.fromEntries(
                 [...new Set([sampleDay, ...readyDays.map(({ id }) => id)])].map(
                     (day) => [day, marketHours(day).map(priceRow)],
@@ -152,8 +153,5 @@ export const imbalanceParts = {
             period={`${formatShortDay("tr", period.from, period.through, "long")} – ${formatDay("tr", period.through)}`}
             hours={marketHours(period.from).map(({ hour }) => hour)}
         />
-    ),
-    "ne-degisiyor": ({ ruleData: { rules } }: InstrumentProps) => (
-        <Years book={rules} />
     ),
 };
