@@ -6,7 +6,6 @@ from contextlib import contextmanager, suppress
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from functools import partial
-from itertools import islice
 from typing import Literal
 from uuid import UUID
 
@@ -68,6 +67,7 @@ from .weather_history_attempts import (
 )
 from .weather_history_reservations import (
     ArmedCall,
+    ArmedCalls,
     BusyItem,
     ReservationDecision,
     ReservedCall,
@@ -83,7 +83,7 @@ from .weather_history_spending import (
     background_allowance,
 )
 from .weather_history_state import weather_place_freed
-from .weather_lanes import Answer, WeatherLanes
+from .weather_lanes import Answer, Departure, WeatherLanes
 
 logger = logging.getLogger(__name__)
 
@@ -660,6 +660,14 @@ _ANSWERED = (
 )
 
 
+def _lasts(attempt: WeatherPurchaseAttempt) -> int:
+    """A refused request stops its point and a refused access its road. Both outrank a failure
+    that passes, after which the refused request would be made again, also by the paid road."""
+    if attempt.outcome == AttemptOutcome.UNSUPPORTED_REQUEST:
+        return 2
+    return int(attempt.outcome not in UNANSWERED)
+
+
 class _SideBySideTurn:
     """One point's turn on two lanes: runs of the public store, many by one reader, and beside them
     calls of the free service within its published minute."""
@@ -688,6 +696,8 @@ class _SideBySideTurn:
         # Whether the feed may hold a count of answers without weather, which weather clears.
         self._misses = lease.feed.no_data_count > 0
         self._arrived: deque[Answer] = deque()
+        # Requests at the wire that found no place on their road.
+        self._ready: list[Departure] = []
         self._calls = 0
         self._busy = self._store_missed = self._held_back = False
         self._over = self._lost = False
@@ -703,11 +713,16 @@ class _SideBySideTurn:
                 self._ask(lanes, lambda: monotonic() < deadline, sleep)
             except Exception:
                 # What was asked for is still kept: it would be asked for again.
-                while lanes.busy:
+                lanes.close()
+                while lanes.under_way:
+                    lanes.wait()
                     self._arrived.extend(lanes.answers())
                 for answer in self._arrived:
                     with suppress(DatabaseError):
                         self._settle(answer)
+                if self._failed and _lasts(self._failed[1]):
+                    with suppress(DatabaseError):
+                        self._finish()
                 raise
         self._finish()
 
@@ -715,52 +730,89 @@ class _SideBySideTurn:
         self, lanes: WeatherLanes, within: Callable[[], bool], sleep: Callable[[float], None]
     ) -> None:
         while True:
-            full = [road for road in self._waiting if not self._start(lanes, road, within)]
-            if lanes.busy:
-                self._arrived.extend(lanes.answers(PLACE_WAIT_SECONDS if full else None))
-                while self._arrived:
-                    self._take(self._arrived[0])
-                    self._arrived.popleft()
-            elif full:
-                sleep(PLACE_WAIT_SECONDS)
-            elif self._over or not any(self._waiting.values()):
-                return
+            for road, waiting in self._waiting.items():
+                # Runs of one reader keep the places of the next until all of them are stored.
+                if self._over or (road == Road.STORE and self._arrived):
+                    continue
+                places = min(lanes.places(road), len(waiting))
+                if items := tuple(waiting.popleft() for _ in range(places)):
+                    lanes.start(road, items)
+            waited = not self._arrived
+            if waited:
+                if not lanes.under_way:
+                    return
+                if len(self._ready) == lanes.under_way:
+                    sleep(PLACE_WAIT_SECONDS)
+                else:
+                    lanes.wait(PLACE_WAIT_SECONDS if self._ready else None)
+                # Those of the free service first: one may be a refusal, which stops the next call.
+                self._arrived.extend(
+                    sorted(lanes.answers(), key=lambda answer: answer.road == Road.STORE)
+                )
+            if self._arrived:
+                self._take(self._arrived[0])
+                self._arrived.popleft()
+            ready = lanes.departures()
+            if waited:
+                ready, self._ready = self._ready + ready, []
+            self._let_leave(ready, within)
 
-    def _start(self, lanes: WeatherLanes, road: Road, within: Callable[[], bool]) -> bool:
-        """Fills the free places of a lane; false if the road has none for the next request yet."""
-        waiting = self._waiting[road]
-        places = lanes.places(road)
-        if self._over or not waiting or not places:
-            return True
+    def _let_leave(self, departures: list[Departure], within: Callable[[], bool]) -> None:
+        """Books the requests that stand at the wire. Those without a place stay there, and those
+        that get no call for another reason do not leave."""
+        calls: dict[HistoryItem, ArmedCall] = {}
+        full: set[HistoryItem] = set()
+        try:
+            for road in self._waiting:
+                items = [item for ready in departures if ready.road == road for item in ready.items]
+                if items:
+                    armed = self._book(road, items, within)
+                    calls |= {call.item: call for call in armed.calls}
+                    if armed.end == ReservationDecision.WAIT:
+                        full.update(items[armed.seen :])
+        finally:
+            for ready in departures:
+                if full.issuperset(ready.items):
+                    self._ready.append(ready)
+                    continue
+                self._waiting[ready.road].extendleft(
+                    item for item in reversed(ready.items) if item in full
+                )
+                ready.calls.set_result(tuple(calls[item] for item in ready.items if item in calls))
+
+    def _book(self, road: Road, items: list[HistoryItem], within: Callable[[], bool]) -> ArmedCalls:
+        if self._over or (road == Road.FREE and self._failed):
+            self._held_back = True
+            return ArmedCalls()
         armed = arm_weather_calls(
             self._lease.feed.pk,
             self._lease.token,
-            tuple(islice(waiting, places)),
+            items,
             now=self._now,
             road=road,
             within_actor_time=within,
         )
-        lanes.start(road, armed.calls)
-        for _ in range(armed.seen):
-            waiting.popleft()
         self._busy |= armed.busy
         match armed.end:
-            case None:
+            case None | ReservationDecision.WAIT:
                 pass
-            case ReservationDecision.WAIT:
-                return False
             case ReservationDecision.LOST:
                 self._over = self._lost = True
             case ReservationDecision.CLOSED:
+                self._waiting[road].extendleft(reversed(items[armed.seen :]))
                 self._close(road)
             case ReservationDecision.ENTRY_LIMIT:
                 self._lease.feed.entry_limit_reached = self._held_back = True
                 left = set(delivery_items(self._lease.feed, self._now()))
-                for lane, queue in self._waiting.items():
-                    self._waiting[lane] = deque(item for item in queue if item in left)
+                # The store charges no right of the point.
+                self._waiting[Road.FREE] = deque(
+                    item
+                    for item in (*items[armed.seen :], *self._waiting[Road.FREE])
+                    if item in left
+                )
             case _:
                 self._over = self._held_back = True
-        return True
+        return armed
 
     def _close(self, road: Road) -> None:
         closed = self._waiting[road]
@@ -796,6 +848,13 @@ class _SideBySideTurn:
         )
         if whole and item.run_time and attempt.stored_run_id is not None:
             record_hosted_arrival(item.model, item.run_time, self._now())
+        # One failure for the turn, counted when the other calls are back and the store is read.
+        if (
+            answer.road != Road.STORE
+            and attempt.outcome not in _ANSWERED
+            and (self._failed is None or _lasts(attempt) > _lasts(self._failed[1]))
+        ):
+            self._failed = answer.call, attempt
         return attempt
 
     def _take(self, answer: Answer) -> None:
@@ -805,8 +864,6 @@ class _SideBySideTurn:
             return
         self._calls += 1
         if attempt.outcome not in _ANSWERED:
-            # One failure for the turn, counted when the other calls are back and the store is read.
-            self._failed = self._failed or (call, attempt)
             self._close(Road.FREE)
         elif not self._lost:
             self._apply(call, attempt)

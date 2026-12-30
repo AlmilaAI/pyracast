@@ -26,6 +26,7 @@ from pyracast.method_forecasts import (
 )
 from pyracast.method_forecasts.weather_feed_planning import delivery_items, refresh_progress
 from pyracast.method_forecasts.weather_history_reservations import (
+    ArmedCalls,
     ReservationDecision,
     ReservedCall,
     reserve_weather_call,
@@ -223,6 +224,11 @@ def test_weather_skips_finish_only_after_the_item_is_resolved(
             return reserve_weather_call(*args, **kwargs)
         return ReservationDecision.SKIP
 
+    def skip_group(
+        _feed: int, _token: object, items: tuple[HistoryItem, ...], **_: object
+    ) -> ArmedCalls:
+        return ArmedCalls(seen=len(items))
+
     def check_after_expiry(feed: WeatherFeed, now: datetime) -> None:
         refresh_progress(feed, now)
         if feed.entry_complete_at and resolution == "lease-expired":
@@ -231,6 +237,8 @@ def test_weather_skips_finish_only_after_the_item_is_resolved(
 
     started = weather.clock.now
     monkeypatch.setattr(delivery, "reserve_weather_call", skip)
+    # After a failure the point turns to the free road, whose calls are booked in groups.
+    monkeypatch.setattr(delivery, "arm_weather_calls", skip_group)
     with monkeypatch.context() as lease_check:
         lease_check.setattr(delivery, "refresh_progress", check_after_expiry)
         weather.slice(load.pk)

@@ -457,9 +457,9 @@ def arm_weather_calls(
     road: Road,
     within_actor_time: Callable[[], bool],
 ) -> ArmedCalls:
-    """Calls by a road without an account that start as soon as this returns, so one transaction
-    reserves and arms them. The feed records none as its pending attempt: a call whose worker dies
-    ends with its own claim."""
+    """Calls by a road without an account that stand ready to leave: one transaction takes their
+    place, their share of the road and their time, and they leave as soon as this returns. The feed
+    records none as its pending attempt: a call whose worker dies ends with its own claim."""
     if live_priority_beside_requests(now()):
         return ArmedCalls(end=ReservationDecision.PAUSE)
     for _ in range(3):
