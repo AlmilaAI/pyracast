@@ -275,6 +275,7 @@ def delete_estimates(
     return request
 
 
+@transaction.atomic
 def delete_live_forecasts(
     access: Platform,
     region_id: int,
@@ -289,32 +290,27 @@ def delete_live_forecasts(
     forget_mails: ForgetMails,
 ) -> RetrospectiveRequest | None:
     """None, with nothing deleted, where the days or the name are no longer what the page showed."""
-    unlocked = _plant(region_id)
-    shown = live_deletion(unlocked, first, last, now=now, named_in_open_mail=named_in_open_mail)
-    if not shown.days or shown.seen != seen:
+    operator, plant = _lock(access, region_id)
+    found = live_deletion(plant, first, last, now=now, named_in_open_mail=named_in_open_mail)
+    if not found.days or found.seen != seen or plant_name(plant) != typed_name:
         return None
-    # The slow read stays outside the lock; the same forecasts are deleted or none.
-    score = live_score(unlocked, shown.days, now)
-    with transaction.atomic():
-        operator, plant = _lock(access, region_id)
-        found = live_deletion(plant, first, last, now=now, named_in_open_mail=named_in_open_mail)
-        if found.seen != seen or plant_name(plant) != typed_name:
-            return None
-        rows = _past(plant, MethodIssueOrigin.LIVE, now).filter(target_date__in=found.days)
-        request = _keep_empty(
-            operator, plant, rows, found.days, RetrospectiveRefusalReason.LIVE_DELETED, now
-        )
-        _discard_live(plant, rows, forget_mails, now)
-        _record(
-            operator,
-            plant,
-            found.days,
-            Deleted.LIVE_FORECASTS,
-            Counted.LIVE_DAYS,
-            asked_by=asked_by,
-            score=score,
-        )
-        return request
+    # Under the lock, so it counts an outage that was entered while this waited.
+    score = live_score(plant, found.days, now)
+    rows = _past(plant, MethodIssueOrigin.LIVE, now).filter(target_date__in=found.days)
+    request = _keep_empty(
+        operator, plant, rows, found.days, RetrospectiveRefusalReason.LIVE_DELETED, now
+    )
+    _discard_live(plant, rows, forget_mails, now)
+    _record(
+        operator,
+        plant,
+        found.days,
+        Deleted.LIVE_FORECASTS,
+        Counted.LIVE_DAYS,
+        asked_by=asked_by,
+        score=score,
+    )
+    return request
 
 
 def _discard_live(
