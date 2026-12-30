@@ -129,7 +129,6 @@ from tests.support.compared_month import (
     ComparedPlant,
     energies,
     planned_plant,
-    published,
     record_settlement_receipt,
 )
 from tests.support.domain import NOW, make_system
@@ -2703,7 +2702,6 @@ def test_trial_without_plans_separates_unusable_forecasts_and_omits_plan_metrics
         )
         if number == 3:
             stored_again(issue, diagnostics={"method": {"record_days": 13}})
-        published(issue)
 
     trial = build_trial_pack(
         Member(series_reads.system.member),

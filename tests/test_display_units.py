@@ -769,7 +769,7 @@ def test_comparison_scoring_head_to_head_and_workbook_preserve_plant_precision(
     start2, _ = local_day_bounds(day2, ISTANBUL_ZONE)
 
     # Day 1: every daylight hour has 0.004 MWh (4 kWh) absolute error, with alternating signs so
-    # daily total is 0.556 MWh actual vs 0.552 MWh forecast (-0.004 error) and hourly_mae = 0.004.
+    # Output 0.556 MWh less forecast 0.552 MWh gives +0.004 MWh.
     day1_actual = {12: 0.456, **{h: 0.010 for h in (*range(7, 12), *range(13, 18))}}
     day1_forecast = {
         12: 0.452,
@@ -838,7 +838,7 @@ def test_comparison_scoring_head_to_head_and_workbook_preserve_plant_precision(
     )
     assert noon_hour["actual_energy_mwh"] == 0.456
     assert noon_hour["forecast_energy_mwh"] == 0.452
-    assert noon_hour["forecast_error_mwh"] == -0.004
+    assert noon_hour["forecast_error_mwh"] == 0.004
 
     # Two-day automatic head-to-head check: preserves sub-0.01 MWh precision across range.
     multi_resp = client.get(
@@ -855,8 +855,8 @@ def test_comparison_scoring_head_to_head_and_workbook_preserve_plant_precision(
 
     # Export in EN & TR for 800 kW unlicensed.
     for lang, actual_h, err_h in (
-        ("en", "Actual (kWh)", "Pyracast hourly error, total (kWh)"),
-        ("tr", "Gerçekleşen (kWh)", "Pyracast saatlik hata, toplam (kWh)"),
+        ("en", "Output (kWh)", "KGÜP forecast hourly error, total (kWh)"),
+        ("tr", "Üretim (kWh)", "KGÜP tahmini saatlik hata, toplam (kWh)"),
     ):
         exp = client.get(
             export_url,
@@ -954,7 +954,7 @@ def test_comparison_scoring_head_to_head_and_workbook_preserve_plant_precision(
         assert e_p.status_code == 200
         wb_p = load_workbook(BytesIO(e_p.content))
         sh_p = wb_p["Hours"]
-        assert sh_p["D1"].value == f"Actual ({exp_unit})"
+        assert sh_p["D1"].value == f"Output ({exp_unit})"
         noon_row_p = next(
             idx
             for idx, row in enumerate(sh_p.iter_rows(min_row=2, values_only=True), 2)

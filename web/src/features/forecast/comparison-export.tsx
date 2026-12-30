@@ -41,13 +41,16 @@ export function ComparisonExport({
                 query: {
                     start_date: data.start_date,
                     end_date: data.end_date,
-                    forecast_time: data.forecast_time ?? undefined,
+                    gate: data.gate ?? undefined,
                 },
             });
+            const choice = { sale: "-gop", plan: "", intraday: "-gip" }[
+                data.gate ?? "plan"
+            ];
             await downloadServerWorkbook(
                 url,
                 language,
-                `${exportStem(plant)}-${data.start_date}-${data.end_date}-${t("file")}.xlsx`,
+                `${exportStem(plant)}-${data.start_date}-${data.end_date}-${t("file")}${choice}.xlsx`,
             );
             setState({ status: "started" });
         } catch (error) {

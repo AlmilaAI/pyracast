@@ -15,7 +15,7 @@ from pyracast.api.parsers import DecimalJSONParser
 from pyracast.api.serializers import InputSerializer, SingleQueryValue
 from pyracast.errors import ErrorCode
 from pyracast.method_forecasts.other_figure import current_outage_figure
-from pyracast.plants.api import OFFICIAL_PLAN_READ, ScopedView
+from pyracast.plants.api import ScopedView
 from pyracast.plants.filed_plan import (
     CopiedFigure,
     Declaration,
@@ -143,7 +143,6 @@ class FiledPlanWriteView(ScopedView[Plant]):
                 target_date=values["target_date"],
                 expected_revision=values["expected_revision"],
                 declaration=declaration,
-                official_plan_read=OFFICIAL_PLAN_READ,
                 replay=current_outage_figure,
             )
         return Response(FiledPlanStatusOutput(status).data)

@@ -60,18 +60,15 @@ export function ForecastSection({
     navigationPending: boolean;
 }) {
     const t = useTranslations("PlantWorkspace");
-    const choice = useTranslations("DataSource");
     const format = useFormat();
     const today = plantDay(timezone);
     const bounds = dateBounds(today);
     const inRange = clampDate(date, bounds) === date;
     const isPast = date < today;
-    const chosen = isPast ? forecast : undefined;
+    const forecastId = isPast ? forecast : undefined;
     // Yesterday's meter still arrives, and the forecast shown beside it follows.
     const followsArrivals = date >= plantDay(timezone, -1);
-    const forecastId = typeof chosen === "number" ? chosen : undefined;
-    const best = chosen === "best";
-    const viewKey = `${date}|${chosen ?? ""}|${configurationId ?? ""}|${forecastInterval}`;
+    const viewKey = `${date}|${forecastId ?? ""}|${configurationId ?? ""}|${forecastInterval}`;
     const { poll, resetWait } = useForecastUpdatePoll(viewKey, followsArrivals);
     const read: ForecastQuery = {
         scope,
@@ -83,26 +80,24 @@ export function ForecastSection({
         resetWait();
         return onChanged();
     };
-    const automaticPast = isPast && inRange && chosen === undefined;
+    const defaultPast = isPast && inRange && forecastId === undefined;
     const comparison = usePastDayComparison(
         scope,
         date,
         forecastInterval,
-        automaticPast,
+        defaultPast,
         followsArrivals && cadence.slow,
     );
-    const query: ForecastQuery = { ...read, forecastId, best };
+    const query: ForecastQuery = { ...read, forecastId };
     const shown = useForecastRead(query, inRange);
-    const refused = shown.invalidFields.some(
-        (field) => field === "forecast_id" || field === "selection_mode",
-    );
+    const refused = shown.invalidFields.includes("forecast_id");
     const recovering =
-        chosen !== undefined && !refused && !!shown.error && !shown.data;
-    const automatic = useForecastRead(
+        forecastId !== undefined && !refused && !!shown.error && !shown.data;
+    const fallback = useForecastRead(
         { ...read, poll: false },
         inRange && recovering,
     );
-    const answer = shown.data ?? automatic.data;
+    const answer = shown.data ?? fallback.data;
     const options = answer?.selection?.options;
     const offered = shown.data?.selection?.options.find(
         (option) => option.forecast_id === forecastId,
@@ -131,20 +126,20 @@ export function ForecastSection({
         shown.data !== undefined &&
         (!offered || confirmed?.at !== optionTime(offered));
     const forgetChoice =
-        chosen !== undefined &&
+        forecastId !== undefined &&
         (refused ||
             timeChanged ||
             ((shown.data !== undefined ||
-                (recovering && automatic.data !== undefined)) &&
+                (recovering && fallback.data !== undefined)) &&
                 (options?.length ?? 0) < 2));
-    const chooseAutomatic = useEffectEvent(() => {
+    const chooseDefault = useEffectEvent(() => {
         if (replaceCurrent({ forecast: undefined }) && (refused || timeChanged))
-            automatic.discard();
+            fallback.discard();
     });
     useEffect(() => {
-        if (!navigationPending && (forgetChoice || forecast !== chosen))
-            chooseAutomatic();
-    }, [date, forecast, chosen, forgetChoice, navigationPending]);
+        if (!navigationPending && (forgetChoice || forecast !== forecastId))
+            chooseDefault();
+    }, [date, forecast, forecastId, forgetChoice, navigationPending]);
     const [lastOptions, setLastOptions] = useState({ date, options });
     if (
         answer &&
@@ -157,16 +152,12 @@ export function ForecastSection({
         ((!answer || timeChanged) && lastOptions.date === date
             ? lastOptions.options
             : options) ?? [];
-    const choices = [
-        { value: "best", label: choice("best") },
-        ...times.map((option) => ({
-            value: String(option.forecast_id),
-            label: format.updateTime(optionTime(option), timezone, today),
-        })),
-    ];
+    const choices = times.map((option) => ({
+        value: String(option.forecast_id),
+        label: format.updateTime(optionTime(option), timezone, today),
+    }));
     function chooseTime(value: string) {
-        const next =
-            value === "best" ? value : value ? Number(value) : undefined;
+        const next = value ? Number(value) : undefined;
         const option = times.find((time) => time.forecast_id === next);
         setSelected({
             confirmed,
@@ -181,10 +172,7 @@ export function ForecastSection({
     function selectDay(next: string) {
         // Choosing the day again would drop a chosen forecast time.
         if (next === baseDay) return;
-        show({
-            date: next,
-            forecast: next < today && best ? "best" : undefined,
-        });
+        show({ date: next, forecast: undefined });
     }
     return (
         <>
@@ -200,9 +188,7 @@ export function ForecastSection({
                 {isPast && times.length >= 2 && (
                     <ForecastTimeControl
                         choices={choices}
-                        value={
-                            chosen === undefined ? undefined : String(chosen)
-                        }
+                        value={forecastId?.toString()}
                         onChoose={chooseTime}
                     />
                 )}
@@ -242,7 +228,7 @@ export function ForecastSection({
                         productionFromFiles={productionFromFiles}
                         onChanged={handleChanged}
                         comparison={comparison}
-                        key={`${date}-${forecastId}-${best}-${configurationId}-${forecastInterval}`}
+                        key={`${date}-${forecastId}-${configurationId}-${forecastInterval}`}
                         resource={
                             refused && navigationPending
                                 ? { ...shown, data: undefined }

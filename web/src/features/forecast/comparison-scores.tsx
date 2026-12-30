@@ -3,7 +3,8 @@ import { shiftDay } from "@/lib/format/time";
 import { MISSING } from "@/lib/format/number";
 import { useFormat } from "@/lib/format/use-format";
 import { usePlantUnits } from "@/ui/plant-units";
-import type { Performance } from "./comparison-figures";
+import type { ComparisonDayData, Performance } from "./comparison-figures";
+import { useComparisonNames } from "./comparison-names";
 
 type Month = Performance["months"][number];
 type Shares = Pick<
@@ -13,7 +14,10 @@ type Shares = Pick<
 type ErrorSource = Shares &
     Pick<
         Performance,
-        "plan_state" | "forecast_error_total_mwh" | "plan_error_total_mwh"
+        | "forecast_name"
+        | "plan_state"
+        | "forecast_error_total_mwh"
+        | "plan_error_total_mwh"
     >;
 
 export function MissingCell() {
@@ -30,27 +34,55 @@ export function ErrorCard({
     headingLevel: Heading,
     intervalMinutes,
     source,
+    beside,
+    coverage,
 }: {
     headingLevel: "h3" | "h4";
     intervalMinutes: number;
-    source: ErrorSource;
+    source: ErrorSource &
+        Pick<ComparisonDayData, "evidence" | "compared_intervals">;
+    beside: Performance["beside"];
+    coverage: string;
 }) {
     const t = useTranslations("ForecastPerformance");
     const format = useFormat();
     const units = usePlantUnits();
+    const names = useComparisonNames();
     const { forecast_error_total_mwh: forecast, plan_error_total_mwh: plan } =
         source;
-    const same =
-        format.summary(forecast, units) === format.summary(plan, units) &&
-        source.forecast_error_share === source.plan_error_share;
+    const locale = useLocale();
+    const evidence = source.evidence;
+    const gap = evidence.gap_mwh;
+    const paired =
+        source.plan_state === "paired" &&
+        source.compared_intervals > 0 &&
+        forecast != null &&
+        plan != null;
+    const winner = paired && gap != null && gap > 0 ? source.lower_error : null;
+    const decimals = units.summary_decimals + (units.scale === 1000 ? 3 : 0);
+    const verdict =
+        winner && gap != null
+            ? t(evidence.per_interval ? "closer_average" : "closer", {
+                  side:
+                      winner === "forecast"
+                          ? names.forecast(source.forecast_name)
+                          : names.beside(beside),
+                  gap: new Intl.NumberFormat(locale, {
+                      minimumFractionDigits: decimals,
+                      maximumFractionDigits: decimals,
+                  }).format(gap),
+              })
+            : paired && gap === 0
+              ? t("equal_errors")
+              : null;
     const row = (
         side: "forecast" | "plan",
         label: string,
+        maker: "pyracast" | "plant",
         total: number | null,
         share: number | null,
     ) => {
-        const marked = !same && source.lower_error === side;
-        const late = side === "plan" && source.plan_state === "late";
+        const marked = winner === side && !evidence.per_interval;
         return (
             <tr className={marked ? "comparison-lower-error" : undefined}>
                 <th scope="row">
@@ -58,11 +90,10 @@ export function ErrorCard({
                     {marked && (
                         <span className="sr-only"> {t("lower_error")}</span>
                     )}
+                    <span className="comparison-maker"> {t(maker)}</span>
                 </th>
-                <td className={late ? "fine" : undefined}>
-                    {late ? (
-                        t("after_1530")
-                    ) : total == null ? (
+                <td>
+                    {total == null ? (
                         <MissingCell />
                     ) : (
                         format.summary(total, units)
@@ -80,6 +111,18 @@ export function ErrorCard({
     };
     return (
         <section className="comparison-score">
+            <p
+                className={
+                    "date" in source ? "fine" : "fine comparison-coverage"
+                }
+            >
+                {coverage}
+            </p>
+            {verdict && (
+                <p className="comparison-verdict">
+                    <strong>{verdict}</strong>
+                </p>
+            )}
             <Heading>
                 {t(
                     intervalMinutes === 15
@@ -99,14 +142,16 @@ export function ErrorCard({
                 <tbody>
                     {row(
                         "forecast",
-                        t("pyracast"),
+                        names.forecast(source.forecast_name),
+                        "pyracast",
                         forecast,
                         source.forecast_error_share,
                     )}
                     {source.plan_state !== "none" &&
                         row(
                             "plan",
-                            t("plant_plan"),
+                            names.beside(beside),
+                            beside === "plan_forecast" ? "pyracast" : "plant",
                             plan,
                             source.plan_error_share,
                         )}
@@ -194,6 +239,7 @@ export function ComparisonMonths({ data }: { data: Performance }) {
     const t = useTranslations("ForecastPerformance");
     const locale = useLocale();
     const coverage = useCoverage();
+    const names = useComparisonNames();
     if (!data.months?.length) return null;
     const showPlan = data.plan_state !== "none";
     const month = new Intl.DateTimeFormat(locale, {
@@ -213,8 +259,10 @@ export function ComparisonMonths({ data }: { data: Performance }) {
             <thead>
                 <tr>
                     <th scope="col">{t("month")}</th>
-                    <th scope="col">{t("pyracast")}</th>
-                    {showPlan && <th scope="col">{t("kgup")}</th>}
+                    <th scope="col">{names.forecast(data.forecast_name)}</th>
+                    {showPlan && (
+                        <th scope="col">{names.beside(data.beside)}</th>
+                    )}
                 </tr>
             </thead>
             <tbody>

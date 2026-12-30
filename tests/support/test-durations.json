@@ -518,7 +518,7 @@
   "tests/test_partial_loss_contradiction.py": 10.033,
   "tests/test_partial_outage_hours.py": 14.882,
   "tests/test_passkeys.py": 5.289,
-  "tests/test_past_day_coherence.py": 16.252,
+  "tests/test_past_day_updates.py": 16.252,
   "tests/test_past_days_renewed.py": 96.657,
   "tests/test_past_inputs.py": 47.261,
   "tests/test_past_plan_months.py": 92.792,

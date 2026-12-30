@@ -502,12 +502,10 @@ class PlantForecastView(ScopedView[Plant]):
             readings=outlook_readings,
             pending_calls=due_call_keys,
             replay=current_outage_figure,
-            official_plan_read=OFFICIAL_PLAN_READ,
             refresh_state=lambda plant, day, at: day_refresh_state(plant, day, morning_of(at), at),
             target_date=values["date"],
             resolution_minutes=values.get("resolution_minutes"),
             forecast_id=values.get("forecast_id"),
-            mode=values.get("selection_mode", "auto"),
         )
         result["last_mail"] = _last_mail(
             cast(int, result["region_id"]), cast(str, result["timezone"])
@@ -544,11 +542,9 @@ class PlantForecastReturnHoursView(ScopedView[Plant]):
             expected_stamp=values.get("expected_stamp"),
             pending_calls=due_call_keys,
             replay=current_outage_figure,
-            official_plan_read=OFFICIAL_PLAN_READ,
             target_date=values["date"],
             resolution_minutes=values.get("resolution_minutes"),
             forecast_id=values.get("forecast_id"),
-            mode=values.get("selection_mode", "auto"),
         )
         trial = forecast_return_hour_trial(
             result, values.get("return_at"), getattr(request, "LANGUAGE_CODE", "en") or "en"
@@ -586,11 +582,9 @@ class PlantForecastExportView(ScopedView[Plant]):
             expected_stamp=values.get("expected_stamp"),
             pending_calls=due_call_keys,
             replay=current_outage_figure,
-            official_plan_read=OFFICIAL_PLAN_READ,
             target_date=values["date"],
             resolution_minutes=values.get("resolution_minutes"),
             forecast_id=values.get("forecast_id"),
-            mode=values.get("selection_mode", "auto"),
         )
         content, filename = forecast_workbook(result)
         return HttpResponse(
@@ -678,7 +672,6 @@ class PlantExportView(ScopedView[Plant]):
             result = plant_export_data(
                 *scope,
                 official_plan_read=OFFICIAL_PLAN_READ,
-                pending_calls=due_call_keys,
                 replay=current_outage_figure,
                 outages_reader=_export_outages,
                 market_code_reader=_export_market_code,
@@ -711,9 +704,7 @@ class PlantDaysView(ScopedView[Plant]):
                     assumed_state=assumed_state_payload,
                     forecast_basis=forecast_basis_with_latest_production(),
                     other_figure=safe_other_figure,
-                    pending_calls=due_call_keys,
                     replay=current_outage_figure,
-                    official_plan_read=OFFICIAL_PLAN_READ,
                 )
             ).data
         finally:

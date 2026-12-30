@@ -951,6 +951,9 @@ def _publish(
             log_fault("plant", job.plant_id, row.target_date, "publish", error)
             rows.remove(row)
     if rows:
+        for row in rows:
+            # What stood at a market deadline is read from this: when customers could see it.
+            row.issued_at = max(row.issued_at, now)
         MethodIssue.objects.bulk_create(rows)
         _wake_forecast_updates_if_behind(job, lease, rows, now)
     return reason

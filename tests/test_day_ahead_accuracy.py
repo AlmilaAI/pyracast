@@ -1,7 +1,7 @@
 import json
 import logging
 from collections.abc import Callable
-from datetime import UTC, date, datetime, time, timedelta
+from datetime import date, datetime, time, timedelta
 from io import StringIO
 from typing import Any
 from zoneinfo import ZoneInfo
@@ -505,31 +505,15 @@ def test_when_no_refresh_is_visible_the_morning_still_counts(series_reads: Serie
 def test_an_issue_written_after_the_bid_is_first_counted_at_the_plan(
     series_reads: SeriesReads,
 ) -> None:
-    from pyracast.method_forecasts.models import MethodCheck
-    from tests.support.method_issues import pending_slot
-
     read = series_reads
     arguments = example(read)
     example_issue(read, time(8, 50), 8, 12)
-    issue = example_issue(read, time(12, 28), 10, 10)
-    job = pending_slot(read.plant, issue.reference_at)
-    MethodCheck.objects.create(
-        job=job,
-        check_at=issue.slot_at,
-        started_at=issue.slot_at,
-        finished_at=local(-2, time(12, 31)),
-        meter_day_complete=True,
-        runs=[],
-        issued=[
-            {
-                "day": issue.target_date.isoformat(),
-                "label": issue.slot_at.astimezone(UTC).isoformat(),
-                "status": issue.status,
-                "runs": {},
-                "fallbacks": {},
-            }
-        ],
-        late_days=[],
+    read.issue(
+        -1,
+        slot_at=local(-2, time(12, 28)),
+        issued_at=local(-2, time(12, 31)),
+        by_hour={12: 10, 13: 10},
+        power_mw=10,
     )
 
     decisions = json.loads(accuracy(*arguments, "--json"))["decisions"]
