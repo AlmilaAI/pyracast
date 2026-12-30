@@ -16999,6 +16999,11 @@
                         "format": "double",
                         "nullable": true
                     },
+                    "plan_error_share": {
+                        "type": "number",
+                        "format": "double",
+                        "nullable": true
+                    },
                     "plan_error_total_mwh": {
                         "type": "number",
                         "format": "double",
@@ -17028,6 +17033,9 @@
                         ],
                         "nullable": true
                     },
+                    "score_intervals": {
+                        "type": "integer"
+                    },
                     "hours": {
                         "type": "array",
                         "items": {
@@ -17048,12 +17056,14 @@
                     "hours",
                     "lower_error",
                     "plan_error_average_mwh",
+                    "plan_error_share",
                     "plan_error_total_mwh",
                     "plan_matches_forecast",
                     "plan_state",
                     "provisional_production",
                     "provisional_record_days",
-                    "reason"
+                    "reason",
+                    "score_intervals"
                 ]
             },
             "PerformanceDayReasonEnum": {
@@ -17146,9 +17156,114 @@
                     "start"
                 ]
             },
+            "PerformanceMonth": {
+                "type": "object",
+                "properties": {
+                    "start_date": {
+                        "type": "string",
+                        "format": "date"
+                    },
+                    "end_date": {
+                        "type": "string",
+                        "format": "date"
+                    },
+                    "requested_days": {
+                        "type": "integer"
+                    },
+                    "compared_days": {
+                        "type": "integer"
+                    },
+                    "daylight_intervals": {
+                        "type": "integer"
+                    },
+                    "compared_intervals": {
+                        "type": "integer"
+                    },
+                    "plan_state": {
+                        "$ref": "#/components/schemas/PlanComparisonStateEnum"
+                    },
+                    "forecast_error_share": {
+                        "type": "number",
+                        "format": "double",
+                        "nullable": true
+                    },
+                    "plan_error_share": {
+                        "type": "number",
+                        "format": "double",
+                        "nullable": true
+                    },
+                    "lower_error": {
+                        "nullable": true,
+                        "oneOf": [
+                            {
+                                "$ref": "#/components/schemas/ComparisonSideEnum"
+                            },
+                            {
+                                "$ref": "#/components/schemas/NullEnum"
+                            }
+                        ]
+                    }
+                },
+                "required": [
+                    "compared_days",
+                    "compared_intervals",
+                    "daylight_intervals",
+                    "end_date",
+                    "forecast_error_share",
+                    "lower_error",
+                    "plan_error_share",
+                    "plan_state",
+                    "requested_days",
+                    "start_date"
+                ]
+            },
             "PerformanceOutput": {
                 "type": "object",
                 "properties": {
+                    "start_date": {
+                        "type": "string",
+                        "format": "date"
+                    },
+                    "end_date": {
+                        "type": "string",
+                        "format": "date"
+                    },
+                    "requested_days": {
+                        "type": "integer"
+                    },
+                    "compared_days": {
+                        "type": "integer"
+                    },
+                    "daylight_intervals": {
+                        "type": "integer"
+                    },
+                    "compared_intervals": {
+                        "type": "integer"
+                    },
+                    "plan_state": {
+                        "$ref": "#/components/schemas/PlanComparisonStateEnum"
+                    },
+                    "forecast_error_share": {
+                        "type": "number",
+                        "format": "double",
+                        "nullable": true
+                    },
+                    "plan_error_share": {
+                        "type": "number",
+                        "format": "double",
+                        "nullable": true
+                    },
+                    "lower_error": {
+                        "nullable": true,
+                        "oneOf": [
+                            {
+                                "$ref": "#/components/schemas/ComparisonSideEnum"
+                            },
+                            {
+                                "$ref": "#/components/schemas/NullEnum"
+                            }
+                        ]
+                    },
                     "tenant_id": {
                         "type": "integer"
                     },
@@ -17167,14 +17282,6 @@
                     },
                     "timezone": {
                         "type": "string"
-                    },
-                    "start_date": {
-                        "type": "string",
-                        "format": "date"
-                    },
-                    "end_date": {
-                        "type": "string",
-                        "format": "date"
                     },
                     "first_forecast_date": {
                         "type": "string",
@@ -17205,21 +17312,6 @@
                     "comparison_interval_minutes": {
                         "$ref": "#/components/schemas/ComparisonIntervalMinutesEnum"
                     },
-                    "requested_days": {
-                        "type": "integer"
-                    },
-                    "compared_days": {
-                        "type": "integer"
-                    },
-                    "daylight_intervals": {
-                        "type": "integer"
-                    },
-                    "compared_intervals": {
-                        "type": "integer"
-                    },
-                    "plan_state": {
-                        "$ref": "#/components/schemas/PlanComparisonStateEnum"
-                    },
                     "all_provisional": {
                         "type": "boolean"
                     },
@@ -17229,11 +17321,6 @@
                         "nullable": true
                     },
                     "forecast_error_average_mwh": {
-                        "type": "number",
-                        "format": "double",
-                        "nullable": true
-                    },
-                    "forecast_error_share": {
                         "type": "number",
                         "format": "double",
                         "nullable": true
@@ -17248,19 +17335,14 @@
                         "format": "double",
                         "nullable": true
                     },
-                    "lower_error": {
-                        "nullable": true,
-                        "oneOf": [
-                            {
-                                "$ref": "#/components/schemas/ComparisonSideEnum"
-                            },
-                            {
-                                "$ref": "#/components/schemas/NullEnum"
-                            }
-                        ]
-                    },
                     "display_units": {
                         "$ref": "#/components/schemas/DisplayUnitsOutput"
+                    },
+                    "months": {
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/components/schemas/PerformanceMonth"
+                        }
                     },
                     "days": {
                         "type": "array",
@@ -17288,7 +17370,9 @@
                     "forecast_time",
                     "forecast_times",
                     "lower_error",
+                    "months",
                     "plan_error_average_mwh",
+                    "plan_error_share",
                     "plan_error_total_mwh",
                     "plan_state",
                     "plant_id",
