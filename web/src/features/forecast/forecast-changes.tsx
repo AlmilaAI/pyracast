@@ -76,18 +76,39 @@ function compare(hours: Hour[], reference: Reference, units: DisplayUnits) {
     return { differences, largest, count, missing };
 }
 
+function serverTimeNow({
+    asOf,
+    receivedAt,
+}: {
+    asOf: string;
+    receivedAt: number;
+}) {
+    const server = Date.parse(asOf);
+    return Number.isFinite(server)
+        ? server + Math.max(0, Date.now() - receivedAt)
+        : Date.now();
+}
+
 function useDeadlineClock(
+    asOf: string,
+    receivedAt: number,
     gates: Deadlines | null | undefined,
     expires: number,
     refresh?: () => void,
 ) {
-    const [now, setNow] = useState(() => Date.now());
+    // Keep the first receipt time when polling returns the same snapshot.
+    const [anchor, setAnchor] = useState({ asOf, receivedAt });
+    if (anchor.asOf !== asOf) setAnchor({ asOf, receivedAt });
+    const [now, setNow] = useState(() => serverTimeNow(anchor));
     const reload = useEffectEvent(() => refresh?.());
     useEffect(() => {
+        const initial = serverTimeNow(anchor);
+        const started = performance.now();
+        const read = () => initial + (performance.now() - started);
         if (!gates) {
-            const delay = expires - Date.now();
+            const delay = expires - initial;
             if (delay > 0) {
-                const end = setTimeout(() => setNow(Date.now()), delay);
+                const end = setTimeout(() => setNow(read()), Math.ceil(delay));
                 return () => clearTimeout(end);
             }
             return;
@@ -98,11 +119,11 @@ function useDeadlineClock(
         const hour = 3600000;
         const lead = gates.revision_minutes * 60000;
         let timer: ReturnType<typeof setTimeout>;
-        let previous = Date.now();
+        let previous = initial;
         function tick() {
             clearTimeout(timer);
             if (document.hidden) return;
-            const current = Date.now();
+            const current = read();
             setNow(current);
             if (previous < plan && current >= plan) reload();
             previous = current;
@@ -123,12 +144,13 @@ function useDeadlineClock(
             clearTimeout(timer);
             document.removeEventListener("visibilitychange", tick);
         };
-    }, [gates, expires]);
+    }, [anchor, gates, expires]);
     return now;
 }
 
 export function useForecastChanges(
     forecast: Forecast,
+    receivedAt: number,
     hours: Hour[],
     hasDaylightGap: boolean,
     refresh?: () => void,
@@ -143,7 +165,13 @@ export function useForecastChanges(
         !gates && forecast.reference
             ? Date.parse(fromPlantDay(shiftDay(forecast.date, 1), zone) ?? "")
             : 0;
-    const now = useDeadlineClock(gates, expires, refresh);
+    const now = useDeadlineClock(
+        forecast.as_of,
+        receivedAt,
+        gates,
+        expires,
+        refresh,
+    );
     const clock = (at: string | number) => format.clock(at, zone);
     const today = plantDay(zone, 0, new Date(now));
     const live =

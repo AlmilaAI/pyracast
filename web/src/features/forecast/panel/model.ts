@@ -338,6 +338,14 @@ function dayBoundsMs(
     return localDayBoundsMs(day.date, day.timezone, sampleMs);
 }
 
+function missingSlot(start: number, duration: number): Interval {
+    return {
+        start: new Date(start).toISOString(),
+        end: new Date(start + duration).toISOString(),
+        quality_flags: ["missing_source_interval"],
+    };
+}
+
 function fillQuarterHourSlots(
     bucketRows: readonly Interval[],
     hourStartMs: number,
@@ -355,16 +363,7 @@ function fillQuarterHourSlots(
         slot + QUARTER_MS <= hourEndMs;
         slot += QUARTER_MS
     ) {
-        const existing = byStart.get(slot);
-        if (existing) {
-            filled.push(existing);
-        } else {
-            filled.push({
-                start: new Date(slot).toISOString(),
-                end: new Date(slot + QUARTER_MS).toISOString(),
-                quality_flags: ["missing_source_interval"],
-            });
-        }
+        filled.push(byStart.get(slot) ?? missingSlot(slot, QUARTER_MS));
     }
     return filled;
 }
@@ -466,6 +465,18 @@ export function chartIntervals(
     unstopped: Interval[] = rows,
     referenceHours?: ReadonlySet<number>,
 ): Interval[] {
+    if (referenceHours?.size) {
+        const missing = new Set(referenceHours);
+        for (const row of rows) missing.delete(Date.parse(row.start));
+        if (missing.size) {
+            const gaps = [...missing].map((start) =>
+                missingSlot(start, 3_600_000),
+            );
+            rows = [...rows, ...gaps].sort(
+                (a, b) => Date.parse(a.start) - Date.parse(b.start),
+            );
+        }
+    }
     const lit = byBounds(unstopped);
     const positive = dataIntervalRange(
         rows,

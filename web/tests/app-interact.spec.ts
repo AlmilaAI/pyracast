@@ -258,6 +258,46 @@ test("Forecast keeps a single live deadline through the two closings and midnigh
     await expect(page.getByText(/First hour.*10:00.*09:30/)).toBeVisible();
 });
 
+test("Forecast respects a closed filing deadline when the device is two minutes slow", async ({
+    page,
+}) => {
+    await setupWorkspace(page, { language: "en" });
+    await page.clock.setFixedTime(new Date("2027-01-05T12:29:00Z"));
+    const day = comparisonDay("confirmed", true);
+    day.as_of = "2027-01-05T12:31:00Z";
+    await page.route("**/plants/21/forecast/?**", (route) =>
+        route.fulfill({ json: day }),
+    );
+    await page.goto(`${plantPath}/forecast/?date=${TARGET_DAY}`);
+    await expect(
+        page.getByText(/Against the first production plan/),
+    ).toBeVisible();
+    await expect(page.getByText(/Production plan .*15:30/)).toHaveCount(0);
+});
+
+test("Forecast advances the revision cutoff from server time despite a slow device", async ({
+    page,
+}) => {
+    await setupWorkspace(page, { language: "en", clockMode: "install" });
+    const day = comparisonDay("confirmed", true, false, "2027-01-05");
+    day.as_of = "2027-01-05T07:30:00Z";
+    day.plan_deadlines.sale = "2027-01-04T09:30:00Z";
+    day.plan_deadlines.plan = "2027-01-04T12:30:00Z";
+    await page.route("**/plants/21/forecast/?**", (route) =>
+        route.fulfill({ json: day }),
+    );
+    await page.goto(`${plantPath}/forecast/?date=${day.date}`);
+    await expect(page.getByText(/First hour.*12:00.*11:30/)).toBeVisible();
+    const table = page.getByRole("table", { name: "Hourly values" });
+    const closed = table.getByRole("row").filter({ hasText: "11:00–12:00" });
+    await expect(closed).toHaveAttribute("data-closed", "true");
+    await page.clock.fastForward("01:00:00");
+    await expect(page.getByText(/First hour.*13:00.*12:30/)).toBeVisible();
+    await expect(
+        table.getByRole("row").filter({ hasText: "12:00–13:00" }),
+    ).toHaveAttribute("data-closed", "true");
+});
+
 test("Forecast shows the first plan in the same table and leaves past days to Comparison", async ({
     page,
 }) => {
@@ -344,38 +384,50 @@ test("Forecast does not claim equality when the morning lacks the first daylight
     await expect(page.getByText(/Same as the morning forecast/)).toHaveCount(0);
 });
 
-test("Forecast does not claim equality when the current day omits an entire daylight row", async ({
-    page,
-}) => {
-    await setupWorkspace(page, { language: "en" });
-    const day = comparisonDay("morning", false);
-    const intervals = day.result.intervals;
-    const daylight = {
-        windows: [{ start: intervals[0]!.start, end: intervals.at(-1)!.end }],
-    };
-    intervals.pop();
-    Object.assign(day.reference.hours.at(-1)!, {
-        energy_mwh: null,
-        delta_mwh: null,
-    });
-    await page.route("**/plants/21/forecast/?**", (route) =>
-        route.fulfill({
-            json: {
-                ...day,
-                result: {
-                    ...day.result,
-                    intervals,
-                    daylight,
-                    complete: false,
-                    energy_mwh: null,
+for (const moved of [false, true]) {
+    test(`Forecast shows the omitted daylight row when other hours ${moved ? "changed" : "match"}`, async ({
+        page,
+    }) => {
+        await setupWorkspace(page, { language: "en" });
+        const day = comparisonDay("morning", moved);
+        const intervals = day.result.intervals;
+        const daylight = {
+            windows: [
+                { start: intervals[0]!.start, end: intervals.at(-1)!.end },
+            ],
+        };
+        intervals.pop();
+        Object.assign(day.reference.hours.at(-1)!, {
+            energy_mwh: null,
+            delta_mwh: null,
+        });
+        await page.route("**/plants/21/forecast/?**", (route) =>
+            route.fulfill({
+                json: {
+                    ...day,
+                    result: {
+                        ...day.result,
+                        intervals,
+                        daylight,
+                        complete: false,
+                        energy_mwh: null,
+                    },
                 },
-            },
-        }),
-    );
-    await page.goto(`${plantPath}/forecast/?date=${TARGET_DAY}`);
-    await expect(page.getByText(/Day-ahead bid.*12:30/)).toBeVisible();
-    await expect(page.getByText(/Same as the morning forecast/)).toHaveCount(0);
-});
+            }),
+        );
+        await page.goto(`${plantPath}/forecast/?date=${TARGET_DAY}`);
+        await expect(page.getByText(/Day-ahead bid.*12:30/)).toBeVisible();
+        await expect(
+            page.getByText(/Same as the morning forecast/),
+        ).toHaveCount(0);
+        if (moved)
+            await expect(page.getByText(/2 hours changed/)).toBeVisible();
+        const table = page.getByRole("table", { name: "Hourly values" });
+        const gap = table.getByRole("row").filter({ hasText: "17:00–18:00" });
+        await expect(gap).toContainText("—");
+        if (moved) await expect(gap.locator("td").last()).toHaveText("—");
+    });
+}
 
 for (const quarter of [false, true]) {
     for (const edge of ["first", "last"]) {

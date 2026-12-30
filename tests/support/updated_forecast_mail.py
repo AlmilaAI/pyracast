@@ -102,6 +102,7 @@ class Morning:
             power,
             reference=morning_of(at),
             daylight_hours=(first_hour, first_hour + 2),
+            zone=self.system.region.timezone,
         )
         if hours is None and not partial and not quarters:
             return row

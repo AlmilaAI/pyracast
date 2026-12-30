@@ -33,10 +33,11 @@ Fall back to the morning issue and version available by cutoff, applying only ou
 known at its displayed ready time. Omit provisional comparisons.
 
 `web/src/features/forecast/forecast-changes.tsx` counts changed hours and shows the largest
-signed difference. Compare complete hours including four-quarter totals. Keep positive
-plan hours outside daylight and missing hours at both daylight edges. Never fill gaps
-from another source or infer equality from partial coverage. Only filing plants see
-the next market deadline. Aggregators can close earlier.
+signed difference. Group four quarters per elapsed hour from plant-local midnight.
+Keep positive plans outside daylight and show omitted daylight hours as missing.
+Never fill gaps from another source or infer equality from partial coverage.
+Filing plants see the next market deadline. Advance the response’s `as_of` by elapsed
+time to avoid device clock skew. Aggregators can close earlier.
 
 ## Must hold
 

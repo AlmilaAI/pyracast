@@ -65,8 +65,7 @@ class Reference:
         return {"kind": self.kind, "at": self.at, "hours": rows}
 
 
-def _daylight_hours(day: date, zone: str, figure: Mapping[str, Any]) -> set[datetime]:
-    start, end = local_day_bounds(day, zone)
+def _daylight_hours(start: datetime, end: datetime, figure: Mapping[str, Any]) -> set[datetime]:
     hour = timedelta(hours=1)
     windows = [
         (decode_instant(row["start"]), decode_instant(row["end"]))
@@ -80,10 +79,10 @@ def _daylight_hours(day: date, zone: str, figure: Mapping[str, Any]) -> set[date
     return hours
 
 
-def _hours(figure: Mapping[str, Any]) -> dict[datetime, Decimal | None]:
+def _hours(figure: Mapping[str, Any], day_start: datetime) -> dict[datetime, Decimal | None]:
     minutes = figure["resolution_minutes"]
     intervals = decimal_interval_values(figure["intervals"], resolution_minutes=minutes) or {}
-    hourly = aggregate_decimal_intervals(intervals, minutes, 60)
+    hourly = aggregate_decimal_intervals(intervals, minutes, 60, day_start=day_start)
     return {start: energy for (start, _), energy in hourly.items()}
 
 
@@ -186,8 +185,8 @@ def _morning(plant: Plant, source: MorningForecast) -> Reference | None:
     if provisional_record_days(issue, version) is not None:
         return None
     known = KnownOutages(losses=())
+    start, end = local_day_bounds(issue.target_date, plant.region.timezone)
     if source.has_incidents:
-        start, end = local_day_bounds(issue.target_date, plant.region.timezone)
         known = known_outages(plant.pk, start, end, source.ready_at)
     normal, _, scenario = overlay_method_figure(
         plant,
@@ -199,7 +198,7 @@ def _morning(plant: Plant, source: MorningForecast) -> Reference | None:
         replay=current_outage_figure,
         losses=known.losses,
     )
-    return Reference("morning", source.ready_at, _hours(result_to_act_on(normal, scenario)))
+    return Reference("morning", source.ready_at, _hours(result_to_act_on(normal, scenario), start))
 
 
 def _references(
@@ -258,8 +257,9 @@ def forecast_comparison(
     config = plant.current_configuration
     reference = None
     if config and figure:
-        current = _hours(figure)
-        daylight = _daylight_hours(day, plant.region.timezone, figure)
+        start, end = local_day_bounds(day, plant.region.timezone)
+        current = _hours(figure, start)
+        daylight = _daylight_hours(start, end, figure)
         for candidate in _references(
             plant,
             day,

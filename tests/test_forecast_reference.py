@@ -1,6 +1,7 @@
 from datetime import date, datetime, time
 from decimal import Decimal
 from typing import Any, cast
+from zoneinfo import ZoneInfo
 
 import pytest
 from django.core.mail import EmailMessage
@@ -13,6 +14,7 @@ from pyracast.metering.models import OfficialScheduleBasis, OfficialScheduleHour
 from pyracast.method_forecasts.part_out import WHOLE_PLANT, DayWithoutLosses
 from pyracast.notifications.jobs import process_notification
 from pyracast.notifications.models import NotificationDelivery
+from pyracast.plants.models import PlantConfiguration
 from pyracast.shared_correction.part_out import WholeHour, WholePlantDay
 from tests.support.filed_plans import HOUR, filed_url, record_for, signed_in
 from tests.support.invariants import stored_again
@@ -358,3 +360,24 @@ def test_damaged_morning_does_not_hide_the_current_forecast(morning: Morning) ->
     data = page(morning, CHANGE)
     assert data["result"]["intervals"][9]["energy_mwh"] == 45
     assert data["reference"] is None
+
+
+@pytest.mark.parametrize("zone", ["Asia/Kolkata", "Asia/Kathmandu"])
+def test_quarters_and_hours_compare_the_same_local_hours(morning: Morning, zone: str) -> None:
+    region = morning.system.region
+    region.timezone = zone
+    region.save(update_fields=("timezone",))
+    PlantConfiguration.objects.filter(plant=morning.facts.plant).update(timezone=zone)
+    morning.publish(READY, hours=(4, 5), quarters=True)
+    morning.publish(CHANGE, hours=(5, 7), quarters=True)
+
+    hourly, quarters = (page(morning, CHANGE, minutes) for minutes in (60, 15))
+    assert quarters["result"]["resolution_minutes"] == 15
+    assert hourly["reference"]["kind"] == "morning"
+    changed = [
+        (datetime.fromisoformat(row["start"]).astimezone(ZoneInfo(zone)).time(), row["delta_mwh"])
+        for row in hourly["reference"]["hours"]
+        if row["delta_mwh"]
+    ]
+    assert changed == [(time(9), 1), (time(10), 2)]
+    assert quarters["reference"] == hourly["reference"]
