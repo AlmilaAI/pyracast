@@ -849,8 +849,8 @@ def test_comparison_scoring_head_to_head_and_workbook_preserve_plant_precision(
 
     # Export in EN & TR for 800 kW unlicensed.
     for lang, actual_h, err_h in (
-        ("en", "Actual (kWh)", "Pyracast hourly error, total (kWh)"),
-        ("tr", "Gerçekleşen (kWh)", "Pyracast saatlik hata, toplam (kWh)"),
+        ("en", "Output (kWh)", "KGÜP forecast hourly error, total (kWh)"),
+        ("tr", "Üretim (kWh)", "KGÜP tahmini saatlik hata, toplam (kWh)"),
     ):
         exp = client.get(
             export_url,
@@ -948,7 +948,7 @@ def test_comparison_scoring_head_to_head_and_workbook_preserve_plant_precision(
         assert e_p.status_code == 200
         wb_p = load_workbook(BytesIO(e_p.content))
         sh_p = wb_p["Hours"]
-        assert sh_p["D1"].value == f"Actual ({exp_unit})"
+        assert sh_p["D1"].value == f"Output ({exp_unit})"
         noon_row_p = next(
             idx
             for idx, row in enumerate(sh_p.iter_rows(min_row=2, values_only=True), 2)

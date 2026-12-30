@@ -108,13 +108,21 @@ def test_issue_options_and_pick_loading_use_a_statement_each(
         assert [option.slot_at for option in options[target]] == [row.slot_at for row in rows]
         for row in rows:
             assert row.payloads is not None
-        if target < local_day(0):
-            assert all(option.intervals is not None for option in options[target])
-        else:
-            assert all(option.intervals is None for option in options[target])
+        assert all(option.intervals is None for option in options[target])
     assert [option.day_ahead for option in options[day]] == [True, True, False, False]
     assert polar_night.payloads is not None
     assert polar_night.payloads["60"]["daylight"]["status"] == "polar_night"
+    with django_assert_num_queries(1):
+        for_plans = issue_options(
+            read.plant.pk,
+            target_dates,
+            known_by=NOW,
+            today=local_day(0),
+            plan_deadline=lambda _day: None,
+        ).by_day
+    for target, rows in for_plans.items():
+        assert [option.forecast_id for option in rows] == [row.pk for row in expected[target]]
+        assert all((option.intervals is None) == (target >= local_day(0)) for option in rows)
     with django_assert_num_queries(0):
         assert not issue_options(read.plant.pk, [], known_by=NOW, today=local_day(0)).by_day
     with django_assert_num_queries(1):
@@ -244,7 +252,7 @@ def test_only_applicable_paid_issues_visible_before_cutoff_are_selected(
         mode="paid",
         status="issued",
     )
-    with django_assert_num_queries(6):
+    with django_assert_num_queries(2):
         days = chosen_days(plant, today, missing_day, now=cutoff + timedelta(days=1))
         assert set(days) == {today, tomorrow, other_day, missing_day}
         assert days[today] == Chosen(None, None)
@@ -256,7 +264,8 @@ def test_only_applicable_paid_issues_visible_before_cutoff_are_selected(
         assert days[other_day].issue == other_latest
         assert days[missing_day].issue is None
     for day in (today, tomorrow, other_day, missing_day):
-        assert chosen_days(plant, day, day, now=now).get(day) == days.get(day)
+        # Before the day the newest forecast is shown, afterwards the one that stood: here the same.
+        assert chosen_days(plant, day, day, now=now)[day].issue == days[day].issue
     with django_assert_num_queries(2):
         earlier_days = chosen_days(plant, today, other_day, now=good - timedelta(seconds=1))
     assert earlier_days[tomorrow].issue == oldest
@@ -508,7 +517,7 @@ def test_basis_switch_hides_earlier_basis_issues_on_customer_surfaces_while_keep
     assert published_days(delivery, read.plant.pk, NOW)[today].issue == live_today_ac
 
 
-def test_issue_options_reads_quarter_versions_and_skips_off_day_plan_candidates(
+def test_issue_options_reads_hours_of_quarter_versions_and_skips_off_day_plan_candidates(
     series_reads: SeriesReads,
 ) -> None:
     from copy import deepcopy
@@ -569,10 +578,9 @@ def test_issue_options_reads_quarter_versions_and_skips_off_day_plan_candidates(
         [target],
         known_by=NOW,
         today=today,
-        include_quarter_intervals=True,
         plan_deadline={target: deadline}.get,
     )
     [ready] = found.before_deadline[target]
     assert (ready.forecast_id, ready.version_id) == (issue_d1.pk, ver.pk)
-    assert ready.quarter_intervals is not None
-    assert len(ready.quarter_intervals) == 96
+    assert ready.intervals is not None
+    assert len(ready.intervals) == 24

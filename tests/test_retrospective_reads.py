@@ -211,7 +211,7 @@ def test_the_newest_update_defines_the_estimate_even_when_an_older_one_matches_p
 def test_an_estimate_cannot_be_picked_by_its_id(
     series_reads: SeriesReads, stored_days: dict[int, MethodIssue]
 ) -> None:
-    automatic = series_reads.forecast(-4, selection_mode="auto")
+    automatic = series_reads.forecast(-4)
     assert automatic["selection"] is None
     response = series_reads.client.get(
         series_reads.path("forecast"),

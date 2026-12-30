@@ -2878,6 +2878,7 @@
         200,
         {
           "all_provisional": false,
+          "beside": null,
           "compared_days": 0,
           "compared_intervals": 0,
           "comparison_interval_minutes": 60,
@@ -2892,6 +2893,7 @@
               "forecast_error_average_mwh": null,
               "forecast_error_share": null,
               "forecast_error_total_mwh": null,
+              "forecast_name": "forecast",
               "forecast_slot_at": null,
               "forecast_updated_at": null,
               "hours": [],
@@ -2926,8 +2928,9 @@
           "forecast_error_average_mwh": null,
           "forecast_error_share": null,
           "forecast_error_total_mwh": null,
-          "forecast_time": null,
-          "forecast_times": [],
+          "forecast_name": "forecast",
+          "gate": null,
+          "gates": [],
           "lower_error": null,
           "months": [],
           "plan_error_average_mwh": null,
@@ -2953,9 +2956,9 @@
                 "Date",
                 "Forecast time",
                 "Compared hours",
-                "Production in compared hours (MWh)",
-                "Pyracast hourly error, total (MWh)",
-                "Pyracast Error / production (%)",
+                "Output in compared hours (MWh)",
+                "Forecast hourly error, total (MWh)",
+                "Forecast Error / output (%)",
                 "Provisional",
                 "Status"
               ],
@@ -2978,9 +2981,9 @@
                 "Date",
                 "Start",
                 "End",
-                "Actual (MWh)",
-                "Pyracast (MWh)",
-                "Pyracast − actual (MWh)",
+                "Output (MWh)",
+                "Forecast (MWh)",
+                "Forecast − output (MWh)",
                 "Status",
                 "Provisional",
                 "Forecast time"
@@ -3019,19 +3022,19 @@
                 "0 days · 0 of 11 hours"
               ],
               [
-                "Pyracast hourly error, total (MWh)",
+                "Forecast hourly error, total (MWh)",
                 null
               ],
               [
-                "Pyracast hourly error, average (MWh)",
+                "Forecast hourly error, average (MWh)",
                 null
               ],
               [
-                "Pyracast Error / production (%)",
+                "Forecast Error / output (%)",
                 null
               ],
               [
-                "Production in compared hours (MWh)",
+                "Output in compared hours (MWh)",
                 null
               ],
               [
@@ -7012,6 +7015,7 @@
         200,
         {
           "all_provisional": false,
+          "beside": null,
           "compared_days": 0,
           "compared_intervals": 0,
           "comparison_interval_minutes": 60,
@@ -7026,6 +7030,7 @@
               "forecast_error_average_mwh": null,
               "forecast_error_share": null,
               "forecast_error_total_mwh": null,
+              "forecast_name": "forecast",
               "forecast_slot_at": null,
               "forecast_updated_at": null,
               "hours": [],
@@ -7060,8 +7065,9 @@
           "forecast_error_average_mwh": null,
           "forecast_error_share": null,
           "forecast_error_total_mwh": null,
-          "forecast_time": null,
-          "forecast_times": [],
+          "forecast_name": "forecast",
+          "gate": null,
+          "gates": [],
           "lower_error": null,
           "months": [],
           "plan_error_average_mwh": null,
@@ -7087,9 +7093,9 @@
                 "Date",
                 "Forecast time",
                 "Compared hours",
-                "Production in compared hours (MWh)",
-                "Pyracast hourly error, total (MWh)",
-                "Pyracast Error / production (%)",
+                "Output in compared hours (MWh)",
+                "Forecast hourly error, total (MWh)",
+                "Forecast Error / output (%)",
                 "Provisional",
                 "Status"
               ],
@@ -7112,9 +7118,9 @@
                 "Date",
                 "Start",
                 "End",
-                "Actual (MWh)",
-                "Pyracast (MWh)",
-                "Pyracast − actual (MWh)",
+                "Output (MWh)",
+                "Forecast (MWh)",
+                "Forecast − output (MWh)",
                 "Status",
                 "Provisional",
                 "Forecast time"
@@ -7153,19 +7159,19 @@
                 "0 days · 0 of 11 hours"
               ],
               [
-                "Pyracast hourly error, total (MWh)",
+                "Forecast hourly error, total (MWh)",
                 null
               ],
               [
-                "Pyracast hourly error, average (MWh)",
+                "Forecast hourly error, average (MWh)",
                 null
               ],
               [
-                "Pyracast Error / production (%)",
+                "Forecast Error / output (%)",
                 null
               ],
               [
-                "Production in compared hours (MWh)",
+                "Output in compared hours (MWh)",
                 null
               ],
               [

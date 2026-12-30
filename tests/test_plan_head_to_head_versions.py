@@ -247,7 +247,7 @@ def test_changed_version_committed_before_1530_wins_head_to_head_in_api_and_work
         day_headers = [str(cell or "") for cell in days_rows[header_idx]]
         data_rows = [row for row in days_rows[header_idx + 1 :] if row and row[0] is not None]
         assert len(data_rows) == 2
-        pyracast_err_col = day_headers.index("Forecast hourly error, total (MWh)")
+        pyracast_err_col = day_headers.index("KGÜP forecast hourly error, total (MWh)")
         plan_err_col = day_headers.index("KGÜP hourly error, total (MWh)")
         count_col = day_headers.index("Compared hours")
         forecast_time_col = day_headers.index("Forecast time")
@@ -263,8 +263,8 @@ def test_changed_version_committed_before_1530_wins_head_to_head_in_api_and_work
 
         hourly_sheet = wb["Hours"]
         hourly_headers = [str(cell.value or "") for cell in hourly_sheet[1]]
-        pyracast_col = hourly_headers.index("Forecast (MWh)")
-        pyracast_diff_col = hourly_headers.index("Forecast \u2212 output (MWh)")
+        pyracast_col = hourly_headers.index("KGÜP forecast (MWh)")
+        pyracast_diff_col = hourly_headers.index("KGÜP forecast \u2212 output (MWh)")
         plan_diff_col = hourly_headers.index("KGÜP \u2212 output (MWh)")
         status_col = hourly_headers.index("Status")
         hourly_rows = list(hourly_sheet.iter_rows(min_row=2, values_only=True))
@@ -282,7 +282,7 @@ def test_changed_version_committed_before_1530_wins_head_to_head_in_api_and_work
         wb.close()
 
 
-def test_plan_day_cutoff_excludes_after_1530_and_pairs_1250(
+def test_the_last_round_before_1530_stands_however_close_the_others_came(
     series_reads: SeriesReads,
 ) -> None:
     read = series_reads
@@ -298,7 +298,7 @@ def test_plan_day_cutoff_excludes_after_1530_and_pairs_1250(
     mapping = official_mapping(read, MeasurementBasis.NET_EXPORT)
     daylight = dict.fromkeys(range(7, 18), 20.0)
 
-    # (a) 09:50 (err 3) beats 12:50 (err 5), excludes D-2 (err 0) and excludes 17:50 (err 0.5).
+    # (a) 12:50 (err 4) stands before D-2 (err 0), 09:50 (err 3) and 17:50 (err 0.5).
     read.meter(-1, 0.0, by_hour=daylight)
     official_day(read, mapping, -1, energy={h: Decimal("25") for h in range(7, 18)})
     read.issue(
@@ -307,15 +307,15 @@ def test_plan_day_cutoff_excludes_after_1530_and_pairs_1250(
         power_mw=0.0,
         by_hour=daylight,
     )
-    slot_0950 = datetime.combine(local_day(-2), time(9, 50), zone)
-    issue_0950 = read.issue(
-        -1, issued_at=slot_0950, power_mw=0.0, by_hour=dict.fromkeys(range(7, 18), 23.0)
-    )
     read.issue(
         -1,
-        issued_at=datetime.combine(local_day(-2), time(12, 50), zone),
+        issued_at=datetime.combine(local_day(-2), time(9, 50), zone),
         power_mw=0.0,
-        by_hour=dict.fromkeys(range(7, 18), 25.0),
+        by_hour=dict.fromkeys(range(7, 18), 23.0),
+    )
+    slot_a = datetime.combine(local_day(-2), time(12, 50), zone)
+    standing = read.issue(
+        -1, issued_at=slot_a, power_mw=0.0, by_hour=dict.fromkeys(range(7, 18), 24.0)
     )
     read.issue(
         -1,
@@ -324,12 +324,13 @@ def test_plan_day_cutoff_excludes_after_1530_and_pairs_1250(
         by_hour=dict.fromkeys(range(7, 18), 20.5),
     )
     [day_a] = read.compare(-1, -1)
-    assert datetime.fromisoformat(day_a["forecast_slot_at"]) == slot_0950
+    assert datetime.fromisoformat(day_a["forecast_slot_at"]) == slot_a
     assert day_a["plan_state"] == "paired"
     assert day_a["lower_error"] == "forecast"
-    assert read.forecast(-1)["selection"]["forecast_id"] == issue_0950.pk
+    assert day_a["forecast_error_average_mwh"] == pytest.approx(4.0)
+    assert read.forecast(-1)["selection"]["forecast_id"] == standing.pk
 
-    # (b) 12:50 (err 2) beats 09:50 (err 5) and IS paired with KGÜP (12:00 cut dropped).
+    # (b) Nor does it matter that 12:50 (err 2) came closer than 09:50 (err 5).
     read.meter(-2, 0.0, by_hour=daylight)
     official_day(read, mapping, -2, energy={h: Decimal("25") for h in range(7, 18)})
     read.issue(
@@ -411,7 +412,7 @@ def test_plan_day_strict_1530_boundary_on_versions_delayed_issue_and_exact_cutof
         origin=RegimeOrigin.WORKSPACE,
     )
 
-    # The 09:50 issue wins after its correction at 15:30. A later correction also counts.
+    # A correction of an older round, however good, never moves the choice.
     daylight_20 = dict.fromkeys(range(7, 18), 20.0)
     read.meter(-1, 0.0, by_hour=daylight_20)
     day1 = local_day(-1)
@@ -457,7 +458,8 @@ def test_plan_day_strict_1530_boundary_on_versions_delayed_issue_and_exact_cutof
         stages=issue_0950.stages,
     )
     [comp1] = read.compare(-1, -1)
-    assert datetime.fromisoformat(comp1["forecast_slot_at"]) == issue_0950.slot_at
+    assert datetime.fromisoformat(comp1["forecast_slot_at"]) == slot_1250
+    assert comp1["forecast_error_total_mwh"] == pytest.approx(33.0)
 
     read.meter(-2, 0.0, by_hour=daylight_20)
     day2 = local_day(-2)
@@ -552,7 +554,7 @@ def test_official_kgup_link_span_and_licensed_15m_plan_day_hourly_rule(
     config = read.plant.current_configuration
     assert config is not None
 
-    def seed_quarter_day(offset: int, *, p0950: float, p1750: float) -> tuple[datetime, datetime]:
+    def seed_quarter_day(offset: int, *, p0950: float, p1750: float) -> datetime:
         d = local_day(offset)
         start, _ = local_day_bounds(d, config.timezone)
         quarter = timedelta(minutes=15)
@@ -603,7 +605,7 @@ def test_official_kgup_link_span_and_licensed_15m_plan_day_hourly_rule(
                 outage_scenarios={"15": None, "60": None},
             )
             slots.append(slot)
-        return slots[0], slots[1]
+        return slots[0]
 
     # Official link with starts_on = D-3, ends_before = D-1 (no PlantRegime row).
     mapping = OfficialScheduleMapping.objects.create(
@@ -621,8 +623,8 @@ def test_official_kgup_link_span_and_licensed_15m_plan_day_hourly_rule(
     )
     record_link(mapping)
 
-    slot_m2_0950, _ = seed_quarter_day(-2, p0950=23.0, p1750=20.5)
-    _, slot_m1_1750 = seed_quarter_day(-1, p0950=23.0, p1750=20.5)
+    slot_m2_0950 = seed_quarter_day(-2, p0950=23.0, p1750=20.5)
+    slot_m1_0950 = seed_quarter_day(-1, p0950=23.0, p1750=20.5)
 
     in_force_ans = read.read(
         "performance",
@@ -638,7 +640,7 @@ def test_official_kgup_link_span_and_licensed_15m_plan_day_hourly_rule(
         start_date=local_day(-1).isoformat(),
         end_date=local_day(-1).isoformat(),
     )
-    assert datetime.fromisoformat(expired_ans["days"][0]["forecast_slot_at"]) == slot_m1_1750
+    assert datetime.fromisoformat(expired_ans["days"][0]["forecast_slot_at"]) == slot_m1_0950
     assert expired_ans["comparison_interval_minutes"] == 15
     assert expired_ans["plan_state"] == "none"
 

@@ -1,5 +1,5 @@
 from collections import Counter
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
@@ -45,6 +45,7 @@ from pyracast.plants.intervals import (
     plant_forecast_interval,
 )
 from pyracast.plants.issue_choice import (
+    Judged,
     PastDay,
     PlanDays,
     market_choices,
@@ -850,7 +851,7 @@ def _build_compared_day(
     units: DisplayUnits,
 ) -> ComparedDay:
     production = day.production
-    forecast_map = parse_figure_intervals(
+    forecast_map: Mapping[IntervalKey, Decimal | None] = parse_figure_intervals(
         plant_id, production.date, figure, target_minutes=resolution_minutes
     )
     windows = tuple(
@@ -886,7 +887,7 @@ def _build_compared_day(
             )
         cursor = next_step
 
-    beside_map = parse_figure_intervals(
+    beside_map: Mapping[IntervalKey, Decimal | None] = parse_figure_intervals(
         plant_id, production.date, beside, target_minutes=resolution_minutes
     )
     # Hours that wait for an update count for neither side until it is there.
@@ -902,15 +903,23 @@ def _build_compared_day(
         for stop in day.overlays
         if stop.stops_plant
     )
-    own_beside = day.beside is not None
-    plan_map: Mapping[IntervalKey, Decimal] = {}
-    if own_beside:
-        plan_map = {key: energy for key, energy in beside_map.items() if energy is not None}
-    elif day.linked:
-        plan_map = day.plan_hours
     eligible = {
         key for key, actual in actual_map.items() if actual.comparable and key not in pending
     }
+    lacking = _lacking_an_hour(day.judged, forecast_map, eligible)
+    forecast_map = _without(lacking, day.judged, forecast_map)
+    unusable = bool(lacking) and not forecast_map
+    if unusable:
+        figure = None
+    own_beside = day.beside is not None
+    plan_map: Mapping[IntervalKey, Decimal] = {}
+    if day.beside is not None:
+        beside_map = _without(
+            _lacking_an_hour(day.beside, beside_map, eligible), day.beside, beside_map
+        )
+        plan_map = {key: energy for key, energy in beside_map.items() if energy is not None}
+    elif day.linked:
+        plan_map = day.plan_hours
     forecasts = {key for key in eligible if forecast_map.get(key) is not None}
     plans = eligible.intersection(plan_map)
     joint = forecasts & plans
@@ -988,7 +997,10 @@ def _build_compared_day(
                     scored=scored,
                     settled_production=measured.settled,
                     forecast_slot_at=(
-                        option.slot_at if (option := day.judged.option_of(key[0])) else None
+                        option.slot_at
+                        if (option := day.judged.option_of(key[0]))
+                        and option.forecast_id not in lacking
+                        else None
                     ),
                 )
             )
@@ -1025,7 +1037,10 @@ def _build_compared_day(
         reason=None
         if forecast_misses
         else _uncompared_reason(
-            day, figure, actual_map, update_state=update_state, waiting=waiting
+            actual_map,
+            unusable=unusable or day.judged.damaged,
+            update_state=update_state,
+            waiting=waiting,
         ),
         forecast_slot_at=figure.forecast_slot_at if figure is not None else None,
         forecast_updated_at=None,
@@ -1056,6 +1071,30 @@ def _build_compared_day(
     )
 
 
+def _lacking_an_hour(
+    judged: Judged, energies: Mapping[IntervalKey, Decimal | None], due: Collection[IntervalKey]
+) -> set[int]:
+    """The forecasts without an energy for an hour they are compared on. Such a forecast is not
+    compared at all: its other hours alone would flatter it."""
+    return {
+        option.forecast_id
+        for key in due
+        if energies.get(key) is None and (option := judged.option_of(key[0])) is not None
+    }
+
+
+def _without(
+    lacking: Collection[int], judged: Judged, energies: Mapping[IntervalKey, Decimal | None]
+) -> Mapping[IntervalKey, Decimal | None]:
+    if not lacking:
+        return energies
+    return {
+        key: energy
+        for key, energy in energies.items()
+        if (option := judged.option_of(key[0])) is not None and option.forecast_id not in lacking
+    }
+
+
 def _forecast_name(day: PastDay, figure: Figure | None, choice: MarketChoice) -> ForecastName:
     if figure is not None and figure.calculated_afterwards:
         return "model"
@@ -1077,10 +1116,9 @@ def _production_sources(
 
 
 def _uncompared_reason(
-    day: PastDay,
-    figure: Figure | None,
     actual_map: Mapping[IntervalKey, _Actual],
     *,
+    unusable: bool,
     update_state: UpdateState | None,
     waiting: bool,
 ) -> DayReason:
@@ -1095,6 +1133,6 @@ def _uncompared_reason(
             if update_state == "failed"
             else DayReason.FORECAST_UPDATING
         )
-    if day.judged.damaged or (figure is not None and not figure.updating):
+    if unusable:
         return DayReason.INVALID_FORECAST_DATA
     return DayReason.FORECAST_NOT_AVAILABLE

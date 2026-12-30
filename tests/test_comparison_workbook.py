@@ -432,10 +432,9 @@ def test_automatic_workbook_exports_summary_days_and_hours_with_official_kgup(
     target = local_day(-3)
     incomplete_day = local_day(-1)
     slot = datetime.combine(local_day(-4), time(8, 50), ZONE)
-    closest_power_mw = 2
     meter_hour_mwh = 1
     planned_hour_mwh = Decimal(3)
-    read.issue(-3, issued_at=slot, power_mw=closest_power_mw)
+    read.issue(-3, issued_at=slot, power_mw=2)
     read.issue(-3, issued_at=slot + timedelta(hours=1), power_mw=6)
     read.issue(-2, issued_at=slot + timedelta(days=1), power_mw=4)
     read.issue(-1, issued_at=slot + timedelta(days=2), power_mw=2)
@@ -479,9 +478,9 @@ def test_automatic_workbook_exports_summary_days_and_hours_with_official_kgup(
                 "Tahmin saati",
                 "Karş\u0131laşt\u0131r\u0131lan saat",
                 "Karş\u0131laşt\u0131r\u0131lan saatlerde üretim (MWh)",
-                "Tahmin saatlik hata, toplam (MWh)",
+                "KGÜP tahmini saatlik hata, toplam (MWh)",
                 "KGÜP saatlik hata, toplam (MWh)",
-                "Tahmin Hata / üretim (%)",
+                "KGÜP tahmini Hata / üretim (%)",
                 "KGÜP Hata / üretim (%)",
                 "Geçici",
                 "Durum",
@@ -491,8 +490,8 @@ def test_automatic_workbook_exports_summary_days_and_hours_with_official_kgup(
                 "Başlang\u0131ç",
                 "Bitiş",
                 "Üretim (MWh)",
-                "Tahmin (MWh)",
-                "Tahmin \u2212 üretim (MWh)",
+                "KGÜP tahmini (MWh)",
+                "KGÜP tahmini \u2212 üretim (MWh)",
                 "KGÜP (MWh)",
                 "KGÜP \u2212 üretim (MWh)",
                 "Durum",
@@ -505,9 +504,9 @@ def test_automatic_workbook_exports_summary_days_and_hours_with_official_kgup(
                 "Forecast time",
                 "Compared hours",
                 "Output in compared hours (MWh)",
-                "Forecast hourly error, total (MWh)",
+                "KGÜP forecast hourly error, total (MWh)",
                 "KGÜP hourly error, total (MWh)",
-                "Forecast Error / output (%)",
+                "KGÜP forecast Error / output (%)",
                 "KGÜP Error / output (%)",
                 "Provisional",
                 "Status",
@@ -517,8 +516,8 @@ def test_automatic_workbook_exports_summary_days_and_hours_with_official_kgup(
                 "Start",
                 "End",
                 "Output (MWh)",
-                "Forecast (MWh)",
-                "Forecast \u2212 output (MWh)",
+                "KGÜP forecast (MWh)",
+                "KGÜP forecast \u2212 output (MWh)",
                 "KGÜP (MWh)",
                 "KGÜP \u2212 output (MWh)",
                 "Status",
@@ -533,24 +532,24 @@ def test_automatic_workbook_exports_summary_days_and_hours_with_official_kgup(
         assert hourly.freeze_panes == "A2"
         assert about.freeze_panes == "A2"
 
-        # Target day (-3) is paired only on noon (1h): fc 2 vs actual 1 => err 1, KGÜP 3 => err 2
+        # Target day (-3) is paired only on noon: 09:50 said 6, actual 1 => err 5; KGÜP 3 => err 2
         assert daily_rows[0] == (
             datetime.combine(target, time.min),
-            slot.replace(tzinfo=None),
+            (slot + HOUR).replace(tzinfo=None),
             1,
             meter_hour_mwh,
-            1,
+            5,
             2,
-            100,
+            500,
             200,
             None,
             None,
         )
-        # Day -1 has a meter gap at 12:00 -> 10 compared hours, closest is 08:50 (err 10)
+        # Day -1 has a meter gap at 12:00 -> 10 compared hours; 09:50 stood (10 x err 4)
         assert daily_rows[2][0] == datetime.combine(incomplete_day, time.min)
         assert daily_rows[2][2] == 10
         assert daily_rows[2][3] == 10 * meter_hour_mwh
-        assert daily_rows[2][4] == 10
+        assert daily_rows[2][4] == 40
         assert daily_rows[2][5] is None
         assert daily_rows[2][7] is None
 
@@ -561,8 +560,8 @@ def test_automatic_workbook_exports_summary_days_and_hours_with_official_kgup(
             noon,
             noon + HOUR,
             1,
-            2,
-            1,
+            6,
+            5,
             3,
             2,
         )
@@ -789,6 +788,7 @@ def test_workbook_displays_offsets_at_clock_changes_with_native_dates(
                 outage=False,
                 curtailed=False,
                 scored=True,
+                forecast_slot_at=starts[-1],
             )
             for s in starts
         ),
@@ -851,6 +851,7 @@ def test_workbook_preserves_the_offset_as_iso_text_at_a_historical_clock_change(
                 outage=False,
                 curtailed=False,
                 scored=False,
+                forecast_slot_at=start,
             ),
         ),
     )
@@ -1262,7 +1263,7 @@ def test_a_quarter_hour_plant_copies_its_plan_from_the_hours_of_the_forecast(
     assert answer["forecast_error_total_mwh"] < answer["plan_error_total_mwh"]
     assert answer["lower_error"] is None
     copied = summary()
-    assert copied["Forecast Error / output (%)"] == pytest.approx(
+    assert copied["KGÜP forecast Error / output (%)"] == pytest.approx(
         answer["forecast_error_share"] * 100
     )
     assert copied["KGÜP Error / output (%)"] == pytest.approx(answer["plan_error_share"] * 100)
@@ -1442,7 +1443,7 @@ def test_plan_only_workbook_counts_production_and_rounds_percentage_points(
         daily, hourly, about = book.worksheets
         header, labels, [row] = _days_table(daily)
         assert row[2:6] == (11, 88, None, 11.044)
-        assert row[labels.index("Forecast Error / output (%)")] is None
+        assert row[labels.index("KGÜP forecast Error / output (%)")] is None
         plan = labels.index("KGÜP Error / output (%)")
         assert row[plan] == 12.6
         assert daily.cell(header + 1, plan + 1).number_format == "#,##0.0"

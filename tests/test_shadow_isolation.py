@@ -229,6 +229,7 @@ def test_every_customer_reader_api_export_and_tenant_boundary_excludes_shadow_is
         known_by=known_by,
         today=local_day(0),
         include_retrospective=True,
+        plan_deadline=lambda _day: None,
     ).by_day
     option_ids = {opt.forecast_id for opts in options.values() for opt in opts}
     assert {live_y.pk, live_t.pk} <= option_ids

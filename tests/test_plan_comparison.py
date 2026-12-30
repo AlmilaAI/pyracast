@@ -306,6 +306,7 @@ def test_plan_results_only_carry_slim_customer_fields_and_ignore_company_plans(
     assert set(public["days"][0]) == {
         "date",
         "reason",
+        "forecast_name",
         "forecast_slot_at",
         "forecast_updated_at",
         "forecast_calculated_afterwards",
@@ -438,14 +439,15 @@ def test_automatic_kgup_exports_plain_comparison_without_an_official_plan(
         headers = [str(cell.value or "") for cell in wb["Hours"][1]]
         assert ("KGÜP (MWh)" in headers) is expect_kgup_column
         labels, row = wb["Days"].values
-        assert row[labels.index("Forecast Error / output (%)")] == 37.5
+        forecast = "KGÜP forecast" if expect_kgup_column else "Forecast"
+        assert row[labels.index(f"{forecast} Error / output (%)")] == 37.5
         plan_share = "KGÜP Error / output (%)"
         facts = {str(label): value for label, value in wb["About"].values}
         assert (plan_share in labels) is expect_kgup_column
-        assert (f"First {plan_share}" in facts) is expect_kgup_column
+        assert (plan_share in facts) is expect_kgup_column
         if expect_kgup_column:
             assert row[labels.index(plan_share)] is None
-            assert facts[f"First {plan_share}"] is None
+            assert facts[plan_share] is None
     finally:
         wb.close()
 

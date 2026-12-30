@@ -179,16 +179,16 @@ def test_the_excel_file_shows_no_production_and_no_error_in_false_zeros(
         header, *rows = book["Hours"].iter_rows(values_only=True)
     finally:
         book.close()
-    actual = next(at for at, name in enumerate(header) if str(name).startswith("Actual"))
+    actual = next(at for at, name in enumerate(header) if str(name).startswith("Output"))
     empty = {row[1].hour for row in rows if isinstance(row[1], datetime) and row[actual] is None}
     assert empty == set(ZEROS)
 
 
-def test_a_days_forecast_is_not_chosen_by_its_false_zeros(series_reads: SeriesReads) -> None:
+def test_false_zeros_never_change_which_forecast_stands(series_reads: SeriesReads) -> None:
     read = series_reads
     read.meter(-1, 70, by_hour=dict.fromkeys(ZEROS, 0))
-    right = _issued(read, -1, time(9, 50))
-    wrong = _issued(read, -1, time(12, 50), power_mw=69, noon=40)
+    _issued(read, -1, time(9, 50))
+    standing = _issued(read, -1, time(12, 50), power_mw=69, noon=40)
 
     def chosen() -> int:
         day = local_day(-1)
@@ -196,9 +196,9 @@ def test_a_days_forecast_is_not_chosen_by_its_false_zeros(series_reads: SeriesRe
         assert issue is not None
         return issue.pk
 
-    assert chosen() == wrong
+    assert chosen() == standing
     _said_running(read, _at(read, -1, 10), _at(read, -1, 13))
-    assert chosen() == right
+    assert chosen() == standing
 
 
 def test_a_run_that_goes_on_reaches_later_days_until_the_plant_produces(

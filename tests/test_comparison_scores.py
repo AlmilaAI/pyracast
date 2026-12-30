@@ -316,7 +316,7 @@ def test_range_hourly_totals_match_workbook_errors_on_compared_days(
         hourly_header, *hourly_rows = hourly.values
         day_column = daily_header.index("Date")
         plan_err_col = daily_header.index("KGÜP hourly error, total (MWh)")
-        forecast_err_col = daily_header.index("Pyracast hourly error, total (MWh)")
+        forecast_err_col = daily_header.index("KGÜP forecast hourly error, total (MWh)")
         compared = {
             day_cell.date()
             for row in daily_rows
@@ -1153,7 +1153,7 @@ def test_hourly_plant_with_quarter_production_stays_at_hours(series_reads: Serie
     assert inc_day["reason"] is None
 
 
-def test_perfect_day_total_with_large_hourly_misses_loses_to_closer_hours(
+def test_a_perfect_day_total_does_not_hide_large_hourly_misses(
     series_reads: SeriesReads,
 ) -> None:
     read = series_reads
@@ -1161,53 +1161,43 @@ def test_perfect_day_total_with_large_hourly_misses_loses_to_closer_hours(
     day = local_day(-1)
     daylight = dict.fromkeys(range(7, 18), 20.0)
     read.meter(-1, 0.0, by_hour=daylight)
-    # Forecast B (older): +1 on 10:00 and 11:00 -> day total error +2, hourly L1 = 2.
-    slot_b = datetime.combine(local_day(-2), time(8, 50), zone)
-    issue_b = read.issue(
-        -1, issued_at=slot_b, power_mw=0.0, by_hour=daylight | {10: 21.0, 11: 21.0}
+    # Older, and closer hour by hour: +1 on 10:00 and 11:00 -> hourly L1 = 2.
+    slot_older = datetime.combine(local_day(-2), time(8, 50), zone)
+    read.issue(-1, issued_at=slot_older, power_mw=0.0, by_hour=daylight | {10: 21.0, 11: 21.0})
+    # The one that stood: +5 on 10:00, -5 on 11:00 -> day total error 0, hourly L1 = 10.
+    slot_standing = datetime.combine(local_day(-2), time(9, 50), zone)
+    standing = read.issue(
+        -1, issued_at=slot_standing, power_mw=0.0, by_hour=daylight | {10: 25.0, 11: 15.0}
     )
-    # Forecast A (newer): +5 on 10:00, -5 on 11:00 -> day total error 0, hourly L1 = 10.
-    slot_a = datetime.combine(local_day(-2), time(9, 50), zone)
-    read.issue(-1, issued_at=slot_a, power_mw=0.0, by_hour=daylight | {10: 25.0, 11: 15.0})
 
     [compared] = read.compare(-1, -1)
-    assert datetime.fromisoformat(compared["forecast_slot_at"]) == slot_b
-    assert compared["forecast_error_total_mwh"] == pytest.approx(2.0)
+    assert datetime.fromisoformat(compared["forecast_slot_at"]) == slot_standing
+    assert compared["forecast_error_total_mwh"] == pytest.approx(10.0)
     shown = read.forecast(-1)
-    assert shown["selection"]["forecast_id"] == issue_b.pk
+    assert shown["selection"]["forecast_id"] == standing.pk
     assert day == date.fromisoformat(compared["date"])
 
 
-def test_incomplete_forecast_excluded_watt_hour_tie_and_no_fallback_across_1530(
+def test_an_incomplete_forecast_is_not_compared_and_nothing_falls_back_across_1530(
     series_reads: SeriesReads,
 ) -> None:
     read = series_reads
     zone = ZoneInfo(read.system.region.timezone)
     daylight = dict.fromkeys(range(7, 18), 20.0)
 
-    # (a) Incomplete forecast missing one scored daylight hour loses to complete forecast,
-    # and alone produces invalid_forecast_data instead of being selected.
+    # (a) The standing forecast lacks a compared hour: the day says so and takes no older one.
     read.meter(-1, 0.0, by_hour=daylight)
     slot_b = datetime.combine(local_day(-2), time(8, 50), zone)
     read.issue(-1, issued_at=slot_b, power_mw=0.0, by_hour=dict.fromkeys(range(7, 18), 23.0))
     slot_a = datetime.combine(local_day(-2), time(9, 50), zone)
     read.issue(-1, issued_at=slot_a, power_mw=0.0, by_hour=daylight, missing_hour_energy=10)
-    [compared_a] = read.compare(-1, -1)
-    assert datetime.fromisoformat(compared_a["forecast_slot_at"]) == slot_b
+    [incomplete] = read.compare(-1, -1)
+    assert incomplete["forecast_slot_at"] is None
+    assert incomplete["reason"] == "invalid_forecast_data"
+    assert incomplete["compared_intervals"] == 0
+    assert all(hour["forecast_energy_mwh"] is None for hour in incomplete["hours"])
 
-    read.meter(-2, 0.0, by_hour=daylight)
-    read.issue(
-        -2,
-        issued_at=datetime.combine(local_day(-3), time(9, 50), zone),
-        power_mw=0.0,
-        by_hour=daylight,
-        missing_hour_energy=10,
-    )
-    [only_incomplete] = read.compare(-2, -2)
-    assert only_incomplete["forecast_slot_at"] is None
-    assert only_incomplete["reason"] == "invalid_forecast_data"
-
-    # (b) Ties to 1 Wh (including 0.3 vs 0.5 around 0.4) break to newest.
+    # (b) Of two forecasts within 1 Wh of each other the newest stands.
     daylight_small = dict.fromkeys(range(7, 18), 0.4)
     read.meter(-3, 0.0, by_hour=daylight_small)
     slot_older = datetime.combine(local_day(-4), time(8, 50), zone)

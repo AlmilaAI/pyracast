@@ -29,9 +29,9 @@ def test_forecast_uses_the_published_issue_at_each_resolution(
 
     answer = series_reads.forecast(1, resolution)
     assert answer["issue"] == {
-        "issued_at": "2026-11-09T12:00:00Z",
+        "issued_at": "2026-11-09T09:00:00Z",
         "weather_arrived_at": None,
-        "slot_at": "2026-11-09T12:00:00Z",
+        "slot_at": "2026-11-09T09:00:00Z",
     }
     assert issue.payloads is not None
     payload = public_result(issue.payloads["60"])

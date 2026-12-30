@@ -522,7 +522,7 @@ def test_comparison_omits_forecast_for_a_damaged_forecast(series_reads: SeriesRe
     assert all(hour["actual_energy_mwh"] is None for hour in missing["hours"])
 
 
-def test_automatic_comparison_scores_the_closest_day_ahead_forecast(
+def test_comparison_scores_the_standing_day_ahead_forecast(
     series_reads: SeriesReads, offered_issues: tuple[MethodIssue, MethodIssue, MethodIssue]
 ) -> None:
     _, latest, tomorrow = offered_issues
@@ -540,16 +540,16 @@ def test_automatic_comparison_scores_the_closest_day_ahead_forecast(
 @pytest.mark.parametrize(
     ("measured", "older", "newer", "expected"),
     [
-        (20, 20, 22, 0),
+        (20, 20, 22, 1),
         (None, 21, 40, 1),
         (20, 20, 20.000000001, 1),
-        (0, 1, 40, 0),
+        (0, 1, 40, 1),
         (20, None, None, None),
         (20, None, 55, 1),
     ],
     ids=["older-closer", "no-meter", "watt-hour-tie", "zero-meter", "older-only", "one-day-ahead"],
 )
-def test_automatic_comparison_scores_the_forecast_shown_for_the_day(
+def test_comparison_scores_the_forecast_shown_for_the_day(
     series_reads: SeriesReads,
     measured: float | None,
     older: float | None,
@@ -621,7 +621,7 @@ def test_automatic_scores_a_valid_issue_when_an_older_issue_has_a_negative_total
     )
 
 
-def test_automatic_comparison_scores_daily_and_hourly_figures_from_each_days_pick(
+def test_comparison_scores_daily_and_hourly_figures_of_each_days_standing_forecast(
     series_reads: SeriesReads,
 ) -> None:
     read = series_reads
@@ -634,22 +634,22 @@ def test_automatic_comparison_scores_daily_and_hourly_figures_from_each_days_pic
         read.issue(offset, slot_at=slot, issued_at=slot, power_mw=power)
 
     result = _comparison(read, first=-3)
-    closest, single, partial_day = result["days"]
+    latest, single, partial_day = result["days"]
     assert result["compared_days"] == 3
     assert result["compared_intervals"] == 11 + 11 + 10
-    assert result["forecast_error_total_mwh"] == pytest.approx(11 + 33 + 10)
-    assert result["forecast_error_average_mwh"] == round((11 + 33 + 10) / 32, 2)
-    for offset, day in zip((-3, -2, -1), (closest, single, partial_day), strict=True):
+    assert result["forecast_error_total_mwh"] == pytest.approx(55 + 33 + 40)
+    assert result["forecast_error_average_mwh"] == round((55 + 33 + 40) / 32, 2)
+    for offset, day in zip((-3, -2, -1), (latest, single, partial_day), strict=True):
         forecast = read.forecast(offset)
         assert datetime.fromisoformat(day["forecast_slot_at"]) == datetime.fromisoformat(
             forecast["issue"]["slot_at"]
         )
     assert [
         (datetime.fromisoformat(hour["start"]).astimezone(ZONE).hour, hour["forecast_energy_mwh"])
-        for hour in closest["hours"]
-    ] == [(hour, 2) for hour in range(7, 18)]
+        for hour in latest["hours"]
+    ] == [(hour, 6) for hour in range(7, 18)]
     assert partial_day["reason"] is None
-    assert datetime.fromisoformat(partial_day["forecast_slot_at"]) == _slot(-2, 8)
+    assert datetime.fromisoformat(partial_day["forecast_slot_at"]) == _slot(-2, 9)
 
 
 @pytest.mark.parametrize(

@@ -682,7 +682,7 @@ def test_partial_outages_past_days_incomplete_polar_and_empty_portfolios(
 
     # 4. Incomplete forecast (one daylight hour energy_mwh=None) + polar_night empty windows.
     p_inc, f_inc = _add_plant(system, monkeypatch, name="Incomplete", lat=38.7, lon=30.7)
-    base_inc = issue(f_inc, past_day, NOW - timedelta(days=3), 8.0, daylight_hours=(9, 11))
+    base_inc = issue(f_inc, past_day, NOW - timedelta(days=3, hours=1), 8.0, daylight_hours=(9, 11))
     assert base_inc.payloads is not None
     inc_payload = dict(base_inc.payloads["60"])
     inc_rows = [dict(r) for r in inc_payload["intervals"]]

@@ -908,7 +908,7 @@ def test_comparison_workbook_and_plan_follow_in_service_capacity(site: Morning) 
         try:
             hours_sheet = workbook["Hours"]
             headers = [str(cell.value or "") for cell in hours_sheet[1]]
-            fc_col = headers.index("Pyracast (MWh)")
+            fc_col = headers.index("Model forecast (MWh)")
             wb_sum = sum(
                 (
                     Decimal(str(row[fc_col]))

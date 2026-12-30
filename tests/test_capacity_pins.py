@@ -88,8 +88,8 @@ def test_each_issued_day_uses_the_capacity_list_held_at_the_slot(
     assert [row.capacity.revision for row in saved] == [1, 1, 1]
 
 
-def issued_answers(site: CapacitySite, closest: MethodIssue) -> list[bytes]:
-    day = closest.target_date.isoformat()
+def issued_answers(site: CapacitySite, standing: MethodIssue) -> list[bytes]:
+    day = standing.target_date.isoformat()
     tomorrow = (TODAY + timedelta(days=1)).isoformat()
     queries = [
         ("forecast", {"date": tomorrow, "resolution_minutes": "15"}),
@@ -106,7 +106,7 @@ def issued_answers(site: CapacitySite, closest: MethodIssue) -> list[bytes]:
     comparison = json.loads(answers[3])
     [compared] = comparison["days"]
     assert comparison["compared_days"] == 1
-    assert datetime.fromisoformat(compared["forecast_slot_at"]) == closest.slot_at
+    assert datetime.fromisoformat(compared["forecast_slot_at"]) == standing.slot_at
     assert sum(
         h["actual_energy_mwh"] for h in compared["hours"] if h["actual_energy_mwh"] is not None
     ) == pytest.approx(22)
@@ -114,11 +114,11 @@ def issued_answers(site: CapacitySite, closest: MethodIssue) -> list[bytes]:
         h["forecast_energy_mwh"] for h in compared["hours"] if h["forecast_energy_mwh"] is not None
     ) == pytest.approx(22)
     selected = json.loads(answers[4])
-    assert selected["selection"]["forecast_id"] == closest.pk
+    assert selected["selection"]["forecast_id"] == standing.pk
     assert selected["selection"]["rule"] == "before_deadline"
     assert selected["result"]["daylight"]["energy_mwh"] == pytest.approx(22)
     saved = next(row for row in json.loads(answers[2])["forecast"] if row["date"] == day)
-    assert datetime.fromisoformat(saved["issue"]["slot_at"]) == closest.slot_at
+    assert datetime.fromisoformat(saved["issue"]["slot_at"]) == standing.slot_at
     assert saved["total_mwh"] == pytest.approx(22)
     assert next(row for row in json.loads(answers[2])["production"] if row["date"] == day)["rows"]
     assert saved["rows"]
@@ -133,19 +133,19 @@ def test_capacity_correction_preserves_issued_figures_and_recorded_input_digests
     read = SeriesReads(site.system, site.plant, site.facts, site.client)
     read.meter(-1, energy_mwh=0, by_hour={12: 22})
     previous = MORNING - timedelta(days=2)
-    closest = read.issue(-1, issued_at=previous, power_mw=2)
-    read.issue(-1, issued_at=previous + timedelta(minutes=5), reference_at=previous, power_mw=4)
-    read.issue(-1, issued_at=previous + timedelta(hours=1), power_mw=12)
+    read.issue(-1, issued_at=previous - timedelta(hours=1), power_mw=12)
+    read.issue(-1, issued_at=previous - timedelta(minutes=5), power_mw=4)
+    standing = read.issue(-1, issued_at=previous, power_mw=2)
     recorded_access(monkeypatch, settings)
     fake_version(monkeypatch)
     weather_transport(monkeypatch)
     issued = deliver(site, MORNING)
     assert len(issued) == 3
-    before = issued_answers(site, closest)
+    before = issued_answers(site, standing)
     inputs_before = exported_inputs(site, MORNING)
     response = site.save("correct", entry=2, **(SECOND | {"dc_capacity_mw": 131}))
     assert response.status_code == 200, response.content
-    after = issued_answers(site, closest)
+    after = issued_answers(site, standing)
     assert after[2:] == before[2:]
     for before_raw, after_raw in zip(before[:2], after[:2], strict=True):
         before_body = json.loads(before_raw)

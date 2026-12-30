@@ -194,10 +194,10 @@ def test_retrospective_selection_uses_the_newest_paid_calculation_of_each_past_d
     yesterday = series_reads.retrospective(-1, LATE)
     for offset in (0, 1):
         series_reads.retrospective(offset, LATE, calculated_at=NOW + timedelta(days=2))
-    series_reads.issue(-3)
+    expected[local_day(-3)] = series_reads.issue(-3)
     series_reads.issue(-2, issued_at=NOW)
 
-    series_reads.issue(-4)
+    expected[local_day(-4)] = series_reads.issue(-4)
     paid = expected[local_day(-6)]
     MethodIssue.objects.create(
         plant=paid.plant,
