@@ -90,11 +90,12 @@ function revised(
             ? inferStartDay(today, nowClockMin, typedStart)
             : (prev.startDay ?? today));
     const next = { ...prev, ...patch, startDay, isExample: false };
-    const sameTimes =
-        next.startDay === prev.startDay &&
-        next.startClockMin === prev.startClockMin &&
-        next.returnClockMin === prev.returnClockMin;
-    if (patch.returnDay || (prev.returnDay && sameTimes)) return next;
+    // Correcting the clock of an older start leaves the entered return where it is.
+    const keepsReturn =
+        next.returnClockMin === prev.returnClockMin &&
+        startDay === prev.startDay &&
+        (startDay < today || next.startClockMin === prev.startClockMin);
+    if (patch.returnDay || (prev.returnDay && keepsReturn)) return next;
     return { ...next, returnDay: returnDayOf({ ...next, today, nowClockMin }) };
 }
 

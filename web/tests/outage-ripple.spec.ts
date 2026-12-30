@@ -187,7 +187,7 @@ test("outage model judges gates at askedAt, handles yesterday starts, DBP regime
         "DBP kuralı bu arızadan sonra başlıyor.",
     );
     expect(fromYesterday.dbpLine).toBe(
-        "DBP'de 1 saat içinde açıklama zorunluluğu 1 Ocak 2027 günü yürürlüğe girer. Arıza o gün sürüyorsa yine açıklayın.",
+        "DBP'de 1 saat içinde açıklama zorunluluğu 1 Ocak 2027 günü yürürlüğe girer. Arıza o gün sürüyorsa açıklama gerekip gerekmediğine yeniden bakın.",
     );
     expect(fromYesterday.messageText).toContain(
         "Başlangıç: 30 Aralık 2026 23:40",
@@ -918,6 +918,12 @@ test.describe("fixed-clock regression: gates judged at askedAt, yesterday start 
             "Kapandı: 07:00–08:00, 08:00–09:00",
         );
         await expect(message).not.toContainText("yarına sarkıyor");
+        // Correcting yesterday's start does not move it either.
+        await page.getByLabel("Başladı").fill("23:35");
+        await expect(message).toContainText("Başlangıç: 30 Aralık 2026 23:35");
+        await expect(message).toContainText(
+            "Beklenen dönüş: 31 Aralık 2026 09:00",
+        );
         await page.getByLabel("Dönecek").fill("11:00");
         await expect(message).toContainText(
             "Beklenen dönüş: 31 Aralık 2026 11:00",

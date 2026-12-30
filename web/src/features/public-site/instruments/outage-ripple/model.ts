@@ -440,7 +440,7 @@ function dbpDecisionCopy(params: {
     if (!dbpInForce)
         return {
             headline: "DBP kuralı bu arızadan sonra başlıyor.",
-            dbpLine: `${notInForceLine} Arıza o gün sürüyorsa yine açıklayın.`,
+            dbpLine: `${notInForceLine} Arıza o gün sürüyorsa açıklama gerekip gerekmediğine yeniden bakın.`,
             notes,
         };
     if (!meetsPlantThreshold)
