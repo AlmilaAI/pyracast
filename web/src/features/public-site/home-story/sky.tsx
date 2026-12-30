@@ -2,9 +2,8 @@
 
 import { useEffect, useRef, type ReactNode } from "react";
 
-// Fraction of the sticky travel remaining when the next chapter starts.
+// Fraction of sticky travel remaining at each chapter boundary.
 const thresholds = [0.8, 0.57, 0.18];
-const chapters = ["forecast", "plan", "weather", "bill"];
 
 export function Stage({
     title,
@@ -15,34 +14,38 @@ export function Stage({
 }) {
     const story = useRef<HTMLElement>(null);
     const track = useRef<HTMLDivElement>(null);
+    const pages = useRef<HTMLDivElement>(null);
     useEffect(() => {
         const section = story.current!;
         if (!window.IntersectionObserver) return;
+        const strip = pages.current!;
+        const travel = track.current!;
         const observer = new IntersectionObserver(
             (entries) => {
                 const remaining = entries.at(-1)!.intersectionRatio;
-                const step = thresholds.filter(
+                const page = thresholds.filter(
                     (value) => remaining < value,
                 ).length;
-                section.dataset.scene = chapters[step];
+                strip.dataset.page = String(page);
             },
             // Extend below the viewport so only the top edge measures travel.
             { rootMargin: "0px 0px 2200px", threshold: thresholds },
         );
-        observer.observe(track.current!);
-        section.dataset.scene = "forecast";
-        section.dataset.ready = "";
+        observer.observe(travel);
         function followFragment() {
-            if (location.hash === "#hour-cost" && track.current?.offsetHeight)
-                section.scrollIntoView({ block: "end" });
+            if (location.hash !== "#hour-cost") return;
+            if (travel.offsetHeight) section.scrollIntoView({ block: "end" });
+            else document.getElementById("hour-cost")?.scrollIntoView();
         }
-        followFragment();
+        section.dataset.ready = "";
         window.addEventListener("hashchange", followFragment);
+        window.addEventListener("resize", followFragment);
+        followFragment();
         return () => {
             window.removeEventListener("hashchange", followFragment);
+            window.removeEventListener("resize", followFragment);
             observer.disconnect();
             delete section.dataset.ready;
-            delete section.dataset.scene;
         };
     }, []);
     return (
@@ -55,8 +58,9 @@ export function Stage({
         >
             <div ref={track} className="day-track" aria-hidden="true" />
             <div className="day-stage">
-                <div className="day-ground" aria-hidden="true" />
-                {children}
+                <div ref={pages} className="day-pages">
+                    {children}
+                </div>
             </div>
         </section>
     );

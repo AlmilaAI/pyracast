@@ -12,8 +12,7 @@ import {
 } from "./chart";
 
 function revealBill(bill: HTMLElement) {
-    // The sticky chapters share the same top edge.
-    if (getComputedStyle(bill).opacity === "0")
+    if (bill.getBoundingClientRect().top >= window.innerHeight)
         bill.closest("section")?.scrollIntoView({ block: "end" });
 }
 

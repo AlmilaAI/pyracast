@@ -123,8 +123,12 @@ for (const [width, height] of [
             );
             await select(width === 390 ? "Arıza" : "İstasyon arızası");
             await checkBill(page, fault);
+            const imbalance = bill.locator('[data-cost-hour="12"] i').first();
+            const height = (await imbalance.boundingBox())!.height;
+            expect(height).toBeGreaterThan(0);
             await select("KGÜP’ü düşür");
             await checkBill(page, fault, true);
+            expect((await imbalance.boundingBox())!.height).toBe(height);
             await expect(bill.locator("[aria-live]")).toContainText(
                 "KÜPST 335 → 124 TL",
             );
@@ -134,6 +138,8 @@ for (const [width, height] of [
                 bill.getByRole("button", { name: "KGÜP’ü düşür" }),
             ).toHaveAttribute("aria-pressed", "true");
             await select("Aynı bırak");
+            await checkBill(page, fault);
+            expect((await imbalance.boundingBox())!.height).toBe(height);
             await select(width === 390 ? "Bulut" : "Beklenmeyen bulut");
             await expect(
                 bill.getByRole("group", { name: "Arıza sonrası plan" }),
@@ -215,6 +221,16 @@ test.describe("stacked chapters", () => {
         for (const path of ["/tr/", "/"]) {
             await page.goto(path + "#hour-cost");
             await staticBill(page);
+            if (path === "/tr/") {
+                await expect(page.locator("#how")).toContainText("TPYS");
+                await expect(
+                    page.getByRole("heading", { name: "Duruş kontrolü" }),
+                ).toBeVisible();
+            } else {
+                await expect(
+                    page.getByText("Updated forecast", { exact: false }),
+                ).toBeVisible();
+            }
             const story = page.locator("#home-story");
             await expect(story.getByRole("heading")).toHaveCount(4);
             await expect(story).toContainText("12:30");
@@ -281,7 +297,9 @@ test("scrolling back restores each whole heading and short or printed pages stac
         .locator("#hour-cost")
         .getByRole("button", { name: /^09:00/ })
         .focus();
-    await expect(page.locator("#hour-cost")).toHaveCSS("opacity", "1");
+    await expect(
+        page.locator("#hour-cost").getByRole("heading"),
+    ).toBeInViewport({ ratio: 1 });
     const stacked = async () => {
         const bounds = await headings.evaluateAll((nodes) =>
             nodes.map((node) => node.getBoundingClientRect().top),
@@ -302,7 +320,7 @@ test("the Turkish phone bill exposes its visible case names", async ({
 }) => {
     await page.setViewportSize({ width: 390, height: 844 });
     const bill = await reachBill(page);
-    await expect(bill).toHaveCSS("opacity", "1");
+    await expect(bill.getByRole("heading")).toBeInViewport({ ratio: 1 });
     expect(await accessibilityViolations(page, "#home-story")).toEqual([]);
     const reading = await bill.locator(".day-columns").ariaSnapshot();
     expect(reading.split("13:00–14:00")).toHaveLength(2);
@@ -345,7 +363,12 @@ test("the chart and choices work without the home button reset", async ({
                 sheet.disabled = true;
         }
     });
+    // Removing the stylesheet also changes the height of the opening.
+    await page
+        .locator("#home-story")
+        .evaluate((el) => el.scrollIntoView({ block: "end" }));
     const extra = bill.getByRole("button", { name: "1 MWh fazla" });
+    await expect(extra).toBeInViewport({ ratio: 1 });
     await expect(bill.getByRole("button", { name: /^09:00/ })).toHaveCSS(
         "background-color",
         "rgba(0, 0, 0, 0)",
@@ -362,25 +385,80 @@ test("the chart and choices work without the home button reset", async ({
     ).toBeVisible();
 });
 
-test("the plan highlight adds no imbalance swatch", async ({ page }) => {
+test("only KÜPST flashes once per plan change and clears after the animation", async ({
+    page,
+}) => {
     const bill = await reachBill(page);
-    await bill.getByRole("button", { name: "İstasyon arızası" }).click();
-    const swatch = bill.evaluate(
-        (el) =>
-            new Promise<string>((resolve) => {
-                el.addEventListener("animationstart", (event) => {
-                    if (
-                        event.target instanceof HTMLElement &&
-                        event.target.matches(".solar-settle-wash")
-                    )
-                        resolve(
-                            getComputedStyle(event.target, "::before").content,
-                        );
-                });
-            }),
+    const starts = await bill.evaluateHandle((el) => {
+        const events: {
+            name: string;
+            duration: string;
+            direction: boolean;
+            label: string;
+            swatch: string;
+        }[] = [];
+        el.addEventListener("animationstart", (event) => {
+            if (!(event instanceof AnimationEvent)) return;
+            const target = event.target;
+            if (
+                !(target instanceof HTMLElement) ||
+                !target.matches(".solar-settle-wash")
+            )
+                return;
+            events.push({
+                name: event.animationName,
+                duration: getComputedStyle(target).animationDuration,
+                direction: target.hasAttribute("data-dir"),
+                label: target.parentElement!.innerText,
+                swatch: getComputedStyle(target, "::before").content,
+            });
+        });
+        return events;
+    });
+    const count = () => starts.evaluate((events) => events.length);
+    const wash = bill.locator(".solar-settle-wash");
+    const faultButton = bill.getByRole("button", { name: "İstasyon arızası" });
+    const revise = bill.getByRole("button", { name: "KGÜP’ü düşür" });
+    const keep = bill.getByRole("button", { name: "Aynı bırak" });
+    await faultButton.click();
+    await expect(wash).toHaveCount(0);
+    expect(await count()).toBe(0);
+    await revise.click();
+    await expect.poll(count, { timeout: 3000 }).toBe(1);
+    await expect(wash).toHaveCount(0);
+    await revise.click();
+    await faultButton.click();
+    await expect(revise).toHaveAttribute("aria-pressed", "true");
+    await expect(keep).toHaveAttribute("aria-pressed", "false");
+    const axis = page.locator("[data-solar-strip]").getByRole("slider");
+    await axis.scrollIntoViewIfNeeded();
+    const box = (await axis.boundingBox())!;
+    const y = box.y + box.height / 2;
+    await page.mouse.move(box.x + box.width * 0.4, y);
+    await page.mouse.down();
+    const value = await axis.inputValue();
+    await page.mouse.move(box.x + box.width * 0.55, y, { steps: 4 });
+    await page.mouse.up();
+    await expect(axis).not.toHaveValue(value);
+    await page
+        .locator("#home-story")
+        .evaluate((el) => el.scrollIntoView({ block: "end" }));
+    await expect(bill.getByRole("heading")).toBeInViewport();
+    expect(await count()).toBe(1);
+    await keep.click();
+    await expect(keep).toHaveAttribute("aria-pressed", "true");
+    await expect.poll(count, { timeout: 3000 }).toBe(2);
+    await bill.getByRole("button", { name: "Beklenmeyen bulut" }).click();
+    await expect(wash).toHaveCount(0);
+    expect(await starts.jsonValue()).toEqual(
+        ["KÜPST 335 → 124 TL", "KÜPST 335 TL"].map((label) => ({
+            name: "solarSettleWash",
+            duration: "0.4s",
+            direction: false,
+            label,
+            swatch: "none",
+        })),
     );
-    await bill.getByRole("button", { name: "KGÜP’ü düşür" }).click();
-    expect(await swatch).toBe("none");
 });
 
 async function staticBill(page: Page) {
@@ -426,7 +504,59 @@ test("the field is static and the sticky scene only starts after hydration", asy
     await expect(story.locator(".day-stage")).toHaveCSS("position", "sticky");
     await story.evaluate((el) => el.scrollIntoView());
     await expect(story.locator("canvas")).toHaveCount(0);
-    await expect(story.locator(".day-ground")).toBeVisible();
+    await expect(story.locator(".day-chapter").first()).toHaveCSS(
+        "background-image",
+        /story-wide.webp/,
+    );
     await story.evaluate((el) => el.scrollIntoView({ block: "end" }));
-    await expect(story.locator(".day-ground")).not.toBeVisible();
+    await expect(story.locator(".day-bill")).not.toHaveCSS(
+        "background-image",
+        /story-.*webp/,
+    );
+});
+
+test("tall windows stack all chapters and keep the bill reachable across resizes", async ({
+    page,
+}) => {
+    await page.setViewportSize({ width: 1080, height: 2160 });
+    await page.goto("/tr/#hour-cost");
+    const story = page.locator("#home-story");
+    const bill = page.locator("#hour-cost");
+    const headings = story.getByRole("heading");
+    await expect(bill.getByRole("button", { name: /^09:00/ })).toBeVisible();
+    for (const width of [1080, 3840]) {
+        await page.setViewportSize({ width, height: 2160 });
+        await expect(story.locator(".day-stage")).toHaveCSS(
+            "position",
+            "relative",
+        );
+        await expect(headings).toHaveCount(4);
+        await expect
+            .poll(() =>
+                headings.evaluateAll((nodes) =>
+                    nodes.every(
+                        (node, i) =>
+                            !i ||
+                            node.getBoundingClientRect().top >=
+                                nodes[i - 1]!.getBoundingClientRect().bottom,
+                    ),
+                ),
+            )
+            .toBe(true);
+        for (let i = 0; i < 4; i++) {
+            await expect(headings.nth(i).locator("xpath=../..")).toHaveCSS(
+                "opacity",
+                "1",
+            );
+        }
+        await expect(bill.getByRole("heading")).toBeInViewport({ ratio: 1 });
+        await bill.getByRole("button", { name: /^09:00/ }).click();
+        await expect(bill.locator(".day-reading")).toContainText("09:00–10:00");
+        await page.setViewportSize({ width: 390, height: 844 });
+        await expect(story.locator(".day-stage")).toHaveCSS(
+            "position",
+            "sticky",
+        );
+        await expect(bill.getByRole("heading")).toBeInViewport({ ratio: 1 });
+    }
 });

@@ -62,9 +62,6 @@
 .day-lead time {
     white-space: nowrap;
 }
-.day-ground {
-    display: none;
-}
 .day-sky {
     position: relative;
     height: clamp(64px, 10svh, 120px);
@@ -466,8 +463,7 @@
     }
 }
 
-@media screen and (scripting: enabled) and (prefers-reduced-motion: no-preference) and (min-height: 40em) and (min-width: 60em),
-    screen and (scripting: enabled) and (prefers-reduced-motion: no-preference) and (min-height: 47em) and (min-width: 23em) and (max-width: 59.99em) {
+@media screen and (prefers-reduced-motion: no-preference) and (max-height: 1500px) and (((min-height: 40em) and (min-width: 60em)) or ((min-height: 47em) and (min-width: 23em))) {
     .day-story[data-ready] {
         height: min(245svh, 2050px);
         position: relative;
@@ -481,20 +477,36 @@
             position: sticky;
             top: 0;
             height: 100svh;
-            display: grid;
-            grid-template: 100% / 100%;
-            background: var(--sky);
             overflow: clip;
+        }
+        .day-pages {
+            height: 100%;
+            will-change: transform;
+            &[data-page="1"] {
+                transform: translateY(-100%);
+            }
+            &[data-page="2"] {
+                transform: translateY(-200%);
+            }
+            &[data-page="3"] {
+                transform: translateY(-300%);
+            }
         }
         .day-chapter,
         .day-bill {
-            grid-area: 1/1;
-            opacity: 0;
-            pointer-events: none;
+            box-sizing: border-box;
+            height: 100%;
         }
         .day-chapter {
             padding-bottom: var(--soil);
-            background: none;
+            background:
+                var(--field) center bottom / 100% calc(var(--soil) / 0.7)
+                    no-repeat,
+                var(--sky);
+            --field: url("/solar/story-wide.webp");
+            @media (max-width: 740px) {
+                --field: url("/solar/story-phone.webp");
+            }
         }
         .day-chapter .day-lead {
             min-height: 20svh;
@@ -506,31 +518,6 @@
         .day-bill .day-energy,
         .day-money {
             min-height: 0;
-        }
-        &[data-scene="forecast"] [data-chapter="forecast"],
-        &[data-scene="plan"] [data-chapter="plan"],
-        &[data-scene="weather"] [data-chapter="weather"],
-        &[data-scene="bill"] .day-bill {
-            opacity: 1;
-        }
-        &[data-scene="bill"] .day-bill {
-            pointer-events: auto;
-        }
-        &[data-scene="bill"] .day-ground {
-            visibility: hidden;
-        }
-        .day-ground {
-            display: block;
-            position: absolute;
-            pointer-events: none;
-            bottom: 0;
-            height: calc(var(--soil) / 0.7);
-            width: 100%;
-            background: url("/solar/story-wide.webp") center bottom / 100% 100%
-                no-repeat;
-            @media (max-width: 740px) {
-                background-image: url("/solar/story-phone.webp");
-            }
         }
         [data-chapter="weather"] .day-sky:before {
             content: "";
