@@ -129,6 +129,7 @@ def _add_version(
 ) -> MethodIssueVersion:
     payloads: dict[str, Any] = {}
     assert issue.payloads is not None
+    assert issue.steps is not None
     for key, payload in issue.payloads.items():
         scaled_intervals = []
         for interval in payload["intervals"]:
@@ -159,7 +160,7 @@ def _add_version(
         calculated_at=committed_at,
         committed_at=committed_at,
         payloads=payloads,
-        steps=issue.steps,
+        steps=[{**step, "power_mw": step["power_mw"] * scale} for step in issue.steps],
         inputs=issue.inputs,
         diagnostics={"method": {"record_days": record_days}},
     )
@@ -716,7 +717,8 @@ def test_filing_version_and_publication_are_strict_and_independent_of_output(
     assert pick(NOW) == chosen
     copies = kgup_forecast_days(read.plant, day, day, NOW, check_copies=True)[day]
     assert copies.selected == chosen.selected
-    assert len(copies.alternatives) == 3
+    # At the tie neither the older revision nor the new unversioned base stood alone.
+    assert [(opt.forecast_id, opt.version_id) for opt in copies.alternatives] == [(early.pk, None)]
 
 
 def test_publication_evidence_survives_retries_but_an_issue_stamp_is_not_a_check(
@@ -888,11 +890,15 @@ def test_copy_candidates_keep_the_outages_known_when_each_was_shown(
         expected_revision=stop.revision,
         cancel=True,
     )
-    result = kgup_forecast_days(read.plant, day, day, NOW, check_copies=True)[day]
+    # Reading through the next day also loads the post-filing cancellation.
+    result = kgup_forecast_days(read.plant, day, local_day(0), NOW, check_copies=True)[day]
     assert result.forecast[noon] == 0
+    assert result.forecast[noon - HOUR] == 40
     assert [
-        option.intervals[noon, noon + HOUR] for option in result.alternatives if option.intervals
-    ] == [16, 20]
+        (option.intervals[noon - HOUR, noon], option.intervals[noon, noon + HOUR])
+        for option in result.alternatives
+        if option.intervals
+    ] == [(Decimal(16), Decimal(0)), (Decimal(16), Decimal(16)), (Decimal(20), Decimal(20))]
     report = trial_adoption(Platform(operator), read.system.tenant.pk, read.plant.pk, now=NOW)
     assert report.windows["7"].exact_other_prefiling_match_days == 1
     assert report.windows["7"].possible_contamination
@@ -974,3 +980,56 @@ def test_pending_loss_cannot_make_an_incomplete_forecast_usable(
     result = kgup_forecast_days(series_reads.plant, day, day, NOW)[day]
     assert result.status == "invalid_forecast"
     assert result.forecast == {}
+
+
+@pytest.mark.parametrize(("cancel_hour", "copied_noon"), [(16, 20), (14, 0)])
+def test_stop_without_a_new_issue_preserves_the_copy_seen_before_filing(
+    series_reads: SeriesReads, monkeypatch: pytest.MonkeyPatch, cancel_hour: int, copied_noon: int
+) -> None:
+    read = series_reads
+    operator = _platform_admin()
+    _open_trial(read, operator, started_at=_local(-8, time(8)))
+    meter_source(read.plant, read.system.member)
+    mapping = official_mapping(read, MeasurementBasis.NET_EXPORT)
+    for offset in (-3, -2):
+        other = _published_issue(read, offset, power_mw=20)
+        official_day(
+            read, mapping, offset, energy=_hourly_plan_from_issue(other, delta=Decimal(10))
+        )
+
+    day = local_day(-1)
+    noon = _local(-1, time(12))
+    issue = _published_issue(read, -1, power_mw=20)
+    plan = _hourly_plan_from_issue(issue)
+    plan[12] = Decimal(copied_noon)
+    official_day(read, mapping, -1, energy=plan)
+    monkeypatch.setattr(timezone, "now", lambda: _local(-2, time(13)))
+    stop = incident(read.system, read.plant, noon, noon + HOUR)
+    monkeypatch.setattr(timezone, "now", lambda: _local(-2, time(cancel_hour)))
+    finish_incident(
+        WorkspaceMember(read.system.member),
+        read.system.tenant.pk,
+        read.system.region.pk,
+        read.plant.pk,
+        incident_id=stop.pk,
+        expected_revision=stop.revision,
+        cancel=True,
+    )
+    sales = kgup_forecast_days(read.plant, day, day, NOW)[day]
+    assert sales.forecast[noon] == (0 if cancel_hour == 16 else 20)
+    assert not sales.alternatives
+    with CaptureQueriesContext(connection) as queries:
+        copies = kgup_forecast_days(read.plant, day, day, NOW, check_copies=True)[day]
+    assert len(queries) <= 9
+    assert copies.selected == sales.selected
+    report = trial_adoption(Platform(operator), read.system.tenant.pk, read.plant.pk, now=NOW)
+    window = report.windows["7"]
+    assert (window.eligible_days, window.paired_hours) == (3, 33)
+    assert window.exact_kgup_forecast_match_days == 0
+    assert window.exact_other_prefiling_match_days == 1
+    assert window.possible_contamination
+    assert not window.independent_baseline_usable
+    assert window.classification != "independent"
+    (prior,) = copies.alternatives
+    assert prior.intervals is not None
+    assert prior.intervals[noon, noon + HOUR] == copied_noon

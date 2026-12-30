@@ -15,7 +15,7 @@ test.use({ locale: "en-US" });
 
 const labels = {
     en: {
-        line: "At your chosen time, 09:00, and again if the forecast changes.",
+        line: "At your chosen time, 09:00, and again if the forecast changes noticeably.",
         lineAlone: (time: string) => `At your chosen time, ${time}`,
         time: "Send time",
         next: "Next email: tomorrow 09:00",
@@ -40,7 +40,7 @@ const labels = {
         on: "On",
     },
     tr: {
-        line: "Seçtiğiniz saat 09:00. Tahmin değişirse yeniden gönderilir.",
+        line: "Seçtiğiniz saat 09:00. Tahmin belirgin değişirse yeniden gönderilir.",
         lineAlone: (time: string) => `Seçtiğiniz saat ${time}`,
         time: "Gönderim saati",
         next: "Sıradaki e-posta: yarın 09:00",

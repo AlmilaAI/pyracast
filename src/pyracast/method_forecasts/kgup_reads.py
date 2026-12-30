@@ -1,7 +1,7 @@
 """The live forecast standing before KGÜP filing, independent of plans and readings."""
 
 from collections import defaultdict
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import date, datetime, timedelta
 from functools import partial
@@ -166,6 +166,38 @@ def _option(
     )
 
 
+def _visible_states(
+    rounds: Sequence[_Round],
+    revisions: Mapping[int, Sequence[IncidentRevision]],
+    limit: datetime,
+    check_copies: bool,
+) -> Iterator[tuple[_Round, datetime]]:
+    chosen = rounds[0]
+    if chosen.late or not check_copies:
+        yield chosen, chosen.shown if chosen.late else limit
+        return
+
+    # A higher-ranked publication replaces every lower-ranked one immediately,
+    # even when the latter has a revision committed at the same instant or later.
+    first = min(row.shown for row in rounds)
+    changes = {
+        rev.created_at
+        for history in revisions.values()
+        for rev in history
+        if first < rev.created_at <= limit
+    }
+    before = limit + datetime.resolution
+    for row in rounds:
+        if row.shown >= before:
+            continue
+        times = {row.shown} | {at for at in changes if row.shown < at < before}
+        newest, *earlier = sorted(times, reverse=True)
+        yield row, limit if row is chosen else newest
+        for at in earlier:
+            yield row, at
+        before = row.shown
+
+
 def _issued_day(
     plant: Plant,
     rounds: Sequence[_Round],
@@ -174,31 +206,30 @@ def _issued_day(
     revisions: Mapping[int, Sequence[IncidentRevision]],
     limit: datetime,
     recalculated: bool,
+    check_copies: bool,
 ) -> KgupDay:
     chosen = rounds[0]
     day = bases[chosen.issue_id].target_date
     start, end = local_day_bounds(day, MARKET_ZONE.key)
     options: list[ForecastOption] = []
-    for row in rounds:
+    for row, at in _visible_states(rounds, revisions, limit, check_copies):
         issue = bases[row.issue_id]
         version = versions[row.version_id] if row.version_id is not None else None
         if provisional_record_days(issue, version) is not None:
             if row is chosen:
                 return KgupDay(day, "provisional_forecast", recalculated, chosen.shown)
             continue
-        # The standing figure includes changes until filing. A replaced figure
-        # must still match a plan copied before those changes.
-        at = limit if row is chosen and not row.late else row.shown
         incidents = (
             select_incidents_from_revisions(revisions, start, end, at)
             if revisions and not row.late
             else None
         )
         option = _option(plant, issue, version, incidents, at)
-        if option is not None:
+        if option is None:
+            if not options:
+                return KgupDay(day, "invalid_forecast", recalculated, chosen.shown)
+        elif all(option.intervals != other.intervals for other in options):
             options.append(option)
-        elif row is chosen:
-            return KgupDay(day, "invalid_forecast", recalculated, chosen.shown)
     if chosen.late:
         return KgupDay(day, "live_late", recalculated, chosen.shown)
     return KgupDay(day, "live_on_time", recalculated, chosen.shown, options[0], tuple(options[1:]))
@@ -247,5 +278,7 @@ def kgup_forecast_days(
             days[day] = KgupDay(day, "recalculated" if recalc else "missing", recalc)
             continue
         limit = min(now, plan_submission_deadline(day) - datetime.resolution)
-        days[day] = _issued_day(plant, standing[day], bases, versions, revisions, limit, recalc)
+        days[day] = _issued_day(
+            plant, standing[day], bases, versions, revisions, limit, recalc, check_copies
+        )
     return days

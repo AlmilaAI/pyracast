@@ -38,7 +38,7 @@ ahead; later refreshes incorporate newer weather, readings, capacity or outage e
 5. **Sales** (`kgup_reads.py`) freeze the latest compatible paid D−1 live round.
    Require publication evidence (day check or successful refresh) and revision commitment
    before [KGÜP filing](../MARKET.md#clock) and by read time. Replay outages known then.
-   Trial copy checks replay earlier versions with outages known at publication.
+   Trial copy checks include outage changes while each forecast stood.
    Never select by output or fill gaps. See `test_trial_adoption.py` and `test_sales_packs.py`.
 
 ## Must hold

@@ -457,7 +457,7 @@
         "offSince": "Tahmin e-postaları {day} gününden beri kapalı. Yeniden açmak için {contact} adresine yazın.",
         "noDeliveriesYet": "Henüz tahmin e-postası yok.",
         "startsOn": "Tahmin e-postaları en erken {day} günü başlar.",
-        "sendTime": "Seçtiğiniz saat {time}. Tahmin değişirse yeniden gönderilir.",
+        "sendTime": "Seçtiğiniz saat {time}. Tahmin belirgin değişirse yeniden gönderilir.",
         "sendTimeOnly": "Seçtiğiniz saat {time}",
         "sendTimeLabel": "Gönderim saati",
         "nextToday": "Sıradaki e-posta: bugün {time}",

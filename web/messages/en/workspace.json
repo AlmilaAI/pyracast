@@ -457,7 +457,7 @@
         "offSince": "Forecast emails have been off since {day}. To turn them on again, write to {contact}.",
         "noDeliveriesYet": "No forecast emails yet.",
         "startsOn": "Forecast emails start on {day} at the earliest.",
-        "sendTime": "At your chosen time, {time}, and again if the forecast changes.",
+        "sendTime": "At your chosen time, {time}, and again if the forecast changes noticeably.",
         "sendTimeOnly": "At your chosen time, {time}",
         "sendTimeLabel": "Send time",
         "nextToday": "Next email: today {time}",
