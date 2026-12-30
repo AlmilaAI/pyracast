@@ -169,7 +169,9 @@ function PriceCallLine({
 }) {
     const t = useTranslations("PriceStops");
     const format = useFormat();
-    const prices = [...new Set([lowest, highest])].map(format.recorded);
+    const prices = [...new Set([lowest, highest])].map((price) =>
+        format.recorded(price),
+    );
     return (
         <span className="fine">
             {t("price", { prices: prices.join("\u2013") })} · {t("automatic")}
