@@ -2,12 +2,11 @@ import hashlib
 from datetime import date
 from decimal import Decimal
 
-from django.db import IntegrityError, connection, transaction
+from django.db import connection, transaction
 from django.utils import timezone
 
 from pyracast.accounts.audit import SecurityEvent, record_security_event
 from pyracast.accounts.models import Language
-from pyracast.db import violated_constraint
 
 from .models import OPEN_PROOF_STATUSES, ProofRequest, RequesterRole
 from .proof_limits import charge_submission
@@ -52,11 +51,7 @@ def submit_proof_request(
         dedup_key=key,
         submitted_at=now,
     )
-    try:
-        _store(row, client_ip, spam=bool(website))
-    except IntegrityError as error:
-        if violated_constraint(error) != "proofrequest_open_dedup_uniq":
-            raise
+    _store(row, client_ip, spam=bool(website))
 
 
 @transaction.atomic

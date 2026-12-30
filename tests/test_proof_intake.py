@@ -4,6 +4,7 @@ from decimal import Decimal
 from typing import Any
 
 import pytest
+from django.conf import LazySettings
 from django.core.cache import caches
 from django.db import DatabaseError, connection, connections
 from django.test import Client
@@ -14,6 +15,7 @@ from pyracast.accounts.cache import AuthenticationCache
 from pyracast.epias import EpiasPlant
 from pyracast.metering.directory_models import DirectoryEntry, DirectoryScope
 from pyracast.outreach.models import ProofRequest
+from pyracast.outreach.proof_limits import charge_submission
 from tests.support.account_sessions import capture_security_events
 from tests.support.api import verified_admin
 from tests.support.concurrency import behind_open_transaction
@@ -184,6 +186,14 @@ def test_submission_limits_count_duplicates_and_honeypots_across_workers() -> No
 
 
 @database
+def test_mapped_and_native_ipv4_submissions_share_the_hourly_limit() -> None:
+    caches["default"].set("proof:req:ip:192.0.2.1", 19, timeout=3600)
+    charge_submission("::ffff:192.0.2.1")
+    throttled(submit(ip="192.0.2.1"), 3600)
+    assert submit(ip="192.0.2.2").status_code == 202
+
+
+@database
 def test_failed_reads_share_one_budget() -> None:
     client = Client()
     refused = []
@@ -197,14 +207,22 @@ def test_failed_reads_share_one_budget() -> None:
     throttled(client.post(EXPORT, {}, content_type="application/json"), 300)
 
 
-def test_cache_errors_fail_closed(monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize("backend", ["database_error", "local_memory"])
+def test_cache_errors_fail_closed(
+    monkeypatch: pytest.MonkeyPatch, settings: LazySettings, backend: str
+) -> None:
     client = Client()
 
     def unavailable(*args: Any, **kwargs: Any) -> None:
         raise DatabaseError
 
-    monkeypatch.setattr(AuthenticationCache, "get_window", unavailable)
-    monkeypatch.setattr(AuthenticationCache, "increment_window", unavailable)
+    if backend == "local_memory":
+        settings.CACHES = settings.CACHES | {
+            "default": {"BACKEND": "django.core.cache.backends.locmem.LocMemCache"}
+        }
+    else:
+        monkeypatch.setattr(AuthenticationCache, "get_window", unavailable)
+        monkeypatch.setattr(AuthenticationCache, "increment_window", unavailable)
     for response in (
         client.post(VIEW, {}, content_type="application/json"),
         client.post(EXPORT, b"{", content_type="application/json"),
@@ -249,7 +267,11 @@ def test_operator_can_match_codes_to_public_names_in_one_directory_read(
         connect(plant, system.admin, meters, identity=identity)
     hold_directory([(f"Public {i}", "Short", code) for i, code in enumerate(CODES)])
     hold_directory(
-        [("Settled name", "Short", CODES[0]), ("A" * 201, "Short name", CODES[1])],
+        [
+            ("Settled name", "Short", CODES[0]),
+            ("A" * 201, "Short name", CODES[1]),
+            ("B" * 201, "Hidden\u200dname", CODES[2]),
+        ],
         DirectoryScope.SETTLEMENT,
     )
     monkeypatch.setattr(timezone, "now", lambda: NOW)

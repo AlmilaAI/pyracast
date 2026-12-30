@@ -1,11 +1,13 @@
 import hashlib
 import json
 import re
+import time
 from datetime import UTC, date, datetime, timedelta
 from functools import partial
 from typing import Any
 
 import pytest
+from allauth.account.models import EmailAddress
 from django.contrib.auth.models import User
 from django.core.cache import caches
 from django.db import IntegrityError, transaction
@@ -13,13 +15,18 @@ from django.test import Client
 from django.utils import timezone
 
 from pyracast import trash
-from pyracast.accounts.authorization import Member
-from pyracast.accounts.models import Membership
+from pyracast.accounts.authorization import Member, Platform
+from pyracast.accounts.models import Membership, Tenant
+from pyracast.accounts.operations import remove_workspace_member
 from pyracast.erasure import erase_account
+from pyracast.errors import DomainError, ErrorCode
 from pyracast.metering.directory_models import DirectoryScope
+from pyracast.outreach import proof_release
 from pyracast.outreach.models import ProofRequest
-from pyracast.outreach.proof_release import Action
+from pyracast.outreach.proof_preview import Selection
+from pyracast.outreach.proof_release import Action, Authority, review_request
 from pyracast.outreach.waiting import Task, waiting_lines
+from pyracast.regions.models import Region
 from pyracast.retention import RETENTION
 from tests.support.account_sessions import capture_security_events
 from tests.support.api import verified_admin
@@ -32,7 +39,7 @@ from tests.support.compared_month import (
     record_settlement_receipt,
     team_member,
 )
-from tests.support.concurrency import behind_held_statement, behind_open_transaction
+from tests.support.concurrency import behind_held_statement, behind_open_transaction, paused_in
 from tests.support.domain import make_system
 from tests.support.market_directory import hold_directory
 from tests.support.plant_operations import make_plant
@@ -40,7 +47,12 @@ from tests.support.prepared_rows import prepared
 from tests.support.provisional_measurements import SAMPLE_EIC
 from tests.support.series_reads import SeriesReads
 from tests.support.series_reads import series_reads_fixture as series_reads_fixture
-from tests.support.support_visits import confirm_with_passkey, operator_in_visit, operator_session
+from tests.support.support_visits import (
+    confirm_with_passkey,
+    open_path,
+    operator_in_visit,
+    operator_session,
+)
 
 pytestmark = pytest.mark.django_db(transaction=True, databases=["default", "auth_cache"])
 QUEUE = "/admin/emails/proof-requests/"
@@ -156,6 +168,106 @@ def test_two_simultaneous_views_of_a_live_link_both_count(measured: ComparedPlan
     assert caches["default"].get("proof:fail:127.0.0.1") is None
 
 
+@pytest.mark.parametrize("change", ["demotion", "support_visit"])
+def test_verification_rechecks_operator_access_under_lock(
+    change: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(timezone, "now", lambda: NOW)
+    console, admin = verified_admin()
+    confirm_with_passkey(console, admin)
+    row = submit()
+    data = NOVEMBER | CHECK | {"expected_revision": row.revision}
+
+    def withdraw_access() -> None:
+        if change == "demotion":
+            assert User.objects.filter(pk=admin.pk).update(is_superuser=False) == 1
+        else:
+            other = operator_session(admin)
+            response = other.post(open_path(make_system().tenant), {"reason": "Ticket 12"})
+            assert response.status_code == 303
+
+    response, _ = paused_in(
+        monkeypatch,
+        proof_release,
+        "preview_customer_proof",
+        lambda: console.post(path(row) + "verify/", data),
+        withdraw_access,
+        after=True,
+    )
+    assert response.status_code == 403
+    row.refresh_from_db()
+    assert row.revision == 1
+    assert row.verified_at is None
+
+
+def purge_trashed_region() -> None:
+    for _ in range(8):
+        if trash.purge_expired(NOW + timedelta(days=365))["regions"]:
+            return
+    pytest.fail("The region was not purged")
+
+
+@pytest.mark.parametrize("change", ["purge", "move", "membership_ended"])
+def test_release_rechecks_the_plant_and_workspace_after_preview(
+    measured: ComparedPlant, monkeypatch: pytest.MonkeyPatch, change: str
+) -> None:
+    recheck(measured)
+    system = measured.read.system
+    if change == "membership_ended":
+        system.tenant.is_internal = False
+        system.tenant.save()
+    requester = team_member(measured)
+    console = operator()
+    row = submit(email=requester.email)
+    data = release_data(console, row, measured)
+
+    def change_mapping() -> None:
+        access = Member(system.member)
+        if change == "membership_ended":
+            assert remove_workspace_member(access, system.tenant.pk, requester.pk)
+        elif change == "move":
+            other = Tenant.objects.create(name="Other", is_internal=True)
+            assert Region.objects.filter(pk=system.region.pk).update(tenant=other) == 1
+        else:
+            trash.trash_region(access, system.tenant.pk, system.region.pk)
+            purge_trashed_region()
+
+    response, _ = paused_in(
+        monkeypatch,
+        proof_release,
+        "preview_customer_proof",
+        lambda: console.post(path(row) + "release/", data),
+        change_mapping,
+        after=True,
+    )
+    assert response.status_code == 409
+    assert b"proof_request_changed" in response.content
+    row.refresh_from_db()
+    assert row.revision == 1
+    assert row.verified_at is row.released_payload is row.token_hash is None
+
+
+def test_erasure_keeps_a_request_when_another_account_verifies_its_address_while_locked(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(timezone, "now", lambda: NOW)
+    row = submit()
+    departing = User.objects.create_user("departing", email=row.requester_email)
+    holder = User.objects.create_user("holder", email=row.requester_email)
+
+    def verify_address() -> None:
+        ProofRequest.objects.select_for_update().get(pk=row.pk)
+        EmailAddress.objects.create(user=holder, email=holder.email, verified=True, primary=True)
+
+    _, result = behind_open_transaction(
+        verify_address, lambda: erase_account(departing.pk, execute=True), expect_waiter="blocks"
+    )
+    assert "outreach.ProofRequest" not in result.changes
+    row.refresh_from_db()
+    assert row.erased_at is None
+    assert row.requester_email == holder.email
+
+
 def test_waiting_without_a_mapping_requires_authority(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(timezone, "now", lambda: NOW)
     console = operator()
@@ -184,6 +296,105 @@ def test_waiting_without_a_mapping_requires_authority(monkeypatch: pytest.Monkey
         ProofRequest.objects.filter(pk=row.pk).update(
             verified_by=None, verified_at=None, verification_note="", verification_method=""
         )
+
+
+@pytest.mark.parametrize(
+    ("method", "note"),
+    [("unknown", "Called"), ("phone_callback", "  "), ("phone_callback", "a" * 301)],
+)
+def test_review_requires_valid_authority_even_outside_the_console(
+    monkeypatch: pytest.MonkeyPatch, method: str, note: str
+) -> None:
+    monkeypatch.setattr(timezone, "now", lambda: NOW)
+    row = submit()
+    _, admin = verified_admin()
+    with pytest.raises(DomainError) as refused:
+        review_request(
+            Platform(admin),
+            row,
+            row.revision,
+            Selection(None, OCTOBER, DAYS[-1]),
+            Action.VERIFY,
+            authority=Authority(method, note, ""),
+            preview_digest="",
+            ttl_days=14,
+        )
+    assert refused.value.code == ErrorCode.INVALID_REQUEST
+    row.refresh_from_db()
+    assert row.status == "submitted"
+    assert row.verified_at is None
+
+
+@pytest.mark.parametrize(
+    ("field", "value", "status", "code"),
+    [
+        ("first_day", "2026-11-31", 400, "invalid_request"),
+        ("first_day", "2026-11-29", 409, "proof_not_ready"),
+        ("expected_revision", "bad", 400, "invalid_request"),
+    ],
+)
+def test_bad_period_or_revision_leaves_the_request_unverified(
+    monkeypatch: pytest.MonkeyPatch, field: str, value: str, status: int, code: str
+) -> None:
+    monkeypatch.setattr(timezone, "now", lambda: NOW)
+    row = submit()
+    data = NOVEMBER | CHECK | {"expected_revision": "1", field: value}
+    response = operator().post(path(row) + "verify/", data)
+    assert response.status_code == status
+    assert response.context["code"] == code
+    row.refresh_from_db()
+    assert row.revision == 1
+    assert row.verified_at is None
+
+
+def test_no_preview_without_a_known_settlement_month(monkeypatch: pytest.MonkeyPatch) -> None:
+    now = datetime(2028, 1, 1, tzinfo=UTC)
+    monkeypatch.setattr(timezone, "now", lambda: now)
+    monkeypatch.setattr(time, "time", now.timestamp)
+    page = operator().get(path(submit()))
+    assert page.status_code == 409
+    assert b"proof_not_ready" in page.content
+    assert b"<iframe" not in page.content
+
+
+@pytest.mark.parametrize("action", ["erase", "decline"])
+def test_closed_requests_open_without_preview_or_verification(
+    monkeypatch: pytest.MonkeyPatch, action: str
+) -> None:
+    monkeypatch.setattr(timezone, "now", lambda: NOW)
+    console = operator()
+    row = submit()
+    data = {"expected_revision": row.revision, "decline_reason": "unsupported_plant"}
+    assert console.post(f"{path(row)}{action}/", data).status_code == 302
+    page = console.get(path(row))
+    assert page.status_code == 200
+    assert b"<iframe" not in page.content
+    assert b'name="verification_method"' not in page.content
+    assert (row.requester_email.encode() in page.content) == (action == "decline")
+
+
+@pytest.mark.parametrize("action", ["verify", "revoke"])
+def test_cannot_verify_a_released_request_or_revoke_an_elapsed_link(
+    measured: ComparedPlant, monkeypatch: pytest.MonkeyPatch, action: str
+) -> None:
+    recheck(measured)
+    console = operator()
+    row = submit()
+    data = release_data(console, row, measured)
+    token = link(console.post(path(row) + "release/", data))
+    row.refresh_from_db()
+    revision = row.revision
+    if action == "revoke":
+        assert row.expires_at is not None
+        monkeypatch.setattr(timezone, "now", lambda: row.expires_at)
+        console = operator()
+    response = console.post(f"{path(row)}{action}/", data | {"expected_revision": revision})
+    assert response.status_code == 409
+    assert b"proof_request_changed" in response.content
+    row.refresh_from_db()
+    assert row.revision == revision
+    assert row.revoked_at is None
+    assert view(token).status_code == (404 if action == "revoke" else 200)
 
 
 def test_a_refused_period_allows_verification_for_a_reply_only(measured: ComparedPlant) -> None:
@@ -374,9 +585,7 @@ def test_only_the_right_code_and_workspace_can_be_proven(
     trash.trash_region(
         Member(measured.read.system.member), tenant.pk, measured.read.system.region.pk
     )
-    for _ in range(8):
-        if trash.purge_expired(NOW + timedelta(days=365))["regions"]:
-            break
+    purge_trashed_region()
     row.refresh_from_db()
     assert row.plant_id is None
     assert view(token).status_code == 200
@@ -401,14 +610,9 @@ def test_a_plant_purge_keeps_a_request_that_moved_to_another_plant(
     ProofRequest.objects.filter(pk=row.pk).update(plant=measured.read.plant)
     trash.trash_region(Member(system.member), system.tenant.pk, system.region.pk)
 
-    def purge() -> None:
-        for _ in range(8):
-            if trash.purge_expired(NOW + timedelta(days=365))["regions"]:
-                return
-
     behind_open_transaction(
         lambda: ProofRequest.objects.filter(pk=row.pk).update(plant=other),
-        purge,
+        purge_trashed_region,
         expect_waiter="blocks",
     )
     row.refresh_from_db()
@@ -626,3 +830,7 @@ def test_verification_keeps_the_request_in_the_queue(monkeypatch: pytest.MonkeyP
     assert row.status == "verified"
     assert console.get("/admin/emails/").context["proof_count"] == 1
     assert b"Awaiting reply" in console.get(QUEUE).content
+    pending = submit()
+    filtered = console.get(QUEUE, {"status": "verified"})
+    assert row.requester_email.encode() in filtered.content
+    assert pending.requester_email.encode() not in filtered.content
