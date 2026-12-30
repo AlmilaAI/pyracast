@@ -1,4 +1,5 @@
 import type { Language } from "@/i18n/language";
+import { MISSING } from "@/lib/format/number";
 import { formatDay, shiftDay } from "@/lib/format/time";
 import { kgupAccuracyPath } from "@/lib/kgup-accuracy-metadata";
 import { proofRequestPath } from "@/lib/proof-request-metadata";
@@ -26,7 +27,8 @@ function percentOf(language: Language) {
         minimumFractionDigits: 2,
         maximumFractionDigits: 2,
     });
-    return (share: number) => format.format(share);
+    return (share: number | null) =>
+        share === null ? MISSING : format.format(share);
 }
 
 function dayRange(language: Language, first: string, last: string) {
@@ -106,7 +108,7 @@ function Totals({ language, accuracy: { totals } }: Shown) {
                                     {measure === "ofAcPower" && (
                                         <span>
                                             {energy.format(
-                                                errors[measure][series] *
+                                                errors.ofAcPower[series] *
                                                     exampleMegawatts,
                                             )}{" "}
                                             MWh

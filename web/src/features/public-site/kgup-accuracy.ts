@@ -3,12 +3,12 @@ import type { AccuracyFile, AccuracySums } from "@/lib/kgup-accuracy-file";
 export const accuracyGroups = ["yekdem", "other", "all"] as const;
 type AccuracyGroup = (typeof accuracyGroups)[number];
 
-/** Errors as fractions: of AC power, equal weight for each plant, and of total output. */
-type SeriesErrors = { model: number; plan: number };
+/** Errors as fractions: of AC power, equal weight for each plant, and of total output, if any. */
+type SeriesErrors<Share> = { model: Share; plan: Share };
 type AccuracyFigures = {
     plants: number;
-    ofAcPower: SeriesErrors;
-    ofOutput: SeriesErrors;
+    ofAcPower: SeriesErrors<number>;
+    ofOutput: SeriesErrors<number | null>;
 };
 
 function added(parts: readonly AccuracySums[]): AccuracySums {
@@ -31,6 +31,8 @@ function figuresOf(
     const sums = added(
         group === "all" ? [entry.yekdem, entry.other] : [entry[group]],
     );
+    const ofOutput = (error: number) =>
+        sums.output_wh > 0 ? error / sums.output_wh : null;
     return {
         plants: sums.plants,
         ofAcPower: {
@@ -38,8 +40,8 @@ function figuresOf(
             plan: sums.plan_error_shares / sums.plants,
         },
         ofOutput: {
-            model: sums.model_error_wh / sums.output_wh,
-            plan: sums.plan_error_wh / sums.output_wh,
+            model: ofOutput(sums.model_error_wh),
+            plan: ofOutput(sums.plan_error_wh),
         },
     };
 }

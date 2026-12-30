@@ -337,10 +337,6 @@
         display: none;
     }
 
-    .monthly {
-        break-before: page;
-    }
-
     .monthly > section,
     .totals {
         break-inside: avoid;

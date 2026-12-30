@@ -9,7 +9,11 @@ import {
 import os from "node:os";
 import path from "node:path";
 import type { Page } from "@playwright/test";
-import type { AccuracyFile, AccuracySums } from "../src/lib/kgup-accuracy-file";
+import {
+    isAccuracyFile,
+    type AccuracyFile,
+    type AccuracySums,
+} from "../src/lib/kgup-accuracy-file";
 import {
     makeTempReleaseRoot,
     turkishMethodArticles,
@@ -80,12 +84,13 @@ for (const [name, settings] of Object.entries({
     unset: { PYRACAST_KGUP_ACCURACY: "" },
     "file missing": { PYRACAST_KGUP_ACCURACY: "src/no-such-file.json" },
     "file unreadable": { PYRACAST_KGUP_ACCURACY: "next.config.ts" },
+    "file of another shape": { PYRACAST_KGUP_ACCURACY: "package.json" },
 }))
     test(`the closed accuracy page is a plain 404 without links or figures: ${name}`, async () => {
         const root = makeTempReleaseRoot(turkishMethodArticles());
         await withLiveServer(
             root,
-            async (origin) => {
+            async (origin, printed) => {
                 for (const language of languages)
                     for (const [suffix, headers] of [
                         ["", {}],
@@ -137,10 +142,52 @@ for (const [name, settings] of Object.entries({
                     for (const path of Object.values(paths))
                         expect(body, address).not.toContain(path);
                 }
+                expect(
+                    printed().match(/accuracy page stays closed/g) ?? [],
+                    printed(),
+                ).toHaveLength(name === "unset" ? 0 : 1);
             },
             settings,
         );
     });
+
+/** The content once without each of its fields, and once with each of them made null. */
+function* damaged(content: object): Generator<unknown> {
+    for (const [name, value] of Object.entries(content)) {
+        yield { ...content, [name]: undefined };
+        yield { ...content, [name]: null };
+        if (typeof value === "object")
+            for (const part of damaged(value as object))
+                yield Array.isArray(content)
+                    ? content.with(Number(name), part)
+                    : { ...content, [name]: part };
+    }
+}
+
+test("one missing or wrong value makes the accuracy file a wrong file", () => {
+    const whole = readFile(fixture);
+    expect(isAccuracyFile(whole)).toBe(true);
+    // The page shows none of these three, so the file may lack them.
+    const unread = ["method", "plant_days", "daylight_hours"];
+    const file = Object.fromEntries(
+        Object.entries(whole).filter(([name]) => !unread.includes(name)),
+    ) as AccuracyFile;
+    expect(isAccuracyFile(file)).toBe(true);
+    const wrong = [
+        ...damaged(file),
+        { ...file, months: [] },
+        { ...file, calculated_on: "1 Temmuz 2099" },
+        { ...file, after_prices: "yes" },
+        { ...file, total: { ...file.total, last_day: "2099-13-01" } },
+        {
+            ...file,
+            total: { ...file.total, other: { ...file.total.other, plants: 0 } },
+        },
+    ];
+    expect(wrong.length).toBeGreaterThan(90);
+    for (const content of wrong)
+        expect(isAccuracyFile(content), JSON.stringify(content)).toBe(false);
+});
 
 test("no file for the browser holds the accuracy figures or their page", () => {
     const files = builtClientFiles();
@@ -341,6 +388,52 @@ for (const name of [fixture, published].filter((name) => existsSync(name)))
         );
     });
 
+/** Runs the build with an accuracy file of this content. */
+async function withAccuracyFile(
+    content: AccuracyFile,
+    fn: (origin: string) => Promise<void>,
+) {
+    const folder = mkdtempSync(path.join(os.tmpdir(), "pyracast-accuracy-"));
+    const name = path.join(folder, "figures.json");
+    writeFileSync(name, JSON.stringify(content));
+    try {
+        await withLiveServer(makeTempReleaseRoot(), fn, {
+            PYRACAST_KGUP_ACCURACY: name,
+        });
+    } finally {
+        rmSync(folder, { recursive: true });
+    }
+}
+
+test("without any output there is no share of it, only a dash", async ({
+    page,
+}) => {
+    const file = readFile(fixture);
+    const [still] = file.months;
+    for (const sums of [file.total.other, still!.yekdem, still!.other])
+        sums.output_wh = 0;
+    await withAccuracyFile(file, async (origin) => {
+        for (const language of languages) {
+            await page.goto(origin + paths[language]);
+            const main = page.locator("main");
+            await expect(main).not.toContainText(/∞|NaN/);
+            await expect(
+                main.locator(
+                    '[data-measure="ofOutput"] [data-group="other"] td',
+                ),
+            ).toHaveText(["—", "—", "4/5"]);
+            for (const group of groups) {
+                const cells = main.locator(
+                    `section[data-group="${group}"] [data-month="${still!.month}"] td`,
+                );
+                await expect(cells.nth(3)).toHaveText("—");
+                await expect(cells.nth(4)).toHaveText("—");
+                await expect(cells.nth(1)).toHaveText(/\d/);
+            }
+        }
+    });
+});
+
 const ofModel = {
     tr: "Bugünkü modelimiz o gün çalışsaydı ne tahmin ederdi? Bir gün önceki hava tahminleriyle hesaplandı.",
     en: "What would our current model have forecast had it been running that day? Calculated from the previous day's weather forecasts.",
@@ -376,70 +469,54 @@ for (const holds of [true, false])
     test(`what the figures are stands beside them in the same size, each fact ${holds}`, async ({
         page,
     }) => {
-        const folder = mkdtempSync(
-            path.join(os.tmpdir(), "pyracast-accuracy-"),
-        );
-        const name = path.join(folder, "facts.json");
-        writeFileSync(
-            name,
-            JSON.stringify({
-                ...readFile(fixture),
-                after_prices: holds,
-                low_price_stops: holds,
-                learned_from_settled_output: holds,
-                recorded_outages: holds,
-                weather_arrival_proven: !holds,
-            }),
-        );
-        await withLiveServer(
-            makeTempReleaseRoot(),
-            async (origin) => {
-                for (const language of languages) {
-                    await page.goto(origin + paths[language]);
-                    const main = page.locator("main");
-                    await expect(main.locator("p").first()).toHaveText(
-                        language === "tr"
-                            ? "Lisanslı güneş santrali işleten şirketler için"
-                            : "For companies operating licensed solar plants in Türkiye",
-                    );
-                    const result = page.locator(
-                        'section[aria-labelledby="accuracy-result"]',
-                    );
-                    await expect(result).toContainText(ofModel[language]);
-                    await expect(result).toContainText(ofPlan[language]);
-                    for (const text of Object.values(flagged))
-                        expect(
-                            (await result.textContent())!.includes(
-                                text[language],
+        const facts = {
+            ...readFile(fixture),
+            after_prices: holds,
+            low_price_stops: holds,
+            learned_from_settled_output: holds,
+            recorded_outages: holds,
+            weather_arrival_proven: !holds,
+        };
+        await withAccuracyFile(facts, async (origin) => {
+            for (const language of languages) {
+                await page.goto(origin + paths[language]);
+                const main = page.locator("main");
+                await expect(main.locator("p").first()).toHaveText(
+                    language === "tr"
+                        ? "Lisanslı güneş santrali işleten şirketler için"
+                        : "For companies operating licensed solar plants in Türkiye",
+                );
+                const result = page.locator(
+                    'section[aria-labelledby="accuracy-result"]',
+                );
+                await expect(result).toContainText(ofModel[language]);
+                await expect(result).toContainText(ofPlan[language]);
+                for (const text of Object.values(flagged))
+                    expect(
+                        (await result.textContent())!.includes(text[language]),
+                    ).toBe(holds);
+                await expect(result.locator("details")).toHaveCount(0);
+                const sizes = await result
+                    .locator("dt, dd, th, td, th > *, td > *")
+                    .evaluateAll((elements) => [
+                        ...new Set(
+                            elements.map(
+                                (element) => getComputedStyle(element).fontSize,
                             ),
-                        ).toBe(holds);
-                    await expect(result.locator("details")).toHaveCount(0);
-                    const sizes = await result
-                        .locator("dt, dd, th, td, th > *, td > *")
-                        .evaluateAll((elements) => [
-                            ...new Set(
-                                elements.map(
-                                    (element) =>
-                                        getComputedStyle(element).fontSize,
-                                ),
-                            ),
-                        ]);
-                    expect(sizes).toHaveLength(1);
-                    await expect(result.locator("tr[data-group]")).toHaveCount(
-                        6,
-                    );
-                    const links = main.locator("a");
-                    await expect(links).toHaveCount(1);
-                    await expect(links).toHaveAttribute(
-                        "href",
-                        language === "tr"
-                            ? "/tr/proof-request/"
-                            : "/proof-request/",
-                    );
-                }
-            },
-            { PYRACAST_KGUP_ACCURACY: name },
-        ).finally(() => rmSync(folder, { recursive: true }));
+                        ),
+                    ]);
+                expect(sizes).toHaveLength(1);
+                await expect(result.locator("tr[data-group]")).toHaveCount(6);
+                const links = main.locator("a");
+                await expect(links).toHaveCount(1);
+                await expect(links).toHaveAttribute(
+                    "href",
+                    language === "tr"
+                        ? "/tr/proof-request/"
+                        : "/proof-request/",
+                );
+            }
+        });
     });
 
 test("the accuracy page works without scripts, by keyboard, on a phone, enlarged and on paper", async ({

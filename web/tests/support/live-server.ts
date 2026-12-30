@@ -44,7 +44,7 @@ export function makeTempReleaseRoot(articles?: Record<string, string>): string {
 /** Runs the production build with `root` as its content; removes `root` afterwards. */
 export async function withLiveServer(
     root: string,
-    fn: (origin: string) => Promise<void>,
+    fn: (origin: string, printed: () => string) => Promise<void>,
     settings: Record<string, string> = {},
 ) {
     const snapshots = coverageRun() ? path.join(root, "coverage") : undefined;
@@ -100,7 +100,7 @@ export async function withLiveServer(
                 { timeout: 15_000 },
             )
             .toBe(true);
-        await fn(origin!);
+        await fn(origin!, () => output);
     } finally {
         try {
             child.kill("SIGTERM");
