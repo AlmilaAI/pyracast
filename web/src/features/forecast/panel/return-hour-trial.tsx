@@ -8,6 +8,7 @@ import styles from "./return-hour-trial.module.css";
 
 export function ReturnHourTrialSection({
     open,
+    loadingId,
     retired,
     refreshing = false,
     pending,
@@ -20,6 +21,7 @@ export function ReturnHourTrialSection({
     retry: onRetry,
     onRefresh,
 }: ReturnType<typeof useReturnHourTrial> & {
+    loadingId: string;
     refreshing?: boolean;
     onRefresh?: () => void;
 }) {
@@ -135,7 +137,11 @@ export function ReturnHourTrialSection({
                                 </div>
                             )}
                             {pending && (
-                                <p className="fine" role="status">
+                                <p
+                                    id={loadingId}
+                                    className="fine"
+                                    role="status"
+                                >
                                     {t("trialLoading")}
                                 </p>
                             )}

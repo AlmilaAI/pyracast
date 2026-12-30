@@ -117,9 +117,15 @@ async function openForecast(
         date = DAY,
         missing = false,
         missingEdges = false,
+        duplicate = 0,
+        repeatedHour = false,
     } = {},
 ) {
-    await page.clock.setFixedTime(new Date("2026-11-14T11:00:00Z"));
+    await page.clock.setFixedTime(
+        new Date(
+            repeatedHour ? "2027-10-30T11:00:00Z" : "2026-11-14T11:00:00Z",
+        ),
+    );
     await page.addInitScript(() => {
         const log: string[] = [];
         (window as Window & { __c?: string[] }).__c = log;
@@ -140,6 +146,28 @@ async function openForecast(
     const body = dayForecast(date, (h) =>
         missing && h === 12 ? null : h === 12 ? 12.5 : 0,
     );
+    if (duplicate) {
+        body.result = dayForecast(
+            date,
+            () => 1,
+            duplicate === 15 ? 15 : 60,
+        ).result;
+        const rows = body.result!.intervals!;
+        const i = (12 * 60) / duplicate;
+        rows.splice(i, 0, rows[i]!);
+    }
+    if (repeatedHour) {
+        body.timezone = "Europe/Berlin";
+        const start = Date.parse(date + "T00:00:00+02:00");
+        const result = body.result!;
+        result.intervals = Array.from({ length: 25 }, (_, i) => ({
+            start: iso(start + i * HOUR),
+            end: iso(start + (i + 1) * HOUR),
+            energy_mwh: i === 3 ? null : 1,
+            mean_power_mw: i === 3 ? null : 1,
+        }));
+        result.daylight = { status: "polar_day", windows: [] };
+    }
     if (missingEdges)
         body.result!.intervals = body.result!.intervals!.filter(
             (_, i) => i !== 7 && i !== 16,
@@ -304,3 +332,31 @@ test("copy fills only the missing night quarters and preserves recorded energy",
     );
     expect(copyText(day, ws.licensed100MwUnits, "en")).toBeNull();
 });
+
+for (const duplicate of [15, 60])
+    browserTest(
+        `a duplicate ${duplicate} minute interval has one gap target and a patterned chart slot`,
+        async ({ page }) => {
+            await openForecast(page, { lang: "en", duplicate });
+            await expect(
+                page.getByRole("button", { name: "Copy 24 hours (MWh)" }),
+            ).toBeDisabled();
+            await expect(page.locator('td[id^="forecast-gap-"]')).toHaveCount(
+                1,
+            );
+            await expect(page.locator(".chart-column.missing")).toHaveCount(1);
+        },
+    );
+browserTest(
+    "a repeated gap hour uses the same offset as its table cell",
+    async ({ page }) => {
+        await openForecast(page, {
+            lang: "en",
+            date: "2027-10-31",
+            repeatedHour: true,
+        });
+        await expect(
+            page.getByRole("button", { name: "Copy 24 hours (MWh)" }),
+        ).toHaveAccessibleDescription(/02:00 \(UTC\+1\)–03:00 \(UTC\+1\)/);
+    },
+);

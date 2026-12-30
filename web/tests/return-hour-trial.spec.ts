@@ -459,6 +459,9 @@ browserTest(
             ),
         ).toBeVisible();
 
+        await expect(
+            page.getByRole("button", { name: "Copy 24 hours (MWh)" }),
+        ).toBeEnabled();
         // 3. Reopening while refresh failed and return-hours is held NEVER serves cached trial values.
         const callsBeforeReopen = returnHoursCalls.length;
         holdReturnHours = true;
@@ -591,6 +594,7 @@ browserTest(
         await expect(page.getByText("Loading hours…")).toBeVisible();
         await expect(copyButton).toBeDisabled();
 
+        await expect(page.getByText(/clipboard may still/i)).toHaveCount(0);
         // Immediately pick 11:00 (4) for Station 2 before 6,0 returns -> sends 6,4 (never 0,4).
         await second.selectOption("4");
         await expect(first).toHaveValue("6");
@@ -1095,5 +1099,91 @@ browserTest(
         );
         await expect(base).toBeEnabled();
         await expect(page.getByText(/Copied 24 hourly/)).toHaveCount(0);
+    },
+);
+
+browserTest(
+    "a failed trial keeps its disabled trial label until closed",
+    async ({ page }) => {
+        const forecast = dayForecast(DAY, {
+            normalAt: () => 5,
+            otherAt: () => 5,
+            otherAssumption: "outage_over",
+            returnHoursAvailable: true,
+        });
+        await setupPage(page, {
+            lang: "en",
+            forecastBody: () => ({ json: forecast }),
+            returnHoursHandler: () => ({ status: 503, json: {} }),
+        });
+        await page.getByRole("button", { name: /Try another hour/ }).click();
+        await expect(
+            page.getByText(/Could not load return hours/),
+        ).toBeVisible();
+        await expect(
+            page.getByRole("button", { name: /Copy trial/ }),
+        ).toBeDisabled();
+    },
+);
+browserTest(
+    "manual forecast identity resets trial even with an unchanged stamp",
+    async ({ page }) => {
+        const forecast = dayForecast(DAY, {
+            normalAt: () => 5,
+            otherAt: () => 5,
+            otherAssumption: "outage_over",
+            returnHoursAvailable: true,
+        });
+        forecast.selection = {
+            mode: "manual",
+            rule: null,
+            forecast_id: 1,
+            options: [],
+        };
+        await setupPage(page, {
+            lang: "en",
+            forecastBody: () => ({ json: forecast }),
+            returnHoursHandler: () => ({
+                status: 200,
+                json: { trial: trialPayload(DAY, 0, "en") },
+            }),
+        });
+        const toggle = page.getByRole("button", { name: /Try another hour/ });
+        await toggle.click();
+        await expect(
+            page.getByRole("button", { name: /Copy trial/ }),
+        ).toBeEnabled();
+        forecast.selection.forecast_id = 2;
+        await page.clock.fastForward(125000);
+        await expect(toggle).toHaveAttribute("aria-expanded", "false");
+    },
+);
+browserTest(
+    "a missing trial quarter remains visible above a full base bar",
+    async ({ page }) => {
+        const forecast = dayForecast(DAY, {
+            normalAt: () => 5,
+            otherAt: () => 5,
+            otherAssumption: "outage_over",
+            returnHoursAvailable: true,
+        });
+        forecast.result = buildResult(DAY, () => 1, 15);
+        const trial = trialPayload(DAY, 0, "en");
+        const result = buildResult(DAY, () => 1, 15);
+        result.intervals.splice(13 * 4 + 1, 1);
+        trial.result = result;
+        await setupPage(page, {
+            lang: "en",
+            forecastBody: () => ({ json: forecast }),
+            returnHoursHandler: () => ({ status: 200, json: { trial } }),
+        });
+        await page.getByRole("button", { name: /Try another hour/ }).click();
+        const gap = page.locator(".chart-column.missing");
+        await expect(gap).toHaveCount(1);
+        expect(
+            await gap.evaluate(
+                (e) => getComputedStyle(e, "::after").backgroundImage,
+            ),
+        ).toContain("repeating-linear-gradient");
     },
 );

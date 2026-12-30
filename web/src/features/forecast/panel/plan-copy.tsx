@@ -85,22 +85,19 @@ export function PlanCopy({
 
 export function PlanBlock({
     plan,
-    zone,
+    time,
+    canJump,
     id,
 }: {
     plan: PlanColumn;
-    zone: string;
+    time: (value: string) => string;
+    canJump: boolean;
     id: string;
 }) {
     const t = useTranslations("Forecast");
-    const format = useFormat();
     if (plan.kind === "ready") return null;
     const slots = plan.kind === "missing" ? plan.slots : [];
     const first = slots[0];
-    const time = format.intervals(
-        zone,
-        slots.map((s) => [s.start, s.end] as const),
-    );
     return (
         <p id={id} className="fine">
             {first
@@ -117,7 +114,7 @@ export function PlanBlock({
             {slots.length > 1 &&
                 ` ${t("moreMissing", { count: slots.length - 1 })}`}{" "}
             {t("priorPlan")}
-            {first && (
+            {first && canJump && (
                 <>
                     {" "}
                     <a

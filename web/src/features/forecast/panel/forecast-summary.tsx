@@ -207,6 +207,10 @@ export function ForecastSummary({
     choices,
     trialUnavailable,
     trialPending = false,
+    loadingId,
+    retired,
+    formatTime,
+    canJump,
     pastDay,
     onRefresh,
     onTrialConflict,
@@ -223,6 +227,10 @@ export function ForecastSummary({
     choices: readonly string[] | null;
     trialUnavailable: boolean;
     trialPending?: boolean;
+    loadingId: string;
+    retired: boolean;
+    formatTime: (value: string) => string;
+    canJump: boolean;
     pastDay?: PastDayComparison;
     onRefresh?: () => void;
     onTrialConflict?: () => void;
@@ -302,6 +310,7 @@ export function ForecastSummary({
         trial,
         trialPending,
         trialUnavailable,
+        retired,
         exportsWaiting,
         column,
     ]);
@@ -378,13 +387,15 @@ export function ForecastSummary({
                                 key={copyKey}
                                 plan={column}
                                 held={exportsWaiting || trialPending}
-                                trial={choices !== null && !trialUnavailable}
+                                trial={choices !== null}
                                 choice={trial}
                                 date={forecast.date}
                                 description={
-                                    column.kind === "ready"
-                                        ? undefined
-                                        : reasonId
+                                    trialPending
+                                        ? loadingId
+                                        : column.kind === "ready"
+                                          ? undefined
+                                          : reasonId
                                 }
                             />
                         )}
@@ -398,11 +409,12 @@ export function ForecastSummary({
                     </div>
                 }
             >
-                {showCopyPlan && (
+                {showCopyPlan && !trialPending && (
                     <PlanBlock
                         id={reasonId}
                         plan={column}
-                        zone={forecast.timezone}
+                        time={formatTime}
+                        canJump={canJump}
                     />
                 )}
             </ForecastHeading>

@@ -266,8 +266,14 @@ function intervalInstantKey(row: Pick<Interval, "start" | "end">): string {
     return `${Date.parse(row.start)}|${Date.parse(row.end)}`;
 }
 
-const byBounds = (rows: Interval[]) =>
-    new Map(rows.map((row) => [intervalInstantKey(row), row]));
+function byBounds(rows: Interval[]) {
+    const values = new Map<string, Interval | undefined>();
+    for (const row of rows) {
+        const key = intervalInstantKey(row);
+        values.set(key, values.has(key) ? undefined : row);
+    }
+    return values;
+}
 
 /** The day's intervals with the forecast to act on and, where there is one, the other figure. */
 export function forecastIntervals(
@@ -355,7 +361,9 @@ function fillQuarterHourSlots(
     for (const row of bucketRows) {
         const startMs = Date.parse(row.start);
         const endMs = Date.parse(row.end);
-        if (endMs - startMs === QUARTER_MS) byStart.set(startMs, row);
+        if (byStart.has(startMs) || endMs - startMs !== QUARTER_MS)
+            byStart.set(startMs, missingSlot(startMs, QUARTER_MS));
+        else byStart.set(startMs, row);
     }
     const filled: Interval[] = [];
     for (
@@ -467,7 +475,13 @@ export function chartIntervals(
 ): Interval[] {
     if (referenceHours?.size) {
         const missing = new Set(referenceHours);
-        for (const row of rows) missing.delete(Date.parse(row.start));
+        const unique = new Map<number, Interval>();
+        for (const row of rows) {
+            const at = Date.parse(row.start);
+            missing.delete(at);
+            unique.set(at, unique.has(at) ? missingSlot(at, 3600000) : row);
+        }
+        rows = [...unique.values()];
         if (missing.size) {
             const gaps = [...missing].map((start) =>
                 missingSlot(start, 3_600_000),

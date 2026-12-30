@@ -97,6 +97,7 @@ export function useReturnHourTrial({
         figure,
         locale,
         forecast.selection?.mode,
+        forecast.selection?.forecast_id,
         resolutionMinutes,
     ]);
     const [picked, setPicked] = useState<{
@@ -107,7 +108,7 @@ export function useReturnHourTrial({
     if (picked && picked.key !== scopeKey) setPicked(null);
     if (retiredScope && retiredScope !== scopeKey) setRetiredScope(null);
     const retired = retiredScope === scopeKey;
-    const open = Boolean(allowed && picked?.key === scopeKey);
+    const open = Boolean(allowed && !retired && picked?.key === scopeKey);
     const activeChoices = open && !retired ? (picked?.choices ?? null) : null;
     const returnAt = activeChoices?.length
         ? activeChoices.join(",")

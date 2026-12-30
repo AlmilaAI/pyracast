@@ -1,7 +1,7 @@
 "use client";
 import { useTranslations, useLocale } from "next-intl";
 import dynamic from "next/dynamic";
-import { lazy, Suspense, type ReactNode } from "react";
+import { lazy, Suspense, useState, useId, type ReactNode } from "react";
 import type { Forecast } from "@/lib/api";
 import type { Loaded } from "@/lib/api/query";
 import { useFormat } from "@/lib/format/use-format";
@@ -117,12 +117,13 @@ function intervalTimeBounds(
     rows: Interval[],
     hourGroups?: ReturnType<typeof quarterHourGroups>,
 ): Array<readonly [string, string]> {
-    if (!isQuarter) return rows.map((row) => [row.start, row.end] as const);
     return [
         ...(typeof figure.start === "string" && typeof figure.end === "string"
             ? ([[figure.start, figure.end]] as const)
             : []),
-        ...allRows.map((row) => [row.start, row.end] as const),
+        ...(isQuarter ? allRows : rows).map(
+            (row) => [row.start, row.end] as const,
+        ),
         ...(hourGroups ?? []).map((group) => [group.start, group.end] as const),
     ];
 }
@@ -246,6 +247,8 @@ function ForecastPanelContent({
         resolutionMinutes: forecast.result?.resolution_minutes === 15 ? 15 : 60,
         onRefresh,
     });
+    const [table, setTable] = useState<HTMLTableElement | null>(null);
+    const loadingId = useId();
     const trialData = trial.data;
     const plan: PlanColumn =
         shown.kind === "issued"
@@ -304,7 +307,11 @@ function ForecastPanelContent({
                     plan={plan}
                     trial={trialData ? trialChoiceSummary(trialData) : null}
                     trialPending={trial.pending}
-                    trialUnavailable={trial.failed || trial.retired}
+                    trialUnavailable={trial.failed}
+                    retired={trial.retired}
+                    loadingId={loadingId}
+                    formatTime={time}
+                    canJump={!!table}
                     choices={trial.open ? trial.choices : null}
                     pastDay={pastDay}
                     onRefresh={onRefresh}
@@ -325,26 +332,30 @@ function ForecastPanelContent({
             {trial.allowed && (
                 <ReturnHourTrialSection
                     {...trial}
+                    loadingId={loadingId}
                     refreshing={refreshing}
                     onRefresh={onRefresh}
                 />
             )}
             {afterTotal}
             {rows.length > 0 ? (
-                <ForecastIntervals
-                    missingHours={panel.missing}
-                    trial={!!trialData}
-                    changes={changes.table}
-                    rows={rows}
-                    hourGroups={hourGroups}
-                    resetKey={resetKey}
-                    otherName={otherName}
-                    label={t("hourly_values")}
-                    formatTime={time}
-                    pastDay={pastDay}
-                    outlined={day.kind === "retrospective"}
-                    timezone={forecast.timezone}
-                />
+                <Suspense fallback={<SkeletonRows variant="forecast-row" />}>
+                    <ForecastIntervals
+                        tableRef={setTable}
+                        missingHours={panel.missing}
+                        trial={!!trialData}
+                        changes={changes.table}
+                        rows={rows}
+                        hourGroups={hourGroups}
+                        resetKey={resetKey}
+                        otherName={otherName}
+                        label={t("hourly_values")}
+                        formatTime={time}
+                        pastDay={pastDay}
+                        outlined={day.kind === "retrospective"}
+                        timezone={forecast.timezone}
+                    />
+                </Suspense>
             ) : (
                 <PastDayHours state={pastDay} />
             )}
@@ -375,21 +386,18 @@ export function ForecastPanel({
 }) {
     const day = shownDay(forecast);
     const pastDay = resolvePastDayComparison(comparison, forecast.date);
-    // Reveal the gap link together with its focus target.
     return (
-        <Suspense fallback={<SkeletonRows variant="forecast-row" />}>
-            <ForecastPanelContent
-                day={day}
-                forecast={forecast}
-                sentAt={sentAt}
-                retrying={retrying}
-                refreshing={refreshing}
-                readFailed={readFailed}
-                productionFromFiles={productionFromFiles}
-                afterTotal={afterTotal}
-                pastDay={pastDay}
-                onRefresh={onRefresh}
-            />
-        </Suspense>
+        <ForecastPanelContent
+            day={day}
+            forecast={forecast}
+            sentAt={sentAt}
+            retrying={retrying}
+            refreshing={refreshing}
+            readFailed={readFailed}
+            productionFromFiles={productionFromFiles}
+            afterTotal={afterTotal}
+            pastDay={pastDay}
+            onRefresh={onRefresh}
+        />
     );
 }

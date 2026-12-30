@@ -128,6 +128,7 @@ function IntervalCells({
 }
 
 type TableProps = {
+    tableRef: (table: HTMLTableElement | null) => void;
     rows: ForecastInterval[];
     missingHours: ReadonlySet<number>;
     trial: boolean;
@@ -169,6 +170,7 @@ export function ForecastIntervals({
 }
 
 function ForecastTable({
+    tableRef,
     missingHours,
     trial,
     rows,
@@ -219,6 +221,7 @@ function ForecastTable({
             <h3>{label}</h3>
             <ScrollRegion label={label}>
                 <table
+                    ref={tableRef}
                     className={`forecast-interval-table${otherName ? " has-scenario" : ""}${changes.column ? " has-changes" : ""}`}
                 >
                     <caption className="sr-only">{label}</caption>
