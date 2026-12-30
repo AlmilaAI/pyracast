@@ -174,13 +174,12 @@ function resolvePanelRows({
 }) {
     const intervals: Interval[] = figure.intervals ?? [];
     const allRows = issued ? forecastIntervals(displayForecast) : intervals;
-    // Keep daylight edges that fell to zero or lack a comparable reading.
+    // A positive filing outside daylight may reveal an hour shift.
+    const prior = forecast.reference?.hours ?? [];
     const referenceHours = new Set(
         daylightIntervals(
-            (forecast.reference?.hours ?? [])
-                .filter(
-                    (row) => row.delta_mwh == null || (row.energy_mwh ?? 0) > 0,
-                )
+            prior
+                .filter((row) => row.delta_mwh == null)
                 .map((row) => ({
                     start: row.start,
                     end: new Date(
@@ -190,6 +189,10 @@ function resolvePanelRows({
             figure.daylight,
         ).map((row) => Date.parse(row.start)),
     );
+    for (const row of prior) {
+        if ((row.energy_mwh ?? 0) > 0)
+            referenceHours.add(Date.parse(row.start));
+    }
     const hourGroups = isQuarter
         ? quarterHourGroups(
               allRows,

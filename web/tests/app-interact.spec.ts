@@ -206,18 +206,22 @@ test("Forecast counts opposite changes once per hour and compares above expanded
     await page.goto(`${plantPath}/forecast/?date=${TARGET_DAY}`);
     await expect(
         page.getByText(
-            /Gönderilen tahmine göre \(09:03\).*2 saat değişti.*14:00.*−1,2/,
+            /E-postadaki tahmine göre \(09:03\).*2 saat değişti.*14:00.*−1,2/,
         ),
     ).toBeVisible();
     const table = page.locator(".forecast-interval-table");
     await expect(
-        table.getByRole("columnheader", { name: /Gönderilen/ }),
+        table.getByRole("columnheader", { name: /E-posta/ }),
     ).toBeVisible();
     const hour = table
         .getByRole("row")
         .filter({ has: page.getByRole("button", { name: /14:00/ }) })
         .last();
     await expect(hour).toContainText("−1,20");
+    await expect(hour.locator("td").last()).toHaveCSS("font-weight", "600");
+    await expect(
+        table.locator("tbody tr").first().locator("td").last(),
+    ).toHaveCSS("font-weight", "400");
     await hour.getByRole("button").click();
     await expect(table.locator(".forecast-quarter-row")).toHaveCount(4);
     expect(
@@ -270,7 +274,7 @@ test("Forecast shows the first plan in the same table and leaves past days to Co
     );
     await page.goto(`${plantPath}/forecast/?date=${TARGET_DAY}`);
     await expect(
-        page.getByText(/İlk üretim planınıza .*2 saat farklı/),
+        page.getByText(/İlk üretim planına .*2 saat farklı/),
     ).toBeVisible();
     await expect(
         page.getByRole("columnheader", { name: /İlk KGÜP/ }),
@@ -279,7 +283,7 @@ test("Forecast shows the first plan in the same table and leaves past days to Co
     await expect(
         page.getByRole("link", { name: "Karşılaştırmada aç", exact: true }),
     ).toBeVisible();
-    await expect(page.getByText(/İlk üretim planınıza/)).toHaveCount(0);
+    await expect(page.getByText(/İlk üretim planına/)).toHaveCount(0);
     expect(oldRequests).toBe(0);
 });
 
@@ -295,8 +299,8 @@ test("Forecast keeps a lost daylight hour and a small site's kWh change", async 
     }));
     const hours = day.reference.hours.map((row, index) => ({
         ...row,
-        delta_mwh: index === 0 ? -0.0012 : index === 4 ? null : 0,
-        energy_mwh: index === 0 ? 0.0012 : index === 4 ? null : 0.01,
+        delta_mwh: index === 0 ? -0.0042 : index === 4 ? null : 0,
+        energy_mwh: index === 0 ? 0.0042 : index === 4 ? null : 0.01,
     }));
     await page.route("**/plants/21/forecast/?**", (route) =>
         route.fulfill({
@@ -310,7 +314,7 @@ test("Forecast keeps a lost daylight hour and a small site's kWh change", async 
     );
     await page.goto(`${plantPath}/forecast/?date=${TARGET_DAY}`);
     await expect(
-        page.getByText(/1 hour changed, most at 09:00, −1.2\s*kWh/),
+        page.getByText(/1 hour changed, most at 09:00, −4\.2\s*kWh/),
     ).toBeVisible();
     const table = page.getByRole("table", { name: "Hourly values" });
     await expect(
@@ -339,6 +343,46 @@ test("Forecast does not claim equality when the morning lacks the first daylight
     await expect(page.getByText(/Day-ahead bid.*12:30/)).toBeVisible();
     await expect(page.getByText(/Same as the morning forecast/)).toHaveCount(0);
 });
+
+for (const quarter of [false, true]) {
+    test(`Forecast keeps a plan mismatch before sunrise in ${quarter ? 15 : 60} minute mode`, async ({
+        page,
+    }) => {
+        await setupWorkspace(page, { language: "en" });
+        await page.clock.setFixedTime(new Date("2027-01-05T13:10:00Z"));
+        const day = comparisonDay("confirmed", false, quarter);
+        const intervals = day.result.intervals;
+        const sunrise = intervals[quarter ? 4 : 1]!.start;
+        const daylight = {
+            windows: [{ start: sunrise, end: intervals.at(-1)!.end }],
+        };
+        for (const row of intervals) {
+            if (row.start < sunrise)
+                Object.assign(row, { energy_mwh: 0, mean_power_mw: 0 });
+        }
+        Object.assign(day.reference.hours[0]!, { delta_mwh: -1.5 });
+        await page.route("**/plants/21/forecast/?**", (route) =>
+            route.fulfill({
+                json: {
+                    ...day,
+                    result: {
+                        ...day.result,
+                        intervals,
+                        daylight,
+                        energy_mwh: 34.1,
+                    },
+                },
+            }),
+        );
+        await page.goto(`${plantPath}/forecast/?date=${TARGET_DAY}`);
+        await expect(
+            page.getByText(/1 hour differs, most at 09:00, −1.5/),
+        ).toBeVisible();
+        await expect(
+            page.locator(".forecast-interval-table tr[data-changed]"),
+        ).toContainText("09:00");
+    });
+}
 
 test("Forecast applies the market lot only alongside larger moves", async ({
     page,

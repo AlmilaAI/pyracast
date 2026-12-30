@@ -1,11 +1,11 @@
 from collections.abc import Mapping
 from dataclasses import dataclass
-from datetime import date, datetime, timedelta
+from datetime import UTC, date, datetime, time, timedelta
 from decimal import Decimal
 from typing import Any, cast
 
 from django.contrib.postgres.expressions import ArraySubquery
-from django.db.models import Subquery, Value
+from django.db.models import OuterRef, QuerySet, Subquery, Value
 from django.db.models.functions import Coalesce, JSONObject
 
 from pyracast.epias import TIMEZONE
@@ -15,28 +15,38 @@ from pyracast.incidents.evidence import (
     decode_scenario_incident,
     relevant_revisions,
 )
-from pyracast.incidents.models import IncidentRevision
 from pyracast.local_time import local_day_bounds
 from pyracast.metering.official_schedules import official_schedule_rows
-from pyracast.method_forecasts.market_clock import PLAN_UPDATE_LEAD, morning_cutoff, morning_issues
 from pyracast.method_forecasts.other_figure import current_outage_figure
 from pyracast.notifications.models import NotificationDelivery, NotificationDeliveryStatus
+from pyracast.notifications.presentation import day_from_payloads, figure, hourly_decimal_values
 from pyracast.plants.capacity import in_force
 from pyracast.plants.compared_hours import aggregate_decimal_intervals, decimal_interval_values
 from pyracast.plants.filed_plan import active_filed_plan_confirmations
-from pyracast.plants.issued_forecasts import overlay_annotations
+from pyracast.plants.issued_forecasts import (
+    issue_at_current_basis,
+    issue_at_current_location,
+    overlay_annotations,
+)
 from pyracast.plants.method_outlook import (
     overlay_method_figure,
     provisional_record_days,
     result_to_act_on,
 )
-from pyracast.plants.models import MethodIssue, MethodIssueVersion, Plant
+from pyracast.plants.models import (
+    MethodIssue,
+    MethodIssueOrigin,
+    MethodIssueStatus,
+    MethodIssueVersion,
+    Plant,
+)
 from pyracast.plants.plan_source import (
     MarketGate,
     files_plan,
     gate_window,
     plan_submission_deadline,
 )
+from pyracast.plants.present_version import of_the_morning
 from pyracast.plants.regime import plant_regime
 from pyracast.stored_data import DamagedStoredDataError, decoding, log_fault
 
@@ -72,32 +82,71 @@ def _hours(figure: Mapping[str, Any]) -> dict[datetime, Decimal | None]:
     return {start: energy for (start, _), energy in hourly.items()}
 
 
+def morning_cutoff(delivery_day: date) -> datetime:
+    return datetime.combine(delivery_day - timedelta(days=1), time(9), TIMEZONE).astimezone(UTC)
+
+
+def morning_issues(plant_id: int, delivery_day: date, known_by: datetime) -> QuerySet[MethodIssue]:
+    prev_start, prev_end = local_day_bounds(delivery_day - timedelta(days=1), TIMEZONE.key)
+    latest_version = (
+        MethodIssueVersion.objects.filter(
+            plant_id=plant_id,
+            issue_id=OuterRef("pk"),
+            committed_at__lte=known_by,
+        )
+        .order_by("-version_number")
+        .values("pk")[:1]
+    )
+    return (
+        MethodIssue.objects.customer_visible()
+        .filter(
+            issue_at_current_basis(),
+            issue_at_current_location(),
+            of_the_morning(),
+            plant_id=plant_id,
+            target_date=delivery_day,
+            origin=MethodIssueOrigin.LIVE,
+            status=MethodIssueStatus.ISSUED,
+            mode="paid",
+            reference_at__gte=prev_start,
+            reference_at__lt=prev_end,
+            issued_at__lte=known_by,
+        )
+        .annotate(morning_version_id=Subquery(latest_version))
+        .order_by("-reference_at", "-slot_at", "-issued_at", "-pk")
+    )
+
+
 def _mail(plant: Plant, day: date, now: datetime, basis: str, *, today: bool) -> Subquery:
     issue = "today_issue" if today else "method_issue"
     side = "today" if today else "tomorrow"
 
+    slot = 0 if today else 1
+    payload = f"prepared_message__report_context__days__{slot}"
+    issues = MethodIssue.objects.customer_visible().filter(
+        plant=plant, target_date=day, configuration__measurement_basis=basis
+    )
     sent = NotificationDelivery.objects.filter(
         schedule__region_id=plant.region_id,
         region_revision=cast(int, plant.region.approved_revision),
         status=NotificationDeliveryStatus.SENT,
         sent_at__lte=now,
+        prepared_at__lte=now,
         transmit_started_at__lte=now,
         **{
-            f"{issue}__plant_id": plant.pk,
-            f"{issue}__target_date": day,
-            f"{issue}__configuration__measurement_basis": basis,
+            f"{issue}__in": issues,
+            f"{payload}__date": day.isoformat(),
             f"{side}_served_minutes__isnull": False,
-            f"{side}_overlay_revision_ids__isnull": False,
         },
     ).order_by("-sent_at", "-pk")
     return Subquery(
         sent.values(
             pin=JSONObject(
                 at="sent_at",
+                report=payload,
                 issue=issue,
                 version=f"{issue}_version",
                 minutes=f"{side}_served_minutes",
-                overlays=f"{side}_overlay_revision_ids",
             )
         )[:1]
     )
@@ -147,19 +196,33 @@ def _pins(plant: Plant, day: date, now: datetime, basis: str, *, plan: bool) -> 
                     )
                 )
             )
-    # Choose the day once. Only the winning forecast needs payloads, steps and outage evidence.
     return cast(dict[str, Any], Plant.objects.filter(pk=plant.pk).values(**fields).get())
 
 
-def _forecast(plant: Plant, day: date, now: datetime, pin: Mapping[str, Any]) -> Reference | None:
-    start, end = local_day_bounds(day, plant.region.timezone)
-    sent = "overlays" in pin
-    at = decode_instant(pin["at"]) if sent else min(now, morning_cutoff(day))
-    revisions = (
-        IncidentRevision.objects.filter(incident__plant_id=plant.pk, pk__in=pin["overlays"])
-        if sent
-        else relevant_revisions(plant.pk, start, at)
+def _emailed(day: date, zone: str, pin: Mapping[str, Any]) -> Reference | None:
+    # The frozen report includes the losses actually applied at preparation, even
+    # when the outage read failed and the email had to use the issue as stored.
+    row = pin["report"]
+    if row["issue_id"] != pin["issue"] or row["version_id"] != pin["version"]:
+        return None
+    report = day_from_payloads(
+        day,
+        row["normal"],
+        row["outage"],
+        outage_status=row["outage_status"],
+        report_interval=pin["minutes"],
+        timezone=zone,
     )
+    values = hourly_decimal_values(report, figure(report))
+    return Reference(
+        "sent", decode_instant(pin["at"]), {start: value for (start, _), value in values.items()}
+    )
+
+
+def _morning(plant: Plant, day: date, now: datetime, pin: Mapping[str, Any]) -> Reference | None:
+    start, end = local_day_bounds(day, plant.region.timezone)
+    at = min(now, morning_cutoff(day))
+    revisions = relevant_revisions(plant.pk, start, at)
     annotations = {
         **overlay_annotations(),
         "records": ArraySubquery(
@@ -211,8 +274,6 @@ def _forecast(plant: Plant, day: date, now: datetime, pin: Mapping[str, Any]) ->
     if provisional_record_days(issue, version) is not None:
         return None
     records = vars(version or issue)["records"] or []
-    if sent and len(records) != len(pin["overlays"]):
-        return None
     stops: list[IncidentEvidence] = []
     losses: list[IncidentEvidence] = []
     for row in records:
@@ -226,14 +287,14 @@ def _forecast(plant: Plant, day: date, now: datetime, pin: Mapping[str, Any]) ->
         at,
         tuple(stops),
         version=version,
-        replay=None if sent else current_outage_figure,
-        losses=None if sent else tuple(losses),
+        replay=current_outage_figure,
+        losses=tuple(losses),
     )
     result = result_to_act_on(normal, scenario)
     if result["resolution_minutes"] != pin["minutes"]:
         return None
     ready = version.committed_at if version else public.issued_at
-    return Reference("sent" if sent else "morning", at if sent else ready, _hours(result))
+    return Reference("morning", ready, _hours(result))
 
 
 def _reference(
@@ -254,7 +315,9 @@ def _reference(
         return None
     try:
         with decoding("method_issue", pin["issue"]):
-            return _forecast(plant, day, now, pin)
+            if "report" in pin:
+                return _emailed(day, plant.region.timezone, pin)
+            return _morning(plant, day, now, pin)
     except DamagedStoredDataError as damage:
         log_fault("plant", plant.pk, day, "forecast_reference", damage)
         return None
@@ -280,7 +343,7 @@ def forecast_comparison(
             "sale": gate_window(MarketGate.SALE, day).deadline,
             "plan": deadline,
             "day_start": local_day_bounds(day, TIMEZONE.key)[0],
-            "revision_minutes": PLAN_UPDATE_LEAD // timedelta(minutes=1),
+            "revision_minutes": 30,
         }
         if filing
         else None,

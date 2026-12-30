@@ -98,7 +98,7 @@
         "_data_unavailable_not_zero": "— means no value.",
         "average_power": " Average power: {power} {unit}.",
         "current": "Current",
-        "sent": "Sent",
+        "sent": "Emailed",
         "plan": "First KGÜP",
         "morning": "Morning",
         "difference": "Difference"
@@ -525,15 +525,15 @@
         "outage_count": "{count} hours with outages."
     },
     "ForecastChanges": {
-        "sentChanged": "Against the forecast sent ({time}): {count, plural, one {# hour changed} other {# hours changed}}, most {atHour} {delta} {unit}",
+        "sentChanged": "Against the emailed forecast ({time}): {count, plural, one {# hour changed} other {# hours changed}}, most {atHour} {delta} {unit}",
         "morningChanged": "Against the morning forecast ({time}): {count, plural, one {# hour changed} other {# hours changed}}, most {atHour} {delta} {unit}",
-        "planChanged": "Against your first production plan (KGÜP): {count, plural, one {# hour differs} other {# hours differ}}, most {atHour} {delta} {unit}",
-        "sentSame": "Same as the forecast sent ({time})",
+        "planChanged": "Against the first production plan (KGÜP): {count, plural, one {# hour differs} other {# hours differ}}, most {atHour} {delta} {unit}",
+        "sentSame": "Same as the emailed forecast ({time})",
         "morningSame": "Same as the morning forecast ({time})",
-        "planSame": "Same as your first production plan (KGÜP)",
-        "sale": "Day-ahead bid: by {time}",
-        "filing": "Production plan (KGÜP): by {time}",
-        "revision": "First hour you can still revise: {hour} (by {time})",
+        "planSame": "Same as the first production plan (KGÜP)",
+        "sale": "Day-ahead bids close on the market at {time}",
+        "filing": "Production plan (KGÜP) market deadline: {time}",
+        "revision": "First hour open for KGÜP revision on the market: {hour} (by {time})",
         "atHour": "at {hour},"
     }
 }

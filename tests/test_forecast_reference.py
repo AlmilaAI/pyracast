@@ -1,16 +1,20 @@
-from datetime import datetime, time
+from datetime import date, datetime, time
 from decimal import Decimal
 from typing import Any, cast
 
 import pytest
 from django.core.mail import EmailMessage
 
+from pyracast.accounts.authorization import Member
 from pyracast.epias import TIMEZONE
+from pyracast.incidents.operations import save_incident
 from pyracast.mail.errors import DeliveryUncertainError
 from pyracast.metering.models import OfficialScheduleBasis, OfficialScheduleHour
+from pyracast.method_forecasts.part_out import WHOLE_PLANT, DayWithoutLosses
 from pyracast.notifications.jobs import process_notification
+from pyracast.shared_correction.part_out import WholeHour, WholePlantDay
 from tests.support.filed_plans import HOUR, filed_url, record_for, signed_in
-from tests.support.method_email import TOMORROW
+from tests.support.method_email import TODAY, TOMORROW, issue
 from tests.support.method_email import local_mail as local_mail
 from tests.support.notification_transmission import replying
 from tests.support.notifications import SLOT
@@ -34,11 +38,11 @@ CLOSE = SLOT + 6 * HOUR + 30 * MINUTE
 MIDNIGHT = datetime.combine(TOMORROW, time.min, TIMEZONE)
 
 
-def page(site: Morning, at: datetime, minutes: int = 60) -> dict[str, Any]:
+def page(site: Morning, at: datetime, minutes: int = 60, *, day: date = TOMORROW) -> dict[str, Any]:
     site.at(at)
     path = filed_url(site.facts.plant).replace("filed-plan/", "forecast/")
     client = signed_in(site.system.member)
-    response = client.get(path, {"date": TOMORROW.isoformat(), "resolution_minutes": str(minutes)})
+    response = client.get(path, {"date": day.isoformat(), "resolution_minutes": str(minutes)})
     assert response.status_code == 200, response.content
     return cast(dict[str, Any], response.json())
 
@@ -177,3 +181,52 @@ def test_partial_morning_does_not_borrow_the_current_hour(morning: Morning) -> N
     hours = reference(morning, CHANGE, "morning", READY)
     assert hours[9] == 50
     assert hours[10] is None
+
+
+@pytest.mark.parametrize(("effect", "expected"), [("reduced_capacity", 30), ("grid_limit", 20)])
+def test_sent_partial_loss_survives_its_cancellation(
+    morning: Morning, effect: str, expected: int
+) -> None:
+    hours = tuple(
+        WholeHour(50.0, (50.0,)) if i in (9, 10) else WholeHour(0.0, ()) for i in range(24)
+    )
+    whole = DayWithoutLosses(WholePlantDay(100.0, hours), (), 850.0)
+    issue(morning.facts, TOMORROW, READY, 50, stages={WHOLE_PLANT: whole.as_dict()})
+    morning.at(SLOT - MINUTE)
+    loss = save_incident(
+        Member(morning.system.member),
+        morning.system.tenant.pk,
+        morning.system.region.pk,
+        morning.facts.plant_id,
+        kind="grid",
+        title="Limit",
+        notes="",
+        effect=effect,
+        starts_at=MIDNIGHT + 9 * HOUR,
+        ends_at=MIDNIGHT + 10 * HOUR,
+        stations_out=[],
+        available_dc_mw=60 if effect == "reduced_capacity" else None,
+        grid_limit_mw=20 if effect == "grid_limit" else None,
+    )
+    sent = morning.regular()
+    at = sent.preparation_deadline
+    morning.at(at)
+    assert process_notification(sent.pk, at)
+    sent.refresh_from_db()
+    assert sent.tomorrow_overlay_revision_ids == []
+    assert sent.prepared_message
+    report = sent.prepared_message["report_context"]["days"][1]
+    assert report["normal"]["intervals"][9]["energy_mwh"] == expected
+    morning.cancel(loss, CHANGE)
+    assert page(morning, CHANGE)["result"]["intervals"][9]["energy_mwh"] == 50
+    assert reference(morning, CHANGE, "sent", at)[9] == expected
+
+
+def test_today_uses_its_own_column_in_the_sent_report(morning: Morning) -> None:
+    today = issue(morning.facts, TODAY, SLOT - 24 * HOUR, 40)
+    morning.publish(READY, power=50)
+    sent = morning.sent()
+    assert sent.today_issue_id == today.pk
+    ref = page(morning, SLOT + MINUTE, day=TODAY)["reference"]
+    assert ref["kind"] == "sent"
+    assert [hour["energy_mwh"] for hour in ref["hours"] if hour["energy_mwh"]] == [40, 40]

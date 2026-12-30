@@ -1947,6 +1947,11 @@ details details {
 .forecast-interval-table.has-changes :is(th, td):first-child {
     width: 24%;
 }
+.forecast-interval-table.has-changes
+    .forecast-hour-row:not([data-changed])
+    :is(td, .forecast-hour-toggle) {
+    font-weight: 400;
+}
 .forecast-interval-table tbody tr[data-changed] {
     background: var(--teal-65);
 }

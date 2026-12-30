@@ -2,7 +2,11 @@
 import { useTranslations } from "next-intl";
 import { useEffect, useEffectEvent, useState } from "react";
 import type { Forecast } from "@/lib/api";
-import { roundedEnergy, scaleDecimal } from "@/lib/format/number";
+import {
+    roundedEnergy,
+    scaleDecimal,
+    unscaleDecimal,
+} from "@/lib/format/number";
 import { fromPlantDay, plantDay, shiftDay } from "@/lib/format/time";
 import { useFormat } from "@/lib/format/use-format";
 import { usePlantUnits, type DisplayUnits } from "@/ui/plant-units";
@@ -38,11 +42,14 @@ function compare(hours: Hour[], reference: Reference, units: DisplayUnits) {
             row.energy_mwh == null ||
             match?.delta_mwh == null
                 ? null
-                : roundedEnergy(
-                      match.delta_mwh,
+                : unscaleDecimal(
+                      roundedEnergy(
+                          match.delta_mwh,
+                          units.scale,
+                          units.hourly_decimals,
+                      ),
                       units.scale,
-                      units.hourly_decimals,
-                  ) / units.scale;
+                  );
         if (delta == null) missing = true;
         else if (
             delta &&
