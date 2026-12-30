@@ -13,6 +13,7 @@ import {
     formatCoverageSentence,
     formatLostEnergy,
     parseCloudDepth,
+    formatRatio,
     parseDcAcRatio,
 } from "../src/features/public-site/instruments/clipping-lab/model";
 
@@ -80,6 +81,8 @@ test("clipping model covers full absorption, partial absorption, unprotected los
     expect(parseDcAcRatio("1,4").value).toBe(1.4);
     expect(parseDcAcRatio("1.85").value).toBe(1.85);
     expect(parseDcAcRatio("1,246").value).toBe(1.246);
+    expect(formatRatio(1.24996)).toBe("1,24996");
+    expect(formatRatio(2)).toBe("2,0");
     expect(parseDcAcRatio("2").value).toBe(2);
     expect(parseDcAcRatio("0,9").problem).toBeDefined();
     expect(parseDcAcRatio("2,1").problem).toBeDefined();

@@ -847,6 +847,8 @@ test("licensed dates open in 2025 without borrowing rates for other plants", asy
     const date = instrument(page).getByLabel("Tarih");
     await expect(date).toHaveAttribute("min", "2025-01-01");
     await date.fill("2025-01-01");
+    // The day has loaded once the example's price is gone.
+    await expect(field(page, "PTF (TL/MWh)")).toHaveValue("");
     await expect(result(page)).toHaveText("—");
     await field(page, "PTF (TL/MWh)").fill("2000");
     await field(page, "SMF (TL/MWh)").fill("2500");
@@ -1178,4 +1180,19 @@ test("another plant is the reader's own case and a pasted day names no single pr
     );
     await expect(assumptions(page)).toContainText("saatlik fiyatlarınız");
     await expect(assumptions(page)).not.toContainText("PTF");
+});
+
+test("a plan that cannot be read shows no price or share under another day", async ({
+    page,
+}) => {
+    await page.goto(guide.path);
+    await fold(page, settings);
+    const share = instrument(page).getByText("Paylaş", { exact: true });
+    await expect(share).toBeVisible();
+    await field(page, "Plan (MWh)").fill("x");
+    await instrument(page).getByLabel("Tarih").fill("2026-12-20");
+    await expect(field(page, "PTF (TL/MWh)")).toHaveValue("0");
+    await expect(assumptions(page)).toContainText("20 Aralık 2026");
+    await expect(assumptions(page)).not.toContainText("2.450");
+    await expect(share).toHaveCount(0);
 });

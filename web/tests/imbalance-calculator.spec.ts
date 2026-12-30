@@ -962,3 +962,16 @@ test("the comparison names no sale income for a net draw and the group's own sta
         /Grup sorumlusunun bildiriminde grup sınırı dışındaki 2,35\sMWh için .* alacak yer alır\./,
     );
 });
+
+test("returning from 2027 at another hour reads that hour's own prices", async ({
+    page,
+}) => {
+    await page.goto(guide.path);
+    await page.getByRole("button", { name: "2027", exact: true }).click();
+    await form(page).getByLabel("Saat", { exact: true }).selectOption("14");
+    await page.getByRole("button", { name: "2026", exact: true }).click();
+    await expect(form(page).getByLabel("Saat", { exact: true })).toHaveValue(
+        "14",
+    );
+    await expect(total(page)).toHaveText(lira("1.392,46"));
+});

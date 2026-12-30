@@ -78,9 +78,9 @@ export function OutageScene({
               : clock(startMin);
     const returnTag = returnNextDay
         ? `${clock(returnClockMin)} yarın ›`
-        : returnClockMin < axisStartMin
+        : endMin < axisStartMin
           ? `‹ ${clock(returnClockMin)}`
-          : returnClockMin > axisEndMin
+          : endMin > axisEndMin
             ? `${clock(returnClockMin)} ›`
             : clock(returnClockMin);
 

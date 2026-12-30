@@ -11,7 +11,7 @@ import {
     outageRules,
     parseClock,
     readLossMw,
-    startMinuteOf,
+    minuteOf,
 } from "../src/features/public-site/instruments/outage-ripple/model";
 import { dotUnclearText } from "../src/features/public-site/number-input";
 import { clock } from "../src/features/public-site/instruments/gates";
@@ -37,10 +37,10 @@ test("outage model judges gates at askedAt, handles yesterday starts, DBP regime
     expect(base.returnLabel).toBeNull();
     expect(base.headline).toBe("Toplayıcınıza hemen bildirin.");
     expect(base.dbpLine).toBe(
-        "Portföydeki kayıp 50 MW'a ulaşırsa veya olay fiyatı etkileyebilecekse toplayıcı DBP'de açıklar, son 11:05. Yürürlük: 1 Ocak 2027.",
+        "DBP'de 1 saat içinde açıklama zorunluluğu 1 Ocak 2027 günü yürürlüğe girer.",
     );
     expect(base.notes).toEqual([
-        "Santraliniz iletime bağlıysa zorunlu kaybı TEİAŞ'a siz bildirin.",
+        "Santraliniz iletime bağlıysa zorunlu kaybı TEİAŞ'a siz bildirin; lisanssızsa KGÜP ve EAK'yi de siz verirsiniz.",
     ]);
     expect(base.saleLine).toBe(
         "Satışı düzeltilebilen ilk saat 12:00–13:00, son 11:00.",
@@ -162,7 +162,7 @@ test("outage model judges gates at askedAt, handles yesterday starts, DBP regime
         {
             seller: "own",
             lostMw: 35,
-            startMin: startMinuteOf("2026-12-30", 23 * 60 + 40, "2026-12-31"),
+            startMin: minuteOf("2026-12-30", 23 * 60 + 40, "2026-12-31"),
             returnClockMin: 9 * 60,
             nowMin: 30,
             isExample: false,
@@ -183,9 +183,11 @@ test("outage model judges gates at askedAt, handles yesterday starts, DBP regime
         "Satışı düzeltilebilen ilk saat 07:00–08:00, son 06:00.",
     );
     // DBP not in force on 30 Dec 2026
-    expect(fromYesterday.headline).toBe("DBP henüz başlamadı.");
+    expect(fromYesterday.headline).toBe(
+        "DBP kuralı bu arızadan sonra başlıyor.",
+    );
     expect(fromYesterday.dbpLine).toBe(
-        "1 Ocak 2027 gününden itibaren bu kayıp 1 saat içinde DBP'de açıklanır.",
+        "DBP'de 1 saat içinde açıklama zorunluluğu 1 Ocak 2027 günü yürürlüğe girer. Arıza o gün sürüyorsa yine açıklayın.",
     );
     expect(fromYesterday.messageText).toContain(
         "Başlangıç: 30 Aralık 2026 23:40",
@@ -211,7 +213,9 @@ test("outage model judges gates at askedAt, handles yesterday starts, DBP regime
         rules2027,
     );
     expect(acrossNewYear.startDay).toBe("2026-12-31");
-    expect(acrossNewYear.headline).toBe("DBP henüz başlamadı.");
+    expect(acrossNewYear.headline).toBe(
+        "DBP kuralı bu arızadan sonra başlıyor.",
+    );
     expect(acrossNewYear.messageText).not.toContain("DBP");
 
     // Start yesterday 1 Jan 2027 23:40 asked on 2 Jan 2027 00:30 -> DBP in force, deadline 00:40 on shown day (not passed yet)
@@ -282,7 +286,7 @@ test("outage model judges gates at askedAt, handles yesterday starts, DBP regime
         "DBP açıklamasını toplayıcı yapar; son saat 11:05 geçti.",
     );
     expect(agg30Passed.notes).toEqual([
-        "Santraliniz iletime bağlıysa zorunlu kaybı TEİAŞ'a siz bildirin.",
+        "Santraliniz iletime bağlıysa zorunlu kaybı TEİAŞ'a siz bildirin; lisanssızsa KGÜP ve EAK'yi de siz verirsiniz.",
     ]);
     expect(agg30Passed.messageText).toContain("DBP: son saat 11:05 geçti");
 
@@ -296,7 +300,7 @@ test("outage model judges gates at askedAt, handles yesterday starts, DBP regime
         rules2027,
     );
     expect(aggSubPassed.dbpLine).toBe(
-        "Portföydeki kayıp 50 MW'a ulaşırsa veya olay fiyatı etkileyebilecekse toplayıcı DBP'de açıklar, son saat 11:05 geçti.",
+        "Portföydeki kayıp 50 MW'a ulaşırsa, santral YEK-G kapsamındaysa veya olay fiyatı etkileyebilecekse DBP'de toplayıcı açıklar; son saat 11:05 geçti.",
     );
 
     const ownSubOpen = evaluateOutage(
@@ -311,7 +315,7 @@ test("outage model judges gates at askedAt, handles yesterday starts, DBP regime
     );
     expect(ownSubOpen.headline).toBe("DBP eşiğinin altında.");
     expect(ownSubOpen.dbpLine).toBe(
-        "Santral YEK-G kapsamındaysa veya olay fiyatı önemli ölçüde etkileyebilecekse yine açıklayın, son 11:05.",
+        "Santral YEK-G kapsamındaysa veya olay fiyatı önemli ölçüde etkileyebilecekse yine açıklayın; son 11:05.",
     );
     expect(ownSubOpen.notes).toEqual([
         "Açıklama gerekiyorsa önce açıklayın, sonra işlem yapın.",
@@ -329,7 +333,7 @@ test("outage model judges gates at askedAt, handles yesterday starts, DBP regime
         rules2027,
     );
     expect(ownSubPassed.dbpLine).toBe(
-        "Santral YEK-G kapsamındaysa veya olay fiyatı önemli ölçüde etkileyebilecekse yine açıklayın, son saat 11:05 geçti.",
+        "Santral YEK-G kapsamındaysa veya olay fiyatı önemli ölçüde etkileyebilecekse yine açıklayın; son saat 11:05 geçti.",
     );
 
     // Start today 23:40, return 09:00 tomorrow -> tomorrow sun only, no today sun
@@ -582,7 +586,7 @@ test("outage route has valid redirects, sitemap, metadata, copy, and SSR parity 
             page.getByRole("status", { name: "Bildirim kararı" }),
         ).toHaveText("Toplayıcınıza hemen bildirin.");
         await expect(page.locator("#yanit")).toContainText(
-            "Santraliniz iletime bağlıysa zorunlu kaybı TEİAŞ'a siz bildirin.",
+            "Santraliniz iletime bağlıysa zorunlu kaybı TEİAŞ'a siz bildirin; lisanssızsa KGÜP ve EAK'yi de siz verirsiniz.",
         );
         await expect(page.locator("#yanit")).toContainText(
             "Satışı düzeltilebilen ilk saat 12:00–13:00, son 11:00.",
@@ -901,11 +905,32 @@ test.describe("fixed-clock regression: gates judged at askedAt, yesterday start 
         await expect(daySelect).toHaveValue("2026-12-30");
         await expect(daySelect.locator("option:checked")).toHaveText("dün");
 
+        // The return entered for 31 Dec 09:00 stays there once it has passed.
+        const message = page.locator("#ariza-etkisi details pre");
+        await page.clock.fastForward("09:00:00");
+        await expect(page.locator("#ariza-etkisi")).toContainText(
+            "Sizin hesabınız · 09:10 itibarıyla",
+        );
+        await expect(message).toContainText(
+            "Beklenen dönüş: 31 Aralık 2026 09:00",
+        );
+        await expect(message).toContainText(
+            "Kapandı: 07:00–08:00, 08:00–09:00",
+        );
+        await expect(message).not.toContainText("yarına sarkıyor");
+        await page.getByLabel("Dönecek").fill("11:00");
+        await expect(message).toContainText(
+            "Beklenen dönüş: 31 Aralık 2026 11:00",
+        );
+
         // Cross another midnight into 1 Jan 2027 -> older start date appears as extra option
         await page.clock.fastForward("24:00:00");
         await expect(daySelect).toHaveValue("2026-12-30");
         await expect(daySelect.locator("option:checked")).toHaveText(
             "30 Aralık 2026",
+        );
+        await expect(page.locator("#yanit")).toContainText(
+            "Dönüş saati geçti; bugünün satışı ve planı değişmez.",
         );
     });
 

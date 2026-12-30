@@ -319,7 +319,7 @@ const trTrimmedTwo = new Intl.NumberFormat("tr-TR", {
 });
 const trRatio = new Intl.NumberFormat("tr-TR", {
     minimumFractionDigits: 1,
-    maximumFractionDigits: 4,
+    maximumFractionDigits: 10,
 });
 
 export function formatRatio(ratio: number): string {

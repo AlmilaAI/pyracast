@@ -11,7 +11,6 @@ import { clock, gatesOf, hourSpan, sunHours } from "../gates";
 export type Seller = "aggregator" | "own";
 type GateState = "sale_and_plan" | "plan_only" | "closed";
 type MwProblem = NumberProblem | "nonPositive" | "tooLarge";
-type ReturnDayLabel = "bugün" | "yarın" | null;
 
 const MAX_LOSS_MW = 5000;
 export const DRAG_STEP_MIN = 5;
@@ -55,6 +54,8 @@ export type OutageInput = {
     returnClockMin: number;
     // Minutes from 00:00 of rules.day when the reader asks (ignored for example).
     nowMin?: number;
+    // Fixed when the times are entered; an open page must not move it on.
+    returnDay?: string;
     isExample: boolean;
 };
 
@@ -85,7 +86,7 @@ export type OutageEvaluation = {
     askedAt: number;
     returnClockMin: number;
     returnNextDay: boolean;
-    returnLabel: ReturnDayLabel;
+    returnLabel: string | null;
     endMin: number;
     isExample: boolean;
     hours: readonly SunnyHour[];
@@ -186,12 +187,30 @@ export function inferStartDay(
         : today;
 }
 
-export function startMinuteOf(
-    startDay: string,
-    startClockMin: number,
+export function minuteOf(
+    day: string,
+    clockMin: number,
     shownDay: string,
 ): number {
-    return dayOffsetBetween(startDay, shownDay) * DAY_MINUTES + startClockMin;
+    return dayOffsetBetween(day, shownDay) * DAY_MINUTES + clockMin;
+}
+
+// Today's fault ends at the next such clock time after its start, an older one after the present minute.
+export function returnDayOf({
+    today,
+    nowClockMin,
+    startDay,
+    startClockMin,
+    returnClockMin,
+}: {
+    today: string;
+    nowClockMin: number;
+    startDay: string;
+    startClockMin: number;
+    returnClockMin: number;
+}): string {
+    const after = startDay < today ? nowClockMin : startClockMin;
+    return returnClockMin <= after ? shiftDay(today, 1) : today;
 }
 
 export function readLossMw(
@@ -280,7 +299,7 @@ function buildMessage(params: {
     saleAndPlanHours: readonly SunnyHour[];
     planOnlyHours: readonly SunnyHour[];
     closedHours: readonly SunnyHour[];
-    hasAnySun: boolean;
+    unchangedLine: string | null;
     tomorrowLine: string | null;
 }): string {
     const {
@@ -301,7 +320,7 @@ function buildMessage(params: {
         saleAndPlanHours,
         planOnlyHours,
         closedHours,
-        hasAnySun,
+        unchangedLine,
         tomorrowLine,
     } = params;
     const startDate = formatDay("tr", startDay);
@@ -319,8 +338,8 @@ function buildMessage(params: {
     lines.push("Neden: [yazın]");
     lines.push(askedStamp);
 
-    if (!hasAnySun) {
-        lines.push("Bu saatlerde güneş yok; satış ve plan değişmez.");
+    if (unchangedLine) {
+        lines.push(unchangedLine);
     } else {
         if (saleAndPlanHours.length > 0) {
             lines.push(
@@ -387,29 +406,27 @@ function dbpDecisionCopy(params: {
         dbpDeadlineText,
         rules,
     } = params;
-    const dbpStartText = formatDay("tr", rules.dbpStartDay);
-    const startSuffix = dbpInForce ? "" : ` Yürürlük: ${dbpStartText}.`;
     const dbpWindowText =
         rules.dbpWindowMin % 60 === 0
             ? `${rules.dbpWindowMin / 60} saat`
             : `${rules.dbpWindowMin} dk`;
+    const notInForceLine = `DBP'de ${dbpWindowText} içinde açıklama zorunluluğu ${formatDay("tr", rules.dbpStartDay)} günü yürürlüğe girer.`;
+    const deadline = dbpPassed
+        ? `son saat ${dbpDeadlineText} geçti`
+        : `son ${dbpDeadlineText}`;
 
-    if (seller === "aggregator") {
-        const dbpLine = meetsPlantThreshold
-            ? dbpPassed
-                ? `DBP açıklamasını toplayıcı yapar; son saat ${dbpDeadlineText} geçti.`
-                : `DBP açıklamasını toplayıcı yapar, son ${dbpDeadlineText}.${startSuffix}`
-            : dbpPassed
-              ? `Portföydeki kayıp ${decimal(rules.dbpPortfolioMw)} MW'a ulaşırsa veya olay fiyatı etkileyebilecekse toplayıcı DBP'de açıklar, son saat ${dbpDeadlineText} geçti.`
-              : `Portföydeki kayıp ${decimal(rules.dbpPortfolioMw)} MW'a ulaşırsa veya olay fiyatı etkileyebilecekse toplayıcı DBP'de açıklar, son ${dbpDeadlineText}.${startSuffix}`;
+    if (seller === "aggregator")
         return {
             headline: "Toplayıcınıza hemen bildirin.",
-            dbpLine,
+            dbpLine: !dbpInForce
+                ? notInForceLine
+                : meetsPlantThreshold
+                  ? `DBP açıklamasını toplayıcı yapar; ${deadline}.`
+                  : `Portföydeki kayıp ${decimal(rules.dbpPortfolioMw)} MW'a ulaşırsa, santral YEK-G kapsamındaysa veya olay fiyatı etkileyebilecekse DBP'de toplayıcı açıklar; ${deadline}.`,
             notes: [
-                "Santraliniz iletime bağlıysa zorunlu kaybı TEİAŞ'a siz bildirin.",
+                "Santraliniz iletime bağlıysa zorunlu kaybı TEİAŞ'a siz bildirin; lisanssızsa KGÜP ve EAK'yi de siz verirsiniz.",
             ],
         };
-    }
 
     const notes: readonly string[] = dbpInForce
         ? [
@@ -420,22 +437,18 @@ function dbpDecisionCopy(params: {
           ]
         : ["İletime bağlıysanız zorunlu kaybı TEİAŞ'a da bildirin."];
 
-    if (!meetsPlantThreshold) {
+    if (!dbpInForce)
+        return {
+            headline: "DBP kuralı bu arızadan sonra başlıyor.",
+            dbpLine: `${notInForceLine} Arıza o gün sürüyorsa yine açıklayın.`,
+            notes,
+        };
+    if (!meetsPlantThreshold)
         return {
             headline: "DBP eşiğinin altında.",
-            dbpLine: dbpPassed
-                ? `Santral YEK-G kapsamındaysa veya olay fiyatı önemli ölçüde etkileyebilecekse yine açıklayın, son saat ${dbpDeadlineText} geçti.`
-                : `Santral YEK-G kapsamındaysa veya olay fiyatı önemli ölçüde etkileyebilecekse yine açıklayın, son ${dbpDeadlineText}.${startSuffix}`,
+            dbpLine: `Santral YEK-G kapsamındaysa veya olay fiyatı önemli ölçüde etkileyebilecekse yine açıklayın; ${deadline}.`,
             notes,
         };
-    }
-    if (!dbpInForce) {
-        return {
-            headline: "DBP henüz başlamadı.",
-            dbpLine: `${dbpStartText} gününden itibaren bu kayıp ${dbpWindowText} içinde DBP'de açıklanır.`,
-            notes,
-        };
-    }
     if (dbpPassed) {
         return {
             headline: "DBP'ye hemen girin.",
@@ -468,17 +481,24 @@ export function evaluateOutage(
     const startDayOffset = Math.floor(startMin / DAY_MINUTES);
     const startDay = shiftDay(rules.day, startDayOffset);
     const returnClockMin = clampClock(input.returnClockMin);
-    const returnAnchor = startDayOffset < 0 ? nowMin : startMin;
-    const returnNextDay = returnClockMin <= returnAnchor;
-    const endMin = returnNextDay
-        ? returnClockMin + DAY_MINUTES
-        : returnClockMin;
-    const returnDay = returnNextDay ? shiftDay(rules.day, 1) : rules.day;
-    const returnLabel: ReturnDayLabel = returnNextDay
+    const returnDay =
+        input.returnDay ??
+        returnDayOf({
+            today: rules.day,
+            nowClockMin: nowMin,
+            startDay,
+            startClockMin: clampClock(startMin),
+            returnClockMin,
+        });
+    const endMin = minuteOf(returnDay, returnClockMin, rules.day);
+    const returnNextDay = endMin >= DAY_MINUTES;
+    const returnLabel = returnNextDay
         ? "yarın"
-        : startDayOffset < 0
-          ? "bugün"
-          : null;
+        : returnDay === startDay
+          ? null
+          : returnDay === rules.day
+            ? "bugün"
+            : formatDay("tr", returnDay);
 
     const dbpInForce = startDay >= rules.dbpStartDay;
     const dbpDeadlineMin = startMin + rules.dbpWindowMin;
@@ -546,8 +566,13 @@ export function evaluateOutage(
         rules,
     });
 
-    const saleLine = !hasAnySun
-        ? "Bu saatlerde güneş yok; satış ve plan değişmez."
+    const unchangedLine = hasAnySun
+        ? null
+        : endMin <= 0
+          ? "Dönüş saati geçti; bugünün satışı ve planı değişmez."
+          : "Bu saatlerde güneş yok; satış ve plan değişmez.";
+    const saleLine = unchangedLine
+        ? unchangedLine
         : firstSaleOpen
           ? `Satışı düzeltilebilen ilk saat ${firstSaleOpen.span}, son ${clock(firstSaleOpen.saleLimitMin)}.`
           : hasTodaySun
@@ -575,7 +600,7 @@ export function evaluateOutage(
         saleAndPlanHours,
         planOnlyHours,
         closedHours,
-        hasAnySun,
+        unchangedLine,
         tomorrowLine,
     });
 

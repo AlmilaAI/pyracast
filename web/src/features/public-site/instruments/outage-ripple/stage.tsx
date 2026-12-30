@@ -1,7 +1,6 @@
 "use client";
 
 import {
-    useCallback,
     useId,
     useMemo,
     useRef,
@@ -24,10 +23,11 @@ import {
     TIME_PROBLEM,
     evaluateOutage,
     inferStartDay,
+    returnDayOf,
     parseClock,
     readLossMw,
     rulesForDay,
-    startMinuteOf,
+    minuteOf,
     type OutageRules,
     type Seller,
 } from "./model";
@@ -61,6 +61,7 @@ type StageDraft = {
     // Absolute YYYY-MM-DD once the reader edits; null while showing Örnek.
     startDay: string | null;
     startDayChosen: boolean;
+    returnDay: string | null;
     returnClockMin: number;
     isExample: boolean;
 };
@@ -71,24 +72,30 @@ const INITIAL_DRAFT: StageDraft = {
     startClockMin: DEFAULT_INPUT.startMin,
     startDay: null,
     startDayChosen: false,
+    returnDay: null,
     returnClockMin: DEFAULT_INPUT.returnClockMin,
     isExample: true,
 };
 
-function withStartClock(
+function revised(
     prev: StageDraft,
-    clockMin: number,
+    patch: Partial<StageDraft>,
     today: string,
     nowClockMin: number,
 ): StageDraft {
-    return {
-        ...prev,
-        startClockMin: clockMin,
-        startDay: prev.startDayChosen
-            ? (prev.startDay ?? today)
-            : inferStartDay(today, nowClockMin, clockMin),
-        isExample: false,
-    };
+    const typedStart = patch.startClockMin;
+    const startDay =
+        patch.startDay ??
+        (typedStart !== undefined && !prev.startDayChosen
+            ? inferStartDay(today, nowClockMin, typedStart)
+            : (prev.startDay ?? today));
+    const next = { ...prev, ...patch, startDay, isExample: false };
+    const sameTimes =
+        next.startDay === prev.startDay &&
+        next.startClockMin === prev.startClockMin &&
+        next.returnClockMin === prev.returnClockMin;
+    if (patch.returnDay || (prev.returnDay && sameTimes)) return next;
+    return { ...next, returnDay: returnDayOf({ ...next, today, nowClockMin }) };
 }
 
 function OutageAnswer({
@@ -242,7 +249,7 @@ export function OutageRippleStage({
         : (draft.startDay ?? today);
     const startMin = draft.isExample
         ? draft.startClockMin
-        : startMinuteOf(activeStartDay, draft.startClockMin, shownDay);
+        : minuteOf(activeStartDay, draft.startClockMin, shownDay);
 
     const evaluation = useMemo(
         () =>
@@ -253,6 +260,7 @@ export function OutageRippleStage({
                     startMin,
                     returnClockMin: draft.returnClockMin,
                     nowMin: draft.isExample ? startMin : nowClockMin,
+                    returnDay: draft.returnDay ?? undefined,
                     isExample: draft.isExample,
                 },
                 effectiveRules,
@@ -261,6 +269,7 @@ export function OutageRippleStage({
             draft.isExample,
             draft.lostMw,
             draft.returnClockMin,
+            draft.returnDay,
             draft.seller,
             effectiveRules,
             nowClockMin,
@@ -274,34 +283,31 @@ export function OutageRippleStage({
             ? selectValue
             : null;
 
-    const resetCopy = useCallback(() => {
+    const resetCopy = () => {
         copySeqRef.current += 1;
         setCopyState((prev) =>
             prev.kind === "idle" ? prev : { kind: "idle" },
         );
-    }, []);
+    };
 
-    const handleMwChange = useCallback(
-        (raw: string) => {
-            resetCopy();
-            setMwText(raw);
-            const parsed = readLossMw(raw);
-            if ("problem" in parsed) {
-                setMwProblem(MW_PROBLEMS[parsed.problem]);
-                return;
-            }
-            setMwProblem(undefined);
-            setDraft((prev) => ({
-                ...prev,
-                lostMw: parsed.value,
-                startDay: prev.startDay ?? today,
-                isExample: false,
-            }));
-        },
-        [resetCopy, today],
-    );
+    const edit = (patch: Partial<StageDraft>) => {
+        resetCopy();
+        setDraft((prev) => revised(prev, patch, today, nowClockMin));
+    };
 
-    const handleMwSettle = useCallback(() => {
+    const handleMwChange = (raw: string) => {
+        resetCopy();
+        setMwText(raw);
+        const parsed = readLossMw(raw);
+        if ("problem" in parsed) {
+            setMwProblem(MW_PROBLEMS[parsed.problem]);
+            return;
+        }
+        setMwProblem(undefined);
+        edit({ lostMw: parsed.value });
+    };
+
+    const handleMwSettle = () => {
         const parsed = readLossMw(mwText);
         if ("problem" in parsed) {
             setMwProblem(MW_PROBLEMS[parsed.problem]);
@@ -309,36 +315,22 @@ export function OutageRippleStage({
             setMwProblem(undefined);
             setMwText(formatInputNumber(parsed.value));
         }
-    }, [mwText]);
+    };
 
-    const handleStartDayChange = useCallback(
-        (day: string) => {
-            resetCopy();
-            setDraft((prev) => ({
-                ...prev,
-                startDay: day,
-                startDayChosen: true,
-                isExample: false,
-            }));
-        },
-        [resetCopy],
-    );
+    const handleStartDayChange = (day: string) => {
+        edit({ startDay: day, startDayChosen: true });
+    };
 
-    const handleStartText = useCallback(
-        (raw: string) => {
-            resetCopy();
-            setStartText(raw);
-            const parsed = parseClock(raw);
-            if (parsed === null) return;
-            setStartProblem(undefined);
-            setDraft((prev) =>
-                withStartClock(prev, parsed, today, nowClockMin),
-            );
-        },
-        [nowClockMin, resetCopy, today],
-    );
+    const handleStartText = (raw: string) => {
+        resetCopy();
+        setStartText(raw);
+        const parsed = parseClock(raw);
+        if (parsed === null) return;
+        setStartProblem(undefined);
+        edit({ startClockMin: parsed });
+    };
 
-    const handleStartSettle = useCallback(() => {
+    const handleStartSettle = () => {
         const parsed = parseClock(startText);
         if (parsed === null) {
             setStartProblem(TIME_PROBLEM);
@@ -346,31 +338,19 @@ export function OutageRippleStage({
         }
         setStartProblem(undefined);
         setStartText(clock(parsed));
-        setDraft((prev) =>
-            prev.startClockMin === parsed
-                ? prev
-                : withStartClock(prev, parsed, today, nowClockMin),
-        );
-    }, [nowClockMin, startText, today]);
+        if (parsed !== draft.startClockMin) edit({ startClockMin: parsed });
+    };
 
-    const handleReturnText = useCallback(
-        (raw: string) => {
-            resetCopy();
-            setReturnText(raw);
-            const parsed = parseClock(raw);
-            if (parsed === null) return;
-            setReturnProblem(undefined);
-            setDraft((prev) => ({
-                ...prev,
-                returnClockMin: parsed,
-                startDay: prev.startDay ?? today,
-                isExample: false,
-            }));
-        },
-        [resetCopy, today],
-    );
+    const handleReturnText = (raw: string) => {
+        resetCopy();
+        setReturnText(raw);
+        const parsed = parseClock(raw);
+        if (parsed === null) return;
+        setReturnProblem(undefined);
+        edit({ returnClockMin: parsed });
+    };
 
-    const handleReturnSettle = useCallback(() => {
+    const handleReturnSettle = () => {
         const parsed = parseClock(returnText);
         if (parsed === null) {
             setReturnProblem(TIME_PROBLEM);
@@ -378,120 +358,67 @@ export function OutageRippleStage({
         }
         setReturnProblem(undefined);
         setReturnText(clock(parsed));
-        setDraft((prev) =>
-            prev.returnClockMin === parsed
-                ? prev
-                : {
-                      ...prev,
-                      returnClockMin: parsed,
-                      startDay: prev.startDay ?? today,
-                      isExample: false,
-                  },
-        );
-    }, [returnText, today]);
+        if (parsed !== draft.returnClockMin) edit({ returnClockMin: parsed });
+    };
 
-    const handleStartKeyDown = useCallback(
-        (event: KeyboardEvent<HTMLInputElement>) => {
-            if (!enabled) return;
-            if (event.key === "ArrowUp" || event.key === "ArrowDown") {
-                event.preventDefault();
-                const base = parseClock(startText) ?? draft.startClockMin;
-                const next = stepMinute(
-                    base,
-                    event.key === "ArrowUp" ? DRAG_STEP_MIN : -DRAG_STEP_MIN,
-                );
-                resetCopy();
-                setStartProblem(undefined);
-                setStartText(clock(next));
-                setDraft((prev) =>
-                    withStartClock(prev, next, today, nowClockMin),
-                );
-            } else if (
-                event.key === "Enter" &&
-                !event.nativeEvent.isComposing
-            ) {
-                handleStartSettle();
-            }
-        },
-        [
-            draft.startClockMin,
-            enabled,
-            handleStartSettle,
-            nowClockMin,
-            resetCopy,
-            startText,
-            today,
-        ],
-    );
-
-    const handleReturnKeyDown = useCallback(
-        (event: KeyboardEvent<HTMLInputElement>) => {
-            if (!enabled) return;
-            if (event.key === "ArrowUp" || event.key === "ArrowDown") {
-                event.preventDefault();
-                const base = parseClock(returnText) ?? draft.returnClockMin;
-                const next = stepMinute(
-                    base,
-                    event.key === "ArrowUp" ? DRAG_STEP_MIN : -DRAG_STEP_MIN,
-                );
-                resetCopy();
-                setReturnProblem(undefined);
-                setReturnText(clock(next));
-                setDraft((prev) => ({
-                    ...prev,
-                    returnClockMin: next,
-                    startDay: prev.startDay ?? today,
-                    isExample: false,
-                }));
-            } else if (
-                event.key === "Enter" &&
-                !event.nativeEvent.isComposing
-            ) {
-                handleReturnSettle();
-            }
-        },
-        [
-            draft.returnClockMin,
-            enabled,
-            handleReturnSettle,
-            resetCopy,
-            returnText,
-            today,
-        ],
-    );
-
-    const handleStartDrag = useCallback(
-        (minute: number) => {
+    const handleStartKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
+        if (!enabled) return;
+        if (event.key === "ArrowUp" || event.key === "ArrowDown") {
+            event.preventDefault();
+            const base = parseClock(startText) ?? draft.startClockMin;
+            const next = stepMinute(
+                base,
+                event.key === "ArrowUp" ? DRAG_STEP_MIN : -DRAG_STEP_MIN,
+            );
             resetCopy();
             setStartProblem(undefined);
-            setStartText(clock(minute));
-            setDraft((prev) => ({
-                ...prev,
-                startClockMin: minute,
-                startDay: today,
-                isExample: false,
-            }));
-        },
-        [resetCopy, today],
-    );
+            setStartText(clock(next));
+            edit({ startClockMin: next });
+        } else if (event.key === "Enter" && !event.nativeEvent.isComposing) {
+            handleStartSettle();
+        }
+    };
 
-    const handleReturnDrag = useCallback(
-        (minute: number) => {
+    const handleReturnKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
+        if (!enabled) return;
+        if (event.key === "ArrowUp" || event.key === "ArrowDown") {
+            event.preventDefault();
+            const base = parseClock(returnText) ?? draft.returnClockMin;
+            const next = stepMinute(
+                base,
+                event.key === "ArrowUp" ? DRAG_STEP_MIN : -DRAG_STEP_MIN,
+            );
             resetCopy();
             setReturnProblem(undefined);
-            const normalized = minute % DAY_MINUTES;
-            setReturnText(clock(normalized));
-            setDraft((prev) => ({
-                ...prev,
-                returnClockMin: normalized,
-                startDay: prev.startDay ?? today,
-                isExample: false,
-            }));
-        },
-        [resetCopy, today],
-    );
+            setReturnText(clock(next));
+            edit({ returnClockMin: next });
+        } else if (event.key === "Enter" && !event.nativeEvent.isComposing) {
+            handleReturnSettle();
+        }
+    };
 
-    const setNow = useCallback(() => {
+    const handleStartDrag = (minute: number) => {
+        resetCopy();
+        setStartProblem(undefined);
+        setStartText(clock(minute));
+        edit({ startClockMin: minute, startDay: today });
+    };
+
+    const handleReturnDrag = (minute: number) => {
+        resetCopy();
+        setReturnProblem(undefined);
+        const normalized = minute % DAY_MINUTES;
+        setReturnText(clock(normalized));
+        edit({
+            returnClockMin: normalized,
+            // The drawing shows today: a drag on it means today.
+            ...(draft.startDay && draft.startDay < today
+                ? { returnDay: today }
+                : {}),
+        });
+    };
+
+    const setNow = () => {
         resetCopy();
         const current = new Date();
         const currentDay = plantDay(ISTANBUL, 0, current);
@@ -500,32 +427,21 @@ export function OutageRippleStage({
         if (parsed === null) return;
         setStartProblem(undefined);
         setStartText(nowClock);
-        setDraft((prev) => ({
-            ...prev,
-            startClockMin: parsed,
-            startDay: currentDay,
-            isExample: false,
-        }));
-    }, [resetCopy]);
+        setDraft((prev) =>
+            revised(
+                prev,
+                { startClockMin: parsed, startDay: currentDay },
+                currentDay,
+                parsed,
+            ),
+        );
+    };
 
-    const setSeller = useCallback(
-        (seller: Seller) => {
-            resetCopy();
-            setDraft((prev) =>
-                prev.seller === seller && !prev.isExample
-                    ? prev
-                    : {
-                          ...prev,
-                          seller,
-                          startDay: prev.startDay ?? today,
-                          isExample: false,
-                      },
-            );
-        },
-        [resetCopy, today],
-    );
+    const setSeller = (seller: Seller) => {
+        edit({ seller });
+    };
 
-    const copyMessage = useCallback(async (seq: number, text: string) => {
+    const copyMessage = async (seq: number, text: string) => {
         try {
             if (!navigator.clipboard?.writeText) {
                 throw new Error("clipboard unavailable");
@@ -539,11 +455,11 @@ export function OutageRippleStage({
                 setCopyState({ kind: "failed", text });
             }
         }
-    }, []);
+    };
 
     const stale = Boolean(mwProblem || startProblem || returnProblem);
 
-    const handleMessageAction = useCallback(async () => {
+    const handleMessageAction = async () => {
         if (
             stale ||
             parseClock(startText) === null ||
@@ -573,15 +489,7 @@ export function OutageRippleStage({
             }
         }
         await copyMessage(seq, text);
-    }, [
-        canShare,
-        copyMessage,
-        evaluation.messageText,
-        evaluation.seller,
-        returnText,
-        stale,
-        startText,
-    ]);
+    };
 
     return (
         <form

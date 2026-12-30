@@ -98,7 +98,7 @@ export function Stage(props: StageProps) {
             </div>
             <div className={styles.more}>
                 <OwnDay key={opened} />
-                {view.priced && (
+                {view.priced && !view.stale && (
                     <Share
                         title="KÜPST"
                         fields={linkFields(view)}
@@ -260,7 +260,10 @@ function Settings({ days: ranges, directions, source, period }: StageProps) {
         };
     }, [act, day, loading]);
     const hasPrices =
-        view.requestedDay === undefined && !view.pending && view.priced;
+        view.requestedDay === undefined &&
+        !view.pending &&
+        view.priced &&
+        !view.stale;
     const missingPrices =
         view.requestedDay === undefined &&
         !view.pending &&
