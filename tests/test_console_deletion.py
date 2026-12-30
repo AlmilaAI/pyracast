@@ -1,6 +1,7 @@
 import re
 from datetime import timedelta
 from typing import Any
+from zoneinfo import ZoneInfo
 
 import pytest
 from allauth.mfa.models import Authenticator
@@ -8,22 +9,27 @@ from django.conf import LazySettings
 from django.contrib.auth.models import User
 from django.test import Client
 from django.urls import reverse
+from django.utils import timezone
 
+from pyracast.accounts.authorization import Member
 from pyracast.accounts.models import Tenant
 from pyracast.deletion_record import Counted, Deleted, Deletion, LiveScore, record_deletion
-from pyracast.outreach.models import OfferState
+from pyracast.outreach.models import Offer, OfferState
+from pyracast.outreach.offer_operations import OfferAnswer
 from pyracast.platform_admin.deletion import COUNTS, KINDS
 from pyracast.regions.models import RETENTION, Region
-from pyracast.trash import purge_expired
+from pyracast.regions.operations import submit_region
+from pyracast.trash import purge_expired, trash_region
 from pyracast.workspace_deletion import purge_bin
 from tests.support.api import verified_admin
 from tests.support.domain import NOW
-from tests.support.offers import sent_offer
+from tests.support.offers import answer, sent_offer
 from tests.support.plant_operations import ConfiguredPlant, make_plant
 from tests.support.step_up import with_proof
 from tests.support.trash_operations import revised_observation, sibling_plant
 
 pytestmark = pytest.mark.django_db(transaction=True)
+ISTANBUL = ZoneInfo("Europe/Istanbul")
 
 
 def touched(client: Client, operator: User, *, age: float = 0) -> None:
@@ -89,10 +95,20 @@ def test_a_plant_goes_to_the_bin_and_comes_back(monkeypatch: pytest.MonkeyPatch)
         ({"typed": "Plant"}, 0),
         ({"asked_by": ""}, 0),
         ({"seen": (NOW - timedelta(days=1)).isoformat()}, 0),
+        ({"seen": "yesterday"}, 0),
+        ({"seen": "2026-11-10T13:00:00"}, 0),
         ({}, 3600),
         ({}, None),
     ],
-    ids=["name without its number", "nobody asked", "another deletion", "old passkey", "none"],
+    ids=[
+        "name without its number",
+        "nobody asked",
+        "another deletion",
+        "no moment",
+        "a moment without its zone",
+        "old passkey",
+        "none",
+    ],
 )
 @pytest.mark.parametrize("kind", ["plant", "workspace"])
 def test_a_final_deletion_needs_everything(
@@ -157,6 +173,8 @@ def test_a_plant_leaves_for_good_and_stays_in_the_records(monkeypatch: pytest.Mo
     workspace = client.get(url("workspace_tenant", system.tenant.pk))
     assert [row["leaving"] for row in workspace.context["deleted_plants"]] == [True]
     assert url("workspace_plant_restore", plant.region_id) not in workspace.content.decode()
+    client.post(url("workspace_plant_restore", plant.region_id))
+    assert region_of(plant).deleted_at == NOW
     purge_expired(NOW)
     assert not Region.objects.filter(pk=plant.region_id).exists()
     records = client.get(url("workspace_deletion_records"))
@@ -178,7 +196,8 @@ def test_a_workspace_goes_and_comes_back_in_one_act(monkeypatch: pytest.MonkeyPa
     assert page in client.get(home).content.decode()
     assert client.get(page).context["plants"] == [plant.name]
 
-    assert client.post(page, {"asked_by": "Phone, the owner"})["Location"] == home
+    for _press in range(2):
+        assert client.post(page, {"asked_by": "Phone, the owner"})["Location"] == home
 
     shown = client.get(home)
     assert shown.context["restorable"]
@@ -201,6 +220,8 @@ def test_a_workspace_goes_and_comes_back_in_one_act(monkeypatch: pytest.MonkeyPa
     final = url("workspace_tenant_deletion_final", tenant)
     assert client.post(final, final_form(client, final))["Location"] == home
     assert not client.get(home).context["restorable"]
+    client.post(url("workspace_tenant_restore", tenant))
+    assert Tenant.objects.get(pk=tenant).deleted_at == NOW
     for _cycle in range(2):
         purge_bin(NOW)
     assert client.get(home).status_code == 404
@@ -221,6 +242,59 @@ def test_a_running_offer_leaves_no_button(monkeypatch: pytest.MonkeyPatch) -> No
         assert 'class="btn btn--danger"' not in response.content.decode()
         assert client.post(page, {}).status_code == 400
     assert region_of(plant).deleted_at is None
+
+
+@pytest.mark.parametrize("kind", ["plant", "workspace"])
+def test_the_bin_says_which_offer_keeps_a_deletion(
+    monkeypatch: pytest.MonkeyPatch, kind: str
+) -> None:
+    system, plant = make_plant(monkeypatch)
+    offer = sent_offer(plant, system.admin, NOW - timedelta(days=5))
+    client, _operator = verified_admin()
+    home = url("workspace_tenant", system.tenant.pk)
+    if kind == "plant":
+        client.post(url("workspace_plant_deletion", plant.region_id), {})
+        final = url("workspace_plant_deletion_final", plant.region_id)
+    else:
+        client.post(url("workspace_tenant_deletion", system.tenant.pk), {})
+        final = url("workspace_tenant_deletion_final", system.tenant.pk)
+    assert final in client.get(home).content.decode()
+
+    answer(system.admin, offer.mail, OfferAnswer.ACCEPTED, NOW.date())
+
+    shown = client.get(home)
+    assert offer.number in text_of(shown)
+    assert final not in shown.content.decode()
+    last_day = Offer.objects.get(pk=offer.pk).covered_until
+    rows = shown.context["deleted_plants" if kind == "plant" else "plants"]
+    assert [timezone.localdate(row["until"], ISTANBUL) for row in rows] == [
+        last_day + timedelta(days=1)
+    ]
+
+
+def test_a_location_without_a_plant_goes_too(monkeypatch: pytest.MonkeyPatch) -> None:
+    system, _plant = make_plant(monkeypatch)
+    empty = submit_region(
+        Member(system.member), system.tenant.pk, name="Empty", latitude=41, longitude=30
+    )
+    client, _operator = verified_admin()
+    page = url("workspace_plant_deletion", empty.pk)
+    assert client.get(page).context["counts"] == []
+    client.post(page, {})
+    assert Region.objects.get(pk=empty.pk).deleted_at == NOW
+
+
+def test_the_record_of_a_firm_names_none_of_its_members(monkeypatch: pytest.MonkeyPatch) -> None:
+    system, plant = make_plant(monkeypatch)
+    trash_region(Member(system.member), system.tenant.pk, plant.region_id)
+    purge_expired(NOW + RETENTION)
+    client, _operator = verified_admin()
+
+    records = client.get(url("workspace_deletion_records"))
+
+    (row,) = records.context["rows"]
+    assert (row["person"], row["asked_by"]) == ("The company itself", "")
+    assert system.member.get_username() not in text_of(records)
 
 
 def test_the_records_name_every_kind_and_count(monkeypatch: pytest.MonkeyPatch) -> None:

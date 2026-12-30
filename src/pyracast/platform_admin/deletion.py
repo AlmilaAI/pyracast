@@ -19,7 +19,7 @@ from django.utils.translation import gettext as _
 from django.utils.translation import gettext_lazy
 from django.views.decorators.http import require_GET, require_http_methods, require_POST
 
-from pyracast.accounts.authorization import Platform
+from pyracast.accounts.authorization import Platform, requires_admin_mfa
 from pyracast.accounts.models import (
     Membership,
     PortfolioFeedToken,
@@ -40,7 +40,8 @@ from pyracast.deletion_record import (
 )
 from pyracast.errors import DomainError
 from pyracast.outreach.forecast_delivery import reaches_its_firm
-from pyracast.outreach.offers import running_offer_text
+from pyracast.outreach.models import Offer
+from pyracast.outreach.offers import ends_at, running_offer_text
 from pyracast.plants.models import Plant
 from pyracast.platform_admin.firm_mail import mail_summary
 from pyracast.platform_admin.forms import CONSOLE_MESSAGES, form_data, form_page, submitted
@@ -54,6 +55,7 @@ from pyracast.regions.models import (
 )
 from pyracast.trash import (
     forecast_days,
+    keeping_offer,
     plant_records,
     purge_now,
     restore_blocker,
@@ -162,7 +164,13 @@ def _phrase(name: str, number: int) -> str:
     return f"{name} / {number}"
 
 
-def deleted_plants(tenant: Tenant) -> list[dict[str, Any]]:
+def _restorable_until(deleted: Region | Tenant, offer: Offer | None) -> datetime:
+    due = purge_due_of(deleted)
+    return due if offer is None else max(due, ends_at(offer))
+
+
+def deleted_plants(tenant: Tenant, offer: Offer | None = None) -> list[dict[str, Any]]:
+    """`offer` keeps a deleted workspace with the plants deleted in the same act."""
     now = timezone.now()
     regions = with_restore_facts(Region.objects.trashed().filter(tenant=tenant)).order_by(
         "-deleted_at", "pk"
@@ -171,14 +179,16 @@ def deleted_plants(tenant: Tenant) -> list[dict[str, Any]]:
     for region in regions:
         name, number = _named(region)
         blocker = restore_blocker(region, now)
+        with_workspace = region.deleted_at == tenant.deleted_at
+        own_offer = None if with_workspace else keeping_offer(region)
         rows.append(
             {
                 "region_id": region.pk,
                 "name": name,
                 "number": number,
                 "deleted_at": region.deleted_at,
-                "until": purge_due_of(region),
-                "with_workspace": region.deleted_at == tenant.deleted_at,
+                "until": _restorable_until(region, offer if with_workspace else own_offer),
+                "kept": running_offer_text(own_offer) if own_offer else "",
                 "leaving": region.purge_started_at is not None,
                 "blocked": _refusal(DomainError(blocker)) if blocker else "",
             }
@@ -438,17 +448,20 @@ def deleted_workspace_page(
     request: HttpRequest, tenant: Tenant, *, site: PlatformAdminSite
 ) -> HttpResponse:
     leaving = tenant.purge_started_at is not None
+    offer = running_company_offer(tenant.pk, Region.objects.filter(tenant=tenant))
+    until = _restorable_until(tenant, offer)
     return site.workspace_response(
         request,
         "tenant",
         tenant.name,
         {
             "tenant": tenant,
-            "until": purge_due_of(tenant),
+            "until": until,
             "leaving": leaving,
             "restorable": not leaving and timezone.now() < purge_due_of(tenant),
+            "kept": running_offer_text(offer) if offer else "",
             "members": Membership.objects.filter(tenant=tenant).count(),
-            "plants": deleted_plants(tenant),
+            "plants": deleted_plants(tenant, offer),
         },
         template="tenant_deleted",
     )
@@ -475,7 +488,9 @@ def _record_row(entry: LogEntry, deletion: Deletion) -> dict[str, Any]:
         "score_days": deletion.live_score.days if deletion.live_score else 0,
         "do_not_call": deletion.do_not_call,
         "asked_by": deletion.asked_by,
-        "person": member_label(entry.user),
+        "person": (
+            member_label(entry.user) if requires_admin_mfa(entry.user) else _("The company itself")
+        ),
     }
 
 

@@ -8580,6 +8580,9 @@ msgstr "Kabul eden"
 msgid "Who asked"
 msgstr "Kim istedi"
 
+msgid "The company itself"
+msgstr "Firmanın kendisi"
+
 msgid "Who asked for it, and when?"
 msgstr "Kim, ne zaman istedi?"
 

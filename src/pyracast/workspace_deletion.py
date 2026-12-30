@@ -27,6 +27,7 @@ from pyracast.accounts.models import (
     WorkspaceAdminChange,
     WorkspaceInvitation,
     WorkspaceMemberRemoval,
+    active_workspace,
 )
 from pyracast.accounts.operations import log_workspace
 from pyracast.accounts.support import close
@@ -39,6 +40,7 @@ from pyracast.regions.models import Region, purge_due_of
 from pyracast.trash import (
     begin_purge,
     due_regions,
+    keep_for_offer,
     purge_regions,
     purgeable,
     put_in_bin,
@@ -60,8 +62,8 @@ def _operator(access: Platform) -> User:
     return operator
 
 
-def _end_visits(tenant_id: int, *, skip_locked: bool) -> None:
-    visits = SupportVisit.objects.select_for_update(skip_locked=skip_locked)
+def _end_visits(tenant_id: int) -> None:
+    visits = SupportVisit.objects.select_for_update()
     for visit in visits.filter(tenant_id=tenant_id, closed_at__isnull=True).order_by("pk"):
         close(visit, SupportClosing.REVOKED)
 
@@ -73,6 +75,10 @@ def _regions(tenant: Tenant) -> list[Region]:
         .filter(tenant=tenant)
         .order_by("pk")
     )
+
+
+def _together(tenant: Tenant, regions: Iterable[Region]) -> list[Region]:
+    return [region for region in regions if region.deleted_at == tenant.deleted_at]
 
 
 def running_company_offer(tenant_id: int, regions: Iterable[Region]) -> Offer | None:
@@ -87,7 +93,7 @@ def delete_workspace(access: Platform, tenant_id: int, *, asked_by: str = "") ->
     workspace at once; open invitations, feed tokens and support visits end for good."""
     with transaction.atomic():
         operator = _operator(access)
-        _end_visits(tenant_id, skip_locked=False)
+        _end_visits(tenant_id)
         tenant = Tenant.objects.select_for_update().get(pk=tenant_id)
         if tenant.deleted_at is not None:
             return False
@@ -106,9 +112,6 @@ def delete_workspace(access: Platform, tenant_id: int, *, asked_by: str = "") ->
             revoke_membership_feed_tokens(
                 membership, actor_id=operator.pk, now=now, reason="workspace_deleted"
             )
-        # One opened since the first look. One held now by a change waits for this workspace and
-        # is refused there.
-        _end_visits(tenant_id, skip_locked=True)
         log_workspace(operator, tenant, CHANGE, DELETED + asked_by)
         record_security_event(
             SecurityEvent.WORKSPACE_DELETED,
@@ -124,13 +127,17 @@ def restore_workspace(access: Platform, tenant_id: int) -> bool:
     with its own date. False when the workspace is not deleted."""
     with transaction.atomic():
         operator = _operator(access)
+        if Tenant.objects.filter(active_workspace(), pk=tenant_id).exists():
+            return False
+        # Those the deletion did not see; no new one opens while the workspace is deleted.
+        _end_visits(tenant_id)
         tenant = Tenant.objects.select_for_update().get(pk=tenant_id)
         if tenant.deleted_at is None:
             return False
         now = timezone.now()
         if tenant.purge_started_at is not None or now >= purge_due_of(tenant):
             raise DomainError(ErrorCode.TRASH_RETENTION_EXPIRED)
-        together = [row for row in _regions(tenant) if row.deleted_at == tenant.deleted_at]
+        together = _together(tenant, _regions(tenant))
         tenant.deleted_at = tenant.purge_not_before = None
         tenant.save(update_fields=("deleted_at", "purge_not_before"))
         for region in together:
@@ -228,6 +235,11 @@ def _purge_workspace(tenant_id: int, now: datetime) -> None:
         if tenant is None:
             return
         if tenant.purge_started_at is None:
+            regions = _regions(tenant)
+            if (offer := running_company_offer(tenant_id, regions)) is not None:
+                for kept in (tenant, *_together(tenant, regions)):
+                    keep_for_offer(kept, offer)
+                return
             entry = _deletion_entry(tenant)
             _begin_purge(
                 tenant,
