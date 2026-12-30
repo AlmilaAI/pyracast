@@ -935,3 +935,42 @@ def test_late_only_revision_is_classified_but_never_offered_for_copy_checks(
     assert provisional.status == "provisional_forecast"
     assert provisional.selected is None
     assert not provisional.alternatives
+
+
+def test_publication_at_delivery_midnight_is_outside_the_late_window(
+    series_reads: SeriesReads,
+) -> None:
+    day = local_day(-1)
+    _published_issue(series_reads, -1, finished=_local(-1, time(0)))
+    result = kgup_forecast_days(series_reads.plant, day, day, NOW, check_copies=True)[day]
+    assert result.status == "missing"
+    assert result.available_at is None
+    assert result.selected is None
+    assert not result.alternatives
+
+
+def test_pending_loss_cannot_make_an_incomplete_forecast_usable(
+    series_reads: SeriesReads, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    day = local_day(-1)
+    noon = _local(-1, time(12))
+    issue = _published_issue(series_reads, -1, missing_hour_energy=13)
+    assert issue.payloads
+    hourly = issue.payloads["60"]
+    hourly["intervals"][13]["complete"] = False
+    hourly["daylight"].update(complete=False, energy_mwh=None)
+    stored_again(issue, payloads=issue.payloads)
+
+    # The loss hides a different, complete hour. It cannot explain the missing total.
+    monkeypatch.setattr(timezone, "now", lambda: _local(-2, time(13)))
+    incident(
+        series_reads.system,
+        series_reads.plant,
+        noon,
+        noon + HOUR,
+        effect="reduced_capacity",
+        available_dc_mw=10,
+    )
+    result = kgup_forecast_days(series_reads.plant, day, day, NOW)[day]
+    assert result.status == "invalid_forecast"
+    assert result.forecast == {}

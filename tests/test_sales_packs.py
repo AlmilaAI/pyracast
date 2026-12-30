@@ -128,10 +128,12 @@ from tests.support.compared_month import (
     ComparedPlant,
     energies,
     planned_plant,
+    published,
     record_settlement_receipt,
 )
 from tests.support.domain import NOW, make_system
 from tests.support.incidents import incident as record_incident
+from tests.support.invariants import stored_again
 from tests.support.series_reads import HOUR, SeriesReads
 from tests.support.series_reads import series_reads_fixture as series_reads_fixture
 from tests.support.step_up import with_proof
@@ -2644,3 +2646,45 @@ def test_review_regressions_h1_h2_h7_l3_on_real_postgres(
     )
     assert isinstance(future_default, PackRefused)
     assert future_default.refusals[0].code == PackRefusalCode.HOLIDAY_CALENDAR_UNKNOWN
+
+
+@pytest.mark.django_db(transaction=True)
+def test_trial_without_plans_separates_unusable_forecasts_and_omits_plan_metrics(
+    series_reads: SeriesReads,
+) -> None:
+    fixture = planned_plant(series_reads)
+    plant = series_reads.plant
+    # The fixture has plans only for October.
+    for number in (1, 2, 3):
+        day = date(2026, 11, number)
+        fixture.measure(day, energies())
+        at = datetime.combine(day - timedelta(days=1), time(11), MARKET_ZONE)
+        issue = series_reads.issue(
+            (day - NOW.date()).days, slot_at=at, issued_at=at, power_mw=20, damage=number == 2
+        )
+        if number == 3:
+            stored_again(issue, diagnostics={"method": {"record_days": 13}})
+        published(issue)
+
+    trial = build_trial_pack(
+        Member(series_reads.system.member),
+        PackScope(plant.region.tenant_id, plant.pk),
+        TrialRequest(annual_price_tl=Decimal("84000"), month="2026-11"),
+        now=datetime(2026, 12, 20, tzinfo=UTC),
+    )
+    assert isinstance(trial, TrialPack)
+    assert trial.trial_run.paired_days == 1
+    assert trial.trial_run.paired_plan_hours == 0
+    assert trial.trial_run.missed_days == 29
+    assert {(hour.day.day, hour.left_out_reason) for hour in trial.hours if hour.day.day <= 3} == {
+        (1, None),
+        (2, "invalid_forecast"),
+        (3, "provisional_forecast"),
+    }
+
+    sheet = openpyxl.load_workbook(io.BytesIO(trial_pack_workbook(trial)))["Özet"]
+    summary = {key: value for key, value in sheet.iter_rows(min_row=2, values_only=True)}
+    assert summary["Ortalama saatlik hata, KGÜP tahmini (MWh)"] is not None
+    assert "KGÜP" not in summary
+    assert "KGÜP ile karşılaştırılan saat" not in summary
+    assert "Aynı saatlerde ortalama hata, KGÜP (MWh)" not in summary

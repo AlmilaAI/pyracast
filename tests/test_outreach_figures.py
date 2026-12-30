@@ -440,3 +440,19 @@ def test_the_table_names_no_method() -> None:
         "KGÜP",
         "Verinin okunduğu zaman",
     ]
+
+
+def test_mixed_workbook_labels_each_hour_with_its_own_forecast_source() -> None:
+    january = issued(date(2027, 1, 1), 31)
+    recalculated = [month(first) for first in firsts(7)]
+    figures = compare([*recalculated, january])
+    periods = shown_periods(figures.month, figures.longest)
+    table = comparison_table(PLANT, periods, NOW, public=False)
+    sheet = load_workbook(BytesIO(table))["Saatler"]
+    header, *rows = sheet.values
+    assert header[3] == "Tahmin (MWh)"
+    assert header[-1] == "Tahminin türü"
+    assert [row[-1] for row in rows] == [
+        *["Sonradan hesaplanan tahmin"] * sum(len(m.hours) for m in recalculated),
+        *["KGÜP tahmini"] * len(january.hours),
+    ]
