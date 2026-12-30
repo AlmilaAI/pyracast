@@ -6,7 +6,7 @@ import {
 } from "@/lib/imbalance";
 import { kupstDecimals, kupstRules } from "@/lib/kupst";
 import type { MarketMonth } from "@/lib/market-month";
-import { ruleOn } from "@/lib/market-rules";
+import { priceLimits, ruleOn, type PriceLimits } from "@/lib/market-rules";
 import { expected, type Energy } from "./input";
 
 export type Gap =
@@ -14,8 +14,11 @@ export type Gap =
     | "plan"
     | "output"
     | "ptf"
+    | "ptfRange"
     | "smf"
+    | "smfRange"
     | "direction"
+    | "ambiguousCeiling"
     | "rules"
     | "quarter";
 type Cost = { loss: Decimal; kupst: Decimal; combined: Decimal };
@@ -31,6 +34,7 @@ export type Hour = {
     unpublished: boolean;
     imbalanceProvisional: boolean;
     kupstProvisional: boolean;
+    hourlyKupst: Decimal | null;
     cost: Cost | null;
 };
 export type Summary = {
@@ -76,6 +80,17 @@ export function lira(sale: Decimal, plan: Decimal): [number, number, number] {
         : [s, p + d, all];
 }
 
+function limitsProvisional(limits: PriceLimits | undefined) {
+    return (
+        !!limits &&
+        [
+            limits.priceFloor,
+            limits.priceCeiling,
+            limits.balancingPriceCeiling,
+        ].some((rule) => rule.isFinal === false)
+    );
+}
+
 function hourRules(
     rules: MarketMonth["rules"],
     day: string,
@@ -85,11 +100,13 @@ function hourRules(
     if (ruleOn(rules, "balancing.quarterHour", day))
         return {
             gap: "quarter",
+            limits: undefined,
             imbalance: undefined,
             deviation: undefined,
             imbalanceProvisional: false,
             kupstProvisional: false,
         } as const;
+    const limits = priceLimits(rules, day);
     const threshold = ruleOn(rules, "kupst.manyFaults", day);
     const many =
         plant.kind === "licensed" &&
@@ -99,32 +116,75 @@ function hourRules(
     const imbalance = direction && imbalanceRules(rules, direction, day);
     const missing =
         !deviation ||
+        !limits ||
         (plant.kind === "licensed" && !threshold) ||
-        (direction
-            ? !imbalance
-            : !ruleOn(rules, "imbalance.formula", day) ||
-              !ruleOn(rules, "market.priceFloor", day) ||
-              !ruleOn(rules, "market.priceCeiling", day));
+        (direction ? !imbalance : !ruleOn(rules, "imbalance.formula", day));
     const imbalanceProvisional = imbalance
         ? Object.entries(imbalance).some(
               ([name, rule]) => name !== "groupLimit" && rule.isFinal === false,
           )
-        : [
-              "imbalance.formula",
-              "market.priceCeiling",
-              "market.priceFloor",
-          ].some((id) => ruleOn(rules, id, day)?.isFinal === false);
+        : ruleOn(rules, "imbalance.formula", day)?.isFinal === false ||
+          limitsProvisional(limits);
     const kupstProvisional =
         !!deviation &&
         ((plant.kind === "licensed" && threshold?.isFinal === false) ||
-            Object.values(deviation).some((rule) => rule.isFinal === false));
+            [
+                deviation.priceFloor,
+                deviation.tolerance,
+                deviation.coefficient,
+            ].some((rule) => rule.isFinal === false) ||
+            limitsProvisional(deviation.limits));
     return {
         gap: missing ? "rules" : null,
+        limits,
         imbalance,
         deviation,
         imbalanceProvisional,
         kupstProvisional,
     } as const;
+}
+
+function checkMarketPrices(
+    dayAheadPrice: string | null,
+    systemMarginalPrice: string | null,
+    direction: SystemDirection | null,
+    limits: PriceLimits | undefined,
+) {
+    const gaps: Gap[] = [];
+    const ptfDec = dayAheadPrice !== null ? new Decimal(dayAheadPrice) : null;
+    const smfDec =
+        systemMarginalPrice !== null ? new Decimal(systemMarginalPrice) : null;
+    let ptfBad = false;
+    let smfBad = false;
+    if (ptfDec === null) {
+        gaps.push("ptf");
+    } else if (
+        limits &&
+        (ptfDec.lt(limits.priceFloor.value) ||
+            ptfDec.gt(limits.priceCeiling.value))
+    ) {
+        ptfBad = true;
+        gaps.push("ptfRange");
+    }
+    if (smfDec === null) {
+        gaps.push("smf");
+    } else if (limits) {
+        const out =
+            smfDec.lt(limits.priceFloor.value) ||
+            smfDec.gt(limits.balancingPriceCeiling.value);
+        // DUY 109(1)(c): published balanced SMF equal to valid PTF may exceed DGP ceiling.
+        const balancedAtPtf =
+            direction === "balanced" &&
+            ptfDec !== null &&
+            !ptfBad &&
+            smfDec.eq(ptfDec);
+        if (out && !balancedAtPtf) {
+            smfBad = true;
+            gaps.push("smfRange");
+        }
+    }
+    if (!direction) gaps.push("direction");
+    return { gaps, ptfBad, smfBad };
 }
 
 function priceHour(
@@ -140,6 +200,7 @@ function priceHour(
     const [dayAheadPrice, systemMarginalPrice, direction] = market.rows[index]!;
     const {
         gap,
+        limits,
         imbalance,
         deviation,
         imbalanceProvisional,
@@ -149,38 +210,68 @@ function priceHour(
     if (soldMwh === null) gaps.push("sold");
     if (planMwh === null) gaps.push("plan");
     if (producedMwh === null) gaps.push("output");
-    const outside = (price: string | null) =>
-        price === null ||
-        (imbalance &&
-            (new Decimal(price).lt(imbalance.priceFloor.value) ||
-                new Decimal(price).gt(imbalance.priceCeiling.value)));
-    if (outside(dayAheadPrice)) gaps.push("ptf");
-    if (outside(systemMarginalPrice)) gaps.push("smf");
-    if (!direction) gaps.push("direction");
+    const priceCheck = checkMarketPrices(
+        dayAheadPrice,
+        systemMarginalPrice,
+        direction,
+        limits,
+    );
+    gaps.push(...priceCheck.gaps);
     if (gap) gaps.push(gap);
     const unpublished =
         unpublishedTail &&
         (dayAheadPrice === null ||
             systemMarginalPrice === null ||
             direction === null);
+    const hourlyKupst =
+        deviation &&
+        !gap &&
+        planMwh !== null &&
+        producedMwh !== null &&
+        dayAheadPrice !== null &&
+        systemMarginalPrice !== null &&
+        !priceCheck.ptfBad &&
+        !priceCheck.smfBad
+            ? kupstDecimals(
+                  { planMwh, producedMwh, dayAheadPrice, systemMarginalPrice },
+                  deviation,
+              ).amount
+            : null;
     let cost: Cost | null = null;
     if (
         !gaps.length &&
-        deviation &&
+        hourlyKupst !== null &&
         imbalance &&
-        soldMwh &&
-        planMwh &&
-        producedMwh &&
-        dayAheadPrice &&
-        systemMarginalPrice
+        soldMwh !== null &&
+        producedMwh !== null &&
+        dayAheadPrice !== null &&
+        systemMarginalPrice !== null &&
+        direction
     ) {
-        const common = { producedMwh, dayAheadPrice, systemMarginalPrice };
-        const loss = imbalanceDecimals(
-            { ...common, soldMwh, inGroup: false },
+        const imb = imbalanceDecimals(
+            {
+                soldMwh,
+                producedMwh,
+                dayAheadPrice,
+                systemMarginalPrice,
+                direction,
+                inGroup: false,
+            },
             imbalance,
-        ).netLoss;
-        const kupst = kupstDecimals({ ...common, planMwh }, deviation).amount;
-        cost = { loss, kupst, combined: loss.plus(kupst) };
+        );
+        if (imb.netLoss === null) {
+            gaps.push(
+                imb.pricingCase === "ambiguous_ceiling"
+                    ? "ambiguousCeiling"
+                    : "ptfRange",
+            );
+        } else {
+            cost = {
+                loss: imb.netLoss,
+                kupst: hourlyKupst,
+                combined: imb.netLoss.plus(hourlyKupst),
+            };
+        }
     }
     return {
         index,
@@ -192,6 +283,7 @@ function priceHour(
         direction,
         gaps,
         unpublished,
+        hourlyKupst,
         cost,
         imbalanceProvisional,
         kupstProvisional,

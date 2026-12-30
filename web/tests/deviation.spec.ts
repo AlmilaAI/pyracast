@@ -4,7 +4,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test } from "@playwright/test";
 import Decimal from "big.js";
-import { imbalanceDays } from "../src/features/public-site/instruments/day-range";
+import { hourlyDays } from "../src/features/public-site/instruments/day-range";
+import { imbalanceRequiredRuleIds } from "../src/lib/market-rules";
 import {
     labels,
     problem,
@@ -45,7 +46,9 @@ test("an earlier price decision cannot open unsupported hourly dates", () => {
             { ...book["market.priceCeiling"]![0], validFrom: "2024-07-01" },
         ] as const,
     };
-    expect(imbalanceDays(rules).start).toBe("2025-04-05");
+    expect(hourlyDays(rules, imbalanceRequiredRuleIds).start).toBe(
+        "2025-01-01",
+    );
 });
 
 const normal: Plant = { kind: "licensed", faults: 0 };
@@ -116,16 +119,21 @@ test("isolated register, month integrity, dates, freshness and rule-only updates
             servedAt: now.toISOString(),
         });
         expect(first.rows[719]).toEqual(["0", null, null]);
-        expect(
-            imbalanceRules(first.rules, "deficit", "2025-04-04"),
-        ).toBeUndefined();
+        for (const [day, cap] of [
+            ["04", 3000],
+            ["05", 3400],
+        ] as const)
+            expect(
+                imbalanceRules(first.rules, "balanced", "2025-04-" + day)
+                    ?.priceCeiling.value,
+            ).toBe(cap);
         seed.decisions.push({
             ...seed.decisions[0],
-            firstDay: "2024-07-01",
+            firstDay: "2025-04-10",
             isFinal: true,
             values: {
                 "market.priceFloor": ["0", "TL/MWh"],
-                "market.priceCeiling": ["3000", "TL/MWh"],
+                "market.priceCeiling": ["3600", "TL/MWh"],
             },
         });
         writeFileSync(
@@ -136,15 +144,13 @@ test("isolated register, month integrity, dates, freshness and rule-only updates
             }),
         );
         const changed: MarketMonth = await get().json();
-        expect(imbalanceDays(changed.rules).start).toBe("2025-01-01");
-        for (const [day, cap] of [
-            ["04", 3000],
-            ["05", 3400],
-        ] as const)
-            expect(
-                imbalanceRules(changed.rules, "balanced", "2025-04-" + day)
-                    ?.priceCeiling.value,
-            ).toBe(cap);
+        expect(hourlyDays(changed.rules, imbalanceRequiredRuleIds).start).toBe(
+            "2025-01-01",
+        );
+        expect(
+            imbalanceRules(changed.rules, "balanced", "2025-04-10")
+                ?.priceCeiling.value,
+        ).toBe(3600);
         for (const change of [
             { version: 2 },
             { month: "2025-03" },
@@ -448,7 +454,6 @@ test("rule status follows the applicable direction, plant, tier and settlement i
         return calculate({ ...sample, rules }, "2026-11-01", plant, new Map());
     };
     for (const code of [
-        "market.priceCeiling",
         "imbalance.k.deficit",
         "imbalance.l.deficit",
         "imbalance.lowPriceThreshold",
@@ -461,6 +466,30 @@ test("rule status follows the applicable direction, plant, tier and settlement i
             "Kural",
             "Dengesizlik hesabı kesinleşmedi",
         ]);
+    }
+    for (const code of [
+        "market.priceCeiling",
+        "market.balancingPriceCeiling",
+    ]) {
+        const m = market("2027-01");
+        const list = m.rules[code]!;
+        const result = calculate(
+            {
+                ...m,
+                rules: {
+                    ...m.rules,
+                    [code]: [
+                        { ...list[0], isFinal: false },
+                        ...list.slice(1).map((r) => ({ ...r, isFinal: false })),
+                    ],
+                },
+            },
+            "2027-01-01",
+            normal,
+            new Map([[0, ["2", "2", "1"]]]),
+        );
+        expect(result.imbalanceProvisional).toBe(true);
+        expect(result.kupstProvisional).toBe(true);
     }
     for (const code of [
         "kupst.coefficient.licensed",
@@ -482,4 +511,79 @@ test("rule status follows the applicable direction, plant, tier and settlement i
         "Kural",
         "15 dakikalık uzlaştırma",
     ]);
+});
+
+test("distinct 2027 ceilings enforce separate PTF/SMF limits and preserve hourly KÜPST on ambiguous ceiling", () => {
+    const stepped2027 = {
+        ...book,
+        "imbalance.formula": [
+            {
+                ...book["imbalance.formula"]![0],
+                validFrom: "2025-01-01",
+                validUntil: undefined,
+                formula: "stepped" as const,
+            },
+        ] as const,
+        "imbalance.lowPriceThreshold": [
+            {
+                ...book["imbalance.lowPriceThreshold"]![0],
+                validUntil: undefined,
+            },
+        ] as const,
+        "imbalance.lowPriceBase": [
+            { ...book["imbalance.lowPriceBase"]![0], validUntil: undefined },
+        ] as const,
+        "imbalance.ceilingStep": [
+            { ...book["imbalance.ceilingStep"]![0], validUntil: undefined },
+        ] as const,
+    };
+    const m: MarketMonth = {
+        ...market("2027-01"),
+        rules: stepped2027,
+        rows: Array<PriceRow>(744).fill(["4000", "4000", "deficit"]),
+    };
+    m.rows[0] = ["7500", "6000", "deficit"]; // ambiguous ceiling under stepped rules
+    m.rows[1] = ["6500", "6500", "balanced"]; // DUY 109(1)(c): balanced SMF=PTF above 6000 allowed
+    m.rows[2] = ["6500", "6500", "deficit"]; // non-balanced SMF > 6000 out of range
+    m.rows[3] = ["6500", "6500", null]; // missing direction stays a gap + SMF out of range
+    m.rows[4] = ["7501", "5000", "deficit"]; // PTF > 7500 out of range
+    const values = new Map<number, Energy>([
+        [0, ["8", "8", "7"]],
+        [1, ["8", "8", "7"]],
+        [2, ["8", "8", "7"]],
+        [3, ["8", "8", "7"]],
+        [4, ["8", "8", "7"]],
+    ]);
+    const result = calculate(m, "2027-01-01", normal, values);
+    expect(result.hours[0]!.gaps).toEqual(["ambiguousCeiling"]);
+    expect(result.hours[0]!.cost).toBeNull();
+    expect(result.hours[0]!.hourlyKupst?.toNumber()).toBeCloseTo(135, 6);
+    expect(result.hours[1]!.gaps).toEqual([]);
+    expect(result.hours[1]!.cost).not.toBeNull();
+    expect(result.hours[2]!.gaps).toEqual(["smfRange"]);
+    expect(result.hours[2]!.hourlyKupst).toBeNull();
+    expect(result.hours[3]!.gaps).toEqual(["smfRange", "direction"]);
+    expect(result.hours[4]!.gaps).toEqual(["ptfRange"]);
+    expect(result.summary.priced).toBe(1);
+    expect(result.highest).toHaveLength(1);
+    expect(result.highest[0]!.index).toBe(1);
+    const sheet = costSheet(result, "en");
+    expect(sheet.rows[0]!.slice(5)).toEqual([
+        null,
+        { kind: "number", value: 135, decimals: 2 },
+        null,
+        "Ceiling price rule unresolved",
+    ]);
+    // When every hour is unpriced, summary.cost is null (no total shown).
+    const allAmbiguous = calculate(
+        {
+            ...m,
+            rows: Array<PriceRow>(744).fill(["7500", "6000", "deficit"]),
+        },
+        "2027-01-01",
+        normal,
+        new Map([[0, ["8", "8", "7"]]]),
+    );
+    expect(allAmbiguous.summary.priced).toBe(0);
+    expect(allAmbiguous.summary.cost).toBeNull();
 });

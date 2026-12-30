@@ -1,7 +1,8 @@
 "use client";
+import { PriceSources } from "@/features/public-site/price-sources";
+import { priceMessage } from "@/lib/content/price-message";
 
 import { deviationPath } from "@/lib/deviation-metadata";
-import { useRef, useState } from "react";
 import { decimal, percent } from "@/lib/content/figures";
 import { formatDay } from "@/lib/format/time";
 import {
@@ -105,7 +106,7 @@ export function Stage(props: StageProps) {
                     selected={view.shown}
                     onSelect={(day) => act({ type: "ready", day })}
                 />
-                {view.yearDelta !== null && (
+                {view.showYears && (
                     <div className={styles.yearRow}>
                         <div role="group" aria-label="Mevzuat yılı">
                             {([2026, 2027] as const).map((year) => (
@@ -124,7 +125,7 @@ export function Stage(props: StageProps) {
                             ))}
                         </div>
                         <span data-diff={view.yearDelta ? "" : undefined}>
-                            {yearComparison(view)}
+                            {view.yearDelta !== null && yearComparison(view)}
                         </span>
                     </div>
                 )}
@@ -170,12 +171,11 @@ export function Stage(props: StageProps) {
 function useField(field: keyof View["texts"]) {
     const { view, act } = useCase();
     const problem = view.problems[field];
-    const { priceFloor, priceCeiling } = view.rules;
     return {
         value: view.texts[field],
         problem:
             problem === "priceOutOfRange"
-                ? `${decimal(priceFloor.value)} ile ${decimal(priceCeiling.value)} TL/MWh arasında bir fiyat girin.`
+                ? priceMessage(field, view.rules)
                 : problem === "negativePlan" || problem === "negativeProduction"
                   ? plants.problems[problem]
                   : problem && tr.problems[problem],
@@ -358,22 +358,17 @@ function Settings({ days, source, period }: StageProps) {
     const { kind, faults, inGroup } = plant;
     const threshold = ruleOn(book, "kupst.manyFaults", day);
     const highFaultRate = kupstRules(book, "licensed", true, day)?.coefficient;
-    const [typed, setTyped] = useState<string>();
-    const wanted = useRef("");
     const setPlant = (patch: Partial<Plant>) =>
         act({ type: "plant", plant: { ...plant, ...patch } });
     const problemOf = (day: string) =>
         dayProblem(day, days, (priced) => canPriceImbalance(book, priced));
     async function choose(chosen: string) {
-        wanted.current = chosen;
-        setTyped(chosen);
+        act({ type: "requestDay", day: chosen });
         if (problemOf(chosen)) return;
         const prices = await pricesOf(chosen);
-        if (wanted.current !== chosen) return;
         act({ type: "day", day: chosen, prices });
-        setTyped(undefined);
     }
-    const date = typed ?? day;
+    const date = view.requestedDay ?? day;
     const ptf = useField("dayAheadPrice");
     const smf = useField("systemMarginalPrice");
     const plan = useField("planMwh");
@@ -436,13 +431,13 @@ function Settings({ days, source, period }: StageProps) {
                         {...smf}
                     />
                 </div>
-                {equal && !stale && (
+                {equal && (
                     <Labelled label={tr.fields.direction}>
                         {(control) => (
                             <select
                                 {...control}
                                 name="direction"
-                                value={needsDirection ? "" : read.direction}
+                                value={needsDirection ? "" : view.direction}
                                 onChange={(event) =>
                                     act({
                                         type: "direction",
@@ -474,6 +469,9 @@ function Settings({ days, source, period }: StageProps) {
                     )}
                     <a href={source.url}>{source.title}</a>
                 </p>
+                {view.requestedDay === undefined && (
+                    <PriceSources limits={view.rules} />
+                )}
                 <Labelled label="Santral türü">
                     {(control) => (
                         <select

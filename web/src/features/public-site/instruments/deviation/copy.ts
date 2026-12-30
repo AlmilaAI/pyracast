@@ -129,8 +129,13 @@ export function gapLabel(gap: Gap, language: Language) {
         plan: tr ? "KGÜP yok" : "No KGÜP",
         output: tr ? "Üretim yok" : "No output",
         ptf: tr ? "PTF yayımlanmadı" : "PTF not published",
+        ptfRange: tr ? "PTF sınır dışı" : "PTF out of range",
         smf: tr ? "SMF yayımlanmadı" : "SMF not published",
+        smfRange: tr ? "SMF sınır dışı" : "SMF out of range",
         direction: tr ? "Sistem yönü yok" : "No system direction",
+        ambiguousCeiling: tr
+            ? "Tavan fiyat kuralı belirsiz"
+            : "Ceiling price rule unresolved",
         rules: tr ? "Kural eksik" : "Rule missing",
         quarter: tr ? "15 dakikalık dönem" : "Quarter-hour settlement",
     }[gap];

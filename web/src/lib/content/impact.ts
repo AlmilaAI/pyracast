@@ -110,13 +110,10 @@ export function ruleIdsOfArticle(
             }
             case "calc":
                 addText(block.title);
-                if (block.inputs.kind === "kupst") {
-                    for (const id of kupstCalculatorRuleIds) out.add(id);
-                } else {
-                    for (const id of imbalanceCalculatorRuleIds) {
-                        if (Object.hasOwn(ruleData.rules, id)) out.add(id);
-                    }
-                }
+                for (const id of block.inputs.kind === "kupst"
+                    ? kupstCalculatorRuleIds
+                    : imbalanceCalculatorRuleIds)
+                    if (Object.hasOwn(ruleData.rules, id)) out.add(id);
                 break;
             case "instrument":
                 for (const id of instrumentRules[block.name])

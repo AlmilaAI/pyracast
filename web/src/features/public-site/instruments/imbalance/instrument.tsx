@@ -5,12 +5,13 @@ import { canPriceImbalance } from "@/lib/imbalance";
 import { formatDay, formatShortDay, shiftDay } from "@/lib/format/time";
 import {
     gateRuleIds,
+    imbalanceRequiredRuleIds,
     imbalanceCalculatorRuleIds,
     kupstCalculatorRuleIds,
     type MarketRuleBook,
 } from "@/lib/market-rules";
 import type { InstrumentProps } from "@/features/public-site/guide-route";
-import { imbalanceDays, noon, sampleDay as preferredDay } from "../day-range";
+import { hourlyDays, noon, sampleDay as preferredDay } from "../day-range";
 import { deliveryGates } from "../gates";
 import type { PriceRow } from "../load-prices";
 import { marketHours, marketSample, type MarketHour } from "../market-days";
@@ -130,7 +131,7 @@ export default async function Instrument({
             examples={readyDays.filter(({ id }) =>
                 canPriceImbalance(rules, id),
             )}
-            days={imbalanceDays(rules)}
+            days={hourlyDays(rules, imbalanceRequiredRuleIds)}
             source={{ title, url }}
             period={`${formatDay("tr", period.from)} – ${formatDay("tr", period.through)}`}
             kgupPath={guide && kgupPath}

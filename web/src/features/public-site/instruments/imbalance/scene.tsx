@@ -162,16 +162,22 @@ export function Scene({
             <div className={styles.ground} aria-hidden="true">
                 {seller && priced && (
                     <>
-                        <Slope
-                            side="short"
-                            at={at(soldMwh * (1 - limit))}
-                            cost={(unit.short * whole) / moneyTop}
-                        />
-                        <Slope
-                            side="long"
-                            at={at(soldMwh / (1 - limit))}
-                            cost={(unit.long * (1 - limit) * whole) / moneyTop}
-                        />
+                        {unit.short !== null && (
+                            <Slope
+                                side="short"
+                                at={at(soldMwh * (1 - limit))}
+                                cost={(unit.short * whole) / moneyTop}
+                            />
+                        )}
+                        {unit.long !== null && (
+                            <Slope
+                                side="long"
+                                at={at(soldMwh / (1 - limit))}
+                                cost={
+                                    (unit.long * (1 - limit) * whole) / moneyTop
+                                }
+                            />
+                        )}
                     </>
                 )}
                 <div className={styles.scale}>

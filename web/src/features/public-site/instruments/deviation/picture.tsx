@@ -427,7 +427,7 @@ function HourFacts({
                         <small>TL/MWh</small>
                     </dd>
                 </div>
-                {hour.cost && (
+                {hour.cost ? (
                     <>
                         <div>
                             <dt>
@@ -457,6 +457,19 @@ function HourFacts({
                             </dd>
                         </div>
                     </>
+                ) : (
+                    hour.hourlyKupst && (
+                        <div>
+                            <dt>
+                                <i className={styles.plan} aria-hidden="true" />
+                                {t.kupst}
+                            </dt>
+                            <dd>
+                                {f2.format(kurus(hour.hourlyKupst))}{" "}
+                                <small>TL</small>
+                            </dd>
+                        </div>
+                    )
                 )}
             </dl>
             {!hour.cost && (

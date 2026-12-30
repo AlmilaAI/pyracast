@@ -98,6 +98,7 @@ export function costSheet(result: Result, language: Language): Sheet {
                     day,
                     clock,
                     energy,
+                    hourlyKupst,
                     cost,
                     gaps,
                     unpublished,
@@ -109,16 +110,30 @@ export function costSheet(result: Result, language: Language): Sheet {
                             ? null
                             : { kind: "number", value: Number(value) },
                     ),
-                    ...(["loss", "kupst", "combined"] as const).map(
-                        (key): SheetCell =>
-                            cost
-                                ? {
-                                      kind: "number",
-                                      value: cost[key].toNumber(),
-                                      decimals: 2,
-                                  }
-                                : null,
-                    ),
+                    cost
+                        ? {
+                              kind: "number",
+                              value: cost.loss.toNumber(),
+                              decimals: 2,
+                          }
+                        : null,
+                    cost || hourlyKupst
+                        ? {
+                              kind: "number",
+                              value: (cost
+                                  ? cost.kupst
+                                  : hourlyKupst!
+                              ).toNumber(),
+                              decimals: 2,
+                          }
+                        : null,
+                    cost
+                        ? {
+                              kind: "number",
+                              value: cost.combined.toNumber(),
+                              decimals: 2,
+                          }
+                        : null,
                     unpublished
                         ? t.unpublished
                         : gaps.map((key) => gapLabel(key, language)).join(", "),
