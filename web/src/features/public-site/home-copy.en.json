@@ -46,6 +46,7 @@
             "Upload hourly output in Excel or CSV: at least the last three weeks for the first forecast, three months or more to compare past days."
         ]
     ],
+    "portfolioContact": "Aggregator or portfolio",
     "future": "Our goal is autonomous operation.",
     "plans": [
         ["Wind", "Generation forecasts for wind farms."],

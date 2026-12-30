@@ -3,7 +3,9 @@ import path from "node:path";
 import { test, expect } from "./support/test";
 import { accessibilityViolations } from "./support/accessibility";
 import { languageCookieOf } from "./support/language-cookie";
+import { contactCopy } from "../src/features/public-site/contact-copy";
 import { legalCopy } from "../src/features/public-site/legal-copy";
+import { contactEmailMarkup, mailtoHref } from "../src/ui/contact-email";
 import { signUpPath } from "../src/lib/chosen-plant";
 import {
     clippingLabPath,
@@ -83,11 +85,11 @@ const pages = [
     {
         path: "/contact/",
         language: "en",
-        alternate: "/tr/contact/",
+        alternate: "/tr/iletisim/",
         title: "Contact",
     },
     {
-        path: "/tr/contact/",
+        path: "/tr/iletisim/",
         language: "tr",
         alternate: "/contact/",
         title: "İletişim",
@@ -297,7 +299,7 @@ test("public pages meet accessibility checks at mobile and desktop sizes", async
             "/tr/privacy/",
             "/terms/",
             "/data-processing/",
-            "/tr/contact/",
+            "/tr/iletisim/",
         ]) {
             await page.goto(path);
             const results = await accessibilityViolations(page);
@@ -386,7 +388,7 @@ test("search discovery contains only public canonical pages", async ({
             lastmod: legalCopy("en", "contact").updated,
         },
         {
-            loc: "https://pyracast.app/tr/contact/",
+            loc: "https://pyracast.app/tr/iletisim/",
             lastmod: legalCopy("tr", "contact").updated,
         },
         ...Object.values(marketPages).map(({ path, updated }) => ({
@@ -776,7 +778,7 @@ test("public footers link legal and EN discovery pages in both languages", async
                 ["Kullanım koşulları", "/tr/terms/"],
                 ["Gizlilik", "/tr/privacy/"],
                 ["Veri işleme", "/tr/data-processing/"],
-                ["İletişim", "/tr/contact/"],
+                ["İletişim", "/tr/iletisim/"],
             ],
         ],
     ] as const) {
@@ -1050,7 +1052,7 @@ test("responsive header switches cleanly at 1120px, polishes full-width mobile d
 
     // Mobile contact links (tel: & mailto:) meet >= 44px height across home and contact pages.
     await page.setViewportSize({ width: 390, height: 844 });
-    for (const route of ["/", "/tr/", "/contact/", "/tr/contact/"]) {
+    for (const route of ["/", "/tr/", "/contact/", "/tr/iletisim/"]) {
         await page.goto(route);
         const contactLinks = page.locator(
             'address a[href^="tel:"], address a[href^="mailto:"], footer a[href^="mailto:"], dl a[href^="tel:"], dl a[href^="mailto:"]',
@@ -1246,3 +1248,182 @@ for (const entry of pages) {
         expect(errors).toEqual([]);
     });
 }
+
+test("contact pages open with operator lead, six RFC 6068 mailto drafts, practices, legal anchors, and security.txt link", async ({
+    page,
+    request,
+}) => {
+    for (const [language, route, securityLabel] of [
+        ["tr", "/tr/iletisim/", "Güvenlik bildirimi (security.txt)"],
+        ["en", "/contact/", "Security reporting (security.txt)"],
+    ] as const) {
+        const copy = contactCopy[language];
+        const copyJson = JSON.stringify(copy);
+        expect(copyJson, language).not.toMatch(
+            /two-factor|sign-ins|solcast|open[\s-]?meteo|europe-west|\bişbu\b|ep[iİı]a[şs]/i,
+        );
+
+        const rawResponse = await request.get(route);
+        expect(rawResponse.status(), route).toBe(200);
+        const rawHtml = await rawResponse.text();
+        for (const draft of copy.drafts) {
+            const expectedHref = mailtoHref({
+                subject: draft.subject,
+                body: draft.body,
+            });
+            const htmlHref = expectedHref.replaceAll("&", "&amp;");
+            expect(rawHtml, `${language}:${draft.id}`).toContain(
+                `<!--email_off--><a href="${htmlHref}">${draft.action}</a><!--/email_off-->`,
+            );
+        }
+
+        for (const viewport of [
+            { width: 390, height: 844 },
+            { width: 1440, height: 900 },
+        ]) {
+            await page.setViewportSize(viewport);
+            const apiRequests: string[] = [];
+            const onRequest = (req: { url: () => string }) => {
+                if (new URL(req.url()).pathname.startsWith("/api/"))
+                    apiRequests.push(req.url());
+            };
+            page.on("request", onRequest);
+            await page.goto(route);
+            page.off("request", onRequest);
+
+            expect(apiRequests, route).toEqual([]);
+            await expect(page.locator("main form")).toHaveCount(0);
+            await expect(page.locator("main nav")).toHaveCount(0);
+            await expect(page.locator("#operator")).toBeVisible();
+            await expect(page.locator("#requests")).toBeVisible();
+            await expect(
+                page
+                    .locator("#requests")
+                    .getByRole("link", { name: securityLabel, exact: true }),
+            ).toHaveAttribute("href", "/.well-known/security.txt");
+            await expect(
+                page
+                    .locator("main address")
+                    .getByRole("link", { name: "info@pyracast.app" }),
+            ).toBeVisible();
+            expect(
+                await page.evaluate(
+                    () =>
+                        document.documentElement.scrollWidth <=
+                        window.innerWidth,
+                ),
+                `${route} overflow at ${viewport.width}px`,
+            ).toBe(true);
+
+            for (const draft of copy.drafts) {
+                const link = page
+                    .locator("main")
+                    .getByRole("link", { name: draft.action, exact: true });
+                await expect(link).toBeVisible();
+                const href = (await link.getAttribute("href"))!;
+                expect(href).toBe(
+                    mailtoHref({ subject: draft.subject, body: draft.body }),
+                );
+                expect(href).toMatch(/^mailto:info@pyracast\.app\?/u);
+                const rawQuery = href.slice(href.indexOf("?") + 1);
+                const pairs = rawQuery.split("&");
+                expect(pairs.map((p) => p.split("=")[0])).toEqual([
+                    "subject",
+                    "body",
+                ]);
+                expect(rawQuery).not.toContain("+");
+                const rawSubject = pairs[0]!.slice("subject=".length);
+                const rawBody = pairs[1]!.slice("body=".length);
+                expect(rawBody).toContain("%0D%0A");
+                expect(rawBody.replaceAll("%0D%0A", "")).not.toContain("%0A");
+                expect(decodeURIComponent(rawSubject)).toBe(draft.subject);
+                expect(decodeURIComponent(rawBody)).toBe(
+                    draft.body.replaceAll("\n", "\r\n"),
+                );
+
+                const box = (await link.boundingBox())!;
+                expect(
+                    box.height,
+                    `${route} ${draft.id} height at ${viewport.width}px`,
+                ).toBeGreaterThanOrEqual(44);
+                await link.focus();
+                await expect(link).toBeFocused();
+            }
+
+            for (const practice of copy.practices) {
+                await expect(
+                    page
+                        .locator("main dt")
+                        .getByText(practice.label, { exact: true }),
+                ).toBeVisible();
+            }
+            expect(
+                await accessibilityViolations(page),
+                `${route} a11y at ${viewport.width}px`,
+            ).toEqual([]);
+        }
+    }
+
+    // Legal terms link in Turkish points to the canonical /tr/iletisim/ route.
+    await page.goto("/tr/terms/");
+    await expect(
+        page.locator("#service").getByRole("link", {
+            name: "İletişim ve barındırma bilgileri",
+            exact: true,
+        }),
+    ).toHaveAttribute("href", "/tr/iletisim/");
+
+    // ContactEmail raw HTML markup escapes HTML characters and preserves Cloudflare exclusion.
+    expect(
+        contactEmailMarkup({
+            label: `A & <B> "C" 'D'`,
+            subject: "S",
+            body: "Line 1\nLine 2",
+        }),
+    ).toBe(
+        `<!--email_off--><a href="mailto:info@pyracast.app?subject=S&amp;body=Line%201%0D%0ALine%202">A &amp; &lt;B&gt; &quot;C&quot; &#39;D&#39;</a><!--/email_off-->`,
+    );
+});
+
+test("home requirements section links aggregators and portfolios to the same-language contact page", async ({
+    page,
+}) => {
+    for (const [home, label, target] of [
+        ["/tr/", "Toplayıcı veya portföy", "/tr/iletisim/"],
+        ["/", "Aggregator or portfolio", "/contact/"],
+    ] as const) {
+        for (const viewport of [
+            { width: 390, height: 844 },
+            { width: 1440, height: 900 },
+        ]) {
+            await page.setViewportSize(viewport);
+            await page.goto(home);
+            const link = page
+                .locator("main")
+                .getByRole("link", { name: label, exact: true });
+            await expect(link).toHaveCount(1);
+            await expect(link).toBeVisible();
+            await expect(link).toHaveAttribute("href", target);
+            const box = (await link.boundingBox())!;
+            expect(
+                box.height,
+                `${home} portfolio link at ${viewport.width}px`,
+            ).toBeGreaterThanOrEqual(44);
+            expect(
+                await page.evaluate(
+                    () =>
+                        document.documentElement.scrollWidth <=
+                        window.innerWidth,
+                ),
+                `${home} overflow at ${viewport.width}px`,
+            ).toBe(true);
+            await link.focus();
+            await expect(link).toBeFocused();
+        }
+        await page
+            .locator("main")
+            .getByRole("link", { name: label, exact: true })
+            .click();
+        await expect(page).toHaveURL(target);
+    }
+});

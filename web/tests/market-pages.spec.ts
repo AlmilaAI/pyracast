@@ -464,7 +464,8 @@ test("every link between public pages has a target", async ({ page }) => {
         if (
             pathname.startsWith("/app/") ||
             pathname.endsWith("/feed.xml") ||
-            pathname === "/samples/pyracast-ornek-tahmin.xlsx"
+            pathname === "/samples/pyracast-ornek-tahmin.xlsx" ||
+            pathname === "/.well-known/security.txt"
         )
             continue;
         // Published on the content branch; absent from the minimal main seed bundle.
@@ -854,7 +855,7 @@ test("SiteShell renders clean flat TR and EN navigation without dropdowns or men
         ["Nasıl çalışır", "/tr/#how"],
         ["Hesaplayıcılar", "/tr/hesapla/"],
         ["Rehberler", "/tr/rehber/"],
-        ["İletişim", "/tr/contact/"],
+        ["İletişim", "/tr/iletisim/"],
     ] as const) {
         await expect(
             desktopNav.getByRole("link", { name, exact: true }),
@@ -890,7 +891,7 @@ test("SiteShell marks only the open page with aria-current, keeps 44px desktop n
         { path: "/tr/hesapla/", activeHref: "/tr/hesapla/" },
         { path: "/tr/hesapla/kupst/", activeHref: null },
         { path: "/tr/rehber/kgup/", activeHref: null },
-        { path: "/tr/contact/", activeHref: "/tr/contact/" },
+        { path: "/tr/iletisim/", activeHref: "/tr/iletisim/" },
         { path: "/eu-15min/", activeHref: "/eu-15min/" },
         {
             path: "/how-we-measure-forecasts/",

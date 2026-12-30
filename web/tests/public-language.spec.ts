@@ -435,3 +435,45 @@ test("unpaired guides and calculators label the other-language home fallback and
         }
     }
 });
+
+test("explicit locale switches between /tr/iletisim/ and /contact/ override the opposite locale cookie", async ({
+    request,
+    page,
+    context,
+    baseURL,
+}) => {
+    expectLanguageRedirect(
+        await request.get("/tr/iletisim/?language=en&from=mail", {
+            headers: { ...turkishBrowser, Cookie: "pyracast_language=tr" },
+            maxRedirects: 0,
+        }),
+        "/contact/?from=mail",
+    );
+    expectLanguageRedirect(
+        await request.get("/contact/?language=tr&from=mail", {
+            headers: { ...englishBrowser, Cookie: "pyracast_language=en" },
+            maxRedirects: 0,
+        }),
+        "/tr/iletisim/?from=mail",
+    );
+
+    await context.addCookies([
+        { name: "pyracast_language", value: "en", url: baseURL! },
+    ]);
+    await page.goto("/tr/iletisim/");
+    await expect(page).toHaveURL("/tr/iletisim/");
+    await expect(page.locator("html")).toHaveAttribute("lang", "tr");
+    await page.locator('header a[hreflang="en"]:visible').click();
+    await expect(page).toHaveURL("/contact/");
+    await expect(page.locator("html")).toHaveAttribute("lang", "en");
+
+    await context.addCookies([
+        { name: "pyracast_language", value: "tr", url: baseURL! },
+    ]);
+    await page.goto("/contact/");
+    await expect(page).toHaveURL("/contact/");
+    await expect(page.locator("html")).toHaveAttribute("lang", "en");
+    await page.locator('header a[hreflang="tr"]:visible').click();
+    await expect(page).toHaveURL("/tr/iletisim/");
+    await expect(page.locator("html")).toHaveAttribute("lang", "tr");
+});

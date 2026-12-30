@@ -5,6 +5,7 @@ import { forecastFilePath } from "@/lib/forecast-file-metadata";
 import { methodologyPath } from "@/lib/methodology-metadata";
 import { timestampAlignmentPath } from "@/lib/timestamp-alignment-metadata";
 import { marketPages } from "@/lib/public-metadata";
+import { legacyTurkishContactPath, publicPagePath } from "@/lib/public-paths";
 import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { ZodError } from "zod";
@@ -32,7 +33,8 @@ const staticAppPaths = new Set<string>([
     "/tr/privacy/",
     "/tr/terms/",
     "/tr/data-processing/",
-    "/tr/contact/",
+    publicPagePath("tr", "contact"),
+    legacyTurkishContactPath,
     eu15Path,
     methodologyPath,
     timestampAlignmentPath,
@@ -253,7 +255,11 @@ export function buildContentBundle(
         const hash =
             hashIndex >= 0 ? link.href.slice(hashIndex + 1) : undefined;
         const target =
-            rawPath === legacyKupstPath ? kupstPath : rawPath || link.from;
+            rawPath === legacyKupstPath
+                ? kupstPath
+                : rawPath === legacyTurkishContactPath
+                  ? publicPagePath("tr", "contact")
+                  : rawPath || link.from;
         const knownMedia =
             target.startsWith("/content-media/") &&
             mediaFiles.has(target.slice("/content-media/".length));

@@ -49,6 +49,7 @@
             "Dağıtıma bağlıysanız sapma görevli tedarik şirketinin veya toplayıcının portföyünde hesaplanır. İletime bağlıysanız KGÜP’ü siz bildirirsiniz."
         ]
     ],
+    "portfolioContact": "Toplayıcı veya portföy",
     "future": "Hedefimiz otonom işletme.",
     "plans": [
         ["Rüzgâr", "Rüzgâr santralleri için üretim tahmini."],

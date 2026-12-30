@@ -56,6 +56,7 @@ type RawLegalDocument = {
 
 export type LegalContent = RawLegalDocument & {
     kind: LegalKind;
+    operator: PublicOperator;
 };
 
 // Optional public disclosures (fullAddress, phone, taxNumber, mersis, kep) stay omitted until configured.
@@ -124,9 +125,16 @@ export function legalCopy(
         kep: operatorDetails.kep,
         ...operatorOverride,
     };
+    const resolvedOperator: PublicOperator = {
+        ...operator,
+        address: hasValue(operator.fullAddress)
+            ? operator.fullAddress
+            : operator.address,
+    };
     const document = documents[language][kind];
     return {
         kind,
+        operator: resolvedOperator,
         title: withOperator(document.title, operator),
         intro: withOperator(document.intro, operator),
         updated: document.updated,

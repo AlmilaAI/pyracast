@@ -24,6 +24,80 @@
     text-decoration: underline;
     text-underline-offset: 3px;
 }
+.contactOpening {
+    max-width: 48rem;
+    margin-bottom: var(--space-10);
+}
+.contactLead {
+    padding: var(--space-5) var(--space-6);
+    border-left: 4px solid var(--amber);
+    border-radius: 4px;
+    background: var(--olive-100);
+}
+.contactLead p {
+    color: var(--ink);
+}
+.contactAddress {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-1) var(--space-6);
+    margin-top: var(--space-2);
+    font-style: normal;
+}
+.contactAddress a,
+.contactDraftAction a {
+    display: inline-flex;
+    align-items: center;
+    min-height: 44px;
+    color: var(--article-link);
+    text-decoration: underline;
+    text-underline-offset: 3px;
+}
+.contactDirectNote a {
+    color: var(--article-link);
+    text-decoration: underline;
+    text-underline-offset: 3px;
+}
+.contactSection {
+    margin-top: var(--space-10);
+}
+.contactSection h2 {
+    font-size: 1.35rem;
+    letter-spacing: -0.025em;
+    margin-bottom: var(--space-3);
+}
+.contactDirectNote {
+    font-size: 0.94rem;
+    margin-bottom: var(--space-5);
+}
+.contactDraftGrid {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: var(--space-5);
+}
+.contactDraftCard {
+    display: flex;
+    flex-direction: column;
+    border-top: 3px solid var(--teal-729);
+    padding-top: var(--space-4);
+}
+.contactDraftCard:nth-child(2) {
+    border-color: var(--amber);
+}
+.contactDraftCard h3 {
+    font-size: 1.15rem;
+    margin-bottom: var(--space-2);
+}
+.contactDraftCard p {
+    font-size: 0.94rem;
+}
+.contactDraftAction {
+    margin-top: auto;
+    padding-top: var(--space-3);
+}
+.contactDraftAction a {
+    font-weight: 600;
+}
 .legalFacts {
     margin: var(--space-4) 0 0;
     border-top: 1px solid var(--rule);
@@ -93,8 +167,13 @@
     overflow-wrap: anywhere;
 }
 @media (max-width: 760px) {
-    .legalSummary {
+    .legalSummary,
+    .contactLead {
         padding: var(--space-4) var(--space-5);
+    }
+    .contactDraftGrid {
+        grid-template-columns: 1fr;
+        gap: var(--space-6);
     }
 }
 @media (max-width: 680px) {

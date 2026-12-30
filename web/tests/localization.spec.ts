@@ -288,7 +288,7 @@ test("guest selection persists on reload and preserves the form while switching"
     ).toHaveAttribute("href", "/tr/data-processing/");
     await expect(
         page.getByRole("link", { name: "İletişim", exact: true }),
-    ).toHaveAttribute("href", "/tr/contact/");
+    ).toHaveAttribute("href", "/tr/iletisim/");
     await page.reload();
     await expect(
         page.getByRole("heading", { name: "Tekrar hoş geldiniz" }),
@@ -663,7 +663,7 @@ test("the signed-in app footer links all four legal pages in the active language
                 ["Kullanım koşulları", "/tr/terms/"],
                 ["Gizlilik", "/tr/privacy/"],
                 ["Veri işleme", "/tr/data-processing/"],
-                ["İletişim", "/tr/contact/"],
+                ["İletişim", "/tr/iletisim/"],
             ],
         ],
     ] as const) {
