@@ -118,12 +118,7 @@ def _dispatch(
         [CountryRun(source=run.source, starts_at=run.starts_at, next_ask_at=now)],
         ignore_conflicts=True,
     )
-    if (
-        not _missing(run)
-        .filter(next_ask_at__lte=now)
-        .update(next_ask_at=now + DISPATCH_RESERVATION)
-    ):
-        return 0
+    _missing(run).update(next_ask_at=now + DISPATCH_RESERVATION)
     actor.send(run.job)
     return 1
 

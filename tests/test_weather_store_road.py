@@ -651,15 +651,12 @@ def test_a_trial_takes_no_run_of_the_store_that_lacks_hours(
     due = scenario.clock.now
     WeatherFeed.objects.filter(pk=load.pk).update(no_data_count=20, next_trial_at=due)
 
-    def read(model: Model, point: Point, run: datetime, hours: int, _s: float) -> dict[str, Any]:
+    def read(model: Model, point: Point, run: datetime, hours: int) -> dict[str, Any]:
         payload: dict[str, Any] = stored_payload(model, point, run, hours)
-        payload["hourly"] = {
-            name: values if name == "time" else [None] * len(values)
-            for name, values in payload["hourly"].items()
-        }
+        payload["hourly"]["temperature_2m"][10] = None
         return payload
 
-    monkeypatch.setattr(fetch, "read_run_apart", read)
+    readers = read_by_one_reader(monkeypatch, read)
     if free_is_full:
         monkeypatch.setattr(
             capacity, "free_window_usage", lambda *_: (("hour", Decimal(5000), 5000),)
@@ -668,6 +665,7 @@ def test_a_trial_takes_no_run_of_the_store_that_lacks_hours(
     scenario.slice(load.pk)
 
     load.refresh_from_db()
+    assert readers == [[(Model.ICON_GLOBAL, midnight(ENTRY_START))]]
     assert (load.status, load.failures) == ("active", 0)
     if free_is_full:
         assert scenario.requests == []
