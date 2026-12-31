@@ -1099,17 +1099,17 @@
         "address": "Email address"
     },
     "EmailRefusal": {
-        "question": "Stop promotional and offer emails?",
-        "stopped": "These emails have stopped",
-        "receivedTitle": "Request recorded",
-        "unavailable": "This link does not work. Reply to the email and we stop writing to you.",
-        "noMoreTo": "We will not write to {address} again.",
-        "otherAddress": "This email came to me at another address",
-        "enterOwnAddress": "Enter the email address that received this message.",
+        "question": "No more commercial emails?",
+        "unavailable": "This link does not work. Reply to the email and we will not write again.",
+        "noMoreTo": "We will not send introductions or offers to {address}.",
+        "noMoreToChosen": "We will not send introductions or offers to the address you choose.",
+        "noMoreToTyped": "We will not send introductions or offers to the address you enter.",
+        "otherAddress": "It came to another address of mine",
         "addressLabel": "Your email address",
-        "receivedNote": "If this email was sent to {address}, we will no longer write to it about offers or introductions. If you mistyped it, reply to the email.",
-        "forecastGoesOn": "If you receive forecast emails, they go on.",
-        "confirm": "Yes, stop them"
+        "stopped": "Done. We will no longer send commercial emails to <whole>{address}</whole>.",
+        "asked": "You asked on {day}",
+        "forecastGoesOn": "Your forecast, report and account emails continue.",
+        "confirm": "Do not send them again"
     },
     "DbpNotice": {
         "requiredPlant": "About {mw} MW is out in this outage. Losses of 30 MW or more are entered on the Inside Information Platform (DBP) without delay, within 1 hour of arising at the latest, and updated there without delay on any change or end. Pyracast does not file this.",

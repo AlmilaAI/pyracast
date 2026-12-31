@@ -221,6 +221,8 @@ def _claim_state(
                     return None
                 now = timezone.now()
             elif not may_claim_background(now, BackgroundKind.FORECAST_UPDATE, row.pk):
+                row.dispatched_at = None
+                row.save(update_fields=("dispatched_at",))
                 return None
         token = take(row, ForecastUpdateStatus.RUNNING, now, LEASE)
         row.dispatched_at = None

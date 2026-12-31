@@ -100,6 +100,12 @@ def compose(
         )
 
 
+def can_be_refused(mail: OutreachMail) -> bool:
+    """Whether both forms of the stored mail hold the address that gets the token: the site may
+    have moved since it was planned."""
+    return all(refusal_address() in form for form in (mail.text, mail.html))
+
+
 def with_refusal_token(content: str, token: str) -> str:
     return content.replace(refusal_address(), f"{refusal_address()}#token={token}")
 

@@ -2,18 +2,17 @@ from datetime import date, datetime, time, timedelta
 from zoneinfo import ZoneInfo
 
 from pyracast.regions.zones import ISTANBUL_ZONE
+from pyracast.settlement_calendar import (
+    FIXED_HOLIDAYS,
+    holidays_entered,
+    is_settlement_workday,
+)
 
 ZONE = ZoneInfo(ISTANBUL_ZONE)
 TIME_TO_STOP = timedelta(minutes=5)
 WORKDAY_TIME = time(10, 0)
 # The worker that sends these mails also makes the morning forecast.
 MORNING_START, MORNING_END = time(8, 0), time(9, 45)
-# Month and day.
-FIXED_HOLIDAYS = frozenset({(1, 1), (4, 23), (5, 1), (5, 19), (7, 15), (8, 30), (10, 29)})
-# They move each year; a year is entered here by hand and the console asks for it in December.
-RELIGIOUS_HOLIDAYS = {
-    2027: frozenset({(3, 9), (3, 10), (3, 11), (5, 16), (5, 17), (5, 18), (5, 19)}),
-}
 
 
 def local(moment: datetime) -> datetime:
@@ -38,8 +37,10 @@ def soon(now: datetime) -> datetime:
 
 
 def is_workday(day: date) -> bool:
-    holidays = FIXED_HOLIDAYS | RELIGIOUS_HOLIDAYS.get(day.year, frozenset())
-    return day.weekday() < 5 and (day.month, day.day) not in holidays
+    if holidays_entered(day.year):
+        return is_settlement_workday(day)
+    # An offer that ends in such a year must not stop the console, which asks for the year.
+    return day.weekday() < 5 and (day.month, day.day) not in FIXED_HOLIDAYS
 
 
 def _workday(day: date, count: int, step: timedelta) -> date:
@@ -70,9 +71,9 @@ def last_day_from(day: date) -> date:
 
 
 def year_without_holidays(today: date) -> int | None:
-    """This year, or from 1 December the next one, if nobody has entered its religious holidays."""
-    year = (today + timedelta(days=31)).year
-    return None if year in RELIGIOUS_HOLIDAYS else year
+    """This year or the next, which offers reach, if its religious holidays are not entered."""
+    years = (today.year, today.year + 1)
+    return next((year for year in years if not holidays_entered(year)), None)
 
 
 def next_workday(now: datetime) -> datetime:

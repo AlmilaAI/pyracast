@@ -39,7 +39,9 @@
     {% if answered %}<details class="disclosure"{% if form.errors %} open{% endif %}><summary>{% translate "Change the answer" %}</summary>{% endif %}
     {% if invoice.invoice and not invoice.invoice.paid_on %}<p class="callout callout--warn">{% translate "An invoice stands for this offer. Cancel the invoice first." %} {% translate "An early end does not need that." %}</p>{% endif %}
     {% include "admin/workspace/field.html" with field=form.answer %}
-    {% if form.asks_who_refused %}<div class="refused-recipients">{% include "admin/workspace/field.html" with field=form.refused_recipients %}</div>{% endif %}
+    {% if form.asks_how %}<div class="refused-recipients">{% if form.asks_who_refused %}{% include "admin/workspace/field.html" with field=form.refused_recipients %}{% endif %}
+      {% include "admin/workspace/field.html" with field=form.refused_by %}
+      {% include "admin/workspace/field.html" with field=form.refused_at %}</div>{% endif %}
     <div class="offer-open-until">{% include "admin/workspace/field.html" with field=form.open_until %}</div>
     <fieldset class="group offer-early-end"><legend>{% translate "Early end" %}</legend>
       {% include "admin/workspace/field.html" with field=form.ended_on %}

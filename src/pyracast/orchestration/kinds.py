@@ -24,6 +24,7 @@ from pyracast.method_forecasts.access_probe import deliver_access_probe
 from pyracast.method_forecasts.background_admission import (
     admit_background_projection,
     admit_production_import,
+    country_run_pause,
     mark_background_served,
 )
 from pyracast.method_forecasts.forecast_update_runtime import deliver_forecast_update
@@ -197,7 +198,12 @@ CENTRE_RUN = JobKind(
     partial(deliver_centre_run, paid_meter=centre_run_meter),
     priority=80,
 )
-COUNTRY_RUN = JobKind("collect_country_run", BACKGROUND_QUEUE, deliver_country_run, priority=95)
+COUNTRY_RUN = JobKind(
+    "collect_country_run",
+    BACKGROUND_QUEUE,
+    partial(deliver_country_run, pause=country_run_pause),
+    priority=95,
+)
 STOP_JUDGEMENT = JobKind("judge_stops", "outages", deliver_stop_judgement, priority=55)
 OUTREACH_MAIL = JobKind("send_outreach_mail", "outreach", deliver_outreach_mail, priority=90)
 KINDS = (

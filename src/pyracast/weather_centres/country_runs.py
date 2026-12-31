@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, time, timedelta
 
 from django.db import close_old_connections
-from django.db.models import QuerySet
+from django.db.models import Max, QuerySet
 from django.utils import timezone
 from dramatiq import Actor
 
@@ -39,6 +39,8 @@ READ_SECONDS = 90.0
 FIRST_RETRY = timedelta(minutes=10)
 LONGEST_RETRY = timedelta(days=7)
 _SOURCES = {HOSTED_MODELS[source]: source for source in COUNTRY_SOURCES}
+# How long to rest since the last run was read, or None while other work goes first.
+type Pause = Callable[[datetime, Source], timedelta | None]
 
 
 def wanted_runs(now: datetime) -> list[Run]:
@@ -74,12 +76,15 @@ def older_runs(now: datetime) -> OlderRuns:
 
 
 def _next_run(now: datetime) -> tuple[Run, datetime | None] | None:
-    """The run whose turn it is, and when the last one was read."""
+    """The run whose turn it is, and when the last one was read or failed; none while one is on
+    its way to a worker."""
     wanted = wanted_runs(now)
     rows = CountryRun.objects.filter(starts_at__gte=wanted[-1].starts_at).values_list(
         "source", "starts_at", "next_ask_at", "read_at"
     )
     asked = {Run(Source(source), starts_at): (due, read) for source, starts_at, due, read in rows}
+    if any(due and due > now and read is None for due, read in asked.values()):
+        return None
     last = max((read for _, read in asked.values() if read), default=None)
     for run in wanted:
         if run not in asked or ((due := asked[run][0]) and due <= now):
@@ -92,11 +97,14 @@ def _resting(now: datetime) -> bool:
     return past_days_rest(now) or past_days_rest(now + QUIET_BEFORE)
 
 
-def dispatch_country_run(
-    actor: Actor[[int], None], *, now: datetime, pause: Callable[[datetime], timedelta | None]
-) -> int:
-    """Sends the next run to a worker. `pause` tells how long to rest since the last one, or None
-    while other work goes first. A failure stays here, as no forecast waits for these runs."""
+def _has_its_turn(run: Run, last: datetime | None, now: datetime, pause: Pause) -> bool:
+    if _resting(now) or (rest := pause(now, run.source)) is None:
+        return False
+    return last is None or now >= last + rest
+
+
+def dispatch_country_run(actor: Actor[[int], None], *, now: datetime, pause: Pause) -> int:
+    """Sends the next run to a worker. A failure stays here, as no forecast waits for these runs."""
     try:
         return _dispatch(actor, now, pause)
     except Exception as error:
@@ -105,20 +113,18 @@ def dispatch_country_run(
         return 0
 
 
-def _dispatch(
-    actor: Actor[[int], None], now: datetime, pause: Callable[[datetime], timedelta | None]
-) -> int:
+def _dispatch(actor: Actor[[int], None], now: datetime, pause: Pause) -> int:
     # The one question of a cycle in which the copy is whole.
-    if _resting(now) or (found := _next_run(now)) is None or (rest := pause(now)) is None:
+    if _resting(now) or (found := _next_run(now)) is None:
         return 0
     run, last = found
-    if (last is not None and now < last + rest) or queue_full(actor, logger):
+    if not _has_its_turn(run, last, now, pause) or queue_full(actor, logger):
         return 0
     CountryRun.objects.bulk_create(
         [CountryRun(source=run.source, starts_at=run.starts_at, next_ask_at=now)],
         ignore_conflicts=True,
     )
-    _missing(run).update(next_ask_at=now + DISPATCH_RESERVATION)
+    _missing(run).update(next_ask_at=now + DISPATCH_RESERVATION, read_at=None)
     actor.send(run.job)
     return 1
 
@@ -129,14 +135,18 @@ def _missing(run: Run) -> QuerySet[CountryRun]:
     )
 
 
-def deliver_country_run(job: int) -> None:
+def deliver_country_run(job: int, *, pause: Pause) -> None:
+    """Reads one run. What may go first is asked again here, as its message may have waited; a run
+    put off for that has not failed. A second message for a run that failed does nothing."""
     run = Run.of_job(job)
+    on_its_way = _missing(run).filter(read_at=None)
     with only_reading() as free:
         now = timezone.now()
-        if not free:
-            _missing(run).update(next_ask_at=now)
+        if not on_its_way.exists():
             return
-        if _resting(now) or not _missing(run).exists():
+        last = CountryRun.objects.aggregate(at=Max("read_at"))["at"]
+        if not free or not _has_its_turn(run, last, now, pause):
+            on_its_way.update(next_ask_at=now)
             return
         for road in COUNTRY_ROADS:
             try:
@@ -179,7 +189,8 @@ def _keep(run: Run, road: Road, answer: ReadRun) -> None:
 def _ask_later(run: Run) -> None:
     for row in _missing(run):
         wait = min(FIRST_RETRY * 4 ** min(row.failures, 6), LONGEST_RETRY)
-        _missing(run).update(failures=row.failures + 1, next_ask_at=timezone.now() + wait)
+        now = timezone.now()
+        _missing(run).update(failures=row.failures + 1, next_ask_at=now + wait, read_at=now)
 
 
 def _named(point: Point, items: Collection[HistoryItem]) -> dict[Run, HistoryItem]:

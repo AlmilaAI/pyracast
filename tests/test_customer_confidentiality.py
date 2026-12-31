@@ -732,6 +732,7 @@ CUSTOMER_FIELDS = {
     "job_id",
     "latest",
     "refused",
+    "refused_on",
     "review",
     "review_version",
     "stop_reason",

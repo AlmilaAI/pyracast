@@ -2196,7 +2196,12 @@ NOT_REFERENCES: Mapping[tuple[str, str, str], str] = {
         "api/email-refusals/",
         "POST",
         "body:/address",
-    ): "matches only recipients of the token's own mail and answers alike whether it stood there",
+    ): "refuses what its reader types; the answer is the same whether it stood on the mail",
+    (
+        "api/email-refusals/",
+        "POST",
+        "body:/choice",
+    ): "The place of an address among the visible recipients of the token's own mail.",
     ("api/email-refusals/preview/", "POST", "body:/token"): REFUSAL_CAPABILITY,
     **_noted(
         "api/proof-requests/",
@@ -4240,6 +4245,11 @@ class Comparison:
             ):
                 if key in manifest:
                     manifest[key] = [self.rank(target, pk) for pk in manifest[key]]
+            if clock := manifest.get("provisional_clock"):
+                clock["connection"] = self.rank(EpiasConnection, clock["connection"])
+                for key in ("suspect", "applied", "readings"):
+                    for span in clock.get(key, ()):
+                        span[2] = self.rank(EpiasSnapshot, span[2])
             for payload in (row["payloads"] or {}).values():
                 configuration = payload["configuration"]
                 configuration["id"] = self.rank(PlantConfiguration, configuration["id"])

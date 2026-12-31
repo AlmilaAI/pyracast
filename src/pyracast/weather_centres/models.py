@@ -93,6 +93,7 @@ class CountryRun(models.Model):
     road = models.CharField(max_length=6, blank=True, default="")
     # When the centre last changed one of the run's files.
     published_at = models.DateTimeField(null=True)
+    # Without content, when the last try failed; empty while the run is on its way to a worker.
     read_at = models.DateTimeField(null=True)
     downloaded_bytes = models.PositiveBigIntegerField(default=0)
     sha256 = models.CharField(max_length=64, blank=True, default="")

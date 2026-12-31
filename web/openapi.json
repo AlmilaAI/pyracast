@@ -15509,6 +15509,11 @@
                         "type": "string",
                         "maxLength": 128
                     },
+                    "choice": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "nullable": true
+                    },
                     "address": {
                         "oneOf": [
                             {
@@ -15529,15 +15534,19 @@
             "MailRefusalOutput": {
                 "type": "object",
                 "properties": {
-                    "address": {
-                        "type": "string",
-                        "nullable": true
+                    "addresses": {
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/components/schemas/ShownAddressOutput"
+                        }
                     },
-                    "refused": {
-                        "type": "boolean"
+                    "refused_on": {
+                        "type": "string",
+                        "format": "date",
+                        "nullable": true
                     }
                 },
-                "required": ["address", "refused"]
+                "required": ["addresses", "refused_on"]
             },
             "MailRefusalPreviewInput": {
                 "type": "object",
@@ -21491,6 +21500,18 @@
                     "mfa_required",
                     "username"
                 ]
+            },
+            "ShownAddressOutput": {
+                "type": "object",
+                "properties": {
+                    "choice": {
+                        "type": "integer"
+                    },
+                    "address": {
+                        "type": "string"
+                    }
+                },
+                "required": ["address", "choice"]
             },
             "SiteAttentionEnum": {
                 "enum": [

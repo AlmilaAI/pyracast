@@ -21,7 +21,8 @@ OUTREACH_MAIL: dict[str, Any] = {
         "name": "Alex",
         "phone": "0500",
         "address": "1 Street",
-        "registration_number": "1",
+        "trade_name": "Example Ltd",
+        "registration": "VKN 1234567890",
     },
     "sender_mailbox": "alex@post.example",
     "refusal_url": URL,
@@ -465,3 +466,20 @@ def test_the_whole_button_is_the_link_and_at_least_44_pixels_high() -> None:
     assert link.style["padding"] == "12px 22px"
     vertical = int(link.style["padding"].split()[0].removesuffix("px"))
     assert 2 * vertical + int(link.style["line-height"].removesuffix("px")) >= 44
+
+
+@pytest.mark.parametrize("name", ["outreach", "offer", "offer_reminder"])
+def test_every_commercial_mail_ends_with_the_way_to_say_no(name: str) -> None:
+    context = MAILS[f"mail/{name}.html"]
+    html = render_to_string(f"mail/{name}.html", context)
+    label = "Ticari e-posta almak istemiyorum"
+    button = html[html.index('class="mail-refusal"') :]
+    assert f">{label}</a></td>" in button
+    assert f'href="{URL}"' in button
+    # 12 px above and below a line of 20 px: at least 44 px high to tap.
+    assert "padding:12px 18px" in button
+    assert "line-height:20px" in button
+    assert "<p" not in button
+    assert ".mail-refusal { border-color: #a9b8c0 !important; }" in html
+    text = render_to_string(f"mail/{name}.txt", context)
+    assert text.rstrip().endswith(f"\n\n{label}:\n{URL}")
