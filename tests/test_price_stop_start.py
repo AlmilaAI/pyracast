@@ -3,6 +3,7 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from dataclasses import replace
 from datetime import date, datetime
+from decimal import Decimal
 from threading import Event
 from typing import Any
 
@@ -529,4 +530,139 @@ def test_a_stop_of_the_first_rule_stands_under_the_next_one(
     prices(FIRST, EVENING + 2 * HOUR, 2, **{"11": "4"})
     step(clock, EVENING + 2 * HOUR)
     newest = IncidentRevision.objects.get(incident=row, revision=2).snapshot[PRICE_CALL]
-    assert (newest["rule"], newest["basis"]) == ("price-stops-2", "learned limit")
+    assert (newest["rule"], newest["basis"]) == ("price-stops-3", "learned limit")
+
+
+def test_days_before_2027_keep_their_stops_and_forecasts_row_for_row(
+    clock: Clock, settings: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from pyracast.method_forecasts.forecast_update_scope import assess_plant_calls
+    from pyracast.method_forecasts.inputs import prepare
+    from pyracast.method_forecasts.retrospective import day_ahead_slot
+    from pyracast.method_forecasts.retrospective_freshness import SlotState, classify_slots
+    from pyracast.method_forecasts.retrospective_runtime import past_weather_site
+    from pyracast.openmeteo.access import Mode
+    from pyracast.plants.models import MethodIssue, MethodIssueOrigin, PlantMethodFacts
+    from pyracast.plants.present_version import PRESENT_VERSION
+    from tests.support.method_issues import capacity_of
+    from tests.support.retrospective import held_issue
+
+    settings.PYRACAST_PRICE_STOP_PAST = "all"
+    system, plant = site("before-2027")
+    # 04:00 on 1 January 2027 settles past days through 31 December 2026 inclusive.
+    new_year_morning = NEW_YEAR + 4 * HOUR
+    clock(new_year_morning)
+    # Include a 350 TL standing hour in Dec 2026: it must remain ignored before 2027.
+    for day in range(-7, 0):
+        prices(FIRST + day, NEW_YEAR + (day - 1) * DAY + 14 * HOUR, 1, **day_prices(h14="350"))
+    upload(system, plant, [meter(FIRST - 9, "4")])
+    upload(
+        system,
+        plant,
+        [meter(FIRST + day, "0", hour) for day in range(-7, 0) for hour in (*CHEAP, 14)],
+    )
+    with monkeypatch.context() as prior:
+        prior.setattr(price_stop_runtime, "RULE_VERSION", "price-stops-2")
+        enter_past_price_stops(new_year_morning)
+
+    facts = PlantMethodFacts.objects.create(
+        plant=plant,
+        revision=1,
+        altitude_m=0,
+        latitude=system.region.latitude,
+        longitude=system.region.longitude,
+        history_from=MONDAY.date(),
+        recorded_at=MONDAY,
+        actor=system.admin,
+        reason="Pre-2027 history",
+    )
+    capacity = capacity_of(plant)
+    assert plant.current_configuration is not None
+    basis = plant.current_configuration.measurement_basis
+    dec28, dec29 = date(2026, 12, 28), date(2026, 12, 29)
+    slot28 = day_ahead_slot(dec28)
+    prepared28 = prepare(
+        past_weather_site(plant, facts, capacity, slot28.slot_at, Mode.PAID, basis),
+        new_year_morning,
+        {},
+        meter_known_by=new_year_morning,
+        target_days=(dec28,),
+    )
+    held_issue(
+        facts,
+        day=dec28,
+        slot=slot28.slot_at,
+        origin=MethodIssueOrigin.RETROSPECTIVE,
+        inputs=prepared28.manifest,
+        issued_at=new_year_morning,
+        version=PRESENT_VERSION,
+    )
+    slot29 = day_ahead_slot(dec29)
+    prepared29 = prepare(
+        past_weather_site(plant, facts, capacity, slot29.slot_at, Mode.PAID, basis),
+        new_year_morning,
+        {},
+        target_days=(dec29,),
+    )
+    held_issue(
+        facts,
+        day=dec29,
+        slot=slot29.slot_at,
+        origin=MethodIssueOrigin.LIVE,
+        inputs=prepared29.manifest,
+        issued_at=slot29.slot_at + MINUTE,
+        cutoff_at=NEW_YEAR - 2 * DAY + 7 * HOUR,
+        version=PRESENT_VERSION,
+    )
+    assert classify_slots(plant, facts, capacity, (slot28,), new_year_morning)[0].state == (
+        SlotState.CURRENT
+    )
+    incidents_before = list(PlantIncident.objects.order_by("pk").values())
+    revisions_before = list(IncidentRevision.objects.order_by("pk").values())
+    issues_before = list(MethodIssue.objects.order_by("pk").values())
+    assert incidents_before
+    assert revisions_before
+    assert issues_before
+
+    # Re-running past stops under the new rule rewrites nothing and stales no pre-2027 forecast.
+    recheck = new_year_morning + HOUR
+    clock(recheck)
+    price_stop_past._settled.clear()
+    enter_past_price_stops(recheck)
+    assert plant.pk in price_stop_past._settled
+    assert list(PlantIncident.objects.order_by("pk").values()) == incidents_before
+    assert list(IncidentRevision.objects.order_by("pk").values()) == revisions_before
+    assert list(MethodIssue.objects.order_by("pk").values()) == issues_before
+    assert classify_slots(plant, facts, capacity, (slot28,), recheck)[0].state == SlotState.CURRENT
+    assert not assess_plant_calls(plant, recheck).due
+
+    # Advancing into 2027 learns 350 TL from Jan 1 while keeping every pre-2027 row untouched.
+    jan4 = NEW_YEAR + 3 * DAY + 4 * HOUR
+    clock(jan4)
+    for day in (0, 1, 2):
+        prices(FIRST + day, NEW_YEAR + (day - 1) * DAY + 14 * HOUR, 1, **day_prices(h14="350"))
+    upload(system, plant, [meter(FIRST, "0", hour) for hour in (*CHEAP, 14)])
+    price_stop_past._settled.clear()
+    enter_past_price_stops(jan4)
+    assert (
+        list(PlantIncident.objects.filter(starts_at__lt=NEW_YEAR).order_by("pk").values())
+        == incidents_before
+    )
+    assert (
+        list(
+            IncidentRevision.objects.filter(incident__starts_at__lt=NEW_YEAR)
+            .order_by("pk")
+            .values()
+        )
+        == revisions_before
+    )
+    assert list(MethodIssue.objects.order_by("pk").values()) == issues_before
+    assert classify_slots(plant, facts, capacity, (slot28,), jan4)[0].state == SlotState.CURRENT
+    assert stops(plant, 2) == [(10, 15)]
+    jan3_rev = IncidentRevision.objects.filter(
+        incident__plant=plant, incident__starts_at__gte=NEW_YEAR + 2 * DAY
+    ).get()
+    assert (
+        jan3_rev.snapshot[PRICE_CALL]["rule"],
+        Decimal(jan3_rev.snapshot[PRICE_CALL]["limit"]),
+    ) == ("price-stops-3", Decimal(350))

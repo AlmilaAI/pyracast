@@ -240,3 +240,32 @@ def test_the_starting_limit_belongs_to_the_spell_and_to_the_systems_own_mode() -
     assert decide(empty, Pay.MARKET, Auto(), BOUNDS).limit is None
     assert decide(empty, Pay.MARKET, Off(), BOUNDS, starts=True).reason == "off"
     assert decide(empty, Pay.MARKET, Limit(Decimal(0)), BOUNDS, starts=True).limit is None
+
+
+def test_learning_cap_rises_from_300_to_400_on_new_year_2027() -> None:
+    def on(day: date, price: str, value: float = 0.2, hour: int = 12) -> Reading:
+        return Reading(day, hour, Decimal(price), value, 10, 11)
+
+    rows = [
+        on(date(2026, 12, 26), "400.01", 1),
+        on(date(2026, 12, 28), "0"),
+        on(date(2026, 12, 29), "0"),
+        on(date(2026, 12, 30), "300"),
+        # In December 2026 readings above 300 are ignored, whether standing or running.
+        on(date(2026, 12, 31), "300.01", hour=11),
+        on(date(2026, 12, 31), "350", hour=12),
+        on(date(2026, 12, 31), "350", 1, hour=13),
+        on(date(2027, 1, 1), "350"),
+        on(date(2027, 1, 2), "400"),
+        on(date(2027, 1, 3), "400.01"),
+    ]
+    history = History(rows)
+
+    def fit(day: date) -> tuple[int, Decimal | None]:
+        evidence = history.through(day, date.min)
+        return evidence.count, decide(evidence, Pay.MARKET, Auto(), BOUNDS).limit
+
+    assert fit(date(2026, 12, 31)) == (3, Decimal(300))
+    assert fit(date(2027, 1, 1)) == (4, Decimal(350))
+    assert fit(date(2027, 1, 2)) == (5, Decimal(400))
+    assert fit(date(2027, 1, 3)) == (5, Decimal(400))

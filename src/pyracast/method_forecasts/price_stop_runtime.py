@@ -30,7 +30,7 @@ from pyracast.plants.regime import (
 from pyracast.regions.delivery import delivery_on_at
 
 from .price_stop_inputs import DAY, StaleSiteError, is_market_paid, midnight, prices
-from .price_stop_rule import HIGHEST_LIMIT, RULE_VERSION
+from .price_stop_rule import RULE_VERSION, highest_limit
 from .price_stops import Call, price_stop_calls
 from .runtime import lock_plant_for_forecast
 
@@ -205,7 +205,8 @@ def _newest_price(day: date) -> int | None:
     newest: int | None = rows.aggregate(newest=Max("pk"))["newest"]
     if newest is None:
         return None
-    if rows.filter(price__lte=HIGHEST_LIMIT).exists() or _standing(day).exists():
+    # Valid only while every automatic call is bounded by `highest_limit(day)`.
+    if rows.filter(price__lte=highest_limit(day)).exists() or _standing(day).exists():
         return newest
     return None
 

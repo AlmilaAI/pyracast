@@ -46,7 +46,7 @@ from pyracast.regions.models import LocationChangeStatus, RegionLocationChangeRe
 from pyracast.solar import sun_degrees
 
 from .clock_evidence import ClockMask, Sun, clock_mask
-from .price_stop_rule import HIGHEST_LIMIT, STARTS_ON, Bounds, Pay, Reading
+from .price_stop_rule import STARTS_ON, Bounds, Pay, Reading, highest_limit
 from .price_support import Support, match_support
 
 DAY = timedelta(days=1)
@@ -449,5 +449,5 @@ def readings(
         if ac is None:
             continue
         price = ptf[day].hours[local.hour].value if day in ptf and ptf[day].hours else None
-        sun = data.sun(local) if price is not None and price <= HIGHEST_LIMIT else 0.0
+        sun = data.sun(local) if price is not None and price <= highest_limit(day) else 0.0
         yield Reading(day, local.hour, price, row.energy_mwh, ac, sun)

@@ -668,3 +668,60 @@ def test_two_workers_enter_a_stop_once(clock: Clock, monkeypatch: pytest.MonkeyP
             job.result(timeout=60)
     assert stops(plant) == [(11, 12), (14, 15)]
     assert PlantIncident.objects.count() == IncidentRevision.objects.count() == 2
+
+
+def test_runtime_price_gate_follows_the_2027_cap(
+    clock: Clock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    system, plant = site("cap")
+    # MONDAY = 2026-12-14: offset 17 is 2026-12-31, offset 18 is 2027-01-01.
+    dec30 = MONDAY + 16 * DAY + timedelta(hours=14, minutes=5)
+    clock(dec30)
+    upload(system, plant, [meter(12, "5"), meter(14, "0"), meter(15, "0")])
+    for offset in (14, 15):
+        prices(offset, dec30, 1, **day_prices(h12="0"))
+
+    def refused(*_: object, **__: object) -> None:
+        raise AssertionError("no plant is read when all prices lie above the cap")
+
+    # 350 TL on 2026-12-31 lies above the 300 TL cap for 2026: nothing is read.
+    prices(17, dec30, 1, **day_prices("350"))
+    with monkeypatch.context() as guarded:
+        guarded.setattr(price_stop_runtime, "price_stop_calls", refused)
+        step(clock, dec30)
+    assert stops(plant, MONDAY + 17 * DAY) == []
+
+    # Readings on Dec 31 (350, ignored) and Jan 1 (350, learned) and Jan 2 (400, learned).
+    jan2 = MONDAY + 19 * DAY + timedelta(hours=14, minutes=5)
+    clock(jan2)
+    upload(system, plant, [meter(17, "0"), meter(18, "0")])
+    prices(18, jan2, 1, **day_prices(h12="350"))
+
+    # All prices at 400.01 TL on 2027-01-03 lie above the 400 TL cap: nothing is read.
+    prices(20, jan2, 1, **day_prices("400.01"))
+    with monkeypatch.context() as guarded:
+        guarded.setattr(price_stop_runtime, "price_stop_calls", refused)
+        step(clock, jan2)
+    assert stops(plant, MONDAY + 20 * DAY) == []
+
+    # A 2027 day whose lowest price is 350 TL (above 300, within 400) enters the learned stop.
+    prices(20, jan2 + HOUR, 2, **{"12": "350", "13": "400"})
+    step(clock, jan2 + HOUR)
+    assert stops(plant, MONDAY + 20 * DAY) == [(12, 13)]
+    rev = IncidentRevision.objects.order_by("-pk").first()
+    assert rev is not None
+    assert (rev.snapshot[PRICE_CALL]["rule"], Decimal(rev.snapshot[PRICE_CALL]["limit"])) == (
+        "price-stops-3",
+        Decimal(350),
+    )
+
+    jan3 = MONDAY + 20 * DAY + timedelta(hours=14, minutes=5)
+    clock(jan3)
+    upload(system, plant, [meter(19, "0")])
+    prices(19, jan3, 1, **day_prices(h12="400"))
+    prices(21, jan3, 1, **day_prices(h12="400", h13="400.01"))
+    step(clock, jan3)
+    assert stops(plant, MONDAY + 21 * DAY) == [(12, 13)]
+    rev2 = IncidentRevision.objects.order_by("-pk").first()
+    assert rev2 is not None
+    assert Decimal(rev2.snapshot[PRICE_CALL]["limit"]) == Decimal(400)

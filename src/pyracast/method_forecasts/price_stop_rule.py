@@ -7,15 +7,23 @@ from enum import StrEnum
 from math import isfinite
 
 # Kept with every stop the rule expects; any change of the rule changes this name.
-RULE_VERSION = "price-stops-2"
+RULE_VERSION = "price-stops-3"
 LAG = timedelta(days=2)
 # TL/MWh. Up to it a plant paid by the market is expected to stand before its own hours tell.
 STARTING_LIMIT = Decimal(100)
 # Days before it keep the stops that the learned limit alone gave them.
 STARTS_ON = date(2027, 1, 1)
-# TL/MWh. No limit is learned from dearer hours, so none is ever above it.
-HIGHEST_LIMIT = 300
+# TL/MWh. Readings above this cap are ignored, so no learned limit exceeds it
+# (grid fees rise to 273.62 TL/MWh on 1 January 2027).
+_PRIOR_HIGHEST_LIMIT = Decimal(300)
+_HIGHEST_LIMIT_FROM = date(2027, 1, 1)
+_HIGHEST_LIMIT = Decimal(400)
 RAN = "ran on last cheap date"
+
+
+def highest_limit(day: date) -> Decimal:
+    """The highest price, in TL/MWh, from which a limit is learned on readings of `day`."""
+    return _HIGHEST_LIMIT if day >= _HIGHEST_LIMIT_FROM else _PRIOR_HIGHEST_LIMIT
 
 
 class Basis(StrEnum):
@@ -131,7 +139,7 @@ class History:
         if self._first is None and row.mwh > 0:
             self._first = row.day
         self._latest = row.day
-        if not row.sun > 10 or row.price is None or not 0 <= row.price <= HIGHEST_LIMIT:
+        if not row.sun > 10 or row.price is None or not 0 <= row.price <= highest_limit(row.day):
             return
         sample = Sample(row.day, row.price, row.stood)
         # An hour that ran speaks against the starting limit from the first day on.

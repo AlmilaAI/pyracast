@@ -583,3 +583,48 @@ def test_partial_grid_output_closes_refused_zeros(
     assert alone.evidence.cheap_count == 0
     assert alone.evidence.last_output == MONDAY.date() + 3 * DAY
     assert alone.hours
+
+
+def test_reading_day_cap_rises_in_2027_and_firm_limit_above_cap_calls(
+    market: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    owner, plant = site("cap")
+    now = MONDAY + 25 * DAY
+    monkeypatch.setattr(timezone, "now", lambda: now)
+    # MONDAY = 2026-12-14: offset 17 is 2026-12-31, offset 18 is 2027-01-01.
+    upload(
+        owner,
+        plant,
+        [
+            meter(12, "5"),
+            meter(14, "0"),
+            meter(15, "0"),
+            meter(17, "0"),
+            meter(18, "0"),
+            meter(19, "0"),
+            meter(20, "0", 14),
+        ],
+    )
+    for offset, price in ((14, "0"), (15, "0"), (17, "350"), (18, "350")):
+        prices(offset, now, 1, **{str(h): price if h == 12 else "500" for h in range(24)})
+    # Delivery days: 19=Jan 2 (reads <= Dec 31), 20=Jan 3, 21=Jan 4, 22=Jan 5, 23=Jan 6.
+    prices(19, now, 1, **{str(h): {12: "400", 13: "350"}.get(h, "500") for h in range(24)})
+    prices(
+        20,
+        now,
+        1,
+        **{str(h): {12: "350", 13: "350.01", 14: "400.01"}.get(h, "500") for h in range(24)},
+    )
+    prices(21, now, 1, **{str(h): {12: "400", 13: "400.01"}.get(h, "500") for h in range(24)})
+    prices(22, now, 1, **{str(h): "400.01" if h == 12 else "500" for h in range(24)})
+    prices(23, now, 1, **{str(h): "420" for h in range(24)})
+
+    jan2, jan3, jan4, jan5 = calls(plant, [on(19), on(20), on(21), on(22)], as_of=now)
+    assert (jan2.decision.limit, hours(jan2)) == (Decimal(0), ())
+    assert (jan3.decision.limit, hours(jan3)) == (Decimal(350), (12,))
+    assert (jan4.decision.limit, hours(jan4)) == (Decimal(400), (12,))
+    assert (jan5.decision.limit, hours(jan5)) == (Decimal(400), ())
+
+    (firm,) = calls(plant, [on(23)], as_of=now, mode=Limit(Decimal(450)))
+    assert (firm.decision.limit, firm.decision.reason) == (Decimal(450), "firm limit")
+    assert hours(firm) == tuple(range(8, 18))
