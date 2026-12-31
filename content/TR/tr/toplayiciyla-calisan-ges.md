@@ -199,7 +199,7 @@ Tablodaki dengesizlik maliyeti net kayıptır. Açık için EPİAŞ'a ödediğin
 
 KÜPST için {example:pool.solarMw} güneş ile {example:pool.windMw} rüzgârın aynı toplulukta olduğunu düşünün. Tolerans {example:pool.weightedTolerance} olur. Rüzgâr o saat 2 MWh fazla verirse {example:pool.plan}'lik toplam planda sapma {example:pool.dev}'e iner. Bu sapma {example:pool.toleranceMwh} toleransın altında kalır, topluluğun KÜPST'si **0 TL** çıkar. Yine de 2 MWh net portföy açığı sürer. Rüzgâr da açık verirse portföy maliyeti tek santralin üstüne çıkabilir.
 
-Bu tutarlar karşılaştırma içindir, faturanıza yansıyanı sözleşmeniz belirler. Uç fiyatlı saatlerin 2027 tutarı [henüz kesinleşmedi](/tr/rehber/ges-2027-degisiklikleri/#dengesizlik-formulu). Şubatta gelecek ocak dökümünde bu saatleri ayrıca inceleyin.
+Bu tutarlar karşılaştırma içindir, faturanıza yansıyanı sözleşmeniz belirler. Uç fiyatlı saatlerin 2027 tutarı [henüz kesinleşmedi](/tr/rehber/ges-2027-degisiklikleri/#dengesizlik-formulu). Ocak ayının şubatta yayımlanan dökümünde bu saatleri ayrıca inceleyin.
 
 {% source rule="imbalance.k.deficit" /%}
 {% source rule="imbalance.groupLimit" /%}
@@ -224,7 +224,7 @@ Toplayıcı ilk KGÜP'ü teslimden bir gün önce (G−1) {rule:plan.firstNotice
 
 ## Arızada {rule:dbp.reportWindow@2027-01-01} içinde DBP bildirimi ve ceza sorumluluğu {% #dbp-sorumlulugu %}
 
-Arıza veya bakımla emre amade gücünüz değişirse bu, EPİAŞ Dâhilî Bilgi Platformunda (DBP) açıklanır. Eşik tesiste {rule:dbp.plantThreshold@2027-01-01}, portföyde {rule:dbp.portfolioThreshold@2027-01-01} ve üzeridir. Açıklama gecikmeden, kural olarak en geç **{rule:dbp.reportWindow@2027-01-01}** içinde yapılır; planlı bakım kesinleşince açıklanır. Gece ve tatil de buna dâhildir. Meşru menfaat şartları varsa açıklama geciktirilebilir. Sebep kalkınca bilgiyle birlikte geciktirme kararı ve gerekçesi de açıklanır; olay gerçekleşmezse açıklama yapılmayabilir.
+Arıza veya bakımla emre amade gücünüz değişirse bu, EPİAŞ Dâhilî Bilgi Platformunda (DBP) açıklanır. Eşik tesiste {rule:dbp.plantThreshold@2027-01-01}, portföyde {rule:dbp.portfolioThreshold@2027-01-01} ve üzeridir. Açıklama gecikmeden, kural olarak en geç **{rule:dbp.reportWindow@2027-01-01}** içinde yapılır; planlı bakımda süre karar kesinleşince başlar. Gece ve tatil de buna dâhildir. Meşru menfaat şartları varsa açıklama geciktirilebilir. Sebep kalkınca bilgiyle birlikte geciktirme kararı ve gerekçesi de açıklanır; olay gerçekleşmezse açıklama yapılmayabilir.
 
 Toplayıcı, portföyündeki tesisin DBP açıklamasını yapar. Siz de piyasa katılımcısıysanız dâhilî bilgiyi toplayıcıya **derhâl** bildirmek zorundasınız. Piyasa katılımcısı değilseniz arızayı kime, nasıl bildireceğinizi sözleşmeye yazdırın.
 

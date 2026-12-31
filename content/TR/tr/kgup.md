@@ -51,7 +51,7 @@ GÖP (Gün Öncesi Piyasası), yarının elektriğini bugünden alıp sattığı
 
 İkili anlaşmayla satıyorsanız iki taraf da saatlik miktarları bildirir; miktarlar tutmazsa bildirim geçersiz olur. Anlaşmanın teslim gününden önceki son iş günü saat {rule:market.bilateralNoticeClose} itibarıyla sistemde onaylı göründüğünü kontrol edin. Resmî tatiller bu günü öne çekebilir.
 
-TEİAŞ sistemleri nedeniyle frekans rezervi alımı 10:30'a kadar bitmezse GÖP ertelenebilir. Bu kural {from:market.dayAheadMaxDelay} tarihinden beri yürürlükte. Yeni saatler PYS'de duyurulur, plan sınırı değişmez.
+TEİAŞ sistemleri nedeniyle frekans rezervi alımı 10:30'a kadar bitmezse GÖP ertelenebilir. Bu kural {from:market.dayAheadMaxDelay} tarihinde yürürlüğe girdi. Yeni saatler PYS'de duyurulur, plan sınırı değişmez.
 
 24 saatlik tahmin sütununu ve örnek Excel dosyasını kendi şablonunuzda test etmek için [tahmin dosyası aracını](/tr/hesapla/tahmin-dosyasi/) açabilirsiniz.
 
@@ -79,9 +79,9 @@ DGP (Dengeleme Güç Piyasası), TEİAŞ'ın üretimle tüketimi gerçek zamanda
 
 ## Arıza kaçta DBP'de olmalı? {% #dbp %}
 
-EPİAŞ Dâhilî Bilgi Platformunda (DBP) açıklama yükümlülüğü {from:dbp.reportWindow} tarihinden beri yürürlükte. Arıza veya bakımla emre amade güç değişirse gecikmeden, kural olarak en geç {rule:dbp.reportWindow@2027-01-01} içinde açıklayın. Planlı bakımı kesinleşince bildirin. Süre olay anında başlar: **arıza 10:15'teyse en geç 11:15.** Sonradan olan değişiklikleri de gecikmeden güncelleyin.
+EPİAŞ Dâhilî Bilgi Platformunda (DBP) açıklama yükümlülüğü {from:dbp.reportWindow} tarihinde başladı. Arıza veya bakımla emre amade güç değişirse gecikmeden, kural olarak en geç {rule:dbp.reportWindow@2027-01-01} içinde açıklayın. Süre arızada olay anında, planlı bakımda karar kesinleşince başlar. **Arıza 10:15'teyse en geç 11:15.** Sonradan olan değişiklikleri de gecikmeden güncelleyin.
 
-- Emre amade güçte tesiste {rule:dbp.plantThreshold@2027-01-01}, portföyde {rule:dbp.portfolioThreshold@2027-01-01} ve üzeri henüz açıklanmamış değişimler bildirilir.
+- Emre amade güç tesiste {rule:dbp.plantThreshold@2027-01-01}, portföyde {rule:dbp.portfolioThreshold@2027-01-01} veya daha fazla değişiyorsa ve bunu henüz açıklamadıysanız bildirin.
 - Fiyatları önemli ölçüde etkileyebilecekse daha küçük değişimi de açıklayın.
 - YEK-G kapsamındaki tesiste arıza ve plansız bakım için de güç eşiği aranmaz.
 

@@ -91,7 +91,7 @@ examples:
     unit: "TL/MWh"
 ---
 
-Diyelim ki dağıtıma bağlı GES'inizde 10 yıllık YEKDEM bitti. Lisanssız kalırsanız Aralık 2026 fiyatıyla dağıtım bedelinden sonra elinize en fazla **{example:lu2NetHigh}** geçer. Ocak 2027 fiyatı [henüz yayımlanmadı](#2027-takibi).
+Diyelim ki dağıtıma bağlı GES'inizde 10 yıllık YEKDEM bitti. Lisanssız kalırsanız Aralık 2026 fiyatıyla dağıtım bedelinden sonra elinize en fazla **{example:lu2NetHigh}** geçer. Ocak 2027 fiyatı 31 Aralık 2026 itibarıyla [yayımlanmadı](#2027-takibi).
 
 Brüt satış tavanı, güncel güneş YEKDEM fiyatının {rule:unlicensed.afterTenYearsYekShare}'ı. Aralık 2026 fiyatıyla bu tavan {example:cap90}. O saatin Piyasa Takas Fiyatı (PTF) daha düşükse elektriği PTF'den satarsınız.
 
