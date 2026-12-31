@@ -12,10 +12,11 @@ from django.utils import timezone
 from pyracast.epias import TIMEZONE
 from pyracast.errors import ForbiddenError
 from pyracast.hosted_weather.plan import SINGLE_RUNS_FROM
-from pyracast.metering.collection_models import MeterSubscription
+from pyracast.metering.collection_models import MeterRequirement, MeterSubscription
 from pyracast.metering.models import EpiasCollectionJob
 from pyracast.metering.official_schedule_policy import first_plan_day
 from pyracast.metering.scheduler import follow_the_first_past_day
+from pyracast.metering.subscriptions import read_from
 from pyracast.method_forecasts import operator, retrospective_runtime
 from pyracast.method_forecasts.history_loading import history_loading
 from pyracast.method_forecasts.models import RetrospectiveUnit
@@ -223,7 +224,12 @@ def test_an_earlier_first_day_asks_every_meter_for_the_months_before(
         follow_the_first_past_day(site.now)
     assert set(settled.values_list("target_date", flat=True)) == months | {date(2025, 11, 1)}
     floors = MeterSubscription.objects.filter(source_kind="settlement_injection")
-    assert floors.get().entry_floor_day == date(2025, 11, 1)
+    floor = floors.get()
+    assert floor.entry_floor_day == date(2025, 11, 1)
+    # Another worker that saw the feed before it was extended finds nothing left to ask for.
+    asked = MeterRequirement.objects.count()
+    read_from(date(2025, 11, 1), floor.collection_id, site.now)
+    assert MeterRequirement.objects.count() == asked
 
 
 @pytest.fixture

@@ -549,6 +549,10 @@ msgstr "Yaklaşık %(day)s."
 msgid "About %(days)s days to finish"
 msgstr "Tamamlanmasına yaklaşık %(days)s gün kaldı"
 
+#, python-format
+msgid "About %(duration)s"
+msgstr "Yaklaşık %(duration)s"
+
 msgid "About %(duration)s left"
 msgstr "Yaklaşık %(duration)s kaldı"
 
@@ -1127,6 +1131,9 @@ msgctxt "calculation count"
 msgid "Calculated"
 msgstr "Hesaplanan"
 
+msgid "Calculated from"
+msgstr "Hesaplanan ilk gün"
+
 msgid "Calculating"
 msgstr "Hesaplanıyor"
 
@@ -1135,6 +1142,9 @@ msgstr "Hesaplama hatası"
 
 msgid "Calculation progress"
 msgstr "Hesaplama ilerlemesi"
+
+msgid "Calculation time"
+msgstr "Hesaplama süresi"
 
 msgid "Can be restored until"
 msgstr "Geri yükleme için son tarih"
@@ -1351,6 +1361,10 @@ msgstr "%(day)s gününden sonraki bir günü seçin."
 
 msgid "Choose a day between %(first)s and %(last)s."
 msgstr "%(first)s ile %(last)s arasında bir gün seçin."
+
+#, python-format
+msgid "Choose a day from %(first)s to today."
+msgstr "%(first)s ile bugün arasında bir gün seçin."
 
 msgid "Choose a day from today to six months ahead."
 msgstr "Bugünden altı ay sonrasına kadar bir gün seçin."
@@ -1804,6 +1818,12 @@ msgstr "Gün"
 
 msgid "Day-ahead price ceiling (PTF)"
 msgstr "Gün öncesi tavan fiyatı (PTF)"
+
+msgid "Days added"
+msgstr "Eklenecek gün"
+
+msgid "Days no longer calculated"
+msgstr "Artık hesaplanmayacak gün"
 
 msgid ""
 "Days of these plants are missing until EPİAŞ gives an answer that can be "
@@ -2687,6 +2707,9 @@ msgstr "İlk gün"
 
 msgid "First day moved"
 msgstr "İlk gün değişikliği"
+
+msgid "First day saved."
+msgstr "İlk gün kaydedildi."
 
 #, python-format
 msgid "First day without an error cost: %(day)s"
@@ -3986,6 +4009,9 @@ msgstr "Hiç kaydedilmedi"
 msgid "New email"
 msgstr "Yeni e-posta"
 
+msgid "New first day"
+msgstr "Yeni ilk gün"
+
 msgid "New role of %(member)s: Member"
 msgstr "%(member)s için yeni rol: Üye"
 
@@ -5016,6 +5042,9 @@ msgstr "Geçiş anahtarı kaldırıldı."
 msgid "Passkeys"
 msgstr "Geçiş anahtarları"
 
+msgid "Past days"
+msgstr "Geçmiş günler"
+
 msgid ""
 "Past days and satellite light wait; forecasts have only the public store "
 "left. Settings shows whether they have new weather. Check the payment or the"
@@ -5363,6 +5392,9 @@ msgstr "Hazır tahmin geçmişinin kullanımı askıya alındı"
 
 msgid "Preparing"
 msgstr "Hazırlanıyor"
+
+msgid "Preview"
+msgstr "Önizle"
 
 msgid "Previous"
 msgstr "Önceki"
@@ -7035,6 +7067,9 @@ msgstr "Bitiş başlangıçtan sonra ve en çok üç yıl içinde olmalı."
 msgid "The figures changed after you opened this page. Look at them again."
 msgstr "Siz bu sayfayı açtıktan sonra rakamlar değişti. Yeniden bakın."
 
+msgid "The first day was changed meanwhile. Review it and try again."
+msgstr "İlk gün bu arada değişti. Kontrol edip yeniden deneyin."
+
 msgid "The first forecast is not settled yet."
 msgstr "İlk tahmin henüz kesinleşmedi."
 
@@ -7897,6 +7932,9 @@ msgstr ""
 msgid "This incident is already resolved."
 msgstr "Bu sorun zaten çözüldü."
 
+msgid "This is already the first day."
+msgstr "İlk gün zaten bu."
+
 msgid "This is intended."
 msgstr "Bunu bilerek yapıyorum."
 
@@ -8676,6 +8714,9 @@ msgstr "Hava verisi kimlik bilgisi reddedildi"
 
 msgid "Weather data for this location is still arriving"
 msgstr "Bu konumun hava verisi henüz geliyor"
+
+msgid "Weather data from"
+msgstr "Hava durumu verisinin ilk günü"
 
 msgid ""
 "Weather data late on %(count)s mornings in the last 14 days (last: %(day)s):"
