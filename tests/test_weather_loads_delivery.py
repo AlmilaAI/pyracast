@@ -108,8 +108,7 @@ def test_weather_delivery_buys_recent_keys_first(
 @pytest.mark.parametrize("paid", [True, False])
 def test_no_road_is_asked_with_a_pause(weather: WeatherScenario, paid: bool) -> None:
     missing = {
-        WeatherKey(Model.ICON_GLOBAL, midnight(date(2026, 4, 1 + day)), "fixed_24h")
-        for day in range(3)
+        WeatherKey(model, midnight(date(2026, 4, 1)), "fixed_24h") for model in MIDNIGHT_MODELS
     }
     load = new_load(weather, missing_keys(weather, missing, first=date(2026, 4, 1)))
     WeatherService.objects.filter(mode="paid").update(in_use=paid)

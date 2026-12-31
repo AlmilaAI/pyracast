@@ -23,7 +23,15 @@ its first live one.
 2. **Reading:** the store lane of [new history](hosted-weather.md) takes these runs like those of
    the public store, which still gives ground and grid heights. They cost no call and go on while
    the free host is closed or failing. A run that the copy lacks is asked from the free host.
-3. **WeatherNext's archive:** its runs go first, into `WeatherNextBox`, but never between 08:20
+3. **What the free host still gives:** older ICON and GFS runs one by one, and the days before
+   April 2026 at a fixed lead. Of these one call asks up to `DAYS_A_REQUEST` that follow one
+   another and is counted once; each day is judged and stored alone. After a failure each day
+   is asked alone. A wrong answer for several days (refused, short, of another form) decides
+   nothing: each of them is asked alone at once.
+4. **What past days wait for:** the plant's whole weather history, but not the runs that wait for
+   the checks of this morning (`past_days_may_begin`): no day before today reads them. This is
+   judged anew each time, since tomorrow a past day may read a run that is still missing.
+5. **WeatherNext's archive:** its runs go first, into `WeatherNextBox`, but never between 08:20
    and 15:30 Istanbul time, nor while a past day is due or calculated or a live run is on its
    way; ECMWF's use that time. No forecast reads them until `PYRACAST_WEATHERNEXT_PAST` is `read`
    and all are held. Then their points are cut from the boxes, live forecasts learn from them,

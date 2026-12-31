@@ -1,20 +1,24 @@
+from collections.abc import Callable
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from threading import Event, Thread
+from typing import Any
 
 import httpx
 import pytest
 
 from pyracast.openmeteo.access import access_for
 from pyracast.openmeteo.client import KeptConnections, OpenMeteoError, open_client
-from pyracast.openmeteo.fetch import fetch_by_lead, fetch_run
+from pyracast.openmeteo.fetch import fetch_by_lead, fetch_days_by_lead, fetch_run
 from pyracast.openmeteo.series import (
     HourWindow,
     Model,
     ModelSeries,
     Point,
     Variable,
+    stamp,
 )
 from tests.support.openmeteo import (
     HISTORY_END,
@@ -112,6 +116,101 @@ def test_previous_run_values_drop_the_lead_suffix_but_keep_the_lead_and_missing_
         Variable.CLOUD_COVER_MID,
         Variable.CLOUD_COVER_HIGH,
     }
+
+
+FIRST_DAY = datetime(2026, 1, 5, tzinfo=UTC)
+DAYS = [
+    HourWindow(FIRST_DAY + timedelta(days=at), FIRST_DAY + timedelta(days=at + 1))
+    for at in range(14)
+]
+
+
+def _by_the_hour(change: Callable[[dict[str, Any]], None] = lambda _: None) -> httpx.MockTransport:
+    """Any stretch of hours, each with values of its own; one hour lacks its wind."""
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        params = request.url.params
+        first = datetime.fromisoformat(params["start_hour"]).replace(tzinfo=UTC)
+        last = datetime.fromisoformat(params["end_hour"]).replace(tzinfo=UTC)
+        ends = [first + timedelta(hours=at) for at in range((last - first).days * 24 + 24)]
+        hours = [(end - FIRST_DAY) // timedelta(hours=1) for end in ends]
+        reply: dict[str, Any] = {
+            "latitude": 39.0,
+            "longitude": 35.0,
+            "elevation": 1000.0,
+            "utc_offset_seconds": 0,
+            "hourly": {"time": [stamp(end) for end in ends]}
+            | {
+                f"{variable}_previous_day1": [
+                    None if (variable, hour) == (Variable.WIND_SPEED_10M, 30) else hour / 7 + at
+                    for hour in hours
+                ]
+                for at, variable in enumerate(Variable)
+            },
+            "hourly_units": {"time": "iso8601"}
+            | {f"{variable}_previous_day1": variable.unit for variable in Variable},
+        }
+        change(reply)
+        return httpx.Response(200, json=reply)
+
+    return httpx.MockTransport(answer)
+
+
+def _days(transport: httpx.BaseTransport) -> list[ModelSeries | OpenMeteoError]:
+    access = access_for("", production=False)
+    return fetch_days_by_lead(
+        access, Model.GFS_GLOBAL, POINT, DAYS, 1, now=clock, transport=transport
+    )
+
+
+def test_each_day_of_one_request_has_the_answer_it_would_get_alone() -> None:
+    access, transport = access_for("", production=False), _by_the_hour()
+    together = _days(transport)
+    alone = [
+        fetch_by_lead(access, Model.GFS_GLOBAL, POINT, day, 1, now=clock, transport=transport)
+        for day in DAYS
+    ]
+    share = pytest.approx(1 / 14)
+    for one, other in zip(together, alone, strict=True):
+        assert isinstance(one, ModelSeries)
+        (record,), (own,) = one.requests, other.requests
+        assert record.call_weight == share
+        assert replace(record, call_weight=own.call_weight) == own
+        assert replace(one, requests=other.requests) == other
+    assert [len(day.missing) for day in alone] == [0, 1] + [0] * 12
+
+
+def test_a_damaged_day_spoils_no_other_and_a_damaged_answer_all() -> None:
+    def no_number(reply: dict[str, Any]) -> None:
+        reply["hourly"]["temperature_2m_previous_day1"][50] = "warm"
+
+    def one_day_only(reply: dict[str, Any]) -> None:
+        column = reply["hourly"]["temperature_2m_previous_day1"]
+        reply["hourly"]["temperature_2m_previous_day1"] = column[:24]
+
+    def no_table(reply: dict[str, Any]) -> None:
+        reply["hourly"] = None
+
+    def codes(change: Callable[[dict[str, Any]], None]) -> list[str]:
+        answers = _days(_by_the_hour(change))
+        return [answer.code if isinstance(answer, OpenMeteoError) else "" for answer in answers]
+
+    invalid = "invalid_provider_schema"
+    assert codes(no_number) == ["", "", invalid, *[""] * 11]
+    assert codes(one_day_only) == [invalid] * 14
+    assert codes(no_table) == [invalid] * 14
+
+
+def test_one_request_asks_only_for_days_that_follow_one_another() -> None:
+    with pytest.raises(ValueError, match="follow one another"):
+        fetch_days_by_lead(
+            access_for("", production=False),
+            Model.GFS_GLOBAL,
+            POINT,
+            [DAYS[0], DAYS[2]],
+            1,
+            now=clock,
+        )
 
 
 def test_an_empty_fixed_lead_response_uses_the_requested_column_suffix() -> None:

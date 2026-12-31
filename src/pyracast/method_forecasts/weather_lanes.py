@@ -1,4 +1,4 @@
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -8,7 +8,7 @@ from types import MappingProxyType, TracebackType
 from typing import Self
 
 from pyracast.hosted_weather.capacity import FREE_HISTORY_AT_ONCE
-from pyracast.hosted_weather.fetching import fetch_history_item
+from pyracast.hosted_weather.fetching import fetch_fixed_days, fetch_history_item
 from pyracast.hosted_weather.plan import HistoryItem
 from pyracast.openmeteo.access import Access, Road
 from pyracast.openmeteo.client import KeptConnections, OpenMeteoError, RequestNotSentError
@@ -28,6 +28,8 @@ class Answer:
     call: ArmedCall
     response: ModelSeries | OpenMeteoError
     seconds: float
+    # Whether one request asked for this item and for others.
+    shared: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -92,14 +94,13 @@ class WeatherLanes:
         items: tuple[HistoryItem, ...],
         held: Mapping[tuple[Model, datetime], HeldSteps] = MappingProxyType({}),
     ) -> None:
-        """`held` are the steps of runs that the reader need not take from the public store."""
-        if road == Road.STORE:
-            self._follow(self._pool.submit(self._read, items, held), road)
-            return
-        for item in items:
-            self._follow(self._pool.submit(self._ask, road, item), road)
-
-    def _follow(self, job: Future[list[Answer]], road: Road) -> None:
+        """The items share one reader or one request. `held` are the steps of runs that the reader
+        need not take from the public store."""
+        job = (
+            self._pool.submit(self._read, items, held)
+            if road == Road.STORE
+            else self._pool.submit(self._ask, road, items)
+        )
         self._under_way[job] = road
         job.add_done_callback(self._ended)
 
@@ -122,12 +123,14 @@ class WeatherLanes:
         """What has arrived."""
         with self._news:
             done, self._done = self._done, []
-        for job in done:
-            del self._under_way[job]
-        arrived = [answer for job in done for answer in job.result()]
-        for answer in arrived:
-            if answer.road != Road.STORE:
-                self._pace(answer.seconds)
+        # A job that broke is no longer under way either.
+        jobs = [(job, self._under_way.pop(job)) for job in done]
+        arrived = []
+        for job, road in jobs:
+            answers = job.result()
+            if road != Road.STORE and answers:
+                self._pace(answers[0].seconds)
+            arrived += answers
         return arrived
 
     def close(self) -> None:
@@ -173,29 +176,36 @@ class WeatherLanes:
             for call, response in zip(calls, responses, strict=True)
         ]
 
-    def _ask(self, road: Road, item: HistoryItem) -> list[Answer]:
+    def _ask(self, road: Road, items: tuple[HistoryItem, ...]) -> list[Answer]:
         calls: tuple[ArmedCall, ...] = ()
         left = monotonic()
 
         def leave() -> None:
             nonlocal calls, left
-            calls = self._leaving(road, (item,))
+            calls = self._leaving(road, items)
             if not calls:
                 raise RequestNotSentError
             left = monotonic()
 
-        response: ModelSeries | OpenMeteoError
+        responses: Sequence[ModelSeries | OpenMeteoError]
+        access = self._access.by(road)
         try:
-            response = fetch_history_item(
-                item,
-                self._access.by(road),
-                self._point,
-                now=self._now,
-                before_send=leave,
-                kept=self._kept,
-            )
+            if len(items) > 1:
+                responses = fetch_fixed_days(
+                    items, access, self._point, now=self._now, before_send=leave, kept=self._kept
+                )
+            else:
+                (item,) = items
+                responses = (
+                    fetch_history_item(
+                        item, access, self._point, now=self._now, before_send=leave, kept=self._kept
+                    ),
+                )
         except RequestNotSentError:
             return []
         except OpenMeteoError as error:
-            response = error
-        return [Answer(road, call, response, monotonic() - left) for call in calls]
+            responses = [error] * len(items)
+        seconds = monotonic() - left
+        answered = dict(zip(items, responses, strict=True))
+        shared = len(items) > 1
+        return [Answer(road, call, answered[call.item], seconds, shared) for call in calls]

@@ -146,6 +146,49 @@ def test_entry_coordinates_and_publications_are_fixed_at_opening() -> None:
         assert forward_published_items(at, at) == ()
 
 
+def test_every_run_that_a_past_day_may_read_serves_a_day_before_today() -> None:
+    from pyracast.forecast_method.contract import Member
+    from pyracast.hosted_weather.plan import (
+        DAY,
+        EVENING_MODELS,
+        history_plan,
+        serves_a_day_before,
+    )
+    from pyracast.method_forecasts.gate import history_candidates, target_candidates
+    from pyracast.method_forecasts.retrospective import day_ahead_slot
+
+    zone = ZoneInfo("Europe/Istanbul")
+    today = date(2026, 12, 31)
+    bought = {
+        (item.model.value, item.window.start): serves_a_day_before(today, item, zone)
+        for item in history_plan(today - 30 * DAY, zone, datetime(2026, 12, 31, 20, tzinfo=UTC))
+    }
+    read = {
+        (member.value, run)
+        for back in range(1, 20)
+        for slot in (day_ahead_slot(today - back * DAY),)
+        for member in Member
+        for run in (
+            *target_candidates(member, slot.slot_at, slot.target_date).ordered,
+            *(
+                run
+                for earlier in range(5)
+                for run in history_candidates(
+                    member, slot.slot_at, slot.target_date - earlier * DAY, slot.target_date
+                )
+            ),
+        )
+    }
+    assert read & bought.keys()
+    assert all(bought[key] for key in read & bought.keys())
+    assert {run for run, needed in bought.items() if not needed} == {
+        *((model.value, datetime(2026, 12, 30, tzinfo=UTC)) for model in EVENING_MODELS),
+        *((model.value, datetime(2026, 12, 30, 18, tzinfo=UTC)) for model in EVENING_MODELS),
+        *((model.value, datetime(2026, 12, 31, tzinfo=UTC)) for model in Model),
+        *((model.value, datetime(2026, 12, 31, 18, tzinfo=UTC)) for model in EVENING_MODELS),
+    }
+
+
 @pytest.mark.parametrize(("local", "hours"), [(date(2026, 3, 29), 23), (date(2025, 10, 26), 25)])
 def test_entry_covers_exact_utc_dates_over_clock_changes(local: date, hours: int) -> None:
     from pyracast.hosted_weather.plan import DAY, feed_entry_plan

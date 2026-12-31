@@ -11,6 +11,7 @@ from pyracast.hosted_weather.accounting import lock_receipt, reserve_receipt
 from pyracast.hosted_weather.capacity import (
     MINUTE_FULL,
     PROCESSING_BUSY,
+    ZERO,
     Admission,
     admission,
     item_spec,
@@ -445,29 +446,31 @@ def arm_history(
 def arm_weather_calls(
     feed_id: int,
     token: UUID,
-    items: Sequence[HistoryItem],
+    requests: Sequence[tuple[HistoryItem, ...]],
     *,
     now: Callable[[], datetime],
     road: Road,
     within_actor_time: Callable[[], bool],
 ) -> ArmedCalls:
     """Calls by a road without an account that stand ready to leave: one transaction takes their
-    place, their share of the road and their time, and they leave as soon as this returns. The feed
-    records none as its pending attempt: a call whose worker dies ends with its own claim."""
+    place, their share of the road and their time, and they leave as soon as this returns. Items
+    of one request are paid for once. The feed records none as its pending attempt: a call whose
+    worker dies ends with its own claim."""
     if live_priority_beside_requests(now()):
         return ArmedCalls(end=ReservationDecision.PAUSE)
     with transaction.atomic(durable=True):
-        return _arm_calls(feed_id, token, tuple(items), now, road, within_actor_time)
+        return _arm_calls(feed_id, token, requests, now, road, within_actor_time)
 
 
 def _arm_calls(
     feed_id: int,
     token: UUID,
-    items: tuple[HistoryItem, ...],
+    requests: Sequence[tuple[HistoryItem, ...]],
     now: Callable[[], datetime],
     road: Road,
     within_actor_time: Callable[[], bool],
 ) -> ArmedCalls:
+    items = tuple(item for together in requests for item in together)
     feed = active_feeds().select_for_update().filter(pk=feed_id).first()
     started = now()
     if feed is None or not owns(feed, token, WeatherFeedStatus.COLLECTING, started):
@@ -482,18 +485,30 @@ def _arm_calls(
     works = pending_purchases(feed, tuple(rows), now(), own=own)
     sampled = now()
     booked: list[tuple[WeatherPurchaseAttempt, WeatherReceipt, ArmedCall]] = []
+    paid: dict[int, WeatherReceipt] = {}
     seen, busy, end = 0, False, None
-    for item in items:
+    for request, item in ((at, item) for at, group in enumerate(requests) for item in group):
         if work := works.get(item):
             if own[item]:
                 # The sweep of each cycle ends a claim whose worker died.
                 busy = True
             else:
-                booking = _book(feed, service, spend, repair, settings, rows[item], work, sampled)
+                booking = _book(
+                    feed,
+                    service,
+                    spend,
+                    repair,
+                    settings,
+                    rows[item],
+                    work,
+                    sampled,
+                    paid.get(request),
+                )
                 if isinstance(booking, ReservationDecision):
                     end = booking
                     break
                 booked.append(booking)
+                paid.setdefault(request, booking[1])
         seen += 1
     final = now()
     if (
@@ -518,16 +533,22 @@ def _book(
     row: HostedRunRecheck,
     work: Work,
     now: datetime,
+    paid: WeatherReceipt | None,
 ) -> tuple[WeatherPurchaseAttempt, WeatherReceipt, ArmedCall] | ReservationDecision:
+    """`paid` is the receipt of the request of which the item is a further part."""
     road = Road(service.mode)
     usage, spec = Usage("history_" + work.bucket), item_spec(work.item.kind)
-    decision = admission(
-        service, configured_access().by(road), spec, usage, now, item_key=point_key(row)
-    )
+    if paid:
+        decision: Admission | str = Admission(paid.terms, paid.period, ZERO)
+    else:
+        decision = admission(
+            service, configured_access().by(road), spec, usage, now, item_key=point_key(row)
+        )
     if isinstance(decision, str):
         waits = decision in (MINUTE_FULL, PROCESSING_BUSY)
         return ReservationDecision.WAIT if waits else ReservationDecision.CLOSED
-    if road not in OPEN_FILES and (over := _charge(spend, repair, settings, work.bucket)):
+    charged = not paid and road not in OPEN_FILES
+    if charged and (over := _charge(spend, repair, settings, work.bucket)):
         return over
     attempt = reserve_attempt(
         row,
@@ -544,7 +565,7 @@ def _book(
         usage,
         now,
         attempt=attempt,
-        bucket="" if road in OPEN_FILES else work.bucket,
+        bucket=work.bucket if charged else "",
     )
     recheck = work.bucket == ChargeBucket.REPAIR
     return attempt, receipt, ArmedCall(work.item, attempt.token, recheck)

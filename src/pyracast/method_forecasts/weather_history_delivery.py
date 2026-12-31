@@ -3,7 +3,7 @@ import time
 from collections import deque
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager, suppress
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from functools import partial
 from typing import Literal
@@ -17,11 +17,13 @@ from pyracast import provider_retry
 from pyracast.background.admission import lock_admission
 from pyracast.background.claims import claim_unless_contended, left_unclaimed
 from pyracast.background.deadlines import LAST_REQUEST_START, LEASE
+from pyracast.background.draining import DRAINING
 from pyracast.background.failures import log_failure
 from pyracast.background.lease import held, owns, release, take
 from pyracast.hosted_weather.capacity import item_spec
 from pyracast.hosted_weather.coordination import expire_weather_claim
 from pyracast.hosted_weather.fetching import fetch_history_item
+from pyracast.hosted_weather.light import check_light
 from pyracast.hosted_weather.models import (
     ACTIVE_CLAIMS,
     AttemptOutcome,
@@ -33,17 +35,23 @@ from pyracast.hosted_weather.models import (
     WeatherPurchaseAttempt,
 )
 from pyracast.hosted_weather.plan import HistoryItem
-from pyracast.hosted_weather.rechecks import DeliveryOutcome
+from pyracast.hosted_weather.rechecks import ABSENCE, DeliveryOutcome
 from pyracast.hosted_weather.roads import (
     HISTORY_ENDPOINT,
     next_open_road,
     open_road,
     roads_in_use,
 )
+from pyracast.hosted_weather.rows import SeriesMismatchError
 from pyracast.hosted_weather.selection import complete_store_response
-from pyracast.hosted_weather.settlement import settle_acquisition_attempt
+from pyracast.hosted_weather.settlement import classify_fault, settle_acquisition_attempt
 from pyracast.openmeteo.access import Access, Mode, Road, configured_access
-from pyracast.openmeteo.client import Endpoint, OpenMeteoError, RequestNotSentError
+from pyracast.openmeteo.client import (
+    MAX_QUERY_HOURS,
+    Endpoint,
+    OpenMeteoError,
+    RequestNotSentError,
+)
 from pyracast.openmeteo.fetch import fetch_runs_from_store
 from pyracast.openmeteo.public_store.child import NOT_READY
 from pyracast.openmeteo.series import ModelSeries, Point
@@ -92,6 +100,7 @@ logger = logging.getLogger(__name__)
 
 # Of a turn that asks one request after the other.
 SLICE_CALLS = 100
+DAYS_A_REQUEST = MAX_QUERY_HOURS // 24
 # How soon a road without a place is asked again within a turn. The free service counts by the
 # minute, of which our share is about six requests a second.
 PLACE_WAIT_SECONDS = 1.0
@@ -320,7 +329,8 @@ def _finish_feed(
         WeatherPointSpend.objects.filter(**point_fields(feed)).update(extension_failures=0)
     if not lease.extension:
         refresh_progress(feed, sampled := now())
-        if not answered and feed.next_work_at and feed.next_work_at <= sampled:
+        rests = not (answered or DRAINING.is_set())
+        if rests and feed.next_work_at and feed.next_work_at <= sampled:
             feed.next_work_at = sampled + UNSENT_REST
     refresh_extension_progress(feed, now())
     if not owns(feed, lease.token, WeatherFeedStatus.COLLECTING, now()):
@@ -469,8 +479,7 @@ def _read_from_store(
     item: HistoryItem,
     point: Point,
     now: Callable[[], datetime],
-    monotonic: Callable[[], float],
-    deadline: float,
+    within: Callable[[], bool],
     previous: DeliveryOutcome,
 ) -> Literal["fallback", "lost", "pause"] | DeliveryOutcome:
     reservation = reserve_weather_call(
@@ -480,10 +489,12 @@ def _read_from_store(
         now=now,
         road=Road.STORE,
         extension=lease.extension,
-        within_actor_time=lambda: monotonic() < deadline,
+        within_actor_time=within,
     )
     if not isinstance(reservation, ReservedCall):
-        return "lost" if reservation == ReservationDecision.LOST else "fallback"
+        if reservation == ReservationDecision.LOST:
+            return "lost"
+        return "fallback" if within() else "pause"
     before_send = partial(
         arm_history,
         lease.feed.pk,
@@ -491,7 +502,7 @@ def _read_from_store(
         item,
         reservation,
         now,
-        lambda: monotonic() < deadline,
+        within,
     )
     response: ModelSeries | OpenMeteoError
     try:
@@ -541,8 +552,7 @@ def _run_slice(  # noqa: C901
     access: Access,
     items: tuple[HistoryItem, ...],
     now: Callable[[], datetime],
-    monotonic: Callable[[], float],
-    deadline: float,
+    within: Callable[[], bool],
     *,
     open_endpoints: frozenset[Endpoint],
 ) -> None:
@@ -559,7 +569,7 @@ def _run_slice(  # noqa: C901
         if calls >= SLICE_CALLS:
             break
         if item in filed:
-            stored = _read_from_store(lease, access, item, point, now, monotonic, deadline, outcome)
+            stored = _read_from_store(lease, access, item, point, now, within, outcome)
             if stored == "lost":
                 return
             if stored == "pause":
@@ -579,7 +589,7 @@ def _run_slice(  # noqa: C901
             now=now,
             road=access.road,
             extension=lease.extension,
-            within_actor_time=lambda: monotonic() < deadline,
+            within_actor_time=within,
         )
         if isinstance(reservation, BusyItem):
             busy = True
@@ -603,7 +613,7 @@ def _run_slice(  # noqa: C901
             item,
             reservation,
             now,
-            lambda: monotonic() < deadline,
+            within,
         )
         response: ModelSeries | OpenMeteoError
         backoff = None
@@ -668,6 +678,21 @@ _ENDING = (
 )
 
 
+def _is_wrong(response: ModelSeries | OpenMeteoError) -> bool:
+    """Whether an answer is no weather, though the service answered and gave access."""
+    if isinstance(response, OpenMeteoError):
+        return classify_fault(response) in (
+            *ABSENCE,
+            AttemptOutcome.MALFORMED_RESPONSE,
+            AttemptOutcome.UNSUPPORTED_REQUEST,
+        )
+    try:
+        check_light(response)
+    except SeriesMismatchError:
+        return True
+    return False
+
+
 def _lasts(attempt: WeatherPurchaseAttempt) -> int:
     """A refused request stops its point and a refused access its road. Both outrank a failure
     that passes, after which the refused request would be made again, also by the paid road."""
@@ -701,6 +726,8 @@ class _SideBySideTurn:
         }
         self._outcome = DeliveryOutcome.NEUTRAL
         self._failed: tuple[ArmedCall, WeatherPurchaseAttempt] | None = None
+        # Days that a request for several brought no weather of.
+        self._alone: set[HistoryItem] = set()
         # Whether the feed may hold a count of answers without weather, which weather clears.
         self._misses = lease.feed.no_data_count > 0
         self._arrived: deque[Answer] = deque()
@@ -710,15 +737,10 @@ class _SideBySideTurn:
         self._busy = self._store_missed = self._held_back = False
         self._over = self._lost = False
 
-    def run(
-        self,
-        monotonic: Callable[[], float],
-        sleep: Callable[[float], None],
-        deadline: float,
-    ) -> None:
+    def run(self, within: Callable[[], bool], sleep: Callable[[float], None]) -> None:
         with WeatherLanes(self._access, self._point, self._now) as lanes:
             try:
-                self._ask(lanes, lambda: monotonic() < deadline, sleep)
+                self._ask(lanes, within, sleep)
             except Exception:
                 # What was asked for is still kept: it would be asked for again.
                 lanes.close()
@@ -743,9 +765,12 @@ class _SideBySideTurn:
                 if self._over or (road == Road.STORE and self._arrived):
                     continue
                 places = min(lanes.places(road), len(waiting))
-                if items := tuple(waiting.popleft() for _ in range(places)):
-                    held = held_steps(self._point, items) if road == Road.STORE else {}
-                    lanes.start(road, items, held)
+                if road == Road.FREE:
+                    while waiting and places:
+                        lanes.start(road, self._next_request())
+                        places -= 1
+                elif items := tuple(waiting.popleft() for _ in range(places)):
+                    lanes.start(road, items, held_steps(self._point, items))
             waited = not self._arrived
             if waited:
                 if not lanes.under_way:
@@ -766,6 +791,27 @@ class _SideBySideTurn:
                 ready, self._ready = self._ready + ready, []
             self._let_leave(ready, within)
 
+    def _next_request(self) -> tuple[HistoryItem, ...]:
+        """What the next call of the free service asks for: many days of a fixed lead cost no more
+        than one. After a failure or a wrong answer each is asked alone, so that one holds back no
+        other."""
+        waiting = self._waiting[Road.FREE]
+        days = [waiting.popleft()]
+        together = days[0].run_time is None and not self._lease.feed.failures
+        if together and days[0] not in self._alone:
+            # The newest wait first, so the days before are what follows.
+            for item in tuple(waiting):
+                if len(days) == DAYS_A_REQUEST:
+                    break
+                if (
+                    item == replace(days[0], window=item.window)
+                    and item.window.end == days[0].window.start
+                    and item not in self._alone
+                ):
+                    days.insert(0, item)
+                    waiting.remove(item)
+        return tuple(days)
+
     def _let_leave(self, departures: list[Departure], within: Callable[[], bool]) -> None:
         """Books the requests that stand at the wire. Those without a place stay there, and those
         that get no call for another reason do not leave."""
@@ -773,9 +819,13 @@ class _SideBySideTurn:
         full: set[HistoryItem] = set()
         try:
             for road in self._waiting:
-                items = [item for ready in departures if ready.road == road for item in ready.items]
+                leaving = [ready.items for ready in departures if ready.road == road]
+                items = [item for together in leaving for item in together]
+                if road == Road.STORE:
+                    # One reader takes them, but each is a call of its own.
+                    leaving = [(item,) for item in items]
                 if items:
-                    armed = self._book(road, items, within)
+                    armed = self._book(road, leaving, within)
                     calls |= {call.item: call for call in armed.calls}
                     if armed.end == ReservationDecision.WAIT:
                         full.update(items[armed.seen :])
@@ -789,19 +839,22 @@ class _SideBySideTurn:
                 )
                 ready.calls.set_result(tuple(calls[item] for item in ready.items if item in calls))
 
-    def _book(self, road: Road, items: list[HistoryItem], within: Callable[[], bool]) -> ArmedCalls:
+    def _book(
+        self, road: Road, requests: list[tuple[HistoryItem, ...]], within: Callable[[], bool]
+    ) -> ArmedCalls:
         if self._over or (road == Road.FREE and self._failed):
             self._held_back = True
             return ArmedCalls()
         armed = arm_weather_calls(
             self._lease.feed.pk,
             self._lease.token,
-            items,
+            requests,
             now=self._now,
             road=road,
             within_actor_time=within,
         )
         self._busy |= armed.busy
+        items = [item for together in requests for item in together]
         match armed.end:
             case None | ReservationDecision.WAIT:
                 pass
@@ -842,6 +895,10 @@ class _SideBySideTurn:
 
     def _settle(self, answer: Answer) -> WeatherPurchaseAttempt:
         item, response = answer.call.item, answer.response
+        if ask_alone := answer.shared and _is_wrong(response):
+            # It says nothing about a single day. The answer for the day alone decides.
+            self._alone.add(item)
+            response = OpenMeteoError("invalid_provider_schema", retryable=True)
         whole = (
             item.run_time is not None
             and isinstance(response, ModelSeries)
@@ -861,6 +918,7 @@ class _SideBySideTurn:
         # One failure for the turn, counted when the other calls are back and the store is read.
         if (
             answer.road != Road.STORE
+            and not ask_alone
             and attempt.outcome in _ENDING
             and (self._failed is None or _lasts(attempt) > _lasts(self._failed[1]))
         ):
@@ -873,7 +931,9 @@ class _SideBySideTurn:
             self._fall_back(call.item)
             return
         self._calls += 1
-        if attempt.outcome in _ENDING:
+        if answer.shared and call.item in self._alone:
+            self._waiting[Road.FREE].appendleft(call.item)
+        elif attempt.outcome in _ENDING:
             self._close(Road.FREE)
         elif not self._lost:
             self._apply(call, attempt)
@@ -947,6 +1007,10 @@ def deliver_weather_feed(
     sleep: Callable[[float], None] = time.sleep,
 ) -> None:
     deadline = monotonic() + LAST_REQUEST_START.total_seconds()
+
+    def within() -> bool:
+        return monotonic() < deadline and not DRAINING.is_set()
+
     now = timezone.now
     lease = claim_unless_contended(
         "deliver_weather_feed", feed_id, lambda: _claim_after_expiry(feed_id, now)
@@ -969,15 +1033,14 @@ def deliver_weather_feed(
         by_road = access.by(road)
         if _runs_beside(lease, by_road):
             turn = _SideBySideTurn(lease, items, by_road, now, allowance.endpoints)
-            turn.run(monotonic, sleep, deadline)
+            turn.run(within, sleep)
             return
         _run_slice(
             lease,
             by_road,
             items,
             now,
-            monotonic,
-            deadline,
+            within,
             open_endpoints=allowance.endpoints,
         )
     except Exception as error:

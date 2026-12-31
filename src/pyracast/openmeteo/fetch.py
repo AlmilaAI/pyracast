@@ -1,5 +1,7 @@
 from collections.abc import Callable, Mapping, Sequence
+from dataclasses import replace
 from datetime import datetime
+from itertools import pairwise
 from types import MappingProxyType
 
 import httpx
@@ -74,6 +76,57 @@ def fetch_by_lead(
             suffix=f"_previous_day{lead_days}",
         )
     return _series(access, model, window, weather, (record,), lead_days=lead_days)
+
+
+def fetch_days_by_lead(
+    access: Access,
+    model: Model,
+    point: Point,
+    days: Sequence[HourWindow],
+    lead_days: int,
+    *,
+    now: Callable[[], datetime],
+    transport: httpx.BaseTransport | None = None,
+    before_send: Callable[[], None] | None = None,
+    kept: KeptConnections | None = None,
+) -> list[ModelSeries | OpenMeteoError]:
+    """Days that follow one another, by one request. Each has the answer that a request for it
+    alone gets, under the parameters of that request and with its share of the weight."""
+    if any(day.end != after.start for day, after in pairwise(days)):
+        raise ValueError("The days must follow one another.")
+    whole = HourWindow(days[0].start, days[-1].end)
+    suffix = f"_previous_day{lead_days}"
+    with open_client(transport, before_send=before_send, kept=kept) as client:
+        payload, record = _payload(
+            client, access, Endpoint.PREVIOUS_RUNS, model, point, whole, now, suffix=suffix
+        )
+    answers: list[ModelSeries | OpenMeteoError] = []
+    for day in days:
+        first_stamp, params = weather_parameters(model, point, day, suffix=suffix, run=None)
+        asked = replace(record, params=params, call_weight=record.call_weight / len(days))
+        try:
+            weather = _decoded(_part(payload, whole, day), asked, day, first_stamp, suffix)
+        except OpenMeteoError as error:
+            answers.append(error)
+        else:
+            answers.append(_series(access, model, day, weather, (asked,), lead_days=lead_days))
+    return answers
+
+
+def _part(payload: object, whole: HourWindow, day: HourWindow) -> object:
+    """An answer cut to the hours of a day. A column of another length belongs to no day."""
+    if not isinstance(payload, dict) or not isinstance(hourly := payload.get("hourly"), dict):
+        return payload
+    hours = (whole.end - whole.start) // HOUR
+    cut = slice((day.start - whole.start) // HOUR, (day.end - whole.start) // HOUR)
+    return payload | {
+        "hourly": {
+            name: (column[cut] if len(column) == hours else ())
+            if isinstance(column, list)
+            else column
+            for name, column in hourly.items()
+        }
+    }
 
 
 def fetch_run(
@@ -250,8 +303,28 @@ def _weather(
     suffix: str = "",
     run: datetime | None = None,
 ) -> tuple[_Weather, RequestRecord]:
+    first_stamp, _ = weather_parameters(model, point, window, suffix=suffix, run=run)
+    payload, record = _payload(
+        client, access, endpoint, model, point, window, now, meter=meter, suffix=suffix, run=run
+    )
+    return _decoded(payload, record, window, first_stamp, suffix), record
+
+
+def _payload(
+    client: httpx.Client,
+    access: Access,
+    endpoint: Endpoint,
+    model: Model,
+    point: Point,
+    window: HourWindow,
+    now: Callable[[], datetime],
+    *,
+    meter: ExchangeMeter | None = None,
+    suffix: str = "",
+    run: datetime | None = None,
+) -> tuple[object, RequestRecord]:
     first_stamp, params = weather_parameters(model, point, window, suffix=suffix, run=run)
-    payload, record = get_json(
+    return get_json(
         client,
         access,
         endpoint,
@@ -269,8 +342,13 @@ def _weather(
         ),
         expected_run_absence=(model.run_refusal_domains, run) if run else None,
     )
+
+
+def _decoded(
+    payload: object, record: RequestRecord, window: HourWindow, first_stamp: datetime, suffix: str
+) -> _Weather:
     try:
-        return decode_forecast(payload, window, first_stamp, suffix), record
+        return decode_forecast(payload, window, first_stamp, suffix)
     except OpenMeteoError as error:
         error.reported_cost = record.reported_cost
         error.reported_cost_invalid = record.reported_cost_invalid

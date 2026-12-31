@@ -45,6 +45,10 @@ def candidate_days(item: HistoryItem, zone: ZoneInfo) -> tuple[date, ...]:
     return candidates
 
 
+def serves_a_day_before(day: date, item: HistoryItem, zone: ZoneInfo) -> bool:
+    return min(candidate_days(item, zone)) < day
+
+
 def _first_fixed_day(first_day: date, zone: ZoneInfo) -> date:
     return datetime.combine(first_day, time.min, zone).astimezone(UTC).date()
 
