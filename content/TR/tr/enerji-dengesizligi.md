@@ -71,7 +71,7 @@ Enerji dengesizliği, bir saatteki net üretiminiz ile net satışınız arasın
 Uç fiyatlı saatlerde üç kural daha var. 2027'de de uygulanacakları [henüz kesinleşmedi](#ne-degisiyor):
 
 - İki fiyat da {rule:imbalance.lowPriceThreshold@2027-01-01}'in altındaysa eksiğin hesabı bu eşikten başlar.
-- Yüksek fiyat [gün öncesi tavanına](#ne-degisiyor) ulaşırsa önce {rule:imbalance.ceilingStep@2027-01-01} artar, ek bedel sonra eklenir.
+- Yüksek fiyat [gün öncesi tavanına](#ne-degisiyor) ulaşırsa önce {rule:imbalance.ceilingStep@2027-01-01} artar, ek bedel sonra eklenir. 15201 sayılı karar iki tavan koyuyor ama hangisinin sayılacağını söylemiyor; biz gün öncesi tavanını kullanıyoruz.
 - Fiyatlardan biri bile eşiğin altındaysa fazlaya borç yazılır: {rule:imbalance.lowPriceBase@2027-01-01} ve kesinti oranı. Bu borç ve diğer saatlerdeki alacaklarınız ayrı hesaplanır.
 
 {% source doc="consolidatedDuy" article="madde 109, 110/1–2 ve 111/1–2" /%}

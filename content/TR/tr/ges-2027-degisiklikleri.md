@@ -30,6 +30,8 @@ sources:
   - unlicensed2026SaleDecision
   - unlicensed2027SaleDecision
   - unlicensedFees2027Decision
+  - transmissionTariff2026Decision
+  - transmissionTariff2027Decision
   - nettingDecision
   - nettingAmendmentDecember2026
   - meterInspectionAmendment
@@ -55,6 +57,9 @@ questions:
   - question: "Arıza bildiriminde yeni DBP süresi ve ceza sınırı nedir?"
     type: "DBP ve cezalar"
     anchor: "ariza-bildirimi"
+  - question: "TEİAŞ iletim bedeli 2027'de MWh başına kaç TL?"
+    type: "İletim bedeli"
+    anchor: "iletim-bedeli"
   - question: "2027'de gün öncesi ve dengeleme fiyat tavanı kaç TL?"
     type: "Fiyat tavanı"
     anchor: "fiyat-tavani"
@@ -66,13 +71,16 @@ next:
   href: "/tr/rehber/enerji-dengesizligi/"
 ---
 
-1 Ocak 2027'den beri arıza veya bakımla emre amade güç değişirse bunu EPİAŞ'ın Dâhilî Bilgi Platformunda (DBP) açıklamanız gerekiyor. Eşik tesiste {rule:dbp.plantThreshold@2027-01-01}, portföyde {rule:dbp.portfolioThreshold@2027-01-01} ve üzeridir. Bildirim gecikmeden, kural olarak en geç {rule:dbp.reportWindow@2027-01-01} içinde yapılır; planlı bakım kesinleşince açıklanır. EPİAŞ'ın kullanıcı yönetim sisteminde (EKYS) yetkili kullanıcınız yoksa hemen tanımlayın. Toplayıcıdaysanız arıza bildirim akışını netleştirin. Fiyat tavanı gün öncesinde 7.500, dengelemede 6.000 TL oldu; [önceden girilen teklifler silindi](#fiyat-tavani). Dengeden sorumlu grupta sınır {rule:imbalance.groupLimit@2026-12-31} yerine {rule:imbalance.groupLimit@2027-01-01} oldu. Dengesizlikte uç fiyatlı saatlerin 2027 tutarı [henüz kesinleşmedi](#dengesizlik-formulu).
+1 Ocak 2027'den beri arıza veya bakımla emre amade güç değişirse bunu EPİAŞ'ın Dâhilî Bilgi Platformunda (DBP) açıklamanız gerekiyor. Eşik tesiste {rule:dbp.plantThreshold@2027-01-01}, portföyde {rule:dbp.portfolioThreshold@2027-01-01} ve üzeridir. Bildirim gecikmeden, kural olarak en geç {rule:dbp.reportWindow@2027-01-01} içinde yapılır; planlı bakım kesinleşince açıklanır. EPİAŞ'ın kullanıcı yönetim sisteminde (EKYS) yetkili kullanıcınız yoksa hemen tanımlayın. Toplayıcıdaysanız arıza bildirim akışını netleştirin.
+
+TEİAŞ şebekesine bağlı lisanslı santralin [iletim bedeli](#iletim-bedeli) {rule:licensed.transmissionExport@2026-12-31} yerine {rule:licensed.transmissionExport@2027-01-01} oldu. Fiyat tavanı gün öncesinde 7.500, dengelemede 6.000 TL oldu; [önceden girilen teklifler silindi](#fiyat-tavani). Dengeden sorumlu grupta sınır {rule:imbalance.groupLimit@2026-12-31} yerine {rule:imbalance.groupLimit@2027-01-01} oldu. Dengesizlikte uç fiyatlı saatlerin 2027 tutarı [henüz kesinleşmedi](#dengesizlik-formulu).
 
 | Konu | 31 Aralık 2026'ya kadar | 1 Ocak 2027'den itibaren |
 | --- | --- | --- |
 | Arıza açıklaması | Piyasa Mesaj Sistemi | DBP, {rule:dbp.reportWindow@2027-01-01} |
 | Açıklamama cezası | DBP yükümlülüğü henüz yürürlükte değildi | {rule:dbp.fine.disclosure@2027-01-01} tutarına kadar |
 | Şirkete suistimal cezası | Yeni yönetmelik hükümleri henüz yürürlükte değildi | {rule:dbp.fine.abuseCompany@2027-01-01} tutarına kadar |
+| İletime bağlı lisanslı santralin iletim bedeli | {rule:licensed.transmissionExport@2026-12-31} | {rule:licensed.transmissionExport@2027-01-01} |
 | Fiyat tavanı | Gün öncesi ve dengeleme güç piyasasında {rule:market.priceCeiling@2026-12-31} | Gün öncesinde 7.500 TL, dengeleme güç piyasasında 6.000 TL |
 | Dengesizlikte {rule:imbalance.lowPriceThreshold@2026-12-31} taban | Var | Kesinleşmedi |
 | Tavan fiyatta {rule:imbalance.ceilingStep@2026-12-31} ek | Var | Kesinleşmedi |
@@ -100,6 +108,28 @@ Daha ağır olanı, açıklanmamış arıza bilgisini kullanıp gün içi piyasa
 {% source doc="transparencyRegulation" article="madde 7, 8 ve 13" /%}
 {% source doc="dbpMinimumDataDecision" article="madde 3–6 ve ek liste, sıra 1–3, 8 ve 17" /%}
 
+## İletim bedeli {rule:licensed.transmissionExport@2027-01-01} oldu {% #iletim-bedeli %}
+
+Santraliniz Türkiye Elektrik İletim A.Ş.'nin (TEİAŞ) şebekesine bağlıysa şebekeye verdiğiniz her MWh için iletim bedeli ödersiniz. Dağıtıma bağlı santrallerin 2027 ulusal tarifesi ise henüz yayımlanmadı.
+
+| Şebekeye verilen enerji için | 2026 | 2027 |
+| --- | --- | --- |
+| Sistem kullanım bedeli | {rule:transmission.exportSystemUse@2026-12-31} | {rule:transmission.exportSystemUse@2027-01-01} |
+| Sistem işletim bedeli | {rule:transmission.exportSystemOperation@2026-12-31} | {rule:transmission.exportSystemOperation@2027-01-01} |
+| Lisanslı santral, toplam | {rule:licensed.transmissionExport@2026-12-31} | {rule:licensed.transmissionExport@2027-01-01} |
+
+Örnek: 50 MW'lık lisanslı santraliniz bir ayda şebekeye 6.000 MWh verdi. 2026'da 1.022.340 TL ödüyordunuz, 2027'de **1.641.720 TL** ödersiniz. Aylık fark 619.380 TL.
+
+**Öğlen zarar artık daha yüksek fiyatta başlıyor.** Elektriği piyasa takas fiyatından (PTF) satıyorsanız sınır {rule:licensed.transmissionExport@2027-01-01}. PTF bunun altına inerse sattığınız her MWh cebinizden para çıkarır. PTF 100 TL ise kaybınız MWh başına **173,62 TL**. Bu sınır kararda yazmaz, iletim bedelinden biz hesapladık. YEKDEM'deyseniz veya sabit fiyatla satıyorsanız sizin için geçerli değildir. Üretimi kısmadan önce satışınıza ve üretim planınıza (KGÜP) bakın. Eksik üretim dengesizlik ve plandan sapma bedeli (KÜPST) doğurabilir.
+
+Lisanslı santral ayrıca gücüne göre yıllık sabit bedel öder. MW başına tutar bölgeye göre değişir: 2026'da 123.429,69–273.224,42 TL idi, 2027'de 198.213,48–438.766,09 TL. Üretimi kısmak bu bedeli azaltmaz. Kararın 2027 tutarlarına iletim ek ücreti dâhil değil.
+
+**Lisanssız santral** verdiği enerji için yalnız sistem kullanım bedelini öder. Tüketiminiz aynı ölçüm noktasındaysa bedel, 15 dakikalık mahsuplaşmadan kalan fazlaya uygulanır. Ayrı noktadaysa veya sistem kullanım anlaşmanızda veriş gücü sıfırsa üretimin tamamı için ödersiniz.
+
+{% source rule="licensed.transmissionExport" /%}
+{% source doc="transmissionTariff2026Decision" article="karar tablosu ve ek 1, madde 4.1, 4.7, 4.30, 4.34 ve 4.39" /%}
+{% source doc="transmissionTariff2027Decision" article="karar tablosu ve ek 1, madde 4.1, 4.7, 4.30, 4.34 ve 4.39" /%}
+
 ## Fiyat tavanı: gün öncesinde 7.500, dengelemede 6.000 TL {% #fiyat-tavani %}
 
 Tavan 2026 sonunda iki piyasada da {rule:market.priceCeiling@2026-12-31} idi. EPDK'nın 15201 sayılı kararıyla 1 Ocak 2027'de gün öncesi piyasasında 7.500 TL'ye, dengeleme güç piyasasında 6.000 TL'ye çıktı. Taban ikisinde de sıfır.
@@ -111,7 +141,7 @@ Tavan 2026 sonunda iki piyasada da {rule:market.priceCeiling@2026-12-31} idi. EP
 - Sistem enerji açığında, PTF 3.000 TL, SMF 6.000 TL: **6.720 TL**. Aralık 2026'da SMF 4.500 TL tavandayken 4.017 TL.
 - Sistem enerji fazlasında, PTF 7.500 TL, SMF 6.000 TL: **1.222,50 TL**. Gün öncesi tavanına {rule:imbalance.ceilingStep@2027-01-01} eklenir.
 
-İki örnekte de 2027 tutarı [henüz kesinleşmedi](#dengesizlik-formulu).
+İki örnekte de 2027 tutarı [henüz kesinleşmedi](#dengesizlik-formulu). 15201 sayılı karar iki tavan koyuyor ama {rule:imbalance.ceilingStep@2027-01-01} ekin hangisine bağlı olduğunu söylemiyor; biz gün öncesi tavanını kullandık.
 
 Bu saatlerde plandan sapma toleransı aşarsa KÜPST de PTF ile SMF'nin yükseğinden hesaplanır.
 
@@ -231,7 +261,7 @@ Temmuz–aralık bildirimlerini ocak sonuna, ocak–haziran bildirimlerini temmu
 - Toplayıcıdaki santral: arızayı kimin, kime, kaç dakikada haber vereceğini yazılı belirleyin.
 - DSG üyesi: aşan kısmın size nasıl yansıtıldığını sözleşmenizden kontrol edin.
 - Dağıtıma bağlı, {rule:unlicensed.scadaThreshold} ve üzeri lisanssız GES: {before:unlicensed.scadaPenaltyStart} gününe kadar uzaktan izleme, açma ve kapamayı çalıştırın.
-- Dağıtıma bağlı santral: 2027 ulusal dağıtım tarifesi henüz yayımlanmadı, Resmî Gazete'den izleyin.
+- Dağıtıma bağlı santral: 2027 ulusal dağıtım tarifesini Resmî Gazete'den izleyin.
 
 ---
 

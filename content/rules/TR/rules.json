@@ -121,6 +121,16 @@
             "url": "https://www.resmigazete.gov.tr/eskiler/2026/12/20261231-25.pdf",
             "readOn": "2026-12-31"
         },
+        "transmissionTariff2026Decision": {
+            "title": "14204 sayılı Kurul Kararı, TEİAŞ 2026 tarifesi (Resmî Gazete 31.12.2025, 33124 6. Mükerrer)",
+            "url": "https://www.resmigazete.gov.tr/eskiler/2025/12/20251231M6-13.pdf",
+            "readOn": "2026-12-31"
+        },
+        "transmissionTariff2027Decision": {
+            "title": "15223 sayılı Kurul Kararı, TEİAŞ 2027 tarifesi (Resmî Gazete 31.12.2026, 33477)",
+            "url": "https://www.resmigazete.gov.tr/eskiler/2026/12/20261231-25.pdf",
+            "readOn": "2026-12-31"
+        },
         "transparencyEffectiveDate": {
             "title": "Şeffaflık ve Piyasa Bozucu Davranışlar Yönetmeliği yürürlük değişikliği (Resmî Gazete 23.05.2026, 33262)",
             "url": "https://www.resmigazete.gov.tr/eskiler/2026/05/20260523-1.htm",
@@ -783,6 +793,63 @@
                 "validFrom": "2026-04-04",
                 "source": "tariffsApril2026Decision",
                 "article": "14461 sayılı karar, s. 46–47"
+            }
+        ],
+        "licensed.transmissionExport": [
+            {
+                "value": 170.39,
+                "unit": "TL/MWh",
+                "appliesTo": "İletime bağlı lisanslı santralin şebekeye verdiği enerji için MWh başına iletim bedeli: sistem kullanım ve sistem işletim toplamı, iletim ek ücreti hariç",
+                "validFrom": "2026-01-01",
+                "validUntil": "2026-12-31",
+                "source": "transmissionTariff2026Decision",
+                "article": "karar tablosu ve ek 1, madde 4.1, 4.30 ve 4.34"
+            },
+            {
+                "value": 273.62,
+                "unit": "TL/MWh",
+                "appliesTo": "İletime bağlı lisanslı santralin şebekeye verdiği enerji için MWh başına iletim bedeli: sistem kullanım ve sistem işletim toplamı, iletim ek ücreti hariç",
+                "validFrom": "2027-01-01",
+                "source": "transmissionTariff2027Decision",
+                "article": "karar tablosu ve ek 1, madde 4.1, 4.30 ve 4.34"
+            }
+        ],
+        "transmission.exportSystemUse": [
+            {
+                "value": 109.68,
+                "unit": "TL/MWh",
+                "appliesTo": "Şebekeye verilen enerji için MWh başına değişken sistem kullanım bedeli; iletime bağlı lisanssız santral yalnız bunu öder",
+                "validFrom": "2026-01-01",
+                "validUntil": "2026-12-31",
+                "source": "transmissionTariff2026Decision",
+                "article": "karar tablosu ve ek 1, madde 4.30 ve 4.39"
+            },
+            {
+                "value": 176.13,
+                "unit": "TL/MWh",
+                "appliesTo": "Şebekeye verilen enerji için MWh başına değişken sistem kullanım bedeli; iletime bağlı lisanssız santral yalnız bunu öder",
+                "validFrom": "2027-01-01",
+                "source": "transmissionTariff2027Decision",
+                "article": "karar tablosu ve ek 1, madde 4.30 ve 4.39"
+            }
+        ],
+        "transmission.exportSystemOperation": [
+            {
+                "value": 60.71,
+                "unit": "TL/MWh",
+                "appliesTo": "Şebekeye verilen enerji için MWh başına sistem işletim bedeli; lisanssız santral ödemez",
+                "validFrom": "2026-01-01",
+                "validUntil": "2026-12-31",
+                "source": "transmissionTariff2026Decision",
+                "article": "karar tablosu ve ek 1, madde 4.30"
+            },
+            {
+                "value": 97.49,
+                "unit": "TL/MWh",
+                "appliesTo": "Şebekeye verilen enerji için MWh başına sistem işletim bedeli; lisanssız santral ödemez",
+                "validFrom": "2027-01-01",
+                "source": "transmissionTariff2027Decision",
+                "article": "karar tablosu ve ek 1, madde 4.30"
             }
         ],
         "yekdem.solarCurrentPrice": [
