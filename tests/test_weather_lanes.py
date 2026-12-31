@@ -513,19 +513,26 @@ def test_a_service_that_fails_waits_until_the_open_files_are_read(
     weather: WeatherScenario, free_road: Callable[..., WeatherFeed]
 ) -> None:
     load = free_road(_recent_runs(2 * RUNS_SIDE_BY_SIDE) | _fixed_leads(3))
-    weather.answer = lambda _: httpx.Response(503)
+    asked = Event()
+
+    def fail(_request: httpx.Request) -> httpx.Response:
+        asked.set()
+        return httpx.Response(503)
 
     def read(model: Model, point: Point, run: datetime, hours: int) -> dict[str, object]:
-        # One reader takes the whole time of a turn.
+        # One reader takes the whole time of a turn, which the call beside it has left by then.
+        assert asked.wait(10)
         weather.clock.advance(LAST_REQUEST_START / RUNS_SIDE_BY_SIDE)
         return stored_payload(model, point, run, hours)
 
+    weather.answer = fail
     readers = read_by_one_reader(weather.monkeypatch, read)
     weather.slice(load.pk)
     load.refresh_from_db()
     assert [len(runs) for runs in readers] == [RUNS_SIDE_BY_SIDE]
     assert (load.status, load.failures, load.next_attempt_at) == ("active", 0, None)
 
+    asked.clear()
     weather.slice(load.pk)
     load.refresh_from_db()
     assert [len(runs) for runs in readers] == [RUNS_SIDE_BY_SIDE] * 2
@@ -1226,14 +1233,16 @@ def test_answers_that_arrive_after_the_lease_was_lost_are_kept(
     load = free_road(_recent_runs(2) | _fixed_leads(3))
     # The next weather ends this count, for which the turn needs its lease.
     WeatherFeed.objects.filter(pk=load.pk).update(no_data_count=1)
-    noticed = Event()
+    reading, noticed = Event(), Event()
 
     def answer(request: httpx.Request) -> httpx.Response:
+        assert reading.wait(10)
         WeatherFeed.objects.filter(pk=load.pk).update(lease_token=uuid4())
         connection.close()
         return weather_answer(request)
 
     def read(model: Model, point: Point, run: datetime, hours: int) -> dict[str, object]:
+        reading.set()
         assert noticed.wait(10)
         return stored_payload(model, point, run, hours)
 
