@@ -30,6 +30,7 @@ from pyracast.hosted_weather.plan import (
     morning_deadline,
     ordinary_start,
     run_published_at,
+    serves_a_day_before,
 )
 from pyracast.hosted_weather.selection import HeldItem, active_contracts, evaluate_held_weather
 from pyracast.local_time import local_day_bounds
@@ -278,8 +279,29 @@ def ordinary_repairs(feed: WeatherFeed, now: datetime) -> tuple[Work, ...]:
     )
 
 
+def _leave_later_runs(feed: WeatherFeed, plan: FeedPlan, now: datetime) -> FeedPlan:
+    """Past days wait for the whole entry. A run that is held back until the morning's checks are
+    over, and that no past day reads, leaves the entry for the runs that come later."""
+    today = now.astimezone(ZoneInfo(feed.timezone)).date()
+    held_back = []
+    for work in plan.outstanding:
+        if work.bucket != ChargeBucket.ENTRY:
+            continue
+        if (work.due and work.due <= now) or serves_a_day_before(
+            today, work.item, ZoneInfo(feed.timezone)
+        ):
+            return plan
+        held_back.append(run_published_at(work.item.model, work.item.window.start))
+    if not held_back:
+        return plan
+    feed.recent_entry_complete_at = feed.recent_entry_complete_at or now
+    feed.entry_complete_at = now
+    feed.forward_cursor = min(held_back) - datetime.resolution
+    return feed_plan(feed, now)
+
+
 def refresh_progress(feed: WeatherFeed, now: datetime) -> None:
-    plan = feed_plan(feed, now)
+    plan = _leave_later_runs(feed, feed_plan(feed, now), now)
     feed.forward_cursor = plan.cursor
     entries = [w for w in plan.outstanding if w.bucket == ChargeBucket.ENTRY]
     if not feed.recent_entry_complete_at and not any(w.tier == 0 for w in entries):

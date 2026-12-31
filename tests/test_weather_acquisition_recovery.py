@@ -938,7 +938,8 @@ def test_partial_run_recovery_is_shared_even_when_it_adds_no_weather(
     weather.slice(load.pk)
     load.refresh_from_db()
     assert load.status == "active"
-    assert charged(load) == int(not legacy)
+    # A repair, or a run of today, which no past day waits for: neither is part of the entry.
+    assert charged(load) == 0
     assert history_calls() == 1
     assert load.no_data_count == int(reply == "stored_unusable" and not legacy)
     receipt = HostedRunRecheck.objects.get()

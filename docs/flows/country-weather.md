@@ -24,6 +24,9 @@ for all of Türkiye.
    April 2026 at a fixed lead. Of these one call asks up to `DAYS_A_REQUEST` that follow one
    another and is counted once; each day is judged and stored alone. After a failure each day
    is asked alone.
+4. **What past days wait for:** the plant's whole weather history, but not the runs that are held
+   until the morning's checks are over (`MORNING_UTC`): no past day reads them, and they come with
+   the later runs (`_leave_later_runs`).
 
 ## Must hold
 

@@ -624,13 +624,13 @@ def test_approval_quotes_all_six_morning_runs_but_leaves_them_to_live_checks(
     feed = weather.feeds(plant).get()
     deadline = midnight(TODAY) + timedelta(hours=9, minutes=25)
     assert feed.next_work_at == deadline
-    assert not feed.entry_complete_at
+    # No past day reads the runs of this morning.
+    assert feed.entry_complete_at == weather.clock.now
     assert weather.publish() == []
     weather.clock.now = deadline
     weather.slice(feed.pk)
     feed.refresh_from_db()
-    assert len(weather.requests) == charged(feed) == 6
-    assert feed.entry_complete_at
+    assert (len(weather.requests), charged(feed)) == (6, 0)
 
 
 @pytest.mark.parametrize("partial", [False, True])
@@ -674,6 +674,42 @@ def test_forward_waits_without_dispatch_until_the_next_eligible_opportunity(
     assert [request_key(r) for _, r in weather.requests] == [FUTURE, FUTURE]
     assert history_calls() == 2
     assert charged(feed) == 0
+    assert not has_background_candidates()
+
+
+def test_a_plant_added_in_the_morning_has_its_past_weather_without_the_runs_of_today_on(
+    weather: WeatherScenario,
+) -> None:
+    """The evening's runs are out, but no day before today reads them."""
+    morning = weather.clock.now = midnight(TODAY) + timedelta(hours=6, minutes=15)
+    evening = {
+        WeatherKey(model, midnight(TODAY) - 6 * HOUR)
+        for model in (Model.ECMWF_IFS025, Model.ECMWF_AIFS025_SINGLE)
+    }
+    midnights = {key for key in complete_horizon(ENTRY_START) if key.first_hour == midnight(TODAY)}
+    shorten_history(weather)
+    plant = weather.plant()
+    held = complete_horizon(ENTRY_START) - evening - midnights - {MISSING}
+    seed_held(plant, held, fetched_at=morning)
+    weather.reconcile()
+    waiting = weather.feeds(plant).get()
+    assert waiting.entry_complete_at is None
+
+    weather.slice(waiting.pk)
+
+    feed = weather.feeds(plant).get()
+    assert [request_key(request) for _, request in weather.requests] == [MISSING]
+    assert (feed.recent_entry_complete_at, feed.entry_complete_at) == (morning, morning)
+    assert (feed.next_work_at, feed.next_work_tier) == (FORWARD_AT - DAY, 0)
+
+    weather.clock.now = FORWARD_AT - DAY
+    weather.reconcile()
+    weather.slice(feed.pk)
+
+    asked = [request_key(request) for _, request in weather.requests[1:]]
+    assert (len(asked), set(asked)) == (6, evening | midnights)
+    feed.refresh_from_db()
+    assert feed.entry_complete_at == morning
     assert not has_background_candidates()
 
 
