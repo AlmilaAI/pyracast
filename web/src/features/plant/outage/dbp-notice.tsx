@@ -6,13 +6,7 @@ import { useFormat } from "@/lib/format/use-format";
 import styles from "./dbp-notice.module.css";
 import type { OutageCardRow } from "./outage-receipt-model";
 
-// Live DBP address is not published as of 26/12/2026; swap url, labelKey and noteKey here
-// together once the production portal opens (1 January 2027).
-const DBP_LINK = {
-    url: "https://www.epias.com.tr/tum-duyurular/piyasa-duyurulari/elektrik/gop/dahili-bilgi-platformu-simulasyon-ortami-hk/",
-    labelKey: "openAnnouncement" as const,
-    noteKey: "announcementNote" as const,
-};
+const DBP_URL = "https://dahilibilgi.epias.com.tr/homepage";
 
 const ISTANBUL = new Intl.DateTimeFormat("en-GB", {
     timeZone: "Europe/Istanbul",
@@ -162,13 +156,13 @@ export function DbpNoticeNote({ outage }: { outage: OutageCardRow }) {
                 <div className={styles.linkRow}>
                     <a
                         className={styles.link}
-                        href={DBP_LINK.url}
+                        href={DBP_URL}
                         target="_blank"
                         rel="noopener noreferrer"
                     >
-                        {t(DBP_LINK.labelKey)}
+                        {t("openPlatform")}
                     </a>
-                    <p className={styles.subtext}>{t(DBP_LINK.noteKey)}</p>
+                    <p className={styles.subtext}>{t("signInNote")}</p>
                 </div>
             )}
         </aside>

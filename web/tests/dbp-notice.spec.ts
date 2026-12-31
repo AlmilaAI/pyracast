@@ -164,10 +164,13 @@ test("Turkish card shows quiet DBP note after save, unfolds fields in DBP order 
         "gecikmeksizin, ortaya çıktığı andan itibaren en geç 1 saat içinde",
     );
     await expect(note).toContainText("Pyracast bu girişi yapmaz.");
-    await expect(
-        note.getByRole("link", { name: "DBP duyurusunu aç" }),
-    ).toHaveAttribute("target", "_blank");
-    await expect(note).toContainText("Canlı açılış 1 Ocak 2027.");
+    const platform = note.getByRole("link", { name: "DBP'yi aç" });
+    await expect(platform).toHaveAttribute("target", "_blank");
+    await expect(platform).toHaveAttribute(
+        "href",
+        "https://dahilibilgi.epias.com.tr/homepage",
+    );
+    await expect(note).toContainText("Giriş için EKYS'de tanımlı olmalısınız.");
 
     // Folded by default; unfolding reveals exact DBP field order and no guessed midnight.
     await note.locator("summary").click();
@@ -285,12 +288,12 @@ test("English aggregator and possible cards show plain wording and exact hours f
     await expect(cards.nth(0)).toContainText("06/01/2027 10:00:00");
     await expect(cards.nth(0)).toContainText("06/01/2027 13:00:00");
 
-    // Possible card: plain conditional sentence + announcement link.
+    // Possible card: plain conditional sentence + platform link.
     await expect(cards.nth(1)).toContainText(
         "If this is a licensed plant losing 30 MW or more",
     );
     await expect(
-        cards.nth(1).getByRole("link", { name: "Open DBP announcement" }),
+        cards.nth(1).getByRole("link", { name: "Open DBP", exact: true }),
     ).toBeVisible();
 });
 

@@ -17,10 +17,8 @@ import {
 import {
     imbalanceRequiredRuleIds,
     isIsoDay,
-    ruleOn,
     type MarketRuleBook,
 } from "@/lib/market-rules";
-import { shiftDay } from "@/lib/format/time";
 import {
     readImbalanceHour,
     type ImbalanceProblem,
@@ -30,7 +28,7 @@ import {
     formatInputNumber,
     readNumber,
 } from "@/features/public-site/number-input";
-import { hourlyDays, noon } from "../day-range";
+import { dayFor, hourlyDays, noon, openingDay, yearOf } from "../day-range";
 import { hourSpan } from "../gates";
 import type { MarketHour } from "../market-days";
 import { scaleTop } from "../money-scale";
@@ -188,31 +186,15 @@ function readTexts(
 const rulesAt = (book: MarketRuleBook, day: string) =>
     imbalanceRules(book, "balanced", day);
 
-// The page opens on today's rules, or on the last ones that priced a whole hour.
-function openingDay(book: MarketRuleBook, today: string) {
-    const quarter = ruleOn(book, "balancing.quarterHour", today)?.validFrom;
-    return [today, quarter && shiftDay(quarter, -1)].find(
-        (day): day is string => !!day && canPriceImbalance(book, day),
-    );
-}
-
-const yearOf = (day: string) => Number(day.slice(0, 4));
-
-// The hour's own year keeps the hour's day. Another year is stood for by today,
-// or by its day nearest today.
-function dayFor(year: number, today: string, hourDay: string) {
-    if (year === yearOf(hourDay)) return hourDay;
-    const now = yearOf(today);
-    if (year === now) return today;
-    return `${year}-${year > now ? "01-01" : "12-31"}`;
-}
-
 function chosenYear(
     book: MarketRuleBook,
     { ruleYear, today, moment }: State,
 ): number {
     if (ruleYear !== "today") return ruleYear ?? yearOf(moment.day);
-    return yearOf(openingDay(book, today) ?? moment.day);
+    const opening = openingDay(book, today, (day) =>
+        canPriceImbalance(book, day),
+    );
+    return yearOf(opening ?? moment.day);
 }
 
 const ruleDateOf = (book: MarketRuleBook, state: State) =>

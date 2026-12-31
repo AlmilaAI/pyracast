@@ -693,6 +693,7 @@ function AnswerSection({
     own,
     market,
     marketFailed,
+    marketAwaited,
     result,
     ruleDay,
     busyExport,
@@ -710,6 +711,7 @@ function AnswerSection({
     own: OwnFigures | null;
     market: MarketMonth | null;
     marketFailed: boolean;
+    marketAwaited: boolean;
     result: Result | null;
     ruleDay: string;
     busyExport: boolean;
@@ -769,6 +771,20 @@ function AnswerSection({
                 </span>
             </div>
 
+            {marketAwaited && (
+                <p role="status">
+                    {tr
+                        ? `${monthName(month, language)} fiyatları henüz yok.`
+                        : `There are no prices for ${monthName(month, language)} yet.`}{" "}
+                    <button
+                        type="button"
+                        className={styles.link}
+                        onClick={onRetry}
+                    >
+                        {tr ? "Yeniden dene" : "Try again"}
+                    </button>
+                </p>
+            )}
             {marketFailed && (
                 <p className={styles.err} role="alert">
                     {tr
@@ -1082,6 +1098,7 @@ export function Desk({
                         own={own}
                         market={market}
                         marketFailed={prices.status === "failed"}
+                        marketAwaited={prices.status === "awaited"}
                         result={result}
                         ruleDay={ruleDay}
                         busyExport={busyExport}

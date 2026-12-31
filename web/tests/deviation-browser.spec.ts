@@ -491,6 +491,80 @@ for (const offset of [-10, 25]) {
     });
 }
 
+for (const language of ["tr", "en"] as const)
+    test(`a month that has just begun says it has no prices yet in ${language}`, async ({
+        page,
+    }) => {
+        const tr = language === "tr";
+        let begun = "";
+        await page.route("**/market-month/*/", (route) => {
+            const month = new URL(route.request().url()).pathname.split(
+                "/",
+            )[2]!;
+            return month === begun
+                ? route.fulfill({ status: 404, json: { awaited: month } })
+                : route.fulfill({ json: market(month) });
+        });
+        await page.goto(deviationPath[language]);
+        const select = page.locator("#month-select");
+        const first = select.locator("option").first();
+        begun = (await first.getAttribute("value"))!;
+        const name = await first.textContent();
+        await select.selectOption(begun);
+        const notice = page.getByText(
+            tr
+                ? `${name} fiyatları henüz yok.`
+                : `There are no prices for ${name} yet.`,
+        );
+        await expect(notice).toBeVisible();
+        await expect(page.locator('main p[role="alert"]')).toHaveCount(0);
+        begun = "";
+        await page
+            .getByRole("button", { name: tr ? "Yeniden dene" : "Try again" })
+            .click();
+        await expect(page.locator("main output").first()).toBeVisible();
+        await expect(notice).toHaveCount(0);
+    });
+
+test("a month without prices is asked for again when chosen again, and a foreign 404 is a failure", async ({
+    page,
+}) => {
+    let answer: "awaited" | "other month" | "page" | "prices" = "awaited";
+    let begun = "";
+    await page.route("**/market-month/*/", (route) => {
+        const month = new URL(route.request().url()).pathname.split("/")[2]!;
+        if (month !== begun || answer === "prices")
+            return route.fulfill({ json: market(month) });
+        if (answer === "page")
+            return route.fulfill({ status: 404, body: "<h1>Not found</h1>" });
+        return route.fulfill({
+            status: 404,
+            json: { awaited: answer === "awaited" ? month : "2025-01" },
+        });
+    });
+    await page.goto(deviationPath.en);
+    const select = page.locator("#month-select");
+    begun = (await select.locator("option").first().getAttribute("value"))!;
+    const notice = page.getByText(/There are no prices for .+ yet\./);
+    const alert = page.locator('main p[role="alert"]');
+    const again = async () => {
+        await select.selectOption("2026-10");
+        await expect(page.locator("main output").first()).toBeVisible();
+        await select.selectOption(begun);
+    };
+    await again();
+    await expect(notice).toBeVisible();
+    for (answer of ["page", "other month"] as const) {
+        await again();
+        await expect(alert).toContainText("Prices are not available right now");
+        await expect(notice).toHaveCount(0);
+    }
+    answer = "prices";
+    await again();
+    await expect(alert).toHaveCount(0);
+    await expect(page.locator("main output").first()).toBeVisible();
+});
+
 test("initial price failure recovers via Retry without losing an opened file, and current-month unpublished tail stays blank", async ({
     page,
 }) => {
@@ -528,7 +602,9 @@ test("initial price failure recovers via Retry without losing an opened file, an
 
     await monthSelect.selectOption(runningMonth);
     await expect(page.getByText("1 hour left out")).toBeVisible();
-    await expect(page.getByText(/1 .+ 10:00–11:00/)).toBeVisible();
+    await expect(
+        page.getByRole("button", { name: /^1 .+ 10:00–11:00$/ }),
+    ).toBeVisible();
 });
 
 test("ambiguous decimal keeps previous result until confirmed, and superseded slow file cannot overwrite paste", async ({

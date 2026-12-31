@@ -27,6 +27,7 @@ type VerifiedPrices = { market: ServedMarketMonth; expiresAt: number };
 type Prices =
     | { status: "loading" }
     | { status: "failed" }
+    | { status: "awaited" }
     | ({ status: "ready" } & VerifiedPrices);
 
 // All that belongs to one month lives here only, so no other month can change it.
@@ -61,7 +62,11 @@ type Action =
     | { type: "hourPicked"; day: number; hour: number }
     | { type: "download"; month: string; error: string | null }
     | ({ type: "pricesRead"; month: string } & VerifiedPrices)
-    | { type: "pricesFailed"; month: string }
+    | {
+          type: "pricesFailed";
+          month: string;
+          status: "failed" | "awaited";
+      }
     | { type: "pricesRetried" };
 
 const loading: Prices = { status: "loading" };
@@ -103,7 +108,7 @@ function change(state: State, month: string, part: Partial<MonthState>): State {
 function open(state: State, month: string): State {
     const asked =
         month !== state.month &&
-        monthOf(state, month).prices.status === "failed"
+        ["failed", "awaited"].includes(monthOf(state, month).prices.status)
             ? change(state, month, { prices: loading })
             : state;
     return { ...asked, month, movedByFile: false, reading: null };
@@ -200,7 +205,9 @@ function reduce(state: State, action: Action): State {
             // Verified prices stay with their date until newer ones arrive.
             return monthOf(state, action.month).prices.status === "ready"
                 ? state
-                : change(state, action.month, { prices: { status: "failed" } });
+                : change(state, action.month, {
+                      prices: { status: action.status },
+                  });
         case "pricesRetried":
             return change(state, month, { prices: loading });
     }
@@ -212,6 +219,8 @@ function expiry(data: ServedMarketMonth, since: number) {
     return since + freshnessMs - Math.max(0, age);
 }
 
+class Awaited extends Error {}
+
 async function readPrices(
     month: string,
     signal: AbortSignal,
@@ -221,6 +230,11 @@ async function readPrices(
         cache: "no-store",
         signal,
     });
+    if (response.status === 404) {
+        // Any other 404 is not this site's word on the month.
+        const { awaited } = await response.json();
+        if (awaited === month) throw new Awaited();
+    }
     if (!response.ok) throw new Error("Prices unavailable");
     const data: ServedMarketMonth = await response.json();
     const expiresAt = expiry(data, requested);
@@ -263,7 +277,7 @@ export function useMonths(
     const { prices } = shown;
 
     useEffect(() => {
-        if (prices.status === "failed") return;
+        if (prices.status === "failed" || prices.status === "awaited") return;
         const controller = new AbortController();
         const { signal } = controller;
         let timer: number | undefined;
@@ -272,9 +286,10 @@ export function useMonths(
                 const read = await readPrices(month, signal);
                 if (!signal.aborted)
                     dispatch({ type: "pricesRead", month, ...read });
-            } catch {
+            } catch (error) {
                 if (signal.aborted) return;
-                dispatch({ type: "pricesFailed", month });
+                const status = error instanceof Awaited ? "awaited" : "failed";
+                dispatch({ type: "pricesFailed", month, status });
                 if (prices.status === "ready")
                     timer = window.setTimeout(() => void refresh(), 60_000);
             }

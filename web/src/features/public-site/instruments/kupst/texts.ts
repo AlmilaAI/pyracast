@@ -24,11 +24,21 @@ export function lineOf(view: View): string {
         : `${miss} Fark tolerans içinde, KÜPST çıkmaz.`;
 }
 
-export function summaryOf({ charge, plant, rules, day, label }: View): string {
+export function summaryOf({
+    charge,
+    plant,
+    rules,
+    day,
+    label,
+    examplePriceDay,
+}: View): string {
+    const example = examplePriceDay
+        ? ` (örnek fiyat, ${formatDay("tr", examplePriceDay)})`
+        : "";
     return [
         `${copy.kinds[plant.kind].name} · ${formatDay("tr", day)} · ${label}`,
         `Plan ${energy(charge.planMwh)}, üretim ${energy(charge.producedMwh)}`,
-        `PTF ${energyPrice(charge.dayAheadPrice)}, SMF ${energyPrice(charge.systemMarginalPrice)}`,
+        `PTF ${energyPrice(charge.dayAheadPrice)}, SMF ${energyPrice(charge.systemMarginalPrice)}${example}`,
         `Tolerans ${percent(rules.tolerance.value)}, aşım ${energy(charge.beyondToleranceMwh)}`,
         `${energy(charge.beyondToleranceMwh)} × ${energyPrice(charge.price)} × ${percent(rules.coefficient.value)} = ${money(charge.amount)}`,
     ].join("\n");

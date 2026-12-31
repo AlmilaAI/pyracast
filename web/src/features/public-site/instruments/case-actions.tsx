@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { createPortal, flushSync } from "react-dom";
+import { plantDay } from "@/lib/format/time";
 import { useClientEnabled } from "../calculator-parts";
 import {
     caseFragment,
@@ -22,6 +23,14 @@ export function useCaseFragment(): URLSearchParams | null {
         () => "",
     );
     return useMemo(() => readCaseFragment(fragment), [fragment]);
+}
+
+const noChanges = () => () => {};
+const clockDay = () => plantDay("Europe/Istanbul");
+
+// A page kept open or cached follows the reader's clock, not the server's.
+export function useToday(servedDay: string) {
+    return useSyncExternalStore(noChanges, clockDay, () => servedDay);
 }
 
 export function writeCase(fields: CaseFields) {

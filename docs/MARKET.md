@@ -51,13 +51,15 @@ instructions even during faults; filers still assess disclosure, changes and can
    supplier (no statutory deadline or channel identified; OSB-owned unlicensed sites excluded from
    aggregation [AGG] 2(2), 9(1), [LÜY] add. 2). Transmission sites report forced losses to TEİAŞ
    [GRID] 56; balancing units contact MYTM, then PYS [GRID] 51, 56(2)–(3), [DUY] 71/A(2).
-2. Through 31 Dec 2026, generation licensees ≥10 MW installed report faults instantaneously ([10711]
-   row 24; no submission channel identified in the decision). From 1 Jan 2027 file on DBP **within
-   one hour** (nights/holidays): MW, start, expected end, cause, changes; planned maintenance once
-   confirmed. Thresholds: ≥30 MW plant, ≥50 MW portfolio, smaller inside info, or YEK-G
-   faults/unplanned maintenance (no MW threshold) ([DBP] §§3–4, 6, annex 1, 17; [LIST] §§2–3;
-   [TR] 7, 8; [guide, ex. 16, 28](https://www.epias.com.tr/wp-content/uploads/2026/12/Piyasa-Bozucu-Davranislar-Rehberi.pdf)).
-   Reassess ongoing Dec outages on 1 Jan without backdating. No trading on undisclosed news,
+2. Until 1 Jan 2027, generation licensees ≥10 MW installed report faults instantaneously ([10711]
+   row 24; channel unstated). From then file on DBP
+   ([live](https://www.epias.com.tr/tum-duyurular/dahili-bilgi-platformunun-canli-ortama-alinmasi-hk/),
+   EKYS sign-in) **within one hour** (nights/holidays) of the fault, or of confirming planned
+   maintenance: MW, start, expected end, cause, changes. Thresholds: ≥30 MW plant, ≥50 MW
+   portfolio, smaller inside info, or YEK-G faults/unplanned maintenance (no MW threshold)
+   ([DBP] §§3–4, 6, annex 1, 17; [LIST] §§2–3; [TR] 7, 8;
+   [guide, ex. 16, 28](https://www.epias.com.tr/wp-content/uploads/2026/12/Piyasa-Bozucu-Davranislar-Rehberi.pdf)).
+   Reassess ongoing outages on 1 Jan without backdating. No trading on undisclosed news,
    including buybacks.
 3. Once disclosed, only intraday buybacks before gate closure cut imbalance; check TPYS before
    revising KGÜP (instructions or constraint listings can freeze it early,

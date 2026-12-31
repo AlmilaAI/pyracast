@@ -50,8 +50,6 @@ if TYPE_CHECKING:
     from pyracast.platform_admin.site import PlatformAdminSite
 
 VALID_FOR = timedelta(days=30)
-# A period of twelve months, its first day included.
-YEAR = timedelta(days=364)
 # The browser's own reader shows the file.
 FILE_POLICY = {
     "default-src": ["'self'"],
@@ -61,15 +59,29 @@ FILE_POLICY = {
 }
 
 
+def _year_end(starts_on: date) -> date:
+    """The last day of twelve months from the given day; from 29 February it is 28 February."""
+    return date(starts_on.year + 1, starts_on.month, 1) + timedelta(days=starts_on.day - 2)
+
+
+def _period_after(valid_until: date, next_year: int) -> tuple[date, date]:
+    """The next calendar year once it is near, else twelve months from the day after the offer."""
+    starts_on = valid_until + timedelta(days=1)
+    if starts_on >= date(next_year, 1, 1):
+        return date(next_year, 1, 1), date(next_year, 12, 31)
+    return starts_on, _year_end(starts_on)
+
+
 def _initial(firm: Firm, today: date) -> dict[str, Any]:
     """Price and dates of the last offer to anyone, the names of the last one to this firm."""
     written = Offer.objects.select_related("mail").order_by("-pk")
-    year = today.year + 1
+    valid_until = today + VALID_FOR
+    starts_on, ends_on = _period_after(valid_until, today.year + 1)
     initial: dict[str, Any] = {
         "submission": uuid.uuid4(),
-        "starts_on": date(year, 1, 1),
-        "ends_on": date(year, 12, 31),
-        "valid_until": today + VALID_FOR,
+        "starts_on": starts_on,
+        "ends_on": ends_on,
+        "valid_until": valid_until,
     }
     if last := written.first():
         initial["price"] = lira(last.net_price).removesuffix(" TL")
@@ -86,7 +98,7 @@ def _initial(firm: Firm, today: date) -> dict[str, Any]:
         initial["plant"] = plants_of(firm.tenant_id).values_list("pk", flat=True).first()
     if (plant_id := initial.get("plant")) is not None and on_trial(plant_id):
         starts_on = initial["valid_until"] + timedelta(days=1)
-        initial |= {"starts_on": starts_on, "ends_on": starts_on + YEAR}
+        initial |= {"starts_on": starts_on, "ends_on": _year_end(starts_on)}
     return initial
 
 

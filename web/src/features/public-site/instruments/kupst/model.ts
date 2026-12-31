@@ -19,7 +19,7 @@ import {
     type InputProblem,
 } from "@/features/public-site/kupst-input";
 import { formatInputNumber } from "@/features/public-site/number-input";
-import { noon } from "../day-range";
+import { dayFor, noon, openingDay, yearOf } from "../day-range";
 import { hourSpan } from "../gates";
 import type { MarketHour } from "../market-days";
 import { scaleTop } from "../money-scale";
@@ -72,10 +72,15 @@ export type State = {
     requestedDay?: string;
     show: "example" | "own" | "sheet";
     plant: Plant;
+    today: string;
+    // The hours whose prices stand in on a day without its own.
+    sample: { day: string; prices: MarketHour[] };
     example: {
         cloud: Cloud;
         hour: number;
         day: string;
+        // Chosen or shared; only the page's own opening day follows today.
+        chosen?: boolean;
         prices: MarketHour[];
     };
     own: Own | null;
@@ -86,6 +91,7 @@ export type Action =
     | { type: "pending"; pending: boolean }
     | { type: "direction"; direction: SystemDirection }
     | { type: "requestedDay"; day: string }
+    | { type: "today"; day: string }
     | { type: "case"; mode: Cloud["mode"] }
     | { type: "cloud"; centre: number }
     | { type: "hour"; hour: number }
@@ -158,15 +164,24 @@ function readOwn(
     };
 }
 
-function withPrices(own: Own, kind: PlantKind): Own {
-    const market = own.prices?.find(({ hour }) => hour === own.hour);
-    const text = {
-        ...own.text,
+// An hour without a price of its day shows none, never zero.
+function pricedText({
+    text,
+    prices,
+    hour,
+}: Pick<Own, "text" | "prices" | "hour">): HourText {
+    const market = prices?.find((row) => row.hour === hour);
+    return {
+        ...text,
         dayAheadPrice: market ? formatInputNumber(market.dayAheadPrice) : "",
         systemMarginalPrice: market
             ? formatInputNumber(market.systemMarginalPrice)
             : "",
     };
+}
+
+function withPrices(own: Own, kind: PlantKind): Own {
+    const text = pricedText(own);
     return {
         ...own,
         text,
@@ -184,8 +199,7 @@ function repriceSheet(
     if (sheet.priceSource !== "day")
         return { ...sheet, day, prices, direction: undefined };
     const byHour = new Map(prices?.map((e) => [e.hour, e]));
-    if (!byHour.size) return { ...sheet, day, prices, priced: false };
-    let priced = true;
+    let priced = byHour.size > 0;
     const hours = sheet.hours.map((row, h) => {
         const m = byHour.get(h);
         if (!m && (row.planMwh !== 0 || row.producedMwh !== 0)) priced = false;
@@ -216,10 +230,14 @@ function currentHour(state: State): Own {
         const { day, hours, index, prices, priced, priceSource } = state.sheet!;
         const safeIndex = sheetIndex(hours, index);
         const read = hours[safeIndex]!;
+        const text = textOf(read);
         return {
             day,
             hour: safeIndex,
-            text: textOf(read),
+            text:
+                priced === false
+                    ? pricedText({ text, prices, hour: safeIndex })
+                    : text,
             read,
             priced: priced ?? true,
             prices,
@@ -242,7 +260,12 @@ function currentHour(state: State): Own {
 
 function edited(state: State, field: HourField, value: string): State {
     const before = currentHour(state);
-    const text = { ...before.text, [field]: value };
+    const fromDay =
+        state.show === "sheet" && state.sheet!.priceSource === "day";
+    const text = {
+        ...(fromDay ? pricedText(before) : before.text),
+        [field]: value,
+    };
     const pricing =
         field === "dayAheadPrice" || field === "systemMarginalPrice";
     return {
@@ -280,22 +303,29 @@ function restoreHour(
 }
 
 function fromLink(
+    book: MarketRuleBook,
     state: State,
     { own, plant }: Extract<Action, { type: "open" }>,
 ): State {
-    const sample = currentHour({ ...state, show: "example" });
+    const { day } = own;
+    const prices =
+        day === state.example.day
+            ? state.example.prices
+            : standIn(book, { ...state, plant }, day);
+    const example = prices && { ...state.example, day, prices, chosen: true };
+    const sample =
+        example && currentHour({ ...state, show: "example", example });
     if (
+        sample &&
         plant.kind === "licensed" &&
         !plant.faults &&
-        own.day === sample.day &&
         own.hour === sample.hour &&
-        own.direction ===
-            state.example.prices[own.hour - firstHour]!.direction &&
+        own.direction === example.prices[own.hour - firstHour]!.direction &&
         (Object.keys(sample.text) as HourField[]).every(
             (field) => sample.text[field] === own.text[field],
         )
     )
-        return { ...state, plant, pending: false, show: "example" };
+        return { ...state, plant, pending: false, show: "example", example };
     return {
         ...state,
         pending: false,
@@ -305,12 +335,23 @@ function fromLink(
     };
 }
 
+// The sample's prices stand in where that day's limits allow every one of them.
+function standIn(book: MarketRuleBook, { plant, sample }: State, day: string) {
+    const limits = kupstRules(book, plant.kind, plant.faults, day)?.limits;
+    const allowed =
+        limits &&
+        !sample.prices.some((row) =>
+            invalidPrice(row, limits, row.direction === "balanced"),
+        );
+    return allowed ? sample.prices : null;
+}
+
 function changeDay(
+    book: MarketRuleBook,
     state: State,
     action: Extract<Action, { type: "day" }>,
 ): State {
     const { day, prices } = action;
-    const { example } = state;
     if (
         state.show === "sheet" &&
         state.sheet!.priceSource === "uniform" &&
@@ -322,8 +363,12 @@ function changeDay(
             ...state,
             sheet: repriceSheet(state.sheet!, day, prices),
         };
-    if (state.show === "example" && prices)
-        return { ...state, example: { ...example, day, prices } };
+    const shown = prices ?? standIn(book, state, day);
+    if (state.show === "example" && shown)
+        return {
+            ...state,
+            example: { ...state.example, day, prices: shown, chosen: true },
+        };
     return {
         ...state,
         show: "own",
@@ -334,7 +379,22 @@ function changeDay(
     };
 }
 
-function moved(state: State, action: Action): State {
+function openedOn(book: MarketRuleBook, today: string, sampleDay: string) {
+    const opening = openingDay(book, today, (day) =>
+        canPriceKupst(book, day, "licensed"),
+    );
+    return opening ? dayFor(yearOf(opening), today, sampleDay) : sampleDay;
+}
+
+function withToday(book: MarketRuleBook, state: State, today: string): State {
+    const { example, sample } = state;
+    const day = example.chosen
+        ? example.day
+        : openedOn(book, today, sample.day);
+    return { ...state, today, example: { ...example, day } };
+}
+
+function moved(book: MarketRuleBook, state: State, action: Action): State {
     const { example } = state;
     switch (action.type) {
         case "pending":
@@ -353,6 +413,8 @@ function moved(state: State, action: Action): State {
                   };
         case "requestedDay":
             return { ...state, requestedDay: action.day };
+        case "today":
+            return withToday(book, state, action.day);
         case "case":
             return {
                 ...state,
@@ -417,7 +479,7 @@ function moved(state: State, action: Action): State {
                 ),
             );
         case "day":
-            return changeDay(state, action);
+            return changeDay(book, state, action);
         case "plant": {
             const { plant } = action;
             const own = state.own && {
@@ -450,7 +512,7 @@ function moved(state: State, action: Action): State {
         case "show":
             return { ...state, show: action.show, pending: false };
         case "open":
-            return fromLink(state, action);
+            return fromLink(book, state, action);
         case "settle":
             return state;
     }
@@ -530,6 +592,11 @@ function hourLabel(state: State, picked: number) {
         : hourSpan(picked);
 }
 
+function examplePriceDay({ sample }: State, shown: Own) {
+    const borrowed = shown.prices === sample.prices && shown.day !== sample.day;
+    return borrowed && !shown.typedPrices ? sample.day : undefined;
+}
+
 export function viewOf(book: MarketRuleBook, state: State) {
     const day = activeDay(state);
     const { kind, faults } = state.plant;
@@ -598,6 +665,7 @@ export function viewOf(book: MarketRuleBook, state: State) {
         stale,
         label: hourLabel(state, picked),
         dayPrices: current.prices,
+        examplePriceDay: examplePriceDay(state, current),
         sheetPriceSource:
             state.show === "sheet" ? (state.sheet!.priceSource ?? null) : null,
         direction,
@@ -650,7 +718,7 @@ function frameOf(book: MarketRuleBook, state: State): Frame {
 }
 
 export function reduce(book: MarketRuleBook, state: State, action: Action) {
-    const next = moved(state, action);
+    const next = moved(book, state, action);
     if (["day", "open", "show", "case"].includes(action.type))
         next.requestedDay = undefined;
     const day = activeDay(next);
@@ -668,17 +736,19 @@ export function reduce(book: MarketRuleBook, state: State, action: Action) {
 
 export function startOf(
     book: MarketRuleBook,
-    day: string,
-    prices: MarketHour[],
+    sample: State["sample"],
+    today: string,
 ): State {
     const state: State = {
         show: "example",
         plant: { kind: "licensed", faults: false },
+        today,
+        sample,
         example: {
             cloud: { mode: "surprise", centre: noon },
             hour: noon,
-            day,
-            prices,
+            day: openedOn(book, today, sample.day),
+            prices: sample.prices,
         },
         own: null,
         sheet: null,

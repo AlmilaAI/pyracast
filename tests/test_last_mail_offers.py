@@ -401,6 +401,29 @@ def test_the_offer_of_a_plant_on_trial_starts_after_its_last_day(
     assert OfferForm(firm, typed | {"starts_on": "2027-01-01"}).is_valid()
 
 
+@pytest.mark.parametrize(
+    ("valid_until", "starts_on", "ends_on"),
+    [
+        (date(2027, 2, 28), date(2027, 3, 1), date(2028, 2, 29)),
+        (date(2028, 2, 28), date(2028, 2, 29), date(2029, 2, 28)),
+    ],
+)
+def test_a_year_of_an_offer_on_trial_ends_the_day_before_its_anniversary(
+    console: Client,
+    operator: User,
+    firm: Firm,
+    valid_until: date,
+    starts_on: date,
+    ends_on: date,
+) -> None:
+    write_offer(operator, firm)
+    Offer.objects.update(valid_until=valid_until, ends_on=ends_on)
+    named_day(Plant.objects.get(), operator, date(2027, 1, 12), told=False)
+    query = {"firm": str(firm.tenant_id), "to": team(firm)[0].key}
+    form = console.get(reverse("admin:workspace_email_offer"), query).context["form"]
+    assert (form.initial["starts_on"], form.initial["ends_on"]) == (starts_on, ends_on)
+
+
 def test_an_offer_ends_early_and_stays_accepted_and_paid(
     console: Client, operator: User, firm: Firm
 ) -> None:

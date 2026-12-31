@@ -9,7 +9,7 @@ import {
     type ReactNode,
 } from "react";
 import type { MarketRuleBook } from "@/lib/market-rules";
-import { useCaseFragment } from "../case-actions";
+import { useCaseFragment, useToday } from "../case-actions";
 import type { MarketHour } from "../market-days";
 import {
     openLink,
@@ -35,18 +35,22 @@ export function CaseProvider({
     book,
     day,
     prices,
+    today: servedDay,
     children,
 }: {
     book: MarketRuleBook;
     day: string;
     prices: MarketHour[];
+    today: string;
     children: ReactNode;
 }) {
     const [state, act] = useReducer(
         (before: State, action: Action) => reduce(book, before, action),
         null,
-        () => startOf(book, day, prices),
+        () => startOf(book, { day, prices }, servedDay),
     );
+    const today = useToday(servedDay);
+    if (today !== state.today) act({ type: "today", day: today });
     const params = useCaseFragment();
     const [link, setLink] = useState({ params, opened: 0 });
     if (params && params !== link.params) {
