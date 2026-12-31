@@ -6,7 +6,7 @@ system enters tomorrow's stop as a planned outage once the final prices are out.
 ## Where
 
 - `src/pyracast/method_forecasts/price_stop_rule.py`, `price_stop_inputs.py`,
-  `price_stops.py` — the learned limit; `price_stop_calls` gives limit and hours of any day from
+  `price_stop_limits.py`, `price_stops.py` — the learned limit; `price_stop_calls` gives limit and hours of any day from
   the records of a moment, reading meters through two days before.
 - `src/pyracast/method_forecasts/price_stop_runtime.py` — `enter_price_stops`, a step of the
   dispatcher.

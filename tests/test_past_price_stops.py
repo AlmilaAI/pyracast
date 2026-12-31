@@ -17,7 +17,7 @@ from pyracast.background.failures import BACK_OFF, Deferrals
 from pyracast.incidents.evidence import select_incidents
 from pyracast.incidents.models import IncidentRevision, PlantIncident
 from pyracast.incidents.operations import create_incidents, finish_incident
-from pyracast.method_forecasts import price_stop_past, price_stop_runtime, price_stops
+from pyracast.method_forecasts import inputs, price_stop_past, price_stop_runtime
 from pyracast.method_forecasts.forecast_update_scope import assess_plant_calls
 from pyracast.method_forecasts.inputs import Prepared, prepare, recorded_call
 from pyracast.method_forecasts.price_stop_past import enter_past_price_stops
@@ -148,6 +148,18 @@ def history_of_the_week(system: System, plant: Plant) -> PlantMethodFacts:
         actor=system.admin,
         reason="History of the week",
     )
+
+
+def move(system: System) -> None:
+    change = request_location_change(
+        Member(system.member),
+        system.region.pk,
+        system.tenant.pk,
+        expected_revision=system.region.revision,
+        latitude=41,
+        longitude=36,
+    )
+    approve_location_change(system.admin, change.pk, expected_revision=change.base_revision)
 
 
 def slot_for(day: int) -> datetime:
@@ -289,6 +301,20 @@ def test_a_firm_reads_only_the_stops_that_were_told(clock: Clock) -> None:
     assert plant_records(plant).outages == 1
 
 
+def test_stops_teach_the_forecast_while_a_moved_plant_waits_for_its_configuration(
+    clock: Clock,
+) -> None:
+    system, plant = week(clock)
+    week_prices()
+    night(clock)
+    facts = history_of_the_week(system, plant)
+    clock(NIGHT + HOUR)
+    assert standing(read_for(facts, 7)) == [(0, 11), (0, 12)]
+    move(system)
+    stood = [(day, hour) for day in range(3) for hour in (11, 12)]
+    assert standing(read_for(facts, 7)) == [*stood, (3, 11), (3, 12), (3, 13)]
+
+
 def test_what_a_person_recorded_or_removed_is_left_alone(clock: Clock) -> None:
     system, plant = week(clock)
     week_prices()
@@ -330,14 +356,19 @@ def test_a_forecast_under_fixed_pay_learns_from_the_stops_again(clock: Clock) ->
         recorded_at=NIGHT,
         origin=RegimeOrigin.WORKSPACE,
     )
+    facts = history_of_the_week(system, plant)
+    stood = [(day, hour) for day in range(3) for hour in (11, 12)]
+    everything = [*stood, (3, 11), (3, 12), (3, 13)]
+    # Before the night in which the stops themselves learn of the change.
+    clock(NIGHT + HOUR)
+    assert standing(read_for(facts, 5, past=True)) == everything
+
     night(clock, NIGHT + HOUR)
     assert stops(plant) == WEEK
     rows = select_incidents(plant.pk, MONDAY, NIGHT, NIGHT + HOUR, learning=True)
     assert {row.learnt_from for row in rows} == {fixed}
-    facts = history_of_the_week(system, plant)
-    stood = [(day, hour) for day in range(3) for hour in (11, 12)]
     assert standing(read_for(facts, 4, past=True)) == stood[:2]
-    assert standing(read_for(facts, 5, past=True)) == [*stood, (3, 11), (3, 12), (3, 13)]
+    assert standing(read_for(facts, 5, past=True)) == everything
 
 
 @pytest.mark.parametrize("past", [True, False])
@@ -366,7 +397,7 @@ def test_stops_teach_the_forecast_that_no_limit_protects(
 
     # What was made is read again as it was, whatever the rule would say by now.
     issue = live(facts, 7, prepared)
-    monkeypatch.setattr(price_stops, "days_with_limit", MagicMock(side_effect=AssertionError))
+    monkeypatch.setattr(inputs, "days_with_limit", MagicMock(side_effect=AssertionError))
     assert standing(recorded_call(issue).prepare()) == learnt
 
 
@@ -429,15 +460,7 @@ def test_nothing_is_written_where_the_plant_changed_or_waits_for_its_configurati
 
     def moved_meanwhile(*args: Any, **values: Any) -> Any:
         found = read(*args, **values)
-        change = request_location_change(
-            Member(system.member),
-            system.region.pk,
-            system.tenant.pk,
-            expected_revision=system.region.revision,
-            latitude=41,
-            longitude=36,
-        )
-        approve_location_change(system.admin, change.pk, expected_revision=change.base_revision)
+        move(system)
         return found
 
     monkeypatch.setattr(price_stop_past, "past_price_stops", moved_meanwhile)

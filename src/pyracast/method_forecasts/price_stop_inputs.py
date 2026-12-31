@@ -11,7 +11,6 @@ from django.db.models.functions import TruncDate
 from pyracast.epias import TIMEZONE
 from pyracast.incidents.evidence import every_false_zeros, select_incidents
 from pyracast.incidents.models import IncidentKind
-from pyracast.market_rules.register import Entry, history, on_day, timeline
 from pyracast.metering.market_price_models import MarketPrice, PriceSeries
 from pyracast.metering.meter_periods import MeterIdentity, meter_identity_at
 from pyracast.metering.models import EpiasConnectionRevision
@@ -72,21 +71,14 @@ class Price:
 
 @dataclass(frozen=True, slots=True)
 class Prices:
-    hours: tuple[Price, ...]
-    bounds: Bounds | None
+    """Of one day: none unless all of its hours have one."""
 
-
-def _bounds(lines: dict[str, list[Entry]], day: date) -> Bounds | None:
-    rates = on_day(lines, day)
-    low, high = "market.priceFloor", "market.priceCeiling"
-    if not all(k in rates and rates[k].decision.is_final for k in (low, high)):
-        return None
-    a, b = rates[low].values[low], rates[high].values[high]
-    return (a, b) if isinstance(a, Decimal) and isinstance(b, Decimal) and a < b else None
+    hours: tuple[Price, ...] = ()
+    # The lowest and highest price that the market rules allow, where somebody asked for them.
+    bounds: Bounds | None = None
 
 
 def prices(first: date, deliveries: set[date], as_of: datetime) -> dict[date, Prices]:
-    lines = timeline([e for e in history() if e.decision.recorded_at <= as_of])
     rows = (
         MarketPrice.objects.filter(
             series=PriceSeries.DAY_AHEAD,
@@ -98,19 +90,15 @@ def prices(first: date, deliveries: set[date], as_of: datetime) -> dict[date, Pr
         .distinct("starts_at")
         .values_list("starts_at", "price", "publication", "first_seen_at")
     )
-    result = {day: Prices((), _bounds(lines, day)) for day in deliveries}
+    result = dict.fromkeys(deliveries, Prices())
     for day, group in groupby(rows.iterator(), lambda r: r[0].astimezone(TIMEZONE).date()):
         hours = tuple(Price(*r) for r in group)
         start = midnight(day)
-        bounds = _bounds(lines, day)
         if len(hours) == 24 and all(
-            p.start == start + i * HOUR
-            and p.value.is_finite()
-            and p.value >= 0
-            and (bounds is None or bounds[0] <= p.value <= bounds[1])
+            p.start == start + i * HOUR and p.value.is_finite() and p.value >= 0
             for i, p in enumerate(hours)
         ):
-            result[day] = Prices(hours, bounds)
+            result[day] = Prices(hours)
     return result
 
 

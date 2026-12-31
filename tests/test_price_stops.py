@@ -15,8 +15,9 @@ from pyracast.epias import TIMEZONE
 from pyracast.market_rules.models import MarketDecision
 from pyracast.market_rules.register import Entry, record, revision
 from pyracast.metering.market_price_models import MarketPrice, PriceSeries
+from pyracast.method_forecasts.price_stop_limits import DEFAULT
 from pyracast.method_forecasts.price_stop_rule import Limit, Mode, Off
-from pyracast.method_forecasts.price_stops import DEFAULT, Call, price_stop_calls
+from pyracast.method_forecasts.price_stops import Call, price_stop_calls
 from pyracast.plants.capacity import Values
 from pyracast.plants.models import Plant
 from pyracast.plants.operations import create_plant

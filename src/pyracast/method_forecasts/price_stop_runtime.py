@@ -30,8 +30,9 @@ from pyracast.plants.regime import (
 from pyracast.regions.delivery import delivery_on_at
 
 from .price_stop_inputs import DAY, StaleSiteError, midnight, prices
+from .price_stop_limits import is_market_paid
 from .price_stop_rule import HIGHEST_LIMIT, RULE_VERSION
-from .price_stops import Call, is_market_paid, price_stop_calls
+from .price_stops import Call, price_stop_calls
 from .runtime import lock_plant_for_forecast
 
 PLANTS_PER_CYCLE = 10
