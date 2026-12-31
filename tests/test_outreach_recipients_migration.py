@@ -338,6 +338,8 @@ def test_a_refusal_gets_its_own_address_and_goes_back_with_the_former_ways() -> 
         ways = ("link", "typed", "reply", "phone")
         for row, way in zip(rows, ways, strict=True):
             refusals.filter(pk=row.pk).update(source=way)
+        mails = new.get_model("outreach", "OutreachMail").objects.using(conn.alias)
+        mails.update(held_back="no_refusal_link")
 
         MigrationExecutor(conn).migrate(before)
         former = old.get_model("outreach", "MailRefusal").objects.using(conn.alias)
@@ -347,3 +349,4 @@ def test_a_refusal_gets_its_own_address_and_goes_back_with_the_former_ways() -> 
             "told",
             "told",
         ]
+        assert type(mail)._default_manager.using(conn.alias).get().held_back == "not_sent"

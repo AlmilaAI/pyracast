@@ -7,13 +7,13 @@
     {% else %}<details class="disclosure"{% if row.withdrawal.errors %} open{% endif %}><summary>{% translate "They asked us to write again" %}</summary>
       <form method="post" class="form" action="{% url 'admin:workspace_email_refusal_withdraw' refusal.pk %}">{% csrf_token %}
         {% if row.withdrawal.errors %}<div class="notice notice--error" role="alert">{% include "admin/workspace/form_errors.html" with form=row.withdrawal %}</div>{% endif %}
-        {{ row.withdrawal.refused_at }}
+        {{ row.withdrawal.revision }}
         {% include "admin/workspace/field.html" with field=row.withdrawal.note %}
         <div class="form-actions"><button type="submit" class="btn">{% translate "They asked us to write again" %}</button></div>
       </form>
     </details>{% endif %}</div>
     {% if row.last_day %}<form method="post" class="row-side form-actions" action="{% url 'admin:workspace_email_refusal_entered' refusal.pk %}">{% csrf_token %}
-      <input type="hidden" name="refused_at" value="{{ refusal.refused_at.isoformat }}"><input type="hidden" id="address-{{ refusal.pk|unlocalize }}" value="{{ refusal.address }}">
+      <input type="hidden" name="revision" value="{{ refusal.revision|unlocalize }}"><input type="hidden" id="address-{{ refusal.pk|unlocalize }}" value="{{ refusal.address }}">
       <span class="{% if row.late %}badge badge--failed{% else %}row-meta{% endif %}">{% if row.late %}{% blocktranslate with day=row.last_day|date:"j F" %}Last day was {{ day }}{% endblocktranslate %}{% else %}{% blocktranslate with day=row.last_day|date:"j F l" %}Last day {{ day }}{% endblocktranslate %}{% endif %}</span>
       <button type="button" class="btn btn--quiet" data-copy="address-{{ refusal.pk|unlocalize }}" data-done="{% translate 'Copied' %}">{% translate "Copy the address" %}</button>
       <button type="submit" class="btn">{% translate "I entered it in İYS" %}<span class="visually-hidden"> {{ refusal.address }}</span></button></form>{% endif %}

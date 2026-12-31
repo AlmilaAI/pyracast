@@ -9,7 +9,10 @@ const PRESS = "Do not send them again";
 const stopped = (address: string) =>
     `Done. We will no longer send commercial emails to ${address}.`;
 
-type Answer = { addresses: string[]; refused_on: string | null };
+type Answer = {
+    addresses: { choice: number; address: string }[];
+    refused_on: string | null;
+};
 
 // Collects the presses; `answers` gives the mask and first day the server would answer with.
 async function refusalPage(
@@ -38,8 +41,14 @@ test("a mail to one address stops with one press, and opening the page sends not
 }) => {
     const pressed = await refusalPage(
         page,
-        { addresses: ["in…@ornek.example"], refused_on: null },
-        { addresses: ["in…@ornek.example"], refused_on: "2026-12-31" },
+        {
+            addresses: [{ choice: 0, address: "in…@ornek.example" }],
+            refused_on: null,
+        },
+        {
+            addresses: [{ choice: 0, address: "in…@ornek.example" }],
+            refused_on: "2026-12-31",
+        },
     );
     const main = page.getByRole("main");
     await expect(main.getByRole("heading", { name: QUESTION })).toBeVisible();
@@ -64,7 +73,7 @@ test("a second visit shows the first day and still takes another address", async
     page,
 }) => {
     const pressed = await refusalPage(page, {
-        addresses: ["in…@ornek.example"],
+        addresses: [{ choice: 0, address: "in…@ornek.example" }],
         refused_on: "2026-12-28",
     });
     const main = page.getByRole("main");
@@ -92,10 +101,17 @@ test("a mail to several asks which address and sends nothing without one", async
     const pressed = await refusalPage(
         page,
         {
-            addresses: ["ay…@ornek.example", "me…@ornek.example"],
+            // The recipient between them is one of ours.
+            addresses: [
+                { choice: 0, address: "ay…@ornek.example" },
+                { choice: 2, address: "me…@ornek.example" },
+            ],
             refused_on: null,
         },
-        { addresses: ["me…@ornek.example"], refused_on: "2026-12-31" },
+        {
+            addresses: [{ choice: 2, address: "me…@ornek.example" }],
+            refused_on: "2026-12-31",
+        },
     );
     const main = page.getByRole("main");
     await main.getByRole("button", { name: PRESS }).click();
@@ -106,7 +122,7 @@ test("a mail to several asks which address and sends nothing without one", async
     await expect(main.getByRole("heading")).toHaveText(
         stopped("me…@ornek.example"),
     );
-    expect(pressed).toEqual([{ token: "reader-secret", choice: 1 }]);
+    expect(pressed).toEqual([{ token: "reader-secret", choice: 2 }]);
 });
 
 test("a mail without a visible recipient asks for the address at once", async ({
@@ -155,7 +171,7 @@ test("a question that could not be read can be asked again, also for another lin
             ? route.abort()
             : route.fulfill({
                   json: answer("MailRefusalOutput", {
-                      addresses: ["in…@ornek.example"],
+                      addresses: [{ choice: 0, address: "in…@ornek.example" }],
                       refused_on: null,
                   }),
               }),

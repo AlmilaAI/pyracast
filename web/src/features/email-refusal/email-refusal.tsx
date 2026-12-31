@@ -5,14 +5,16 @@ import { api } from "@/lib/api/client";
 import { ApiError } from "@/lib/api/errors";
 import { formatDay } from "@/lib/format/time";
 import { useLinkToken } from "@/lib/link-token";
+import type { components } from "@/lib/schema";
 import { Brand } from "@/ui/brand";
 import { ActionForm, AsyncButton, Field, useErrorMessage } from "@/ui/form";
 import { usePageTitle } from "@/ui/page-title";
 import { RadioGroup } from "@/ui/radio-group";
 import { Notice, ReadFailed } from "@/ui/ui";
 
+type Shown = components["schemas"]["ShownAddressOutput"];
 type State =
-    | { status: "asking"; addresses: string[] }
+    | { status: "asking"; addresses: Shown[] }
     | {
           status: "stopped";
           address: string;
@@ -45,7 +47,7 @@ function Question({ token }: { token: string }) {
         api.post("/api/email-refusals/preview/", { body: { token } }).then(
             ({ addresses, refused_on: day }) => {
                 if (!active) return;
-                const [address] = addresses;
+                const address = addresses[0]?.address;
                 setState(
                     address && day
                         ? { status: "stopped", address, day, pressed: false }
@@ -71,16 +73,13 @@ function Question({ token }: { token: string }) {
     useEffect(() => {
         if (pressed) headingRef.current?.focus();
     }, [pressed]);
-    const refuse = async (
-        whom: { choice: number } | { address: string },
-        shown: string,
-    ) => {
+    const refuse = async (whom: { choice: number } | { address: string }) => {
         const answer = await api.post("/api/email-refusals/", {
             body: { token, ...whom },
         });
         setState({
             status: "stopped",
-            address: answer.addresses[0] ?? shown,
+            address: answer.addresses[0]?.address ?? typed.trim(),
             day: answer.refused_on,
             pressed: true,
         });
@@ -90,7 +89,7 @@ function Question({ token }: { token: string }) {
             permitted
             submit={t("confirm")}
             success={null}
-            onSubmit={() => refuse({ address: typed.trim() }, typed.trim())}
+            onSubmit={() => refuse({ address: typed.trim() })}
         >
             <Field
                 label={t("addressLabel")}
@@ -179,10 +178,10 @@ function Asking({
     typedForm,
     otherAddress,
 }: {
-    addresses: string[];
+    addresses: Shown[];
     choice: string;
     onChoose: (choice: string) => void;
-    refuse: (whom: { choice: number }, shown: string) => Promise<void>;
+    refuse: (whom: { choice: number }) => Promise<void>;
     typedForm: React.ReactNode;
     otherAddress: React.ReactNode;
 }) {
@@ -198,10 +197,10 @@ function Asking({
     if (!another)
         return (
             <>
-                <p>{t("noMoreTo", { address: only })}</p>
+                <p>{t("noMoreTo", { address: only.address })}</p>
                 <AsyncButton
                     permitted
-                    onClick={() => refuse({ choice: 0 }, only)}
+                    onClick={() => refuse({ choice: only.choice })}
                 >
                     {t("confirm")}
                 </AsyncButton>
@@ -215,19 +214,15 @@ function Asking({
                 permitted
                 submit={t("confirm")}
                 success={null}
-                onSubmit={() =>
-                    refuse(
-                        { choice: Number(choice) },
-                        addresses[Number(choice)] ?? "",
-                    )
-                }
+                onSubmit={() => refuse({ choice: Number(choice) })}
             >
                 <RadioGroup
                     name="choice"
                     legend={t("addressLabel")}
                     value={choice}
                     options={addresses.map(
-                        (address, index) => [String(index), address] as const,
+                        (shown) =>
+                            [String(shown.choice), shown.address] as const,
                     )}
                     required
                     onChange={onChoose}

@@ -150,6 +150,9 @@ HELD_BACK: dict[str, StrPromise] = {
     HeldBack.DAYS_DELETED: gettext_lazy(
         "Not sent: the forecasts of days in this comparison were deleted."
     ),
+    HeldBack.NO_REFUSAL_LINK: gettext_lazy(
+        "Not sent: its button to stop these emails would not work. Look at it and send it again."
+    ),
     HeldBack.RESTORED: gettext_lazy(
         "The database was restored. This email may have left already; check the mailbox's "
         "sent folder first."
@@ -1396,7 +1399,7 @@ def _refusals_response(
 ) -> HttpResponse:
     def row(refusal: MailRefusal) -> RefusalRow:
         opened = failed if refusal.pk == failed_id else None
-        shown = RefusalWithdrawalForm(initial={"refused_at": refusal.refused_at.isoformat()})
+        shown = RefusalWithdrawalForm(initial={"revision": refusal.revision})
         last_day = last_day_to_enter(refusal.refused_at) if refusal.to_enter else None
         late = last_day is not None and last_day < timezone.localdate()
         return RefusalRow(refusal, opened or shown, last_day, late)
@@ -1458,7 +1461,7 @@ def refusal_entered(request: HttpRequest, refusal_id: int) -> HttpResponse:
         operations.enter_refusal,
         _platform(request),
         refusal_id,
-        refused_at=form.cleaned_data["refused_at"],
+        revision=form.cleaned_data["revision"],
     )
     _done(request, enter, _("Saved."))
     return redirect("admin:workspace_email_refusals")
@@ -1476,7 +1479,7 @@ def withdraw_refusal(
             _platform(request),
             refusal_id,
             form.cleaned_data["note"],
-            refused_at=form.cleaned_data["refused_at"],
+            revision=form.cleaned_data["revision"],
         )
         messages.success(request, _("The refusal was withdrawn."))
         return redirect("admin:workspace_email_refusals")

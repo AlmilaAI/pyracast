@@ -68,6 +68,7 @@ from pyracast.outreach.queue import (
     return_to_draft,
 )
 from pyracast.outreach.refusals import (
+    day_and_way,
     lock_addresses,
     record_refusals,
     record_told_refusals,
@@ -811,11 +812,11 @@ def record_note(access: Platform, mail_id: int, note: str) -> None:
     _log(operator, mail, CHANGE, "Changed the note.")
 
 
-def _refusal_as_shown(refusal_id: int, refused_at: datetime) -> MailRefusal:
+def _refusal_as_shown(refusal_id: int, revision: int) -> MailRefusal:
     """Locked against a transmission and a new refusal of the same address."""
     lock_addresses([MailRefusal.objects.get(pk=refusal_id).address])
     refusal = MailRefusal.objects.select_for_update().get(pk=refusal_id)
-    if refusal.refused_at != refused_at:
+    if refusal.revision != revision:
         raise _refusal_changed()
     return refusal
 
@@ -827,10 +828,10 @@ def _refusal_changed() -> ConflictError:
 
 
 @transaction.atomic
-def enter_refusal(access: Platform, refusal_id: int, *, refused_at: datetime) -> None:
+def enter_refusal(access: Platform, refusal_id: int, *, revision: int) -> None:
     """The operator entered it in İYS."""
     operator = _operator(access)
-    refusal = _refusal_as_shown(refusal_id, refused_at)
+    refusal = _refusal_as_shown(refusal_id, revision)
     if refusal.entered_at is not None:
         return  # Pressed twice.
     if not refusal.to_enter:
@@ -871,9 +872,7 @@ def add_refusals(
 
 
 @transaction.atomic
-def withdraw_refusal(
-    access: Platform, refusal_id: int, note: str, *, refused_at: datetime
-) -> MailRefusal:
+def withdraw_refusal(access: Platform, refusal_id: int, note: str, *, revision: int) -> MailRefusal:
     """Keep the refusal in history as withdrawn so the person can be written to again."""
     operator = _operator(access)
     cleaned = one_line(note)
@@ -883,13 +882,18 @@ def withdraw_refusal(
             _("Write who asked us to write again and when."),
             field="note",
         )
-    refusal = _refusal_as_shown(refusal_id, refused_at)
+    refusal = _refusal_as_shown(refusal_id, revision)
     if refusal.withdrawn_at is None:
         refusal.withdrawn_at = timezone.now()
         refusal.withdrawn_by = operator
         refusal.withdrawal_note = cleaned[:300]
         refusal.save(update_fields=["withdrawn_at", "withdrawn_by", "withdrawal_note"])
-        _log(operator, refusal, CHANGE, f"Withdrew the refusal: {refusal.withdrawal_note}")
+        _log(
+            operator,
+            refusal,
+            CHANGE,
+            f"Withdrew the refusal of {day_and_way(refusal)}: {refusal.withdrawal_note}",
+        )
     return refusal
 
 

@@ -580,9 +580,26 @@ def test_worker_holds_back_naming_refused_departed_or_unverified_recipient(
         (["info@firma.example"], ["in…@firma.example"]),
         (["ay@firma.example"], ["a…@firma.example"]),
         (["a@firma.example"], ["a…@firma.example"]),
-        (["ali@firma.example", "alim@firma.example"], ["al…@firma.example", "ali…@firma.example"]),
+        (["ali@firma.example", "alim@firma.example"], ["al…@firma.example", "al…m@firma.example"]),
         (["alp@firma.example", "alp@bir.example"], ["al…@firma.example", "al…@bir.example"]),
-        (["ges1@firma.example", "ges2@firma.example"],) * 2,
+        (
+            ["alpha1@firma.example", "alpha2@firma.example", "info@bir.example"],
+            ["al…1@firma.example", "al…2@firma.example", "in…@bir.example"],
+        ),
+        (
+            ["alpha1@firma.example", "alpha21@firma.example", "alpha3@firma.example"],
+            ["al…1@firma.example (1)", "al…1@firma.example (2)", "al…3@firma.example"],
+        ),
+        # The last letter would show the whole name.
+        (
+            ["ay@firma.example", "az@firma.example", "ali@firma.example", "alp@firma.example"],
+            [
+                "a…@firma.example (1)",
+                "a…@firma.example (2)",
+                "al…@firma.example (1)",
+                "al…@firma.example (2)",
+            ],
+        ),
     ],
 )
 def test_masks_tell_the_visible_recipients_apart(
@@ -595,7 +612,8 @@ def test_masks_tell_the_visible_recipients_apart(
         planned = plan(operator, draft(operator, firm), NOON)[0]
         queue.send_outreach_mail(planned.pk, LEAVES)
     token = token_of(cast(EmailMultiAlternatives, Mailbox.sent[0]))
-    assert sorted(refusals.refusal_page(token).addresses) == sorted(masks)
+    shown = [offered.address for offered in refusals.refusal_page(token).addresses]
+    assert sorted(shown) == sorted(masks)
 
 
 @override_settings(**CONNECTED)
@@ -631,7 +649,10 @@ def test_refusal_link_hides_addresses_and_records_only_non_own_recipients_silent
         )
 
     # Only the masked To and Cc addresses of the company, never ours and never a hidden one.
-    masks = [refusals.masked(admin.email), refusals.masked("mehmet@firma.example")]
+    masks = [
+        {"choice": 0, "address": refusals.masked(admin.email)},
+        {"choice": 1, "address": refusals.masked("mehmet@firma.example")},
+    ]
     preview = ask("preview/")
     assert (preview.status_code, preview.json()) == (200, {"addresses": masks, "refused_on": None})
 
@@ -653,8 +674,16 @@ def test_refusal_link_hides_addresses_and_records_only_non_own_recipients_silent
     planned.refresh_from_db()
     assert planned.outcome == ""
 
-    # The two visible recipients choose themselves: no more mail to this company.
+    # The two visible recipients choose themselves: no more mail to this company. An older no by
+    # phone does not show to whoever holds the link.
     today = timezone.localdate(NOON).isoformat()
+    operations.add_refusals(
+        Platform(operator),
+        [admin.email],
+        RefusalSource.PHONE,
+        NOON - timedelta(days=3),
+        "",
+    )
     for choice, mask in enumerate(masks):
         answer = ask(choice=choice)
         assert answer.status_code == 200
@@ -686,7 +715,7 @@ def test_refusal_link_hides_addresses_and_records_only_non_own_recipients_silent
     solo_preview = anon.post(
         "/api/email-refusals/preview/", {"token": solo_token}, content_type="application/json"
     )
-    solo_mask = refusals.masked(solo_admin.email)
+    solo_mask = {"choice": 0, "address": refusals.masked(solo_admin.email)}
     assert solo_preview.json() == {"addresses": [solo_mask], "refused_on": None}
     assert operator.email not in solo_preview.content.decode()
     solo_done = anon.post(
@@ -695,6 +724,37 @@ def test_refusal_link_hides_addresses_and_records_only_non_own_recipients_silent
     assert solo_done.json() == {"addresses": [solo_mask], "refused_on": today}
     solo_planned.refresh_from_db()
     assert refusals.mail_outcome(solo_planned) == OutreachOutcome.NO_MORE_MAIL
+
+
+@override_settings(**CONNECTED)
+def test_a_choice_means_the_address_that_the_page_showed(operator: User) -> None:
+    firm = Firm("Göl Enerji")
+    for address in ("bir@firma.example", "iki@firma.example"):
+        add_contact(operator, firm, address)
+    planned = plan(operator, draft(operator, firm), NOON)[0]
+    queue.send_outreach_mail(planned.pk, LEAVES)
+    token = token_of(cast(EmailMultiAlternatives, Mailbox.sent[0]))
+    first, second = refusals.refusal_page(token).addresses
+    assert (first.address, second.address) == ("bi…@firma.example", "ik…@firma.example")
+
+    # The first one is ours now.
+    User.objects.create_user("bir", "bir@firma.example", is_staff=True, is_superuser=True)
+    assert refusals.refusal_page(token).addresses == [second]
+    client = Client()
+
+    def press(choice: int) -> Any:
+        return client.post(
+            "/api/email-refusals/",
+            {"token": token, "choice": choice},
+            content_type="application/json",
+        )
+
+    gone = press(first.choice)
+    assert gone.status_code == 400
+    assert "This address can no longer be chosen." in gone.content.decode()
+    assert not MailRefusal.objects.exists()
+    assert press(second.choice).status_code == 200
+    assert MailRefusal.objects.get().address == "iki@firma.example"
 
 
 @override_settings(**CONNECTED)
@@ -1061,7 +1121,7 @@ def test_offer_reminder_after_recipient_refusals(
                     Platform(actor),
                     refusal.pk,
                     "Asked for emails again.",
-                    refused_at=refusal.refused_at,
+                    revision=refusal.revision,
                 )
             finally:
                 connections.close_all()
@@ -1075,7 +1135,7 @@ def test_offer_reminder_after_recipient_refusals(
                 future.result(timeout=10)
     elif withdrawal != "none":
         operations.withdraw_refusal(
-            access, first.pk, "Asked for emails again.", refused_at=first.refused_at
+            access, first.pk, "Asked for emails again.", revision=first.revision
         )
 
     later = LEAVES + timedelta(days=8)
@@ -2080,7 +2140,7 @@ def test_refusal_page_masks_address_hides_bcc_and_accepts_other_address(
     token_b = token_of(cast(EmailMultiAlternatives, Mailbox.sent[-1]))
 
     # A mail with a hidden recipient looks like one without.
-    mask = refusals.masked(ayse.email)
+    mask = refusals.ShownAddress(0, refusals.masked(ayse.email))
     page_a, page_b = refusals.refusal_page(token_a), refusals.refusal_page(token_b)
     assert page_a == page_b == refusals.RefusalPage([mask])
 
@@ -2136,25 +2196,20 @@ def test_console_refusal_withdrawal_keeps_history_and_allows_re_refusal(
     withdraw_url = _url("email_refusal_withdraw", refusal.pk)
     # Blank note is refused (both via view and direct operation call).
     assert (
-        console.post(
-            withdraw_url, {"refused_at": refusal.refused_at.isoformat(), "note": "   "}
-        ).status_code
-        == 400
+        console.post(withdraw_url, {"revision": refusal.revision, "note": "   "}).status_code == 400
     )
     with pytest.raises(DomainError):
         operations.withdraw_refusal(
-            Platform(operator), refusal.pk, "   ", refused_at=refusal.refused_at
+            Platform(operator), refusal.pk, "   ", revision=refusal.revision
         )
     assert refusals.refused(ayse.email)
 
     # Valid note withdraws the refusal while keeping the row in history; second call is idempotent.
     note_text = "Ayşe telefonda istedi, 26 Aralik"
-    ok = console.post(
-        withdraw_url, {"refused_at": refusal.refused_at.isoformat(), "note": note_text}
-    )
+    ok = console.post(withdraw_url, {"revision": refusal.revision, "note": note_text})
     assert ok.status_code == 302
     operations.withdraw_refusal(
-        Platform(operator), refusal.pk, "second note ignored", refused_at=refusal.refused_at
+        Platform(operator), refusal.pk, "second note ignored", revision=refusal.revision
     )
     assert MailRefusal.objects.count() == 1
     refusal.refresh_from_db()
@@ -2223,10 +2278,10 @@ def test_stale_refusal_withdrawal_page_cannot_clear_a_newer_refusal(
     console = _console(operator)
     withdraw_url = _url("email_refusal_withdraw", refusal.pk)
 
-    # Two pages opened for the first refusal both carry its moment.
+    # Two pages opened for the first refusal both carry its revision.
     first_page = console.get(_url("email_refusals")).content.decode()
-    assert f'name="refused_at" value="{refusal.refused_at.isoformat()}"' in first_page
-    stale_post = {"refused_at": refusal.refused_at.isoformat(), "note": "Asked on phone"}
+    assert f'name="revision" value="{refusal.revision}"' in first_page
+    stale_post = {"revision": refusal.revision, "note": "Asked on phone"}
 
     # First page withdraws the refusal, then the recipient refuses again.
     assert console.post(withdraw_url, stale_post).status_code == 302
@@ -2240,10 +2295,10 @@ def test_stale_refusal_withdrawal_page_cannot_clear_a_newer_refusal(
     assert "The refusal changed after you opened this page." in stale_resp.content.decode()
     assert refusals.refused(ayse.email)
 
-    # A fresh page carrying the newer moment withdraws it.
+    # A fresh page carrying the newer revision withdraws it.
     fresh = console.post(
         withdraw_url,
-        {"refused_at": refusal.refused_at.isoformat(), "note": "Asked again later"},
+        {"revision": refusal.revision, "note": "Asked again later"},
     )
     assert fresh.status_code == 302
     assert not refusals.refused(ayse.email)

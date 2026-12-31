@@ -1,9 +1,11 @@
 import hashlib
 import secrets
-from collections.abc import Collection, Iterable, Sequence
+from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date, datetime, time
 
+from django.contrib.admin.models import CHANGE, LogEntry
+from django.contrib.contenttypes.models import ContentType
 from django.db import connection, transaction
 from django.db.models import Q
 from django.utils.translation import gettext as _
@@ -72,6 +74,22 @@ def entered_too_late(now: datetime) -> Q:
     return TO_ENTER & Q(refused_at__lt=datetime.combine(in_time, time(), departure.ZONE))
 
 
+def day_and_way(refusal: MailRefusal) -> str:
+    """For the console's log."""
+    return f"{departure.local(refusal.refused_at):%Y-%m-%d %H:%M} ({refusal.source})"
+
+
+def _log_earlier(refusal: MailRefusal, recorded_by: int) -> None:
+    LogEntry.objects.create(
+        user_id=recorded_by,
+        content_type=ContentType.objects.get_for_model(MailRefusal),
+        object_id=str(refusal.pk),
+        object_repr=str(refusal),
+        action_flag=CHANGE,
+        change_message=f"An earlier no than that of {day_and_way(refusal)} is known.",
+    )
+
+
 def _refuse(
     address: str,
     source: RefusalSource,
@@ -82,12 +100,20 @@ def _refuse(
     recorded_by: int | None = None,
     note: str = "",
 ) -> MailRefusal | None:
-    """The one row of the address, opened again after a withdrawal; None when it stands already."""
+    """The one row of the address, opened again after a withdrawal. While it waits for İYS an
+    earlier no takes its place; None when it stands unchanged."""
     digest = address_digest(address)
     row = MailRefusal.objects.select_for_update().filter(address_digest=digest).first()
     if row is None:
         row = MailRefusal(address_digest=digest)
-    elif row.withdrawn_at is None:
+    elif row.withdrawn_at is not None:
+        row.revision += 1
+    # A press comes at once: only what the operator was told can be older.
+    elif row.to_enter and recorded_by is not None and refused_at < row.refused_at:
+        _log_earlier(row, recorded_by)
+        row.revision += 1
+        recipient = recipient or row.recipient
+    else:
         return None
     row.address, row.firm_name, row.recipient = address.strip().lower(), firm_name, recipient
     row.source, row.refused_at = source, refused_at
@@ -109,7 +135,7 @@ def record_refusals(
     recorded_by: int,
     note: str,
 ) -> list[MailRefusal]:
-    """Those that did not stand yet, of refusals that answer no mail we know."""
+    """Those that are new or set an earlier day, of refusals that answer no mail we know."""
     lock_addresses(addresses)
     recorded = [
         _refuse(
@@ -128,7 +154,7 @@ def record_recipient_refusals(
     *,
     recorded_by: int | None = None,
 ) -> int:
-    """Record refusal for each non-own recipient (reopening withdrawn rows), returning new count."""
+    """Of each recipient that is not ours; how many are new or set an earlier day."""
     ours = own_addresses([row.address for row in recipients])
     eligible = [row for row in recipients if row.address not in ours]
     if not eligible:
@@ -157,10 +183,13 @@ def company_recipients(
     return [row for row in rows if row.address not in ours]
 
 
-def visible_company_recipients(mail: OutreachMail) -> list[OutreachRecipient]:
-    """Non-own recipients in To, then Cc; Bcc never alters the refusal page's shape."""
-    rows = [row for row in company_recipients(mail) if row.role != RecipientRole.BCC]
-    return sorted(rows, key=lambda row: (row.role != RecipientRole.TO, row.pk))
+def _offered(mail: OutreachMail) -> dict[int, OutreachRecipient]:
+    """The company's recipients by their place in To, then Cc, ours counted: a place means the
+    same address when one of them has become ours. Bcc never alters the refusal page's shape."""
+    visible = [row for row in mail.recipients.all() if row.role != RecipientRole.BCC]
+    visible.sort(key=lambda row: (row.role != RecipientRole.TO, row.pk))
+    ours = own_addresses([row.address for row in visible])
+    return {place: row for place, row in enumerate(visible) if row.address not in ours}
 
 
 def record_told_refusals(
@@ -232,18 +261,33 @@ def _mail_of(token: str, *, locked: bool = False) -> OutreachMail:
     return mail
 
 
-def masked(address: str, shown: int = 2) -> str:
+def masked(address: str, *, with_last: bool = False) -> str:
     local, _, domain = address.partition("@")
-    return f"{local[: max(1, min(shown, len(local) - 1))]}…@{domain}"
+    # Never the whole name.
+    last = local[-1] if with_last and len(local) > 3 else ""
+    return f"{local[: max(1, min(2, len(local) - 1))]}…{last}@{domain}"
 
 
-def _masked_apart(addresses: Sequence[str]) -> list[str]:
-    """With as many letters as tell them apart; whole when only the last letter does."""
-    for shown in range(2, max(map(len, addresses), default=0)):
-        masks = [masked(address, shown) for address in addresses]
-        if len(set(masks)) == len(masks):
-            return masks
-    return list(addresses)
+@dataclass(frozen=True)
+class ShownAddress:
+    choice: int
+    address: str
+
+
+def _shown(offered: Mapping[int, OutreachRecipient]) -> list[ShownAddress]:
+    """Those that look alike get their last letter too, and numbers where that is not enough."""
+    addresses = [row.address for row in offered.values()]
+    short = [masked(address) for address in addresses]
+    masks = [
+        masked(address, with_last=short.count(mask) > 1)
+        for address, mask in zip(addresses, short, strict=True)
+    ]
+    return [
+        ShownAddress(
+            place, f"{mask} ({masks[: at + 1].count(mask)})" if masks.count(mask) > 1 else mask
+        )
+        for at, (place, mask) in enumerate(zip(offered, masks, strict=True))
+    ]
 
 
 @dataclass(frozen=True)
@@ -251,7 +295,7 @@ class RefusalPage:
     """What the holder of a link may see, who need not be a recipient: a forwarded link must not
     tell which of several has refused."""
 
-    addresses: list[str]
+    addresses: list[ShownAddress]
     refused_on: date | None = None
 
 
@@ -266,10 +310,9 @@ def _refused_on(address: str) -> date | None:
 @sensitive_variables("token")
 def refusal_page(token: str) -> RefusalPage:
     """Changes nothing: mail scanners open links too."""
-    addresses = [row.address for row in visible_company_recipients(_mail_of(token))]
-    return RefusalPage(
-        _masked_apart(addresses), _refused_on(addresses[0]) if len(addresses) == 1 else None
-    )
+    offered = _offered(_mail_of(token))
+    alone = next(iter(offered.values())) if len(offered) == 1 else None
+    return RefusalPage(_shown(offered), _refused_on(alone.address) if alone else None)
 
 
 @sensitive_variables("token")
@@ -284,14 +327,24 @@ def refuse_by_link(
         recorded = _refuse_typed(mail, plain_address(typed), now)
         page = RefusalPage([])
     else:
-        visible = visible_company_recipients(mail)
-        if choice is None and len(visible) == 1:
-            choice = 0
-        if choice is None or choice >= len(visible):
+        offered = _offered(mail)
+        if choice is None and len(offered) == 1:
+            (choice,) = offered
+        if choice is None:
             raise DomainError(ErrorCode.INVALID_REQUEST, _("Choose your address."), field="choice")
-        recorded = bool(record_recipient_refusals([visible[choice]], RefusalSource.LINK, now))
-        masks = _masked_apart([row.address for row in visible])
-        page = RefusalPage([masks[choice]], _refused_on(visible[choice].address))
+        if choice not in offered:
+            raise DomainError(
+                ErrorCode.INVALID_REQUEST,
+                _("This address can no longer be chosen. Open the link in the email again."),
+                field="choice",
+            )
+        recorded = bool(record_recipient_refusals([offered[choice]], RefusalSource.LINK, now))
+        page = RefusalPage(
+            [shown for shown in _shown(offered) if shown.choice == choice],
+            _refused_on(offered[choice].address)
+            if len(offered) == 1
+            else departure.local(now).date(),
+        )
     if recorded and not mail.outcome and all_company_recipients_refused(mail):
         mail.revision += 1
         mail.save(update_fields=["revision"])

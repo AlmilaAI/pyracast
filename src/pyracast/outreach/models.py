@@ -110,6 +110,7 @@ class HeldBack(models.TextChoices):
     OFFER_ANSWERED = "offer_answered"
     # Forecasts under its comparison were deleted.
     DAYS_DELETED = "days_deleted"
+    NO_REFUSAL_LINK = "no_refusal_link"
 
 
 class OutreachOutcome(models.TextChoices):
@@ -623,6 +624,8 @@ class MailRefusal(models.Model):
     source = models.CharField(max_length=8, choices=RefusalSource)
     recorded_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, null=True)
     refused_at = models.DateTimeField()
+    # Another one with each new refusal and each earlier day; forms of the console carry it.
+    revision = models.PositiveIntegerField(default=1, db_default=1)
     # When the operator entered it in İYS, by hand on its website.
     entered_at = models.DateTimeField(null=True)
     entered_by = models.ForeignKey(

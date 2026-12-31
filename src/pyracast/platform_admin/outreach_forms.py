@@ -51,7 +51,7 @@ class ContactForm(forms.Form):
 
 
 class EnteredForm(forms.Form):
-    refused_at = forms.DateTimeField(widget=forms.HiddenInput)
+    revision = forms.IntegerField(widget=forms.HiddenInput)
 
 
 class SaidAtField(forms.DateTimeField):
@@ -225,8 +225,7 @@ class OutcomeForm(ToldRefusalForm):
         return data
 
 
-class RefusalWithdrawalForm(forms.Form):
-    refused_at = forms.DateTimeField(widget=forms.HiddenInput)
+class RefusalWithdrawalForm(EnteredForm):
     note = LineField(
         max_length=300,
         label=gettext_lazy("Who asked, and when?"),

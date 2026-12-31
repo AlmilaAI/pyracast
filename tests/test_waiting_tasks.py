@@ -19,7 +19,7 @@ from pyracast.mail.errors import PermanentlyNotSentError
 from pyracast.notifications import outbox, runtime
 from pyracast.notifications.models import ReminderRecipient, ReminderSchedule
 from pyracast.orchestration.restore_hold import hold_after_restore
-from pyracast.outreach import invoice_operations, queue, waiting_mail
+from pyracast.outreach import departure, invoice_operations, queue, waiting_mail
 from pyracast.outreach.invoice_operations import InvoiceFacts
 from pyracast.outreach.models import Invoice, Offer, OutreachMail, ProofRequest, RefusalSource
 from pyracast.outreach.offer_operations import OfferAnswer
@@ -363,9 +363,15 @@ def test_a_restore_is_told_for_seven_days(archive: str, moment: str) -> None:
 
 
 def test_a_year_without_its_religious_holidays_says_so() -> None:
-    assert texts("2027-11-30") == []
-    missing = "The religious holidays of 2028 are not entered; mails may leave on them"
-    assert texts("2027-12-01") == texts("2028-06-01") == [missing]
+    assert texts("2027-12-31") == []
+    missing = (
+        "The religious holidays of 2029 are not entered; mails may leave and last days may fall "
+        "on them"
+    )
+    # A year ahead: offers end that late.
+    assert texts("2028-01-01") == texts("2029-06-01") == [missing]
+    # Until then the fixed holidays count.
+    assert departure.workday_after(date(2028, 12, 29)) == date(2029, 1, 2)
 
 
 @pytest.mark.parametrize("typed", [True, False])

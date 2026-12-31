@@ -352,10 +352,11 @@ def _restore_line(now: datetime) -> WaitingLine | None:
 def _holiday_line(today: date) -> WaitingLine | None:
     if (year := departure.year_without_holidays(today)) is None:
         return None
-    text = _("The religious holidays of %(year)s are not entered; mails may leave on them") % {
-        "year": year
-    }
-    return WaitingLine(Task.HOLIDAYS, date(year - 1, 12, 1), text)
+    text = _(
+        "The religious holidays of %(year)s are not entered; mails may leave and last days may "
+        "fall on them"
+    ) % {"year": year}
+    return WaitingLine(Task.HOLIDAYS, date(year - 1, 1, 1), text)
 
 
 def _offers() -> list[Offer]:
@@ -410,17 +411,17 @@ def _register_line() -> WaitingLine | None:
     refusals = list(
         MailRefusal.objects.filter(TO_ENTER)
         .order_by("refused_at", "pk")
-        .values_list("pk", "refused_at")
+        .values_list("refused_at", "pk", "revision")
     )
     if not refusals:
         return None
-    oldest = refusals[0][1]
+    oldest = refusals[0][0]
     text = ngettext(
         "Enter %(count)d refusal in İYS by %(day)s",
         "Enter %(count)d refusals in İYS by %(day)s",
         len(refusals),
     ) % {"count": len(refusals), "day": _day(last_day_to_enter(oldest))}
-    keys = tuple(f"register:{pk}:{refused_at.isoformat()}" for pk, refused_at in refusals)
+    keys = tuple(f"register:{pk}:{revision}" for _, pk, revision in refusals)
     return WaitingLine(Task.REGISTER, istanbul_day(oldest), text, request_keys=keys)
 
 

@@ -15537,7 +15537,7 @@
                     "addresses": {
                         "type": "array",
                         "items": {
-                            "type": "string"
+                            "$ref": "#/components/schemas/ShownAddressOutput"
                         }
                     },
                     "refused_on": {
@@ -21500,6 +21500,18 @@
                     "mfa_required",
                     "username"
                 ]
+            },
+            "ShownAddressOutput": {
+                "type": "object",
+                "properties": {
+                    "choice": {
+                        "type": "integer"
+                    },
+                    "address": {
+                        "type": "string"
+                    }
+                },
+                "required": ["address", "choice"]
             },
             "SiteAttentionEnum": {
                 "enum": [

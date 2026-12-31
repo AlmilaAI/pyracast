@@ -4462,6 +4462,13 @@ msgstr "Gitmedi: Google posta kutusunu kabul etmedi. Yeniden bağlayın."
 msgid "Not sent: an answer to the offer was recorded."
 msgstr "Gitmedi: teklifin yanıtı kaydedildi."
 
+msgid ""
+"Not sent: its button to stop these emails would not work. Look at it and "
+"send it again."
+msgstr ""
+"Gitmedi: “Ticari e-posta almak istemiyorum” düğmesi çalışmayacaktı. "
+"E-postaya bakıp yeniden gönderin."
+
 msgid "Not sent: its day ended before it could leave."
 msgstr "Gitmedi: gideceği gün bitti."
 
@@ -7521,9 +7528,11 @@ msgstr "İstememe kaydı geri alındı."
 
 #, python-format
 msgid ""
-"The religious holidays of %(year)s are not entered; mails may leave on them"
+"The religious holidays of %(year)s are not entered; mails may leave and last"
+" days may fall on them"
 msgstr ""
-"%(year)s yılının dini bayramları girilmedi; e-postalar bayramda da çıkabilir"
+"%(year)s yılının dini bayramları girilmedi; e-postalar bayramda çıkabilir, "
+"son günler bayrama denk gelebilir"
 
 msgid "The requested item was not found."
 msgstr "İstenen öğe bulunamadı."
@@ -7778,6 +7787,10 @@ msgstr "Bu hesapta geçiş anahtarı yok."
 
 msgid "This address belongs to this company"
 msgstr "Bu adres bu firmanın"
+
+msgid ""
+"This address can no longer be chosen. Open the link in the email again."
+msgstr "Bu adres artık seçilemez. E-postadaki bağlantıyı yeniden açın."
 
 msgid "This address is not a member of the selected workspace."
 msgstr "Bu adres seçilen çalışma alanına üye değil."

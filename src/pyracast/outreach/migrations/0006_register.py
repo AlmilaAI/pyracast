@@ -32,13 +32,35 @@ def copy_from_the_mail(apps: StateApps, schema_editor: BaseDatabaseSchemaEditor)
     )
 
 
-def name_the_way_as_before(apps: StateApps, schema_editor: BaseDatabaseSchemaEditor) -> None:
+HELD_BACK = (
+    ("stopped", "Stopped"),
+    ("refused", "Refused"),
+    ("not_of_the_firm", "Not Of The Firm"),
+    ("plant_gone", "Plant Gone"),
+    ("sender_incomplete", "Sender Incomplete"),
+    ("not_connected", "Not Connected"),
+    ("credential_refused", "Credential Refused"),
+    ("address_rejected", "Address Rejected"),
+    ("daily_limit", "Daily Limit"),
+    ("not_sent", "Not Sent"),
+    ("day_over", "Day Over"),
+    ("restored", "Restored"),
+    ("offer_expired", "Offer Expired"),
+    ("offer_answered", "Offer Answered"),
+    ("days_deleted", "Days Deleted"),
+    ("no_refusal_link", "No Refusal Link"),
+)
+
+
+def name_as_before(apps: StateApps, schema_editor: BaseDatabaseSchemaEditor) -> None:
     """Going back fails on a refusal that answers no mail rather than lose it."""
     refusals = apps.get_model("outreach", "MailRefusal").objects.using(
         schema_editor.connection.alias
     )
     refusals.filter(source="typed").update(source="link")
     refusals.filter(source__in=("reply", "phone")).update(source="told")
+    mails = apps.get_model("outreach", "OutreachMail").objects.using(schema_editor.connection.alias)
+    mails.filter(held_back="no_refusal_link").update(held_back="not_sent")
 
 
 class Migration(migrations.Migration):
@@ -83,6 +105,24 @@ class Migration(migrations.Migration):
             name="note",
             field=models.CharField(blank=True, db_default="", default="", max_length=300),
         ),
+        migrations.AddField(
+            model_name="mailrefusal",
+            name="revision",
+            field=models.PositiveIntegerField(db_default=1, default=1),
+        ),
+        migrations.RemoveConstraint(model_name="outreachmail", name="outreachmail_held_back_chk"),
+        migrations.AlterField(
+            model_name="outreachmail",
+            name="held_back",
+            field=models.CharField(blank=True, choices=HELD_BACK, default="", max_length=18),
+        ),
+        migrations.AddConstraint(
+            model_name="outreachmail",
+            constraint=models.CheckConstraint(
+                condition=models.Q(held_back__in=["", *(value for value, _ in HELD_BACK)]),
+                name="outreachmail_held_back_chk",
+            ),
+        ),
         migrations.RunPython(copy_from_the_mail, migrations.RunPython.noop),
         migrations.AlterField(
             model_name="mailrefusal",
@@ -124,5 +164,5 @@ class Migration(migrations.Migration):
                 name="mailrefusal_entered_chk",
             ),
         ),
-        migrations.RunPython(migrations.RunPython.noop, name_the_way_as_before),
+        migrations.RunPython(migrations.RunPython.noop, name_as_before),
     ]

@@ -8,7 +8,7 @@ from rest_framework.views import APIView
 
 from pyracast.accounts.addresses import plain_address
 from pyracast.api.serializers import InputSerializer
-from pyracast.outreach.refusals import RefusalPage, refusal_page, refuse_by_link
+from pyracast.outreach.refusals import RefusalPage, ShownAddress, refusal_page, refuse_by_link
 
 
 class MailRefusalPreviewInput(InputSerializer):
@@ -17,7 +17,7 @@ class MailRefusalPreviewInput(InputSerializer):
 
 class MailRefusalInput(InputSerializer):
     token = serializers.CharField(max_length=128)
-    # The place of an address in the answer of the preview; may be left out when there is one.
+    # That of an address in the answer of the preview; may be left out when there is one.
     choice = serializers.IntegerField(min_value=0, required=False, allow_null=True, default=None)
     address = serializers.EmailField(max_length=254, required=False, allow_blank=True, default="")
 
@@ -26,10 +26,16 @@ class MailRefusalInput(InputSerializer):
         return plain_address(cleaned) if cleaned else ""
 
 
+class ShownAddressOutput(serializers.Serializer[ShownAddress]):
+    choice = serializers.IntegerField()
+    # Masked.
+    address = serializers.CharField()
+
+
 class MailRefusalOutput(serializers.Serializer[RefusalPage]):
-    # Masked. Of the preview the recipients in To and Cc; of a refusal the one chosen, none typed.
-    addresses = serializers.ListField(child=serializers.CharField())
-    # The first refusal, of a single address.
+    # Of the preview the recipients in To and Cc; of a refusal the one chosen, none typed.
+    addresses = ShownAddressOutput(many=True)
+    # The first refusal of a mail's only address; of several the day of this press.
     refused_on = serializers.DateField(allow_null=True)
 
 

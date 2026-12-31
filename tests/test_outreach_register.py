@@ -1,9 +1,11 @@
+import re
 from collections.abc import Callable, Iterator
 from datetime import date, datetime, timedelta
 from html import unescape
 from typing import Any, cast
 
 import pytest
+from django.contrib.admin.models import LogEntry
 from django.contrib.auth.models import User
 from django.core.mail import EmailMultiAlternatives
 from django.test import Client, override_settings
@@ -116,7 +118,7 @@ def press_the_link(moment: datetime) -> MailRefusal:
 
 
 def enter(operator: User, refusal: MailRefusal) -> None:
-    operations.enter_refusal(Platform(operator), refusal.pk, refused_at=refusal.refused_at)
+    operations.enter_refusal(Platform(operator), refusal.pk, revision=refusal.revision)
 
 
 def seen_there(operator: User, address: str = ADDRESS) -> None:
@@ -126,8 +128,26 @@ def seen_there(operator: User, address: str = ADDRESS) -> None:
 def withdraw(operator: User) -> None:
     refusal = MailRefusal.objects.get()
     operations.withdraw_refusal(
-        Platform(operator), refusal.pk, "Telefon etti.", refused_at=refusal.refused_at
+        Platform(operator), refusal.pk, "Telefon etti.", revision=refusal.revision
     )
+
+
+def said_no(operator: User, source: RefusalSource, moment: datetime, note: str = "") -> None:
+    operations.add_refusals(Platform(operator), [ADDRESS], source, moment, note)
+
+
+def shown_in(page: str, action: str) -> dict[str, str]:
+    """What the form of this action posts back unseen."""
+    form = page[page.index(f'action="{action}"') :].partition("</form>")[0]
+    hidden = re.findall(r'<input type="hidden" name="(\w+)" value="([^"]*)"', form)
+    return {name: value for name, value in hidden if name != "csrfmiddlewaretoken"}
+
+
+def audit(refusal: MailRefusal) -> list[str]:
+    logged = LogEntry.objects.filter(
+        content_type__model="mailrefusal", object_id=str(refusal.pk)
+    ).order_by("pk")
+    return list(logged.values_list("change_message", flat=True))
 
 
 def lines(moment: datetime) -> list[str]:
@@ -169,6 +189,76 @@ def test_a_new_refusal_after_a_withdrawal_is_entered_anew(operator: User) -> Non
     assert lines(local("2027-01-20 12:00")) == []
     with pytest.raises(ConflictError, match="Open it again"):
         enter(operator, again)
+
+
+def test_a_page_of_an_older_refusal_never_touches_a_newer_one_of_the_same_minute(
+    console: Client, operator: User
+) -> None:
+    said_no(operator, RefusalSource.PHONE, NOON)
+    refusal = MailRefusal.objects.get()
+    page = console.get(url("email_refusals")).content.decode()
+    mark = url("email_refusal_entered", refusal.pk)
+    end = url("email_refusal_withdraw", refusal.pk)
+    entered, withdrawn = shown_in(page, mark), shown_in(page, end) | {"note": "Telefon etti."}
+    withdraw(operator)
+    said_no(operator, RefusalSource.PHONE, NOON)
+
+    changed = "The refusal changed after you opened this page."
+    assert changed in text(console.post(mark, entered, follow=True))
+    assert changed in text(console.post(end, withdrawn), 400)
+    refusal.refresh_from_db()
+    assert refused(ADDRESS)
+    assert refusal.to_enter
+
+
+def test_the_earliest_no_that_stands_sets_the_last_day(operator: User, at: At) -> None:
+    row = sent_mail(operator)
+    refusal = press_the_link(local("2027-01-04 18:00"))
+    at(local("2027-01-05 10:00"))
+    now = local("2027-01-05 10:00")
+    assert lines(now) == ["Enter 1 refusal in İYS by 7 January 2027"]
+    opened = refusal.revision
+    operations.record_outcome(
+        Platform(operator),
+        row.pk,
+        OutreachOutcome.NO_MORE_MAIL,
+        "",
+        refused_by=RefusalSource.REPLY,
+        refused_at=local("2026-12-25 09:30"),
+    )
+    assert lines(now) == ["Enter 1 refusal in İYS by 30 December 2026"]
+    refusal.refresh_from_db()
+    assert (refusal.source, refusal.refused_at) == ("reply", local("2026-12-25 09:30"))
+    assert audit(refusal) == ["An earlier no than that of 2027-01-04 18:00 (link) is known."]
+    # A page opened before names another day than İYS has to get.
+    with pytest.raises(ConflictError, match="Open it again"):
+        operations.enter_refusal(Platform(operator), refusal.pk, revision=opened)
+
+    with pytest.raises(DomainError, match="already on this list"):
+        said_no(operator, RefusalSource.PHONE, local("2026-12-28 12:00"))
+    said_no(operator, RefusalSource.PHONE, local("2026-12-24 12:00"), "Santral")
+    refusal.refresh_from_db()
+    assert (refusal.source, refusal.note) == ("phone", "Santral")
+    assert refusal.recipient == row.recipients.get()
+    # The day that İYS got stays.
+    enter(operator, refusal)
+    with pytest.raises(DomainError, match="already on this list"):
+        said_no(operator, RefusalSource.PHONE, local("2026-12-23 12:00"))
+
+
+def test_a_withdrawal_logs_the_refusal_it_ends(operator: User) -> None:
+    sent_mail(operator)
+    press_the_link(LEAVES)
+    withdraw(operator)
+    refusal = MailRefusal.objects.get()
+    assert audit(refusal) == ["Withdrew the refusal of 2026-12-24 13:57 (link): Telefon etti."]
+
+
+def test_an_entry_is_due_after_the_religious_holidays(operator: User) -> None:
+    said_no(operator, RefusalSource.PHONE, local("2026-05-26 11:00"))
+    assert lines(local("2026-06-03 12:00"))[0] == "Enter 1 refusal in İYS by 3 June 2026"
+    assert alarm_count(LATE, local("2026-06-03 12:00")) == 0
+    assert alarm_count(LATE, local("2026-06-04 00:01")) == 1
 
 
 def test_a_refusal_seen_in_the_register_stops_the_address_at_every_firm(operator: User) -> None:
@@ -239,8 +329,8 @@ def test_the_list_says_how_each_refusal_came_and_takes_its_mark(
         console.get(page, headers=TURKISH)
     )
     mark = url("email_refusal_entered", refusal.pk)
-    assert console.post(mark, {"refused_at": "soon"}).status_code == 404
-    shown = {"refused_at": refusal.refused_at.isoformat()}
+    assert console.post(mark, {"revision": "first"}).status_code == 404
+    shown = {"revision": refusal.revision}
     entered = text(console.post(mark, shown, follow=True, headers=TURKISH))
     who = operator.get_full_name() or operator.email
     assert f"İYS’ye girildi: 29 Ara 2026 09:00, {who}" in entered  # noqa: RUF001 -- Turkish copy.
