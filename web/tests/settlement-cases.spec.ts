@@ -50,8 +50,7 @@ function priced(hour: Case) {
         dayAheadPrice: Number(hour.ptf),
         systemMarginalPrice: Number(hour.smf),
     };
-    const isBalanced = direction === "balanced";
-    const kupst = invalidPrice(energy, deviation.limits, isBalanced)
+    const kupst = invalidPrice(energy, deviation.limits)
         ? {}
         : { kupst: kupstOfHour(energy, deviation).amount };
     const result = imbalanceOfHour(

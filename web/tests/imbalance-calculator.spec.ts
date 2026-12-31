@@ -1279,7 +1279,7 @@ test("imbalance desktop bill reserves visible space on both sides of the plus in
     ).toBeGreaterThanOrEqual(28);
 });
 
-test("January prices step at the day-ahead limit and settle a balanced hour", async ({
+test("January prices step at the day-ahead limit and cap a balanced hour", async ({
     page,
 }) => {
     await page.goto(guide.path);
@@ -1319,9 +1319,8 @@ test("January prices step at the day-ahead limit and settle a balanced hour", as
     await smf.fill("7000");
     await expect(loss(page)).toHaveText("—");
     await form(page).getByLabel("Sistem yönü").selectOption("balanced");
-    await expect(loss(page)).toHaveText(lira("420"));
-    await expect(price(page)).toContainText("Dengede SMF = PTF");
-    await form(page).getByLabel("Sistem yönü").selectOption("deficit");
     await expect(loss(page)).toHaveText("—");
     await expect(total(page)).toHaveCount(0);
+    await smf.fill("6000");
+    await expect(loss(page)).toHaveText(lira("420"));
 });

@@ -45,11 +45,11 @@ class PriceLimits:
     balancing: Decimal
 
     def accepts(self, prices: HourPrices) -> bool:
-        if not self.floor <= prices.day_ahead <= self.day_ahead:
-            return False
-        # DUY 109(1)(c) derives SMF from final PTF in a balanced system.
-        return self.floor <= prices.balancing <= self.balancing or (
-            prices.direction == Direction.BALANCED and prices.balancing == prices.day_ahead
+        # DUY 109(1)(c) as changed by RG 31.12.2026-33477 (5. mükerrer):
+        # a balanced system takes the lower of PTF and this ceiling, so none exceeds it.
+        return (
+            self.floor <= prices.day_ahead <= self.day_ahead
+            and self.floor <= prices.balancing <= self.balancing
         )
 
 

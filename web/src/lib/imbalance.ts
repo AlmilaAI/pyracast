@@ -169,7 +169,6 @@ export function imbalanceDecimals(hour: DecimalHour, rules: ImbalanceRules) {
                 systemMarginalPrice: Number(hour.systemMarginalPrice),
             },
             rules,
-            hour.direction === "balanced",
         )
     ) {
         return {

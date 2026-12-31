@@ -139,7 +139,6 @@ function readTexts(
             ? texts
             : { ...texts, dayAheadPrice: "0", systemMarginalPrice: "0" },
         rules,
-        moment.direction === "balanced",
     );
     const plan = readNumber(texts.planMwh);
     const problems: Problems = "problems" in input ? input.problems : {};

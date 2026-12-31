@@ -339,10 +339,7 @@ function fromLink(
 function standIn(book: MarketRuleBook, { plant, sample }: State, day: string) {
     const limits = kupstRules(book, plant.kind, plant.faults, day)?.limits;
     const allowed =
-        limits &&
-        !sample.prices.some((row) =>
-            invalidPrice(row, limits, row.direction === "balanced"),
-        );
+        limits && !sample.prices.some((row) => invalidPrice(row, limits));
     return allowed ? sample.prices : null;
 }
 
@@ -608,12 +605,7 @@ export function viewOf(book: MarketRuleBook, state: State) {
         ? undefined
         : current.prices?.find(({ hour }) => hour === picked);
     const direction = market?.direction ?? current.direction;
-    const read = readHour(
-        current.text,
-        kind,
-        rules.limits,
-        direction === "balanced",
-    );
+    const read = readHour(current.text, kind, rules.limits);
     const problems: Partial<Record<HourField, InputProblem>> =
         "problems" in read ? read.problems : {};
     const charge = columns.find(({ id }) => id === picked)!.charge!;
@@ -622,15 +614,9 @@ export function viewOf(book: MarketRuleBook, state: State) {
     const badRow =
         state.show === "own"
             ? -1
-            : charges.findIndex((charge, index) => {
-                  const hour =
-                      state.show === "example" ? index + firstHour : index;
-                  const balanced =
-                      !current.typedPrices &&
-                      current.prices?.find((row) => row.hour === hour)
-                          ?.direction === "balanced";
-                  return !!invalidPrice(charge, rules.limits, balanced);
-              });
+            : charges.findIndex(
+                  (charge) => !!invalidPrice(charge, rules.limits),
+              );
     const badField =
         badRow < 0 ? undefined : invalidPrice(charges[badRow]!, rules.limits);
     const canUsePrice =
