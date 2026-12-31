@@ -343,8 +343,16 @@ function Corrections({ gateChanges }: StageProps) {
 
 function Settings({ days, source, period }: StageProps) {
     const { book, view, act } = useCase();
-    const { plant, seller, day, priced, equal, needsDirection, read, stale } =
-        view;
+    const {
+        plant,
+        seller,
+        day,
+        priced,
+        asksDirection,
+        needsDirection,
+        read,
+        stale,
+    } = view;
     const { ruleDate } = view;
     const { kind, faults, inGroup } = plant;
     const threshold = ruleOn(book, "kupst.manyFaults", ruleDate);
@@ -427,7 +435,7 @@ function Settings({ days, source, period }: StageProps) {
                         {...smf}
                     />
                 </div>
-                {equal && (
+                {asksDirection && (
                     <Labelled label={tr.fields.direction}>
                         {(control) => (
                             <select
@@ -455,7 +463,7 @@ function Settings({ days, source, period }: StageProps) {
                     </Labelled>
                 )}
                 <p>
-                    {priced || equal ? (
+                    {priced || asksDirection ? (
                         <>{period} fiyatları tarihle gelir. </>
                     ) : (
                         <strong>

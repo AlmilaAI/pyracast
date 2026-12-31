@@ -80,32 +80,24 @@ export function Price() {
                             },
                         },
                     ]}
-                    handle={
-                        smf > ceiling
-                            ? undefined
-                            : {
-                                  ...priceHandle(
-                                      rules.priceFloor.value,
-                                      ceiling,
-                                  ),
-                                  at: smf,
-                                  name: "SMF (TL/MWh), sürükleyin",
-                                  label: {
-                                      text: `SMF ${decimal(smf)}`,
-                                      lane: "below",
-                                      strong: true,
-                                  },
-                                  valueText: `${energyPrice(smf)}, dengesizlik ${amountOf(view.loss)}`,
-                                  onChange: (value) =>
-                                      act({
-                                          type: "pull",
-                                          field: "systemMarginalPrice",
-                                          value,
-                                      }),
-                              }
-                    }
+                    handle={{
+                        ...priceHandle(rules.priceFloor.value, ceiling),
+                        at: smf,
+                        name: "SMF (TL/MWh), sürükleyin",
+                        label: {
+                            text: `SMF ${decimal(smf)}`,
+                            lane: "below",
+                            strong: true,
+                        },
+                        valueText: `${energyPrice(smf)}, dengesizlik ${amountOf(view.loss)}`,
+                        onChange: (value) =>
+                            act({
+                                type: "pull",
+                                field: "systemMarginalPrice",
+                                value,
+                            }),
+                    }}
                 />
-                {smf > ceiling && <p>Dengede SMF = PTF · {energyPrice(smf)}</p>}
             </div>
             {ready && settled !== null && (
                 <>

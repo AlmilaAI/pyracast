@@ -1897,12 +1897,16 @@ def test_stopped_successor_outranks_active_history_for_dispatch_archive_and_rese
     WeatherFeed.objects.filter(pk=old.pk).update(contract_sha256="c" * 64)
     with transaction.atomic():
         feed = ensure_weather_feed(39.05, 35.05, "Europe/Istanbul", now)
-    assert collection.next_run(now, past_only=True) is not None
+
+    def history_due() -> bool:
+        return not all(due.live for due in collection._due_runs_with_mode(now))
+
+    assert history_due()
     lease = weather_history_delivery._claim_after_expiry(feed.pk, timezone.now)
     assert lease is not None
     _stop_on_another_connection(lease)
     assert WeatherFeed.objects.get(pk=old.pk).status == WeatherFeedStatus.ACTIVE
-    assert collection.next_run(now, past_only=True) is None
+    assert not history_due()
     run = weathernext_runs(DAY)[0]
     reader = MagicMock(side_effect=OpenMeteoError(NOT_READY, retryable=True))
     monkeypatch.setattr(collection, "read_apart", reader)

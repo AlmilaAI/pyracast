@@ -33,7 +33,6 @@ function readField(
 export function readImbalanceHour(
     text: ImbalanceText,
     rules?: PriceLimits,
-    balanced = false,
 ):
     | { values: ImbalanceNumbers }
     | { problems: Partial<Record<ImbalanceField, ImbalanceProblem>> } {
@@ -45,7 +44,7 @@ export function readImbalanceHour(
         else values[field] = read.value;
     }
     if (rules) {
-        for (const invalid of invalidPrices(values, rules, balanced))
+        for (const invalid of invalidPrices(values, rules))
             problems[invalid] ??= "priceOutOfRange";
     }
     return Object.keys(problems).length ? { problems } : { values };

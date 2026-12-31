@@ -4393,7 +4393,7 @@ export interface components {
             return_hours_available?: boolean;
             day_outages?: components["schemas"]["DayOutageOutput"][];
             /**
-             * @description Final prices may still zero hours in which the plant is known to stand.
+             * @description Final prices, by which the system enters low-price stops, are still to come.
              * @default false
              */
             price_awaited?: boolean;

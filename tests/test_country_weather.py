@@ -37,10 +37,12 @@ from pyracast.weather_centres.country_runs import (
     COPY_AFTER,
     FIRST_RETRY,
     LONGEST_RETRY,
+    OLDER_WEATHER_UNREAD,
     deliver_country_run,
     dispatch_country_run,
     held_items,
     held_steps,
+    older_runs,
     wanted_runs,
 )
 from pyracast.weather_centres.models import CentreRun, CentreRunState, CountryRun, WeatherNextBox
@@ -57,6 +59,7 @@ from tests.support.country_weather import (
     keep_country_run,
     keep_the_whole_copy,
 )
+from tests.support.delivery_health import alarm_count
 from tests.support.ecmwf_files import (
     LAST_STEP,
     STEP_HOURS,
@@ -484,6 +487,120 @@ def test_the_archived_runs_follow_newest_first_and_only_their_boxes_are_kept(
     assert _sent(now) == [second]
 
 
+def _reads_next(at: Callable[[datetime], None], now: datetime) -> Run:
+    at(now)
+    [run] = _sent(now)
+    _deliver(run.job)
+    return run
+
+
+@pytest.mark.django_db(transaction=True)
+def test_a_source_whose_older_runs_fail_for_days_alarms_until_one_is_kept(
+    centre: Centre, at: Callable[[datetime], None], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(country_runs, "archived_runs", lambda _now: [])
+    refused = OpenMeteoError("provider_request_failed", retryable=True)
+    centre.answers = dict.fromkeys(Road, refused)
+    assert {_reads_next(at, NOW).source for _ in range(2)} == {Source.IFS, Source.AIFS}
+    for day in range(1, 5):
+        _reads_next(at, NOW + day * DAY)
+    assert alarm_count(OLDER_WEATHER_UNREAD, NOW + 3 * DAY - MINUTE) == 0
+    assert alarm_count(OLDER_WEATHER_UNREAD, NOW + 3 * DAY) == 2
+
+    now = NOW + 4 * DAY + HOUR
+    centre.answers = {}
+    kept = _reads_next(at, now)
+    assert alarm_count(OLDER_WEATHER_UNREAD, now) == 1
+    while _reads_next(at, now).source == kept.source:
+        pass
+    assert alarm_count(OLDER_WEATHER_UNREAD, now) == 0
+
+
+@pytest.mark.django_db(transaction=True)
+def test_a_repeated_message_of_a_kept_run_leaves_the_alarm_of_another(
+    centre: Centre, at: Callable[[datetime], None]
+) -> None:
+    now = NOW + HOUR
+    kept, lacking, *others = missing_archived_runs(now)
+    _hold(*others)
+    assert _reads_next(at, now) == kept
+    centre.answers = {Road.GOOGLE: OpenMeteoError("provider_request_failed", retryable=True)}
+    assert _reads_next(at, now) == lacking
+    later = now + 3 * DAY
+    at(later)
+    assert alarm_count(OLDER_WEATHER_UNREAD, later) == 1
+
+    _deliver(kept.job)
+
+    assert alarm_count(OLDER_WEATHER_UNREAD, later) == 1
+    centre.answers = {}
+    _deliver(_reads_next(at, later).job)
+    assert alarm_count(OLDER_WEATHER_UNREAD, later) == 0
+
+
+@pytest.mark.django_db(transaction=True)
+def test_a_run_that_another_reader_kept_meanwhile_is_left_as_it_is(
+    centre: Centre, at: Callable[[datetime], None], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    now = NOW + HOUR
+    run, *_ = missing_archived_runs(now)
+
+    def late(*asked: Any, **limits: Any) -> ReadRun:
+        _hold(run)
+        return centre(*asked, **limits)
+
+    with monkeypatch.context() as reading:
+        reading.setattr(country_runs, "read_apart", late)
+        assert _reads_next(at, now) == run
+    assert bytes(WeatherNextBox.objects.get().content) == b"held"
+    assert not CountryRun.objects.filter(starts_at=run.starts_at).exists()
+
+    centre.answers = {Road.GOOGLE: OpenMeteoError("provider_request_failed", retryable=True)}
+    _reads_next(at, now + 2 * DAY)
+    assert alarm_count(OLDER_WEATHER_UNREAD, now + 3 * DAY) == 1
+
+
+@pytest.mark.django_db(transaction=True)
+def test_one_bad_run_among_good_ones_does_not_alarm(
+    centre: Centre, at: Callable[[datetime], None]
+) -> None:
+    now = NOW + HOUR
+    bad = missing_archived_runs(now)[0]
+    centre.answers = {Road.GOOGLE: OpenMeteoError("invalid_provider_schema", retryable=True)}
+    assert _reads_next(at, now) == bad
+    centre.answers = {}
+    assert _reads_next(at, now) != bad
+    assert CountryRun.objects.get(source=Source.WEATHERNEXT).failures == 1
+    assert alarm_count(OLDER_WEATHER_UNREAD, now + 30 * DAY) == 0
+
+
+@pytest.mark.django_db(transaction=True)
+def test_the_last_run_that_the_archive_lacks_alarms_as_long_as_it_is_wanted(
+    centre: Centre, at: Callable[[datetime], None], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The archive opens only whole, and nobody else says that it stays shut."""
+    now = NOW + HOUR
+    *held, last = missing_archived_runs(now)
+    _hold(*held)
+
+    def killed(*_: object, **__: object) -> ReadRun:
+        raise SystemExit
+
+    # What ends the worker in the middle of a reading leaves no failure behind.
+    monkeypatch.setattr(country_runs, "read_apart", killed)
+    with pytest.raises(SystemExit):
+        _reads_next(at, now)
+    assert CountryRun.objects.get(starts_at=last.starts_at).failures == 0
+    assert alarm_count(OLDER_WEATHER_UNREAD, now + 3 * DAY) == 1
+    # A year of history reaches its day until 3 April 2027.
+    assert alarm_count(OLDER_WEATHER_UNREAD, datetime(2027, 4, 3, 12, tzinfo=UTC)) == 1
+    assert alarm_count(OLDER_WEATHER_UNREAD, datetime(2027, 4, 4, 12, tzinfo=UTC)) == 0
+    # Another worker kept it while the message was on its way.
+    _hold(last)
+    _deliver(last.job)
+    assert alarm_count(OLDER_WEATHER_UNREAD, now + 3 * DAY) == 0
+
+
 @pytest.mark.django_db
 def test_an_archived_run_that_is_held_is_neither_asked_for_nor_replaced(
     centre: Centre, at: Callable[[datetime], None]
@@ -682,17 +799,54 @@ def test_runs_of_the_copy_serve_the_points_of_the_country() -> None:
     assert not held_steps(PLACE, other[2:])
 
 
-@pytest.mark.django_db
+@pytest.mark.django_db(transaction=True)
 @pytest.mark.parametrize(
-    "damage", [b"no zlib", country_numbers(IFS, 1)], ids=["unreadable", "other"]
+    ("damage", "said"),
+    [(b"no zlib", None), (country_numbers(IFS, 1), None), (packed(np.zeros((2, 2)), 1),) * 2],
+    ids=["unreadable", "other", "shape"],
 )
-def test_a_damaged_copy_counts_as_none(
-    damage: bytes, pyracast_logs: pytest.LogCaptureFixture
+def test_a_damaged_copy_counts_as_none_and_is_read_again(
+    damage: bytes,
+    said: bytes | None,
+    centre: Centre,
+    at: Callable[[datetime], None],
+    pyracast_logs: pytest.LogCaptureFixture,
+) -> None:
+    run = wanted_runs(NOW)[0]
+    item = _item(Model.ECMWF_IFS025, run.starts_at)
+    row = keep_country_run(run, light=200)
+    declared = digest(said) if said else row.sha256
+    CountryRun.objects.filter(pk=row.pk).update(content=damage, sha256=declared)
+    counted = older_runs(NOW).held
+
+    assert held_steps(PLACE, [item]) == {}
+
+    assert f"country_run_damaged id={row.pk}" in pyracast_logs.text
+    assert not held_items(PLACE, [item])
+    assert older_runs(NOW).held == counted - 1
+    assert _sent() == [run]
+    centre.answers = {Road.GOOGLE: _answer(run, light=300)}
+    _deliver(run.job)
+    (steps,) = held_steps(PLACE, [item]).values()
+    assert steps.steps["shortwave_radiation"][0][0][1] == 300
+
+
+@pytest.mark.django_db(transaction=True)
+def test_a_copy_that_was_read_again_meanwhile_is_not_given_up(
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     row = keep_country_run(IFS)
-    CountryRun.objects.filter(pk=row.pk).update(content=damage)
-    assert held_steps(PLACE, [_item(Model.ECMWF_IFS025, JUNE)]) == {}
-    assert f"country_run_damaged id={row.pk}" in pyracast_logs.text
+    whole = bytes(row.content or b"")
+    CountryRun.objects.filter(pk=row.pk).update(content=b"no zlib")
+
+    def healed_elsewhere(_: bytes) -> str:
+        CountryRun.objects.filter(pk=row.pk).update(content=whole, read_at=NOW)
+        return ""
+
+    monkeypatch.setattr(country_runs, "digest", healed_elsewhere)
+    item = _item(Model.ECMWF_IFS025, JUNE)
+    assert held_steps(PLACE, [item]) == {}
+    assert held_items(PLACE, [item]) == {item}
 
 
 def test_weather_may_name_the_hosts_of_the_centres_files() -> None:

@@ -17826,7 +17826,7 @@
                     "price_awaited": {
                         "type": "boolean",
                         "default": false,
-                        "description": "Final prices may still zero hours in which the plant is known to stand."
+                        "description": "Final prices, by which the system enters low-price stops, are still to come."
                     },
                     "zero_price_hours": {
                         "type": "array",

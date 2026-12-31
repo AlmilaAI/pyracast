@@ -181,6 +181,8 @@ class RefreshPlan:
     tried: dict[str, str] = field(default_factory=dict)
     active: bool = False
     missing: set[date] = field(default_factory=set)
+    # Days that no round has forecast for the plant yet.
+    first: set[date] = field(default_factory=set)
 
     @property
     def pending(self) -> dict[date, Change]:

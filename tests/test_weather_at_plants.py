@@ -17,6 +17,7 @@ from pyracast.regions.models import RegionStatus
 from pyracast.regions.operations import submit_region
 from pyracast.regions.review import set_review_status
 from pyracast.shared_correction.centre_light import CentreWeather
+from pyracast.stored_data import DamagedStoredDataError
 from pyracast.weather_centres import reads
 from pyracast.weather_centres.models import CentreRun
 from pyracast.weather_centres.runs import (
@@ -189,9 +190,9 @@ def test_two_plants_reading_one_map_at_once_keep_both_cells() -> None:
         finally:
             connections.close_all()
 
-    def at_once(content: bytes, shape: list[int], per_unit: int) -> FloatArray:
+    def at_once(content: bytes, shape: list[int], per_unit: int, *, said: str) -> FloatArray:
         together.wait()
-        return unpacked(content, shape, per_unit)
+        return unpacked(content, shape, per_unit, said=said)
 
     with patch.object(reads, "unpacked", at_once), ThreadPoolExecutor(2) as pool:
         west, east = pool.map(light, [WEST, EAST])
@@ -203,9 +204,12 @@ def test_two_plants_reading_one_map_at_once_keep_both_cells() -> None:
         again.assert_not_called()
 
 
-def test_replacing_a_map_under_its_stored_digest_invalidates_its_light() -> None:
+def test_a_replaced_map_is_read_anew_and_only_with_its_own_digest() -> None:
     row = _grid()
     np.testing.assert_array_equal(_light(WEST), 40)
     replacement = packed(np.full(row.layout["shape"], 25.0), 1)
     CentreRun.objects.filter(pk=row.pk).update(content=replacement)
+    with pytest.raises(DamagedStoredDataError):
+        _light(WEST)
+    CentreRun.objects.filter(pk=row.pk).update(sha256=digest(replacement))
     np.testing.assert_array_equal(_light(WEST), 25)

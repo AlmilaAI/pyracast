@@ -23,6 +23,19 @@ export type ImbalanceHour = {
     inGroup: boolean;
 };
 
+// Undefined where SMF is the lower of PTF and the balancing ceiling: there the system
+// may be short (DUY 70(4)(b), 75(2)), balanced (109(1)(c)) or long.
+export function directionFromPrices(
+    {
+        dayAheadPrice: ptf,
+        systemMarginalPrice: smf,
+    }: Pick<ImbalanceHour, "dayAheadPrice" | "systemMarginalPrice">,
+    { balancingPriceCeiling }: PriceLimits,
+): SystemDirection | undefined {
+    if (smf === Math.min(ptf, balancingPriceCeiling.value)) return;
+    return smf > ptf ? "deficit" : "surplus";
+}
+
 export type ImbalanceRules = PriceLimits & {
     formula: MarketRule;
     k: MarketRule;
@@ -169,7 +182,6 @@ export function imbalanceDecimals(hour: DecimalHour, rules: ImbalanceRules) {
                 systemMarginalPrice: Number(hour.systemMarginalPrice),
             },
             rules,
-            hour.direction === "balanced",
         )
     ) {
         return {

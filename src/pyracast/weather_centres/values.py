@@ -29,7 +29,10 @@ def packed(values: npt.NDArray[np.floating], per_unit: int) -> bytes:
     return zlib.compress(whole.T.tobytes(), 6)
 
 
-def unpacked(content: bytes, shape: Sequence[int], per_unit: int) -> Values:
+def unpacked(
+    content: bytes, shape: Sequence[int], per_unit: int, *, said: str | None = None
+) -> Values:
+    """`said` is the digest that was stored with the content."""
     reader = zlib.decompressobj()
     try:
         halves = np.frombuffer(reader.decompress(content, _MOST_BYTES), np.uint8)
@@ -37,9 +40,18 @@ def unpacked(content: bytes, shape: Sequence[int], per_unit: int) -> Values:
         raise ValuesError("Stored values cannot be unpacked.") from error
     if halves.size != 2 * prod(shape) or not reader.eof:
         raise ValuesError("Stored values have another shape.")
+    if said is not None and sha256(halves).hexdigest() != said:
+        raise ValuesError("Stored values are not those that were read.")
     whole = halves.reshape(2, -1).T.tobytes()
     values: Values = np.frombuffer(whole, "<u2").reshape(tuple(shape)) / per_unit
     return values
+
+
+def is_whole(content: bytes, said: str) -> bool:
+    try:
+        return digest(content) == said
+    except zlib.error:
+        return False
 
 
 def digest(content: bytes) -> str:
