@@ -18,6 +18,7 @@ from openpyxl import load_workbook
 
 from pyracast.accounts.authorization import Member
 from pyracast.local_time import local_day_bounds
+from pyracast.metering.models import MarketPrice, PriceSeries
 from pyracast.plants.api import OFFICIAL_PLAN_READ
 from pyracast.plants.capacity import Row
 from pyracast.plants.compared_hours import rounded_mwh
@@ -29,11 +30,13 @@ from pyracast.plants.models import (
     MeasurementBasis,
     ProductionObservation,
     RegimeOrigin,
+    SchemeKind,
     SellerKind,
 )
 from pyracast.plants.operations import set_plant_forecast_interval
 from pyracast.plants.performance import plant_production_comparison, production_comparison
 from pyracast.plants.plan_source import plan_submission_deadline
+from pyracast.plants.production import daylight_window as daylight_of_production
 from pyracast.plants.regime import InitialRegime, declare_initial_regime
 from pyracast.solar import daylight_window
 from pyracast.stored_data import DamagedStoredDataError
@@ -798,6 +801,57 @@ def test_one_curtailed_quarter_leaves_out_its_whole_hour_at_either_resolution(
         assert (left_out[0].start, left_out[-1].end) == (noon, noon + HOUR)
         assert day.compared_intervals == len(day.hours) - intervals
         assert day.forecast_error_average_mwh == Decimal(str(error))
+
+
+def test_a_quarter_plant_marks_the_hour_that_earned_nothing_once(series_reads: SeriesReads) -> None:
+    read = series_reads
+    declare_initial_regime(
+        read.system.member,
+        read.plant,
+        read.system.region,
+        InitialRegime(LicenceKind.LICENSED, SellerKind.SELF, scheme=SchemeKind.MARKET),
+        local_day(-10),
+        origin=RegimeOrigin.WORKSPACE,
+    )
+    _set_interval(read, 15)
+    _quarter_meter(read, -1)
+    issue = read.issue(-1, issued_at=_morning(-1), power_mw=5.0)
+    start = plan_day_start(read, -1)
+    _attach_quarter_payload(issue, start)
+    MarketPrice.objects.bulk_create(
+        MarketPrice(
+            series=PriceSeries.DAY_AHEAD,
+            starts_at=start + hour * HOUR,
+            publication=1,
+            price=0 if hour == 12 else Decimal("0.01"),
+            first_seen_at=NOW,
+        )
+        for hour in range(24)
+    )
+
+    shown = read.forecast(-1, 15)
+    answer = read.read("performance", **_range_query(-1))
+
+    assert shown["result"]["resolution_minutes"] == 15
+    # A licensed plant files its plan by the hour, so its days are compared by the hour.
+    assert answer["comparison_interval_minutes"] == 60
+    compared = [row["start"] for row in answer["days"][0]["hours"] if row.get("zero_price")]
+    for marked in (shown["zero_price_hours"], compared):
+        assert [datetime.fromisoformat(moment) for moment in marked] == [start + 12 * HOUR]
+
+
+def test_a_second_read_of_the_same_days_works_out_no_sunrise_again(
+    series_reads: SeriesReads,
+) -> None:
+    read = series_reads
+    for offset in (-2, -1):
+        read.meter(offset)
+        read.issue(offset)
+    first = read.compare(-2, -1)
+    worked_out = daylight_of_production.cache_info().misses
+
+    assert read.compare(-2, -1) == first
+    assert daylight_of_production.cache_info().misses == worked_out
 
 
 def test_quarter_plant_compares_at_quarters_without_x4_and_preserves_hourly_fallbacks(

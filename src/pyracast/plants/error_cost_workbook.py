@@ -376,8 +376,8 @@ def _compared_about_facts(data: MonthErrorCost, *, show_plan: bool) -> list[Fact
             _("Model forecast.")
             if data.calculated_afterwards_days == data.compared_days
             else ngettext(
-                "Model forecast on %(count)d day, live forecast on the rest.",
-                "Model forecast on %(count)d days, live forecast on the rest.",
+                "Model forecast on %(count)d day, KGÜP forecast on the rest.",
+                "Model forecast on %(count)d days, KGÜP forecast on the rest.",
                 data.calculated_afterwards_days,
             )
             % {"count": data.calculated_afterwards_days}

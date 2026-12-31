@@ -96,11 +96,13 @@ test("automatic forecast and comparison reads omit source and time parameters", 
     expect(
         new Set(forecastReads.map((query) => query.get("resolution_minutes"))),
     ).toEqual(new Set([null]));
-    expect(
-        urls
-            .filter((url) => url.pathname.endsWith("/performance/"))
-            .map((url) => url.search),
-    ).toEqual(["?start_date=2026-11-09&end_date=2026-11-09"]);
+    // The day before it may be read ahead; see neighbour-days.spec.ts.
+    const reads = urls
+        .filter((url) => url.pathname.endsWith("/performance/"))
+        .map((url) => url.search);
+    expect(reads[0]).toBe("?start_date=2026-11-09&end_date=2026-11-09");
+    for (const read of reads)
+        expect(read).toMatch(/^\?start_date=([\d-]+)&end_date=\1$/);
     const beforeComparison = urls.length;
     await page.goto(comparisonPath);
     await expect(page.getByRole("table").first()).toBeVisible();

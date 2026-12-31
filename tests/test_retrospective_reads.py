@@ -64,6 +64,7 @@ ENVELOPE = {
     "day_outages",
     "outage_scenario",
     "price_awaited",
+    "zero_price_hours",
     "retrospective",
 }
 FIGURE = {

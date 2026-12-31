@@ -34,6 +34,7 @@ from pyracast.epias import TIMEZONE
 from pyracast.incidents.models import ONLY_SEEN, IncidentStatus, PlantIncident
 from pyracast.market_rules.error_cost_reads import read_day_rates, read_market_prices
 from pyracast.metering.code_state import is_operator_hold
+from pyracast.metering.hour_prices import market_prices, zero_price_hours, zero_prices
 from pyracast.metering.market_calls import EpiasJobError, EpiasJobStatus
 from pyracast.metering.models import EpiasConnection, OfficialScheduleJob
 from pyracast.metering.official_schedules import (
@@ -373,6 +374,7 @@ class PerformanceView(ScopedView[Plant]):
             pending_calls=due_call_keys,
             replay=current_outage_figure,
             reduced_states=reduced_states,
+            prices=zero_prices,
             **data.validated_data,
         )
         return Response(PerformanceOutput(comparison_payload(result)).data)
@@ -401,6 +403,7 @@ class PerformanceExportView(ScopedView[Plant]):
             official_plan_read=OFFICIAL_PLAN_READ,
             pending_calls=due_call_keys,
             replay=current_outage_figure,
+            prices=market_prices,
             **query.validated_data,
         )
         return HttpResponse(
@@ -498,6 +501,7 @@ class PlantForecastView(ScopedView[Plant]):
             other_figure=safe_other_figure,
             return_hours_available=safe_return_hours_available,
             day_outages=safe_day_outages,
+            zero_price_hours=zero_price_hours,
             forecast_basis=forecast_basis_payload,
             readings=outlook_readings,
             pending_calls=due_call_keys,

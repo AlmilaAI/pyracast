@@ -25,13 +25,20 @@ from pyracast.method_forecasts.past_days_pass import (
 )
 from pyracast.method_forecasts.retrospective import start_retrospective
 from pyracast.method_forecasts.retrospective_runtime import (
+    UnitLease,
+    UnitScope,
+    claim_unit,
     deliver_retrospective_unit,
     finish_unit,
     unit_scope,
 )
 from pyracast.plants.capacity import Row
 from pyracast.plants.models import MethodIssue, Plant, PlantMethodFacts, ProductionObservation
-from tests.support.concurrency import committed_elsewhere, row_locked_elsewhere
+from tests.support.concurrency import (
+    committed_elsewhere,
+    locks_until_waited_for,
+    row_locked_elsewhere,
+)
 from tests.support.domain import System
 from tests.support.method_issues import (
     accept_any_record,
@@ -241,6 +248,53 @@ def test_a_reserved_day_is_given_back_where_the_pass_must_end_while_a_day_is_sto
     assert states(request) == [("done", "computed"), ("pending", ""), ("pending", "")]
     left = request.units.filter(status="pending")
     assert set(left.values_list("attempts", "dispatched_at")) == {(0, None)}
+
+
+def test_a_reserved_day_that_is_locked_when_the_pass_ends_does_not_keep_its_place(
+    monkeypatch: pytest.MonkeyPatch, asked: Asked
+) -> None:
+    request = asked.days(2)
+    second = request.units.get(target_date=DAY - ONE_DAY)
+    draining = Event()
+    monkeypatch.setattr(past_days_pass, "DRAINING", draining)
+    fake_version(monkeypatch)
+
+    with locks_until_waited_for(RetrospectiveUnit) as lock:
+
+        def stored(*args: Any, **options: Any) -> None:
+            finish_unit(*args, **options)
+            draining.set()
+            lock(second.pk)
+
+        monkeypatch.setattr(past_days_pass, "finish_unit", stored)
+        deliver_past_days(newest(request))
+
+    assert states(request) == [("done", "computed"), ("pending", "")]
+    assert not request.units.filter(dispatched_at__isnull=False).exists()
+
+
+def test_a_day_that_the_dispatcher_sent_again_after_a_refused_claim_stays_reserved(
+    monkeypatch: pytest.MonkeyPatch, asked: Asked
+) -> None:
+    request = asked.days(2)
+    second = request.units.filter(target_date=DAY - ONE_DAY)
+    sent_at = NOW + timedelta(seconds=1)
+    live: list[MethodSlotJob] = []
+    fake_version(
+        monkeypatch, before_return=in_turn(lambda: live.append(pending_slot(asked.plant, NOW)))
+    )
+
+    def refused_and_sent(scope: UnitScope) -> UnitLease | None:
+        lease = claim_unit(scope)
+        if lease is None:
+            assert second.filter(dispatched_at=None).update(dispatched_at=sent_at) == 1
+        return lease
+
+    monkeypatch.setattr(past_days_pass, "claim_unit", refused_and_sent)
+    deliver_past_days(newest(request))
+
+    assert states(request) == [("done", "computed"), ("pending", "")]
+    assert second.get().dispatched_at == sent_at
 
 
 def test_a_next_day_held_by_somebody_else_does_not_keep_the_day_in_hand_waiting(
