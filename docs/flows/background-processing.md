@@ -32,7 +32,8 @@ execute jobs. Shared job guarantees live in
    one computation (`PRODUCTION_IMPORT` first, then past updates, [kept pasts](kept-past.md),
    past estimates, [many days to a job](past-days-pass.md)). Neither waits on market reads
    or meter projections. A weather turn that brought weather publishes the next one itself
-   (`publish_next_weather`).
+   (`publish_next_weather`); one whose worker is told to stop (`DRAINING`) ends after what is
+   under way, and its point goes on at once.
 4. **Forecast updates (`fairness.py`):** `update_forecast_forward` (serialized via
    `FORWARD_UPDATE_LOCK`) runs bands 0–1 (today/tomorrow, holding background computations);
    `update_forecast_background` runs band 2 (past/superseded).

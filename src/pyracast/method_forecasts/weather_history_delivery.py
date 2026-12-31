@@ -17,6 +17,7 @@ from pyracast import provider_retry
 from pyracast.background.admission import lock_admission
 from pyracast.background.claims import claim_unless_contended, left_unclaimed
 from pyracast.background.deadlines import LAST_REQUEST_START, LEASE
+from pyracast.background.draining import DRAINING
 from pyracast.background.failures import log_failure
 from pyracast.background.lease import held, owns, release, take
 from pyracast.hosted_weather.capacity import item_spec
@@ -328,7 +329,8 @@ def _finish_feed(
         WeatherPointSpend.objects.filter(**point_fields(feed)).update(extension_failures=0)
     if not lease.extension:
         refresh_progress(feed, sampled := now())
-        if not answered and feed.next_work_at and feed.next_work_at <= sampled:
+        rests = not (answered or DRAINING.is_set())
+        if rests and feed.next_work_at and feed.next_work_at <= sampled:
             feed.next_work_at = sampled + UNSENT_REST
     refresh_extension_progress(feed, now())
     if not owns(feed, lease.token, WeatherFeedStatus.COLLECTING, now()):
@@ -477,8 +479,7 @@ def _read_from_store(
     item: HistoryItem,
     point: Point,
     now: Callable[[], datetime],
-    monotonic: Callable[[], float],
-    deadline: float,
+    within: Callable[[], bool],
     previous: DeliveryOutcome,
 ) -> Literal["fallback", "lost", "pause"] | DeliveryOutcome:
     reservation = reserve_weather_call(
@@ -488,10 +489,12 @@ def _read_from_store(
         now=now,
         road=Road.STORE,
         extension=lease.extension,
-        within_actor_time=lambda: monotonic() < deadline,
+        within_actor_time=within,
     )
     if not isinstance(reservation, ReservedCall):
-        return "lost" if reservation == ReservationDecision.LOST else "fallback"
+        if reservation == ReservationDecision.LOST:
+            return "lost"
+        return "fallback" if within() else "pause"
     before_send = partial(
         arm_history,
         lease.feed.pk,
@@ -499,7 +502,7 @@ def _read_from_store(
         item,
         reservation,
         now,
-        lambda: monotonic() < deadline,
+        within,
     )
     response: ModelSeries | OpenMeteoError
     try:
@@ -549,8 +552,7 @@ def _run_slice(  # noqa: C901
     access: Access,
     items: tuple[HistoryItem, ...],
     now: Callable[[], datetime],
-    monotonic: Callable[[], float],
-    deadline: float,
+    within: Callable[[], bool],
     *,
     open_endpoints: frozenset[Endpoint],
 ) -> None:
@@ -567,7 +569,7 @@ def _run_slice(  # noqa: C901
         if calls >= SLICE_CALLS:
             break
         if item in filed:
-            stored = _read_from_store(lease, access, item, point, now, monotonic, deadline, outcome)
+            stored = _read_from_store(lease, access, item, point, now, within, outcome)
             if stored == "lost":
                 return
             if stored == "pause":
@@ -587,7 +589,7 @@ def _run_slice(  # noqa: C901
             now=now,
             road=access.road,
             extension=lease.extension,
-            within_actor_time=lambda: monotonic() < deadline,
+            within_actor_time=within,
         )
         if isinstance(reservation, BusyItem):
             busy = True
@@ -611,7 +613,7 @@ def _run_slice(  # noqa: C901
             item,
             reservation,
             now,
-            lambda: monotonic() < deadline,
+            within,
         )
         response: ModelSeries | OpenMeteoError
         backoff = None
@@ -735,15 +737,10 @@ class _SideBySideTurn:
         self._busy = self._store_missed = self._held_back = False
         self._over = self._lost = False
 
-    def run(
-        self,
-        monotonic: Callable[[], float],
-        sleep: Callable[[float], None],
-        deadline: float,
-    ) -> None:
+    def run(self, within: Callable[[], bool], sleep: Callable[[float], None]) -> None:
         with WeatherLanes(self._access, self._point, self._now) as lanes:
             try:
-                self._ask(lanes, lambda: monotonic() < deadline, sleep)
+                self._ask(lanes, within, sleep)
             except Exception:
                 # What was asked for is still kept: it would be asked for again.
                 lanes.close()
@@ -1010,6 +1007,10 @@ def deliver_weather_feed(
     sleep: Callable[[float], None] = time.sleep,
 ) -> None:
     deadline = monotonic() + LAST_REQUEST_START.total_seconds()
+
+    def within() -> bool:
+        return monotonic() < deadline and not DRAINING.is_set()
+
     now = timezone.now
     lease = claim_unless_contended(
         "deliver_weather_feed", feed_id, lambda: _claim_after_expiry(feed_id, now)
@@ -1032,15 +1033,14 @@ def deliver_weather_feed(
         by_road = access.by(road)
         if _runs_beside(lease, by_road):
             turn = _SideBySideTurn(lease, items, by_road, now, allowance.endpoints)
-            turn.run(monotonic, sleep, deadline)
+            turn.run(within, sleep)
             return
         _run_slice(
             lease,
             by_road,
             items,
             now,
-            monotonic,
-            deadline,
+            within,
             open_endpoints=allowance.endpoints,
         )
     except Exception as error:

@@ -554,6 +554,99 @@ def _june_load(
     return load, held
 
 
+@pytest.fixture
+def draining(weather: WeatherScenario) -> Event:
+    told = Event()
+    weather.monkeypatch.setattr(delivery, "DRAINING", told)
+    return told
+
+
+def test_a_worker_told_to_stop_keeps_what_is_under_way_and_asks_for_no_more(
+    weather: WeatherScenario, free_road: Callable[..., WeatherFeed], draining: Event
+) -> None:
+    load = free_road(_recent_runs(2 * RUNS_SIDE_BY_SIDE) | _fixed_leads(3))
+    reading = Event()
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        assert reading.wait(10)
+        draining.set()
+        return weather_answer(request)
+
+    def read(model: Model, point: Point, run: datetime, hours: int) -> dict[str, object]:
+        reading.set()
+        assert draining.wait(10)
+        return stored_payload(model, point, run, hours)
+
+    weather.answer = answer
+    readers = read_by_one_reader(weather.monkeypatch, read)
+    weather.slice(load.pk)
+
+    assert ([len(runs) for runs in readers], len(weather.requests)) == ([RUNS_SIDE_BY_SIDE], 1)
+    load.refresh_from_db()
+    assert (load.status, load.failures, load.next_attempt_at) == ("active", 0, None)
+    assert load.entry_remaining_items == RUNS_SIDE_BY_SIDE + 2
+    assert not WeatherReceipt.objects.exclude(status="settled").exists()
+
+    # The next worker goes on at once.
+    draining.clear()
+    weather.answer = weather_answer
+    read_by_one_reader(weather.monkeypatch)
+    weather.slice(load.pk)
+    load.refresh_from_db()
+    assert load.entry_remaining_items == 0
+
+
+def test_a_worker_told_to_stop_ends_a_turn_of_one_request_after_the_other(
+    weather: WeatherScenario, free_road: Callable[..., WeatherFeed], draining: Event
+) -> None:
+    load = free_road(_fixed_leads(3))
+    weather.monkeypatch.setattr(delivery, "_runs_beside", lambda *_: False)
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        draining.set()
+        return weather_answer(request)
+
+    weather.answer = answer
+    weather.slice(load.pk)
+
+    assert len(weather.requests) == 1
+    load.refresh_from_db()
+    assert (load.status, load.failures, load.entry_remaining_items) == ("active", 0, 2)
+    draining.clear()
+    weather.answer = weather_answer
+    weather.slice(load.pk)
+    load.refresh_from_db()
+    assert load.entry_remaining_items == 0
+
+
+@pytest.mark.parametrize("beside", [True, False], ids=["two_lanes", "one_by_one"])
+@pytest.mark.parametrize("free_is_open", [True, False])
+def test_a_turn_that_begins_when_its_worker_stops_costs_its_point_no_wait(
+    weather: WeatherScenario,
+    free_road: Callable[..., WeatherFeed],
+    draining: Event,
+    beside: bool,
+    free_is_open: bool,
+) -> None:
+    load = free_road(_recent_runs(2))
+    weather.monkeypatch.setattr(delivery, "_runs_beside", lambda *_: beside)
+    if not free_is_open:
+        weather.monkeypatch.setattr(
+            capacity, "free_window_usage", lambda *_: (("hour", Decimal(5000), 5000),)
+        )
+    readers = read_by_one_reader(weather.monkeypatch)
+    draining.set()
+    weather.slice(load.pk)
+
+    assert (readers, weather.requests) == ([], [])
+    load.refresh_from_db()
+    assert (load.status, load.failures, load.next_attempt_at) == ("active", 0, None)
+    draining.clear()
+    weather.slice(load.pk)
+    load.refresh_from_db()
+    assert load.entry_remaining_items == 0
+
+
 @pytest.mark.parametrize("beside", [True, False], ids=["two_lanes", "one_by_one"])
 def test_older_runs_of_the_country_need_no_call(
     weather: WeatherScenario,
