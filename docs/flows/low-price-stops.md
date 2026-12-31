@@ -18,8 +18,8 @@ system enters tomorrow's stop as a planned outage once the final prices are out.
 
 1. From complete final prices for tomorrow until midnight, each eligible plant is decided: hours
    at or below its limit with the sun above ten degrees.
-   - **Learned:** from hours that stood, at most 2 % of `rated_power_mw`, on two dates of the
-     present pay.
+   - **Learned:** from hours that stood, at most 2 % of `rated_power_mw`, on two dates since
+     the market pays.
    - **Starting:** else `STARTING_LIMIT`, from the first market day and without readings. A last
      day at such prices on which the plant ran ends it until it stands again. Days before
      `STARTS_ON` have none and keep their stops and forecasts.

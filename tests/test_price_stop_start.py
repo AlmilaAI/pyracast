@@ -1,9 +1,11 @@
 from collections.abc import Callable, Iterable
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from datetime import date, datetime
 from typing import Any
 
 import pytest
+from django.db import connections
 from django.utils import timezone
 
 from pyracast.accounts.authorization import Member
@@ -12,11 +14,16 @@ from pyracast.db import read_snapshot
 from pyracast.epias import TIMEZONE
 from pyracast.incidents.evidence import PRICE_CALL
 from pyracast.incidents.models import IncidentRevision, PlantIncident
-from pyracast.incidents.operations import create_incidents, set_price_stops
+from pyracast.incidents.operations import (
+    create_incidents,
+    set_price_stops,
+    settle_price_calls,
+)
+from pyracast.incidents.price_calls import PriceCall, price_calls_of
 from pyracast.method_forecasts import price_stop_past, price_stop_runtime
 from pyracast.method_forecasts.price_stop_limits import days_with_limit
 from pyracast.method_forecasts.price_stop_past import enter_past_price_stops
-from pyracast.method_forecasts.price_stop_runtime import enter_price_stops
+from pyracast.method_forecasts.price_stop_runtime import enter_price_stops, price_awaited
 from pyracast.method_forecasts.price_stops import price_stop_calls
 from pyracast.plants.capacity import capacity_rows, latest_capacity
 from pyracast.plants.models import Plant, RegimeOrigin
@@ -68,6 +75,30 @@ def paid_until_new_year(system: System, plant: Plant, scheme: str = "yekdem") ->
         actor=system.member,
         revision=2,
         recorded_at=MONDAY,
+        origin=RegimeOrigin.WORKSPACE,
+    )
+
+
+def pays(system: System, plant: Plant, *changes: tuple[date, str]) -> None:
+    """The record a firm enters after its support ended: each scheme from its first day."""
+    ended = RegimeRow(
+        1,
+        date(2026, 10, 1),
+        "licensed",
+        "self",
+        scheme="yekdem",
+        scheme_ends_on=date(2026, 12, 31),
+    )
+    rows = [
+        replace(ended, entry=entry, first_day=first, scheme=scheme, scheme_ends_on=None)
+        for entry, (first, scheme) in enumerate(changes, start=2)
+    ]
+    record_regime(
+        plant,
+        [ended, *rows],
+        actor=system.member,
+        revision=3,
+        recorded_at=timezone.now(),
         origin=RegimeOrigin.WORKSPACE,
     )
 
@@ -300,3 +331,128 @@ def test_a_new_name_of_the_rule_rewrites_no_past_stop(
     enter_past_price_stops(now + HOUR)
     assert plant.pk in price_stop_past._settled
     assert list(IncidentRevision.objects.order_by("pk").values("pk", "snapshot")) == written
+
+
+@pytest.mark.parametrize(("between", "called"), [("market", False), ("other", True)])
+def test_only_a_break_in_market_pay_empties_what_the_plant_did(
+    clock: Clock, between: str, called: bool
+) -> None:
+    system, plant = site("renews")
+    paid_until_new_year(system, plant)
+    for day in (0, 3):
+        prices(FIRST + day, NEW_YEAR + (day - 1) * DAY + 14 * HOUR, 1, **day_prices())
+    output(clock, (system, plant), 0, "5")
+    pays(system, plant, (date(2027, 1, 2), between), (date(2027, 1, 3), "market"))
+    # The day before the last two is what counts, and on the first of January it ran.
+    step(clock, NEW_YEAR + 2 * DAY + 21 * HOUR)
+    assert bool(stops(plant, 3)) is called
+
+
+def test_a_price_corrected_while_the_stop_is_written_is_applied_in_the_next_cycle(
+    clock: Clock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _, plant = site("corrected")
+    prices(FIRST, EVENING, 1, **day_prices())
+
+    def correct() -> None:
+        try:
+            prices(FIRST, EVENING, 2, **{"13": "500"})
+        finally:
+            connections.close_all()
+
+    def corrected_meanwhile(*args: Any, **values: Any) -> bool:
+        with ThreadPoolExecutor(1) as pool:
+            pool.submit(correct).result(timeout=10)
+        return settle_price_calls(*args, **values)
+
+    with monkeypatch.context() as writing:
+        writing.setattr(price_stop_runtime, "settle_price_calls", corrected_meanwhile)
+        step(clock, EVENING)
+    assert stops(plant) == [(10, 14)]
+    step(clock, EVENING + HOUR / 60)
+    assert stops(plant) == [(10, 13)]
+
+
+def test_prices_are_awaited_before_the_first_stop_too(
+    clock: Clock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    leaving, fixed, battery = site("leaving"), site("fixed", "yekdem"), site("battery")
+    paid_until_new_year(*leaving)
+    clock(NEW_YEAR - 3 * DAY)
+    with_battery(monkeypatch, *battery)
+
+    def awaited(day: int) -> list[bool]:
+        """In the morning of the day before."""
+        morning = NEW_YEAR + (day - 1) * DAY + 9 * HOUR
+        clock(morning)
+        when = (NEW_YEAR + day * DAY).date()
+        return [price_awaited(plant.pk, when, morning) for _, plant in (leaving, fixed, battery)]
+
+    assert awaited(-1) == [False, False, False]
+    assert awaited(0) == [True, False, False]
+    # On the first of January it ran at such a price, so none zeroes its hours of the fourth.
+    prices(FIRST, NEW_YEAR - 10 * HOUR, 1, **day_prices())
+    output(clock, leaving, 0, "5")
+    assert awaited(3) == [False, False, False]
+    assert not PlantIncident.objects.exists()
+
+
+def test_a_stop_of_the_first_rule_stands_under_the_next_one(
+    clock: Clock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    system, plant = site("before")
+    clock(NEW_YEAR - 2 * DAY)
+    for day in (-10, -9, -8):
+        prices(FIRST + day, NEW_YEAR + (day - 1) * DAY + 14 * HOUR, 1, **day_prices("5"))
+    upload(system, plant, [meter(FIRST - 13, "4")])
+    upload(
+        system, plant, [meter(FIRST + day, "0", hour) for day in (-10, -9, -8) for hour in CHEAP]
+    )
+    prices(FIRST, EVENING, 1, **day_prices("5"))
+    written = PriceCall.as_dict
+
+    def by_the_first_rule(call: PriceCall) -> dict[str, object]:
+        return {name: value for name, value in written(call).items() if name != "basis"}
+
+    with monkeypatch.context() as before:
+        before.setattr(price_stop_runtime, "RULE_VERSION", "price-stops-1")
+        before.setattr(PriceCall, "as_dict", by_the_first_rule)
+        step(clock, EVENING)
+    (row,) = PlantIncident.objects.all()
+    (first,) = IncidentRevision.objects.all()
+    assert set(first.snapshot[PRICE_CALL]) == {"rule", "limit", "pay", "prices"}
+    assert price_calls_of([row])[row.pk].basis == "learned limit"
+
+    price_stop_runtime._settled.clear()
+    step(clock, EVENING + HOUR)
+    assert plant.pk in price_stop_runtime._settled
+    assert IncidentRevision.objects.get() == first
+
+    # A change of its facts is told by the present rule.
+    prices(FIRST, EVENING + 2 * HOUR, 2, **{"11": "4"})
+    step(clock, EVENING + 2 * HOUR)
+    newest = IncidentRevision.objects.get(incident=row, revision=2).snapshot[PRICE_CALL]
+    assert (newest["rule"], newest["basis"]) == ("price-stops-2", "learned limit")
+
+
+def test_plants_that_may_be_called_come_first_and_leave_the_others_their_turn(
+    clock: Clock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(price_stop_runtime, "PLANTS_PER_CYCLE", 1)
+    for label in ("first", "second"):
+        site(label, "yekdem")
+    _, stays = site("stays")
+    system, leaves = site("leaves")
+    prices(FIRST, EVENING - 5 * HOUR, 1, **day_prices())
+    again = price_stop_runtime.LOOK_AGAIN
+    begin = EVENING - 4 * HOUR
+    step(clock, begin)
+    assert (stops(stays), stops(leaves)) == ([(10, 14)], [])
+    step(clock, begin + again)
+    assert stops(leaves) == [(10, 14)]
+
+    # From here on the one that stays is due in every cycle, to be looked at again.
+    pays(system, leaves, (date(2027, 1, 1), "yekdem"))
+    for cycle in range(2, 6):
+        step(clock, begin + cycle * again)
+    assert (stops(stays), stops(leaves)) == ([(10, 14)], [])

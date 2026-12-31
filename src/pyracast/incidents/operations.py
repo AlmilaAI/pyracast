@@ -602,7 +602,8 @@ def settle_price_calls(
     changed = False
     for row, held in _held_price_calls(plant, *period):
         run = wanted.pop((row.starts_at, cast(datetime, row.ends_at)), None)
-        if run != held:
+        # A new name of the rule is no reason to tell the same stop again.
+        if run is None or replace(run, rule=held.rule) != held:
             changed = True
             _revise_price_call(plant, row, run or held, cancel=run is None)
     for run in wanted.values():

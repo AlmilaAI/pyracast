@@ -19,6 +19,7 @@ from pyracast.incidents.models import (
     PlantIncident,
     PriceStopSetting,
 )
+from pyracast.method_forecasts.price_stop_rule import Basis
 from pyracast.plants.intervals import Span, merge_spans, overlaps_any
 from pyracast.stored_data import decoding
 
@@ -36,9 +37,8 @@ class PriceCall:
     limit: Decimal
     pay: Mapping[str, Any]
     prices: tuple[tuple[datetime, Decimal], ...]
-    # Whether the limit was learned or is the starting one; None from the first rule, which only
-    # learned.
-    basis: str | None = None
+    # Whether the limit was learned or is the starting one.
+    basis: str = Basis.LEARNED
     # The first day from which such stops are not expected any more, by the plant's pay.
     until: datetime | None = None
 
@@ -68,7 +68,7 @@ class PriceCall:
             "limit": str(self.limit),
             "pay": dict(self.pay),
             "prices": [[start.isoformat(), str(price)] for start, price in self.prices],
-            **({"basis": self.basis} if self.basis is not None else {}),
+            "basis": self.basis,
             **({"until": self.until.isoformat()} if self.until is not None else {}),
         }
 
@@ -79,7 +79,8 @@ class PriceCall:
             Decimal(data["limit"]),
             data["pay"],
             tuple((decode_instant(start), Decimal(price)) for start, price in data["prices"]),
-            data.get("basis"),
+            # The first rule only learned and did not say so.
+            data.get("basis", Basis.LEARNED),
             decode_moment(data.get("until")),
         )
 
