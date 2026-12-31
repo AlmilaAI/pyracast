@@ -42,7 +42,8 @@ class Field:
     most: int
 
 
-LIGHT = Field("shortwave_radiation", 1, 0, 1500)
+# The store keeps the steps that the packing of the sums puts below zero.
+LIGHT = Field("shortwave_radiation", 1, -50, 1500)
 TEMPERATURE = Field("temperature_2m", 20, -100, 70)
 EASTWARD = Field("wind_u_component_10m", 10, -150, 150)
 NORTHWARD = Field("wind_v_component_10m", 10, -150, 150)

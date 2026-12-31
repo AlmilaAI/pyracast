@@ -29,7 +29,7 @@ from ..country import (
     stored_numbers,
 )
 from ..runs import Run, Source
-from .content import Content
+from .content import PACKING_STEP, Content
 from .light import RefusedLightError
 
 STREAMS = 4
@@ -92,6 +92,7 @@ def _cut(body: bytes, starts_at: datetime, step: int, param: str) -> Floats:
         raise unreadable()
     at = starts_at + timedelta(hours=step)
     kind = _MESSAGES[param]
+    begins, ends = (starts_at, at) if kind.process else (at, None)
     try:
         message = gribberish.parse_grib_message(body, 0)
         about = message.metadata
@@ -99,7 +100,8 @@ def _cut(body: bytes, starts_at: datetime, step: int, param: str) -> Floats:
             about.var_abbrev,
             about.statistical_process,
             about.reference_date,
-            about.forecast_date_end if kind.process else about.forecast_date,
+            about.forecast_date,
+            about.forecast_date_end if kind.process else None,
             tuple(about.grid_shape),
         )
         latitudes, longitudes = about.latlng()
@@ -112,7 +114,8 @@ def _cut(body: bytes, starts_at: datetime, step: int, param: str) -> Floats:
         ) and np.array_equal(latitudes, 90 - np.arange(_WHOLE_GRID[0]) * CELL_DEGREES)
     except (TypeError, ValueError) as error:
         raise unreadable() from error
-    if said != (kind.abbreviation, kind.process, starts_at, at, _WHOLE_GRID) or not regular:
+    expected = (kind.abbreviation, kind.process, starts_at, begins, ends, _WHOLE_GRID)
+    if said != expected or not regular:
         raise unreadable()
     cells = whole[::-1][
         FIRST_ROW : FIRST_ROW + ROWS, columns[FIRST_COLUMN : FIRST_COLUMN + COLUMNS]
@@ -123,7 +126,7 @@ def _cut(body: bytes, starts_at: datetime, step: int, param: str) -> Floats:
 def _mean_light(sums: Floats, hours: int) -> Floats:
     """W/m² over each step, from J/m² since the run."""
     means = np.diff(sums, axis=0) * np.float32(1 / np.float32(hours * 3600))
-    return np.concatenate([np.zeros_like(sums[:1]), rounded(np.maximum(means, 0), 1)])
+    return np.concatenate([np.zeros_like(sums[:1]), rounded(means, 1)])
 
 
 def _check(run: Run, values: Mapping[Field, Floats]) -> None:
@@ -141,6 +144,7 @@ def _check(run: Run, values: Mapping[Field, Floats]) -> None:
         latitudes[:, None],
         longitudes[None, :],
         hours=hours,
+        rounding=round(PACKING_STEP / (hours * 3600)),
     )
     if (reasons != "").any():
         raise RefusedLightError(refusal_summary(reasons))

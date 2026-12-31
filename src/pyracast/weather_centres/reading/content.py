@@ -11,6 +11,9 @@ NORTH, SOUTH, WEST, EAST = 42.0, 36.0, 26.0, 45.0
 MOST_LIGHT = 1500
 # Light just below zero is rounding, light further down a damaged file; W/m².
 LEAST_LIGHT = -1
+# J/m². Since October 2026 ECMWF packs its sums of light in steps of up to this size, so rounding
+# alone can let a sum fall by as much.
+PACKING_STEP = 2**17
 
 
 @dataclass(frozen=True, slots=True)

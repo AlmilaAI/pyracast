@@ -33,6 +33,7 @@ from pyracast.plants.production_import_jobs import summaries as production_impor
 from pyracast.regions.customer_order import plant_rank
 from pyracast.regions.models import approved_at_current_revision
 from pyracast.update_clock import in_update_window, update_windows
+from pyracast.weather_centres.runs import Source
 
 from . import kept_past, past_schedule, retrospective_throttle
 from .forecast_update_scope import FORECAST_UPDATE_MAX_ATTEMPTS
@@ -246,9 +247,12 @@ def may_start(
     return not live(now, market=False)
 
 
-def country_run_pause(now: datetime, *, admission: CycleAdmission) -> timedelta | None:
+def country_run_pause(
+    now: datetime, _source: Source, *, admission: CycleAdmission | None = None
+) -> timedelta | None:
     """How long the reading of older weather for the country rests between two runs; None while a
     forecast or a plant's update goes first."""
+    admission = admission or CycleAdmission(now)
     if forward_update_active(now) or admission.live_priority(now, market=False):
         return None
     return timedelta() if free_places(now, Resource.COMPUTATION) > 0 else COUNTRY_RUN_PAUSE

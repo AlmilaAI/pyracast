@@ -22,8 +22,10 @@ def light_refusals(
     ensemble: bool = False,
     other_light: Values | None = None,
     clouds: Values | None = None,
+    rounding: float = 0,
 ) -> Reasons:
-    """One reason per point, with the time axis last and UTC starts in seconds."""
+    """One reason per point, with the time axis last and UTC starts in seconds. Steps cut from a
+    sum may be lower, and a day's steps together higher, by the sum's own `rounding`."""
     offsets = np.arange(300, 3600 * hours, 600)
     moments = starts[:, None] + offsets
     sun = sun_position(moments)
@@ -47,13 +49,14 @@ def light_refusals(
         use = (days == day) & (starts + (3 + hours) * 3600 <= (day + 1) * 86400)
         known = np.isfinite(light[..., use])
         expected = np.where(known, horizontal[..., use], 0).sum(axis=-1)
-        bright |= (expected > 0) & (np.nansum(light[..., use], axis=-1) > 1.25 * expected)
+        most = 1.25 * expected + rounding
+        bright |= (expected > 0) & (np.nansum(light[..., use], axis=-1) > most)
         if np.count_nonzero(use) * hours == 24:
             dark |= np.isfinite(mean_light[..., use]).all(axis=-1) & (
                 mean_light[..., use].sum(axis=-1) < 0.01 * clear[..., use].sum(axis=-1)
             )
     above_beam = (light > extra.mean(axis=-1)).any(axis=-1)
-    negative = (light < 0).any(axis=-1)
+    negative = (light < -rounding).any(axis=-1)
     if ensemble:
         negative, above_beam, bright = (
             negative.any(axis=0),
