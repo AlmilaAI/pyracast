@@ -557,10 +557,11 @@ test("a shared hour opens as it was sent and a broken link opens the example", a
     await button(page, "Özeti kopyala").click();
     await expect.poll(read).not.toContain("Dengesizlik");
 
-    // The shared direction remains independent of the price spread.
+    // Unequal prices decide the direction, whatever the link says.
     await page.goto(example.replace("direction=surplus", "direction=balanced"));
     await page.reload();
-    await expect(loss(page)).toHaveText(lira("2.815,50"));
+    await expect(made(page)).toHaveValue("11,5");
+    await expect(loss(page)).toHaveText(lira("2.856"));
 
     for (const broken of [
         example.replace("hour=12", "hour=25"),
@@ -1356,4 +1357,25 @@ test("SMF at its ceiling under PTF asks for the direction", async ({
     await expect(direction).toHaveCount(0);
     // Surplus: 2 MWh short at 7.000 x 1,03, less the day-ahead 7.000.
     await expect(loss(page)).toHaveText(lira("420"));
+});
+
+test("a chosen direction counts only in the rule years whose prices do not decide it", async ({
+    page,
+}) => {
+    await openAt(page, "2026-12-30T12:00:00+03:00");
+    await settings(page);
+    await form(page).getByLabel("Tarih").fill("2026-12-10");
+    await ptfField(page).fill("7000");
+    await smfField(page).fill("4500");
+    const direction = form(page).getByLabel("Sistem yönü");
+    await direction.selectOption("deficit");
+    await expect(year(page, "2027")).toContainText("840 TL");
+
+    await year(page, "2027").click();
+    await expect(direction).toHaveCount(0);
+    await expect(loss(page)).toHaveText(lira("420"));
+    await expect(total(page)).toHaveText(lira("840"));
+
+    await year(page, "2026").click();
+    await expect(direction).toHaveValue("deficit");
 });

@@ -104,6 +104,18 @@ const sells = ({ kind }: Plant) => !kind.startsWith("unlicensed");
 const isPrice = (field: Field): field is keyof Prices =>
     field === "dayAheadPrice" || field === "systemMarginalPrice";
 
+// A published hour has its direction; typed prices decide it where they can, and the
+// reader's choice counts only where they cannot.
+function directionUnder(
+    { known, direction }: Moment,
+    prices: Parameters<typeof directionFromPrices>[0],
+    rules: ImbalanceRules,
+) {
+    return known
+        ? direction
+        : (directionFromPrices(prices, rules) ?? direction);
+}
+
 function textsOf({ energies, corrected, moment, plant }: Entries) {
     const plan = energies.planMwh ?? energies.soldMwh;
     return {
@@ -164,10 +176,7 @@ function readTexts(
             hour: {
                 ...values,
                 // The rulers still need a scale while the direction is undecided.
-                direction:
-                    moment.direction ??
-                    directionFromPrices(values, rules) ??
-                    "balanced",
+                direction: directionUnder(moment, values, rules) ?? "balanced",
                 inGroup: seller && plant.inGroup,
                 planMwh: plan.value,
             },
@@ -544,9 +553,8 @@ function ruleChoices(book: MarketRuleBook, state: State) {
         if (unpriceable && !stays) return [];
         const known = requestedDay === undefined && !!reading?.priced;
         const told =
-            !!moment.direction ||
-            (!!reading &&
-                !!directionFromPrices(reading.hour, rulesAt(book, day)!));
+            !!reading &&
+            !!directionUnder(moment, reading.hour, rulesAt(book, day)!);
         const bill =
             reading &&
             billAt(book, day, plant, reading.hour, {
@@ -575,15 +583,17 @@ export function viewOf(book: MarketRuleBook, state: State) {
     const reading = state.requestedDay === undefined ? valid : undefined;
     const ptf = readNumber(moment.prices.dayAheadPrice);
     const smf = readNumber(moment.prices.systemMarginalPrice);
+    const typed =
+        "value" in ptf && "value" in smf
+            ? { dayAheadPrice: ptf.value, systemMarginalPrice: smf.value }
+            : undefined;
+    const rules = rulesAt(book, ruleDate)!;
     const asksDirection =
-        !known &&
-        "value" in ptf &&
-        "value" in smf &&
-        !directionFromPrices(
-            { dayAheadPrice: ptf.value, systemMarginalPrice: smf.value },
-            rulesAt(book, ruleDate)!,
-        );
-    const needsDirection = asksDirection && !moment.direction;
+        !known && !!typed && !directionFromPrices(typed, rules);
+    const direction = typed
+        ? directionUnder(moment, typed, rules)
+        : moment.direction;
+    const needsDirection = asksDirection && !direction;
     const priced = !!reading?.priced && !needsDirection;
     const bill = billAt(book, ruleDate, plant, read.hour, {
         loss: priced,
@@ -597,7 +607,7 @@ export function viewOf(book: MarketRuleBook, state: State) {
         example: isExample(state, texts),
         asksDirection,
         needsDirection,
-        direction: moment.direction ?? read.hour.direction,
+        direction: direction ?? read.hour.direction,
         day,
         ruleDate,
         choices: ruleChoices(book, state),
