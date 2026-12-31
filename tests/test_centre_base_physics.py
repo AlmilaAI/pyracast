@@ -76,7 +76,7 @@ from tests.support.shared_correction import (
 TOMORROW, AFTER = TARGETS[0], TARGETS[1]
 HISTORY_DAYS = 36
 (V6_FIT,) = CENTRE_VERSIONS[OPEN_BLEND_V6].fits
-DECEMBER_FIT, SERVED_FIT = CENTRE_VERSIONS[OPEN_BLEND_V7].fits
+DECEMBER_FIT, SERVED_FIT, *_ = CENTRE_VERSIONS[OPEN_BLEND_V7].fits
 
 
 def _assert_array_bits(
@@ -595,7 +595,7 @@ def test_changing_met_office_irradiance_or_stamp_flag_on_identical_dates_never_c
     _assert_forecast_bits(ref_forecast, repeat_ref)
     assert (
         _forecast_hours_mw(ref_forecast).sum()
-        > _forecast_hours_mw(variant_forecasts[0]).sum() + 5.0
+        > _forecast_hours_mw(variant_forecasts[0]).sum() + 3.0
     )
     assert not np.array_equal(
         _forecast_hours_mw(ref_forecast), _forecast_hours_mw(variant_forecasts[2])

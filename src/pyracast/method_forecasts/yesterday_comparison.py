@@ -145,13 +145,14 @@ def prepared_again(
 
 
 def powers_again(row: MethodIssue, call: RecordedCall, prepared: Prepared) -> Powers:
-    """Of the ordinary forecast of the row's day."""
+    """Of the ordinary forecast of the row's day, by the fit that the row records."""
     (again,) = issues.compute_rows(
         call.site,
         cast(PlantConfiguration, row.configuration),
         prepared,
         lambda: 0.0,
         label=row.slot_at,
+        recorded=call.calculation,
     )
     if again.status != MethodIssueStatus.ISSUED or again.diagnostics.get(FAILED_VERSIONS):
         raise ValueError("The forecast was not calculated again.")
@@ -171,6 +172,7 @@ def _knowing(row: MethodIssue, call: RecordedCall, shared: SharedWork) -> Powers
         prepared,
         lambda: 0.0,
         label=row.slot_at,
+        recorded=call.calculation,
     )
     return powers_of(again) if isinstance(again, MethodIssue) else again.value
 

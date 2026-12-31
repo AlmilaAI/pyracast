@@ -1,6 +1,7 @@
-from collections.abc import Callable
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import replace
 from datetime import UTC, date, datetime
+from typing import Any
 
 import pytest
 from django.conf import LazySettings
@@ -11,6 +12,9 @@ from django.test import Client
 from django.utils import timezone
 
 from pyracast.accounts.authorization import Member as WorkspaceMember
+from pyracast.incidents.models import IncidentRevision
+from pyracast.incidents.operations import create_incident
+from pyracast.local_time import local_day_bounds
 from pyracast.method_forecasts import issue
 from pyracast.method_forecasts.inputs import recorded_call, recorded_inputs_match
 from pyracast.method_forecasts.issued_days import forward_identity
@@ -21,6 +25,7 @@ from pyracast.notifications.operations import configure_reminders
 from pyracast.notifications.scheduler import enqueue_due
 from pyracast.plants.capacity import capacity_rows
 from pyracast.plants.models import MethodIssue, MethodIssueOrigin, Plant
+from pyracast.regions.zones import ISTANBUL_ZONE
 from pyracast.weather_centres.models import CentreRun
 from pyracast.weather_centres.runs import Source, cloud_run, ensemble_run, evening_run
 from tests.support.centre_weather import keep
@@ -209,7 +214,7 @@ def test_a_failure_leaves_tomorrow_to_the_base_and_is_named(
 @pytest.mark.parametrize(
     ("panels_mw", "learnt"), [(95.0, True), (80.0, False)], ids=["learnt", "outside the learnt"]
 )
-def test_an_outage_lowers_tomorrow_also_outside_what_was_learnt(
+def test_a_corrected_capacity_updates_tomorrow_also_outside_what_was_learnt(
     seeded: Seed, monkeypatch: pytest.MonkeyPatch, panels_mw: float, *, learnt: bool
 ) -> None:
     member, plant = seeded(20)
@@ -234,15 +239,39 @@ def test_an_outage_lowers_tomorrow_also_outside_what_was_learnt(
     assert calculation["corrected"] is learnt
     assert isinstance(method, dict)
     assert method["record_days"] == 20
+    # Not always less: the same readings of fewer panels say that each of them gives more.
     assert isinstance(steps, list)
-    assert row.steps is not None
-    issued_mw = sum(step["power_mw"] for step in row.steps)
-    assert 0 < sum(step["power_mw"] for step in steps) < issued_mw
+    assert steps != row.steps
+    assert _energy_mwh(steps) > 0
 
 
-@pytest.mark.parametrize("damage", ["lost", "unreadable", "an hour unnamed"])
+def _energy_mwh(steps: Sequence[Mapping[str, Any]]) -> float:
+    return float(sum(step["power_mw"] for step in steps))
+
+
+def _panels_out(member: User, plant: Plant, left_mw: float) -> int:
+    """The revision of an outage since this midnight that leaves so much of the 100 MW."""
+    since, _ = local_day_bounds(TODAY, ISTANBUL_ZONE)
+    outage = create_incident(
+        WorkspaceMember(member),
+        plant.region.tenant_id,
+        plant.region_id,
+        plant.pk,
+        kind="inverter",
+        title="Panels out",
+        notes="",
+        starts_at=since,
+        ends_at=None,
+        effect="reduced_capacity",
+        stations_out=[],
+        available_dc_mw=left_mw,
+    )
+    return IncidentRevision.objects.get(incident=outage).pk
+
+
+@pytest.mark.parametrize("damage", [None, "lost", "unreadable", "an hour unnamed"])
 def test_an_outage_lowers_tomorrow_also_without_the_recorded_runs_of_the_centres(
-    seeded: Seed, monkeypatch: pytest.MonkeyPatch, damage: str
+    seeded: Seed, monkeypatch: pytest.MonkeyPatch, damage: str | None
 ) -> None:
     member, plant = seeded(20)
     run_morning_schedule(plant, monkeypatch)
@@ -255,22 +284,27 @@ def test_an_outage_lowers_tomorrow_also_without_the_recorded_runs_of_the_centres
         clouds = CentreRun.objects.get(source=Source.CLOUD_LAYERS, day=TOMORROW)
         clouds.layout["instants_utc"].pop()
         clouds.save()
-    else:
+    elif damage == "unreadable":
         runs.update(content=b"damaged")
-    (held,) = capacity_rows(row.capacity)
-    fewer = enrol_capacity(plant, member, REFERENCE + HOUR, (replace(held, dc_capacity_mw=80.0),))
+    monkeypatch.setattr(timezone, "now", lambda: REFERENCE + HOUR)
+    whole = updated([row], row.capacity)[row.pk].values["steps"]
 
-    again = updated([row], fewer)[row.pk]
+    again = updated([row], row.capacity, (_panels_out(member, plant, 80.0),))[row.pk]
 
     payloads, steps = again.values["payloads"], again.values["steps"]
     assert isinstance(payloads, dict)
     assert payloads["60"]["model_version"] == NEW
-    assert again.inputs["calculation"] == {"corrected": False}
-    assert "centre_runs" not in again.inputs
+    if damage is None:
+        assert whole == row.steps
+        assert again.inputs["calculation"] == row.inputs["calculation"]
+    else:
+        assert again.inputs["calculation"] == {"corrected": False}
+        assert "centre_runs" not in again.inputs
     assert isinstance(steps, list)
+    assert isinstance(whole, list)
     assert row.steps is not None
-    issued_mw = sum(step["power_mw"] for step in row.steps)
-    assert 0 < sum(step["power_mw"] for step in steps) < issued_mw
+    assert _energy_mwh(steps) == pytest.approx(0.8 * _energy_mwh(whole))
+    assert 0 < _energy_mwh(steps) < _energy_mwh(row.steps)
 
 
 def test_a_stored_forecast_of_an_earlier_version_is_computed_again_as_it_was(

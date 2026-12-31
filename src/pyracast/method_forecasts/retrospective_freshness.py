@@ -8,6 +8,7 @@ from itertools import accumulate
 from typing import Any, cast
 from zoneinfo import ZoneInfo
 
+from django.conf import settings
 from django.db.models import Max, Q, QuerySet
 from django.db.models.functions import TruncDate
 
@@ -34,6 +35,7 @@ from pyracast.plants.models import (
     PlantMethodFacts,
     ProductionObservation,
 )
+from pyracast.shared_correction.centre_version import CENTRE_VERSIONS
 from pyracast.stored_data import DamagedStoredDataError, log_fault
 
 from .assemble import canonical_json
@@ -128,6 +130,8 @@ class _Stored:
     false_zeros: Any
     measurement_basis: str
     version: str
+    # The digests of the fit that corrected it; None where its base stands alone.
+    fit: Any
 
     @property
     def meter_known_by(self) -> datetime | None:
@@ -196,6 +200,7 @@ def _estimates(rows: QuerySet[MethodIssue]) -> QuerySet[MethodIssue, tuple[Any, 
             meter_cutoff=KeyTransform("meter_known_by", "inputs"),
             incidents=KeyTransform("incident_revision_ids", "inputs"),
             zeros=KeyTransform("false_zeros", "inputs"),
+            fit=KeyTransform("fit", KeyTransform("calculation", "inputs")),
         )
         # The last of a day is the one readers show, unless one has the present morning's slot.
         .order_by("issued_at", "slot_at", "pk")
@@ -214,6 +219,7 @@ def _estimates(rows: QuerySet[MethodIssue]) -> QuerySet[MethodIssue, tuple[Any, 
             "zeros",
             "configuration__measurement_basis",
             "version",
+            "fit",
         )
     )
 
@@ -353,6 +359,15 @@ def classify_slots(
     )
 
 
+def _fit_since(row: _Stored, day: date) -> Mapping[str, str] | None:
+    """The present fit of the day, where another one corrected the estimate."""
+    present = present_version.PRESENT_VERSION
+    if not settings.PYRACAST_FITS_PAST or row.fit is None or row.version != present:
+        return None
+    digests = CENTRE_VERSIONS[present].fit_on(day).digests
+    return None if row.fit == digests else digests
+
+
 def _source_state(row: _Stored, *, up_to_date: bool) -> SlotState:
     if not up_to_date:
         return SlotState.STALE
@@ -413,7 +428,8 @@ def _classify_sources(
         explained = tuple(asked for asked in answered if asked[0] < slot_start)
         # A forecast with a loss that keeps no whole plant has pushed it through the calculation.
         laid_over = slot.target_date not in partial_days or row.pk in whole_plant_ids
-        fresh = previous == current and row.answered == explained and laid_over
+        fit = _fit_since(row, slot.target_date)
+        fresh = previous == current and row.answered == explained and laid_over and fit is None
         corrected_at = corrections.made_after(row, learnt_before)
         state = _source_state(row, up_to_date=fresh and corrected_at is None)
         identity: dict[str, object] = {
@@ -428,6 +444,8 @@ def _classify_sources(
             identity["answered_zeros"] = [
                 [first.isoformat(), last.isoformat()] for first, last in explained
             ]
+        if fit is not None:
+            identity["fit"] = fit
         if corrected_at is not None:
             identity["corrected_at"] = corrected_at.isoformat()
         results[slot] = SlotAssessment(
