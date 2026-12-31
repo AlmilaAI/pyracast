@@ -44,6 +44,7 @@ from pyracast.outreach.people import (
 )
 from pyracast.outreach.proof_lifecycle import requests_needing_reply
 from pyracast.outreach.refusals import refused_among
+from pyracast.outreach.register import last_day_to_tell, refusals_to_tell
 from pyracast.outreach.wording import name_key
 from pyracast.plants.capacity import local_day
 from pyracast.plants.models import Plant
@@ -72,6 +73,7 @@ class Task(StrEnum):
     STOPPED = "stopped"
     AFTER_RESTORE = "restore"
     PROOF = "proof"
+    REGISTER = "register"
     HOLIDAYS = "holidays"
 
 
@@ -404,6 +406,20 @@ def _proof_line(today: date) -> WaitingLine | None:
     return WaitingLine(Task.PROOF, istanbul_day(pending[0][1]), text, request_keys=keys)
 
 
+def _register_line() -> WaitingLine | None:
+    waiting_there = list(refusals_to_tell().values_list("pk", "refused_at"))
+    if not waiting_there:
+        return None
+    oldest = waiting_there[0][1]
+    text = ngettext(
+        "Enter %(count)d refusal in İYS by %(day)s",
+        "Enter %(count)d refusals in İYS by %(day)s",
+        len(waiting_there),
+    ) % {"count": len(waiting_there), "day": _day(last_day_to_tell(oldest))}
+    keys = tuple(f"register:{pk}:{told_at.isoformat()}" for pk, told_at in waiting_there)
+    return WaitingLine(Task.REGISTER, istanbul_day(oldest), text, request_keys=keys)
+
+
 def _all_lines(
     offers: Sequence[Offer],
     stopped: Sequence[Plant],
@@ -413,7 +429,14 @@ def _all_lines(
     today = istanbul_day(now)
     restore, holidays = _restore_line(now), _holiday_line(today)
     ending = [*_last_mail_lines(last_days, now), *(_stopped_line(plant, now) for plant in stopped)]
-    lines = [restore, _proof_line(today), *ending, *_offer_lines(offers, now), holidays]
+    lines = [
+        restore,
+        _register_line(),
+        _proof_line(today),
+        *ending,
+        *_offer_lines(offers, now),
+        holidays,
+    ]
     return [line for line in lines if line is not None]
 
 

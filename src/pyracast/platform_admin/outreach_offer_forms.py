@@ -199,7 +199,8 @@ class OfferForm(forms.Form):
 def _seller_texts(sender: SenderDetails | None) -> list[str]:
     texts: list[str] = []
     if sender is not None:
-        texts.extend((sender.name, sender.phone, sender.address, sender.registration_number))
+        texts.extend((sender.name, sender.phone, sender.address, sender.trade_name))
+        texts.append(sender.registration)
     texts.append(mailbox.address())
     return texts
 

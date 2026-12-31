@@ -8,13 +8,13 @@ from pyracast.outreach.comparisons import every_comparable_plant
 from pyracast.outreach.figures import Figures, Period
 from pyracast.outreach.models import (
     TRANSMITTED,
-    MailRefusal,
     Offer,
     OfferState,
     OutreachMail,
     OutreachOutcome,
     OutreachRecipient,
 )
+from pyracast.outreach.refusals import refused_in_register, told_to_us
 from pyracast.plants.models import Plant
 
 
@@ -32,16 +32,19 @@ def companies_that_said_no() -> QuerySet[Tenant]:
     answered = Offer.objects.filter(mail__tenant=OuterRef("pk")).exclude(
         state__in=(OfferState.DRAFT, OfferState.UNDELIVERED)
     )
-    active = MailRefusal.objects.filter(withdrawn_at__isnull=True)
+    active = told_to_us()
     refusals = active.filter(recipient__mail__tenant__isnull=False).values(
         "recipient__mail__tenant"
     )
     shared = (
         OutreachRecipient.objects.alias(address_key=Lower("address"))
         .filter(
-            address_key__in=active.annotate(address_key=Lower("recipient__address")).values(
-                "address_key"
-            ),
+            Q(
+                address_key__in=active.annotate(address_key=Lower("recipient__address")).values(
+                    "address_key"
+                )
+            )
+            | Q(address_key__in=refused_in_register().values("address")),
             mail__tenant__isnull=False,
             mail__copy_of__isnull=True,
             mail__status__in=TRANSMITTED,

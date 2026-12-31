@@ -47,8 +47,14 @@ class Seller:
     phone: str
     mailbox: str
     registration: str = ""
-    # Only a draft is drawn, so a sent offer keeps it in its PDF alone.
+    # Only a draft is drawn, so a sent offer keeps these in its PDF alone.
     address: str = ""
+    trade_name: str = ""
+
+    @property
+    def party(self) -> str:
+        """Whom the offer binds."""
+        return self.trade_name or self.name
 
 
 @dataclass(frozen=True)

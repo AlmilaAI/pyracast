@@ -30,10 +30,9 @@ class Contact(models.Model):
     address = models.EmailField(max_length=254)
     reason = models.CharField(max_length=15, choices=ContactReason, blank=True, default="")
     request = models.CharField(max_length=200, blank=True, default="")
+    requested_on = models.DateField(null=True)
     # Where the address came from; the first mail to it says so.
     source = models.CharField(max_length=120, blank=True, default="", db_default="")
-    # When the operator looked the general address up in İYS, the state's consent register.
-    iys_checked_at = models.DateTimeField(null=True)
     created_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT)
     created_at = models.DateTimeField()
 
@@ -49,6 +48,10 @@ class Contact(models.Model):
                 condition=~Q(reason=ContactReason.ASKED) | ~Q(request=""),
                 name="%(class)s_request_chk",
             ),
+            models.CheckConstraint(
+                condition=Q(requested_on__isnull=True) | ~Q(request=""),
+                name="%(class)s_requested_chk",
+            ),
             models.UniqueConstraint(
                 fields=("tenant", "address"),
                 condition=Q(tenant__isnull=False),
@@ -63,6 +66,16 @@ class Contact(models.Model):
 
     def __str__(self) -> str:
         return f"Contact {self.pk}"
+
+    @property
+    def asked_us(self) -> bool:
+        """Their request is on record with its day, so our mail is an answer."""
+        return self.requested_on is not None
+
+    @property
+    def grounds(self) -> str:
+        asked_on = f"{self.requested_on:%d.%m.%Y}" if self.requested_on else ""
+        return " · ".join(part for part in (self.request, asked_on, self.source) if part)
 
 
 class OutreachKind(models.TextChoices):
@@ -112,6 +125,8 @@ class HeldBack(models.TextChoices):
     OFFER_ANSWERED = "offer_answered"
     # Forecasts under its comparison were deleted.
     DAYS_DELETED = "days_deleted"
+    # An address was not entered in İYS, or nobody looked there lately.
+    NOT_IN_REGISTER = "not_in_register"
 
 
 class OutreachOutcome(models.TextChoices):
@@ -283,6 +298,8 @@ class OutreachRecipient(models.Model):
     # A member's first and last name have 150 characters each.
     name = models.CharField(max_length=301, blank=True, default="")
     address = models.EmailField(max_length=254)
+    # Why we wrote, as the contact's card said when the mail was planned; it outlives the card.
+    grounds = models.CharField(max_length=400, blank=True, default="", db_default="")
 
     class Meta:
         ordering = ("pk",)
@@ -639,6 +656,41 @@ class MailRefusal(models.Model):
         return f"Mail refusal {self.pk}"
 
 
+class RegisterEventKind(models.TextChoices):
+    ENTERED = "entered"
+    STILL_OPEN = "still_open"
+    REFUSED_THERE = "refused_there"
+    # A refusal we received was entered there.
+    REFUSAL_TOLD = "refusal_told"
+
+
+# The newest event of an address says how it stands in the register.
+REFUSED_IN_REGISTER = (RegisterEventKind.REFUSED_THERE, RegisterEventKind.REFUSAL_TOLD)
+
+
+class RegisterEvent(models.Model):
+    """What the operator did or saw in İYS, the state's register of commercial messages, for one
+    address. Rows are only added, and the law keeps them ten years, longer than any contact."""
+
+    address = models.EmailField(max_length=254)
+    event = models.CharField(max_length=13, choices=RegisterEventKind)
+    happened_at = models.DateTimeField()
+    recorded_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT)
+    # Who allowed our mails again, and when.
+    note = models.CharField(max_length=300, blank=True, default="")
+
+    class Meta:
+        constraints = (choices_check("event", RegisterEventKind),)
+        indexes = (models.Index(fields=("address", "-id"), name="%(class)s_newest_idx"),)
+
+    def __str__(self) -> str:
+        return f"Register event {self.pk}: {self.event}"
+
+    @property
+    def refused(self) -> bool:
+        return self.event in REFUSED_IN_REGISTER
+
+
 class SenderDetails(models.Model):
     """Who signs every mail; the row exists only when it is complete."""
 
@@ -646,7 +698,9 @@ class SenderDetails(models.Model):
     name = models.CharField(max_length=80)
     phone = models.CharField(max_length=30)
     address = models.CharField(max_length=200)
+    trade_name = models.CharField(max_length=200, blank=True, default="", db_default="")
     registration_number = models.CharField(max_length=30, blank=True, default="")
+    # From then on each address of a contact is looked up in İYS before a mail.
     iys_registered_on = models.DateField(null=True)
     # Set by a refused credential and cleared only by a mail the mailbox sent.
     mailbox_refused_at = models.DateTimeField(null=True)
@@ -665,6 +719,12 @@ class SenderDetails(models.Model):
 
     def __str__(self) -> str:
         return "Sender details"
+
+    @property
+    def registration(self) -> str:
+        number = self.registration_number
+        label = {10: "VKN", 16: "MERSİS No"}.get(len(number)) if number.isdecimal() else None
+        return f"{label} {number}" if label else number
 
 
 class WorkspaceCallRecord(models.Model):

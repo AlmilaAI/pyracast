@@ -16,7 +16,6 @@ from pyracast.accounts.security import CONSOLE_PROOF
 from pyracast.outreach import operations, queue
 from pyracast.outreach.models import (
     Contact,
-    ContactReason,
     MailRefusal,
     OutreachMail,
     OutreachOutcome,
@@ -303,28 +302,10 @@ def test_a_person_outside_the_team(console: Client) -> None:
     assert not Contact.objects.exists()
 
 
-def test_a_general_address_is_checked_in_the_register(console: Client) -> None:
-    from pyracast.accounts.authorization import Platform
-
-    firm = Firm("Göl")
-    contact = operations.add_contact(
-        Platform(_operator()),
-        firm,
-        operations.NewContact(
-            name="Santral", address="info@gol.example", reason=ContactReason.GENERAL_ADDRESS
-        ),
-    )
-    page = f"{url('email_people')}?name=G%C3%B6l"
-    assert "28.620" in text(console.get(page, headers=TURKISH))
-    checked = console.post(url("email_contact_register", contact.pk), follow=True, headers=TURKISH)
-    assert "28.620" not in text(checked)
-
-
 @override_settings(**CONNECTED)
 def test_an_answer_of_no_more_mail_joins_the_list(console: Client) -> None:
     firm, user = firm_with_team()
     sender(_operator())
-    console.post(url("email_register"))
     submission = write(console, firm)
     press(console, submission)
     row = OutreachMail.objects.get()
@@ -335,7 +316,7 @@ def test_an_answer_of_no_more_mail_joins_the_list(console: Client) -> None:
     assert MailRefusal.objects.count() == 1
     page = text(console.get(url("email_refusals"), headers=TURKISH))
     assert user.email in page
-    assert "İYS’ye son giriş günü: 29 Aralık 2026." in page  # noqa: RUF001 -- Turkish copy.
+    assert "İYS" not in page
     refused = text(console.get(url("email_people"), {"firm": str(firm.tenant_id)}, headers=TURKISH))
     assert "Yazmamızı istemiyor" in refused  # noqa: RUF001 -- Turkish copy.
     assert "disabled" in refused

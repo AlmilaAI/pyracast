@@ -1,5 +1,5 @@
 from collections.abc import Sequence
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from django import forms
 from django.core.exceptions import ValidationError
@@ -7,10 +7,13 @@ from django.utils.translation import gettext as _
 from django.utils.translation import gettext_lazy
 
 from pyracast.accounts.addresses import plain_address
-from pyracast.outreach.models import OutreachOutcome, OutreachRecipient
-from pyracast.outreach.operations import NewContact, Signature, When
+from pyracast.outreach.models import OutreachOutcome, OutreachRecipient, RegisterEventKind
+from pyracast.outreach.operations import ContactCard, NewContact, Signature, When
 from pyracast.outreach.wording import one_line, refuse_figures_and_verdicts
 lazy from pyracast.outreach.offer_pdf import refuse_undrawable
+
+if TYPE_CHECKING:
+    from django_stubs_ext import StrPromise
 
 
 class LineField(forms.CharField):
@@ -46,6 +49,49 @@ class ContactForm(forms.Form):
             name=data.get("name") or "",
             domain_confirmed=bool(data.get("domain_confirmed")),
         )
+
+
+def _day_field(label: StrPromise) -> forms.DateField:
+    return forms.DateField(
+        required=False,
+        label=label,
+        widget=forms.DateInput(format="%Y-%m-%d", attrs={"type": "date"}),
+    )
+
+
+class ContactCardForm(forms.Form):
+    name = LineField(max_length=120, required=False, label=gettext_lazy("Full name (optional)"))
+    request = LineField(
+        max_length=200,
+        required=False,
+        label=gettext_lazy("What did they ask us for?"),
+        help_text=gettext_lazy("Leave it empty if we write first."),
+    )
+    requested_on = _day_field(gettext_lazy("When did they ask?"))
+    source = LineField(
+        max_length=120,
+        required=False,
+        label=gettext_lazy("Where did you get the address?"),
+        help_text=gettext_lazy(
+            "If you fill it in, the first email says: “Adresinizi … üzerinden aldık.”"
+        ),
+    )
+
+    def card(self) -> ContactCard:
+        return ContactCard(**self.cleaned_data)
+
+
+class RegistrationForm(forms.Form):
+    registered_on = _day_field(gettext_lazy("Registered on"))
+
+
+class RegisterEventForm(forms.Form):
+    address = forms.EmailField(max_length=254, widget=forms.HiddenInput)
+    event = forms.ChoiceField(choices=RegisterEventKind.choices, widget=forms.HiddenInput)
+    # The newest event the page showed for the address.
+    seen = forms.IntegerField(min_value=0, widget=forms.HiddenInput)
+    draft = forms.UUIDField(required=False, widget=forms.HiddenInput)
+    note = LineField(max_length=300, required=False, label=gettext_lazy("Who asked, and when?"))
 
 
 class TextForm(forms.Form):
@@ -166,6 +212,12 @@ class SenderForm(forms.Form):
             )
         },
     )
+    trade_name = LineField(
+        max_length=200,
+        required=False,
+        label=gettext_lazy("Trade name"),
+        help_text=gettext_lazy("If you have one."),
+    )
     registration_number = LineField(
         max_length=30,
         required=False,
@@ -174,7 +226,7 @@ class SenderForm(forms.Form):
     )
 
     def clean(self) -> dict[str, Any] | None:
-        for field in ("name", "phone", "address", "registration_number"):
+        for field in ("name", "phone", "address", "trade_name", "registration_number"):
             text = self.cleaned_data.get(field, "")
             for check in (refuse_figures_and_verdicts, refuse_undrawable):
                 try:

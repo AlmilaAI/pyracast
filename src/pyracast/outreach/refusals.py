@@ -4,6 +4,7 @@ from collections.abc import Collection, Iterable, Sequence
 from datetime import datetime
 
 from django.db import connection, transaction
+from django.db.models import Exists, OuterRef, QuerySet
 from django.utils.translation import gettext as _
 from django.views.decorators.debug import sensitive_variables
 
@@ -12,6 +13,7 @@ from pyracast.accounts.invitations import invitation_digest
 from pyracast.errors import DomainError, ErrorCode
 from pyracast.outreach.mailbox import own_addresses
 from pyracast.outreach.models import (
+    REFUSED_IN_REGISTER,
     TRANSMITTED,
     MailRefusal,
     OutreachMail,
@@ -20,6 +22,7 @@ from pyracast.outreach.models import (
     OutreachStatus,
     RecipientRole,
     RefusalSource,
+    RegisterEvent,
 )
 
 # Two-key advisory lock ("PYOR", address): a refusal and a transmission to one address take turns.
@@ -40,20 +43,43 @@ def lock_addresses(addresses: Iterable[str]) -> None:
             )
 
 
+def told_to_us() -> QuerySet[MailRefusal]:
+    return MailRefusal.objects.filter(withdrawn_at__isnull=True)
+
+
+def newest_in_register() -> QuerySet[RegisterEvent]:
+    """How each address stands in İYS."""
+    later = RegisterEvent.objects.filter(address=OuterRef("address"), pk__gt=OuterRef("pk"))
+    return RegisterEvent.objects.filter(~Exists(later))
+
+
+def refused_in_register() -> QuerySet[RegisterEvent]:
+    return newest_in_register().filter(event__in=REFUSED_IN_REGISTER)
+
+
 def refused(address: str) -> bool:
-    return MailRefusal.objects.filter(
-        address_digest=address_digest(address), withdrawn_at__isnull=True
-    ).exists()
+    return bool(refused_among([address]))
 
 
 def refused_among(addresses: Collection[str]) -> set[str]:
+    """Those that refused our mails, here or in İYS."""
     digests = {address: address_digest(address) for address in addresses}
     refusals = set(
-        MailRefusal.objects.filter(
-            address_digest__in=digests.values(), withdrawn_at__isnull=True
-        ).values_list("address_digest", flat=True)
+        told_to_us()
+        .filter(address_digest__in=digests.values())
+        .values_list("address_digest", flat=True)
     )
+    there = refused_in_register().filter(
+        address__in={address.strip().lower() for address in addresses}
+    )
+    refusals |= {address_digest(address) for address in there.values_list("address", flat=True)}
     return {address for address, digest in digests.items() if digest in refusals}
+
+
+def refused_count() -> int:
+    there = refused_in_register().values_list("address", flat=True)
+    here = told_to_us().values_list("address_digest", flat=True)
+    return len({*here, *map(address_digest, there)})
 
 
 @transaction.atomic
