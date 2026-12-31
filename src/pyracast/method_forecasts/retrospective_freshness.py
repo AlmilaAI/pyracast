@@ -8,9 +8,11 @@ from itertools import accumulate
 from typing import Any, cast
 from zoneinfo import ZoneInfo
 
+from django.conf import settings
 from django.db.models import Max, Q, QuerySet
 from django.db.models.functions import TruncDate
 
+from pyracast.hosted_weather.points import rounded_point
 from pyracast.incidents.evidence import (
     IncidentInterval,
     false_zeros,
@@ -35,6 +37,9 @@ from pyracast.plants.models import (
     ProductionObservation,
 )
 from pyracast.stored_data import DamagedStoredDataError, log_fault
+from pyracast.weather_centres.point_history import missing_history_points
+from pyracast.weather_centres.reads import held_since
+from pyracast.weather_centres.runs import WEATHERNEXT_LIVE_FROM, Source
 
 from .assemble import canonical_json
 from .gate import horizons, slot_day
@@ -128,6 +133,7 @@ class _Stored:
     false_zeros: Any
     measurement_basis: str
     version: str
+    reads_weathernext: bool
 
     @property
     def meter_known_by(self) -> datetime | None:
@@ -196,6 +202,7 @@ def _estimates(rows: QuerySet[MethodIssue]) -> QuerySet[MethodIssue, tuple[Any, 
             meter_cutoff=KeyTransform("meter_known_by", "inputs"),
             incidents=KeyTransform("incident_revision_ids", "inputs"),
             zeros=KeyTransform("false_zeros", "inputs"),
+            reads_weathernext=Q(inputs__centre_runs__target__has_key="weathernext"),
         )
         # The last of a day is the one readers show, unless one has the present morning's slot.
         .order_by("issued_at", "slot_at", "pk")
@@ -214,6 +221,7 @@ def _estimates(rows: QuerySet[MethodIssue]) -> QuerySet[MethodIssue, tuple[Any, 
             "zeros",
             "configuration__measurement_basis",
             "version",
+            "reads_weathernext",
         )
     )
 
@@ -353,6 +361,32 @@ def classify_slots(
     )
 
 
+def _archived_run_came(
+    plant: Plant, stored: Mapping[Slot, _Stored], now: datetime
+) -> dict[Slot, datetime]:
+    """When the archived WeatherNext run of the day came to the plant, for estimates made before."""
+    without = {
+        slot: made_at
+        for slot, row in stored.items()
+        if slot.target_date <= WEATHERNEXT_LIVE_FROM.date()
+        and not row.reads_weathernext
+        and (made_at := _instant(row.as_of)) is not None
+    }
+    if not without or not settings.PYRACAST_WEATHERNEXT_PAST:
+        return {}
+    point = rounded_point(plant.region.latitude, plant.region.longitude)
+    held = held_since(Source.WEATHERNEXT, {slot.target_date for slot in without}, point)
+    came = {
+        slot: held[slot.target_date]
+        for slot, made_at in without.items()
+        if held.get(slot.target_date, made_at) > made_at
+    }
+    # The runs also teach the days after them, so no day is renewed before the last one is in.
+    if not came or missing_history_points(now, {(point.latitude, point.longitude)}):
+        return {}
+    return came
+
+
 def _source_state(row: _Stored, *, up_to_date: bool) -> SlotState:
     if not up_to_date:
         return SlotState.STALE
@@ -399,6 +433,7 @@ def _classify_sources(
     whole_plant_ids = _whole_plant_issue_ids(
         plant.pk, {row.pk for slot, row in stored.items() if slot.target_date in partial_days}
     )
+    archived = _archived_run_came(plant, stored, now)
     results = {}
     for slot, row in stored.items():
         learnt_before = slot_day(slot.slot_at, zone)
@@ -415,6 +450,7 @@ def _classify_sources(
         laid_over = slot.target_date not in partial_days or row.pk in whole_plant_ids
         fresh = previous == current and row.answered == explained and laid_over
         corrected_at = corrections.made_after(row, learnt_before)
+        fresh = fresh and slot not in archived
         state = _source_state(row, up_to_date=fresh and corrected_at is None)
         identity: dict[str, object] = {
             "source_issue_id": row.pk,
@@ -428,6 +464,8 @@ def _classify_sources(
             identity["answered_zeros"] = [
                 [first.isoformat(), last.isoformat()] for first, last in explained
             ]
+        if slot in archived:
+            identity["weathernext_since"] = archived[slot].isoformat()
         if corrected_at is not None:
             identity["corrected_at"] = corrected_at.isoformat()
         results[slot] = SlotAssessment(

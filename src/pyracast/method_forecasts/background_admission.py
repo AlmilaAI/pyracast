@@ -33,6 +33,8 @@ from pyracast.plants.production_import_jobs import summaries as production_impor
 from pyracast.regions.customer_order import plant_rank
 from pyracast.regions.models import approved_at_current_revision
 from pyracast.update_clock import in_update_window, update_windows
+from pyracast.weather_centres.runs import Source
+from pyracast.weather_centres.state import live_run_on_its_way
 
 from . import kept_past, past_schedule, retrospective_throttle
 from .forecast_update_scope import FORECAST_UPDATE_MAX_ATTEMPTS
@@ -246,12 +248,20 @@ def may_start(
     return not live(now, market=False)
 
 
-def country_run_pause(now: datetime, *, admission: CycleAdmission) -> timedelta | None:
+def country_run_pause(
+    now: datetime, source: Source, *, admission: CycleAdmission
+) -> timedelta | None:
     """How long the reading of older weather for the country rests between two runs; None while a
-    forecast or a plant's update goes first."""
+    forecast or a plant's update goes first. WeatherNext's archive, which no new plant waits for,
+    also lets every live run on its way and every past day that is due go first."""
     if forward_update_active(now) or admission.live_priority(now, market=False):
         return None
-    return timedelta() if free_places(now, Resource.COMPUTATION) > 0 else COUNTRY_RUN_PAUSE
+    busy = free_places(now, Resource.COMPUTATION) <= 0
+    if source == Source.WEATHERNEXT and (
+        busy or due_units(now).exists() or live_run_on_its_way(now)
+    ):
+        return None
+    return COUNTRY_RUN_PAUSE if busy else timedelta()
 
 
 def quiet_for_planning(now: datetime) -> bool:

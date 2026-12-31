@@ -102,6 +102,7 @@ def test_stored_meter_cutoff_distinguishes_missing_key_from_json_null() -> None:
         false_zeros=[],
         measurement_basis="net_export",
         version=present_version.PRESENT_VERSION,
+        reads_weathernext=False,
     )
     json_null = retrospective_freshness._Stored(
         pk=2,
@@ -116,6 +117,7 @@ def test_stored_meter_cutoff_distinguishes_missing_key_from_json_null() -> None:
         false_zeros=[],
         measurement_basis="net_export",
         version=present_version.PRESENT_VERSION,
+        reads_weathernext=False,
     )
 
     assert missing_key.meter_known_by == NOW
@@ -147,5 +149,6 @@ def test_an_outdated_estimate_is_stale_whichever_version_made_it(
         false_zeros=[],
         measurement_basis="net_export",
         version=version,
+        reads_weathernext=False,
     )
     assert _source_state(row, up_to_date=up_to_date) == expected

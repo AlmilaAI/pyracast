@@ -286,6 +286,11 @@ def clear_dispatch(run: Run) -> None:
     )
 
 
+def live_run_on_its_way(now: datetime) -> bool:
+    """Whether a run was sent to a worker that has not begun to read it."""
+    return CentreRunState.objects.filter(dispatched_at__gt=now - DISPATCH_COOL).exists()
+
+
 def claim_dispatch(
     run: Run, now: datetime, *, primary: bool = True, renewal: bool = False, local: bool = False
 ) -> bool:

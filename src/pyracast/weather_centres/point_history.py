@@ -2,6 +2,7 @@ from collections.abc import Collection, Iterator, Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime
 
+from django.conf import settings
 from django.db.models import Q
 
 from pyracast.update_clock import morning_of
@@ -11,6 +12,7 @@ from .reading.weathernext_files import box_cell
 from .reads import CAME_IN_TIME, FOR_TODAY
 from .runs import (
     DAY,
+    FIRST_ARCHIVED_DAY,
     FIRST_WEATHERNEXT_DAY,
     Road,
     Run,
@@ -24,6 +26,12 @@ from .runs import HISTORY_DAYS as HISTORY_DAYS
 
 type WeatherPoint = tuple[float, float]
 POINT_SOURCES = (Source.CLOUD_LAYERS, Source.WEATHERNEXT)
+
+
+def first_weathernext_day() -> date:
+    """With the switch on, forecasts read the archived runs too: the live ones learn from them and
+    the past days are renewed."""
+    return FIRST_ARCHIVED_DAY if settings.PYRACAST_WEATHERNEXT_PAST else FIRST_WEATHERNEXT_DAY
 
 
 def point_pairs(points: list[list[float]]) -> Iterator[WeatherPoint]:
@@ -130,7 +138,7 @@ def work_on_day(
             yield run, missing
 
     archive = boxes if inside else None
-    if day < FIRST_WEATHERNEXT_DAY or not (inside or live):
+    if day < first_weathernext_day() or not (inside or live):
         return
     dawn, evening = weathernext_runs(day)
     early, reserve = held.get(dawn, empty), held.get(evening, empty)

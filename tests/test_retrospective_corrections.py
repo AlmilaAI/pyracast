@@ -1,9 +1,14 @@
 """Past-day estimates follow what a person corrected in the plant's records."""
 
+from datetime import UTC, datetime, time
+
 import pytest
+from django.conf import LazySettings
 
 from pyracast.accounts.models import Tenant
+from pyracast.forecast_method.contract import Site
 from pyracast.local_time import local_day_bounds
+from pyracast.method_forecasts import retrospective_freshness
 from pyracast.method_forecasts.models import RetrospectiveRequest, RetrospectiveUnit
 from pyracast.method_forecasts.retrospective import (
     PRODUCTION_DAYS_NEEDED,
@@ -20,6 +25,9 @@ from pyracast.plants.models import (
     MethodIssue,
     ProductionObservation,
 )
+from pyracast.weather_centres.models import CentreRun
+from pyracast.weather_centres.runs import Source, weathernext_runs
+from tests.support.centre_weather import stored_run
 from tests.support.concurrency import committed_elsewhere
 from tests.support.incidents import incident
 from tests.support.meter_periods import Meter
@@ -64,6 +72,36 @@ def filled(site: Morning) -> None:
     planned_days(site)
     assert {outcome for _, outcome, _ in deliver(site)} == {"computed"}
     site.now += HOUR
+
+
+def test_an_archived_weathernext_run_renews_its_day_once_all_are_in(
+    site: Morning, monkeypatch: pytest.MonkeyPatch, settings: LazySettings
+) -> None:
+    filled(site)
+    day, region = LAST - STEP, site.plant.region
+    runs = CentreRun.objects.filter(source=Source.WEATHERNEXT)
+    runs.filter(day=day).delete()
+    run = stored_run(Site(region.latitude, region.longitude, 0), weathernext_runs(day)[0], 0.5)
+    run.read_at = site.now
+    run.save()
+    # A run of the live days changes no estimate, nor does the archive before the switch.
+    settings.PYRACAST_WEATHERNEXT_PAST = "read"
+    plans_nothing(site)
+    settings.PYRACAST_WEATHERNEXT_PAST = ""
+    monkeypatch.setattr(
+        retrospective_freshness, "WEATHERNEXT_LIVE_FROM", datetime.combine(LAST, time(), UTC)
+    )
+    plans_nothing(site)
+    settings.PYRACAST_WEATHERNEXT_PAST = "read"
+    others = list(runs.filter(day=day - 40 * STEP))
+    runs.filter(day=day - 40 * STEP).delete()
+    plans_nothing(site)
+    CentreRun.objects.bulk_create(others)
+
+    assert planned_days(site) == [day]
+    assert deliver(site) == [(day, "replaced", "")]
+    site.now += HOUR
+    plans_nothing(site)
 
 
 def offered(site: Morning) -> int:

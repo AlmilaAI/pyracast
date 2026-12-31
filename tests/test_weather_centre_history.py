@@ -30,6 +30,7 @@ from pyracast.openmeteo.client import (
     open_client,
 )
 from pyracast.openmeteo.public_store.child import NOT_READY
+from pyracast.openmeteo.series import Point
 from pyracast.plants.capacity import Row, capacity_rows, latest_capacity
 from pyracast.plants.models import Plant
 from pyracast.regions.models import RegionStatus
@@ -43,7 +44,11 @@ from pyracast.weather_centres.reading.child import ReadRun
 from pyracast.weather_centres.reading.cloud_layers import HOURS
 from pyracast.weather_centres.reading.content import RenewalSlice
 from pyracast.weather_centres.reading.weathernext_files import BOX_SHAPE, WRITTEN_LATE
-from pyracast.weather_centres.reads import newest_arrived_runs, watched_source_states
+from pyracast.weather_centres.reads import (
+    held_since,
+    newest_arrived_runs,
+    watched_source_states,
+)
 from pyracast.weather_centres.runs import (
     Road,
     Run,
@@ -226,6 +231,54 @@ def test_a_late_run_is_a_gap_and_uses_the_evening_box_while_other_sources_finish
     assert not point_history.missing_history_points(NOW, {A})
     row = read_source(Source.WEATHERNEXT, Site(*A, 0), DAY, DAY, known_at=NOW).runs[0]
     assert row.starts_at == EVENING.starts_at
+
+
+@pytest.mark.parametrize(
+    ("written", "arrival"),
+    [
+        (datetime(2026, 8, 27, 20, 16, tzinfo=UTC), datetime(2026, 8, 27, 2, tzinfo=UTC)),
+        (datetime(2026, 8, 28, 0, 0, 1, tzinfo=UTC), None),
+    ],
+    ids=["with_the_archive", "late"],
+)
+def test_the_past_reads_an_archived_run_as_of_its_usual_arrival_once_switched_on(
+    store: Store,
+    monkeypatch: pytest.MonkeyPatch,
+    settings: LazySettings,
+    written: datetime,
+    arrival: datetime | None,
+) -> None:
+    approve(A)
+    day, now = date(2026, 8, 28), datetime(2026, 8, 28, 12, tzinfo=UTC)
+    monkeypatch.setattr(timezone, "now", lambda: now)
+    dawn, site = weathernext_runs(day)[0], Site(*A, 0)
+    box = box_of(dawn)
+    WeatherNextBox.objects.create(
+        starts_at=dawn.starts_at,
+        published_at=written,
+        first_seen_at=now,
+        downloaded_bytes=box.downloaded_bytes,
+        content=box.content,
+    )
+    deliver(dawn)
+    assert dawn not in {due.run for due in collection._due_runs_with_mode(now)}
+    assert not CentreRun.objects.exists()
+
+    settings.PYRACAST_WEATHERNEXT_PAST = "read"
+    assert dawn in {due.run for due in collection._due_runs_with_mode(now)}
+    deliver(dawn)
+    assert not store.asked
+    row = CentreRun.objects.get(starts_at=dawn.starts_at)
+    # The next day's correction learns from it, as from any run that was in time.
+    reading = read_source(Source.WEATHERNEXT, site, day, day + timedelta(days=1), known_at=now)
+    if arrival is None:
+        assert (row.gap, reading.runs) == ("missing", [])
+        return
+    assert (row.published_at, row.layout["written_at"]) == (arrival, written.isoformat())
+    assert WeatherNextBox.objects.get().published_at == written
+    assert reading.by_day[day].tolist() == [139] * 24
+    assert held_since(Source.WEATHERNEXT, [day], Point(*A)) == {day: row.read_at}
+    assert held_since(Source.WEATHERNEXT, [day], Point(*B)) == {}
 
 
 def test_a_weather_point_halfway_between_cells_uses_the_float32_grid(store: Store) -> None:

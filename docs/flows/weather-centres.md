@@ -40,7 +40,8 @@ open-store IFS/AIFS/GFS runs used by [FORECAST_METHOD.md](../FORECAST_METHOD.md#
   base.
 - **WeatherNext and hosted reserve:** try Google's public files first; verify units and
   embedded `init_time` before bulk reads (never rewrite `init_time` — it detects stale copies).
-  Runs written after their forecast day began leave gaps. Hosted reserves lack embedded
+  Runs written after their forecast day began leave gaps; those of the [archive](country-weather.md)
+  count from their usual arrival (`weathernext_arrival`). Hosted reserves lack embedded
   `init_time`, so metadata must match the requested run before and after fetch and shared
   points must differ from other runs that day.
 - **Cycle ordering and retries:** after Istanbul midnight, yesterday's 18 UTC commits today

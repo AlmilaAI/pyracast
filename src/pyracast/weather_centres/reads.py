@@ -175,6 +175,16 @@ def runs_by_day(
     return chosen
 
 
+def held_since(source: Source, days: Collection[date], place: Point) -> dict[date, datetime]:
+    """When the first run that the past of a day can read came to the place, by day."""
+    runs = CentreRun.objects.filter(
+        CAME_IN_TIME & ~_AFTER_MORNING, source=source, day__in=days, gap=""
+    )
+    # The earliest of a day is the last to be put in.
+    newest_first = runs.defer("content").order_by("-read_at")
+    return {run.day: run.read_at for run in newest_first if covers(run, place)}
+
+
 type Cycle = tuple[Source, int]
 
 

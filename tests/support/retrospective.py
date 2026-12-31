@@ -1,11 +1,13 @@
-from datetime import UTC, date, datetime, timedelta
+from datetime import UTC, date, datetime, time, timedelta
 from decimal import Decimal
+from typing import Any
 
 import pytest
 from django.utils import timezone
 
 from pyracast.forecast_method.contract import Member
 from pyracast.hosted_weather.models import HostedRun
+from pyracast.method_forecasts.models import RetrospectiveRequest, RetrospectiveUnit
 from pyracast.plants.models import MethodIssue, MethodIssueOrigin, Plant, PlantMethodFacts
 from tests.support.domain import System
 from tests.support.hosted_weather import seed_hosted_run
@@ -62,6 +64,30 @@ def held_run(
         fetched_at=fetched_at,
         sha256="f" * 64,
         version=version,
+    )
+
+
+def past_day_unit(
+    plant: Plant, facts: PlantMethodFacts, *, day: date = DAY, **values: Any
+) -> RetrospectiveUnit:
+    """One day of an automatic calculation of its own."""
+    request = RetrospectiveRequest.objects.create(
+        plant=plant,
+        capacity=capacity_of(plant),
+        facts=facts,
+        origin="automatic",
+        status="finished" if "finished_at" in values else "open",
+        finished_at=values.get("finished_at"),
+        first_day=day,
+        last_day=day,
+        created_at=NOW,
+        times=["08:40"],
+    )
+    return RetrospectiveUnit.objects.create(
+        request=request,
+        target_date=day,
+        slot_at=datetime.combine(day - timedelta(days=1), time(5, 40), UTC),
+        **{"available_at": NOW} | values,
     )
 
 

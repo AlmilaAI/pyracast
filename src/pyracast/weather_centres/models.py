@@ -26,7 +26,8 @@ class CentreRun(models.Model):
     road = models.CharField(
         max_length=6, choices=[(road.value, road.name) for road in Road], blank=True, default=""
     )
-    # When the source last changed one of the run's files (if it does not say, when all were read),
+    # When the source last changed one of the run's files (if it does not say, when all were read;
+    # for an archived run `weathernext_arrival`, with the true time as `written_at` in the layout),
     # and when we first found it complete.
     published_at = models.DateTimeField(null=True)
     first_seen_at = models.DateTimeField(null=True)

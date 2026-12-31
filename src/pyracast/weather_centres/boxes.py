@@ -6,7 +6,7 @@ from .reading.child import ReadRun
 from .reading.content import RenewalSlice
 from .reading.light import RefusedLightError, screen
 from .reading.weathernext_files import BOX_SHAPE, HOURS, box_cell, renewal_points
-from .runs import Run
+from .runs import Run, Source, weathernext_arrival
 from .values import MISSING_LIGHT, packed, unpacked
 
 
@@ -20,8 +20,9 @@ def cut_box(box: WeatherNextBox, points: list[WeatherPoint]) -> ReadRun | None:
     if not good.any():
         return None
     values = values[good]
+    arrival = weathernext_arrival(Run(Source.WEATHERNEXT, box.starts_at), box.published_at)
     return ReadRun(
-        box.published_at,
+        arrival,
         box.first_seen_at,
         0,
         {
@@ -30,7 +31,8 @@ def cut_box(box: WeatherNextBox, points: list[WeatherPoint]) -> ReadRun | None:
             "shape": list(values.shape),
             "per_unit": 1,
         }
-        | ({"refused_points": int((~good).sum())} if not good.all() else {}),
+        | ({"refused_points": int((~good).sum())} if not good.all() else {})
+        | ({"written_at": box.published_at.isoformat()} if arrival != box.published_at else {}),
         packed(values, 1),
     )
 
