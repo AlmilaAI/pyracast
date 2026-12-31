@@ -3,7 +3,7 @@ import time
 from collections import deque
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager, suppress
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from functools import partial
 from typing import Literal
@@ -43,7 +43,12 @@ from pyracast.hosted_weather.roads import (
 from pyracast.hosted_weather.selection import complete_store_response
 from pyracast.hosted_weather.settlement import settle_acquisition_attempt
 from pyracast.openmeteo.access import Access, Mode, Road, configured_access
-from pyracast.openmeteo.client import Endpoint, OpenMeteoError, RequestNotSentError
+from pyracast.openmeteo.client import (
+    MAX_QUERY_HOURS,
+    Endpoint,
+    OpenMeteoError,
+    RequestNotSentError,
+)
 from pyracast.openmeteo.fetch import fetch_runs_from_store
 from pyracast.openmeteo.public_store.child import NOT_READY
 from pyracast.openmeteo.series import ModelSeries, Point
@@ -92,6 +97,7 @@ logger = logging.getLogger(__name__)
 
 # Of a turn that asks one request after the other.
 SLICE_CALLS = 100
+DAYS_A_REQUEST = MAX_QUERY_HOURS // 24
 # How soon a road without a place is asked again within a turn. The free service counts by the
 # minute, of which our share is about six requests a second.
 PLACE_WAIT_SECONDS = 1.0
@@ -743,9 +749,12 @@ class _SideBySideTurn:
                 if self._over or (road == Road.STORE and self._arrived):
                     continue
                 places = min(lanes.places(road), len(waiting))
-                if items := tuple(waiting.popleft() for _ in range(places)):
-                    held = held_steps(self._point, items) if road == Road.STORE else {}
-                    lanes.start(road, items, held)
+                if road == Road.FREE:
+                    while waiting and places:
+                        lanes.start(road, self._next_request())
+                        places -= 1
+                elif items := tuple(waiting.popleft() for _ in range(places)):
+                    lanes.start(road, items, held_steps(self._point, items))
             waited = not self._arrived
             if waited:
                 if not lanes.under_way:
@@ -766,6 +775,26 @@ class _SideBySideTurn:
                 ready, self._ready = self._ready + ready, []
             self._let_leave(ready, within)
 
+    def _next_request(self) -> tuple[HistoryItem, ...]:
+        """What the next call of the free service asks for: many days of a fixed lead cost no more
+        than one. After a failure each is asked alone, so that one holds back no other."""
+        waiting = self._waiting[Road.FREE]
+        days = [waiting.popleft()]
+        if days[0].run_time is None and not self._lease.feed.failures:
+            for item in tuple(waiting):
+                if len(days) == DAYS_A_REQUEST:
+                    break
+                if item != replace(days[0], window=item.window):
+                    continue
+                if item.window.start == days[-1].window.end:
+                    days.append(item)
+                elif item.window.end == days[0].window.start:
+                    days.insert(0, item)
+                else:
+                    continue
+                waiting.remove(item)
+        return tuple(days)
+
     def _let_leave(self, departures: list[Departure], within: Callable[[], bool]) -> None:
         """Books the requests that stand at the wire. Those without a place stay there, and those
         that get no call for another reason do not leave."""
@@ -773,9 +802,13 @@ class _SideBySideTurn:
         full: set[HistoryItem] = set()
         try:
             for road in self._waiting:
-                items = [item for ready in departures if ready.road == road for item in ready.items]
+                leaving = [ready.items for ready in departures if ready.road == road]
+                items = [item for together in leaving for item in together]
+                if road == Road.STORE:
+                    # One reader takes them, but each is a call of its own.
+                    leaving = [(item,) for item in items]
                 if items:
-                    armed = self._book(road, items, within)
+                    armed = self._book(road, leaving, within)
                     calls |= {call.item: call for call in armed.calls}
                     if armed.end == ReservationDecision.WAIT:
                         full.update(items[armed.seen :])
@@ -789,19 +822,22 @@ class _SideBySideTurn:
                 )
                 ready.calls.set_result(tuple(calls[item] for item in ready.items if item in calls))
 
-    def _book(self, road: Road, items: list[HistoryItem], within: Callable[[], bool]) -> ArmedCalls:
+    def _book(
+        self, road: Road, requests: list[tuple[HistoryItem, ...]], within: Callable[[], bool]
+    ) -> ArmedCalls:
         if self._over or (road == Road.FREE and self._failed):
             self._held_back = True
             return ArmedCalls()
         armed = arm_weather_calls(
             self._lease.feed.pk,
             self._lease.token,
-            items,
+            requests,
             now=self._now,
             road=road,
             within_actor_time=within,
         )
         self._busy |= armed.busy
+        items = [item for together in requests for item in together]
         match armed.end:
             case None | ReservationDecision.WAIT:
                 pass

@@ -22,6 +22,7 @@ from pyracast.background.deadlines import LAST_REQUEST_START
 from pyracast.hosted_weather import capacity
 from pyracast.hosted_weather.accounting import ARMED_CLAIM_TTL
 from pyracast.hosted_weather.capacity import Admission, admission, item_spec, lock_service
+from pyracast.hosted_weather.coordination import sweep_expired_weather_claims
 from pyracast.hosted_weather.grid_changes import classify_run_comparability
 from pyracast.hosted_weather.models import (
     ACTIVE_CLAIMS,
@@ -30,10 +31,12 @@ from pyracast.hosted_weather.models import (
     HostedRunRecheck,
     Usage,
     WeatherFeed,
+    WeatherIncident,
     WeatherPointSpend,
     WeatherPurchaseAttempt,
     WeatherReceipt,
     WeatherService,
+    WeatherUsage,
 )
 from pyracast.hosted_weather.plan import HistoryItem
 from pyracast.hosted_weather.settlement import settle_acquisition_attempt
@@ -95,8 +98,11 @@ APRIL = date(2026, 4, 1)
 
 
 def _fixed_leads(count: int) -> set[WeatherKey]:
+    """Days that do not follow one another, so each is asked for by a request of its own."""
     return {
-        WeatherKey(MIDNIGHT_MODELS[at % 4], midnight(APRIL + at // 4 * DAY), "fixed_24h")
+        WeatherKey(
+            MIDNIGHT_MODELS[at % 4], midnight(APRIL + (1, 3, -1)[at // 4] * DAY), "fixed_24h"
+        )
         for at in range(count)
     }
 
@@ -264,6 +270,145 @@ def test_a_refusal_counts_once_and_keeps_the_answers_beside_it(
     assert sorted(outcomes) == ["rate_limited"] * 2 + ["stored_usable"] * 4
 
 
+def _following_days() -> set[WeatherKey]:
+    """Five days of each model at the fixed lead."""
+    return {
+        WeatherKey(model, midnight(APRIL + at * DAY), "fixed_24h")
+        for model in MIDNIGHT_MODELS
+        for at in range(-1, 4)
+    }
+
+
+def _asked_days(weather: WeatherScenario) -> list[tuple[str, str, str]]:
+    return [
+        (params["models"], params["start_hour"], params["end_hour"])
+        for _, request in weather.requests
+        for params in (request.url.params,)
+    ]
+
+
+def test_days_that_follow_one_another_share_one_call(
+    weather: WeatherScenario, free_road: Callable[..., WeatherFeed]
+) -> None:
+    load = free_road(_following_days())
+    together, turns = Barrier(2), count(1)
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        # The first goes alone and makes room for one more, however many days it brought.
+        if next(turns) in (2, 3):
+            together.wait(10)
+        return weather_answer(request)
+
+    weather.answer = answer
+    weather.slice(load.pk)
+
+    assert sorted(_asked_days(weather)) == sorted(
+        (model, "2026-03-31T01:00", "2026-04-05T00:00") for model in MIDNIGHT_MODELS
+    )
+    load.refresh_from_db()
+    assert (load.failures, load.entry_remaining_items, charged(load)) == (0, 0, 4)
+    usage = WeatherUsage.objects.get(service__mode="free", usage_class=Usage.ENTRY)
+    assert (usage.calls, float(usage.billed_weight), usage.ambiguous_calls) == (4, 4.0, 0)
+    rows = HostedRun.objects.filter(longitude=load.longitude, kind="fixed_24h").select_related(
+        "evidence"
+    )
+    assert {(row.model, row.first_hour) for row in rows} == {
+        (key.model, key.first_hour) for key in _following_days()
+    }
+    assert {classify_run_comparability(row, row.evidence) for row in rows} == {"comparable"}
+
+
+def test_a_call_asks_for_two_weeks_at_most(
+    weather: WeatherScenario, free_road: Callable[..., WeatherFeed]
+) -> None:
+    assert delivery.DAYS_A_REQUEST == 14
+    weather.monkeypatch.setattr(delivery, "DAYS_A_REQUEST", 3)
+    load = free_road(_following_days())
+    weather.slice(load.pk)
+    assert sorted(_asked_days(weather)) == sorted(
+        (model, *hours)
+        for model in MIDNIGHT_MODELS
+        for hours in (
+            ("2026-03-31T01:00", "2026-04-02T00:00"),
+            ("2026-04-02T01:00", "2026-04-05T00:00"),
+        )
+    )
+
+
+def test_after_a_failure_each_day_is_asked_alone(
+    weather: WeatherScenario, free_road: Callable[..., WeatherFeed]
+) -> None:
+    load = free_road(_following_days())
+    weather.answer = lambda _: httpx.Response(500)
+    weather.slice(load.pk)
+    load.refresh_from_db()
+    assert (len(weather.requests), load.failures, charged(load)) == (1, 1, 1)
+    outcomes = WeatherPurchaseAttempt.objects.values_list("outcome", flat=True)
+    assert list(outcomes) == ["transient_failure"] * 5
+
+    weather.requests.clear()
+    weather.answer = weather_answer
+    weather.clock.advance(timedelta(minutes=10))
+    weather.slice(load.pk)
+    load.refresh_from_db()
+    assert {
+        datetime.fromisoformat(last) - datetime.fromisoformat(first)
+        for _, first, last in _asked_days(weather)
+    } == {timedelta(hours=23)}
+    assert (len(weather.requests), load.failures, load.entry_remaining_items) == (20, 0, 0)
+
+
+def test_a_day_of_impossible_light_leaves_the_others_of_its_call(
+    weather: WeatherScenario, free_road: Callable[..., WeatherFeed]
+) -> None:
+    load = free_road({key for key in _following_days() if key.model == Model.ICON_GLOBAL})
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        reply = weather_answer(request).json()
+        reply["hourly"]["shortwave_radiation_previous_day1"][24:48] = [5000.0] * 24
+        return httpx.Response(200, json=reply)
+
+    weather.answer = answer
+    weather.slice(load.pk)
+    assert len(weather.requests) == 1
+    outcomes = dict(WeatherPurchaseAttempt.objects.values_list("item__first_hour", "outcome"))
+    assert outcomes.pop(midnight(APRIL)) == "malformed_response"
+    assert list(outcomes.values()) == ["stored_usable"] * 4
+
+
+def test_a_call_whose_worker_died_is_uncertain_once(
+    weather: WeatherScenario, free_road: Callable[..., WeatherFeed]
+) -> None:
+    load = free_road(_following_days())
+
+    class WorkerDiedError(BaseException):
+        pass
+
+    def die(*_: object, **__: object) -> None:
+        raise WorkerDiedError
+
+    with weather.monkeypatch.context() as dying:
+        dying.setattr(delivery, "settle_acquisition_attempt", die)
+        with pytest.raises(WorkerDiedError):
+            weather.slice(load.pk)
+    tokens = list(WeatherPurchaseAttempt.objects.values_list("token", flat=True))
+    assert len(tokens) == 5
+    end = weather.clock.now + ARMED_CLAIM_TTL
+    assert sweep_expired_weather_claims(clock=lambda: end)
+    usage = WeatherUsage.objects.get(service__mode="free", usage_class=Usage.ENTRY)
+    assert (usage.calls, usage.ambiguous_calls, float(usage.ambiguous_weight)) == (1, 1, 1.0)
+
+    # Its answer arrives after all, with a price that only one of the receipts takes.
+    late = OpenMeteoError("provider_request_failed", retryable=True)
+    late.reported_cost = Decimal(1)
+    for token in tokens:
+        settle_acquisition_attempt(token, late, clock=lambda: end)
+    usage.refresh_from_db()
+    assert (usage.calls, usage.ambiguous_calls, float(usage.ambiguous_weight)) == (1, 0, 0.0)
+    assert usage.reported_weight == 1
+    assert not WeatherIncident.objects.exists()
+
+
 def test_the_store_is_read_to_the_end_when_the_free_service_fails(
     weather: WeatherScenario, free_road: Callable[..., WeatherFeed]
 ) -> None:
@@ -401,7 +546,8 @@ def test_no_request_leaves_closed_lanes(monkeypatch: pytest.MonkeyPatch) -> None
 
     monkeypatch.setattr(weather_lanes, "fetch_history_item", ask)
     with WeatherLanes(configured_access(), Point(39, 35), lambda: AS_OF) as lanes:
-        lanes.start(Road.FREE, (early, late))
+        lanes.start(Road.FREE, (early,))
+        lanes.start(Road.FREE, (late,))
         # The early one stands at the wire, the late one still prepares.
         lanes.wait()
         lanes.close()

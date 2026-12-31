@@ -401,12 +401,14 @@ def admission(  # noqa: C901
     refusals = WeatherIncident.objects.filter(service=service, status="open")
     if blocked and refusals.filter(blocked).exclude(pk__in=passing).exists():
         return "request_refused"
+    active = WeatherReceipt.objects.filter(
+        service=service, status__in=ACTIVE_CLAIMS, processing_released=False
+    )
+    if service.mode not in OPEN_FILES:
+        # The further parts of a request take no place of their own.
+        active = active.exclude(attempt__isnull=False, estimated_weight=0)
     others = [
-        status
-        for pk, status in WeatherReceipt.objects.filter(
-            service=service, status__in=ACTIVE_CLAIMS, processing_released=False
-        ).values_list("pk", "status")
-        if own is None or pk != own.pk
+        status for pk, status in active.values_list("pk", "status") if own is None or pk != own.pk
     ]
     # Without an account a group is reserved before any of it is armed, so all of it counts.
     at_work = others.count("armed") if service.mode == Mode.PAID else len(others)
