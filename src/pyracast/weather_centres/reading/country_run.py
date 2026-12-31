@@ -29,7 +29,7 @@ from ..country import (
     stored_numbers,
 )
 from ..runs import Run, Source
-from .content import PACKING_STEP, Content
+from .content import Content
 from .light import RefusedLightError
 
 STREAMS = 4
@@ -38,6 +38,9 @@ _FOLDERS = {Source.IFS: "ifs", Source.AIFS: "aifs-single"}
 # Runs of 06 and 18 UTC stood in a stream of their own in some months.
 _STREAMS_OF_THE_CENTRE = ("oper", "scda")
 _WHOLE_GRID = (721, 1440)
+# J/m². Since October 2026 the sums of light are packed in 10 bits: 2**15 in the first hours of a
+# run, this much from about the third day on.
+_PACKING_STEP = 2**18
 _KELVIN = np.float32(273.15)
 
 
@@ -144,7 +147,7 @@ def _check(run: Run, values: Mapping[Field, Floats]) -> None:
         latitudes[:, None],
         longitudes[None, :],
         hours=hours,
-        rounding=round(PACKING_STEP / (hours * 3600)),
+        rounding=round(_PACKING_STEP / (hours * 3600)),
     )
     if (reasons != "").any():
         raise RefusedLightError(refusal_summary(reasons))

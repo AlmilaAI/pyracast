@@ -26,9 +26,9 @@ for all of Türkiye.
 - A held run is never replaced. A row's digest is checked at each reading; a damaged row counts
   as missing and is logged as `country_run_damaged`.
 - Light outside the bounds of [weather-centres](weather-centres.md) anywhere in the country
-  refuses the whole run. ECMWF's sums are packed in steps of up to `PACKING_STEP`: a fall or a
-  bright dawn within one step is rounding. It is kept as it is, since the hours beside it are
-  interpolated from it.
+  refuses the whole run. ECMWF's sums are packed coarsely: a fall or a bright dawn within
+  one packing step is rounding, and so is a dark step in a storm. It is kept as it is, since the
+  hours beside it are interpolated from it.
 - Clouds are not in ECMWF's open files: these runs have none.
 - Values equal those of the public store: same cells, same formulas, same rounding.
 

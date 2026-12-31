@@ -131,8 +131,8 @@ def test_the_country_is_cut_from_the_centres_own_files(
         ({"written_as": JUNE - DAY}, {"failure": "invalid_provider_schema"}),
         ({"warmer": 100}, {"failure": "invalid_provider_schema"}),
         ({"sum_begins": 6}, {"failure": "invalid_provider_schema"}),
-        ({"means": {30: -7}}, {"refused_light": (27 * 79, "negative_light")}),
-        ({"light": 2.6}, {"refused_light": (278, "bright_day")}),
+        ({"means": {30: -13}}, {"refused_light": (27 * 79, "negative_light")}),
+        ({"light": 2.6}, {"refused_light": (216, "bright_day")}),
         ({"light": 0.0}, {"refused_light": (27 * 79, "daylight_zero")}),
     ],
     ids=[
@@ -173,7 +173,10 @@ def test_a_spoilt_index_or_message_refuses_the_run(
     assert _read(files, monkeypatch) == {"failure": "invalid_provider_schema"}
 
 
-@pytest.mark.parametrize(("source", "dark", "fall"), [(Source.IFS, 27, -12), (Source.AIFS, 30, -6)])
+@pytest.mark.parametrize(
+    ("source", "dark", "fall"),
+    [(Source.IFS, 27, -12), (Source.IFS, 75, -24), (Source.AIFS, 30, -6), (Source.AIFS, 78, -12)],
+)
 def test_a_step_that_the_packing_puts_below_zero_is_kept_as_the_store_keeps_it(
     monkeypatch: pytest.MonkeyPatch, source: Source, dark: int, fall: int
 ) -> None:

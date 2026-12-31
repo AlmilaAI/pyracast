@@ -25,7 +25,8 @@ def light_refusals(
     rounding: float = 0,
 ) -> Reasons:
     """One reason per point, with the time axis last and UTC starts in seconds. Steps cut from a
-    sum may be lower, and a day's steps together higher, by the sum's own `rounding`."""
+    sum, and a day's steps together, may be off by the sum's own `rounding`. A storm's step may
+    then be zero, so only a point without any light is refused for it."""
     offsets = np.arange(300, 3600 * hours, 600)
     moments = starts[:, None] + offsets
     sun = sun_position(moments)
@@ -53,7 +54,7 @@ def light_refusals(
         bright |= (expected > 0) & (np.nansum(light[..., use], axis=-1) > most)
         if np.count_nonzero(use) * hours == 24:
             dark |= np.isfinite(mean_light[..., use]).all(axis=-1) & (
-                mean_light[..., use].sum(axis=-1) < 0.01 * clear[..., use].sum(axis=-1)
+                mean_light[..., use].sum(axis=-1) + rounding < 0.01 * clear[..., use].sum(axis=-1)
             )
     above_beam = (light > extra.mean(axis=-1)).any(axis=-1)
     negative = (light < -rounding).any(axis=-1)
@@ -65,13 +66,16 @@ def light_refusals(
         )
     if other_light is not None:
         negative |= (other_light < 0).any(axis=(-1, -2))
+    zero = ((mean_light == 0) & (clear >= 200)).any(axis=-1)
+    if rounding:
+        zero &= (mean_light <= 0).all(axis=-1)
     bad_cloud = False if clouds is None else ((clouds < 0) | (clouds > 100)).any(axis=(-1, -2))
     return np.select(
         [
             negative,
             above_beam,
             bright,
-            ((mean_light == 0) & (clear >= 200)).any(axis=-1),
+            zero,
             dark,
             bad_cloud,
         ],

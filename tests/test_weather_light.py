@@ -61,3 +61,35 @@ def test_january_slope_can_be_brighter_than_the_horizontal_sky_for_one_hour() ->
     assert light_refusals(partial, starts, *site) == "bright_day"
     light[0] = 1500
     assert light_refusals(light, starts, *site) == "above_atmosphere"
+
+
+@pytest.mark.parametrize(
+    ("light", "exact", "rounded"),
+    [
+        ((-12, 90, 200, 0), "negative_light", ""),
+        ((-13, 90, 200, 0), "negative_light", "negative_light"),
+        # A storm at midday, and a file without any light.
+        ((0, 90, 0, 0), "daylight_zero", ""),
+        ((0, 0, 0, 0), "daylight_zero", "daylight_zero"),
+        ((0, 650, 200, 0), "bright_day", ""),
+        ((0, 660, 200, 0), "bright_day", "bright_day"),
+    ],
+)
+def test_steps_cut_from_a_rounded_sum_may_differ_by_its_rounding(
+    light: tuple[int, ...], exact: str, rounded: str
+) -> None:
+    first = int(np.datetime64("2026-12-08T21:00:00", "s").astype(int))
+    starts = first + np.arange(4, dtype=np.int64) * 6 * 3600
+
+    for rounding, reason in ((0, exact), (12, rounded)):
+        assert (
+            light_refusals(
+                np.array(light, dtype=float),
+                starts,
+                np.array(39.0),
+                np.array(35.0),
+                hours=6,
+                rounding=rounding,
+            )
+            == reason
+        )

@@ -11,7 +11,7 @@ import numpy.typing as npt
 from pyracast.openmeteo.public_store.objects import StoreObjects, unreadable
 
 from ..runs import Run
-from .content import EAST, NORTH, PACKING_STEP, SOUTH, WEST, Content, axis
+from .content import EAST, NORTH, SOUTH, WEST, Content, axis
 
 # The control is left out: it is the single run that the forecast reads already.
 MEMBERS = range(1, 11)
@@ -95,8 +95,10 @@ def read_ensemble(objects: StoreObjects, run: Run) -> Content:
         ]
         sums = np.stack(list(pool.map(read, wanted)))
     sums = sums.reshape(len(steps), len(MEMBERS), *sums.shape[1:])
+    # Since October 2026 the sums are packed in steps of up to 131 kJ/m² (12 W/m² over a block),
+    # so rounding alone can let a dark block's sum fall.
     energy = np.diff(sums, axis=0)
-    light = np.where((energy >= -PACKING_STEP) & (energy < 0), 0, energy) / (BLOCK_HOURS * 3600)
+    light = np.where((energy >= -(2**17)) & (energy < 0), 0, energy) / (BLOCK_HOURS * 3600)
     rows, columns = light.shape[2:]
     return Content(
         light,
