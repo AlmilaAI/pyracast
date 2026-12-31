@@ -10,6 +10,7 @@ its first live one.
 - `src/pyracast/weather_centres/country.py` — box, fields, steps and packing.
 - `src/pyracast/weather_centres/country_runs.py` — wanted runs, filling and reading (`CountryRun`).
 - `src/pyracast/weather_centres/reading/country_run.py` — decoder of the GRIB files.
+- `src/pyracast/weather_centres/archive.py` — WeatherNext's archive: wanted runs and its opening.
 - `src/pyracast/method_forecasts/archived_weather.py` — past days renewed, waiting and failed.
 
 ## How it works
@@ -23,9 +24,11 @@ its first live one.
    the free host is closed or failing. A run that the copy lacks is asked from the free host.
 3. **WeatherNext's archive:** its runs come after all of ECMWF's, into `WeatherNextBox`, never
    between 08:20 and 15:30 Istanbul time, nor while a past day is due or calculated or a live run
-   is on its way. No forecast reads them until `PYRACAST_WEATHERNEXT_PAST` is `read`. Then their
-   points are cut like those of a live run, live forecasts learn from them, and once a plant has
-   them all, its estimates of days until 28 August 2026 made without them are calculated again.
+   is on its way. The worker asks this again before it reads; a run put off has not failed. No
+   forecast reads them until `PYRACAST_WEATHERNEXT_PAST` is `read` and all are held
+   (`archive.py`). Then their points are cut from the boxes, live forecasts learn from them, and
+   once a plant has them all, its estimates of days until 28 August 2026 made before the last one
+   came are calculated again.
 
 ## Must hold
 
@@ -37,8 +40,9 @@ its first live one.
 - Values equal those of the public store: same cells, same formulas, same rounding.
 - WeatherNext's archive was written in one go in August 2026. A box keeps that time; the rows cut
   from it carry the run's usual arrival, and the true time as `written_at` in their layout.
-- Set the switch only once Settings shows all runs of the archive kept: before, the collection of
-  live runs reads the missing ones itself, without this pause.
+- For days before the first live run nothing is downloaded but by this filler. A cell that a box
+  lacks stays missing. A box is kept only if its values unpack.
+- Arrivals assumed for the archive teach no arrival habit (`PRIMARY_ARRIVAL`).
 - Emptying the switch stops new cuts and renewals only: forecasts go on reading the rows already
   cut, and renewed estimates stay.
 

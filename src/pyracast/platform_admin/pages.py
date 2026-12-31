@@ -46,7 +46,7 @@ from pyracast.platform_admin.weather_history import (
     stopped_reason,
     weather_history_notices,
 )
-from pyracast.weather_centres.country_runs import archived_runs, older_runs
+from pyracast.weather_centres.country_runs import archive_kept, older_runs
 
 from .weather_account import ACTIONS, panel, save_account
 
@@ -251,7 +251,7 @@ def settings(request: HttpRequest, *, site: PlatformAdminSite) -> HttpResponse:
         weather_history_form=form,
         collected_sources=collected_sources(now),
         older_runs=older_runs(now),
-        archived_runs=archived_runs(now),
+        archived_runs=archive_kept(now),
         archived_past_days=archived_past_days(),
         weather_budget=budget,
         weather_calls_used=number_format(budget.calls_used, force_grouping=True),

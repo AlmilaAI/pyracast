@@ -249,11 +249,12 @@ def may_start(
 
 
 def country_run_pause(
-    now: datetime, source: Source, *, admission: CycleAdmission
+    now: datetime, source: Source, *, admission: CycleAdmission | None = None
 ) -> timedelta | None:
     """How long the reading of older weather for the country rests between two runs; None while a
     forecast or a plant's update goes first. WeatherNext's archive, which no new plant waits for,
     also lets every live run on its way and every past day that is due go first."""
+    admission = admission or CycleAdmission(now)
     if forward_update_active(now) or admission.live_priority(now, market=False):
         return None
     busy = free_places(now, Resource.COMPUTATION) <= 0

@@ -1,6 +1,6 @@
 """Past-day estimates follow what a person corrected in the plant's records."""
 
-from datetime import UTC, datetime, time
+from datetime import UTC, date, datetime, time
 
 import pytest
 from django.conf import LazySettings
@@ -80,10 +80,14 @@ def test_an_archived_weathernext_run_renews_its_day_once_all_are_in(
     filled(site)
     day, region = LAST - STEP, site.plant.region
     runs = CentreRun.objects.filter(source=Source.WEATHERNEXT)
-    runs.filter(day=day).delete()
-    run = stored_run(Site(region.latitude, region.longitude, 0), weathernext_runs(day)[0], 0.5)
-    run.read_at = site.now
-    run.save()
+
+    def arrives(day: date) -> None:
+        runs.filter(day=day).delete()
+        run = stored_run(Site(region.latitude, region.longitude, 0), weathernext_runs(day)[0], 0.5)
+        run.read_at = site.now
+        run.save()
+
+    arrives(day)
     # A run of the live days changes no estimate, nor does the archive before the switch.
     settings.PYRACAST_WEATHERNEXT_PAST = "read"
     plans_nothing(site)
@@ -98,8 +102,17 @@ def test_an_archived_weathernext_run_renews_its_day_once_all_are_in(
     plans_nothing(site)
     CentreRun.objects.bulk_create(others)
 
-    assert planned_days(site) == [day]
-    assert deliver(site) == [(day, "replaced", "")]
+    # The next day learns from it.
+    assert planned_days(site) == [LAST, day]
+    assert deliver(site) == [(LAST, "replaced", ""), (day, "replaced", "")]
+    site.now += HOUR
+    plans_nothing(site)
+
+    # So does every day after a run that comes later, though it reads its own already.
+    arrives(day - 2 * STEP)
+    renewed = [LAST, day, day - STEP]
+    assert planned_days(site) == renewed
+    assert deliver(site) == [(late, "replaced", "") for late in renewed]
     site.now += HOUR
     plans_nothing(site)
 

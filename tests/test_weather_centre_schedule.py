@@ -45,6 +45,7 @@ from pyracast.weather_centres.reading import order, paid_clouds, roads, weathern
 from pyracast.weather_centres.reading.child import ReadRun
 from pyracast.weather_centres.reading.weathernext_files import BAD_INIT_TIME
 from pyracast.weather_centres.runs import (
+    FIRST_WEATHERNEXT_DAY,
     HOSTED_MODELS,
     Road,
     Run,
@@ -993,6 +994,15 @@ def test_weathernext_06z_learns_its_arrival_habit(monkeypatch: pytest.MonkeyPatc
     target = later_runs(DAY)[1]
     before_pub = target.starts_at + timedelta(hours=4, minutes=59)
     assert schedule.next_ask_at(target, before_pub, habit) == before_pub + MINUTE
+
+
+def test_an_archived_run_teaches_no_arrival_habit() -> None:
+    days = [FIRST_WEATHERNEXT_DAY - back * ONE_DAY for back in range(15)]
+    live, *archived = (weathernext_runs(day)[0] for day in days)
+    keep(SITE, *archived)
+    assert reads.habits_by_cycle([Source.WEATHERNEXT]) == {}
+    keep(SITE, live)
+    assert reads.habits_by_cycle([Source.WEATHERNEXT])[Source.WEATHERNEXT, 18].count == 1
 
 
 def test_headerless_503_is_bounded_and_preserves_status_code(

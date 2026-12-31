@@ -133,7 +133,6 @@ class _Stored:
     false_zeros: Any
     measurement_basis: str
     version: str
-    reads_weathernext: bool
 
     @property
     def meter_known_by(self) -> datetime | None:
@@ -202,7 +201,6 @@ def _estimates(rows: QuerySet[MethodIssue]) -> QuerySet[MethodIssue, tuple[Any, 
             meter_cutoff=KeyTransform("meter_known_by", "inputs"),
             incidents=KeyTransform("incident_revision_ids", "inputs"),
             zeros=KeyTransform("false_zeros", "inputs"),
-            reads_weathernext=Q(inputs__centre_runs__target__has_key="weathernext"),
         )
         # The last of a day is the one readers show, unless one has the present morning's slot.
         .order_by("issued_at", "slot_at", "pk")
@@ -221,7 +219,6 @@ def _estimates(rows: QuerySet[MethodIssue]) -> QuerySet[MethodIssue, tuple[Any, 
             "zeros",
             "configuration__measurement_basis",
             "version",
-            "reads_weathernext",
         )
     )
 
@@ -364,24 +361,25 @@ def classify_slots(
 def _archived_run_came(
     plant: Plant, stored: Mapping[Slot, _Stored], now: datetime
 ) -> dict[Slot, datetime]:
-    """When the archived WeatherNext run of the day came to the plant, for estimates made before."""
-    without = {
+    """When the last archived WeatherNext run that a day reads or learns from came to the plant,
+    for the days estimated before that."""
+    last = WEATHERNEXT_LIVE_FROM.date()
+    made = {
         slot: made_at
         for slot, row in stored.items()
-        if slot.target_date <= WEATHERNEXT_LIVE_FROM.date()
-        and not row.reads_weathernext
-        and (made_at := _instant(row.as_of)) is not None
+        if slot.target_date <= last and (made_at := _instant(row.as_of)) is not None
     }
-    if not without or not settings.PYRACAST_WEATHERNEXT_PAST:
+    if not made or not settings.PYRACAST_WEATHERNEXT_PAST:
         return {}
     point = rounded_point(plant.region.latitude, plant.region.longitude)
-    held = held_since(Source.WEATHERNEXT, {slot.target_date for slot in without}, point)
+    held = held_since(Source.WEATHERNEXT, last, point)
     came = {
-        slot: held[slot.target_date]
-        for slot, made_at in without.items()
-        if held.get(slot.target_date, made_at) > made_at
+        slot: at
+        for slot, made_at in made.items()
+        if (at := max((at for day, at in held.items() if day <= slot.target_date), default=made_at))
+        > made_at
     }
-    # The runs also teach the days after them, so no day is renewed before the last one is in.
+    # No day is renewed before the last run is in, or it would be more than once.
     if not came or missing_history_points(now, {(point.latitude, point.longitude)}):
         return {}
     return came
