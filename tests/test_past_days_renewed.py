@@ -808,7 +808,7 @@ def test_a_day_too_early_to_calculate_loses_its_old_calculation_at_the_press(sit
     assert later.first > early
 
 
-def test_older_production_reopens_a_day_refused_for_its_short_record(site: Morning) -> None:
+def test_older_production_brings_a_day_back_that_was_refused_the_day_before(site: Morning) -> None:
     weather_arrives(site)
     production_arrives(site, PRODUCTION_FROM + 30 * STEP)
     calculated(site, LAST)
@@ -818,22 +818,10 @@ def test_older_production_reopens_a_day_refused_for_its_short_record(site: Morni
     plans_nothing(site)
     site.now += HOUR
     production_arrives(site, PRODUCTION_FROM, PRODUCTION_FROM + 30 * STEP)
-    assert planned_days(site) == QUALIFYING
-
-
-def test_older_production_that_came_during_a_calculation_reopens_its_day(site: Morning) -> None:
-    weather_arrives(site)
-    production_arrives(site, PRODUCTION_FROM + 30 * STEP)
-
-    def upload() -> None:
-        site.now += timedelta(minutes=1)
-        production_arrives(site, PRODUCTION_FROM, PRODUCTION_FROM + 30 * STEP)
-        site.now += timedelta(minutes=1)
-
-    fake_version(site.monkeypatch, status="short_meter_history", before_return=upload)
-    assert finish(press(site, LAST)) == [("not_computed", "short_meter_history")]
-    fake_version(site.monkeypatch)
-    assert planned_days(site) == QUALIFYING
+    assert planned_days(site) == QUALIFYING[1:]
+    deliver(site)
+    site.now += STEP - HOUR
+    assert LAST in planned_days(site)
 
 
 @pytest.mark.parametrize(

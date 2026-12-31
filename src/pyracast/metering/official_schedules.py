@@ -112,6 +112,7 @@ from pyracast.plants.models import (
     PlantConfiguration,
     PlantEventAction,
 )
+from pyracast.plants.past_start import back_to_past_days
 from pyracast.plants.plan_source import OfficialPlanHour
 from pyracast.regions.customer_order import region_ids, silent_by
 from pyracast.regions.models import Region
@@ -569,7 +570,7 @@ def _lock_plan_scope(plant: Plant) -> None:
 def _automatic_period(
     automatic: QuerySet[OfficialScheduleMapping], day: date
 ) -> tuple[date, date | None]:
-    first = day - timedelta(days=AUTO_HISTORY_DAYS)
+    first = back_to_past_days(day - timedelta(days=AUTO_HISTORY_DAYS))
     previous_end = (
         automatic.filter(ends_before__lte=day)
         .order_by("-ends_before")

@@ -24,7 +24,6 @@ from pyracast.plants.models import (
     MethodIssueOrigin,
     Plant,
     PlantMethodFacts,
-    ProductionObservation,
 )
 from pyracast.platform_admin import forecast_renewal
 from pyracast.regions.models import Region
@@ -469,7 +468,7 @@ def test_missing_days_are_calculated_from_the_plants_page(
 def test_days_that_a_new_try_can_fill_stay_missing(
     site: Site, client: Client, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    system, plant, facts = site
+    _, plant, facts = site
     refused = {
         DAYS[0]: "method_error",
         DAYS[1]: "attempts_exhausted",
@@ -480,20 +479,9 @@ def test_days_that_a_new_try_can_fill_stay_missing(
     assert "239 days have no forecast." in plant_page(client, plant)
     held_issue(facts, day=DAYS[4], origin=MethodIssueOrigin.LIVE, status="missing_hours")
     assert "239 days have no forecast." in plant_page(client, plant)
-    configuration = plant.current_configuration
-    assert configuration is not None
-    monkeypatch.setattr(timezone, "now", lambda: NOW + timedelta(minutes=1))
-    ProductionObservation.objects.create(
-        plant=plant,
-        configuration=configuration,
-        measurement_basis=configuration.measurement_basis,
-        starts_at=NOW - timedelta(days=60),
-        ends_at=NOW - timedelta(days=60) + timedelta(hours=1),
-        energy_mwh=1,
-        source="meter",
-        recorded_by=system.member,
-    )
-    assert "240 days have no forecast." in plant_page(client, plant)
+    # A day later both refused days are tried again, and one more day is over.
+    monkeypatch.setattr(timezone, "now", lambda: NOW + timedelta(days=1))
+    assert "242 days have no forecast." in plant_page(client, plant)
 
 
 @pytest.mark.parametrize("chosen", [False, True])

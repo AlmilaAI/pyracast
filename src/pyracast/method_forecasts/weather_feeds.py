@@ -53,6 +53,7 @@ def new_feed(point: PointFields, zone: str, now: datetime) -> WeatherFeed:
         contract_sha256=feed_contract_sha256(Mode.PAID),
         timezone=zone,
         opened_at=now,
+        # The first forecast waits for it: the weather of earlier past days comes afterwards.
         entry_first_day=today - ANNUAL_WINDOW,
         entry_until_day=today,
         forward_cursor=now,

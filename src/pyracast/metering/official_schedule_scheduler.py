@@ -45,6 +45,7 @@ from pyracast.metering.official_schedule_policy import (
 from pyracast.metering.official_schedule_policy import (
     RETURN_PAUSES as RETURN_PAUSES,
 )
+from pyracast.metering.official_schedule_policy import first_plan_day
 from pyracast.metering.official_schedule_precedence import (
     preferred_schedule_days,
     preferred_schedule_mappings,
@@ -122,8 +123,7 @@ def _before_publication_deadline(day: date, at: datetime, reason: str) -> bool:
 
 
 def automatic_return_window_open(job: OfficialScheduleJob, now: datetime, reason: str) -> bool:
-    today = now.astimezone(TIMEZONE).date()
-    first = today - (HISTORY_DAYS - 1) * DAY
+    first = first_plan_day(now.astimezone(TIMEZONE).date())
     return first <= job.target_date and _before_publication_deadline(job.target_date, now, reason)
 
 
@@ -311,7 +311,7 @@ def enqueue_official_schedule_jobs(now: datetime) -> None:
         ),
         ignore_conflicts=True,
     )
-    floor = today - (HISTORY_DAYS - 1) * DAY
+    floor = first_plan_day(today)
     _requeue_outdated_days(floor, now)
     pending: list[OfficialScheduleJob] = []
     for mapping in _history_mappings(floor, today):
@@ -409,8 +409,7 @@ def settled_collection_jobs(
 
 
 def missed_schedule_jobs(plant_id: int, today: date) -> QuerySet[OfficialScheduleJob]:
-    first = today - (HISTORY_DAYS - 1) * DAY
-    days = collection_days(plant_id, first, today)
+    days = collection_days(plant_id, first_plan_day(today), today)
     return _jobs_for_collection_days(days).filter(_missed_job()).exclude(expected_unit_absence())
 
 

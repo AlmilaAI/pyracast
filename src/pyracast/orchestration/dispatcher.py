@@ -46,7 +46,11 @@ from pyracast.metering.official_schedule_discovery import enqueue_discovery
 from pyracast.metering.official_schedule_scheduler import enqueue_official_schedule_jobs
 from pyracast.metering.official_schedules import set_unseen_plan_bases
 from pyracast.metering.periods import reconcile_pending_meter_publications
-from pyracast.metering.scheduler import SWEEP_TURNS, enqueue_due_epias_jobs
+from pyracast.metering.scheduler import (
+    SWEEP_TURNS,
+    enqueue_due_epias_jobs,
+    follow_the_first_past_day,
+)
 from pyracast.method_forecasts import past_schedule
 from pyracast.method_forecasts.access_probe import dispatch_access_probe
 from pyracast.method_forecasts.background_admission import (
@@ -175,6 +179,7 @@ def _schedule_market(now: datetime, sweep_turn: int | None = None) -> None:
         publish_market_rules,
         partial(reconcile_pending_meter_publications, now),
         partial(reconcile_completed_meter_jobs, now),
+        partial(follow_the_first_past_day, now),
         partial(enqueue_due_epias_jobs, now=now, turn=sweep_turn),
         partial(enqueue_official_schedule_jobs, now),
         partial(enqueue_discovery, now),

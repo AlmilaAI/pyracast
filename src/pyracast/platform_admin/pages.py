@@ -28,6 +28,7 @@ from pyracast.method_forecasts.weather_history_progress import (
 from pyracast.method_forecasts.weather_resumption import PASSING_STOPS, is_probing
 from pyracast.notifications.operations import recipient_limit, set_recipient_limit
 from pyracast.orchestration.delivery_health import check
+from pyracast.plants.past_start import recorded_first_day
 from pyracast.platform_admin.forms import (
     WeatherFeedRetryForm,
     WeatherHistorySettingsForm,
@@ -253,6 +254,7 @@ def settings(request: HttpRequest, *, site: PlatformAdminSite) -> HttpResponse:
         older_runs=older_runs(now),
         archived_runs=archive_kept(now),
         archived_past_days=archived_past_days(),
+        first_past_day=recorded_first_day(),
         weather_budget=budget,
         weather_calls_used=number_format(budget.calls_used, force_grouping=True),
         weather_month_limit=number_format(budget.calls_per_month, force_grouping=True),

@@ -49,6 +49,7 @@ from pyracast.metering.official_schedules import (
 )
 from pyracast.notifications.models import NotificationDelivery
 from pyracast.plants.models import Plant
+from pyracast.plants.past_start import record_first_day
 from tests.support.api import verified_admin
 from tests.support.domain import NOW, System
 from tests.support.job_states import await_official_schedule_publication
@@ -341,6 +342,7 @@ def test_a_due_return_observes_its_cutoff_at_claim(
     else:
         provider.error = REFUSAL
         cutoff = datetime.combine(day + 366 * DAY, time.min, TIMEZONE)
+        assert record_first_day(system.admin, cutoff.date(), expected=0)
         status, reason = EpiasJobStatus.FAILED, EpiasJobError.PROVIDER_FAILURE
     assert not _run(job)
     _returns_at(job, 1, NOW + HOUR)

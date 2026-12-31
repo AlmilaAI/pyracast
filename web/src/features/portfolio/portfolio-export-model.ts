@@ -1,3 +1,4 @@
+import { firstShownDay } from "@/features/forecast/date-bounds";
 import { apiUrl } from "@/lib/api/client";
 import { ApiError, errorFromResponse } from "@/lib/api/errors";
 import { prepared, sendDownload } from "@/lib/api/lane";
@@ -14,7 +15,6 @@ export const FEED_BASIC_USERNAME = "pyracast";
 export const MAX_TOKEN_NAME_LENGTH = 80;
 export const MAX_ACTIVE_TOKENS = 10;
 
-const MIN_OFFSET_DAYS = -366;
 const MAX_OFFSET_DAYS = 2;
 const CSV_MIME = "text/csv";
 const ISO_DAY = /^\d{4}-\d{2}-\d{2}$/;
@@ -48,7 +48,7 @@ export function portfolioDateBounds(now: Date = new Date()): DateBounds {
     return {
         today,
         tomorrow: shiftDay(today, 1),
-        min: shiftDay(today, MIN_OFFSET_DAYS),
+        min: firstShownDay(today),
         max: shiftDay(today, MAX_OFFSET_DAYS),
     };
 }

@@ -14,7 +14,7 @@ from enum import StrEnum
 from functools import cached_property
 from hashlib import blake2b
 from threading import Lock
-from typing import Any
+from typing import Any, cast
 
 import numpy as np
 from django.db import DatabaseError, connection, connections
@@ -43,7 +43,7 @@ from pyracast.openmeteo.public_store.child import NOT_READY
 from pyracast.openmeteo.series import HOUR, Model, Point, Variable, stamp
 
 from .damaged_runs import EMPTIED
-from .models import CentreRun
+from .models import CentreRun, CentreRunState, CountryRun
 from .runs import (
     CENTRE_SOURCES,
     DAY,
@@ -125,7 +125,15 @@ def row_versions(source: Source, first: date, until: date) -> RowVersions:
     return {day: frozenset(versions) for day, versions in held.items()}
 
 
-def _target_condition(last: date, *, include_bid: bool, include_today: bool) -> Q:
+def _target_condition(
+    last: date,
+    *,
+    include_bid: bool,
+    include_today: bool,
+    published_before: datetime | None = None,
+) -> Q:
+    if published_before is not None:
+        return Q(day=last, published_at__lt=published_before)
     if include_today:
         return Q(day=last)
     if include_bid:
@@ -141,6 +149,7 @@ def runs_by_day(
     *,
     include_bid: bool = False,
     include_today: bool = False,
+    published_before: datetime | None = None,
     place: Point | None = None,
     missing: set[date] | None = None,
     shared: bool = True,
@@ -148,9 +157,15 @@ def runs_by_day(
     """The newest available run for each day, checking the target point when supplied.
     The days before the last keep the run of their own morning, as the
     corrections learnt them; later WeatherNext runs are only read for the target
-    day when explicitly requested and never enter history."""
-    target = _target_condition(last, include_bid=include_bid, include_today=include_today)
-    history = CAME_IN_TIME & ~_AFTER_MORNING
+    day when explicitly requested and never enter history. `published_before`, the closing
+    of a market decision, is the whole rule of a target that names one."""
+    target = _target_condition(
+        last,
+        include_bid=include_bid,
+        include_today=include_today,
+        published_before=published_before,
+    )
+    history = Q(day__lt=last) & CAME_IN_TIME & ~_AFTER_MORNING
     held = versioned_runs().filter(
         ~EMPTIED,
         target | history,
@@ -189,6 +204,34 @@ def held_since(source: Source, last: date, place: Point) -> dict[date, datetime]
     # The earliest of a day is the last to be put in.
     newest_first = runs.defer("content").order_by("-read_at")
     return {run.day: run.read_at for run in newest_first if covers(run, place)}
+
+
+def recorded_publications(
+    first: datetime, until: datetime
+) -> dict[tuple[Source, datetime], datetime]:
+    """When each hosted run that began in the span was published, where that was recorded: by its
+    centre or, at the latest, when we first saw it. A file that is `GAP_AFTER` younger than its
+    run was written again."""
+    began = Q(starts_at__gte=first, starts_at__lt=until)
+    published = began & Q(published_at__lt=F("starts_at") + GAP_AFTER)
+    centre = CountryRun.objects.filter(published, content__isnull=False)
+    german = CentreRun.objects.filter(published, source=Source.ICON)
+    seen = CentreRunState.objects.filter(
+        began,
+        source__in=(Source.ICON, *HOSTED_SOURCES),
+        first_seen_at__lt=F("starts_at") + GAP_AFTER,
+    )
+    columns = "source", "starts_at", "published_at"
+    rows = centre.values_list(*columns).union(
+        german.values_list(*columns),
+        seen.values_list("source", "starts_at", "first_seen_at"),
+        all=True,
+    )
+    known: dict[tuple[Source, datetime], datetime] = {}
+    for source, starts_at, at in rows:
+        run, moment = (Source(source), starts_at), cast(datetime, at)
+        known[run] = min(moment, known.get(run, moment))
+    return known
 
 
 type Cycle = tuple[Source, int]
@@ -1170,9 +1213,15 @@ def refresh_point_target(
     *,
     include_bid: bool = False,
     include_today: bool = False,
+    published_before: datetime | None = None,
     missing: set[date] | None = None,
 ) -> CentreRun | None:
-    target = _target_condition(last, include_bid=include_bid, include_today=include_today)
+    target = _target_condition(
+        last,
+        include_bid=include_bid,
+        include_today=include_today,
+        published_before=published_before,
+    )
     candidates = (
         versioned_runs()
         .filter(

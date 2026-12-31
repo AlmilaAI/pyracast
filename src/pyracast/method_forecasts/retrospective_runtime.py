@@ -36,6 +36,7 @@ from pyracast.plants.models import (
     PlantConfiguration,
     PlantMethodFacts,
 )
+from pyracast.plants.past_start import first_past_day
 from pyracast.provider_retry import next_retry_at
 from pyracast.regions.models import RegionStatus
 from pyracast.stored_data import DamagedStoredDataError
@@ -50,7 +51,7 @@ from .background_admission import (
     may_start,
 )
 from .gate import horizons
-from .inputs import SharedWork, WeatherSite, prepare, valid_site_facts_queryset
+from .inputs import SharedWork, WeatherSite, closing_at, prepare, valid_site_facts_queryset
 from .models import (
     RequestOrigin,
     RequestStatus,
@@ -157,7 +158,10 @@ def compute_retrospective(
     known_by: datetime,
     elapsed: Callable[[], float],
     shared: SharedWork | None = None,
+    *,
+    weather_until: datetime | None = None,
 ) -> RetrospectiveResult:
+    """`weather_until` is the market closing that the day is calculated for, itself too late."""
     chosen = past_configuration(plant, facts, capacity, slot_at, known_by)
     if isinstance(chosen, MethodIssueStatus):
         return RetrospectiveResult([], None, chosen)
@@ -172,7 +176,13 @@ def compute_retrospective(
     day = horizons(slot_at, plant.region.timezone)[0]
     try:
         prepared = prepare(
-            site, known_by, {}, meter_known_by=known_by, target_days=(day,), shared=shared
+            site,
+            known_by,
+            {},
+            meter_known_by=known_by,
+            target_days=(day,),
+            closing=None if weather_until is None else closing_at(weather_until),
+            shared=shared,
         )
     except ValueError as error:
         log_failure(logger, "method_inputs_failed", error, plant_id=plant.pk)
@@ -332,6 +342,9 @@ def _stop_before_lease(unit: RetrospectiveUnit, now: datetime, forget_mails: For
     if unit.replaces_issue_id is None:
         assessment = present = _present(unit)
         stop = _day_was_filled(present)
+        if stop is None and unit.target_date < first_past_day():
+            # The first day moved later. No refusal is kept, so the day counts again if it returns.
+            stop = UnitOutcome.NOT_COMPUTED, RetrospectiveRefusalReason.SUPERSEDED_INPUTS
     else:
         assessment = _replacement(unit, now)
         stop = replacement_stop(unit, assessment)

@@ -35,8 +35,8 @@ ahead; rounds of the day renew them.
 4. **First forecast (`first_rounds.py`):** a plant begins at approval or its last return from
    pause or trash (`regions/review.py`); nothing issued, queued or counted before holds. Without a
    morning forecast since, any round makes one, after others' bids: today while light
-   remains and two days after. It waits for enough readings, at most an hour for past weather, and
-   retries a refusal once either changed.
+   remains and two days after. It waits for enough readings, an hour at most for its last year's
+   weather, and retries refusals once either changed.
 5. **Selection** differs for [Comparison](forecast-and-comparison.md) and
    [mail](forecast-email.md). `of_the_morning` governs retention and missing-tomorrow alarms.
 6. **Sales** (`kgup_reads.py`) freeze the latest compatible paid D−1 live round of any

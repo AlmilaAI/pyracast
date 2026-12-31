@@ -32,13 +32,14 @@ from pyracast.plants.method_outlook import (
     result_to_act_on,
 )
 from pyracast.plants.models import MethodIssueOrigin, MethodIssueStatus, Plant
+from pyracast.plants.past_start import first_shown_day
 from pyracast.plants.production import plant_today
 from pyracast.plants.regime import with_latest_regime
 from pyracast.regions.delivery import forecasts_off_since, last_shown_day
 from pyracast.regions.models import Region, active_region
 from pyracast.stored_data import DamagedStoredDataError, log_fault, stored_data
 
-FORECAST_DAYS = range(-366, 3)
+FORECAST_DAYS_AHEAD = timedelta(days=2)
 UPDATE_LATE_AFTER = timedelta(seconds=60)
 NO_FORECAST_UPDATE: dict[str, object] = {
     "state": "none",
@@ -58,6 +59,10 @@ class PendingCallsReader(Protocol):
         *,
         target_dates: Iterable[date] | None = None,
     ) -> Collection[tuple[datetime, datetime, str]]: ...
+
+
+def has_forecasts(day: date, today: date) -> bool:
+    return first_shown_day(today) <= day <= today + FORECAST_DAYS_AHEAD
 
 
 def pending_for(
@@ -199,7 +204,7 @@ def plant_outlook(
         if resolution_minutes is not None:
             require_resolution(resolution_minutes)
         requested = plant_forecast_interval(plant, resolution_minutes)
-        if (target_date - today).days not in FORECAST_DAYS:
+        if not has_forecasts(target_date, today):
             raise DomainError(ErrorCode.DATE_OUT_OF_RANGE)
         shown_through = last_shown_day(region, now)
         if shown_through is not None and target_date > shown_through:

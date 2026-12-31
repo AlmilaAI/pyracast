@@ -61,6 +61,7 @@ from pyracast.plants.models import (
     StorageCoupling,
 )
 from pyracast.plants.parameters import declaration
+from pyracast.plants.past_start import earliest_learning_start
 from pyracast.plants.regime import plant_regime, with_latest_regime
 from pyracast.plants.registration_rules import BuiltRegistration
 from pyracast.regions.models import RegionStatus
@@ -698,6 +699,8 @@ def _readiness_states(
     )
     states: dict[int, PlantReadinessInput] = {}
     windows: dict[int, MeterEvidenceWindow] = {}
+    # A plant's own facts bound its evidence closer.
+    learning = earliest_learning_start()
     for plant in annotated:
         pk = plant.pk
         record = declaration(plant)
@@ -730,7 +733,7 @@ def _readiness_states(
         ):
             continue
         first = max(
-            today - ANNUAL_WINDOW,
+            min(today - ANNUAL_WINDOW, learning),
             record.production_start,
             rows[0].first_day,
             plant.history_start or rows[0].first_day,

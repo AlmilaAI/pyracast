@@ -1100,6 +1100,16 @@ class WithdrawalIssueImpact(models.Model):
         )
 
 
+class PastDaysStart(models.Model):
+    """The latest row holds for all plants, the ones before it are its history."""
+
+    first_day = models.DateField()
+    recorded_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="+"
+    )
+    recorded_at = models.DateTimeField()
+
+
 class PlantMethodFacts(models.Model):
     site_location_change = models.ForeignKey(
         "regions.RegionLocationChangeRequest",
