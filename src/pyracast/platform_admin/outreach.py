@@ -1401,7 +1401,7 @@ def _refusals_response(
         late = last_day is not None and last_day < timezone.localdate()
         return RefusalRow(refusal, opened or shown, last_day, late)
 
-    rows = MailRefusal.objects.select_related("recipient")
+    rows = MailRefusal.objects.select_related("recipient", "entered_by")
     done = Paginator(rows.exclude(TO_ENTER).order_by("-refused_at", "-pk"), PAGE_SIZE)
     page = done.get_page(request.GET.get("page"))
     firm = _refusing_firm(request)

@@ -80,7 +80,7 @@ function Question({ token }: { token: string }) {
         });
         setState({
             status: "stopped",
-            address: shown,
+            address: answer.addresses[0] ?? shown,
             day: answer.refused_on,
             pressed: true,
         });

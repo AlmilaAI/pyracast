@@ -6,6 +6,8 @@ import { answer, mockApi } from "./support/workspace";
 const PAGE = "/app/stop-emails/#token=reader-secret";
 const QUESTION = "No more commercial emails?";
 const PRESS = "Do not send them again";
+const stopped = (address: string) =>
+    `Done. We will no longer send commercial emails to ${address}.`;
 
 type Answer = { addresses: string[]; refused_on: string | null };
 
@@ -46,11 +48,10 @@ test("a mail to one address stops with one press, and opening the page sends not
     );
     expect(pressed).toEqual([]);
     await main.getByRole("button", { name: PRESS }).click();
-    await expect(
-        main.getByRole("heading", {
-            name: "Done. We will no longer send commercial emails to in…@ornek.example.",
-        }),
-    ).toBeFocused();
+    await expect(main.getByRole("heading")).toHaveText(
+        stopped("in…@ornek.example"),
+    );
+    await expect(main.getByRole("heading")).toBeFocused();
     await expect(main).toContainText(
         "Your forecast, report and account emails continue.",
     );
@@ -67,16 +68,17 @@ test("a second visit shows the first day and still takes another address", async
         refused_on: "2026-12-28",
     });
     const main = page.getByRole("main");
-    await expect(
-        main.getByRole("heading", { name: /^Done\..*in…@ornek\.example\.$/ }),
-    ).toBeVisible();
+    await expect(main.getByRole("heading")).toHaveText(
+        stopped("in…@ornek.example"),
+    );
     await expect(main).toContainText("You asked on 28 December 2026");
     await main.getByText("It came to another address of mine").click();
     await main.getByLabel("Your email address").fill("gizli@ornek.example");
     await main.getByRole("button", { name: PRESS }).click();
-    await expect(
-        main.getByRole("heading", { name: /gizli@ornek\.example\.$/ }),
-    ).toBeFocused();
+    await expect(main.getByRole("heading")).toHaveText(
+        stopped("gizli@ornek.example"),
+    );
+    await expect(main.getByRole("heading")).toBeFocused();
     // Whether the typed address stood on the mail, or was refused before, stays unsaid.
     await expect(main).not.toContainText("You asked on");
     expect(pressed).toEqual([
@@ -101,9 +103,9 @@ test("a mail to several asks which address and sends nothing without one", async
     expect(pressed).toEqual([]);
     await main.getByRole("radio", { name: "me…@ornek.example" }).check();
     await main.getByRole("button", { name: PRESS }).click();
-    await expect(
-        main.getByRole("heading", { name: /me…@ornek\.example\.$/ }),
-    ).toBeVisible();
+    await expect(main.getByRole("heading")).toHaveText(
+        stopped("me…@ornek.example"),
+    );
     expect(pressed).toEqual([{ token: "reader-secret", choice: 1 }]);
 });
 
@@ -117,9 +119,9 @@ test("a mail without a visible recipient asks for the address at once", async ({
     const main = page.getByRole("main");
     await main.getByLabel("Your email address").fill("gizli@ornek.example");
     await main.getByRole("button", { name: PRESS }).click();
-    await expect(
-        main.getByRole("heading", { name: /gizli@ornek\.example\.$/ }),
-    ).toBeVisible();
+    await expect(main.getByRole("heading")).toHaveText(
+        stopped("gizli@ornek.example"),
+    );
     expect(pressed).toEqual([
         { token: "reader-secret", address: "gizli@ornek.example" },
     ]);
