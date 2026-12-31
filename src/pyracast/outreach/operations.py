@@ -5,7 +5,7 @@ import hashlib
 import uuid
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
-from datetime import date, datetime, time, timedelta
+from datetime import datetime, timedelta
 from typing import Literal
 
 from django.contrib.admin.models import ADDITION, CHANGE, DELETION, LogEntry
@@ -49,6 +49,7 @@ from pyracast.outreach.people import (
     ROLE_ORDER,
     Addressee,
     Firm,
+    firm_name_of,
     firm_of,
     has_company_to,
     own_address,
@@ -68,7 +69,7 @@ from pyracast.outreach.queue import (
 )
 from pyracast.outreach.refusals import (
     lock_addresses,
-    record_register_refusal,
+    record_refusals,
     record_told_refusals,
 )
 from pyracast.outreach.shared_text import refuse_names_of_one
@@ -782,13 +783,16 @@ def record_outcome(
     *,
     refused_ids: Collection[int] = (),
     refused_by: RefusalSource = RefusalSource.TOLD,
+    refused_at: datetime | None = None,
 ) -> None:
     operator = _operator(access)
     mail = OutreachMail.objects.select_for_update().get(
         pk=mail_id, copy_of=None, status__in=TRANSMITTED
     )
     if outcome == OutreachOutcome.NO_MORE_MAIL:
-        record_told_refusals(mail, refused_ids, timezone.now(), operator.pk, refused_by)
+        record_told_refusals(
+            mail, refused_ids, refused_at or timezone.now(), operator.pk, refused_by
+        )
     else:
         mail.outcome = outcome or ""
     mail.note = note
@@ -809,12 +813,8 @@ def record_note(access: Platform, mail_id: int, note: str) -> None:
 
 def _refusal_as_shown(refusal_id: int, refused_at: datetime) -> MailRefusal:
     """Locked against a transmission and a new refusal of the same address."""
-    lock_addresses([MailRefusal.objects.select_related("recipient").get(pk=refusal_id).address])
-    refusal = (
-        MailRefusal.objects.select_for_update(of=("self",))
-        .select_related("recipient__mail")
-        .get(pk=refusal_id)
-    )
+    lock_addresses([MailRefusal.objects.get(pk=refusal_id).address])
+    refusal = MailRefusal.objects.select_for_update().get(pk=refusal_id)
     if refusal.refused_at != refused_at:
         raise _refusal_changed()
     return refusal
@@ -841,23 +841,33 @@ def enter_refusal(access: Platform, refusal_id: int, *, refused_at: datetime) ->
 
 
 @transaction.atomic
-def add_register_refusal(access: Platform, address: str, refused_on: date, note: str) -> None:
-    """An address that refuses us in İYS gets no mail, from any firm."""
+def add_refusals(
+    access: Platform,
+    addresses: Collection[str],
+    source: RefusalSource,
+    refused_at: datetime,
+    note: str,
+    *,
+    firm: Firm | None = None,
+) -> None:
+    """A no that answers no mail of ours: of one address, or of every address of a firm."""
     operator = _operator(access)
-    if refused_on > departure.local(timezone.now()).date():
-        raise DomainError(
-            ErrorCode.INVALID_REQUEST, _("This day has not come yet."), field="refused_on"
-        )
-    address = plain_address(address.strip().lower())
-    refused_at = datetime.combine(refused_on, time(), departure.ZONE)
-    refusal = record_register_refusal(address, refused_at, one_line(note)[:300], operator.pk)
-    if refusal is None:
+    cleaned = {plain_address(address.strip().lower()) for address in addresses}
+    refusals = record_refusals(
+        cleaned,
+        source,
+        refused_at,
+        firm_name=firm.name if firm else firm_name_of(min(cleaned)),
+        recorded_by=operator.pk,
+        note=one_line(note)[:300],
+    )
+    if not refusals:
         raise DomainError(
             ErrorCode.INVALID_REQUEST,
-            _("%(address)s is already on this list.") % {"address": address},
-            field="address",
+            _("%(address)s is already on this list.") % {"address": ", ".join(sorted(cleaned))},
         )
-    _log(operator, refusal, ADDITION, "Recorded a refusal seen in the consent register.")
+    for refusal in refusals:
+        _log(operator, refusal, ADDITION, "Recorded a refusal.")
 
 
 @transaction.atomic

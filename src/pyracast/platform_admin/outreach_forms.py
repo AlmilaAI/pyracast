@@ -1,8 +1,10 @@
 from collections.abc import Sequence
-from typing import Any
+from datetime import datetime
+from typing import Any, cast
 
 from django import forms
 from django.core.exceptions import ValidationError
+from django.utils import timezone
 from django.utils.translation import gettext as _
 from django.utils.translation import gettext_lazy
 
@@ -52,13 +54,56 @@ class EnteredForm(forms.Form):
     refused_at = forms.DateTimeField(widget=forms.HiddenInput)
 
 
-class RegisterRefusalForm(forms.Form):
+class SaidAtField(forms.DateTimeField):
+    """When they said it, in the console's time: İYS wants the day and the hour."""
+
+    def __init__(self, **kwargs: Any) -> None:
+        super().__init__(
+            label=gettext_lazy("When did they say so?"),
+            initial=timezone.now,
+            widget=forms.DateTimeInput(format="%Y-%m-%dT%H:%M", attrs={"type": "datetime-local"}),
+            **kwargs,
+        )
+
+    def validate(self, value: datetime | None) -> None:
+        super().validate(value)
+        if value is not None and value > timezone.now():
+            raise ValidationError(_("This time has not come yet."))
+
+
+TOLD_BY = (
+    (RefusalSource.REPLY, gettext_lazy("By reply")),
+    (RefusalSource.PHONE, gettext_lazy("By phone")),
+)
+
+
+class RefusalForm(forms.Form):
+    """One typed address, or the known addresses of a firm that wants no mail at all."""
+
     address = forms.EmailField(max_length=254, label=gettext_lazy("Email address"))
-    refused_on = forms.DateField(
-        label=gettext_lazy("Day of the refusal"),
-        widget=forms.DateInput(format="%Y-%m-%d", attrs={"type": "date"}),
+    addresses = forms.MultipleChoiceField(
+        widget=forms.CheckboxSelectMultiple, label=gettext_lazy("Which addresses?")
     )
+    source = forms.ChoiceField(
+        choices=(*TOLD_BY, (RefusalSource.REGISTER, gettext_lazy("Seen in İYS"))),
+        widget=forms.RadioSelect,
+        label=gettext_lazy("How did they say so?"),
+    )
+    refused_at = SaidAtField()
     note = LineField(max_length=300, required=False, label=gettext_lazy("Note"))
+
+    def __init__(self, *args: Any, known: Sequence[str] = (), **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        if known:
+            del self.fields["address"]
+            field = cast(forms.MultipleChoiceField, self.fields["addresses"])
+            field.choices, field.initial = [(address, address) for address in known], known
+        else:
+            del self.fields["addresses"]
+
+    def chosen(self) -> list[str]:
+        data = self.cleaned_data
+        return data["addresses"] if "addresses" in data else [data["address"]]
 
 
 class TextForm(forms.Form):
@@ -111,13 +156,11 @@ class ToldRefusalForm(forms.Form):
     )
     refused_by = forms.ChoiceField(
         required=False,
-        choices=(
-            (RefusalSource.REPLY, gettext_lazy("By reply")),
-            (RefusalSource.PHONE, gettext_lazy("By phone")),
-        ),
+        choices=TOLD_BY,
         widget=forms.RadioSelect,
         label=gettext_lazy("How did they say so?"),
     )
+    refused_at = SaidAtField(required=False)
 
     def offer_refusals(
         self,

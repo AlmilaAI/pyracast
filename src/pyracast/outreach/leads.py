@@ -1,13 +1,14 @@
 """Which companies are worth a telephone call: at their plant we were closer than its own plan."""
 
 from django.db.models import OuterRef, Q, QuerySet, Subquery
-from django.db.models.functions import Coalesce, Lower
+from django.db.models.functions import Lower
 
-from pyracast.accounts.models import Tenant
+from pyracast.accounts.models import Membership, Tenant
 from pyracast.outreach.comparisons import every_comparable_plant
 from pyracast.outreach.figures import Figures, Period
 from pyracast.outreach.models import (
     TRANSMITTED,
+    Contact,
     MailRefusal,
     Offer,
     OfferState,
@@ -32,21 +33,22 @@ def companies_that_said_no() -> QuerySet[Tenant]:
     answered = Offer.objects.filter(mail__tenant=OuterRef("pk")).exclude(
         state__in=(OfferState.DRAFT, OfferState.UNDELIVERED)
     )
-    active = MailRefusal.objects.filter(withdrawn_at__isnull=True)
-    refusals = active.filter(recipient__mail__tenant__isnull=False).values(
-        "recipient__mail__tenant"
-    )
-    shared = (
+    refused = MailRefusal.objects.filter(withdrawn_at__isnull=True).values("address")
+    written = (
         OutreachRecipient.objects.alias(address_key=Lower("address"))
         .filter(
-            address_key__in=active.annotate(
-                address_key=Lower(Coalesce("recipient__address", "register_address"))
-            ).values("address_key"),
+            address_key__in=refused,
             mail__tenant__isnull=False,
             mail__copy_of__isnull=True,
             mail__status__in=TRANSMITTED,
         )
         .values("mail__tenant")
+    )
+    contacts = Contact.objects.alias(address_key=Lower("address")).filter(
+        address_key__in=refused, tenant__isnull=False
+    )
+    members = Membership.objects.alias(address_key=Lower("user__email")).filter(
+        address_key__in=refused
     )
     refusing = OutreachMail.objects.filter(
         tenant__isnull=False, outcome=OutreachOutcome.NO_MORE_MAIL
@@ -54,8 +56,9 @@ def companies_that_said_no() -> QuerySet[Tenant]:
     return Tenant.objects.alias(
         last_offer=Subquery(answered.order_by("-issued_on", "-pk").values("state")[:1])
     ).filter(
-        Q(pk__in=refusals)
-        | Q(pk__in=shared)
+        Q(pk__in=written)
+        | Q(pk__in=contacts.values("tenant"))
+        | Q(pk__in=members.values("tenant"))
         | Q(pk__in=refusing)
         | Q(last_offer=OfferState.DECLINED)
     )

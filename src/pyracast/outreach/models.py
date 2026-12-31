@@ -598,7 +598,9 @@ class OfferCounter(models.Model):
 
 
 class RefusalSource(models.TextChoices):
+    # The button of the mail, or an address its reader typed on the page behind it.
     LINK = "link"
+    TYPED = "typed"
     REPLY = "reply"
     PHONE = "phone"
     # Before the console asked how.
@@ -611,12 +613,13 @@ class MailRefusal(models.Model):
     """An address that gets none of these mails again, from any firm; the forecast goes on."""
 
     address_digest = models.CharField(max_length=64, unique=True)
-    # Only a refusal seen in İYS follows from no mail; it carries its address itself.
+    address = models.EmailField(max_length=254, db_default="")
+    firm_name = models.CharField(max_length=200, blank=True, default="", db_default="")
+    # The mail it answered, where one is known.
     recipient = models.ForeignKey(
         OutreachRecipient, on_delete=models.PROTECT, null=True, related_name="refusals"
     )
-    register_address = models.EmailField(max_length=254, blank=True, default="", db_default="")
-    register_note = models.CharField(max_length=300, blank=True, default="", db_default="")
+    note = models.CharField(max_length=300, blank=True, default="", db_default="")
     source = models.CharField(max_length=8, choices=RefusalSource)
     recorded_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, null=True)
     refused_at = models.DateTimeField()
@@ -634,17 +637,7 @@ class MailRefusal(models.Model):
     class Meta:
         constraints = (
             choices_check("source", RefusalSource),
-            models.CheckConstraint(
-                condition=(
-                    Q(source=RefusalSource.REGISTER, recipient__isnull=True)
-                    & ~Q(register_address="")
-                )
-                | (
-                    ~Q(source=RefusalSource.REGISTER)
-                    & Q(recipient__isnull=False, register_address="", register_note="")
-                ),
-                name="%(class)s_origin_chk",
-            ),
+            models.CheckConstraint(condition=~Q(address=""), name="%(class)s_address_chk"),
             models.CheckConstraint(
                 condition=Q(entered_at__isnull=True, entered_by__isnull=True)
                 | (
@@ -667,10 +660,6 @@ class MailRefusal(models.Model):
 
     def __str__(self) -> str:
         return f"Mail refusal {self.pk}"
-
-    @property
-    def address(self) -> str:
-        return self.recipient.address if self.recipient else self.register_address
 
     @property
     def to_enter(self) -> bool:

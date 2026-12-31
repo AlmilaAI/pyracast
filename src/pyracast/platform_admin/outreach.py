@@ -2,7 +2,7 @@ import re
 import uuid
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import astuple, dataclass
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from functools import partial, update_wrapper
 from itertools import chain
 from typing import TYPE_CHECKING, Any, cast
@@ -12,7 +12,6 @@ from django.contrib import messages
 from django.contrib.auth.models import User
 from django.core.exceptions import ValidationError
 from django.core.paginator import Paginator
-from django.db.models import BooleanField, ExpressionWrapper
 from django.http import Http404, HttpRequest, HttpResponse
 from django.shortcuts import get_object_or_404, redirect
 from django.urls import reverse
@@ -44,6 +43,7 @@ from pyracast.outreach.models import (
     OutreachRecipient,
     OutreachStatus,
     RecipientRole,
+    RefusalSource,
     SenderDetails,
 )
 from pyracast.outreach.people import (
@@ -56,6 +56,7 @@ from pyracast.outreach.people import (
     find_firms,
     firm_of,
     has_company_to,
+    known_addresses,
     offered,
     one_mail_each,
     outsiders,
@@ -89,8 +90,8 @@ from pyracast.platform_admin.outreach_forms import (
     EnteredForm,
     FirmForm,
     OutcomeForm,
+    RefusalForm,
     RefusalWithdrawalForm,
-    RegisterRefusalForm,
     SeenForm,
     SenderForm,
     SendForm,
@@ -1256,6 +1257,7 @@ def mail_page(request: HttpRequest, mail_id: int, *, site: PlatformAdminSite) ->
             form.cleaned_data["note"],
             refused_ids=form.refused_ids(),
             refused_by=form.refusal_source(),
+            refused_at=form.cleaned_data["refused_at"],
         )
         messages.success(request, _("Saved."))
         return redirect("admin:workspace_email", mail_id=mail.pk)
@@ -1376,54 +1378,70 @@ def sender_page(request: HttpRequest, *, site: PlatformAdminSite) -> HttpRespons
     )
 
 
+@dataclass(frozen=True)
+class RefusalRow:
+    refusal: MailRefusal
+    withdrawal: RefusalWithdrawalForm
+    last_day: date | None = None
+    late: bool = False
+
+
 def _refusals_response(
     request: HttpRequest,
     *,
     site: PlatformAdminSite,
     failed_id: int | None = None,
-    failed_form: RefusalWithdrawalForm | None = None,
-    add_form: RegisterRefusalForm | None = None,
+    failed: RefusalWithdrawalForm | None = None,
+    add_form: RefusalForm | None = None,
 ) -> HttpResponse:
-    waiting_first = ExpressionWrapper(TO_ENTER, BooleanField()).desc()
-    rows = MailRefusal.objects.select_related("recipient__mail").order_by(
-        waiting_first, "-refused_at", "-pk"
-    )
-    page = Paginator(rows, PAGE_SIZE).get_page(request.GET.get("page"))
-    shown = [
-        (
-            refusal,
-            last_day_to_enter(refusal.refused_at) if refusal.to_enter else None,
-            failed_form
-            if refusal.pk == failed_id
-            else RefusalWithdrawalForm(initial={"refused_at": refusal.refused_at.isoformat()}),
-            refusal.pk == failed_id,
-        )
-        for refusal in page
-    ]
+    def row(refusal: MailRefusal) -> RefusalRow:
+        opened = failed if refusal.pk == failed_id else None
+        shown = RefusalWithdrawalForm(initial={"refused_at": refusal.refused_at.isoformat()})
+        last_day = last_day_to_enter(refusal.refused_at) if refusal.to_enter else None
+        late = last_day is not None and last_day < timezone.localdate()
+        return RefusalRow(refusal, opened or shown, last_day, late)
+
+    rows = MailRefusal.objects.select_related("recipient")
+    done = Paginator(rows.exclude(TO_ENTER).order_by("-refused_at", "-pk"), PAGE_SIZE)
+    page = done.get_page(request.GET.get("page"))
+    firm = _refusing_firm(request)
     return site.workspace_response(
         request,
         SECTION,
         _("People who want no emails"),
         {
+            # The oldest has the nearest last day.
+            "waiting": [row(refusal) for refusal in rows.filter(TO_ENTER).order_by("refused_at")],
             "page_obj": page,
-            "refusals": shown,
-            "add_form": add_form
-            or RegisterRefusalForm(initial={"refused_on": departure.local(timezone.now()).date()}),
+            "done": [row(refusal) for refusal in page],
+            "done_open": "page" in request.GET or failed is not None,
+            "firm": firm,
+            "firm_query": firm_query(firm) if firm else "",
+            "add_form": add_form or RefusalForm(known=known_addresses(firm) if firm else ()),
         },
-        status=400 if failed_form or add_form else 200,
+        status=400 if failed or add_form else 200,
         template="email_refusals",
     )
 
 
+def _refusing_firm(request: HttpRequest) -> Firm | None:
+    return next(iter(_asked_firms(request)), None)
+
+
 @require_http_methods(["GET", "POST"])
 def refusals(request: HttpRequest, *, site: PlatformAdminSite) -> HttpResponse:
-    """The list; a POST adds an address that refuses us in İYS."""
+    """The list; a POST adds one address, or those of the firm in the address of the page."""
     if request.method == "GET":
         return _refusals_response(request, site=site)
-    form = RegisterRefusalForm(request.POST)
+    firm = _refusing_firm(request)
+    form = RefusalForm(request.POST, known=known_addresses(firm) if firm else ())
 
     def add() -> HttpResponse:
-        operations.add_register_refusal(_platform(request), **form.cleaned_data)
+        data = form.cleaned_data
+        source = RefusalSource(data["source"])
+        operations.add_refusals(
+            _platform(request), form.chosen(), source, data["refused_at"], data["note"], firm=firm
+        )
         messages.success(request, _("Saved."))
         return redirect("admin:workspace_email_refusals")
 
@@ -1465,7 +1483,7 @@ def withdraw_refusal(
 
     if response := submitted(request, form, withdraw):
         return response
-    return _refusals_response(request, site=site, failed_id=refusal_id, failed_form=form)
+    return _refusals_response(request, site=site, failed_id=refusal_id, failed=form)
 
 
 def _guarded(view: Callable[..., HttpResponse], site: PlatformAdminSite) -> Any:

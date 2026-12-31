@@ -430,6 +430,26 @@ def offered(firm: Firm) -> OfferedPeople:
     return OfferedPeople(members, forecast, contacts, own_people(firm))
 
 
+def known_addresses(firm: Firm) -> list[str]:
+    """Every address of the firm we could write to or wrote to before."""
+    people = offered(firm)
+    written = OutreachRecipient.objects.filter(mail__in=firm.mails())
+    known = {person.address for person in (*people.team, *people.forecast, *people.contacts)}
+    known |= {address.lower() for address in written.values_list("address", flat=True)}
+    return sorted(known - own_addresses(known))
+
+
+def firm_name_of(address: str) -> str:
+    """The firm we know the address from, if any."""
+    written = OutreachRecipient.objects.filter(address__iexact=address, mail__copy_of=None)
+    if name := written.order_by("-pk").values_list("mail__firm_name", flat=True).first():
+        return name
+    if contact := Contact.objects.select_related("tenant").filter(address__iexact=address).first():
+        return contact.tenant.name if contact.tenant else contact.firm_name
+    member = Membership.objects.filter(active_workspace("tenant__"), user__email__iexact=address)
+    return member.values_list("tenant__name", flat=True).first() or ""
+
+
 def default_selection(firm: Firm) -> dict[str, RecipientRole]:
     """Start with the still-reachable unrefused people and roles of the last committed mail to
     this company; if none remain in To, fall back to its unrefused workspace administrators."""

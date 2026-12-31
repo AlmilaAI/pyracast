@@ -3,14 +3,42 @@ from typing import Any, ClassVar
 import django.db.models.deletion
 from django.conf import settings
 from django.db import migrations, models
+from django.db.backends.base.schema import BaseDatabaseSchemaEditor
+from django.db.migrations.state import StateApps
+from django.db.models.functions import Lower
 
 SOURCES = (
     ("link", "Link"),
+    ("typed", "Typed"),
     ("reply", "Reply"),
     ("phone", "Phone"),
     ("told", "Told"),
     ("register", "Register"),
 )
+
+
+def copy_from_the_mail(apps: StateApps, schema_editor: BaseDatabaseSchemaEditor) -> None:
+    """A refusal keeps its own address and firm from now on."""
+    recipients = apps.get_model("outreach", "OutreachRecipient").objects.using(
+        schema_editor.connection.alias
+    )
+    of_the_refusal = recipients.filter(pk=models.OuterRef("recipient_id"))
+    refusals = apps.get_model("outreach", "MailRefusal").objects.using(
+        schema_editor.connection.alias
+    )
+    refusals.update(
+        address=models.Subquery(of_the_refusal.values(key=Lower("address"))),
+        firm_name=models.Subquery(of_the_refusal.values("mail__firm_name")),
+    )
+
+
+def name_the_way_as_before(apps: StateApps, schema_editor: BaseDatabaseSchemaEditor) -> None:
+    """Going back fails on a refusal that answers no mail rather than lose it."""
+    refusals = apps.get_model("outreach", "MailRefusal").objects.using(
+        schema_editor.connection.alias
+    )
+    refusals.filter(source="typed").update(source="link")
+    refusals.filter(source__in=("reply", "phone")).update(source="told")
 
 
 class Migration(migrations.Migration):
@@ -42,14 +70,20 @@ class Migration(migrations.Migration):
         ),
         migrations.AddField(
             model_name="mailrefusal",
-            name="register_address",
-            field=models.EmailField(blank=True, db_default="", default="", max_length=254),
+            name="address",
+            field=models.EmailField(db_default="", max_length=254),
         ),
         migrations.AddField(
             model_name="mailrefusal",
-            name="register_note",
+            name="firm_name",
+            field=models.CharField(blank=True, db_default="", default="", max_length=200),
+        ),
+        migrations.AddField(
+            model_name="mailrefusal",
+            name="note",
             field=models.CharField(blank=True, db_default="", default="", max_length=300),
         ),
+        migrations.RunPython(copy_from_the_mail, migrations.RunPython.noop),
         migrations.AlterField(
             model_name="mailrefusal",
             name="recipient",
@@ -76,15 +110,7 @@ class Migration(migrations.Migration):
         migrations.AddConstraint(
             model_name="mailrefusal",
             constraint=models.CheckConstraint(
-                condition=(
-                    models.Q(source="register", recipient__isnull=True)
-                    & ~models.Q(register_address="")
-                )
-                | (
-                    ~models.Q(source="register")
-                    & models.Q(recipient__isnull=False, register_address="", register_note="")
-                ),
-                name="mailrefusal_origin_chk",
+                condition=~models.Q(address=""), name="mailrefusal_address_chk"
             ),
         ),
         migrations.AddConstraint(
@@ -98,4 +124,5 @@ class Migration(migrations.Migration):
                 name="mailrefusal_entered_chk",
             ),
         ),
+        migrations.RunPython(migrations.RunPython.noop, name_the_way_as_before),
     ]

@@ -1,35 +1,19 @@
 {% extends "admin/workspace/base.html" %}
-{% load i18n %}
+{% load i18n l10n static %}
+{% block extrahead %}<script src="{% static 'pyracast/proof-copy.js' %}" defer></script>{% endblock %}
 {% block title %}{{ title }}{% endblock %}
 {% block heading %}{{ title }}{% endblock %}
 {% block backlink %}<a class="back-link" href="{% url 'admin:workspace_emails' %}">{% translate "Emails" %}</a>{% endblock %}
 {% block lead %}<p class="lead">{% translate "They still receive forecast emails." %}</p>{% endblock %}
-{% block content %}<section class="panel">
-  {% if refusals %}<ul class="rows">{% for refusal, enter_by, withdraw_form, open_form in refusals %}<li class="row"><div class="row-main">
-    {% if refusal.recipient %}<a class="row-title" href="{% url 'admin:workspace_email' refusal.recipient.mail_id %}">{{ refusal.address }}</a>{% else %}<p class="row-title-plain">{{ refusal.address }}</p>{% endif %}
-    <p class="row-meta">{% if refusal.recipient %}{{ refusal.recipient.mail.firm_name }} · {% endif %}{{ refusal.refused_at|date:"j M Y" }} · {% if refusal.source == "link" %}{% translate "with the link in the email" %}{% elif refusal.source == "reply" %}{% translate "by reply" %}{% elif refusal.source == "phone" %}{% translate "by phone" %}{% elif refusal.source == "register" %}{% translate "refused in İYS" %}{% else %}{% translate "told you" %}{% endif %}{% if refusal.register_note %} · {{ refusal.register_note }}{% endif %}</p>
-    {% if refusal.entered_at %}<p class="row-meta">{% blocktranslate with day=refusal.entered_at|date:"j M Y" %}Entered in İYS on {{ day }}{% endblocktranslate %}</p>{% endif %}
-    {% if refusal.withdrawn_at %}<p class="row-meta">{% blocktranslate with day=refusal.withdrawn_at|date:"j M Y" note=refusal.withdrawal_note %}Withdrawn on {{ day }}: {{ note }}{% endblocktranslate %}</p>
-    {% else %}<details class="disclosure"{% if open_form %} open{% endif %}><summary>{% translate "They asked us to write again" %}</summary>
-      <form method="post" class="form" action="{% url 'admin:workspace_email_refusal_withdraw' refusal.pk %}">{% csrf_token %}
-        {% if withdraw_form.errors %}<div class="notice notice--error" role="alert">{% include "admin/workspace/form_errors.html" with form=withdraw_form %}</div>{% endif %}
-        {{ withdraw_form.refused_at }}
-        {% include "admin/workspace/field.html" with field=withdraw_form.note %}
-        <div class="form-actions"><button type="submit" class="btn">{% translate "They asked us to write again" %}</button></div>
-      </form>
-    </details>{% endif %}</div>
-    {% if enter_by %}<form method="post" class="row-side form-actions" action="{% url 'admin:workspace_email_refusal_entered' refusal.pk %}">{% csrf_token %}
-      <input type="hidden" name="refused_at" value="{{ refusal.refused_at.isoformat }}">
-      <span class="row-meta">{% blocktranslate with day=enter_by|date:"j F Y" %}Enter it in İYS by {{ day }}.{% endblocktranslate %}</span>
-      <button type="submit" class="btn">{% translate "I entered it in İYS" %}<span class="visually-hidden"> {{ refusal.address }}</span></button></form>{% endif %}
-  </li>{% endfor %}</ul>{% else %}<p class="empty">{% translate "Nobody so far." %}</p>{% endif %}
-  {% include "admin/workspace/email_pager.html" %}
+{% block content %}<section class="panel" aria-labelledby="waiting-title"><div class="panel-head"><h2 id="waiting-title">{% translate "To enter in İYS" %}</h2></div>
+  {% if waiting %}<ul class="rows">{% for row in waiting %}{% include "admin/workspace/email_refusal_row.html" %}{% endfor %}</ul>{% else %}<p class="empty">{% translate "Nothing to enter." %}</p>{% endif %}
 </section>
-<section class="panel"><details class="disclosure"{% if add_form.errors %} open{% endif %}><summary>{% translate "Add a refusal seen in İYS" %}</summary>
-  <form method="post" class="form" action="{% url 'admin:workspace_email_refusals' %}">{% csrf_token %}
+<section class="panel"><details class="disclosure"{% if firm or add_form.errors %} open{% endif %}><summary>{% if firm %}{% blocktranslate with firm=firm.name %}Add a refusal: {{ firm }}{% endblocktranslate %}{% else %}{% translate "Add a refusal" %}{% endif %}</summary>
+  <form method="post" class="form" action="{% url 'admin:workspace_email_refusals' %}{% if firm %}?{{ firm_query }}{% endif %}">{% csrf_token %}
     {% if add_form.errors %}<div class="notice notice--error" role="alert">{% include "admin/workspace/form_errors.html" with form=add_form %}</div>{% endif %}
-    {% include "admin/workspace/field.html" with field=add_form.address %}
-    {% include "admin/workspace/field.html" with field=add_form.refused_on %}
-    {% include "admin/workspace/field.html" with field=add_form.note %}
-    <div class="form-actions"><button type="submit" class="btn">{% translate "Add" %}</button></div>
-  </form></details></section>{% endblock %}
+    {% for field in add_form %}{% include "admin/workspace/field.html" %}{% endfor %}
+    <div class="form-actions"><button type="submit" class="btn btn--primary">{% translate "Add" %}</button></div>
+  </form></details></section>
+{% if done %}<section class="panel"><details class="disclosure"{% if done_open %} open{% endif %}><summary>{% blocktranslate with count=page_obj.paginator.count %}Done: {{ count }}{% endblocktranslate %}</summary>
+  <ul class="rows">{% for row in done %}{% include "admin/workspace/email_refusal_row.html" %}{% endfor %}</ul>
+  {% include "admin/workspace/email_pager.html" %}</details></section>{% endif %}{% endblock %}

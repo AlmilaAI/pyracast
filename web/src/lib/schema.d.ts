@@ -3376,11 +3376,13 @@ export interface components {
         };
         MailRefusalInput: {
             token: string;
+            choice?: number | null;
             address?: string;
         };
         MailRefusalOutput: {
-            address: string | null;
-            refused: boolean;
+            addresses: string[];
+            /** Format: date */
+            refused_on: string | null;
         };
         MailRefusalPreviewInput: {
             token: string;

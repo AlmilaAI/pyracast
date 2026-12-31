@@ -1,6 +1,7 @@
 import hashlib
 import secrets
 from collections.abc import Collection, Iterable, Sequence
+from dataclasses import dataclass
 from datetime import date, datetime, time
 
 from django.db import connection, transaction
@@ -75,9 +76,10 @@ def _refuse(
     address: str,
     source: RefusalSource,
     refused_at: datetime,
-    recorded_by: int | None,
     *,
+    firm_name: str,
     recipient: OutreachRecipient | None = None,
+    recorded_by: int | None = None,
     note: str = "",
 ) -> MailRefusal | None:
     """The one row of the address, opened again after a withdrawal; None when it stands already."""
@@ -87,9 +89,9 @@ def _refuse(
         row = MailRefusal(address_digest=digest)
     elif row.withdrawn_at is None:
         return None
-    row.source, row.refused_at, row.recorded_by_id = source, refused_at, recorded_by
-    row.recipient, row.register_address = recipient, "" if recipient else address
-    row.register_note = note
+    row.address, row.firm_name, row.recipient = address.strip().lower(), firm_name, recipient
+    row.source, row.refused_at = source, refused_at
+    row.recorded_by_id, row.note = recorded_by, note
     row.entered_at = row.entered_by = None
     row.withdrawn_at = row.withdrawn_by = None
     row.withdrawal_note = ""
@@ -98,11 +100,24 @@ def _refuse(
 
 
 @transaction.atomic
-def record_register_refusal(
-    address: str, refused_at: datetime, note: str, recorded_by: int
-) -> MailRefusal | None:
-    lock_addresses([address])
-    return _refuse(address, RefusalSource.REGISTER, refused_at, recorded_by, note=note)
+def record_refusals(
+    addresses: Collection[str],
+    source: RefusalSource,
+    refused_at: datetime,
+    *,
+    firm_name: str,
+    recorded_by: int,
+    note: str,
+) -> list[MailRefusal]:
+    """Those that did not stand yet, of refusals that answer no mail we know."""
+    lock_addresses(addresses)
+    recorded = [
+        _refuse(
+            address, source, refused_at, firm_name=firm_name, recorded_by=recorded_by, note=note
+        )
+        for address in addresses
+    ]
+    return [refusal for refusal in recorded if refusal is not None]
 
 
 @transaction.atomic
@@ -119,7 +134,17 @@ def record_recipient_refusals(
     if not eligible:
         return 0
     lock_addresses(row.address for row in eligible)
-    recorded = [_refuse(row.address, source, now, recorded_by, recipient=row) for row in eligible]
+    recorded = [
+        _refuse(
+            row.address,
+            source,
+            now,
+            firm_name=row.mail.firm_name,
+            recipient=row,
+            recorded_by=recorded_by,
+        )
+        for row in eligible
+    ]
     return sum(refusal is not None for refusal in recorded)
 
 
@@ -133,8 +158,9 @@ def company_recipients(
 
 
 def visible_company_recipients(mail: OutreachMail) -> list[OutreachRecipient]:
-    """Non-own To and Cc recipients only; Bcc never alters the refusal page's shape."""
-    return [row for row in company_recipients(mail) if row.role != RecipientRole.BCC]
+    """Non-own recipients in To, then Cc; Bcc never alters the refusal page's shape."""
+    rows = [row for row in company_recipients(mail) if row.role != RecipientRole.BCC]
+    return sorted(rows, key=lambda row: (row.role != RecipientRole.TO, row.pk))
 
 
 def record_told_refusals(
@@ -206,43 +232,78 @@ def _mail_of(token: str, *, locked: bool = False) -> OutreachMail:
     return mail
 
 
-def masked(address: str) -> str:
+def masked(address: str, shown: int = 2) -> str:
     local, _, domain = address.partition("@")
-    return f"{local[:1]}•••••@{domain}"
+    return f"{local[: max(1, min(shown, len(local) - 1))]}…@{domain}"
+
+
+def _masked_apart(addresses: Sequence[str]) -> list[str]:
+    """With as many letters as tell them apart; whole when only the last letter does."""
+    for shown in range(2, max(map(len, addresses), default=0)):
+        masks = [masked(address, shown) for address in addresses]
+        if len(set(masks)) == len(masks):
+            return masks
+    return list(addresses)
+
+
+@dataclass(frozen=True)
+class RefusalPage:
+    """What the holder of a link may see, who need not be a recipient: a forwarded link must not
+    tell which of several has refused."""
+
+    addresses: list[str]
+    refused_on: date | None = None
+
+
+def _refused_on(address: str) -> date | None:
+    standing = MailRefusal.objects.filter(
+        address_digest=address_digest(address), withdrawn_at__isnull=True
+    )
+    refused_at = standing.values_list("refused_at", flat=True).first()
+    return departure.local(refused_at).date() if refused_at else None
 
 
 @sensitive_variables("token")
-def refusal_preview(token: str) -> tuple[str | None, bool]:
-    """Decide solely by visible company recipients (To, Cc) so Bcc stays hidden; mask any
-    returned address because a link may be opened by someone the email was forwarded to."""
-    visible = visible_company_recipients(_mail_of(token))
-    if len(visible) == 1:
-        address = visible[0].address
-        return masked(address), refused(address)
-    return None, False
+def refusal_page(token: str) -> RefusalPage:
+    """Changes nothing: mail scanners open links too."""
+    addresses = [row.address for row in visible_company_recipients(_mail_of(token))]
+    return RefusalPage(
+        _masked_apart(addresses), _refused_on(addresses[0]) if len(addresses) == 1 else None
+    )
 
 
 @sensitive_variables("token")
 @transaction.atomic
-def refuse_by_link(token: str, address: str, now: datetime) -> tuple[str | None, bool]:
-    """One press refuses the sole visible company recipient; a typed address works on any mail
-    (including for Bcc recipients), returning the same neutral answer for a hit and a miss."""
+def refuse_by_link(
+    token: str, address: str, now: datetime, *, choice: int | None = None
+) -> RefusalPage:
+    """The chosen recipient, or an address typed by its owner, which is refused as typed. The
+    answer never says whether a typed address stood on the mail or was refused before."""
     mail = _mail_of(token, locked=True)
-    company = company_recipients(mail)
-    visible = [row for row in company if row.role != RecipientRole.BCC]
-    cleaned = plain_address(address.strip().lower()) if address.strip() else ""
-    recipient: OutreachRecipient | None
-    if not cleaned:
-        if len(visible) != 1:
-            raise DomainError(ErrorCode.INVALID_REQUEST, field="address")
-        recipient = visible[0]
+    if typed := address.strip().lower():
+        recorded = _refuse_typed(mail, plain_address(typed), now)
+        page = RefusalPage([])
     else:
-        recipient = next((row for row in company if row.address.lower() == cleaned), None)
-    if recipient is not None:
-        recorded = record_recipient_refusals([recipient], RefusalSource.LINK, now)
-        if recorded and not mail.outcome and all_company_recipients_refused(mail):
-            mail.revision += 1
-            mail.save(update_fields=["revision"])
-        if not cleaned:
-            return masked(recipient.address), True
-    return None, False
+        visible = visible_company_recipients(mail)
+        if choice is None and len(visible) == 1:
+            choice = 0
+        if choice is None or choice >= len(visible):
+            raise DomainError(ErrorCode.INVALID_REQUEST, _("Choose your address."), field="choice")
+        recorded = bool(record_recipient_refusals([visible[choice]], RefusalSource.LINK, now))
+        masks = _masked_apart([row.address for row in visible])
+        page = RefusalPage([masks[choice]], _refused_on(visible[choice].address))
+    if recorded and not mail.outcome and all_company_recipients_refused(mail):
+        mail.revision += 1
+        mail.save(update_fields=["revision"])
+    return page
+
+
+def _refuse_typed(mail: OutreachMail, address: str, now: datetime) -> bool:
+    if own_addresses([address]):
+        return False
+    lock_addresses([address])
+    stood = (row for row in company_recipients(mail) if row.address.lower() == address)
+    refusal = _refuse(
+        address, RefusalSource.TYPED, now, firm_name=mail.firm_name, recipient=next(stood, None)
+    )
+    return refusal is not None

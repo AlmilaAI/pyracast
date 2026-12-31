@@ -12,5 +12,7 @@ Pyracast{% if sender.phone %} · {{ sender.phone }}{% endif %}{% if sender_mailb
 
 {% if sender.trade_name %}{{ sender.trade_name }} · {% endif %}{{ sender.address }}{% if sender.registration %} · {{ sender.registration }}{% endif %}{% if address_source %}
 Adresinizi {{ address_source }} üzerinden aldık.{% endif %}
-Bu konularda e-posta almak istemiyorsanız: {{ refusal_url }}
-Aydınlatma metni: {{ privacy_url }}{% endautoescape %}
+Aydınlatma metni: {{ privacy_url }}
+
+Ticari e-posta almak istemiyorum:
+{{ refusal_url }}{% endautoescape %}

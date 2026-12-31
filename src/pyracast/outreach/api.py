@@ -8,7 +8,7 @@ from rest_framework.views import APIView
 
 from pyracast.accounts.addresses import plain_address
 from pyracast.api.serializers import InputSerializer
-from pyracast.outreach.refusals import refusal_preview, refuse_by_link
+from pyracast.outreach.refusals import RefusalPage, refusal_page, refuse_by_link
 
 
 class MailRefusalPreviewInput(InputSerializer):
@@ -17,6 +17,8 @@ class MailRefusalPreviewInput(InputSerializer):
 
 class MailRefusalInput(InputSerializer):
     token = serializers.CharField(max_length=128)
+    # The place of an address in the answer of the preview; may be left out when there is one.
+    choice = serializers.IntegerField(min_value=0, required=False, allow_null=True, default=None)
     address = serializers.EmailField(max_length=254, required=False, allow_blank=True, default="")
 
     def validate_address(self, value: str) -> str:
@@ -24,10 +26,11 @@ class MailRefusalInput(InputSerializer):
         return plain_address(cleaned) if cleaned else ""
 
 
-class MailRefusalOutput(serializers.Serializer[dict[str, object]]):
-    # Masked when a single visible company recipient (To/Cc) stood on the mail; null otherwise.
-    address = serializers.CharField(allow_null=True)
-    refused = serializers.BooleanField()
+class MailRefusalOutput(serializers.Serializer[RefusalPage]):
+    # Masked. Of the preview the recipients in To and Cc; of a refusal the one chosen, none typed.
+    addresses = serializers.ListField(child=serializers.CharField())
+    # The first refusal, of a single address.
+    refused_on = serializers.DateField(allow_null=True)
 
 
 @sensitive_variables("data")
@@ -41,8 +44,7 @@ def _token(request: Request) -> str:
 class MailRefusalPreviewView(APIView):
     @extend_schema(request=MailRefusalPreviewInput, responses=MailRefusalOutput)
     def post(self, request: Request) -> Response:
-        address, already_refused = refusal_preview(_token(request))
-        return Response(MailRefusalOutput({"address": address, "refused": already_refused}).data)
+        return Response(MailRefusalOutput(refusal_page(_token(request))).data)
 
 
 class MailRefusalView(APIView):
@@ -50,10 +52,13 @@ class MailRefusalView(APIView):
     def post(self, request: Request) -> Response:
         # Check the token first so a missing or unknown link returns 404 before field validation.
         token = _token(request)
-        refusal_preview(token)
+        refusal_page(token)
         data = MailRefusalInput(data=request.data)
         data.is_valid(raise_exception=True)
-        address, is_refused = refuse_by_link(
-            token, str(data.validated_data.get("address", "")), timezone.now()
+        page = refuse_by_link(
+            token,
+            data.validated_data["address"],
+            timezone.now(),
+            choice=data.validated_data["choice"],
         )
-        return Response(MailRefusalOutput({"address": address, "refused": is_refused}).data)
+        return Response(MailRefusalOutput(page).data)

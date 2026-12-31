@@ -19,11 +19,7 @@ from django.utils.translation import gettext_lazy, ngettext
 from django.views.decorators.http import require_http_methods
 
 from pyracast.accounts.authorization import Platform
-<<<<<<< HEAD
-from pyracast.errors import DomainError, ErrorCode
-=======
 from pyracast.errors import ConflictError, DomainError, ErrorCode
->>>>>>> origin/main
 from pyracast.method_forecasts.forecast_deletion import (
     EstimateDeletion,
     Kept,
@@ -205,19 +201,6 @@ class _Page:
             return 400
         try:
             deletion = delete(form.cleaned_data)
-<<<<<<< HEAD
-        except DomainError as refusal:
-            if refusal.code == ErrorCode.NOT_FOUND:
-                raise Http404 from refusal
-            if refusal.code == ErrorCode.PENDING_REQUEST_LIMIT:
-                form.add_error(
-                    None, _("A calculation is running for this plant. Try again when it ends.")
-                )
-            else:
-                add_refusal(form, refusal)
-            return refusal.status
-        except ValidationError as refusal:
-=======
         except ConflictError as refusal:
             form.add_error(
                 None, _("A calculation is running for this plant. Try again when it ends.")
@@ -226,7 +209,6 @@ class _Page:
         except ValidationError as refusal:
             if isinstance(refusal, DomainError) and refusal.code == ErrorCode.NOT_FOUND:
                 raise Http404 from refusal
->>>>>>> origin/main
             # The passkey was not confirmed for this deletion.
             add_refusal(form, refusal)
             return 400

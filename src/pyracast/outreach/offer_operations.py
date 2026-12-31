@@ -311,6 +311,7 @@ def record_answer(  # noqa: C901
     *,
     refused_ids: Collection[int] = (),
     refused_by: RefusalSource = RefusalSource.TOLD,
+    refused_at: datetime | None = None,
 ) -> None:
     """Every answer ends a reminder that has not left, and a yes turns the forecasts on again."""
     operator = _operator(access)
@@ -342,7 +343,7 @@ def record_answer(  # noqa: C901
     last_day, confirmed = offer.last_day, _confirmed_facts(offer)
     state, outcome = _RESULTS[answer]
     if answer == OfferAnswer.NO_MORE_MAIL:
-        record_told_refusals(mail, refused_ids, now, operator.pk, refused_by)
+        record_told_refusals(mail, refused_ids, refused_at or now, operator.pk, refused_by)
     else:
         mail.outcome = outcome
     if state is not None:
