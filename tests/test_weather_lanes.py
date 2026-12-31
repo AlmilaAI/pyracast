@@ -18,9 +18,11 @@ from dramatiq import Message
 from dramatiq.middleware import TimeLimitExceeded
 from psycopg.errors import LockNotAvailable
 
+from pyracast.background.deadlines import LAST_REQUEST_START
 from pyracast.hosted_weather import capacity
 from pyracast.hosted_weather.accounting import ARMED_CLAIM_TTL
 from pyracast.hosted_weather.capacity import Admission, admission, item_spec, lock_service
+from pyracast.hosted_weather.grid_changes import classify_run_comparability
 from pyracast.hosted_weather.models import (
     ACTIVE_CLAIMS,
     HostedRun,
@@ -40,6 +42,7 @@ from pyracast.method_forecasts import weather_history_delivery as delivery
 from pyracast.method_forecasts import weather_history_reservations as reservations
 from pyracast.method_forecasts.background_admission import BackgroundKind
 from pyracast.method_forecasts.background_candidates import Candidate, release_background_candidate
+from pyracast.method_forecasts.weather_feed_planning import delivery_items
 from pyracast.method_forecasts.weather_history_reservations import (
     ArmedCall,
     ArmedCalls,
@@ -50,17 +53,21 @@ from pyracast.method_forecasts.weather_lanes import WeatherLanes
 from pyracast.openmeteo import fetch
 from pyracast.openmeteo.access import Road, configured_access
 from pyracast.openmeteo.client import OpenMeteoError
-from pyracast.openmeteo.public_store.child import NOT_READY, RUNS_SIDE_BY_SIDE
+from pyracast.openmeteo.public_store.child import NOT_READY, RUNS_SIDE_BY_SIDE, HeldSteps
 from pyracast.openmeteo.series import HourWindow, Model, Point
 from pyracast.orchestration import background
 from pyracast.orchestration.background import publish_next_weather
 from pyracast.plants.models import Plant
 from pyracast.update_clock import QUIET_BEFORE, update_times
+from pyracast.weather_centres.runs import HOSTED_MODELS, Run
+from tests.support.country_weather import keep_country_run
 from tests.support.rabbitmq import install_fake_rabbitmq
 from tests.support.weather_loads import (
     AS_OF,
     DAY,
     ENTRY_START,
+    EVENING_MODELS,
+    JUNE,
     MIDNIGHT_MODELS,
     REFUSED_RUN,
     SECOND,
@@ -270,6 +277,90 @@ def test_the_store_is_read_to_the_end_when_the_free_service_fails(
     load.refresh_from_db()
     assert (load.status, load.failures) == ("active", 0)
     assert load.next_attempt_at == AS_OF + timedelta(minutes=1)
+
+
+def test_a_service_that_fails_waits_until_the_open_files_are_read(
+    weather: WeatherScenario, free_road: Callable[..., WeatherFeed]
+) -> None:
+    load = free_road(_recent_runs(2 * RUNS_SIDE_BY_SIDE) | _fixed_leads(3))
+    weather.answer = lambda _: httpx.Response(503)
+
+    def read(model: Model, point: Point, run: datetime, hours: int) -> dict[str, object]:
+        # One reader takes the whole time of a turn.
+        weather.clock.advance(LAST_REQUEST_START / RUNS_SIDE_BY_SIDE)
+        return stored_payload(model, point, run, hours)
+
+    readers = read_by_one_reader(weather.monkeypatch, read)
+    weather.slice(load.pk)
+    load.refresh_from_db()
+    assert [len(runs) for runs in readers] == [RUNS_SIDE_BY_SIDE]
+    assert (load.status, load.failures, load.next_attempt_at) == ("active", 0, None)
+
+    weather.slice(load.pk)
+    load.refresh_from_db()
+    assert [len(runs) for runs in readers] == [RUNS_SIDE_BY_SIDE] * 2
+    assert len(weather.requests) == 2
+    assert [item.kind for item in delivery_items(load, weather.clock.now)] == ["fixed_24h"] * 3
+    assert load.next_attempt_at == weather.clock.now + timedelta(minutes=1)
+
+
+def _june_load(
+    free_road: Callable[..., WeatherFeed],
+) -> tuple[WeatherFeed, set[tuple[Model, datetime]]]:
+    """A point that lacks four runs of June, of which the public store has none and our own copy
+    those of ECMWF."""
+    load = free_road({WeatherKey(model, midnight(JUNE)) for model in MIDNIGHT_MODELS})
+    held = {(model, midnight(JUNE)) for model in EVENING_MODELS}
+    for source, model in HOSTED_MODELS.items():
+        if model in EVENING_MODELS:
+            keep_country_run(Run(source, midnight(JUNE)))
+    return load, held
+
+
+@pytest.mark.parametrize("beside", [True, False], ids=["two_lanes", "one_by_one"])
+def test_older_runs_of_the_country_need_no_call(
+    weather: WeatherScenario,
+    free_road: Callable[..., WeatherFeed],
+    beside: bool,
+) -> None:
+    load, country = _june_load(free_road)
+    held: dict[tuple[Model, datetime], HeldSteps] = {}
+    readers = read_by_one_reader(weather.monkeypatch, held=held)
+    if not beside:
+        weather.monkeypatch.setattr(delivery, "_runs_beside", lambda *_: False)
+    weather.slice(load.pk)
+
+    assert {run for runs in readers for run in runs} == set(held) == country
+    assert {request_key(request) for _, request in weather.requests} == {
+        WeatherKey(model, midnight(JUNE)) for model in (Model.ICON_GLOBAL, Model.GFS_GLOBAL)
+    }
+    load.refresh_from_db()
+    assert (load.entry_remaining_items, load.failures, charged(load)) == (0, 0, 2)
+    rows = HostedRun.objects.filter(
+        longitude=load.longitude, first_hour=midnight(JUNE)
+    ).select_related("evidence")
+    assert {row.request["host"] for row in rows if (row.model, row.first_hour) in country} == {
+        "storage.googleapis.com"
+    }
+    assert {classify_run_comparability(row, row.evidence) for row in rows} == {"comparable"}
+
+
+def test_older_runs_of_the_country_go_on_while_the_free_service_is_closed(
+    weather: WeatherScenario,
+    free_road: Callable[..., WeatherFeed],
+) -> None:
+    load, country = _june_load(free_road)
+    WeatherService.objects.filter(mode="free").update(rate_limited_until=AS_OF + timedelta(hours=3))
+    readers = read_by_one_reader(weather.monkeypatch)
+    weather.slice(load.pk)
+
+    assert {run for runs in readers for run in runs} == country
+    assert weather.requests == []
+    load.refresh_from_db()
+    assert (load.status, load.failures, load.entry_remaining_items) == ("active", 0, 2)
+    # Nothing is left that needs no service.
+    weather.clock.advance(timedelta(minutes=30))
+    assert weather.publish_weather() == []
 
 
 def test_the_free_service_is_asked_one_at_a_time_while_it_is_slow(
@@ -529,18 +620,14 @@ def test_both_ways_of_a_turn_leave_the_same_rows(weather: WeatherScenario) -> No
         verified_absence(request) if request_key(request) == absent else weather_answer(request)
     )
     readers = read_by_one_reader(weather.monkeypatch, read)
-    weather.monkeypatch.setattr(
-        fetch,
-        "read_run_apart",
-        lambda model, point, run, hours, _seconds: read(model, point, run, hours),
-    )
     with weather.monkeypatch.context() as one_by_one:
         one_by_one.setattr(delivery, "_runs_beside", lambda *_: False)
         weather.deliver(loads[0].pk)
     read_beside, asked = len(readers), len(weather.requests)
     weather.deliver(loads[1].pk)
 
-    assert read_beside == 0 < len(readers)
+    assert {len(runs) for runs in readers[:read_beside]} == {1}
+    assert min(len(runs) for runs in readers[read_beside:]) > 1
     assert len(weather.requests) == 2 * asked > 10
     assert _brought(loads[0]) == _brought(loads[1])
 

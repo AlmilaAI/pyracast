@@ -7,7 +7,13 @@ from math import isfinite
 from typing import TYPE_CHECKING, cast
 
 from pyracast.openmeteo.access import ROADS, Mode, Road
-from pyracast.openmeteo.client import FIXED_PARAMS, FORECAST_PATH, HOSTS, Endpoint
+from pyracast.openmeteo.client import (
+    CENTRE_FILE_HOSTS,
+    FIXED_PARAMS,
+    FORECAST_PATH,
+    HOSTS,
+    Endpoint,
+)
 from pyracast.openmeteo.series import HOUR, VARIABLES, Model, Variable
 
 from .plan import (
@@ -58,7 +64,8 @@ VALUE_ARRAYS = tuple(STORED_COLUMNS.values())
 def weather_hosts(mode: str, endpoint: str) -> frozenset[str]:
     """Every host that may have answered a request of the contract."""
     hosts = (HOSTS.get((road, Endpoint(endpoint))) for road in ROADS[Mode(mode)])
-    return frozenset(filter(None, hosts))
+    centre = CENTRE_FILE_HOSTS if endpoint == Endpoint.SINGLE_RUNS else ()
+    return frozenset(filter(None, (*hosts, *centre)))
 
 
 def contract_digest(value: object) -> str:

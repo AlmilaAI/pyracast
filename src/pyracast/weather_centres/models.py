@@ -82,6 +82,41 @@ class WeatherNextBox(models.Model):
     content = models.BinaryField()
 
 
+class CountryRun(models.Model):
+    """A run of ECMWF's models over the country (`country.py`), from which the past of new points
+    is cut. Without content it is still to be read, not before `next_ask_at`."""
+
+    source = models.PositiveSmallIntegerField()
+    starts_at = models.DateTimeField()
+    next_ask_at = models.DateTimeField(null=True)
+    failures = models.PositiveSmallIntegerField(default=0, db_default=0)
+    road = models.CharField(max_length=6, blank=True, default="")
+    # When the centre last changed one of the run's files.
+    published_at = models.DateTimeField(null=True)
+    # Without content, when the last try failed; empty while the run is on its way to a worker.
+    read_at = models.DateTimeField(null=True)
+    downloaded_bytes = models.PositiveBigIntegerField(default=0)
+    sha256 = models.CharField(max_length=64, blank=True, default="")
+    content = models.BinaryField(null=True)
+
+    class Meta:
+        constraints: ClassVar[list[models.BaseConstraint]] = [
+            models.UniqueConstraint(fields=("source", "starts_at"), name="%(class)s_run_uniq"),
+            models.CheckConstraint(
+                condition=models.Q(
+                    next_ask_at__isnull=True,
+                    published_at__isnull=False,
+                    read_at__isnull=False,
+                    sha256__regex="^[0-9a-f]{64}$",
+                    content__isnull=False,
+                )
+                & ~models.Q(road="")
+                | models.Q(next_ask_at__isnull=False, content__isnull=True),
+                name="%(class)s_content_chk",
+            ),
+        ]
+
+
 class WeatherNextRenewal(models.Model):
     starts_at = models.DateTimeField()
     day = models.DateField()

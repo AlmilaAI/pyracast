@@ -109,6 +109,7 @@ from pyracast.plants.models import (
 )
 from pyracast.regions.models import Region
 from tests.support.budgets import captured_statements
+from tests.support.country_weather import keep_the_whole_copy
 from tests.support.delivery_health import dispatched, health_count
 from tests.support.domain import System, make_system
 from tests.support.forecast_replay import without_reconcile_time_budget
@@ -1764,6 +1765,7 @@ def test_the_live_work_question_looks_nothing_up_for_readings_that_have_not_arri
 def test_idle_one_plant_quiet_cycle_stays_within_statement_budget(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    keep_the_whole_copy(QUIET_AT)
     _seed_idle_plant(QUIET_AT, monkeypatch)
     broker = StubBroker()
     actors = register_actors(broker)

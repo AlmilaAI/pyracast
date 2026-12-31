@@ -281,9 +281,10 @@ def no_kept_production_days() -> None:
 @pytest.fixture(autouse=True)
 def silent_weather_centres(monkeypatch: pytest.MonkeyPatch) -> None:
     """Only the tests of their collection and of the dispatcher's budget ask for their runs."""
-    from pyracast.weather_centres import collection
+    from pyracast.weather_centres import collection, country_runs
 
     monkeypatch.setattr(collection, "_dispatch", lambda _actor, _now: 0)
+    monkeypatch.setattr(country_runs, "_dispatch", lambda _actor, _now, _pause: 0)
 
 
 @pytest.fixture(autouse=True)

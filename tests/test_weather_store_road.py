@@ -519,7 +519,7 @@ def test_old_runs_fixed_leads_and_paid_road_skip_the_store(
     from pyracast.method_forecasts.weather_history_delivery import (
         STORE_HISTORY_DAYS,
         DeliveryLease,
-        _may_read_store,
+        _from_open_files,
     )
 
     def fail(*_: object, **__: object) -> object:
@@ -549,8 +549,7 @@ def test_old_runs_fixed_leads_and_paid_road_skip_the_store(
         None,
         HourWindow(midnight(ENTRY_START), midnight(ENTRY_START) + DAY),
     )
-    assert not _may_read_store(lease, free, old_item, now)
-    assert not _may_read_store(lease, free, fixed_item, now)
+    assert not _from_open_files(lease, free, (old_item, fixed_item), now)
 
 
 def test_store_first_history_handles_reservation_pause_lost_and_unsent(
@@ -610,7 +609,7 @@ def test_store_first_history_handles_reservation_pause_lost_and_unsent(
         WeatherFeed.objects.filter(pk=load.pk).update(lease_token=uuid4())
         raise OpenMeteoError(NOT_READY, retryable=True)
 
-    monkeypatch.setattr(fetch, "read_run_apart", lose_during_miss)
+    monkeypatch.setattr(fetch, "read_many_runs_apart", lose_during_miss)
     scenario.slice(load.pk)
     assert scenario.requests == []
 
@@ -629,11 +628,7 @@ def test_store_first_history_handles_reservation_pause_lost_and_unsent(
         no_data_count=20,
         next_trial_at=scenario.clock.now,
     )
-    monkeypatch.setattr(
-        fetch,
-        "read_run_apart",
-        lambda model, point, run, hours, _s: stored_payload(model, point, run, hours),
-    )
+    read_by_one_reader(monkeypatch)
     scenario.slice(load.pk)
     assert scenario.requests == []
     assert HostedRun.objects.filter(
@@ -656,15 +651,12 @@ def test_a_trial_takes_no_run_of_the_store_that_lacks_hours(
     due = scenario.clock.now
     WeatherFeed.objects.filter(pk=load.pk).update(no_data_count=20, next_trial_at=due)
 
-    def read(model: Model, point: Point, run: datetime, hours: int, _s: float) -> dict[str, Any]:
+    def read(model: Model, point: Point, run: datetime, hours: int) -> dict[str, Any]:
         payload: dict[str, Any] = stored_payload(model, point, run, hours)
-        payload["hourly"] = {
-            name: values if name == "time" else [None] * len(values)
-            for name, values in payload["hourly"].items()
-        }
+        payload["hourly"]["temperature_2m"][10] = None
         return payload
 
-    monkeypatch.setattr(fetch, "read_run_apart", read)
+    readers = read_by_one_reader(monkeypatch, read)
     if free_is_full:
         monkeypatch.setattr(
             capacity, "free_window_usage", lambda *_: (("hour", Decimal(5000), 5000),)
@@ -673,6 +665,7 @@ def test_a_trial_takes_no_run_of_the_store_that_lacks_hours(
     scenario.slice(load.pk)
 
     load.refresh_from_db()
+    assert readers == [[(Model.ICON_GLOBAL, midnight(ENTRY_START))]]
     assert (load.status, load.failures) == ("active", 0)
     if free_is_full:
         assert scenario.requests == []

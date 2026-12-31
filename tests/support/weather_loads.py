@@ -1,4 +1,4 @@
-from collections.abc import Callable, Collection, Iterable, Sequence
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, time, timedelta
 from decimal import Decimal
@@ -50,6 +50,7 @@ from pyracast.method_forecasts import (
 from pyracast.method_forecasts.weather_feeds import active_feeds, ensure_weather_feed, point_fields
 from pyracast.openmeteo import fetch
 from pyracast.openmeteo.client import OpenMeteoError, open_client
+from pyracast.openmeteo.public_store.child import HeldSteps
 from pyracast.openmeteo.series import VARIABLES, HourWindow, Model, Point
 from pyracast.orchestration import background
 from pyracast.orchestration.dispatcher import phases
@@ -181,14 +182,23 @@ def stored_payload(model: Model, point: Point, run: datetime, hours: int) -> dic
 def read_by_one_reader(
     monkeypatch: pytest.MonkeyPatch,
     read: Callable[[Model, Point, datetime, int], dict[str, object]] = stored_payload,
+    *,
+    held: dict[tuple[Model, datetime], HeldSteps] | None = None,
 ) -> list[list[tuple[Model, datetime]]]:
-    """The public store as `read` answers for each run; the runs that each reader was given."""
+    """The public store as `read` answers for each run; the runs that each reader was given.
+    Those that came with their own steps are added to `held`."""
     readers: list[list[tuple[Model, datetime]]] = []
 
     def read_many(
-        point: Point, runs: Sequence[tuple[Model, datetime]], hours: int, _seconds: float
+        point: Point,
+        runs: Sequence[tuple[Model, datetime]],
+        hours: int,
+        _seconds: float,
+        steps: Mapping[tuple[Model, datetime], HeldSteps],
     ) -> list[dict[str, object]]:
         readers.append(list(runs))
+        if held is not None:
+            held.update(steps)
         answers: list[dict[str, object]] = []
         for model, run in runs:
             try:

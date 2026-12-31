@@ -1,6 +1,6 @@
 from collections.abc import Callable, Sequence
 from contextlib import suppress
-from datetime import datetime
+from datetime import datetime, timedelta
 from enum import StrEnum
 from typing import Any
 
@@ -33,6 +33,7 @@ from pyracast.plants.production_import_jobs import summaries as production_impor
 from pyracast.regions.customer_order import plant_rank
 from pyracast.regions.models import approved_at_current_revision
 from pyracast.update_clock import in_update_window, update_windows
+from pyracast.weather_centres.runs import Source
 
 from . import kept_past, past_schedule, retrospective_throttle
 from .forecast_update_scope import FORECAST_UPDATE_MAX_ATTEMPTS
@@ -71,6 +72,8 @@ RESOURCES = {
 WEATHER_POINTS = 4
 # The host's two processors are one core: two loads side by side do 1.28 times the work of one.
 COMPUTATIONS = 1
+# While past days are calculated one run of the country's older weather is read in this time.
+COUNTRY_RUN_PAUSE = timedelta(minutes=10)
 
 type QuietCheck = Callable[[datetime], bool]
 
@@ -242,6 +245,17 @@ def may_start(
         return False
     live = live_priority if admission is None else admission.live_priority
     return not live(now, market=False)
+
+
+def country_run_pause(
+    now: datetime, _source: Source, *, admission: CycleAdmission | None = None
+) -> timedelta | None:
+    """How long the reading of older weather for the country rests between two runs; None while a
+    forecast or a plant's update goes first."""
+    admission = admission or CycleAdmission(now)
+    if forward_update_active(now) or admission.live_priority(now, market=False):
+        return None
+    return timedelta() if free_places(now, Resource.COMPUTATION) > 0 else COUNTRY_RUN_PAUSE
 
 
 def quiet_for_planning(now: datetime) -> bool:

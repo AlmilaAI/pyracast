@@ -53,6 +53,7 @@ from pyracast.method_forecasts.background_admission import (
     BackgroundKind,
     CycleAdmission,
     background_projections_allowed,
+    country_run_pause,
 )
 from pyracast.method_forecasts.morning_schedule import morning_opportunity_open
 from pyracast.method_forecasts.open_stop_runtime import check_open_stops
@@ -70,6 +71,7 @@ from pyracast.orchestration.background import (
 )
 from pyracast.orchestration.kinds import (
     CENTRE_RUN,
+    COUNTRY_RUN,
     FORECAST_UPDATE,
     FORECAST_UPDATE_FORWARD,
     KEPT_PAST,
@@ -96,6 +98,7 @@ from pyracast.purge_warning import warn_before_purge
 from pyracast.retention import RETENTION
 from pyracast.shutdown import ShutdownRequest
 from pyracast.weather_centres.collection import dispatch_centre_run
+from pyracast.weather_centres.country_runs import dispatch_country_run
 from pyracast.workspace_deletion import purge_bin
 
 logger = logging.getLogger(__name__)
@@ -350,7 +353,14 @@ def phases(
                         )
                     )
                     + background()
-                    + dispatch_centre_run(actors[CENTRE_RUN.actor], now=now)
+                    + (
+                        dispatch_centre_run(actors[CENTRE_RUN.actor], now=now)
+                        or dispatch_country_run(
+                            actors[COUNTRY_RUN.actor],
+                            now=now,
+                            pause=partial(country_run_pause, admission=admission),
+                        )
+                    )
                 )
             ),
         ),
