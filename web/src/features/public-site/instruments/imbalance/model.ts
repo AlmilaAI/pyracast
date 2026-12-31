@@ -1,6 +1,7 @@
 import { decimal } from "@/lib/content/figures";
 import {
     canPriceImbalance,
+    directionFromPrices,
     imbalanceOfHour,
     imbalanceRules,
     systemDirections,
@@ -103,14 +104,6 @@ const sells = ({ kind }: Plant) => !kind.startsWith("unlicensed");
 const isPrice = (field: Field): field is keyof Prices =>
     field === "dayAheadPrice" || field === "systemMarginalPrice";
 
-function directionOf({
-    dayAheadPrice,
-    systemMarginalPrice,
-}: Record<keyof Prices, number>): SystemDirection | undefined {
-    if (systemMarginalPrice !== dayAheadPrice)
-        return systemMarginalPrice > dayAheadPrice ? "deficit" : "surplus";
-}
-
 function textsOf({ energies, corrected, moment, plant }: Entries) {
     const plan = energies.planMwh ?? energies.soldMwh;
     return {
@@ -172,7 +165,9 @@ function readTexts(
                 ...values,
                 // The rulers still need a scale while the direction is undecided.
                 direction:
-                    moment.direction ?? directionOf(values) ?? "balanced",
+                    moment.direction ??
+                    directionFromPrices(values, rules) ??
+                    "balanced",
                 inGroup: seller && plant.inGroup,
                 planMwh: plan.value,
             },
@@ -548,14 +543,14 @@ function ruleChoices(book: MarketRuleBook, state: State) {
         const stays = year === chosen || year === yearOf(moment.day);
         if (unpriceable && !stays) return [];
         const known = requestedDay === undefined && !!reading?.priced;
+        const told =
+            !!moment.direction ||
+            (!!reading &&
+                !!directionFromPrices(reading.hour, rulesAt(book, day)!));
         const bill =
             reading &&
             billAt(book, day, plant, reading.hour, {
-                loss:
-                    known &&
-                    (!!moment.direction ||
-                        reading.hour.dayAheadPrice !==
-                            reading.hour.systemMarginalPrice),
+                loss: known && told,
                 cost: known,
             });
         return [
@@ -580,9 +575,15 @@ export function viewOf(book: MarketRuleBook, state: State) {
     const reading = state.requestedDay === undefined ? valid : undefined;
     const ptf = readNumber(moment.prices.dayAheadPrice);
     const smf = readNumber(moment.prices.systemMarginalPrice);
-    const equal =
-        !known && "value" in ptf && "value" in smf && ptf.value === smf.value;
-    const needsDirection = equal && !moment.direction;
+    const asksDirection =
+        !known &&
+        "value" in ptf &&
+        "value" in smf &&
+        !directionFromPrices(
+            { dayAheadPrice: ptf.value, systemMarginalPrice: smf.value },
+            rulesAt(book, ruleDate)!,
+        );
+    const needsDirection = asksDirection && !moment.direction;
     const priced = !!reading?.priced && !needsDirection;
     const bill = billAt(book, ruleDate, plant, read.hour, {
         loss: priced,
@@ -594,7 +595,7 @@ export function viewOf(book: MarketRuleBook, state: State) {
     return {
         ...bill,
         example: isExample(state, texts),
-        equal,
+        asksDirection,
         needsDirection,
         direction: moment.direction ?? read.hour.direction,
         day,
