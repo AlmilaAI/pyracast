@@ -12,9 +12,15 @@ from pyracast.incidents.capacity_timeline import (
 )
 from pyracast.incidents.models import OutageEffect, PlantIncident
 from pyracast.incidents.operations import partial_outage
-from pyracast.incidents.stop_readings import hours_in_daylight, meters_only_panels
+from pyracast.incidents.stop_readings import hours_in_daylight
 from pyracast.local_time import local_day_bounds
-from pyracast.plants.capacity import Row, capacity_rows, current_capacity, in_force
+from pyracast.plants.capacity import (
+    Row,
+    capacity_rows,
+    current_capacity,
+    in_force,
+    meters_only_panels,
+)
 from pyracast.plants.measurements import Measurement, select_production_measurements
 from pyracast.plants.models import MeasurementBasis, Plant, PlantConfiguration
 from pyracast.plants.production import slot_value

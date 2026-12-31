@@ -8,6 +8,7 @@ from django.db.models.functions import Coalesce
 
 from pyracast.epias import TIMEZONE as MARKET_ZONE
 from pyracast.incidents.models import (
+    ONLY_SEEN,
     WHOLE_PLANT_EFFECTS,
     OutageCandidate,
     OutageCandidateEvidence,
@@ -108,6 +109,7 @@ def plants_with_readings_missing() -> QuerySet[StopDecision, int]:
         Q(ends_at__isnull=True) | Q(ends_at__gte=OuterRef("ends_at")),
         plant_id=OuterRef("plant_id"),
         planned=False,
+        automatic=False,
         cancelled_at__isnull=True,
     )
     return (
@@ -333,7 +335,7 @@ def _recorded_spans(plant_id: int, first: datetime, last: datetime, now: datetim
             starts_at__lt=last,
         )
         # A cancelled plan says nothing about a stop that came all the same.
-        .exclude(planned=True, cancelled_at__isnull=False)
+        .exclude(ONLY_SEEN | Q(planned=True, cancelled_at__isnull=False))
         .values_list("starts_at", Coalesce("ends_at", now))
     )
     return [(start, end) for start, end in records if start < end]

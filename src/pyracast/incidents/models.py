@@ -65,6 +65,8 @@ class IncidentStatus(models.TextChoices):
     CANCELLED = "cancelled", "Cancelled"
 
 
+# Stops for the price that the system saw afterwards and had not told. Only the learning reads them.
+ONLY_SEEN = Q(automatic=True, planned=False)
 CREATE_KEY_FIELDS = ("plant", "created_by", "idempotency_key")
 
 

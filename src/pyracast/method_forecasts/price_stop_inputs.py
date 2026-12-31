@@ -1,19 +1,26 @@
-from collections.abc import Iterator, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from copy import copy
 from dataclasses import dataclass, replace
 from datetime import date, datetime, time, timedelta
 from decimal import Decimal
 from itertools import groupby
 
+from django.db.models import F, Min
+from django.db.models.functions import TruncDate
+
 from pyracast.epias import TIMEZONE
 from pyracast.incidents.evidence import every_false_zeros, select_incidents
 from pyracast.incidents.models import IncidentKind
-from pyracast.incidents.stop_readings import meters_only_panels
-from pyracast.market_rules.register import Entry, history, on_day, timeline
 from pyracast.metering.market_price_models import MarketPrice, PriceSeries
 from pyracast.metering.meter_periods import MeterIdentity, meter_identity_at
 from pyracast.metering.models import EpiasConnectionRevision
-from pyracast.plants.capacity import Row, capacity_rows, in_force, latest_capacity
+from pyracast.plants.capacity import (
+    Row,
+    capacity_rows,
+    in_force,
+    latest_capacity,
+    meters_only_panels,
+)
 from pyracast.plants.false_zeros import false_zero_spans
 from pyracast.plants.incident_policy import for_meter
 from pyracast.plants.intervals import merge_spans, overlaps_any
@@ -32,13 +39,14 @@ from pyracast.plants.models import (
     PlantRegime,
 )
 from pyracast.plants.observations import select_manual_observations
+from pyracast.plants.plan_source import plan_submission_deadline
 from pyracast.plants.regime import RegimeRow, paid_market_price, regime_rows
 from pyracast.plants.standing import rated_power_mw
 from pyracast.regions.models import LocationChangeStatus, RegionLocationChangeRequest
 from pyracast.solar import sun_degrees
 
 from .clock_evidence import ClockMask, Sun, clock_mask
-from .price_stop_rule import HIGHEST_LIMIT, Bounds, History, Pay, Reading
+from .price_stop_rule import HIGHEST_LIMIT, Bounds, Pay, Reading
 from .price_support import Support, match_support
 
 DAY = timedelta(days=1)
@@ -63,21 +71,14 @@ class Price:
 
 @dataclass(frozen=True, slots=True)
 class Prices:
-    hours: tuple[Price, ...]
-    bounds: Bounds | None
+    """Of one day: none unless all of its hours have one."""
 
-
-def _bounds(lines: dict[str, list[Entry]], day: date) -> Bounds | None:
-    rates = on_day(lines, day)
-    low, high = "market.priceFloor", "market.priceCeiling"
-    if not all(k in rates and rates[k].decision.is_final for k in (low, high)):
-        return None
-    a, b = rates[low].values[low], rates[high].values[high]
-    return (a, b) if isinstance(a, Decimal) and isinstance(b, Decimal) and a < b else None
+    hours: tuple[Price, ...] = ()
+    # The lowest and highest price that the market rules allow, where somebody asked for them.
+    bounds: Bounds | None = None
 
 
 def prices(first: date, deliveries: set[date], as_of: datetime) -> dict[date, Prices]:
-    lines = timeline([e for e in history() if e.decision.recorded_at <= as_of])
     rows = (
         MarketPrice.objects.filter(
             series=PriceSeries.DAY_AHEAD,
@@ -89,20 +90,45 @@ def prices(first: date, deliveries: set[date], as_of: datetime) -> dict[date, Pr
         .distinct("starts_at")
         .values_list("starts_at", "price", "publication", "first_seen_at")
     )
-    result = {day: Prices((), _bounds(lines, day)) for day in deliveries}
+    result = dict.fromkeys(deliveries, Prices())
     for day, group in groupby(rows.iterator(), lambda r: r[0].astimezone(TIMEZONE).date()):
         hours = tuple(Price(*r) for r in group)
         start = midnight(day)
-        bounds = _bounds(lines, day)
         if len(hours) == 24 and all(
-            p.start == start + i * HOUR
-            and p.value.is_finite()
-            and p.value >= 0
-            and (bounds is None or bounds[0] <= p.value <= bounds[1])
+            p.start == start + i * HOUR and p.value.is_finite() and p.value >= 0
             for i, p in enumerate(hours)
         ):
-            result[day] = Prices(hours, bounds)
+            result[day] = Prices(hours)
     return result
+
+
+def prices_before_filing(ptf: Mapping[date, Prices]) -> dict[date, Prices]:
+    """The prices of each day as they stood when its plan could still be filed.
+
+    The hour at which older prices came out is not on record: all those of the days before the
+    first one whose prices were stored ahead count as published in time.
+    """
+    watched: date | None = (
+        MarketPrice.objects.filter(series=PriceSeries.DAY_AHEAD)
+        .annotate(
+            day=TruncDate("starts_at", tzinfo=TIMEZONE),
+            seen_on=TruncDate("first_seen_at", tzinfo=TIMEZONE),
+        )
+        .filter(seen_on__lt=F("day"))
+        .aggregate(first=Min("day"))["first"]
+    )
+
+    def in_time(day: date, known: Prices) -> Prices:
+        deadline = plan_submission_deadline(day)
+        if (
+            watched is None
+            or day < watched
+            or all(price.first_seen_at < deadline for price in known.hours)
+        ):
+            return known
+        return prices(day, {day}, deadline - datetime.resolution)[day]
+
+    return {day: in_time(day, known) for day, known in ptf.items()}
 
 
 @dataclass(frozen=True, slots=True)
@@ -356,15 +382,16 @@ def _clock_groups(
     yield group, previous
 
 
-def histories(
+def reading_groups(
     data: Inputs, ptf: dict[date, Prices], first: date, dates: set[date], as_of: datetime
-) -> dict[date, History]:
+) -> Iterator[tuple[list[date], Iterator[Reading]]]:
+    """Of the days until which the readings count, those that the same readings serve, in order."""
     # Clock shifts and false zeros follow the meter across changes in pay.
     # Only the price fit starts over at the payment boundary.
     start, end = data.meter.since, midnight(max(dates) + DAY)
     fit_start = max(start, midnight(first))
     if not data.rows or end <= fit_start:
-        return {}
+        return
     plant_id = data.configurations[-1].plant_id
     physical = tuple(
         r
@@ -384,7 +411,6 @@ def histories(
         and (r.source, r.starts_at.astimezone(TIMEZONE).date()) not in paired.invalid
     ]
     zeros = every_false_zeros(plant_id, as_of)
-    result = {}
     for group, mask in _clock_groups(data, paired, dates, as_of):
         reliable = [r for r in valid if not mask or not mask.excludes(r)]
         # A constrained plant can prove that production resumed without
@@ -402,9 +428,7 @@ def histories(
             and not overlaps_any(blocked, r.starts_at, r.ends_at)
             and not overlaps_any(false, r.starts_at, r.ends_at)
         ]
-        stream = History(readings(data, ptf, usable))
-        result.update(dict.fromkeys(group, stream))
-    return result
+        yield group, readings(data, ptf, usable)
 
 
 def readings(

@@ -52,6 +52,7 @@ def isolated_monitoring(monkeypatch: pytest.MonkeyPatch) -> MagicMock:
     "failed_phase",
     [
         "purge_bin",
+        "enter_past_price_stops",
         "dispatch_access_probe",
         "dispatch_epias",
     ],
@@ -66,6 +67,7 @@ def test_dispatch_failure_does_not_suppress_email_and_one_shot_reports_failure(
     operations = {}
     for name in (
         "purge_bin",
+        "enter_past_price_stops",
         "dispatch_access_probe",
         "dispatch_method_issues",
         "dispatch_notifications",
