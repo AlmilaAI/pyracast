@@ -6,8 +6,8 @@ description: "10 yıllık YEKDEM bitince lisanssız GES ne kazanır? LÜ-2 eksi 
 market: TR
 language: tr
 published: "2026-12-29"
-updated: "2026-12-31"
-checked: "2026-12-31"
+updated: "2027-01-01"
+checked: "2027-01-01"
 sources:
   - unlicensedAfterTenYearsDecree
   - unlicensed2026SaleDecision
@@ -44,7 +44,7 @@ questions:
     type: "Karşılaştırma"
     anchor: "lisansliya-gecis"
 next:
-  question: "1 Ocak 2027'de güneş santralleri için hangi kurallar değişiyor?"
+  question: "1 Ocak 2027'de güneş santralleri için hangi kurallar değişti?"
   href: "/tr/rehber/ges-2027-degisiklikleri/"
 examples:
   cap90:
@@ -91,9 +91,9 @@ examples:
     unit: "TL/MWh"
 ---
 
-Diyelim ki dağıtıma bağlı GES'inizde 10 yıllık YEKDEM bitti. Lisanssız kalırsanız Aralık 2026'da dağıtım bedelinden sonra elinize en fazla **{example:lu2NetHigh}** geçer.
+Diyelim ki dağıtıma bağlı GES'inizde 10 yıllık YEKDEM bitti. Lisanssız kalırsanız Aralık 2026 fiyatıyla dağıtım bedelinden sonra elinize en fazla **{example:lu2NetHigh}** geçer. Ocak 2027 fiyatı 1 Ocak 2027 itibarıyla [yayımlanmadı](#2027-takibi).
 
-Brüt satış tavanı, güncel güneş YEKDEM fiyatının {rule:unlicensed.afterTenYearsYekShare}'ı. Aralık 2026'da bu tavan {example:cap90}. O saatin Piyasa Takas Fiyatı (PTF) daha düşükse elektriği PTF'den satarsınız.
+Brüt satış tavanı, güncel güneş YEKDEM fiyatının {rule:unlicensed.afterTenYearsYekShare}'ı. Aralık 2026 fiyatıyla bu tavan {example:cap90}. O saatin Piyasa Takas Fiyatı (PTF) daha düşükse elektriği PTF'den satarsınız.
 
 Şebekeye verdiğiniz elektrik için {rule:unlicensed.distributionExportLu2} dağıtım bedeli (LÜ-2) ödersiniz. Öğlen PTF sıfıra inerse sattığınız her MWh için **cebinizden 656,01 TL çıkar**.
 
@@ -192,13 +192,13 @@ Santralinizin dağıtıma bağlı olduğunu, PTF'den satış yaptığınızı ve
 
 Dağıtım bedeliniz yarıdan fazla düşer. LÜ-2'de {rule:unlicensed.distributionExportLu2} öderken Tek Terimli Üretici tarifesinde {rule:licensed.distributionExportSingleTerm} ödersiniz. Aradaki fark **{example:distGap}**.
 
-Satış tavanınız da güncel güneş YEKDEM fiyatının tamamına çıkar. Aralık 2026'da bu tutar {rule:yekdem.solarCurrentPrice@2026-12-01}. Lisansınız boyunca saatlik PTF bu fiyatı aşarsa aradaki farkı YEKDEM'e katkı bedeli olarak ödersiniz.
+Satış tavanınız da güncel güneş YEKDEM fiyatının tamamına çıkar. Aralık 2026'nın fiyatı {rule:yekdem.solarCurrentPrice@2026-12-01}. Lisansınız boyunca saatlik PTF bu fiyatı aşarsa aradaki farkı YEKDEM'e katkı bedeli olarak ödersiniz.
 
 Tablodaki PTF 3.200 TL/MWh örneğine bakın. Dağıtım bedeliyle satış tavanındaki farklar sayesinde lisanslıyken elinize **{example:highGap}** daha fazla geçer.
 
 Fiyat beklentinize göre teklifinizi ve üretim programınızı hazırlayabilirsiniz. Üretimi kısıp kısamayacağınız satış taahhütlerinize, teknik koşullara ve sistem işletmecisinin talimatlarına bağlı.
 
-Gün Öncesi Piyasası'nda (GÖP) işlem yapıyorsanız teklifinizi bir gün önce en geç saat {rule:market.dayAheadOfferClose}'da verin. Saat {rule:plan.firstNotice} olmadan [KGÜP ve EAK](/tr/rehber/kgup/) bildirimlerinizi yapın. KGÜP saatlik üretim planınızı, EAK ise kullanabileceğiniz gücü gösterir.
+Gün Öncesi Piyasası'nda (GÖP) olağan teklif kapanışı teslimden bir gün önce saat {rule:market.dayAheadOfferClose}'dadır. TEİAŞ kaynaklı erteleme varsa PYS'de duyurulan saat geçerlidir. Saat {rule:plan.firstNotice} olmadan [KGÜP ve EAK](/tr/rehber/kgup/) bildirimlerinizi yapın; bu süre değişmez. KGÜP saatlik üretim planınızı, EAK ise kullanabileceğiniz gücü gösterir.
 
 Sattığınız miktarla ürettiğiniz miktar farklıysa [enerji dengesizliği](/tr/rehber/enerji-dengesizligi/) oluşur. Üretiminiz plandan saparsa yalnızca toleransı aşan kısım için [KÜPST](/tr/hesapla/kupst/) ödersiniz. Depolamasız lisanslı GES'te tolerans {rule:kupst.tolerance.licensed}. KÜPST hesabında taban fiyat {rule:kupst.priceFloor}.
 
@@ -222,7 +222,7 @@ Bu rakamı şimdilik örnek hesapta kullanıyoruz. EPDK geçiş bedelini hesapla
 
 Yıllık lisans bedeli ayrı. İlk kısmi veya tam kabulden itibaren sekiz yıl bu bedeli ödemezsiniz. On yılı doldurduysanız muafiyet süreniz de büyük olasılıkla dolmuştur.
 
-15174 sayılı karara göre 2027'nin yıllık lisans bedelini **2026'daki brüt üretiminiz** üzerinden hesaplarsınız. Birim bedel kWh başına 0,015 kuruş ({example:annualLicFee}). Lisanslı ilk döneminizde ne kadar ödeyeceğinizi ve hangi bildirimleri yapacağınızı EPDK'dan teyit edin.
+15174 sayılı karara göre 2026'da lisanslı üretim yapan ve muafiyeti bulunmayan tesisler 2027'de yıllık lisans bedeli öder. Birim bedel iç tüketim dâhil brüt üretim üzerinden kWh başına 0,015 kuruştur ({example:annualLicFee}). Lisansa 2027'de geçiyorsanız ilk yıllık bedelin hangi üretim dönemine göre hesaplanacağını EPDK'dan teyit edin.
 
 Santralinizin elektriksel gücü 1 MWe, mekanik gücü 1 MWm olsun. Her iki seçenekte de yılda 1.500 MWh satış için dağıtım bedeli ödediğinizi varsayalım. Birim bedelleri yuvarlamadan hesaplarsak lisanslıyken yılda **{example:annualDistSave}** daha az dağıtım bedeli ödersiniz.
 
@@ -238,15 +238,13 @@ Karar vermeden önce EPDK'nın açıklayacağı bedelle hesabı yeniden yapın.
 
 ## 2027 başında hangi rakamlara bakmalı? {% #2027-takibi %}
 
-31 Aralık 2026 tarihli Resmî Gazete'yi ve EPİAŞ'ın duyurularını kontrol ettik. 2027 için beklediğimiz üç belge henüz yayımlanmamıştı.
+2027 için beklediğimiz üç belge Resmî Gazete'de ve EPİAŞ'ın sitesinde henüz yayımlanmadı. Son kontrol tarihi: 1 Ocak 2027.
 
 - **Ulusal dağıtım tarifesi.** Yeni tarifede LÜ-2 ile Tek Terimli Üretici bedelini karşılaştırın. Mevcut tarifede LÜ-2 {rule:unlicensed.distributionExportLu2}, Tek Terimli Üretici bedeli ise {rule:licensed.distributionExportSingleTerm}. OSB ve endüstri bölgeleri için 15143 sayılı kararlar ayrıca yayımlandı.
 - **Lisans başvurusu.** EPDK'nın 7599 sayılı Kanun uyarınca vereceği kararda MW başına bedeli ve güç birimini kontrol edin. Lisans süresine ve başvuru tarihlerine de bakın.
 - **Ocak 2027 YEKDEM fiyatı.** Yeni tablo çıkınca 11415 sayılı Karar'a göre satış tavanınızı yeniden hesaplayın.
 
 Şimdiden şebeke işletmecinizden son bir yılın saatlik üretim ve tüketim verilerini isteyin. Her gün öğlen kaç MWh fazla elektriğiniz kaldığını hesaplayın. 2027 kararları çıkınca üç seçeneği kendi saatlik verilerinizle karşılaştırın.
-
-Dağıtıma bağlı lisanssız santralinizin işletmedeki elektriksel kurulu gücü **{rule:unlicensed.scadaThreshold} ve üzeri** mi? Acil durumlarda uzaktan açma ve kapama için SCADA entegrasyonunu {before:unlicensed.scadaPenaltyStart} gününe kadar tamamlayın.
 
 {% source doc="tariffsApril2026Decision" article="14461 sayılı karar, s. 46–47" /%}
 {% source doc="regionalDistribution2027" article="15143 sayılı kararlar" /%}
@@ -255,6 +253,6 @@ Dağıtıma bağlı lisanssız santralinizin işletmedeki elektriksel kurulu gü
 
 ---
 
-Rehberi en son 31 Aralık 2026'da kontrol ettik. Dağıtıma bağlı tesislerin hesabında 4 Nisan 2026 tarihli ulusal tarifeyi kullandık. Güneş YEKDEM fiyatını EPİAŞ'ın Aralık 2026 tablosundan aldık. Vergileri hesaba katmadık. Resmî yükümlülükleriniz ve olası uyuşmazlıklarda mevzuatın yürürlükteki metnine bakın.
+Dağıtıma bağlı tesislerin hesabında 4 Nisan 2026 tarihli ulusal tarifeyi kullandık. Güneş YEKDEM fiyatını EPİAŞ'ın Aralık 2026 tablosundan aldık. Vergileri hesaba katmadık. Resmî yükümlülükleriniz ve olası uyuşmazlıklarda mevzuatın yürürlükteki metnine bakın.
 
-[Pyracast, santralinizin saatlik üretim tahminini gün öncesi teklifinizi vermeden önce sizinle paylaşır.](/tr/)
+[Pyracast, santralinizin saatlik üretim tahminini hazırlar ve seçtiğiniz saatte e-postayla gönderir.](/tr/)

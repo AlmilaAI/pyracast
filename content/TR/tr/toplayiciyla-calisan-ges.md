@@ -6,8 +6,8 @@ description: "Toplayıcıyla çalışan GES'te dengesizlik, toplu KÜPST, {rule:
 market: TR
 language: tr
 published: "2026-12-29"
-updated: "2026-12-31"
-checked: "2026-12-29"
+updated: "2027-01-01"
+checked: "2027-01-01"
 sources:
     - aggregationRegulation
     - consolidatedDuy
@@ -119,7 +119,7 @@ observations:
 
 Lisanslı GES'iniz toplayıcıyla çalışıyorsa EPİAŞ'a karşı teminat ve dengesizlikten toplayıcı sorumludur. TEİAŞ'a karşı plan bildirimlerinin sorumlusu da odur. Aşağıdaki örnekte standart bir lisanslı GES, 2027'de bir öğle saatinde {example:standalone.sold@2027-01-15} satıp {example:standalone.produced@2027-01-15} üretiyor. Tek başına çalışırsa o saatin PTF'ye göre ek maliyeti **{example:pool.standaloneTotal}** olur. Portföyde ters yönde sapan santraller bu açığı kapatırsa portföyün dengesizlik yükü sıfıra kadar inebilir.
 
-Size düşen payı özel sözleşmeniz belirler. Yalnız mevzuatın doğrudan düzenlediği mahsuplarda mevzuat geçerlidir. Piyasa katılımcısıysanız arızayı geç bildirmek {from:dbp.reportWindow} itibarıyla ceza riski doğurur. Dâhilî Bilgi Platformunda (DBP) açıklama ihlalinin üst sınırı **{rule:dbp.fine.disclosure@2027-01-01}** olur.
+Size düşen payı özel sözleşmeniz belirler. Yalnız mevzuatın doğrudan düzenlediği mahsuplarda mevzuat geçerlidir. Piyasa katılımcısıysanız arızayı geç bildirmek ceza riski doğurur. Dâhilî Bilgi Platformunda (DBP) açıklama ihlalinde 2027'de **{rule:dbp.fine.disclosure@2027-01-01}** tutarına kadar ceza uygulanabilir. İhlalle kazanç veya zarar doğmuşsa ceza bu tutarı aşabilir.
 
 ## Kim toplayıcıya girebilir, kim giremez? {% #kim-girebilir %}
 
@@ -199,7 +199,7 @@ Tablodaki dengesizlik maliyeti net kayıptır. Açık için EPİAŞ'a ödediğin
 
 KÜPST için {example:pool.solarMw} güneş ile {example:pool.windMw} rüzgârın aynı toplulukta olduğunu düşünün. Tolerans {example:pool.weightedTolerance} olur. Rüzgâr o saat 2 MWh fazla verirse {example:pool.plan}'lik toplam planda sapma {example:pool.dev}'e iner. Bu sapma {example:pool.toleranceMwh} toleransın altında kalır, topluluğun KÜPST'si **0 TL** çıkar. Yine de 2 MWh net portföy açığı sürer. Rüzgâr da açık verirse portföy maliyeti tek santralin üstüne çıkabilir.
 
-Bu tutarlar karşılaştırma içindir, faturanıza yansıyanı sözleşmeniz belirler.
+Bu tutarlar karşılaştırma içindir, faturanıza yansıyanı sözleşmeniz belirler. Uç fiyatlı saatlerde [ek kurallar](/tr/rehber/enerji-dengesizligi/#nasil-hesaplanir) uygulanır; dökümünüzde bu saatleri ayrıca inceleyin.
 
 {% source rule="imbalance.k.deficit" /%}
 {% source rule="imbalance.groupLimit" /%}
@@ -224,7 +224,7 @@ Toplayıcı ilk KGÜP'ü teslimden bir gün önce (G−1) {rule:plan.firstNotice
 
 ## Arızada {rule:dbp.reportWindow@2027-01-01} içinde DBP bildirimi ve ceza sorumluluğu {% #dbp-sorumlulugu %}
 
-{from:dbp.reportWindow} itibarıyla arıza veya bakım gücünüzü değiştirirse bu, EPİAŞ Dâhilî Bilgi Platformunda (DBP) açıklanır. Eşik, emre amade güçte tesis için {rule:dbp.plantThreshold@2027-01-01} ve üzeri değişimdir. Portföy için {rule:dbp.portfolioThreshold@2027-01-01} ve üzeridir. Açıklama gecikmeden, kural olarak olaydan itibaren en geç **{rule:dbp.reportWindow@2027-01-01}** içinde yapılır. Gece ve tatil de buna dâhildir. Meşru menfaat şartlarının oluştuğu özel durumlarda kamuya açıklama geciktirilebilir.
+Arıza veya bakımla emre amade gücünüz değişirse bu, EPİAŞ Dâhilî Bilgi Platformunda (DBP) açıklanır. Eşik tesiste {rule:dbp.plantThreshold@2027-01-01}, portföyde {rule:dbp.portfolioThreshold@2027-01-01} ve üzeridir. Açıklama gecikmeden, kural olarak en geç **{rule:dbp.reportWindow@2027-01-01}** içinde yapılır; planlı bakımda süre karar kesinleşince başlar. Gece ve tatil de buna dâhildir. Meşru menfaat şartları varsa açıklama geciktirilebilir. Sebep kalkınca bilgiyle birlikte geciktirme kararı ve gerekçesi de açıklanır; olay gerçekleşmezse açıklama yapılmayabilir.
 
 Toplayıcı, portföyündeki tesisin DBP açıklamasını yapar. Siz de piyasa katılımcısıysanız dâhilî bilgiyi toplayıcıya **derhâl** bildirmek zorundasınız. Piyasa katılımcısı değilseniz arızayı kime, nasıl bildireceğinizi sözleşmeye yazdırın.
 
@@ -232,7 +232,7 @@ Santraliniz küçük olsa da açıklama gerekebilir. Aynı portföydeki iki sant
 
 Arıza bilgisi dâhilî bilgiyse açıklanmadan önce kullanılamaz. Bu bilgiyle işlem yapmak, teklif vermek, teklifi değiştirmek veya iptal etmek suistimaldir.
 
-2027'de açıklama ihlalinin üst sınırı **{rule:dbp.fine.disclosure@2027-01-01}** olur. Suistimale katılan gerçek kişiler için de sınır aynıdır. Tüzel kişi suistimalinde üst sınır **{rule:dbp.fine.abuseCompany@2027-01-01}**'dir. İhlalden kazanç veya zarar doğmuşsa ceza bunun iki katından az olamaz.
+2027'de açıklama ihlalinde ve gerçek kişi suistimalinde **{rule:dbp.fine.disclosure@2027-01-01}** tutarına kadar ceza uygulanabilir. Şirket suistimalinde ceza **{rule:dbp.fine.abuseCompany@2027-01-01}** tutarına kadar çıkar. İhlalle kazanç veya zarar doğmuşsa ceza, bu tutarları aşsa bile bunun iki katından az olamaz.
 
 EPDK idari para cezasını toplayıcıya kesse bile sözleşmede rücu maddesi, yani cezayı geri isteme hakkı bulunabilir. Bu maddenin sınırlarını imzadan önce okuyun. Bildirim akışını [KGÜP rehberindeki](/tr/rehber/kgup/#dbp) takvimle kurun. Arıza anında hangi saatlerin açık kaldığını ve DBP bildirim sınırını [arıza etkisi simülatöründe](/tr/hesapla/ariza/) görebilirsiniz.
 
@@ -246,7 +246,7 @@ EPDK idari para cezasını toplayıcıya kesse bile sözleşmede rücu maddesi, 
 
 Toplayıcılık hizmeti anlaşması özel hukuka tabidir, EPDK onayına gitmez. İmzadan önce ve aylık dökümü denetlerken şu beş başlığı yazılı olarak netleştirin:
 
-1. **Dengesizlik paylaşımı:** Portföy içi mahsuplaşmanın indirimi faturanıza nasıl yansıyor? Size bireysel dengesizlik fiyatı mı yazılıyor, yoksa portföyün gerçekleşen oranı mı bölüştürülüyor? 2027 uç fiyat formülünün farkı kime yazılacak?
+1. **Dengesizlik paylaşımı:** Portföy içi mahsuplaşmanın indirimi faturanıza nasıl yansıyor? Size bireysel dengesizlik fiyatı mı yazılıyor, yoksa portföyün gerçekleşen oranı mı bölüştürülüyor? Bir ayın uzlaştırması sonradan düzeltilirse farkı kim üstlenecek?
 2. **KÜPST topluluğu ve dağıtımı:** Santraliniz dengeleme birimi topluluğunda mı, tek başına mı kayıtlı? Topluluğa KÜPST çıkarsa santrallere hangi saatlik formülle paylaştırılıyor?
 3. **DBP arıza bildirimi:** Sahada arıza çıkınca kime haber verilecek? Hangi yazılı ve saat damgalı kanaldan, en geç kaçıncı dakikada? Gece ve tatilde kim nöbetçi? Geç bildirimde ceza rücusunun sınırı ne?
 4. **Saatlik plan ve uzlaştırma dökümü:** G−1 {rule:plan.firstNotice} KGÜP değerini ve sonraki değişiklikleri görebiliyor musunuz? Gün içi piyasası (GİP) teslimden {rule:plan.intradayGateBeforeDelivery} önce kapanır, plan {rule:plan.updateAfterIntradayGate} daha güncellenir. Bunlardan önce veriye erişiminiz var mı? Ertesi ay yayımlanan ön ve nihai EPİAŞ uzlaştırma dökümlerini saat saat isteme hakkınız yazılı mı?
@@ -258,6 +258,6 @@ Toplayıcılık hizmeti anlaşması özel hukuka tabidir, EPDK onayına gitmez. 
 
 ---
 
-Son mevzuat kontrol tarihi: 29 Aralık 2026. Resmî yükümlülük ve sözleşme uyuşmazlıklarında güncel mevzuat metinlerini esas alın.
+Son mevzuat kontrol tarihi: 1 Ocak 2027. Resmî yükümlülük ve sözleşme uyuşmazlıklarında güncel mevzuat metinlerini esas alın.
 
-[Pyracast, güneş santralleri için saatlik üretim tahmini hazırlar ve gün öncesi tekliflerinden önce ekibinizle paylaşır.](/tr/)
+[Pyracast, güneş santralleri için saatlik üretim tahmini hazırlar ve seçtiğiniz saatte e-postayla gönderir.](/tr/)

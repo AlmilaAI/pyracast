@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="640" height="584" viewBox="0 0 640 584" role="img" aria-labelledby="svg-title svg-desc">
   <title id="svg-title">Toplayıcıyla çalışan lisanslı GES sorumluluk ve bildirim akışı</title>
-  <desc id="svg-desc">Toplayıcı portföyündeki lisanslı GES için normal piyasa takvimi ve sorumluluk zinciri. Tesis sahibi piyasa katılımcısıysa dâhilî bilgiyi derhâl toplayıcıya bildirir; tahmin, kısıt ve sayaç verisini sözleşme takvimine göre paylaşır. Toplayıcı, teminat ve dengesizlikten EPİAŞ'a, KGÜP ve EAK bildirimlerinden TEİAŞ'a karşı sorumludur; iletime bağlı lisanssız üretici KGÜP ve EAK bildirimini kendisi yapar. DBP'de 1 Ocak 2027'den itibaren 30 MW ve üzeri tesis veya 50 MW ve üzeri portföy güç değişimleri ile eşik altı dâhilî bilgiler kural olarak en geç 1 saat içinde açıklanır.</desc>
+  <desc id="svg-desc">Toplayıcı portföyündeki lisanslı GES için normal piyasa takvimi ve sorumluluk zinciri. Tesis sahibi piyasa katılımcısıysa dâhilî bilgiyi derhâl toplayıcıya bildirir; tahmin, kısıt ve sayaç verisini sözleşme takvimine göre paylaşır. Toplayıcı, teminat ve dengesizlikten EPİAŞ'a, KGÜP ve EAK bildirimlerinden TEİAŞ'a karşı sorumludur; iletime bağlı lisanssız üretici KGÜP ve EAK bildirimini kendisi yapar. İkili anlaşma teslimden önceki son iş günü 17:00'ye kadar onaylanır. DBP'de arıza veya bakımla emre amade güçte 30 MW ve üzeri tesis veya 50 MW ve üzeri portföy değişimleri ile eşik altı dâhilî bilgiler gecikmeden, kural olarak en geç 1 saat içinde açıklanır; planlı bakımda süre karar kesinleşince başlar.</desc>
 
   <defs>
     <marker id="arrow-teal" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
@@ -15,7 +15,7 @@
 
   <!-- Header -->
   <text x="28" y="38" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif" font-size="19.5" font-weight="700" fill="#172f2a">Lisanslı GES'ten piyasaya sorumluluk ve saat zinciri</text>
-  <text x="28" y="60" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif" font-size="13.5" fill="#465c57">Normal piyasa takvimi · G = teslim günü · S = teslim saati · DBP 1 Ocak 2027'de başlar</text>
+  <text x="28" y="60" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif" font-size="13.5" fill="#465c57">Normal piyasa takvimi · G = teslim günü · S = teslim saati · DBP yürürlükte</text>
 
   <!-- Tier 1: Santral -->
   <rect x="28" y="78" width="584" height="112" rx="12" fill="#ffffff" stroke="#11696d" stroke-width="2" />
@@ -48,7 +48,7 @@
   <rect x="28" y="418" width="182" height="12" fill="#e6f0ee" />
   <text x="119" y="419" text-anchor="middle" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif" font-size="15.5" font-weight="700" fill="#11696d">GÖP ve GİP (EPİAŞ)</text>
   <text x="42" y="454" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif" font-size="14.5" font-weight="700" fill="#172f2a">G−1 12:30</text>
-  <text x="42" y="472" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif" font-size="13.5" fill="#465c57">GÖP teklif kapanışı</text>
+  <text x="42" y="472" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif" font-size="13.5" fill="#465c57">Olağan GÖP kapanışı</text>
   <text x="42" y="496" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif" font-size="14.5" font-weight="700" fill="#172f2a">Son iş günü 17:00</text>
   <text x="42" y="514" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif" font-size="13.5" fill="#465c57">İkili anlaşma onayı</text>
   <text x="42" y="538" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif" font-size="14.5" font-weight="700" fill="#172f2a">S−60 dk · GİP kapanış</text>
@@ -68,11 +68,11 @@
   <rect x="430" y="396" width="182" height="156" rx="12" fill="#fffaf0" stroke="#a16100" stroke-width="2" />
   <rect x="430" y="396" width="182" height="34" rx="12" fill="#fae8c8" />
   <rect x="430" y="418" width="182" height="12" fill="#fae8c8" />
-  <text x="521" y="419" text-anchor="middle" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif" font-size="15.5" font-weight="700" fill="#854f00">DBP (EPİAŞ · 2027)</text>
+  <text x="521" y="419" text-anchor="middle" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif" font-size="15.5" font-weight="700" fill="#854f00">DBP (EPİAŞ)</text>
   <text x="444" y="454" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif" font-size="14.5" font-weight="700" fill="#854f00">Kural olarak ≤ 1 saat</text>
   <text x="444" y="472" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif" font-size="13" fill="#5e3a00">Gece ve tatil dâhil</text>
   <text x="444" y="496" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif" font-size="14" font-weight="700" fill="#172f2a">≥ 30 MW / ≥ 50 MW</text>
-  <text x="444" y="514" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif" font-size="13" fill="#465c57">Tesis / portföy değişimi</text>
+  <text x="444" y="514" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif" font-size="13" fill="#465c57">Arıza/bakım (tesis/portföy)</text>
   <text x="444" y="538" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif" font-size="12.5" font-weight="600" fill="#854f00">Eşik altı dâhilî bilgi + YEK-G</text>
 
   <!-- Footnote -->

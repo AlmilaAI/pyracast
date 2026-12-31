@@ -6,8 +6,8 @@ description: "Güneş tahmininin hatasını nasıl ölçüyoruz? KGÜP tahmini, 
 market: TR
 language: tr
 published: "2026-12-29"
-updated: "2026-12-31"
-checked: "2026-12-30"
+updated: "2027-01-01"
+checked: "2027-01-01"
 sources:
   - epiasDayAheadProcess
   - consolidatedDuy
@@ -103,7 +103,7 @@ B gününe 14 gece saatini katarsanız 22 saatlik MAE 0,55 MWh/saat ({example:cl
 
 Yeni hava verisi, sayaç okuması veya duruş kaydı geldikçe tahmin yenilenir. Böylece aynı gün için birçok tahmin oluşur. Geçmiş günlerde hangisini gösterdiğimizi adıyla yazarız:
 
-- **KGÜP tahmini:** Bir gün önce saat {rule:plan.firstNotice}'dan önceki son tahminimizdir. Santralin ilk üretim planı (KGÜP) en geç o saatte bildirilir. Gerçek üretim o anda bilinmez.
+- **KGÜP tahmini:** Santralin ilk üretim planı (KGÜP) bir gün önce en geç {rule:plan.firstNotice}'da bildirilir. O saatten önceki son tahminimizi alırız. Gerçek üretim o anda bilinmez.
 - **GÖP tahmini:** Gün öncesi piyasasında (GÖP) teklifler kapanmadan, bir gün önce {rule:market.dayAheadOfferClose}'dan önceki son tahminimizdir.
 - **GİP tahmini:** Gün içi piyasası (GİP) her saat için ayrı kapanır. Bu, o saatin başlamasına {rule:plan.intradayGateBeforeDelivery} kalana kadarki son tahminimizdir.
 - **Model tahmini:** Modelimiz o gün çalışsaydı ne tahmin ederdi? Bunu bir gün önceki hava tahminleriyle hesaplarız. Santrali yeni bağladığınızda eski günler bu adı taşır. Hesap için o günden önce 60 kullanılabilir üretim günü gerekir.
@@ -139,7 +139,7 @@ Santralin durduğu saati hava hatası saymak hem değerlendirmeyi hem öğrenmey
 
 Plansız inverter veya kesici açması, son dakika TEİAŞ kısıt talimatı ve kayda girmeyen panel yıkaması önceden bilinemez. Dar alanlı sis ve panelde uzun kalan kar da hava modellerince zor yakalanır.
 
-Arıza veya bakım çıkarsa satışı GİP'te teslime {rule:plan.intradayGateBeforeDelivery} kalana kadar düzeltebilirsiniz. TEİAŞ talimatı veya kısıtı yoksa KGÜP'ü teslime {rule:plan.frozenBeforeDelivery} kalana kadar güncelleyebilirsiniz. Ayrıntı: [dengesizlik ve KÜPST farkı](/tr/rehber/enerji-dengesizligi/#kupst-farki).
+Arıza veya bakım bilgisi dâhilî bilgiyse kamuya açıklanmadan işlem yapmayın. Açıklamadan sonra satışı GİP'te teslime {rule:plan.intradayGateBeforeDelivery} kalana kadar düzeltebilirsiniz. TEİAŞ talimatı veya kısıtı yoksa KGÜP'ü teslime {rule:plan.frozenBeforeDelivery} kalana kadar güncelleyebilirsiniz. Ayrıntı: [dengesizlik ve KÜPST farkı](/tr/rehber/enerji-dengesizligi/#kupst-farki).
 
 {% source rule="plan.intradayGateBeforeDelivery" /%}
 {% source rule="plan.frozenBeforeDelivery" /%}
@@ -151,7 +151,7 @@ Tahmin hizmetini satın almadan önce sağlayıcıyı kendi santralinizde canlı
 Aşağıdaki kurallarda [EnergyBench](https://energybench.live/methodology.html) kesim disiplininden yararlandık. Deneme önerileri için de [IEA Wind Task 36 Bölüm 2](https://iea-wind.org/wp-content/uploads/2022/06/IEAWind_Task36_Recommended_Practice_Part2_2nd_Edition_public.pdf) belgesine baktık.
 
 1. **Aynı santral, aynı dönem:** Sağlayıcıları farklı aylarda veya farklı sahalarda kıyaslamayın. Herkes aynı gün başlasın, aynı gün bitirsin.
-2. **Tek ortak kesim saati:** Bütün sağlayıcılar yarının tahminini aynı kapıdan önce teslim etsin. Kapıyı baştan seçin: ya {rule:market.dayAheadOfferClose} GÖP ya {rule:plan.firstNotice} KGÜP. Dosyaları kapı anında siz arşivleyin. Geç gelen veya sonradan yenilenen tahmini puana almayın.
+2. **Tek ortak kesim saati:** Bütün sağlayıcılar yarının tahminini aynı kapıdan önce teslim etsin. Kapıyı baştan seçin: ya olağan {rule:market.dayAheadOfferClose} GÖP ya {rule:plan.firstNotice} KGÜP. Dosyaları kapı anında siz arşivleyin. Geç gelen veya sonradan yenilenen tahmini puana almayın.
 3. **Eğitim ayrı, deneme ayrı:** Geçmiş üretim verisini deneme başlamadan paylaşın. Deneme günleri canlı tahmin edilsin, kimse sonucu önceden görmesin.
 4. **Herkes için aynı saatler:** Bir sağlayıcı zor bir günde tahmin göndermezse o günü herkesin puanından çıkarın. Kimin kaç gün göndermediğini ve teslim oranını ayrıca yazın. Kısıtlı ve arızalı saatlerin kuralını baştan koyun, herkese aynısını uygulayın.
 5. **En kötü günler:** Dönem ortalamasıyla yetinmeyin. En çok sapılan birkaç günün saatlik hatalarını yan yana koyun. Tahminlerin hangi saatlerde ayrıştığını orada görürsünüz.
