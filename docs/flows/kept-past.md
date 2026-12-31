@@ -46,6 +46,8 @@ apply forecast weather, in-service capacity and reading age.
     build (check server logs for the first differing field).
   - A `past_difference` lane row in `accounts_servicecursor` stops fleet-wide reuse until
     deleted.
+- **A refused claim frees its place:** a reservation without a lease stops every computation, so
+  the refused job clears the one it arrived with (`tests/test_refused_reservations.py`).
 - **Ephemeral table:** the kept-past table is `UNLOGGED` and excluded from backups, so it may
   be truncated safely at any time.
 
