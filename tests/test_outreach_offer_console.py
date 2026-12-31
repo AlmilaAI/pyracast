@@ -367,6 +367,7 @@ def test_the_next_offer_starts_from_the_last(console: Client, firm: Firm) -> Non
     [
         ("2026-12-31 23:55", date(2027, 1, 1), date(2027, 12, 31)),
         ("2027-01-01 00:05", date(2027, 2, 1), date(2028, 1, 31)),
+        ("2027-01-29 10:00", date(2027, 3, 1), date(2028, 2, 29)),
     ],
 )
 def test_a_new_offer_does_not_propose_a_period_a_year_away(
