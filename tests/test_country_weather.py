@@ -37,6 +37,7 @@ from pyracast.weather_centres.country_runs import (
     COPY_AFTER,
     FIRST_RETRY,
     LONGEST_RETRY,
+    OLDER_WEATHER_UNREAD,
     deliver_country_run,
     dispatch_country_run,
     held_items,
@@ -58,6 +59,7 @@ from tests.support.country_weather import (
     keep_country_run,
     keep_the_whole_copy,
 )
+from tests.support.delivery_health import alarm_count
 from tests.support.ecmwf_files import (
     LAST_STEP,
     STEP_HOURS,
@@ -483,6 +485,76 @@ def test_the_archived_runs_follow_newest_first_and_only_their_boxes_are_kept(
     assert not CountryRun.objects.filter(source=Source.WEATHERNEXT).exists()
     assert not CentreRun.objects.exists()
     assert _sent(now) == [second]
+
+
+def _reads_next(at: Callable[[datetime], None], now: datetime) -> Run:
+    at(now)
+    [run] = _sent(now)
+    _deliver(run.job)
+    return run
+
+
+@pytest.mark.django_db(transaction=True)
+def test_a_source_whose_older_runs_fail_for_days_alarms_until_one_is_kept(
+    centre: Centre, at: Callable[[datetime], None], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(country_runs, "archived_runs", lambda _now: [])
+    refused = OpenMeteoError("provider_request_failed", retryable=True)
+    centre.answers = dict.fromkeys(Road, refused)
+    assert {_reads_next(at, NOW).source for _ in range(2)} == {Source.IFS, Source.AIFS}
+    for day in range(1, 5):
+        _reads_next(at, NOW + day * DAY)
+    assert alarm_count(OLDER_WEATHER_UNREAD, NOW + 3 * DAY - MINUTE) == 0
+    assert alarm_count(OLDER_WEATHER_UNREAD, NOW + 3 * DAY) == 2
+
+    now = NOW + 4 * DAY + HOUR
+    centre.answers = {}
+    kept = _reads_next(at, now)
+    assert alarm_count(OLDER_WEATHER_UNREAD, now) == 1
+    while _reads_next(at, now).source == kept.source:
+        pass
+    assert alarm_count(OLDER_WEATHER_UNREAD, now) == 0
+
+
+@pytest.mark.django_db(transaction=True)
+def test_one_bad_run_among_good_ones_does_not_alarm(
+    centre: Centre, at: Callable[[datetime], None]
+) -> None:
+    now = NOW + HOUR
+    bad = missing_archived_runs(now)[0]
+    centre.answers = {Road.GOOGLE: OpenMeteoError("invalid_provider_schema", retryable=True)}
+    assert _reads_next(at, now) == bad
+    centre.answers = {}
+    assert _reads_next(at, now) != bad
+    assert CountryRun.objects.get(source=Source.WEATHERNEXT).failures == 1
+    assert alarm_count(OLDER_WEATHER_UNREAD, now + 30 * DAY) == 0
+
+
+@pytest.mark.django_db(transaction=True)
+def test_the_last_run_that_the_archive_lacks_alarms_as_long_as_it_is_wanted(
+    centre: Centre, at: Callable[[datetime], None], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The archive opens only whole, and nobody else says that it stays shut."""
+    now = NOW + HOUR
+    *held, last = missing_archived_runs(now)
+    _hold(*held)
+
+    def killed(*_: object, **__: object) -> ReadRun:
+        raise SystemExit
+
+    # What ends the worker in the middle of a reading leaves no failure behind.
+    monkeypatch.setattr(country_runs, "read_apart", killed)
+    with pytest.raises(SystemExit):
+        _reads_next(at, now)
+    assert CountryRun.objects.get(starts_at=last.starts_at).failures == 0
+    assert alarm_count(OLDER_WEATHER_UNREAD, now + 3 * DAY) == 1
+    # A year of history reaches its day until 3 April 2027.
+    assert alarm_count(OLDER_WEATHER_UNREAD, datetime(2027, 4, 3, 12, tzinfo=UTC)) == 1
+    assert alarm_count(OLDER_WEATHER_UNREAD, datetime(2027, 4, 4, 12, tzinfo=UTC)) == 0
+    # Another worker kept it while the message was on its way.
+    _hold(last)
+    _deliver(last.job)
+    assert alarm_count(OLDER_WEATHER_UNREAD, now + 3 * DAY) == 0
 
 
 @pytest.mark.django_db

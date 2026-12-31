@@ -7,11 +7,12 @@ from collections.abc import Callable, Collection
 from dataclasses import dataclass
 from datetime import UTC, datetime, time, timedelta
 
-from django.db import close_old_connections
-from django.db.models import DateTimeField, Max, QuerySet, SmallIntegerField, Value
+from django.db import close_old_connections, transaction
+from django.db.models import DateTimeField, Exists, Max, Q, QuerySet, SmallIntegerField, Value
 from django.utils import timezone
 from dramatiq import Actor
 
+from pyracast.accounts.models import ServiceCursor
 from pyracast.background.deadlines import DISPATCH_RESERVATION
 from pyracast.background.failures import queue_full
 from pyracast.hosted_weather.plan import (
@@ -42,6 +43,10 @@ READ_SECONDS = 90.0
 LONGEST_READING = timedelta(seconds=MOST_SECONDS)
 FIRST_RETRY = timedelta(minutes=10)
 LONGEST_RETRY = timedelta(days=7)
+OLDER_WEATHER_UNREAD = "older_weather_unread"
+# A bad run is followed by the next day's, and the store still has a run for ten days after its
+# turn.
+_UNREAD_FOR = timedelta(days=3)
 _SOURCES = {HOSTED_MODELS[source]: source for source in COUNTRY_SOURCES}
 # An archived WeatherNext run holds the one place for reading up to a minute, so it stays clear of
 # the hours in which a live run may still change a plan: 08:20 to 15:30 in Istanbul.
@@ -64,6 +69,23 @@ def wanted_runs(now: datetime) -> list[Run]:
         for source in COUNTRY_SOURCES
         if HOSTED_MODELS[source] in models
     ]
+
+
+def _unread(source: Source) -> dict[str, str | int]:
+    """The mark of a source of which a reading began and no run has been kept since."""
+    return {"scope": f"{OLDER_WEATHER_UNREAD}:{int(source)}", "workspace_id": 0}
+
+
+def unread_for_days(now: datetime) -> Q:
+    """The marks that have stood for days, while the source still has a run to give."""
+    alarm = Q(pk__in=[])
+    for runs in (wanted_runs(now), archived_runs(now)):
+        for source in {run.source for run in runs}:
+            lacking = CountryRun.objects.filter(
+                source=source, content__isnull=True, starts_at__gte=runs[-1].starts_at
+            )
+            alarm |= Q(**_unread(source), updated_at__lte=now - _UNREAD_FOR) & Q(Exists(lacking))
+    return alarm
 
 
 @dataclass(frozen=True, slots=True)
@@ -177,7 +199,7 @@ def deliver_country_run(job: int, *, pause: Pause) -> None:
     with only_reading() as free:
         now = timezone.now()
         if archived and WeatherNextBox.objects.filter(starts_at=run.starts_at).exists():
-            _missing(run).delete()
+            _note_held(run)
             return
         if not on_its_way.exists():
             return
@@ -185,6 +207,8 @@ def deliver_country_run(job: int, *, pause: Pause) -> None:
         if not free or not _has_its_turn(run, last, now, pause):
             on_its_way.update(next_ask_at=now)
             return
+        # Before the reading, as a worker that is killed in it leaves no failure.
+        ServiceCursor.objects.get_or_create(**_unread(run.source), defaults={"updated_at": now})
         for road in (Road.GOOGLE,) if archived else COUNTRY_ROADS:
             try:
                 answer = _read(run, road)
@@ -214,6 +238,14 @@ def _read(run: Run, road: Road) -> ReadRun:
     return answer
 
 
+@transaction.atomic
+def _note_held(run: Run) -> None:
+    ServiceCursor.objects.filter(**_unread(run.source)).delete()
+    if run.source == Source.WEATHERNEXT:
+        _missing(run).delete()
+
+
+@transaction.atomic
 def _keep(run: Run, road: Road, answer: ReadRun) -> None:
     # A run that is held is never replaced.
     if run.source == Source.WEATHERNEXT:
@@ -226,7 +258,6 @@ def _keep(run: Run, road: Road, answer: ReadRun) -> None:
                 "content": answer.content,
             },
         )
-        _missing(run).delete()
     else:
         _missing(run).update(
             next_ask_at=None,
@@ -237,6 +268,7 @@ def _keep(run: Run, road: Road, answer: ReadRun) -> None:
             sha256=digest(answer.content),
             content=answer.content,
         )
+    _note_held(run)
     logger.info(
         "country_run_kept source=%s run=%s road=%s bytes=%s",
         run.source.name,

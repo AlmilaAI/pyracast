@@ -72,6 +72,7 @@ COUNTERS: list[tuple[str, HealthCategory, ConsolePlacement, str]] = [
     ("interrupted_production_imports", "action", "detail", "production_imports"),
     ("failed_production_imports", "review", "history", "production_imports"),
     ("weather_centre_silent", "action", "warning", "weather_sources"),
+    ("older_weather_unread", "action", "warning", "weather_sources"),
     ("overdue_forecast_updates", "action", "warning", "plants"),
     ("failed_forecast_updates", "action", "warning", "plants"),
 ]
