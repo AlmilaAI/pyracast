@@ -54,6 +54,7 @@ from pyracast.regions.review import beginning
 from pyracast.update_clock import (
     QUALIFIED_ZONES,
     grid_passed,
+    in_morning_protection,
     is_refresh_slot,
     morning_of,
     window_checks,
@@ -115,13 +116,22 @@ def _schedule(facts: PlantMethodFacts, now: datetime) -> None:
     )
 
 
+def _morning_under_way(now: datetime) -> bool:
+    """Whether customers' plants still wait for the morning's own forecast. One in trouble holds
+    back the others' newer weather no longer than the morning's protection."""
+    return (
+        in_morning_protection(now)
+        and open_method_slots(now, now).filter(at_the_morning("slot_at")).exists()
+    )
+
+
 def _schedule_refreshes(now: datetime) -> None:
     morning = morning_of(now)
     _supersede(
         MethodSlotJob.objects.filter(morning_phase(), at_a_refresh_slot(), slot_at__lt=morning),
         now,
     )
-    if not is_refresh_slot(now) or refresh_paused(now):
+    if not is_refresh_slot(now) or refresh_paused(now) or _morning_under_way(now):
         return
     due = due_refreshes(morning, now, exclude_plant_ids=DEFERRED.active(now))
     if not due:

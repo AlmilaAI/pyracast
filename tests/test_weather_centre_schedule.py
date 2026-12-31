@@ -65,7 +65,7 @@ from pyracast.weather_centres.runs import (
 )
 from pyracast.weather_centres.state import claim_try, parse_road_waits
 from pyracast.weather_centres.values import packed
-from tests.support.centre_weather import keep
+from tests.support.centre_weather import keep, light_for_today
 from tests.support.domain import make_system
 from tests.support.notifications import confirmed_save
 from tests.support.refused_tables import application_role as application_role
@@ -146,6 +146,7 @@ def _simulate_run(
         *,
         seconds: float,
         wait: bool = False,
+        day: date | None = None,
     ) -> ReadRun:
         nonlocal asks
         if road == Road.AZURE:
@@ -229,6 +230,7 @@ def test_broken_backoff_grows_across_restarts_and_never_holds_up_other_runs(
         *,
         seconds: float,
         wait: bool = False,
+        day: date | None = None,
     ) -> ReadRun:
         if run == broken_run:
             raise OpenMeteoError("provider_request_failed", retryable=True)
@@ -308,6 +310,7 @@ def test_http_429_and_503_retry_after_is_kept_by_run_and_road_across_restarts(
         *,
         seconds: float,
         wait: bool = False,
+        day: date | None = None,
     ) -> ReadRun:
         asked.append((clock[0], road))
         if road == Road.AZURE:
@@ -603,6 +606,7 @@ def test_first_start_on_thirteen_months_of_rows_asks_nothing_held_and_stays_fast
                     sha256=sha,
                 )
             )
+    light_for_today(SITE, evening_run(DAY), 0.5).save()
     created_hosted = HostedRun.objects.bulk_create(hosted_rows)
     contracts = {
         model.value: contract_sha256(Mode.PAID, model, "single_run")
@@ -1585,6 +1589,7 @@ def test_mail_guard_refuses_superseded_evening_met_office_when_morning_is_held(
     morning = morning_run(DAY)
     evening = evening_run(DAY)
     keep(SITE, morning)
+    light_for_today(SITE, morning, 0.5).save()
     monkeypatch.setattr(point_history, "HISTORY_DAYS", 0)
     for other in (
         ensemble_run(DAY),
@@ -1595,8 +1600,10 @@ def test_mail_guard_refuses_superseded_evening_met_office_when_morning_is_held(
     ):
         keep(SITE, other)
 
-    actor = MagicMock()
-    assert collection.dispatch_centre_run(actor, now=now) == 0
+    # The hosted runs of the bid may start: the mail has all that it waited for.
+    sent = [due.run for due in collection._due_runs_with_mode(now)]
+    assert evening not in sent
+    assert aifs_runs(DAY)[1] in sent
     monkeypatch.setattr(collection, "read_apart", pytest.fail)
     deliver(evening)
 

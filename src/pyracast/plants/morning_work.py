@@ -11,9 +11,8 @@ from pyracast.regions.models import approved_at_current_revision
 from pyracast.update_clock import (
     ONE_REFERENCE_FROM,
     QUALIFIED_ZONES,
-    in_bid_closing_quiet,
-    in_morning_protection,
     morning_of,
+    rounds_rest,
 )
 
 
@@ -45,7 +44,7 @@ def at_a_refresh_slot(path: str = "") -> Q:
 
 
 def live_slot(at: datetime, path: str = "") -> Q:
-    if in_morning_protection(at, LEASE) or in_bid_closing_quiet(at, LEASE):
+    if rounds_rest(at, LEASE):
         return ~at_a_refresh_slot(path)
     return ~at_a_refresh_slot(path) | Q(**{f"{path}slot_at__gte": morning_of(at)})
 

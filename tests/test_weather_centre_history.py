@@ -70,7 +70,7 @@ from pyracast.weather_centres.runs import (
 )
 from pyracast.weather_centres.state import DISPATCH_COOL, claim_dispatch
 from pyracast.weather_centres.values import MISSING_LIGHT, packed
-from tests.support.centre_weather import keep, stored_run
+from tests.support.centre_weather import keep, light_for_today, stored_run
 from tests.support.method_issues import open_point_feed
 from tests.support.plant_operations import make_plant, replace_capacity_rows
 from tests.support.retrospective import retrospective_plant
@@ -1026,6 +1026,7 @@ def test_a_history_turn_reads_no_run_while_a_live_one_waits(
             assert claim_dispatch(live, NOW)
         elif live_run == "read":
             keep(Site(*A, 0), live)
+            light_for_today(Site(*A, 0), live, 0.5).save()
 
     def reading(
         run: Run, road: Road, points: list[tuple[float, float]], *, seconds: float
@@ -1068,6 +1069,7 @@ def test_history_that_was_sent_before_a_plant_went_live_lets_its_run_go_first(
     assert not store.asked
     assert collection.next_run(NOW) == live
     keep(Site(*A, 0), live)
+    light_for_today(Site(*A, 0), live, 0.5).save()
     for _ in range(2):
         assert collection.dispatch_centre_run(actor, now=NOW) == 1
     assert [call.args[0] for call in actor.send.call_args_list[2:]] == sent

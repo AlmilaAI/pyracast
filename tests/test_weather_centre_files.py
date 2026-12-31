@@ -7,7 +7,7 @@ from base64 import b64decode
 from collections.abc import Callable, Iterator, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from io import StringIO
 from threading import Barrier, Event
 from time import monotonic, sleep
@@ -72,9 +72,13 @@ def stores(monkeypatch: pytest.MonkeyPatch) -> Iterator[CentreStores]:
 
 
 def _read(
-    run: Run, road: Road | None = None, points: Sequence[tuple[float, float]] = ()
+    run: Run,
+    road: Road | None = None,
+    points: Sequence[tuple[float, float]] = (),
+    *,
+    day: date | None = None,
 ) -> Content:
-    return roads.read_run(run, road or ROADS[run.source][0], points, seconds=20)[0]
+    return roads.read_run(run, road or ROADS[run.source][0], points, seconds=20, day=day)[0]
 
 
 def _failure(run: Run, road: Road | None = None) -> str:
@@ -121,6 +125,38 @@ def test_met_office_gives_total_and_direct_light(stores: CentreStores, road: Roa
         [62.125, 31.4325], abs=1e-4
     )
     assert content.layout["light_is"] == "at_the_stamp"
+
+
+@pytest.mark.parametrize("road", ROADS[Source.MET_OFFICE])
+def test_met_office_also_gives_the_light_of_the_day_it_starts_on(
+    stores: CentreStores, road: Road
+) -> None:
+    tomorrow = _read(MET_OFFICE_RUN, road)
+    stores.reach_the_day_of_the_start()
+    stores.requests.clear()
+
+    today = _read(MET_OFFICE_RUN, road, day=MET_OFFICE_RUN.starts_at.date())
+
+    # Of the same numbers under the earlier day's stamp, and of no file of the later day.
+    np.testing.assert_array_equal(today.values, tomorrow.values)
+    assert today.layout == tomorrow.layout
+    files = {
+        request.url.path.rsplit("/", 1)[-1][:27]
+        for request in stores.requests
+        if request.url.path.endswith(".nc")
+    }
+    assert files == {"20261218T0500Z-PT0005H00M-r"}
+
+
+@pytest.mark.parametrize("light", [-1.1, np.nan])
+def test_met_office_light_of_the_day_it_starts_on_is_whole_or_refused(
+    stores: CentreStores, monkeypatch: pytest.MonkeyPatch, light: float
+) -> None:
+    stores.reach_the_day_of_the_start()
+    _one_cell(monkeypatch, light)
+
+    with pytest.raises(OpenMeteoError, match=UNREADABLE):
+        _read(MET_OFFICE_RUN, day=MET_OFFICE_RUN.starts_at.date())
 
 
 def test_met_office_files_of_the_earlier_clock_say_so(stores: CentreStores) -> None:
