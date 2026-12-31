@@ -1241,6 +1241,25 @@ test("a plan that cannot be read shows no price or share under another day", asy
     await expect(share).toHaveCount(0);
 });
 
+test("a January price on a December day is refused with the day the limit ends", async ({
+    page,
+}) => {
+    await page.clock.install({ time: new Date("2027-01-01T12:35:00+03:00") });
+    await page.goto(guide.path);
+    await fold(page, settings);
+    const form = instrument(page);
+    const ptf = field(page, "Gün öncesi fiyatı (PTF, TL/MWh)");
+    await ptf.fill("6200");
+    await expect(form).toContainText(
+        "PTF için 0 ile 4.500 TL/MWh arasında bir fiyat girin; 31 Aralık 2026 sonrası için tarihi değiştirin.",
+    );
+    await form.getByLabel("Tarih").fill("2027-01-01");
+    await ptf.fill("7600");
+    await expect(form).toContainText(
+        "PTF için 0 ile 7.500 TL/MWh arasında bir fiyat girin.",
+    );
+});
+
 test("January price fields, ruler and pasted rows use the two delivery limits", async ({
     page,
 }) => {
