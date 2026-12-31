@@ -26,6 +26,7 @@ from pyracast.hosted_weather.models import (
     WeatherPurchaseAttempt,
 )
 from pyracast.hosted_weather.settlement import settle_acquisition_attempt
+from pyracast.method_forecasts import renewal_inputs
 from pyracast.method_forecasts import weather_history_delivery as delivery
 from pyracast.method_forecasts import weather_history_reconcile as planner
 from pyracast.method_forecasts.background_admission import Resource
@@ -624,13 +625,13 @@ def test_approval_quotes_all_six_morning_runs_but_leaves_them_to_live_checks(
     feed = weather.feeds(plant).get()
     deadline = midnight(TODAY) + timedelta(hours=9, minutes=25)
     assert feed.next_work_at == deadline
-    # No past day reads the runs of this morning.
-    assert feed.entry_complete_at == weather.clock.now
+    assert not feed.entry_complete_at
     assert weather.publish() == []
     weather.clock.now = deadline
     weather.slice(feed.pk)
     feed.refresh_from_db()
-    assert (len(weather.requests), charged(feed)) == (6, 0)
+    assert len(weather.requests) == charged(feed) == 6
+    assert feed.entry_complete_at
 
 
 @pytest.mark.parametrize("partial", [False, True])
@@ -677,10 +678,21 @@ def test_forward_waits_without_dispatch_until_the_next_eligible_opportunity(
     assert not has_background_candidates()
 
 
-def test_a_plant_added_in_the_morning_has_its_past_weather_without_the_runs_of_today_on(
-    weather: WeatherScenario,
+def _past_days_may_begin(weather: WeatherScenario, *, centres_in: bool = True) -> bool:
+    weather.monkeypatch.setattr(
+        renewal_inputs,
+        "missing_history_points",
+        lambda _, points: set() if centres_in else points,
+    )
+    (ready,) = renewal_inputs.weather_points(weather.clock.now).values()
+    return ready
+
+
+@pytest.mark.parametrize("late", [timedelta(), 2 * DAY], ids=["in_time", "two_days_late"])
+def test_past_days_begin_without_the_runs_that_wait_for_the_checks_of_this_morning(
+    weather: WeatherScenario, late: timedelta
 ) -> None:
-    """The evening's runs are out, but no day before today reads them."""
+    """The evening's runs are out, but no day before today reads them. Tomorrow today does."""
     morning = weather.clock.now = midnight(TODAY) + timedelta(hours=6, minutes=15)
     evening = {
         WeatherKey(model, midnight(TODAY) - 6 * HOUR)
@@ -692,25 +704,38 @@ def test_a_plant_added_in_the_morning_has_its_past_weather_without_the_runs_of_t
     held = complete_horizon(ENTRY_START) - evening - midnights - {MISSING}
     seed_held(plant, held, fetched_at=morning)
     weather.reconcile()
-    waiting = weather.feeds(plant).get()
-    assert waiting.entry_complete_at is None
-
-    weather.slice(waiting.pk)
+    assert not _past_days_may_begin(weather)
 
     feed = weather.feeds(plant).get()
+    weather.slice(feed.pk)
     assert [request_key(request) for _, request in weather.requests] == [MISSING]
-    assert (feed.recent_entry_complete_at, feed.entry_complete_at) == (morning, morning)
-    assert (feed.next_work_at, feed.next_work_tier) == (FORWARD_AT - DAY, 0)
+    feed.refresh_from_db()
+    checked = FORWARD_AT - DAY
+    assert (feed.entry_complete_at, feed.next_work_at) == (None, checked)
+    assert _past_days_may_begin(weather)
+    assert not _past_days_may_begin(weather, centres_in=False)
+    weather.clock.now = checked - SECOND
+    assert _past_days_may_begin(weather)
 
-    weather.clock.now = FORWARD_AT - DAY
+    if late:
+        weather.answer = lambda request: weather_answer(
+            request, empty=request_key(request) in evening
+        )
+        weather.clock.now = checked
+        weather.slice(feed.pk)
+        feed.refresh_from_db()
+        assert (feed.entry_complete_at, feed.entry_remaining_items) == (None, 2)
+        for later in (checked, midnight(TOMORROW), FORWARD_AT - SECOND):
+            weather.clock.now = later
+            assert not _past_days_may_begin(weather)
+
+    weather.answer = weather_answer
+    weather.clock.now = checked + late
     weather.reconcile()
     weather.slice(feed.pk)
-
-    asked = [request_key(request) for _, request in weather.requests[1:]]
-    assert (len(asked), set(asked)) == (6, evening | midnights)
     feed.refresh_from_db()
-    assert feed.entry_complete_at == morning
-    assert not has_background_candidates()
+    assert feed.entry_complete_at == weather.clock.now
+    assert _past_days_may_begin(weather)
 
 
 CYCLE = timedelta(seconds=DISPATCH_POLL_SECONDS)

@@ -28,6 +28,8 @@ class Answer:
     call: ArmedCall
     response: ModelSeries | OpenMeteoError
     seconds: float
+    # Whether one request asked for this item and for others.
+    shared: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -205,4 +207,5 @@ class WeatherLanes:
             responses = [error] * len(items)
         seconds = monotonic() - left
         answered = dict(zip(items, responses, strict=True))
-        return [Answer(road, call, answered[call.item], seconds) for call in calls]
+        shared = len(items) > 1
+        return [Answer(road, call, answered[call.item], seconds, shared) for call in calls]

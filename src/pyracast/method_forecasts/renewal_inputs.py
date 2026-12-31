@@ -12,6 +12,7 @@ from pyracast.plants.present_version import of_the_morning
 from pyracast.regions.models import Region
 from pyracast.weather_centres.point_history import missing_history_points
 
+from .weather_feed_planning import past_days_may_begin
 from .weather_history_state import active_feeds
 
 type Point = tuple[Decimal, Decimal]
@@ -27,14 +28,21 @@ def weather_points(now: datetime, *, point: Point | None = None) -> dict[Point, 
             "latitude", "longitude", "entry_complete_at"
         )
     }
+    # Judged at each call: tomorrow a past day may read the run that is missing now.
+    early = {
+        (feed.latitude, feed.longitude)
+        for feed in (feeds.filter(entry_complete_at=None) if None in entered.values() else ())
+        if past_days_may_begin(feed, now)
+    }
     waiting = {
         (float(latitude), float(longitude))
         for (latitude, longitude), complete in entered.items()
-        if complete is not None and now < complete + timedelta(days=2)
+        if (latitude, longitude) in early
+        or (complete is not None and now < complete + timedelta(days=2))
     }
     missing = missing_history_points(now, waiting)
     return {
-        (latitude, longitude): complete is not None
+        (latitude, longitude): (complete is not None or (latitude, longitude) in early)
         and (float(latitude), float(longitude)) not in missing
         for (latitude, longitude), complete in entered.items()
     }

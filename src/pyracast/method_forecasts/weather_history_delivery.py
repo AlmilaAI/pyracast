@@ -22,6 +22,7 @@ from pyracast.background.lease import held, owns, release, take
 from pyracast.hosted_weather.capacity import item_spec
 from pyracast.hosted_weather.coordination import expire_weather_claim
 from pyracast.hosted_weather.fetching import fetch_history_item
+from pyracast.hosted_weather.light import check_light
 from pyracast.hosted_weather.models import (
     ACTIVE_CLAIMS,
     AttemptOutcome,
@@ -33,15 +34,16 @@ from pyracast.hosted_weather.models import (
     WeatherPurchaseAttempt,
 )
 from pyracast.hosted_weather.plan import HistoryItem
-from pyracast.hosted_weather.rechecks import DeliveryOutcome
+from pyracast.hosted_weather.rechecks import ABSENCE, DeliveryOutcome
 from pyracast.hosted_weather.roads import (
     HISTORY_ENDPOINT,
     next_open_road,
     open_road,
     roads_in_use,
 )
+from pyracast.hosted_weather.rows import SeriesMismatchError
 from pyracast.hosted_weather.selection import complete_store_response
-from pyracast.hosted_weather.settlement import settle_acquisition_attempt
+from pyracast.hosted_weather.settlement import classify_fault, settle_acquisition_attempt
 from pyracast.openmeteo.access import Access, Mode, Road, configured_access
 from pyracast.openmeteo.client import (
     MAX_QUERY_HOURS,
@@ -674,6 +676,21 @@ _ENDING = (
 )
 
 
+def _is_wrong(response: ModelSeries | OpenMeteoError) -> bool:
+    """Whether an answer is no weather, though the service answered and gave access."""
+    if isinstance(response, OpenMeteoError):
+        return classify_fault(response) in (
+            *ABSENCE,
+            AttemptOutcome.MALFORMED_RESPONSE,
+            AttemptOutcome.UNSUPPORTED_REQUEST,
+        )
+    try:
+        check_light(response)
+    except SeriesMismatchError:
+        return True
+    return False
+
+
 def _lasts(attempt: WeatherPurchaseAttempt) -> int:
     """A refused request stops its point and a refused access its road. Both outrank a failure
     that passes, after which the refused request would be made again, also by the paid road."""
@@ -707,6 +724,8 @@ class _SideBySideTurn:
         }
         self._outcome = DeliveryOutcome.NEUTRAL
         self._failed: tuple[ArmedCall, WeatherPurchaseAttempt] | None = None
+        # Days that a request for several brought no weather of.
+        self._alone: set[HistoryItem] = set()
         # Whether the feed may hold a count of answers without weather, which weather clears.
         self._misses = lease.feed.no_data_count > 0
         self._arrived: deque[Answer] = deque()
@@ -777,10 +796,12 @@ class _SideBySideTurn:
 
     def _next_request(self) -> tuple[HistoryItem, ...]:
         """What the next call of the free service asks for: many days of a fixed lead cost no more
-        than one. After a failure each is asked alone, so that one holds back no other."""
+        than one. After a failure or a wrong answer each is asked alone, so that one holds back no
+        other."""
         waiting = self._waiting[Road.FREE]
         days = [waiting.popleft()]
-        if days[0].run_time is None and not self._lease.feed.failures:
+        together = days[0].run_time is None and not self._lease.feed.failures
+        if together and days[0] not in self._alone:
             # The newest wait first, so the days before are what follows.
             for item in tuple(waiting):
                 if len(days) == DAYS_A_REQUEST:
@@ -788,6 +809,7 @@ class _SideBySideTurn:
                 if (
                     item == replace(days[0], window=item.window)
                     and item.window.end == days[0].window.start
+                    and item not in self._alone
                 ):
                     days.insert(0, item)
                     waiting.remove(item)
@@ -876,6 +898,10 @@ class _SideBySideTurn:
 
     def _settle(self, answer: Answer) -> WeatherPurchaseAttempt:
         item, response = answer.call.item, answer.response
+        if ask_alone := answer.shared and _is_wrong(response):
+            # It says nothing about a single day. The answer for the day alone decides.
+            self._alone.add(item)
+            response = OpenMeteoError("invalid_provider_schema", retryable=True)
         whole = (
             item.run_time is not None
             and isinstance(response, ModelSeries)
@@ -895,6 +921,7 @@ class _SideBySideTurn:
         # One failure for the turn, counted when the other calls are back and the store is read.
         if (
             answer.road != Road.STORE
+            and not ask_alone
             and attempt.outcome in _ENDING
             and (self._failed is None or _lasts(attempt) > _lasts(self._failed[1]))
         ):
@@ -907,7 +934,9 @@ class _SideBySideTurn:
             self._fall_back(call.item)
             return
         self._calls += 1
-        if attempt.outcome in _ENDING:
+        if answer.shared and call.item in self._alone:
+            self._waiting[Road.FREE].appendleft(call.item)
+        elif attempt.outcome in _ENDING:
             self._close(Road.FREE)
         elif not self._lost:
             self._apply(call, attempt)

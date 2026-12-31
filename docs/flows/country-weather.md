@@ -23,10 +23,11 @@ for all of Türkiye.
 3. **What the free host still gives:** older ICON and GFS runs one by one, and the days before
    April 2026 at a fixed lead. Of these one call asks up to `DAYS_A_REQUEST` that follow one
    another and is counted once; each day is judged and stored alone. After a failure each day
-   is asked alone.
-4. **What past days wait for:** the plant's whole weather history, but not the runs that are held
-   until the morning's checks are over (`morning_deadline`): no past day reads them, and they come with
-   the later runs (`_leave_later_runs`).
+   is asked alone. A wrong answer for several days (refused, short, of another form) decides
+   nothing: each of them is asked alone at once.
+4. **What past days wait for:** the plant's whole weather history, but not the runs that wait for
+   the checks of this morning (`past_days_may_begin`): no day before today reads them. This is
+   judged anew each time, since tomorrow a past day may read a run that is still missing.
 
 ## Must hold
 

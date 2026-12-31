@@ -895,7 +895,7 @@ def test_young_weather_is_deferred_until_its_exact_publication_age(
     }
     assert [request_key(request) for _, request in weather.requests] == expected[order]
     load.refresh_from_db()
-    assert load.entry_complete_at == weather.clock.now
+    assert load.entry_complete_at is None
     assert delivery_items(load, weather.clock.now) == ()
     assert (load.status, load.failures, charged(load)) == ("active", 0, len(keys))
     assert HostedRunRecheck.objects.filter(cause="young_deferral").count() == 1
@@ -931,7 +931,8 @@ def test_young_weather_is_deferred_until_its_exact_publication_age(
     assert retry.pk == load.pk
     weather.slice(retry.pk)
     retry.refresh_from_db()
-    assert (retry.stop_reason, charged(retry), retry.status) == ("", len(keys), "active")
+    assert retry.entry_complete_at == deadline
+    assert (retry.stop_reason, charged(retry), retry.status) == ("", len(keys) + 1, "active")
     assert (weather.requests[-1][0], request_key(weather.requests[-1][1])) == (deadline, young)
     assert allowance_used(AS_OF) == len(keys) + 1
     assert list(

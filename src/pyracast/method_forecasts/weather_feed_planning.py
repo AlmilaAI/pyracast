@@ -271,6 +271,33 @@ def count_remaining_entry(feed: WeatherFeed, now: datetime) -> int:
     return sum(w.bucket == ChargeBucket.ENTRY for w in feed_plan(feed, now).outstanding)
 
 
+def _waits_for_its_checks(item: HistoryItem, now: datetime) -> bool:
+    """Whether the morning of its publication, which collects a run as well, is not over yet."""
+    if item.run_time is None:
+        return False
+    published = run_published_at(item.model, item.run_time)
+    return now < morning_deadline(published.astimezone(UTC).date())
+
+
+def past_days_may_begin(feed: WeatherFeed, now: datetime) -> bool:
+    """Whether an entry that is not complete lacks only runs that wait for the checks of this
+    morning and that no day before today reads."""
+    zone = ZoneInfo(feed.timezone)
+    today = now.astimezone(zone).date()
+    held_back = {
+        item
+        for item in _entry_items(feed)
+        if _waits_for_its_checks(item, now) and not serves_a_day_before(today, item, zone)
+    }
+    if feed.entry_remaining_items is None or feed.entry_remaining_items > len(held_back):
+        return False
+    return all(
+        work.item in held_back
+        for work in feed_plan(feed, now).outstanding
+        if work.bucket == ChargeBucket.ENTRY
+    )
+
+
 def ordinary_repairs(feed: WeatherFeed, now: datetime) -> tuple[Work, ...]:
     items = tuple(_repairs(feed))
     held = _held(feed, items, now)
@@ -279,29 +306,8 @@ def ordinary_repairs(feed: WeatherFeed, now: datetime) -> tuple[Work, ...]:
     )
 
 
-def _leave_later_runs(feed: WeatherFeed, plan: FeedPlan, now: datetime) -> FeedPlan:
-    """Past days wait for the whole entry. A run that is held back until the morning's checks are
-    over, and that no past day reads, leaves the entry for the runs that come later."""
-    today = now.astimezone(ZoneInfo(feed.timezone)).date()
-    held_back = []
-    for work in plan.outstanding:
-        if work.bucket != ChargeBucket.ENTRY:
-            continue
-        if (work.due and work.due <= now) or serves_a_day_before(
-            today, work.item, ZoneInfo(feed.timezone)
-        ):
-            return plan
-        held_back.append(run_published_at(work.item.model, work.item.window.start))
-    if not held_back:
-        return plan
-    feed.recent_entry_complete_at = feed.recent_entry_complete_at or now
-    feed.entry_complete_at = now
-    feed.forward_cursor = min(held_back) - datetime.resolution
-    return feed_plan(feed, now)
-
-
 def refresh_progress(feed: WeatherFeed, now: datetime) -> None:
-    plan = _leave_later_runs(feed, feed_plan(feed, now), now)
+    plan = feed_plan(feed, now)
     feed.forward_cursor = plan.cursor
     entries = [w for w in plan.outstanding if w.bucket == ChargeBucket.ENTRY]
     if not feed.recent_entry_complete_at and not any(w.tier == 0 for w in entries):

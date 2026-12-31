@@ -646,7 +646,7 @@ def test_young_trial_defers_its_key_and_preserves_the_hourly_delay(
     weather.slice(load.pk)
     assert _sent(weather) == [young, mature]
     load.refresh_from_db()
-    assert load.entry_complete_at == due
+    assert load.entry_complete_at is None
     assert not _pinned(load, weather)
     assert (load.status, load.failures) == ("active", 0)
     assert _breaker(load) == (0, None)

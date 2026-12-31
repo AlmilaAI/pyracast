@@ -358,22 +358,103 @@ def test_after_a_failure_each_day_is_asked_alone(
     assert (len(weather.requests), load.failures, load.entry_remaining_items) == (20, 0, 0)
 
 
+def _first_day_only(request: httpx.Request) -> httpx.Response:
+    reply = weather_answer(request).json()
+    reply["hourly"] = {name: column[:24] for name, column in reply["hourly"].items()}
+    return httpx.Response(200, json=reply)
+
+
+def _asks_for_days(request: httpx.Request) -> bool:
+    first, last = (request.url.params[name] for name in ("start_hour", "end_hour"))
+    return datetime.fromisoformat(last) - datetime.fromisoformat(first) > DAY
+
+
+WRONG_ANSWERS: dict[str, Callable[[httpx.Request], httpx.Response]] = {
+    "refused": lambda _: httpx.Response(400, json={"error": True, "reason": "Too many hours."}),
+    "of_another_form": lambda _: httpx.Response(200, json={"hourly": []}),
+    "short": _first_day_only,
+    "empty": lambda request: weather_answer(request, empty=True),
+}
+
+
+@pytest.mark.parametrize("wrong", WRONG_ANSWERS.values(), ids=WRONG_ANSWERS)
+def test_after_a_wrong_answer_for_days_each_of_them_is_asked_alone_at_once(
+    weather: WeatherScenario,
+    free_road: Callable[..., WeatherFeed],
+    wrong: Callable[[httpx.Request], httpx.Response],
+) -> None:
+    load = free_road({key for key in _following_days() if key.model == Model.ICON_GLOBAL})
+    weather.answer = lambda request: (wrong if _asks_for_days(request) else weather_answer)(request)
+
+    weather.slice(load.pk)
+
+    assert [_asks_for_days(request) for _, request in weather.requests] == [True] + [False] * 5
+    load.refresh_from_db()
+    assert (load.status, load.failures, load.entry_remaining_items) == ("active", 0, 0)
+    rows = HostedRun.objects.filter(longitude=load.longitude, kind="fixed_24h")
+    assert rows.filter(model=Model.ICON_GLOBAL).count() == 5
+    assert not HostedRunRecheck.objects.filter(due_at__isnull=False).exists()
+    assert not WeatherIncident.objects.exists()
+
+
+@pytest.mark.parametrize(
+    ("wrong", "outcome", "status"),
+    [
+        ("refused", "unsupported_request", "stopped"),
+        ("of_another_form", "malformed_response", "active"),
+        ("short", "malformed_response", "active"),
+    ],
+)
+def test_only_the_answer_for_one_day_decides_about_it(
+    weather: WeatherScenario,
+    free_road: Callable[..., WeatherFeed],
+    wrong: str,
+    outcome: str,
+    status: str,
+) -> None:
+    weather.monkeypatch.setattr(weather_lanes, "FREE_HISTORY_AT_ONCE", 1)
+    load = free_road({key for key in _following_days() if key.model == Model.ICON_GLOBAL})
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        if wrong == "short" and not _asks_for_days(request):
+            return WRONG_ANSWERS["of_another_form"](request)
+        return WRONG_ANSWERS[wrong](request)
+
+    weather.answer = answer
+    weather.slice(load.pk)
+
+    assert [_asks_for_days(request) for _, request in weather.requests] == [True, False]
+    load.refresh_from_db()
+    assert load.status == status
+    decided = WeatherPurchaseAttempt.objects.exclude(outcome="transient_failure")
+    assert [attempt.outcome for attempt in decided] == [outcome]
+    assert HostedRunRecheck.objects.exclude(last_validated_outcome="").count() == 1
+
+
 def test_a_day_of_impossible_light_leaves_the_others_of_its_call(
     weather: WeatherScenario, free_road: Callable[..., WeatherFeed]
 ) -> None:
+    weather.monkeypatch.setattr(weather_lanes, "FREE_HISTORY_AT_ONCE", 1)
     load = free_road({key for key in _following_days() if key.model == Model.ICON_GLOBAL})
 
     def answer(request: httpx.Request) -> httpx.Response:
         reply = weather_answer(request).json()
-        reply["hourly"]["shortwave_radiation_previous_day1"][24:48] = [5000.0] * 24
+        hourly = reply["hourly"]
+        hourly["shortwave_radiation_previous_day1"] = [
+            5000.0 if f"{APRIL}T00:00" < hour <= f"{APRIL + DAY}T00:00" else 15.0
+            for hour in hourly["time"]
+        ]
         return httpx.Response(200, json=reply)
 
     weather.answer = answer
     weather.slice(load.pk)
-    assert len(weather.requests) == 1
-    outcomes = dict(WeatherPurchaseAttempt.objects.values_list("item__first_hour", "outcome"))
-    assert outcomes.pop(midnight(APRIL)) == "malformed_response"
-    assert list(outcomes.values()) == ["stored_usable"] * 4
+    assert [_asks_for_days(request) for _, request in weather.requests] == [True, False]
+    *first, last = WeatherPurchaseAttempt.objects.order_by("pk").values_list(
+        "item__first_hour", "outcome"
+    )
+    # Its day was asked for once more, alone, and only that answer counts.
+    assert last == (midnight(APRIL), "malformed_response")
+    assert sorted(outcome for _, outcome in first) == ["stored_usable"] * 4 + ["transient_failure"]
 
 
 def test_a_call_whose_worker_died_is_uncertain_once(
