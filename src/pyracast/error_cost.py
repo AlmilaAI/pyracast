@@ -118,6 +118,8 @@ def imbalance_cost(
     output: Decimal, reference: Decimal, prices: HourPrices, terms: ImbalanceTerms
 ) -> Decimal | PriceProblem:
     """Cost in TL of settling (output - reference) as imbalance instead of at day-ahead price."""
+    # Business rule: priced hour by hour, never from sums or averages of a day or month. A shortage
+    # and a surplus in different hours do not cancel out; each costs at its own hour's prices.
     quantity = output - reference
     amount = imbalance_amount(quantity, prices, terms)
     return quantity * prices.day_ahead - amount if isinstance(amount, Decimal) else amount

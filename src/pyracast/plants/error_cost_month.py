@@ -90,6 +90,8 @@ class MarketHourPrice:
     direction: Direction | None
 
     def as_prices(self) -> HourPrices | None:
+        # Business rule: only the published direction counts. Equal prices do not tell it, and a
+        # guess could settle the hour at the wrong rate.
         if self.day_ahead is None or self.balancing is None or self.direction is None:
             return None
         return HourPrices(self.day_ahead, self.balancing, self.direction)
@@ -442,6 +444,8 @@ def _classify_hour(
         return not_calculated("rate_missing")
     if interval.curtailed:
         return not_calculated("curtailed")
+    # Business rule: a grid outage may be an instruction, which changes the plan by an amount we do
+    # not know. The filed plan could show a cost the plant does not bear, so neither cost is given.
     if interval.dispatch:
         return not_calculated("grid_outage")
     if interval.actual_energy_mwh is None:
@@ -461,6 +465,8 @@ def _classify_hour(
     plan = interval.planned_energy_mwh
     forecast = interval.forecast_energy_mwh
 
+    # Business rule: imbalance is settled against what was sold, which is not public. Here the plan
+    # stands for the sale.
     # The limits accept the prices, so each result is an amount.
     plan_imb = (
         cast(Decimal, imbalance_cost(actual, plan, prices, imb_terms))
