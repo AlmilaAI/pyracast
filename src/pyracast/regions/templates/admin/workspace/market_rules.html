@@ -12,7 +12,7 @@
   </div>
   {% for label, first, group, code, action in alerts %}
     <div class="rate-alert">
-      <strong>{{ first|date:"j F Y" }} · {{ label }} {% if action == "confirm" %}{% translate "is not final" %}{% else %}{% translate "ends without a successor" %}{% endif %}</strong>
+      <strong>{{ first|date:"j F Y" }} · {{ label }} {% if action == "confirm" %}{% translate "is not final" %}{% elif action == "renew" %}{% translate "has no value for this year yet" %}{% else %}{% translate "ends without a successor" %}{% endif %}</strong>
       {% if can_change %}<a class="btn" href="?add={{ group }}&amp;day={{ first|date:'Y-m-d' }}&amp;code={{ code }}">{% if action == "confirm" %}{% translate "Finalize" %}{% else %}{% translate "Add decision" %}{% endif %}</a>{% endif %}
     </div>
   {% endfor %}
@@ -98,7 +98,9 @@
       {% endfor %}
     {% endfor %}
   </section>
-  {% if not source_only %}
+  {% if group == "grid" and not source_only %}
+  <p>{% translate "On the days to come, plants paid the market price are expected to stand below this fee." %}</p>
+  {% elif not source_only %}
   <section class="panel rate-review">
     <h2>{% translate "Example for a licensed solar plant" %}</h2>
     {% if effect == "price_out_of_range" %}<p>{% translate "Market price outside limits, review required" %}</p>
@@ -110,7 +112,7 @@
     {% else %}<p>{% translate "The last month's prices, directions or rates are incomplete. The effect could not be calculated." %}</p>{% endif %}
   </section>
   {% endif %}
-  {% if past and not source_only %}<p class="rate-alert">{% translate "Past months will change too." %}</p>{% endif %}
+  {% if past and not source_only and group != "grid" %}<p class="rate-alert">{% translate "Past months will change too." %}</p>{% endif %}
   {% if unpriced %}<div class="rate-alert">
     <strong>{% blocktranslate with day=unpriced|date:"j F Y" %}First day without an error cost: {{ day }}{% endblocktranslate %}</strong>
     {% if passkey %}<label class="rate-end"><input type="checkbox" name="unpriced" value="yes" form="save-decision" required> {% translate "This is intended." %}</label>{% endif %}

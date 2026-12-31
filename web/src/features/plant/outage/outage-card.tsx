@@ -163,7 +163,11 @@ function OutageEffect({ outage }: { outage: Outage }) {
 }
 
 function PriceCallLine({
-    call: { lowest_price: lowest, highest_price: highest },
+    call: {
+        lowest_price: lowest,
+        highest_price: highest,
+        learned_limit: limit,
+    },
 }: {
     call: NonNullable<OutageCardRow["price_call"]>;
 }) {
@@ -175,6 +179,8 @@ function PriceCallLine({
     return (
         <span className="fine">
             {t("price", { prices: prices.join("\u2013") })} · {t("automatic")}
+            {limit !== null &&
+                ` · ${t("learnedLimit", { limit: format.recorded(limit) })}`}
         </span>
     );
 }

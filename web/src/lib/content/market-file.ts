@@ -12,7 +12,7 @@ import {
 } from "@/lib/market-rules";
 
 export const isRate = (code: string) =>
-    /^(?:imbalance\.|kupst\.|market\.(?:priceFloor|priceCeiling|balancingPriceCeiling)$|yekdem\.solarJ$|balancing\.quarterHour$)/.test(
+    /^(?:imbalance\.|kupst\.|grid\.fee\.|market\.(?:priceFloor|priceCeiling|balancingPriceCeiling)$|yekdem\.solarJ$|balancing\.quarterHour$)/.test(
         code,
     );
 

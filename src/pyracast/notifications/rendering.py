@@ -175,7 +175,12 @@ def _notes(day: ReportDay, shown: Figure, units: DisplayUnits, space: str) -> li
     notes = [line.replace(NBSP, space) for line in grid_lines(day, units)]
     if shown.outage == "included":
         if shown.price_stop:
-            notes.append(_("Includes the stop at low prices."))
+            notes.append(
+                _(
+                    "The plant is expected to stand in the low-price hours; "
+                    "the forecast is zero then."
+                )
+            )
         elif shown.outage_planned:
             notes.append(_("Includes the planned full outage."))
         else:

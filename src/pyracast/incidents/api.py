@@ -47,7 +47,13 @@ from pyracast.incidents.open_losses import (
     open_loss_states_for_incidents,
     return_is_awaited,
 )
-from pyracast.incidents.price_calls import PriceCall, enters_price_stops, price_calls_of
+from pyracast.incidents.price_calls import (
+    LEARNED_LIMIT,
+    PriceCall,
+    enters_price_stops,
+    price_calls_of,
+)
+from pyracast.method_forecasts import price_stop_costs
 from pyracast.method_forecasts.capacity_save import StatedStations, with_stated_stations
 from pyracast.method_forecasts.forecast_update_impact import (
     LARGE_UPDATE_CONFIRMATION_THRESHOLD,
@@ -353,6 +359,8 @@ class PriceCallOutput(serializers.Serializer[PriceCall]):
 
     lowest_price = serializers.SerializerMethodField()
     highest_price = serializers.SerializerMethodField()
+    # Where the plant's own stops set the limit.
+    learned_limit = serializers.SerializerMethodField()
 
     @extend_schema_field(serializers.FloatField())
     def get_lowest_price(self, call: PriceCall) -> float:
@@ -361,6 +369,10 @@ class PriceCallOutput(serializers.Serializer[PriceCall]):
     @extend_schema_field(serializers.FloatField())
     def get_highest_price(self, call: PriceCall) -> float:
         return float(max(price for _, price in call.prices))
+
+    @extend_schema_field(serializers.FloatField(allow_null=True))
+    def get_learned_limit(self, call: PriceCall) -> float | None:
+        return float(call.limit) if call.basis == LEARNED_LIMIT else None
 
 
 class IncidentListOutput(IncidentOutput):
@@ -612,6 +624,25 @@ class PriceStopsOutput(serializers.Serializer[dict[str, Any]]):
     automatic = serializers.BooleanField()
 
 
+class LowPriceLossOutput(serializers.Serializer[price_stop_costs.Loss]):
+    hours = serializers.IntegerField()
+    mwh = serializers.FloatField()
+    tl = serializers.IntegerField()
+
+
+class RunsAtLowPricesOutput(serializers.Serializer[price_stop_costs.RunsAtLowPrices]):
+    """Of the last twelve months; the grid fee is tomorrow's, in TL/MWh."""
+
+    grid_fee = serializers.FloatField(allow_null=True)
+    loss = LowPriceLossOutput(allow_null=True)
+    always_ran = serializers.BooleanField()
+
+
+class ListedPriceStopsOutput(PriceStopsOutput):
+    # None while the system would enter no stop.
+    runs = RunsAtLowPricesOutput(allow_null=True)
+
+
 class IncidentPage(serializers.Serializer[dict[str, Any]]):
     count = serializers.IntegerField()
     next = serializers.URLField(allow_null=True)
@@ -623,7 +654,7 @@ class IncidentPage(serializers.Serializer[dict[str, Any]]):
         child=serializers.FloatField(allow_null=True), required=False
     )
     # Only of a plant that the market pays.
-    price_stops = PriceStopsOutput(required=False)
+    price_stops = ListedPriceStopsOutput(required=False)
     results = IncidentListOutput(many=True)
 
 
@@ -685,7 +716,11 @@ class IncidentsView(ScopedView[PlantIncident]):
             if other_in_service:
                 response.data["other_in_service_dc_mw"] = other_in_service
             if _is_paid_market_price_tomorrow(plant, now):
-                response.data["price_stops"] = {"automatic": enters_price_stops(plant.pk)}
+                automatic = enters_price_stops(plant.pk)
+                runs = price_stop_costs.runs_at_low_prices(plant, now) if automatic else None
+                response.data["price_stops"] = ListedPriceStopsOutput(
+                    {"automatic": automatic, "runs": runs}
+                ).data
         return response
 
     @extend_schema(

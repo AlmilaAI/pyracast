@@ -3079,6 +3079,15 @@ msgstr "Şebekeye veriş sınırı (MW)"
 msgid "Grid export limit and declared AC"
 msgstr "Şebekeye veriş sınırı ve beyan edilen AC"
 
+msgid "Grid fee of licensed producers"
+msgstr "Lisanslı üreticinin şebeke bedeli"
+
+msgid "Grid fee · distribution"
+msgstr "Şebeke bedeli · dağıtım"
+
+msgid "Grid fee · transmission"
+msgstr "Şebeke bedeli · iletim"
+
 msgid "Ground coverage ratio"
 msgstr "Zemin kaplama oranı"
 
@@ -4704,6 +4713,13 @@ msgstr[1] "Açık, saat %(time)s, %(count)s kişiye"
 
 msgid "On for every plant"
 msgstr "Her santralde açık"
+
+msgid ""
+"On the days to come, plants paid the market price are expected to stand "
+"below this fee."
+msgstr ""
+"Elektriğini piyasa fiyatından satan santrallerin önümüzdeki günlerde bu "
+"bedelin altındaki fiyatlarda durması beklenir."
 
 msgid "On the last mail day the company was told."
 msgstr "Firmaya bildirilen son e-posta gününde kapatıldı."
@@ -9112,6 +9128,9 @@ msgstr "tahmin hatası ve KGÜP hatası"
 
 msgid "give a trial or end it"
 msgstr "deneme verin ya da sona erdirin"
+
+msgid "has no value for this year yet"
+msgstr "için bu yılın değeri henüz girilmedi"
 
 msgid "is not final"
 msgstr "kesinleşmedi"

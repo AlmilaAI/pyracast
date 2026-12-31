@@ -98,6 +98,7 @@
         "dayOutageFull": "Full plant",
         "priceAwaited": "PTF pending",
         "dayOutageLowPrice": "Stop at low prices",
+        "dayOutageLowPriceAhead": "Plant expected to stand at low prices",
         "dayOutageStations": "{count, plural, one {Station {numbers}} other {Stations {numbers}}}",
         "gridLimit": "Grid limit {power}",
         "noExport": "No export",

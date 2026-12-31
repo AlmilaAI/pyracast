@@ -3128,7 +3128,7 @@ export interface components {
             other_in_service_dc_mw?: {
                 [key: string]: number | null;
             };
-            price_stops?: components["schemas"]["PriceStopsOutput"];
+            price_stops?: components["schemas"]["ListedPriceStopsOutput"];
             results: components["schemas"]["IncidentListOutput"][];
         };
         IncidentRequestInput: {
@@ -3319,6 +3319,10 @@ export interface components {
          * @enum {string}
          */
         LimitKindEnum: "export_limit" | "inverter_capacity";
+        ListedPriceStopsOutput: {
+            automatic: boolean;
+            runs: components["schemas"]["RunsAtLowPricesOutput"] | null;
+        };
         LivePlantCodeConnectionOutput: {
             /**
              * @description discriminator enum property added by openapi-typescript
@@ -3373,6 +3377,12 @@ export interface components {
         LocationRefusal: components["schemas"]["Error"] & {
             /** @description With location_already_exists: the workspace's plant that holds the location. */
             region_id?: number;
+        };
+        LowPriceLossOutput: {
+            hours: number;
+            /** Format: double */
+            mwh: number;
+            tl: number;
         };
         MailRefusalInput: {
             token: string;
@@ -4581,6 +4591,8 @@ export interface components {
             readonly lowest_price: number;
             /** Format: double */
             readonly highest_price: number;
+            /** Format: double */
+            readonly learned_limit: number | null;
         };
         PriceStopsInput: {
             automatic: boolean;
@@ -5558,6 +5570,13 @@ export interface components {
         };
         RevisionInput: {
             expected_revision: number;
+        };
+        /** @description Of the last twelve months; the grid fee is tomorrow's, in TL/MWh. */
+        RunsAtLowPricesOutput: {
+            /** Format: double */
+            grid_fee: number | null;
+            loss: components["schemas"]["LowPriceLossOutput"] | null;
+            always_ran: boolean;
         };
         SavedProductionDayOutput: {
             /** Format: date */

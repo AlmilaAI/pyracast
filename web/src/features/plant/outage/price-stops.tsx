@@ -3,13 +3,17 @@ import { useTranslations } from "next-intl";
 import { useState, type ReactNode } from "react";
 import type { PlantScope } from "@/lib/api";
 import { api } from "@/lib/api/client";
+import { useFormat } from "@/lib/format/use-format";
 import { MS_PER_HOUR } from "@/lib/outage-days";
+import { routes } from "@/lib/routes";
 import type { components } from "@/lib/schema";
+import { AppLink } from "@/ui/app-link";
 import { ActionForm, formText, Select } from "@/ui/form";
+import { usePlantUnits } from "@/ui/plant-units";
 import { useWorkspaceCapabilities } from "@/ui/workspace-access";
 import type { OutageRow } from "./model";
 
-type Setting = components["schemas"]["PriceStopsOutput"];
+type Setting = components["schemas"]["ListedPriceStopsOutput"];
 
 function PriceStopsSetting({
     setting,
@@ -65,6 +69,51 @@ function PriceStopsSetting({
     );
 }
 
+/** On what the stops rest, and what it cost where the plant ran all the same. */
+function RunsAtLowPrices({
+    runs: { grid_fee: fee, loss, always_ran: alwaysRan },
+    scope,
+}: {
+    runs: NonNullable<Setting["runs"]>;
+    scope: PlantScope;
+}) {
+    const t = useTranslations("PriceStops");
+    const settings = useTranslations("PlantWorkspace");
+    const format = useFormat();
+    const units = usePlantUnits();
+    return (
+        <>
+            {fee !== null && (
+                <p>{t("belowFee", { fee: format.recorded(fee) })}</p>
+            )}
+            {loss && (
+                <p>
+                    {t("loss", {
+                        hours: loss.hours,
+                        energy: format.summaryQuantity(loss.mwh, units),
+                        loss: format.recorded(loss.tl),
+                    })}
+                </p>
+            )}
+            {alwaysRan && (
+                <p>
+                    {t("alwaysRan")}{" "}
+                    <AppLink
+                        href={routes.plant(
+                            scope.tenant_id,
+                            scope.region_id,
+                            "settings",
+                            { view: "sales" },
+                        )}
+                    >
+                        {settings("sales")}
+                    </AppLink>
+                </p>
+            )}
+        </>
+    );
+}
+
 const hoursOf = ({ starts_at, ends_at }: OutageRow) =>
     ends_at ? (Date.parse(ends_at) - Date.parse(starts_at)) / MS_PER_HOUR : 0;
 
@@ -91,6 +140,9 @@ export function PriceStops({
                     hours: stops.reduce((sum, stop) => sum + hoursOf(stop), 0),
                 })}
             </summary>
+            {setting?.runs && (
+                <RunsAtLowPrices runs={setting.runs} scope={scope} />
+            )}
             {setting && (
                 <PriceStopsSetting
                     setting={setting}

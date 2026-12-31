@@ -1262,7 +1262,7 @@ def test_forecast_export_update_status_made_at_and_notes() -> None:
     cells = [
         str(cell.value) for row in load_workbook(BytesIO(priced)).worksheets[0] for cell in row
     ]
-    assert any("includes the stop at low prices" in text for text in cells)
+    assert any("in which the plant is expected to stand" in text for text in cells)
     assert not any("includes the recorded full outage" in text for text in cells)
     past_outlook = {
         **base_outlook,

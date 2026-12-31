@@ -98,6 +98,7 @@
         "dayOutageFull": "Santralin tamamı",
         "priceAwaited": "PTF bekleniyor",
         "dayOutageLowPrice": "Düşük fiyatta duruş",
+        "dayOutageLowPriceAhead": "Düşük fiyatta santralin durması bekleniyor",
         "dayOutageStations": "{numbers} numaralı {count, plural, one {istasyon} other {istasyonlar}}",
         "gridLimit": "Şebeke sınırı {power}",
         "noExport": "Veriş yok",

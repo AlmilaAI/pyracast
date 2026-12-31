@@ -469,3 +469,6 @@ def weather_services(request: pytest.FixtureRequest) -> None:
         import_module("pyracast.market_rules.migrations.0003_price_limits").append_limits(
             apps, connection.schema_editor()
         )
+        import_module("pyracast.market_rules.migrations.0004_grid_fees").append_fees(
+            apps, connection.schema_editor()
+        )
