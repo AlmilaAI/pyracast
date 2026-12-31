@@ -8756,7 +8756,7 @@ msgid "What happens"
 msgstr "Ne olacak"
 
 msgid "When did they say so?"
-msgstr "Ne zaman söyledi?"
+msgstr "Ne zaman söylediler?"
 
 msgid "When should it leave?"
 msgstr "Ne zaman gitsin?"

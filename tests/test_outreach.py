@@ -283,6 +283,7 @@ def _refuse(_operator: User, row: OutreachMail) -> None:
     )
     MailRefusal.objects.create(
         address_digest=address_digest(address.upper()),
+        address=address.lower(),
         recipient=other_recipient,
         source=RefusalSource.LINK,
         refused_at=NOON,
@@ -508,9 +509,9 @@ def test_a_reader_stops_the_mails_with_the_link(operator: User, mailbox: type[Ma
     preview = client.post(
         "/api/email-refusals/preview/", {"token": token}, content_type="application/json"
     )
-    assert preview.json() == {"address": masked(address), "refused": False}
-    assert not refused(address)
-    # Single company recipient: one press without typing an address records refusal.
+    assert preview.json() == {"addresses": [masked(address)], "refused_on": None}
+    # Mail scanners open links too: opening alone records nothing.
+    assert not MailRefusal.objects.exists()
     for _press in range(2):
         answer = client.post(
             "/api/email-refusals/",
@@ -519,8 +520,12 @@ def test_a_reader_stops_the_mails_with_the_link(operator: User, mailbox: type[Ma
         )
         assert (answer.status_code, answer.json()) == (
             200,
-            {"address": masked(address), "refused": True},
+            {"addresses": [masked(address)], "refused_on": "2026-12-24"},
         )
+    again = client.post(
+        "/api/email-refusals/preview/", {"token": token}, content_type="application/json"
+    )
+    assert again.json() == {"addresses": [masked(address)], "refused_on": "2026-12-24"}
     assert refused(address.upper())
     row.refresh_from_db()
     assert mail_outcome(row) == OutreachOutcome.NO_MORE_MAIL

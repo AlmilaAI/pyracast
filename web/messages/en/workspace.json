@@ -1106,7 +1106,7 @@
         "noMoreToTyped": "We will not send introductions or offers to the address you enter.",
         "otherAddress": "It came to another address of mine",
         "addressLabel": "Your email address",
-        "stopped": "Done. We will no longer send commercial emails to {address}.",
+        "stopped": "Done. We will no longer send commercial emails to <whole>{address}</whole>.",
         "asked": "You asked on {day}",
         "forecastGoesOn": "Your forecast, report and account emails continue.",
         "confirm": "Do not send them again"

@@ -18,9 +18,11 @@ from pyracast.outreach import operations, queue
 from pyracast.outreach.composition import compose
 from pyracast.outreach.leads import companies_that_said_no
 from pyracast.outreach.models import (
+    Contact,
     HeldBack,
     MailRefusal,
     OutreachMail,
+    OutreachOutcome,
     RefusalSource,
     SenderDetails,
 )
@@ -28,6 +30,7 @@ from pyracast.outreach.people import Firm
 from pyracast.outreach.refusals import refuse_by_link, refused
 from pyracast.outreach.waiting import Task, WaitingLine, waiting_lines
 from pyracast.platform_admin.health import presented
+from pyracast.platform_admin.outreach import firm_query
 from pyracast.platform_admin.waiting_rows import WaitingRow
 from tests.support.concurrency import behind_open_transaction
 from tests.support.delivery_health import alarm_count
@@ -35,7 +38,9 @@ from tests.support.outreach import (
     CONNECTED,
     NOON,
     Mailbox,
+    add_contact,
     draft,
+    firm_with_team,
     local,
     plan,
     platform_operator,
@@ -115,7 +120,7 @@ def enter(operator: User, refusal: MailRefusal) -> None:
 
 
 def seen_there(operator: User, address: str = ADDRESS) -> None:
-    operations.add_register_refusal(Platform(operator), address, TODAY, "")
+    operations.add_refusals(Platform(operator), [address], RefusalSource.REGISTER, NOON, "")
 
 
 def withdraw(operator: User) -> None:
@@ -210,30 +215,55 @@ def test_the_list_says_how_each_refusal_came_and_takes_its_mark(
     page = url("email_refusals")
     seen_there(operator, "eski@gol.example")
     row = sent_mail(operator)
-    told = {"outcome": "no_more_mail", "refused_by": "reply"}
+    told = {
+        "outcome": "no_more_mail",
+        "refused_by": "reply",
+        "refused_at": "2026-12-23T18:40",
+    }
     assert console.post(url("email", row.pk), told).status_code == 302
     refusal = MailRefusal.objects.get(source=RefusalSource.REPLY)
+    assert refusal.refused_at == local("2026-12-23 18:40")
 
     listed = text(console.get(page, headers=TURKISH))
-    assert "24 Ara 2026 · e-postayı yanıtlayarak" in listed  # noqa: RUF001 -- Turkish copy.
-    assert "İYS’ye son giriş günü: 29 Aralık 2026." in listed  # noqa: RUF001 -- Turkish copy.
-    # What waits for an entry stands first, and only that has the button.
+    assert "Göl Örnek · 23 Ara 2026 18:40 · yanıt" in listed  # noqa: RUF001 -- Turkish copy.
+    assert "E-posta · Tacir · Ret · 23.12.2026 18:40" in listed
+    assert "Son gün 28 Aralık Pazartesi" in listed  # noqa: RUF001 -- Turkish copy.
+    assert f'value="{ADDRESS}"' in listed  # What the button copies.
+    # What waits for an entry stands first, and only that has the button and the line for İYS.
     assert listed.index(ADDRESS) < listed.index("eski@gol.example")
     assert listed.count("İYS’ye girdim") == 1  # noqa: RUF001 -- Turkish copy.
+    assert listed.count("Tacir · Ret") == 1
 
+    at(local("2026-12-29 09:00"))
+    assert "Son gün 28 Aralık idi" in text(  # noqa: RUF001 -- Turkish copy.
+        console.get(page, headers=TURKISH)
+    )
     mark = url("email_refusal_entered", refusal.pk)
     assert console.post(mark, {"refused_at": "soon"}).status_code == 404
     shown = {"refused_at": refusal.refused_at.isoformat()}
     entered = text(console.post(mark, shown, follow=True, headers=TURKISH))
-    assert "İYS’ye girildi: 24 Ara 2026" in entered  # noqa: RUF001 -- Turkish copy.
-    assert "İYS’ye girdim" not in entered  # noqa: RUF001 -- Turkish copy.
+    who = operator.get_full_name() or operator.email
+    assert f"İYS’ye girildi: 29 Ara 2026 09:00, {who}" in entered  # noqa: RUF001 -- Turkish copy.
+    assert "Tamamlananlar: 2" in entered
+    assert "Girilecek ret yok." in entered
+
+
+def test_the_refusal_with_the_nearest_last_day_stands_first(
+    console: Client, operator: User
+) -> None:
+    for address, day in (("yeni@gol.example", 23), ("eski@gol.example", 21)):
+        asked = local(f"2026-12-{day} 10:00")
+        operations.add_refusals(Platform(operator), [address], RefusalSource.PHONE, asked, "")
+    listed = text(console.get(url("email_refusals")))
+    assert listed.index("eski@gol.example") < listed.index("yeni@gol.example")
 
 
 @pytest.mark.parametrize(
     ("source", "said"),
     [
-        (RefusalSource.LINK, "e-postadaki bağlantıyla"),  # noqa: RUF001 -- Turkish copy.
-        (RefusalSource.PHONE, "telefonla"),
+        (RefusalSource.LINK, "· düğme"),
+        (RefusalSource.TYPED, "düğme, adresi elle yazdı"),  # noqa: RUF001 -- Turkish copy.
+        (RefusalSource.PHONE, "· telefon"),
         (RefusalSource.TOLD, "size söyledi"),
     ],
 )
@@ -243,22 +273,98 @@ def test_the_other_ways_of_a_refusal(
     row = sent_mail(operator)
     if source == RefusalSource.LINK:
         press_the_link(LEAVES)
+    elif source == RefusalSource.TYPED:
+        refuse_by_link(token_of(cast(EmailMultiAlternatives, Mailbox.sent[-1])), ADDRESS, LEAVES)
     else:
-        outcome = operations.OutreachOutcome.NO_MORE_MAIL
+        outcome = OutreachOutcome.NO_MORE_MAIL
         operations.record_outcome(Platform(operator), row.pk, outcome, "", refused_by=source)
+    assert MailRefusal.objects.get().source == source
     assert said in text(console.get(url("email_refusals"), headers=TURKISH))
 
 
-def test_the_operator_adds_an_address_that_refused_in_the_register(console: Client) -> None:
+def test_the_operator_adds_a_refusal_that_answers_no_mail(console: Client) -> None:
     page = url("email_refusals")
-    entry = {"address": ADDRESS, "refused_on": "2026-12-22", "note": "Göl GES"}
-    coming = text(console.post(page, entry | {"refused_on": "2026-12-25"}), 400)
-    assert "This day has not come yet." in coming
+    entry = {
+        "address": " Info@Gol.example",
+        "source": "register",
+        "refused_at": "2026-12-22T16:05",
+        "note": "Göl GES",
+    }
+    coming = text(console.post(page, entry | {"refused_at": "2026-12-25T10:00"}), 400)
+    assert "This time has not come yet." in coming
     assert not MailRefusal.objects.exists()
     saved = text(console.post(page, entry, follow=True, headers=TURKISH))
-    assert "22 Ara 2026 · İYS’de ret vermiş · Göl GES" in saved  # noqa: RUF001 -- Turkish copy.
+    assert "Göl Örnek · 22 Ara 2026 16:05 · İYS · Göl GES" in saved
+    assert "Girilecek ret yok." in saved
     assert "zaten bu listede" in text(console.post(page, entry, headers=TURKISH), 400)
-    assert MailRefusal.objects.count() == 1
+    assert MailRefusal.objects.get().address == ADDRESS
+
+
+def test_a_firm_that_wants_no_mail_is_refused_in_one_step(
+    console: Client, operator: User, at: At
+) -> None:
+    firm, ayse = firm_with_team()
+    add_contact(operator, firm, "santral@firma.example")
+    sent_mail_to_firm = plan(operator, draft(operator, firm), NOON)[0]
+    queue.send_outreach_mail(sent_mail_to_firm.pk, LEAVES)
+    Contact.objects.get(address="santral@firma.example").delete()  # Written to before.
+    assert Tenant.objects.filter(name=firm.name).exists()
+
+    firm_page = text(console.get(url("email_firm") + f"?{firm_query(firm)}"))
+    page = url("email_refusals") + f"?{firm_query(firm)}"
+    assert page in firm_page
+    form = console.get(page).context["add_form"]
+    assert sorted(form["addresses"].initial) == sorted([ayse.email, "santral@firma.example"])
+    entry = {
+        "addresses": form["addresses"].initial,
+        "source": "phone",
+        "refused_at": "2026-12-24T09:00",
+    }
+    at(LEAVES)
+    assert console.post(page, entry).status_code == 302
+    assert set(MailRefusal.objects.values_list("address", "firm_name", "source")) == {
+        (ayse.email, firm.name, "phone"),
+        ("santral@firma.example", firm.name, "phone"),
+    }
+    assert list(companies_that_said_no()) == [Tenant.objects.get(pk=firm.tenant_id or 0)]
+    with pytest.raises(DomainError):
+        draft(operator, firm)
+
+
+def test_a_refusal_typed_by_hand_names_the_firm_we_know_the_address_from(operator: User) -> None:
+    firm, ayse = firm_with_team()
+    tenant = Tenant.objects.create(name="Kişisi olan")
+    add_contact(operator, Firm(tenant.name, tenant.pk), "kisi@olan.example")
+    for address in (ayse.email, "kisi@olan.example", ADDRESS, "kimse@yok.example"):
+        operations.add_refusals(Platform(operator), [address], RefusalSource.PHONE, NOON, "")
+    assert list(MailRefusal.objects.order_by("pk").values_list("firm_name", flat=True)) == [
+        firm.name,
+        tenant.name,
+        FIRM.name,
+        "",
+    ]
+    # Neither firm got a mail; the refusal of its people counts all the same.
+    assert set(companies_that_said_no()) == {Tenant.objects.get(pk=firm.tenant_id or 0), tenant}
+
+
+def test_a_refusal_outlives_the_contact_the_firm_and_the_workspace(
+    console: Client, operator: User
+) -> None:
+    firm, ayse = firm_with_team("Kapanan Enerji")
+    add_contact(operator, firm, "santral@firma.example")
+    row = plan(operator, draft(operator, firm), NOON)[0]
+    queue.send_outreach_mail(row.pk, LEAVES)
+    operations.record_outcome(
+        Platform(operator), row.pk, OutreachOutcome.NO_MORE_MAIL, "", refused_by=RefusalSource.PHONE
+    )
+    seen_there(operator)
+    Contact.objects.all().delete()
+    Tenant.objects.all().delete()
+    ayse.delete()
+    assert all(map(refused, (ADDRESS, "santral@firma.example", ayse.email)))
+    listed = text(console.get(url("email_refusals")))
+    assert listed.count("Kapanan Enerji") == 2
+    assert ayse.email in listed
 
 
 def test_the_warnings_lead_to_the_refusals() -> None:

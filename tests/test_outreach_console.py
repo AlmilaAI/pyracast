@@ -316,7 +316,7 @@ def test_an_answer_of_no_more_mail_joins_the_list(console: Client) -> None:
     assert MailRefusal.objects.count() == 1
     page = text(console.get(url("email_refusals"), headers=TURKISH))
     assert user.email in page
-    assert "İYS’ye son giriş günü: 29 Aralık 2026." in page  # noqa: RUF001 -- Turkish copy.
+    assert "Son gün 29 Aralık Salı" in page  # noqa: RUF001 -- Turkish copy.
     refused = text(console.get(url("email_people"), {"firm": str(firm.tenant_id)}, headers=TURKISH))
     assert "Yazmamızı istemiyor" in refused  # noqa: RUF001 -- Turkish copy.
     assert "disabled" in refused

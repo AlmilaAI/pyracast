@@ -289,3 +289,61 @@ def test_mail_recipients_migration_moves_rows_refusals_and_duplicate_submissions
             created_at=NOW,
         )
         assert (blank_contact.name, blank_contact.reason) == ("", "")
+
+
+def test_a_refusal_gets_its_own_address_and_goes_back_with_the_former_ways() -> None:
+    with disposable_db("iys_ways") as conn:
+        executor = MigrationExecutor(conn)
+        leaves = [node for node in executor.loader.graph.leaf_nodes() if node[0] != "outreach"]
+        before = [*leaves, ("outreach", "0005_closed_by_deletion")]
+        after = [*leaves, ("outreach", "0006_register")]
+        executor.migrate(before)
+        old = MigrationExecutor(conn).loader.project_state(before).apps
+
+        def create(label: str, **values: Any) -> Any:
+            return old.get_model(label)._default_manager.using(conn.alias).create(**values)
+
+        operator = create("auth.User", username="operator", email="deniz@pyracast.example")
+        mail = create(
+            "outreach.OutreachMail",
+            submission=uuid.uuid4(),
+            firm_name="Örnek Enerji",
+            subject="Konu",
+            message="Merhaba",
+            author=operator,
+            created_at=NOW,
+        )
+        for number in range(4):
+            recipient = create(
+                "outreach.OutreachRecipient",
+                mail=mail,
+                role="to",
+                address=f"Kisi{number}@Firma.example",
+            )
+            create(
+                "outreach.MailRefusal",
+                address_digest=address_digest(recipient.address),
+                recipient=recipient,
+                source="link",
+                refused_at=NOW,
+            )
+
+        MigrationExecutor(conn).migrate(after)
+        new = MigrationExecutor(conn).loader.project_state(after).apps
+        refusals = new.get_model("outreach", "MailRefusal").objects.using(conn.alias)
+        rows = refusals.order_by("address")
+        assert list(rows.values_list("address", "firm_name")) == [
+            (f"kisi{number}@firma.example", "Örnek Enerji") for number in range(4)
+        ]
+        ways = ("link", "typed", "reply", "phone")
+        for row, way in zip(rows, ways, strict=True):
+            refusals.filter(pk=row.pk).update(source=way)
+
+        MigrationExecutor(conn).migrate(before)
+        former = old.get_model("outreach", "MailRefusal").objects.using(conn.alias)
+        assert list(former.order_by("pk").values_list("source", flat=True)) == [
+            "link",
+            "link",
+            "told",
+            "told",
+        ]

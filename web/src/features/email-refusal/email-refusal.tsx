@@ -111,18 +111,21 @@ function Question({ token }: { token: string }) {
             {typedForm}
         </details>
     );
-    const heading =
-        state?.status === "stopped"
-            ? t("stopped", { address: state.address })
-            : t("question");
-    usePageTitle(heading);
+    usePageTitle(t("question"));
     return (
         <main className="auth-page">
-            <section className="auth-card email-refusal">
+            <section className="auth-card">
                 <Brand surface="light" />
-                <h1 ref={headingRef} tabIndex={-1}>
-                    {heading}
-                </h1>
+                {state?.status === "stopped" ? (
+                    <h1 ref={headingRef} tabIndex={-1} className="auth-answer">
+                        {t.rich("stopped", {
+                            address: state.address,
+                            whole: (address) => <span>{address}</span>,
+                        })}
+                    </h1>
+                ) : (
+                    <h1>{t("question")}</h1>
+                )}
                 {state === undefined && (
                     <p role="status">{bootstrap("loading")}</p>
                 )}

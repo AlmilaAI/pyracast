@@ -58,6 +58,7 @@ from tests.support.outreach import (
     NOON,
     Mailbox,
     add_contact,
+    draft,
     firm_with_team,
     plan,
     platform_operator,
@@ -573,6 +574,30 @@ def test_worker_holds_back_naming_refused_departed_or_unverified_recipient(
     )
 
 
+@pytest.mark.parametrize(
+    ("addresses", "masks"),
+    [
+        (["info@firma.example"], ["in…@firma.example"]),
+        (["ay@firma.example"], ["a…@firma.example"]),
+        (["a@firma.example"], ["a…@firma.example"]),
+        (["ali@firma.example", "alim@firma.example"], ["al…@firma.example", "ali…@firma.example"]),
+        (["alp@firma.example", "alp@bir.example"], ["al…@firma.example", "al…@bir.example"]),
+        (["ges1@firma.example", "ges2@firma.example"],) * 2,
+    ],
+)
+def test_masks_tell_the_visible_recipients_apart(
+    operator: User, addresses: list[str], masks: list[str]
+) -> None:
+    firm = Firm("Göl Enerji")
+    for address in addresses:
+        add_contact(operator, firm, address)
+    with override_settings(**CONNECTED):
+        planned = plan(operator, draft(operator, firm), NOON)[0]
+        queue.send_outreach_mail(planned.pk, LEAVES)
+    token = token_of(cast(EmailMultiAlternatives, Mailbox.sent[0]))
+    assert sorted(refusals.refusal_page(token).addresses) == sorted(masks)
+
+
 @override_settings(**CONNECTED)
 def test_refusal_link_hides_addresses_and_records_only_non_own_recipients_silently(
     operator: User,
@@ -600,62 +625,42 @@ def test_refusal_link_hides_addresses_and_records_only_non_own_recipients_silent
     token = token_of(cast(EmailMultiAlternatives, Mailbox.sent[0]))
     anon = Client()
 
-    # Shared mail preview returns {"address": None, "refused": False} and leaks zero addresses.
-    preview = anon.post(
-        "/api/email-refusals/preview/", {"token": token}, content_type="application/json"
-    )
-    assert preview.status_code == 200
-    assert preview.json() == {"address": None, "refused": False}
-    assert admin.email not in preview.content.decode()
-    assert "mehmet@firma.example" not in preview.content.decode()
-    assert "gizli@firma.example" not in preview.content.decode()
+    def ask(path: str = "", **body: object) -> Any:
+        return anon.post(
+            f"/api/email-refusals/{path}", {"token": token} | body, content_type="application/json"
+        )
 
-    # Shared mail without an address returns 400.
-    missing = anon.post("/api/email-refusals/", {"token": token}, content_type="application/json")
-    assert missing.status_code == 400
+    # Only the masked To and Cc addresses of the company, never ours and never a hidden one.
+    masks = [refusals.masked(admin.email), refusals.masked("mehmet@firma.example")]
+    preview = ask("preview/")
+    assert (preview.status_code, preview.json()) == (200, {"addresses": masks, "refused_on": None})
 
-    # Unrelated address returns identical 200 {"address": None, "refused": False}, records nothing.
-    stranger = anon.post(
-        "/api/email-refusals/",
-        {"token": token, "address": "stranger@other.example"},
-        content_type="application/json",
-    )
-    assert stranger.status_code == 200
-    assert stranger.json() == {"address": None, "refused": False}
+    # Nobody is chosen for the reader.
+    for wrong in (None, 2, -1):
+        assert ask(choice=wrong).status_code == 400
     assert not MailRefusal.objects.exists()
 
-    # Own Bcc address returns identical 200 {"address": None, "refused": False}, records nothing.
-    own_resp = anon.post(
-        "/api/email-refusals/",
-        {"token": token, "address": operator.email},
-        content_type="application/json",
-    )
-    assert own_resp.status_code == 200
-    assert own_resp.json() == {"address": None, "refused": False}
-    assert not MailRefusal.objects.exists()
-
-    # Bcc company recipient refuses -> recorded, mail.outcome remains "" while others stay open.
-    bcc_resp = anon.post(
-        "/api/email-refusals/",
-        {"token": token, "address": "GIZLI@FIRMA.EXAMPLE"},
-        content_type="application/json",
-    )
-    assert bcc_resp.status_code == 200
-    assert bcc_resp.json() == {"address": None, "refused": False}
-    assert MailRefusal.objects.get().address_digest == refusals.address_digest(
-        "gizli@firma.example"
-    )
+    # A hidden recipient, one of ours, a stranger and a repeat get one and the same answer.
+    hidden, stranger = "gizli@firma.example", "stranger@other.example"
+    for address in (hidden.upper(), operator.email, stranger, hidden):
+        answer = ask(address=address)
+        assert (answer.status_code, answer.json()) == (200, {"addresses": [], "refused_on": None})
+    # What was typed is refused as typed, and says so; our own address is left alone.
+    recorded = MailRefusal.objects.order_by("pk").values_list("address", "source", "firm_name")
+    assert list(recorded) == [
+        (address, RefusalSource.TYPED, planned.firm_name) for address in (hidden, stranger)
+    ]
     planned.refresh_from_db()
     assert planned.outcome == ""
 
-    # Remaining two company recipients refuse -> mail.outcome becomes NO_MORE_MAIL.
-    for addr in (admin.email, "mehmet@firma.example"):
-        resp = anon.post(
-            "/api/email-refusals/",
-            {"token": token, "address": addr},
-            content_type="application/json",
-        )
-        assert resp.status_code == 200
+    # The two visible recipients choose themselves: no more mail to this company.
+    today = timezone.localdate(NOON).isoformat()
+    for choice, mask in enumerate(masks):
+        answer = ask(choice=choice)
+        assert answer.status_code == 200
+        assert answer.json() == {"addresses": [mask], "refused_on": today}
+    # A forwarded link does not tell who of several refused.
+    assert ask("preview/").json() == {"addresses": masks, "refused_on": None}
     planned.refresh_from_db()
     assert refusals.mail_outcome(planned) == OutreachOutcome.NO_MORE_MAIL
 
@@ -681,12 +686,13 @@ def test_refusal_link_hides_addresses_and_records_only_non_own_recipients_silent
     solo_preview = anon.post(
         "/api/email-refusals/preview/", {"token": solo_token}, content_type="application/json"
     )
-    assert solo_preview.json() == {"address": refusals.masked(solo_admin.email), "refused": False}
+    solo_mask = refusals.masked(solo_admin.email)
+    assert solo_preview.json() == {"addresses": [solo_mask], "refused_on": None}
     assert operator.email not in solo_preview.content.decode()
     solo_done = anon.post(
         "/api/email-refusals/", {"token": solo_token}, content_type="application/json"
     )
-    assert solo_done.json() == {"address": refusals.masked(solo_admin.email), "refused": True}
+    assert solo_done.json() == {"addresses": [solo_mask], "refused_on": today}
     solo_planned.refresh_from_db()
     assert refusals.mail_outcome(solo_planned) == OutreachOutcome.NO_MORE_MAIL
 
@@ -2073,22 +2079,24 @@ def test_refusal_page_masks_address_hides_bcc_and_accepts_other_address(
     queue.send_outreach_mail(mail_b.pk, LEAVES)
     token_b = token_of(cast(EmailMultiAlternatives, Mailbox.sent[-1]))
 
-    # To-only and To+company-Bcc must return the exact same masked preview.
-    expected_masked = refusals.masked(ayse.email)
-    preview_a = refusals.refusal_preview(token_a)
-    preview_b = refusals.refusal_preview(token_b)
-    assert preview_a == preview_b == (expected_masked, False)
+    # A mail with a hidden recipient looks like one without.
+    mask = refusals.masked(ayse.email)
+    page_a, page_b = refusals.refusal_page(token_a), refusals.refusal_page(token_b)
+    assert page_a == page_b == refusals.RefusalPage([mask])
 
-    # One-press on To+Bcc refuses Ayşe, returns masked address, and does NOT set NO_MORE_MAIL yet.
-    assert refusals.refuse_by_link(token_b, "", LEAVES) == (expected_masked, True)
+    # One press refuses the visible person alone.
+    today = timezone.localdate(LEAVES)
+    assert refusals.refuse_by_link(token_b, "", LEAVES) == refusals.RefusalPage([mask], today)
     assert refusals.refused(ayse.email)
     assert not refusals.refused(mehmet.email)
     mail_b.refresh_from_db()
     assert refusals.mail_outcome(mail_b) == ""
 
-    # Typed "other address" works on 1-visible-person mail too, neutral for hit & miss.
-    assert refusals.refuse_by_link(token_b, "stranger@other.example", LEAVES) == (None, False)
-    assert refusals.refuse_by_link(token_b, mehmet.email, LEAVES) == (None, False)
+    # The hidden one types the address; the answer is that of any other address.
+    assert refusals.refuse_by_link(token_b, "stranger@other.example", LEAVES) == (
+        refusals.RefusalPage([])
+    )
+    assert refusals.refuse_by_link(token_b, mehmet.email, LEAVES) == refusals.RefusalPage([])
     assert refusals.refused(mehmet.email)
     mail_b.refresh_from_db()
     assert refusals.mail_outcome(mail_b) == OutreachOutcome.NO_MORE_MAIL

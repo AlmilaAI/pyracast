@@ -1106,7 +1106,7 @@
         "noMoreToTyped": "Yazdığınız adrese tanıtım ve teklif e-postası göndermeyiz.",
         "otherAddress": "Başka bir adresime geldi",
         "addressLabel": "E-posta adresiniz",
-        "stopped": "Tamam, {address} adresine artık ticari e-posta göndermeyeceğiz.",
+        "stopped": "Tamam, <whole>{address}</whole> adresine artık ticari e-posta göndermeyeceğiz.",
         "asked": "İsteğiniz: {day}",
         "forecastGoesOn": "Tahmin, rapor ve hesap e-postalarınız sürer.",
         "confirm": "Bir daha göndermeyin"
