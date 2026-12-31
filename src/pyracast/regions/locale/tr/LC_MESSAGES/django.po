@@ -5556,6 +5556,10 @@ msgstr ""
 "gücünü (DC), panel yönünü, ölçüm noktasını ve üretim değerlerinin birimini "
 "kontrol edin."
 
+#, python-format
+msgid "Production is higher than the recorded outage allows: level %(level)s."
+msgstr "Üretim, kayıtlı kesintiye göre fazla yüksek: seviye %(level)s."
+
 msgid "Production plan import processed"
 msgstr "Üretim planı içe aktarma işlemi tamamlandı"
 

@@ -31,7 +31,8 @@ limits. See [full-stops.md](full-stops.md) for unrecorded full-stop detection.
    daylight production; reopening after a stated end on sustained daylight zeros or repeated
    constant low positive readings below the standing floor above the sun-angle threshold, never
    on gaps, shared meters or [price stops](low-price-stops.md)). Meters never end partial outages;
-   `partial_contradictions.py` prompts when readings exceed remaining capacity.
+   `partial_contradictions.py` prompts when readings exceed remaining capacity, and a forecast
+   level above its limit names the running record of stations or panels (`readiness.py`).
 4. Desk receipt confirmations (`acknowledgements.py`) track each active outage revision as
    `pending`, `acknowledged` or `stale` (any newer revision invalidates prior confirmation).
 5. Outage changes trigger forecast [replay](forecast-issuance.md) and return
@@ -42,17 +43,14 @@ limits. See [full-stops.md](full-stops.md) for unrecorded full-stop detection.
 - **Planned vs observed:** a full outage stated before its end is `planned` and drops from a
   passed hour's forecast when the plant averaged above the producing threshold in
   `src/pyracast/plants/standing.py` (scored without it), except a stop that the system entered.
-  `dbp_notice.py` ignores this flag
-  ("Planlı" means entered before start). `stated_as_estimate` distinguishes running estimates
-  from advance plans.
+  `dbp_notice.py` ignores this flag ("Planlı" means entered before start).
 - **Desk receipt acknowledgement:** `POST .../outages/<id>/acknowledge/` uses
   `Access.PERSONAL` (any workspace member confirms for themself; never admitted during a
   [support visit](support-visit.md)). First confirmation wins idempotently per
   `(incident, revision)` (an existing acknowledgement returns before the closed-outage check)
   and pins `estimated_impact_mwh` computed outside the lock and rechecked against
-  revision-pinned `ImpactInputs` under lock (one retry on concurrent change; stores `null` if
-  inputs still changed on retry). New confirmations refuse stale `expected_revision` (409) and
-  cancelled or ended outages (`INCIDENT_CLOSED`).
+  revision-pinned `ImpactInputs` under lock (one retry, then `null`). New confirmations refuse
+  stale `expected_revision` (409) and closed outages (`INCIDENT_CLOSED`).
 - **A passed end:** stations or panels are asked about until a person answers, cancels or records
   the loss again; by email when the end comes and every seventh day after. Other records: that day
   and the next. "Still out" reopens only the stations asked about.

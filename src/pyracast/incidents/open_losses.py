@@ -103,6 +103,19 @@ def is_open_loss(row: PlantIncident) -> bool:
     return row.cancelled_at is None and row.ends_at is None and row.effect in OPEN_LOSS_EFFECTS
 
 
+def plants_with_equipment_out(plant_ids: Collection[int], now: datetime) -> frozenset[int]:
+    """Those whose record says at this moment that stations or panels are out."""
+    return frozenset(
+        PlantIncident.objects.filter(
+            Q(ends_at__isnull=True) | Q(ends_at__gt=now),
+            plant_id__in=plant_ids,
+            effect__in=EQUIPMENT_EFFECTS,
+            cancelled_at__isnull=True,
+            starts_at__lte=now,
+        ).values_list("plant_id", flat=True)
+    )
+
+
 def is_open_stop(row: PlantIncident) -> bool:
     return is_open_loss(row) and stops_plant(row)
 

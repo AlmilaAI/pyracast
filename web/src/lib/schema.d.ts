@@ -2768,6 +2768,7 @@ export interface components {
          *     * `waiting_for_weather_data` - Waiting For Weather Data
          *     * `gathering_history` - Gathering History
          *     * `production_above_power` - Production Above Power
+         *     * `production_above_outage` - Production Above Outage
          * @enum {string}
          */
         ForecastWaitCodeEnum:
@@ -2782,7 +2783,8 @@ export interface components {
             | "in_review"
             | "waiting_for_weather_data"
             | "gathering_history"
-            | "production_above_power";
+            | "production_above_power"
+            | "production_above_outage";
         /**
          * @description * `html` - html
          *     * `json` - json

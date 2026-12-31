@@ -4,7 +4,11 @@ import { AppLink } from "@/ui/app-link";
 import { useExportPlant } from "@/ui/export-plant";
 import { Notice } from "@/ui/ui";
 import { useWorkspaceCapabilities } from "@/ui/workspace-access";
-import { formatForecastReason, type ForecastReason } from "./forecast-notice";
+import {
+    formatForecastReason,
+    saysTooHigh,
+    type ForecastReason,
+} from "./forecast-notice";
 
 export function ProductionAbovePower({
     reasons,
@@ -18,10 +22,9 @@ export function ProductionAbovePower({
     const locale = useLocale();
     const canWrite = useWorkspaceCapabilities().write;
     const { tenantId, regionId } = useExportPlant();
-    const reason = reasons?.find(
-        ({ code }) => code === "production_above_power",
-    );
+    const reason = reasons?.find(saysTooHigh);
     if (!reason) return null;
+    const ofOutage = reason.code === "production_above_outage";
     return (
         <Notice warning>
             {formatForecastReason(config, onboarding, reason, {
@@ -29,15 +32,21 @@ export function ProductionAbovePower({
                 locale,
                 canWrite,
             })}
-            {surface === "forecast" && canWrite && (
+            {(surface === "forecast" || ofOutage) && canWrite && (
                 <>
                     {" "}
                     <AppLink
-                        href={routes.plant(tenantId, regionId, "settings", {
-                            view: "configuration",
-                        })}
+                        href={
+                            ofOutage
+                                ? routes.plant(tenantId, regionId, "outages")
+                                : routes.plant(tenantId, regionId, "settings", {
+                                      view: "configuration",
+                                  })
+                        }
                     >
-                        {config("forecastNotice.open_details")}
+                        {config(
+                            `forecastNotice.${ofOutage ? "open_outages" : "open_details"}`,
+                        )}
                     </AppLink>
                 </>
             )}

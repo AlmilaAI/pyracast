@@ -23,6 +23,7 @@ from tests.support.method_email import HOUR, TODAY, TOMORROW, issue
 from tests.support.method_email import local_mail as local_mail
 from tests.support.method_issues import HISTORY_FROM, TRACKING_ARRAYS, enrol_capacity
 from tests.support.notifications import SLOT, attached_sheet
+from tests.support.pinned_losses import pinned
 from tests.support.updated_forecast_mail import MINUTE, Morning, lowered_version
 from tests.support.updated_forecast_mail import morning as morning
 
@@ -113,6 +114,86 @@ def test_a_high_level_warns_wherever_the_forecast_is_read(morning: Morning, lang
     assert _on_technical_details(morning)
     assert health_count("production_above_power", timezone.now()) == 1
     assert "level 1.30" in _console("production_above_power")
+
+
+OUTAGE = {
+    "en": "Production is higher than the recorded outage allows.",
+    "tr": "Üretim, kay\u0131tl\u0131 kesintiye göre fazla yüksek.",
+}
+
+
+def _shown_codes(morning: Morning) -> set[str]:
+    (site,) = _read(morning, "sites/")["results"]
+    return {
+        reason["code"]
+        for reasons in (
+            _page(morning)["forecast_reasons"],
+            site["plant"]["parameters"]["forecast_reasons"],
+        )
+        for reason in reasons
+        if reason["code"].startswith("production_above_")
+    }
+
+
+@pytest.mark.parametrize("language", ["en", "tr"])
+def test_a_high_level_during_a_loss_names_the_loss_and_not_the_details(
+    morning: Morning, language: str
+) -> None:
+    morning.configure(SLOT - DAY, language=language)
+    loss = morning.outage(SLOT - 2 * HOUR, effect="reduced_capacity", kind="panels")
+    pinned(_forecast(morning, 1.3), loss)
+
+    text, html, cells = _sent(morning)
+
+    for body in (text, html):
+        assert body.count(OUTAGE[language]) == 1
+        assert WARNING[language] not in body
+        assert f"plants/{morning.system.region.pk}/outages/" in body
+    assert OUTAGE[language] in cells
+    assert _shown_codes(morning) == {"production_above_outage"}
+    assert health_count("production_above_power", timezone.now()) == 1
+    assert "than the recorded outage allows: level 1.30." in _console("production_above_power")
+
+
+def test_a_plant_stopped_by_its_level_during_a_loss_names_the_loss(morning: Morning) -> None:
+    _forecast_for_today_only(morning)
+    loss = morning.outage(SLOT - 2 * HOUR, effect="reduced_capacity", kind="panels")
+    issue(
+        morning.facts,
+        TOMORROW,
+        SLOT - HOUR,
+        50,
+        status="facts_incomplete",
+        diagnostics=_at_level(1.58),
+    )
+    morning.at(SLOT)
+    assert _page(morning)["result"] is None
+    assert _shown_codes(morning) == {"production_above_outage"}
+
+    morning.cancel(loss, SLOT + MINUTE)
+    assert _shown_codes(morning) == {"production_above_power"}
+
+
+@pytest.mark.parametrize("record", ["whole stop", "planned", "over"])
+def test_only_a_running_loss_of_stations_or_panels_stands_for_the_details(
+    morning: Morning, record: str
+) -> None:
+    since, until = {
+        "whole stop": (SLOT - 3 * HOUR, None),
+        "planned": (SLOT + HOUR, SLOT + DAY),
+        "over": (SLOT - 3 * HOUR, SLOT - 2 * HOUR),
+    }[record]
+    effect = "plant_stopped" if record == "whole stop" else "reduced_capacity"
+    morning.outage(
+        SLOT - 2 * HOUR,
+        effect=effect,
+        kind="panels" if effect == "reduced_capacity" else "grid",
+        since=since,
+        until=until,
+    )
+    _forecast(morning, 1.3)
+    morning.at(SLOT)
+    assert _shown_codes(morning) == {"production_above_power"}
 
 
 def test_a_sound_level_says_nothing(morning: Morning) -> None:

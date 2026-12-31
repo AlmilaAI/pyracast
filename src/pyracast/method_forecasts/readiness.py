@@ -26,6 +26,7 @@ from django.utils import timezone
 
 from pyracast.db import JsonPathExists
 from pyracast.forecast_method import blend, levels
+from pyracast.incidents.open_losses import plants_with_equipment_out
 from pyracast.local_time import local_day_bounds
 from pyracast.metering.code_state import MarketCodeReadiness, batched_workspace_code_readiness
 from pyracast.metering.models import PlantCodeProposal
@@ -97,6 +98,7 @@ class ForecastWaitCode(TextChoices):
     WAITING_FOR_WEATHER_DATA = "waiting_for_weather_data"
     GATHERING_HISTORY = "gathering_history"
     PRODUCTION_ABOVE_POWER = "production_above_power"
+    PRODUCTION_ABOVE_OUTAGE = "production_above_outage"
 
 
 class ForecastReasonActor(TextChoices):
@@ -191,6 +193,8 @@ class PlantReadinessInput:
     stored_progress: StoredHistoryProgress | None = None
     refused_level: float | None = None
     warned_level: float | None = None
+    # Whether a record of stations or panels out runs, read only where a level is above its limit.
+    equipment_out: bool = False
 
     @property
     def has_live_forecast(self) -> bool:
@@ -408,9 +412,12 @@ def _gathering_history(state: PlantReadinessInput) -> ForecastReason:
     return reason
 
 
-def _above_power(level: float) -> ForecastReason:
+def _above_power(level: float, *, equipment_out: bool) -> ForecastReason:
+    """Our rule: a running record of a loss is doubted before the details of the plant."""
     return ForecastReason(
-        ForecastWaitCode.PRODUCTION_ABOVE_POWER,
+        ForecastWaitCode.PRODUCTION_ABOVE_OUTAGE
+        if equipment_out
+        else ForecastWaitCode.PRODUCTION_ABOVE_POWER,
         ForecastReasonActor.WORKSPACE_ADMIN,
         mean_level=level,
     )
@@ -421,7 +428,10 @@ def shown_forecast_reasons(
 ) -> tuple[ForecastReason, ...]:
     """What to check about a forecast that is shown or mailed."""
     level = warned_level((version or issue).diagnostics)
-    return () if level is None else (_above_power(level),)
+    if level is None:
+        return ()
+    out = plants_with_equipment_out([issue.plant_id], timezone.now())
+    return (_above_power(level, equipment_out=bool(out)),)
 
 
 def _unsorted_forecast_reasons(state: PlantReadinessInput) -> list[ForecastReason]:
@@ -436,7 +446,7 @@ def _unsorted_forecast_reasons(state: PlantReadinessInput) -> list[ForecastReaso
         return reasons
     if approved and state.refused_level is not None:
         # A layout row that begins on a later day leaves the earlier day's refusal standing.
-        return [*reasons, _above_power(state.refused_level)]
+        return [*reasons, _above_power(state.refused_level, equipment_out=state.equipment_out)]
     if approved and refusal is None and state.has_ever_issued and state.stored_progress:
         return [_gathering_history(state)]
     if approved and not _approved_waiting(
@@ -469,10 +479,11 @@ def _notices_for_state(state: PlantReadinessInput) -> tuple[ForecastReason, ...]
     if (
         state.warned_level is None
         or state.region_status != RegionStatus.APPROVED
-        or any(reason.code == ForecastWaitCode.PRODUCTION_ABOVE_POWER for reason in reasons)
+        or any(reason.mean_level is not None for reason in reasons)
     ):
         return reasons
-    return tuple(sorted([*reasons, _above_power(state.warned_level)], key=_action_order))
+    warning = _above_power(state.warned_level, equipment_out=state.equipment_out)
+    return tuple(sorted([*reasons, warning], key=_action_order))
 
 
 def registration_forecast_reasons(
@@ -778,6 +789,13 @@ def _readiness_states(
             refused_level=_first_known(map(_refused_level, asked)),
             warned_level=_first_known(map(_warned_level, asked)),
         )
+    above = [
+        pk
+        for pk, state in states.items()
+        if state.refused_level is not None or state.warned_level is not None
+    ]
+    for pk in plants_with_equipment_out(above, now) if above else ():
+        states[pk] = replace(states[pk], equipment_out=True)
     return states
 
 
@@ -871,5 +889,5 @@ def above_power_by_region(now: datetime) -> dict[int, ForecastReason]:
         plant.region_id: reason
         for plant in plants
         for reason in notices[plant.pk]
-        if reason.code == ForecastWaitCode.PRODUCTION_ABOVE_POWER
+        if reason.mean_level is not None
     }
