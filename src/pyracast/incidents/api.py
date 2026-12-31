@@ -33,6 +33,7 @@ from pyracast.incidents.acknowledgements import (
 from pyracast.incidents.capacity_timeline import CapacityInService, PartialOutage
 from pyracast.incidents.dbp_notice import DbpNotice, dbp_notices_for_list
 from pyracast.incidents.models import (
+    ONLY_SEEN,
     PARTIAL_EFFECTS,
     IncidentKind,
     IncidentStatus,
@@ -659,7 +660,7 @@ class IncidentsView(ScopedView[PlantIncident]):
         rows = (
             PlantIncident.objects.filter(plant=plant)
             # What the system took back itself was nobody's outage.
-            .exclude(automatic=True, cancelled_at__isnull=False)
+            .exclude(ONLY_SEEN | Q(automatic=True, cancelled_at__isnull=False))
             .select_related("created_by", "declared_configuration")
             .order_by("-starts_at", "-id")
         )

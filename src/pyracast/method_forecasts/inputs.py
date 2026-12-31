@@ -67,6 +67,7 @@ from pyracast.plants.measurements import (
 from pyracast.plants.models import (
     MeasurementBasis,
     MethodIssue,
+    Plant,
     PlantCapacity,
     PlantConfiguration,
     PlantFactsValidity,
@@ -118,6 +119,7 @@ from .clock_evidence import ClockMask, Sun, clock_mask
 from .gate import HOUR, cycle_at, history_candidates, horizons, slot_day
 from .models import RetrospectiveRequest
 from .part_out import LossesOnDays
+from .price_stop_limits import days_with_limit
 from .standing_hours import LeftOut, stood_hours, without_hours
 
 # Recorded together; an issue made before them holds neither and reads outages by receipt time.
@@ -674,6 +676,9 @@ class SharedWork:
     """Readings, weather and base calculations shared across the target days of one job. What a
     person can still change while it runs (stop decisions, configurations) is read each time."""
 
+    # The day asked for and those before it.
+    price_limits_read = 1
+
     def __init__(self) -> None:
         self.base = SharedBase()
         self.sun: Sun = {}
@@ -682,6 +687,7 @@ class SharedWork:
         self._weather_snapshots: dict[_Key, tuple[RunSummary, ...]] = {}
         self._shared_weather: dict[_Key, SharedWeather] = {}
         self._weather: dict[int, StoredWeather] = {}
+        self._price_limits: dict[tuple[int, datetime, date], bool] = {}
 
     def follow_meter(self, state: Mapping[str, int]) -> None:
         """Reads the meter again once its state is another. A withdrawal or a reading may be stored
@@ -689,6 +695,7 @@ class SharedWork:
         state on the old readings would never be found out of date."""
         if state != self._meter_state:
             self._meters.clear()
+            self._price_limits.clear()
             self._meter_state = dict(state)
 
     def select_meter(
@@ -743,6 +750,15 @@ class SharedWork:
             return tuple(rows), dropped, evidence
 
         return self._meter_in(window, asked, read)
+
+    def has_price_limit(self, plant: Plant, day: date, known_at: datetime) -> bool:
+        """Whether the plant would be called on the day at a low price."""
+        key = plant.pk, known_at, day
+        if key not in self._price_limits:
+            days = [day - n * timedelta(days=1) for n in range(self.price_limits_read)]
+            found = days_with_limit(plant, days, as_of=known_at)
+            self._price_limits |= {(plant.pk, known_at, each): each in found for each in days}
+        return self._price_limits[key]
 
     def _meter_in(
         self, window: MeterWindow, asked: MeterAsked, read: Callable[[], MeterRead]
@@ -864,8 +880,33 @@ def _outages_read(
     """The knowledge time is the meter's cutoff, so records and the hours they describe agree."""
     _, target_end = local_day_bounds(max(target_days), site.plant.timezone)
     return select_incidents(
-        site.facts.plant_id, window.start, max(window.end, target_end), window.cutoff
+        site.facts.plant_id,
+        window.start,
+        max(window.end, target_end),
+        window.cutoff,
+        learning=True,
     )
+
+
+def _kept_from_the_meter(
+    site: WeatherSite,
+    work: SharedWork,
+    window: MeterWindow,
+    outages: tuple[IncidentEvidence, ...],
+    target_days: tuple[date, ...],
+    learns: bool | None = None,
+) -> tuple[tuple[IncidentEvidence, ...], bool]:
+    """The records without the stops for the price that a forecast of these days learns from, and
+    whether it learns from all of them: hiding stops only raises a forecast in which the rule,
+    without a limit for the first of the days, sets no hour to zero."""
+    first = min(target_days)
+    start, _ = local_day_bounds(first, site.plant.timezone)
+    kept = tuple(row for row in outages if row.learnt_from is None or start < row.learnt_from)
+    if learns is None:
+        learns = any(
+            row.called and not row.read_by_learning and row.starts_at < window.end for row in kept
+        ) and not work.has_price_limit(site.facts.plant, first, window.cutoff)
+    return (tuple(row for row in kept if not row.called) if learns else kept), learns
 
 
 def _left_out(
@@ -923,7 +964,9 @@ def history_refusal(
     work = shared or SharedWork()
     first = history_start(site.facts.history_from, site.capacity)
     window = meter_window(site, None)
-    outages = _outages_read(site, window, target_days)
+    outages, _ = _kept_from_the_meter(
+        site, work, window, _outages_read(site, window, target_days), target_days
+    )
     revision_ids = sorted(row.revision_id for row in outages)
     configurations, watermark = meter_configuration_snapshot(site.facts.plant, window.cutoff)
     plain = meter_configurations_at(site.facts.plant, window.cutoff)
@@ -1192,6 +1235,8 @@ class _PrepareOptions(TypedDict, total=False):
     meter_policy: MeterHourPolicy
     incident_revision_ids: list[int] | None
     meter_incident_revision_ids: list[int] | None
+    # None lets the rule decide.
+    learns_price_stops: bool | None
     measurement_selection_policy: str
     max_meter_end: datetime | None
     read_through: date | None
@@ -1290,11 +1335,14 @@ def _prepare_base(
         site, outages, max(days) if capacity_until is None else capacity_until
     )
     plant = service.plant
+    hidden, learns_price_stops = _kept_from_the_meter(
+        site, work, window, meter_outages_rows, days, options.get("learns_price_stops")
+    )
     readings = _meter_history(
         site,
         work,
         window,
-        meter_outages_rows,
+        hidden,
         snapshot_ids=options.get("snapshot_ids"),
         meter_evidence_id_cutoff=options.get("meter_evidence_id_cutoff"),
         meter_withdrawal_ids=options.get("meter_withdrawal_ids"),
@@ -1330,6 +1378,8 @@ def _prepare_base(
         manifest["target_days"] = [day.isoformat() for day in target_days]
     if meter_known_by is not None:
         manifest["meter_known_by"] = meter_known_by.isoformat()
+    if learns_price_stops:
+        manifest["learns_price_stops"] = True
     return _PreparedBase(work, plant, slot, first, service, readings, meter, selection, manifest)
 
 
@@ -1536,6 +1586,7 @@ class RecordedCall:
     capacity_until: date | None = None
     centre_runs: RecordedRuns | None = None
     calculation: Calculation | None = None
+    learns_price_stops: bool = False
 
     @property
     def read_through(self) -> date | None:
@@ -1580,6 +1631,9 @@ class RecordedCall:
                 else incident_revision_ids
             ),
             "meter_incident_revision_ids": options.get("meter_incident_revision_ids"),
+            "learns_price_stops": (
+                self.learns_price_stops if incident_revision_ids is None else None
+            ),
             "measurement_selection_policy": self.measurement_selection_policy,
             "max_meter_end": self._effective_max_end(
                 incident_revision_ids, options.get("max_meter_end")
@@ -1697,6 +1751,7 @@ def recorded_call(
         recorded_capacity_until(source) if capacity is None or stored is not None else None,
         _recorded_runs(row.version, source.get("centre_runs")),
         recorded_calculation(row.version, source),
+        source.get("learns_price_stops", False),
     )
 
 

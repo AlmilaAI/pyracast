@@ -36,6 +36,8 @@ class PriceCall:
     limit: Decimal
     pay: Mapping[str, Any]
     prices: tuple[tuple[datetime, Decimal], ...]
+    # The first day from which such stops are not expected any more, by the plant's pay.
+    until: datetime | None = None
 
     @property
     def starts_at(self) -> datetime:
@@ -63,6 +65,7 @@ class PriceCall:
             "limit": str(self.limit),
             "pay": dict(self.pay),
             "prices": [[start.isoformat(), str(price)] for start, price in self.prices],
+            **({"until": self.until.isoformat()} if self.until is not None else {}),
         }
 
     @classmethod
@@ -72,6 +75,7 @@ class PriceCall:
             Decimal(data["limit"]),
             data["pay"],
             tuple((decode_instant(start), Decimal(price)) for start, price in data["prices"]),
+            decode_moment(data.get("until")),
         )
 
 
@@ -92,18 +96,21 @@ def enters_price_stops(plant_id: int) -> bool:
     return not PriceStopSetting.objects.filter(plant_id=plant_id, automatic=False).exists()
 
 
-def hours_people_decided(plant_id: int, start: datetime, end: datetime) -> list[Span]:
+def hours_people_decided(
+    plant_id: int, start: datetime, end: datetime, *, observed: bool = False
+) -> list[Span]:
     """The spans between two instants that the system leaves alone: planned by a person, or held
-    by any version of a price stop that a person changed or removed."""
+    by any version of a price stop that a person changed or removed. With `observed` also those
+    in which a person recorded that the plant stood."""
     rows = PlantIncident.objects.filter(plant_id=plant_id, automatic=False)
     planned = rows.filter(
         Q(cancelled_at__isnull=True) | Q(kind=IncidentKind.PRICE),
-        planned=True,
+        Q(ends_at__isnull=True) | Q(ends_at__gt=start),
         effect__in=WHOLE_PLANT_EFFECTS,
         starts_at__lt=end,
-        ends_at__gt=start,
+        **({} if observed else {"planned": True}),
     ).values_list("starts_at", "ends_at")
-    spans = [(begin, finish) for begin, finish in planned if finish is not None]
+    spans = [(begin, finish or end) for begin, finish in planned]
     for revision in IncidentRevision.objects.filter(
         incident__in=rows.filter(created_by__isnull=True)
     ):

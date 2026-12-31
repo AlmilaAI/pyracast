@@ -38,7 +38,11 @@ from pyracast.incidents.models import (
     StopDecision,
 )
 from pyracast.incidents.open_losses import open_loss_prompts_known_at
-from pyracast.incidents.operations import settle_price_calls
+from pyracast.incidents.operations import (
+    PastPriceStops,
+    settle_past_price_calls,
+    settle_price_calls,
+)
 from pyracast.incidents.price_calls import PriceCall
 from pyracast.incidents.stop_decisions import (
     judged_from,
@@ -334,11 +338,25 @@ def test_a_stop_outlasts_the_hours_called_for_the_price_only_while_the_price_is_
     call = PriceCall("rule", Decimal(0), {}, ((site.at(MONDAY, 10), Decimal(0)),))
     with transaction.atomic():
         plant = Plant.objects.select_for_update().get(pk=site.plant.pk)
-        assert settle_price_calls(plant, (site.at(MONDAY, 0), site.at(TUESDAY, 0)), call)
+        day = site.at(MONDAY, 0), site.at(TUESDAY, 0)
+        assert settle_price_calls(plant, day, call, stated_at=site.at(MONDAY, 0))
     site.measure(MONDAY, range(10, 13))
     site.judge()
     assert site.verdicts() == [verdict]
     assert open_loss_prompts_known_at(site.plant.pk, timezone.now(), ISTANBUL) == ()
+
+
+def test_a_stop_that_only_the_learning_reads_changes_no_question(site: StandingPlant) -> None:
+    hours = tuple((site.at(MONDAY, hour), Decimal(60)) for hour in LIT)
+    seen = PastPriceStops((), [PriceCall("rule", Decimal(60), {}, hours)], (), lambda _: None)
+    with transaction.atomic():
+        plant = Plant.objects.select_for_update().get(pk=site.plant.pk)
+        settle_past_price_calls(plant, (site.at(MONDAY, 0), site.at(TUESDAY, 0)), seen)
+    site.measure(MONDAY, LIT)
+    site.judge()
+    [card] = site.questions()
+    site.review(card, RejectCandidate(""))
+    assert list(plants_with_readings_missing()) == [site.plant.pk]
 
 
 def test_recording_the_stop_by_hand_closes_its_question(site: StandingPlant) -> None:
