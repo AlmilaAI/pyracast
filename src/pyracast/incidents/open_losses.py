@@ -7,7 +7,7 @@ from typing import Any, Literal
 from zoneinfo import ZoneInfo
 
 from django.db import models
-from django.db.models import Q, QuerySet
+from django.db.models import Max, Q, QuerySet
 
 from pyracast.incidents.capacity_timeline import in_force
 from pyracast.incidents.evidence import (
@@ -323,12 +323,14 @@ def latest_answer(answers: Iterable[OpenLossAnswer]) -> OpenLossAnswer | None:
 
 
 def evaluate_open_loss_question(
-    latest: OpenLossAnswer | None, today: date
+    latest: OpenLossAnswer | None, today: date, other_ended_at: datetime | None = None
 ) -> OpenLossQuestionState:
     if latest is None:
         return OpenLossQuestionState(OpenLossQuestionKind.STILL_SO, None, None)
     resume_on = latest.answered_on + REST_DAYS
-    rests = today < resume_on
+    # Once another loss has ended, an answer about the panels left by both is out of date.
+    outdated = other_ended_at is not None and other_ended_at > latest.answered_at
+    rests = today < resume_on and not outdated
     return OpenLossQuestionState(
         kind=None if rests else OpenLossQuestionKind.STILL_SO,
         next_ask_on=resume_on if rests else None,
@@ -403,11 +405,12 @@ def _question_state(
     now: datetime,
     zone: ZoneInfo,
     contradiction: tuple[int, ContradictionEvidence] | None = None,
+    other_ended_at: datetime | None = None,
 ) -> OpenLossQuestionState | None:
     """None for a loss whose end somebody has reported or confirmed."""
     today, suffix = now.astimezone(zone).date(), history.suffix
     if ends_at is None:
-        state = evaluate_open_loss_question(latest_answer(history.answers), today)
+        state = evaluate_open_loss_question(latest_answer(history.answers), today, other_ended_at)
     elif history.answers or not _foretold(suffix, ends_at, planned=planned):
         return None
     else:
@@ -481,6 +484,30 @@ def _load_histories(
     }
 
 
+def _other_ends(rows: Iterable[PlantIncident], now: datetime) -> dict[int, datetime]:
+    """By running record of panels, whose total counts in what else is out, when another loss of
+    stations or panels last ended."""
+    panels = {
+        row.pk: row.plant_id
+        for row in rows
+        if row.effect == OutageEffect.REDUCED_CAPACITY and row.ends_at is None
+    }
+    if not panels:
+        return {}
+    ended = dict(
+        PlantIncident.objects.filter(
+            plant_id__in=panels.values(),
+            effect__in=EQUIPMENT_EFFECTS,
+            cancelled_at__isnull=True,
+            ends_at__lte=now,
+        )
+        .order_by()
+        .values_list("plant_id")
+        .annotate(Max("ends_at"))
+    )
+    return {pk: ended[plant_id] for pk, plant_id in panels.items() if plant_id in ended}
+
+
 def _history(row: PlantIncident) -> _History:
     revisions = IncidentRevision.objects.filter(incident=row, revision__lte=row.revision)
     return _load_histories({row.pk: list(revisions.order_by("-revision"))})[row.pk]
@@ -501,6 +528,7 @@ def current_open_loss_state(
         now=now,
         zone=zone,
         contradiction=open_contradictions_by_incident([row.pk]).get(row.pk),
+        other_ended_at=_other_ends([row], now).get(row.pk),
     )
     if state is None:
         return None
@@ -528,8 +556,12 @@ def _open_loss_states(
     contradictions = open_contradictions_by_incident(
         [pk for pk, (row, _) in concerned.items() if return_is_awaited(row, now)]
     )
+    histories = _load_histories(by_incident)
+    other_ends = _other_ends(
+        (concerned[pk][0] for pk, told in histories.items() if told.answers), now
+    )
     states: dict[int, OpenLossQuestionState] = {}
-    for incident_id, history in _load_histories(by_incident).items():
+    for incident_id, history in histories.items():
         row, back = concerned[incident_id]
         state = _question_state(
             history,
@@ -538,6 +570,7 @@ def _open_loss_states(
             now=now,
             zone=zones[row.plant_id],
             contradiction=contradictions.get(incident_id),
+            other_ended_at=other_ends.get(incident_id),
         )
         if state is not None:
             states[incident_id] = replace(state, stations_back=tuple(sorted(back)))
@@ -754,16 +787,18 @@ def _recorded_loss_prompts(
             and _may_still_stand(loss.starts_at, loss.ends_at, loss.recorded_at, lately())
         )
 
-    losses = sorted(
-        (
-            loss
-            for revision in revisions
-            if (loss := _stated_loss(revision)) is not None and concerns(loss)
-        ),
-        key=lambda loss: (loss.starts_at, loss.incident_id),
-    )
+    stated = [loss for revision in revisions if (loss := _stated_loss(revision)) is not None]
+    losses = sorted(filter(concerns, stated), key=lambda loss: (loss.starts_at, loss.incident_id))
     if not losses:
         return ()
+    other_ended_at = max(
+        (
+            loss.ends_at
+            for loss in stated
+            if loss.effect in EQUIPMENT_EFFECTS and loss.ends_at and loss.ends_at <= known_at
+        ),
+        default=None,
+    )
     by_incident: dict[int, list[IncidentRevision]] = {loss.incident_id: [] for loss in losses}
     for revision in IncidentRevision.objects.filter(
         incident_id__in=by_incident, created_at__lte=known_at
@@ -785,6 +820,9 @@ def _recorded_loss_prompts(
             now=known_at,
             zone=zone,
             contradiction=contradictions.get(loss.incident_id),
+            other_ended_at=(
+                other_ended_at if loss.effect == OutageEffect.REDUCED_CAPACITY else None
+            ),
         )
         if state is None or state.kind is None:
             continue

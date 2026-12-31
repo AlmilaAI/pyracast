@@ -28,6 +28,8 @@ export type OutageChange =
           ends_at: string;
           // Left out when everything the record names is back.
           stations_back?: number[];
+          // The new total of a record of panels, left out when all are back.
+          available_dc_mw?: number;
       }
     | { action: "cancel"; outage: Outage; reason: string };
 

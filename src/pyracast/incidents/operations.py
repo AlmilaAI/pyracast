@@ -166,6 +166,7 @@ INCIDENT_VALUES = frozenset(
 PLANNING_DAYS = 14
 LONGEST_ESTIMATE_DAYS = 366
 CAPACITY_REQUIRED = _("Enter the panel capacity still in service, or choose “Not known”.")
+SAME_PANELS = _("Enter another panel capacity than the recorded one.")
 STATIONS_REQUIRED = _("Choose the stations that are out.")
 
 
@@ -934,15 +935,9 @@ def return_stations(
     with transaction.atomic():
         actor = authorize_change(access, tenant_id, role=WorkspaceRole.ADMIN).user
         plant = lock_incident_plant(tenant_id, region_id, plant_id)
-        row = PlantIncident.objects.select_for_update().get(pk=incident_id, plant=plant)
-        if row.revision != expected_revision:
-            raise StaleIncidentError(row)
-        now = timezone.now()
-        if not return_is_awaited(row, now):
-            raise DomainError(ErrorCode.INCIDENT_CLOSED)
+        row = _running_loss(plant, incident_id, expected_revision, ends_at)
         if not set(stations_back) < set(row.stations_out):
             raise DomainError(ErrorCode.INVALID_REQUEST, UNEXPECTED, field="stations_back")
-        _refuse_later_return(ends_at, now)
         back, rest = _divide(actor, plant, row, stations_back, ends_at, rest_ends_at=row.ends_at)
         if check_impact is not None:
             check_impact(plant, (back, rest))
@@ -952,6 +947,64 @@ def return_stations(
         if rest.ends_at is None:
             _answer(plant, rest.revisions.get(revision=rest.revision), actor)
         return rest
+
+
+def _running_loss(
+    plant: Plant, incident_id: int, expected_revision: int, changed_at: datetime
+) -> PlantIncident:
+    row = PlantIncident.objects.select_for_update().get(pk=incident_id, plant=plant)
+    if row.revision != expected_revision:
+        raise StaleIncidentError(row)
+    now = timezone.now()
+    if not return_is_awaited(row, now):
+        raise DomainError(ErrorCode.INCIDENT_CLOSED)
+    _refuse_later_return(changed_at, now)
+    return row
+
+
+def change_panels(
+    access: WorkspaceAccess,
+    tenant_id: int,
+    region_id: int,
+    plant_id: int,
+    *,
+    incident_id: int,
+    expected_revision: int,
+    ends_at: datetime,
+    available_dc_mw: float,
+    check_impact: Callable[[Plant, Sequence[PlantIncident]], None] | None = None,
+) -> PlantIncident:
+    """Another total of panels is in service: the record ends at that hour and one with the new
+    total begins, so every past day keeps the total it had."""
+    with transaction.atomic():
+        actor = authorize_change(access, tenant_id, role=WorkspaceRole.ADMIN).user
+        plant = lock_incident_plant(tenant_id, region_id, plant_id)
+        row = _running_loss(plant, incident_id, expected_revision, ends_at)
+        recorded = _recorded_values(row)
+        if row.effect != OutageEffect.REDUCED_CAPACITY:
+            raise DomainError(ErrorCode.INVALID_REQUEST, UNEXPECTED, field="available_dc_mw")
+        if row.available_dc_mw == available_dc_mw:
+            raise DomainError(ErrorCode.INVALID_REQUEST, SAME_PANELS, field="available_dc_mw")
+        begun = prepare_incident(
+            actor,
+            plant,
+            values={**recorded, "starts_at": ends_at, "available_dc_mw": available_dc_mw},
+        )
+        ended = prepare_incident(
+            actor,
+            plant,
+            incident_id=row.pk,
+            expected_revision=row.revision,
+            values={**recorded, "ends_at": ends_at},
+        )
+        if check_impact is not None:
+            check_impact(plant, (begun, ended))
+        # In this order no moment between the two revisions counts all panels as in service.
+        _write(plant, begun, actor, wake=False)
+        _write(plant, ended, actor)
+        if begun.ends_at is None:
+            _answer(plant, begun.revisions.get(revision=begun.revision), actor)
+        return ended
 
 
 def _divide(

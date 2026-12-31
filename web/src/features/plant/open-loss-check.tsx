@@ -145,6 +145,7 @@ function LossForm({
     const t = useTranslations("OpenLosses");
     const outages = useTranslations("Outages");
     const proposals = useTranslations("ChangeRequests");
+    const { scale } = usePlantUnits();
     const partial = isPartial(row.effect);
     const [openedAt] = useState(startOfCurrentMinute);
     const attempt = useAttempt<ReturnType<typeof contentOf>>();
@@ -203,7 +204,8 @@ function LossForm({
                     }),
                 },
             };
-        if (partial) return partialReturn(data, row, timezone, t, outages);
+        if (partial)
+            return partialReturn(data, row, timezone, scale, t, outages);
         const time = pastInstant(data, timezone, outages);
         if (!time) throw new DisplayError(outages("chooseEndTime"));
         if (Date.parse(time) <= Date.parse(row.starts_at))

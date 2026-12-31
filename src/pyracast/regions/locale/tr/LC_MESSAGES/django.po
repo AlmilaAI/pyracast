@@ -2463,6 +2463,9 @@ msgstr "Tam sayı girin."
 msgid "Enter an axis direction from 0 to under 360 degrees."
 msgstr "0 ile 360 derece arasında bir eksen yönü girin."
 
+msgid "Enter another panel capacity than the recorded one."
+msgstr "Kayıtlı değerden farklı bir panel gücü girin."
+
 msgid "Enter at least one change."
 msgstr "En az bir değişiklik girin."
 

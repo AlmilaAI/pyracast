@@ -2,6 +2,7 @@ import logging
 from collections.abc import Callable, Mapping, Sequence
 from contextlib import AbstractContextManager
 from datetime import date, datetime, timedelta
+from functools import partial
 from typing import Any, cast
 
 from django.db.models import Q, QuerySet
@@ -203,6 +204,9 @@ class ResolveInput(CancelInput):
         max_length=MOST_INVERTER_STATIONS,
         required=False,
     )
+
+    # The new total of a record of panels, left out when all are back.
+    available_dc_mw = FiniteFloat(min_value=0, required=False)
 
     def validate_stations_back(self, value: list[int]) -> list[int]:
         return sorted(set(value))
@@ -810,12 +814,17 @@ class ResolveView(ScopedView[PlantIncident]):
         confirm = values.pop("confirm_large_update")
         impacts: list[ForecastUpdateImpact] = []
         stations_back = values.pop("stations_back", None)
+        panels_mw = values.pop("available_dc_mw", None)
         with current_on_conflict(access_of(request._request), kwargs["tenant_id"]):
-            if stations_back is not None:
-                row = operations.return_stations(
+            if stations_back is not None or panels_mw is not None:
+                change = (
+                    partial(operations.return_stations, stations_back=stations_back)
+                    if panels_mw is None
+                    else partial(operations.change_panels, available_dc_mw=panels_mw)
+                )
+                row = change(
                     *scope,
                     incident_id=kwargs["incident_id"],
-                    stations_back=stations_back,
                     check_impact=impact_checker(
                         incidents_impact_for_write, confirm_large_update=confirm, holder=impacts
                     ),

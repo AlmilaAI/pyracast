@@ -21015,6 +21015,11 @@
                         },
                         "maxItems": 100,
                         "minItems": 1
+                    },
+                    "available_dc_mw": {
+                        "type": "number",
+                        "format": "double",
+                        "minimum": 0
                     }
                 },
                 "required": ["ends_at", "expected_revision"]

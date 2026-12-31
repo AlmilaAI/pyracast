@@ -2320,6 +2320,58 @@ for (const screen of ["forecast", "outages"] as const)
         });
     });
 
+for (const [screen, locale, width] of [
+    ["forecast", "tr", 1280],
+    ["outages", "en", 390],
+] as const)
+    test(`the new total of panels in service is entered on ${screen} in ${locale}`, async ({
+        page,
+    }) => {
+        const en = locale === "en";
+        await page.setViewportSize({ width, height: 844 });
+        const data = await site(page, "admin", locale);
+        await page.goto(`${plantPath}/${screen}/`);
+        const loss =
+            screen === "forecast"
+                ? group(page, "Devam eden kesintiler")
+                : card(page, panel.title);
+        await loss
+            .getByRole("button", {
+                name: en ? "Back in service" : "Yeniden devrede",
+                exact: true,
+            })
+            .click();
+        const total = loss.getByLabel(
+            en
+                ? "How much panel capacity is in service now? (MWp)"
+                : "Devredeki panel gücü şimdi ne kadar? (MWp)",
+        );
+        await expect(total).toHaveValue("");
+        const save = loss.getByRole("button", {
+            name: en ? "Save" : "Kaydet",
+            exact: true,
+        });
+        await total.fill("many");
+        await save.click();
+        await expect(total).toHaveAccessibleDescription(
+            en
+                ? /Enter the panel capacity as a number/
+                : /Panel gücünü sayı olarak girin/,
+        );
+        await total.fill(en ? "126.5" : "126,5");
+        expect(await accessibilityViolations(page)).toEqual([]);
+        await save.click();
+        await expect.poll(() => data.writes.length).toBe(1);
+        expect(data.writes[0]).toEqual({
+            path: "/api/tenants/1/regions/11/plants/21/outages/51/resolve/",
+            body: {
+                expected_revision: 1,
+                ends_at: "2026-12-14T12:00:00.000Z",
+                available_dc_mw: 126.5,
+            },
+        });
+    });
+
 test("a partial return that meets another one keeps its own stations", async ({
     page,
 }) => {

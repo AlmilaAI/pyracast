@@ -96,6 +96,7 @@ export async function submitOutageChange(
                     expected_revision,
                     ends_at: change.ends_at,
                     stations_back: change.stations_back,
+                    available_dc_mw: change.available_dc_mw,
                     ...confirm,
                 },
             },

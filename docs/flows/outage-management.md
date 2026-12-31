@@ -9,13 +9,13 @@ limits. See [full-stops.md](full-stops.md) for unrecorded full-stop detection.
   `dbp_notice.py` — immutable outage revisions, open-loss follow-ups, partial contradictions
   and platform notices.
 - `src/pyracast/incidents/acknowledgements.py`, `acknowledgements_api.py` — desk receipt
-  confirmations (`IncidentAcknowledgement`, `acknowledge_incident`).
+  confirmations (`IncidentAcknowledgement`).
 - `src/pyracast/plants/standing.py` — production-presence threshold (`ProducingLine`) used by
   outage and stop rules.
 - `src/pyracast/method_forecasts/open_stop_runtime.py`, `forecast_update_impact.py`,
   `outage_impact.py` — meter end/reopen moves and forecast-impact estimation.
-- `web/src/features/plant/outage/outage-receipt-sheet.tsx`, `outage-share-card.ts` — desk
-  receipt confirmation sheet and shareable summary card.
+- `web/src/features/plant/outage/outage-receipt-sheet.tsx`, `outage-share-card.ts` —
+  receipt and summary card.
 
 ## How it works
 
@@ -41,23 +41,23 @@ limits. See [full-stops.md](full-stops.md) for unrecorded full-stop detection.
 ## Must hold
 
 - **Planned vs observed:** a full outage stated before its end is `planned` and drops from a
-  passed hour's forecast when the plant averaged above the producing threshold in
-  `src/pyracast/plants/standing.py` (scored without it), except a stop that the system entered.
-  `dbp_notice.py` ignores this flag ("Planlı" means entered before start).
+  passed hour's forecast when the plant averaged above the producing threshold (scored without
+  it), except a stop that the system entered. `dbp_notice.py` ignores this flag ("Planlı" means
+  entered before start).
 - **Desk receipt acknowledgement:** `POST .../outages/<id>/acknowledge/` uses
   `Access.PERSONAL` (any workspace member confirms for themself; never admitted during a
   [support visit](support-visit.md)). First confirmation wins idempotently per
-  `(incident, revision)` (an existing acknowledgement returns before the closed-outage check)
-  and pins `estimated_impact_mwh` computed outside the lock and rechecked against
+  `(incident, revision)` and pins `estimated_impact_mwh` computed outside the lock and rechecked against
   revision-pinned `ImpactInputs` under lock (one retry, then `null`). New confirmations refuse
   stale `expected_revision` (409) and closed outages (`INCIDENT_CLOSED`).
 - **A passed end:** stations or panels are asked about until a person answers, cancels or records
   the loss again; by email when the end comes and every seventh day after. Other records: that day
   and the next. "Still out" reopens only the stations asked about.
-- **Open-loss answers and partial returns:** reporting `stations_back` atomically splits an
-  ended record for returned stations and leaves the rest open. Answering "Still so" appends
-  an `OpenLossAnswer` resting prompts without changing forecasts; any `loss_state_key` change
-  ends the rest. Later human input outweighs earlier meter readings.
+- **Open-loss answers and partial returns:** reporting `stations_back` splits an ended record
+  for returned stations and leaves the rest open; a new panel total ends the record and begins
+  another. "Still so" appends an `OpenLossAnswer` resting prompts without changing forecasts; any
+  `loss_state_key` change ends the rest, for panels also the end of another equipment loss. Later
+  human input outweighs earlier meter readings.
 - **Large-update confirmation:** writes or proposals affecting more than the threshold of
   eligible live forecast days in `forecast_update_impact.py` require atomic confirmation
   (`409 outage_update_confirmation_required`, repeated with `confirm_large_update=true`).

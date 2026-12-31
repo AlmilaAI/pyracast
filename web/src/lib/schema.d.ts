@@ -5488,6 +5488,8 @@ export interface components {
             /** Format: date-time */
             ends_at: string;
             stations_back?: number[];
+            /** Format: double */
+            available_dc_mw?: number;
         };
         /**
          * @description * `trash_retention_expired` - Trash Retention Expired
