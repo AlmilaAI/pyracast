@@ -162,7 +162,9 @@ def matches(subscription: MeterSubscription, link: EpiasConnection) -> bool:
     )
 
 
-def _open_feed(kind: str, eic: str, provider_id: int, now: datetime) -> MeterCollection:
+def _open_feed(
+    kind: str, eic: str, provider_id: int, now: datetime, first: date
+) -> MeterCollection:
     feed, created = MeterCollection.objects.select_for_update().get_or_create(
         source_kind=kind,
         eic=eic,
@@ -174,9 +176,9 @@ def _open_feed(kind: str, eic: str, provider_id: int, now: datetime) -> MeterCol
         defaults={"opened_at": now},
     )
     if created:
-        seed_collection(feed, now)
+        seed_collection(feed, now, first=first)
     elif feed.status == CollectionState.STOPPED:
-        reopen_collection(feed, now)
+        reopen_collection(feed, now, first=first)
     return feed
 
 
@@ -205,9 +207,10 @@ def ensure_subscriptions(
         for link, _ in eligible
         for kind, number in _products(link, eligible_settlements=eligible_settlements).items()
     }
-    feeds = {key: _open_feed(*key, now) for key in sorted(identities)}
-    day = now.astimezone(TIMEZONE).date()
+    # Read once: the months asked for and the first day a plant enters with belong together.
     first = learning_start()
+    feeds = {key: _open_feed(*key, now, first) for key in sorted(identities)}
+    day = now.astimezone(TIMEZONE).date()
     result = []
     for link, config in eligible:
         products = _products(link, eligible_settlements=eligible_settlements)
