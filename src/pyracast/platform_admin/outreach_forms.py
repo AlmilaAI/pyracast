@@ -73,7 +73,7 @@ class ContactCardForm(forms.Form):
         required=False,
         label=gettext_lazy("Where did you get the address?"),
         help_text=gettext_lazy(
-            "If you fill it in, the first email says: “Adresinizi … üzerinden aldık.”"
+            "If you fill it in, the first email says: “Adresinizi … üzerinden aldık.”"  # noqa: RUF001 -- Turkish copy.
         ),
     )
 

@@ -12,14 +12,17 @@ from django.utils import timezone
 
 from pyracast.accounts.authorization import Platform
 from pyracast.outreach import operations, queue
+from pyracast.outreach.composition import compose
 from pyracast.outreach.models import (
     Contact,
     MailRefusal,
+    OutreachMail,
     RegisterEvent,
     SenderDetails,
 )
 from pyracast.outreach.people import Firm
 from pyracast.outreach.refusals import refuse_by_link
+from pyracast.outreach.waiting import Task, WaitingLine
 from pyracast.platform_admin.health import presented
 from pyracast.platform_admin.waiting_rows import WaitingRow
 from tests.support.api import verified_admin
@@ -241,8 +244,26 @@ def test_a_form_that_is_no_step_records_nothing(console: Client) -> None:
 
 
 def test_the_warnings_lead_to_the_refusals() -> None:
-    from pyracast.outreach.waiting import Task, WaitingLine
-
     line = WaitingLine(Task.REGISTER, date(2026, 12, 31), "Enter")
     assert WaitingRow(line).page == url("email_refusals")
     assert presented("register_refusal_late", 1).action_url == url("email_refusals")
+
+
+@pytest.mark.parametrize(
+    ("number", "printed"),
+    [
+        ("1234567890", "VKN 1234567890"),
+        ("0123456789012345", "MERSİS No 0123456789012345"),
+        ("Örnek VD 123", "Örnek VD 123"),
+        ("", ""),
+    ],
+)
+def test_a_mail_names_the_firm_that_writes(operator: User, number: str, printed: str) -> None:
+    details = operations.Signature("Deniz", "0500", "Örnek Mah. No: 1", "Örnek Ltd.", number)
+    operations.save_sender(Platform(operator), details)
+    operations.add_contact(Platform(operator), FIRM, operations.NewContact(address=ADDRESS))
+    mail = OutreachMail.objects.get(submission=draft(operator, FIRM))
+    composed = compose(mail, SenderDetails.objects.get())
+    line = " · ".join(part for part in ("Örnek Ltd.", "Örnek Mah. No: 1", printed) if part)
+    assert f"{line}\n" in composed.text
+    assert f"{line}<br>" in composed.html

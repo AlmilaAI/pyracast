@@ -630,6 +630,25 @@ def _plan(
     )
 
 
+def _refuse_recipients(mail: OutreachMail, sender: SenderDetails, planned_at: datetime) -> None:
+    if refusing := refused_recipients(mail):
+        raise DomainError(
+            ErrorCode.INVALID_REQUEST,
+            _("%(address)s does not want our emails.") % {"address": ", ".join(refusing)},
+        )
+    if bad := invalid_recipients(mail):
+        raise DomainError(
+            ErrorCode.INVALID_REQUEST,
+            _("%(address)s no longer belongs to the company's people.")
+            % {"address": ", ".join(bad)},
+        )
+    if unchecked := register.unchecked(mail, sender, planned_at):
+        raise DomainError(
+            ErrorCode.INVALID_REQUEST,
+            _("Check %(address)s in İYS first.") % {"address": ", ".join(unchecked)},
+        )
+
+
 @transaction.atomic
 def plan_mails(
     access: Platform, submission: uuid.UUID, seen: str, when: When
@@ -677,22 +696,7 @@ def plan_mails(
                 _("The forecasts of days in this comparison were deleted. Delete the draft."),
                 status=409,
             )
-        if refusing := refused_recipients(mail):
-            raise DomainError(
-                ErrorCode.INVALID_REQUEST,
-                _("%(address)s does not want our emails.") % {"address": ", ".join(refusing)},
-            )
-        if bad := invalid_recipients(mail):
-            raise DomainError(
-                ErrorCode.INVALID_REQUEST,
-                _("%(address)s no longer belongs to the company's people.")
-                % {"address": ", ".join(bad)},
-            )
-        if unchecked := register.unchecked(mail, sender, planned_at):
-            raise DomainError(
-                ErrorCode.INVALID_REQUEST,
-                _("Check %(address)s in İYS first.") % {"address": ", ".join(unchecked)},
-            )
+        _refuse_recipients(mail, sender, planned_at)
         if mail.kind == OutreachKind.REMINDER:
             offers.refuse_foreign_reminder_recipients(mail, recipients_of(mail))
     _refuse_repeated_figures(waiting)

@@ -42,6 +42,7 @@ One guide per area: entry points, behaviour and invariants. Cross-area rules liv
 | | How are daily and updated forecast emails sent and stopped? | [forecast-email](forecast-email.md) |
 | Operations | How does background dispatch and contention retry work? | [background-processing](background-processing.md) |
 | | How do transactional and company outreach mails send? | [email-transport](email-transport.md) |
+| | Which company addresses may be written to under İYS? | [commercial-message-register](commercial-message-register.md) |
 | | How do numbered company offers, trials and invoices work? | [company-offers](company-offers.md) |
 | | What defines delivery health and operator alarms? | [delivery-health-check](delivery-health-check.md) |
 | | How do standing faults become start/end emails? | [fault-mails](fault-mails.md) |
