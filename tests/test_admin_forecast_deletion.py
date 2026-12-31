@@ -8,11 +8,14 @@ from django.contrib.auth.models import User
 from django.test import Client
 from django.urls import reverse
 
+from pyracast.accounts.authorization import Platform
 from pyracast.deletion_record import Counted, Deleted, deletion_of, deletion_records
 from pyracast.method_forecasts.models import RetrospectiveRequest
 from pyracast.method_forecasts.retrospective import day_ahead_slot
 from pyracast.plants.models import MethodIssue, MethodIssueOrigin, PlantMethodFacts
+from pyracast.trash import trash_region
 from tests.support.api import expired_admin, verified_admin
+from tests.support.concurrency import behind_open_transaction
 from tests.support.method_issues import VERSION
 from tests.support.retrospective import DAY, NOW, held_issue, retrospective_plant
 from tests.support.series_reads import SeriesReads, local_day
@@ -99,6 +102,8 @@ def test_past_estimates_go_with_one_press(series_reads: SeriesReads) -> None:
         "1 day shows its live forecast." in english
     )
     assert "Live forecasts are not deleted." in english
+    one, _ = opened(client, address(facts, ESTIMATES, day, day))
+    assert "The model forecast of 1 day is deleted; 1 day shows its live forecast." in one
     turkish, seen = opened(client, url, "tr")
     assert (
         "2 günün model tahmini silinir; 1 gün boş kalır, "  # noqa: RUF001
@@ -146,9 +151,14 @@ def test_days_that_cannot_be_deleted_are_refused(facts: PlantMethodFacts) -> Non
     none = client.get(address(facts, ESTIMATES, DAY - STEP, DAY - STEP))
     assert none.status_code == 400
     assert "There is no model forecast on these days." in none.content.decode()
-    outside = client.get(address(facts, ESTIMATES, DAY - 30 * STEP, DAY))
-    assert outside.status_code == 400
-    assert "Choose a day between" in outside.content.decode()
+    live(facts, DAY - 5 * STEP)
+    none = client.get(address(facts, LIVE, DAY - STEP, DAY - STEP))
+    assert none.status_code == 400
+    assert "There is no live forecast on these days." in none.content.decode()
+    for name in (ESTIMATES, LIVE):
+        outside = client.get(address(facts, name, DAY - 30 * STEP, DAY))
+        assert outside.status_code == 400
+        assert "Choose a day between" in outside.content.decode()
     # The live forecast of a day that also has an estimate waits for the estimate to go.
     html, seen = opened(client, address(facts, LIVE, DAY, DAY))
     assert "1 day stays. Delete the model forecast first:" in html
@@ -227,6 +237,33 @@ def test_only_a_confirmed_administrator_reaches_a_deletion(
     client, _ = expired_admin()
     assert client.post(url, {"seen": "a" * 64}).status_code == 403
     assert set(MethodIssue.objects.all()) == rows
+
+
+@pytest.mark.parametrize("name", [ESTIMATES, LIVE])
+def test_a_plant_that_is_not_there_has_no_page_to_delete_from(name: str) -> None:
+    client, _ = verified_admin()
+    assert client.get(reverse(f"admin:{name}", args=(1,))).status_code == 404
+
+
+def test_a_press_that_waited_for_the_plants_deletion_finds_no_plant(
+    facts: PlantMethodFacts,
+) -> None:
+    client, _ = verified_admin()
+    _, other = verified_admin()
+    issue = estimate(facts, DAY)
+    url = address(facts, ESTIMATES, DAY, DAY)
+    _, seen = opened(client, url)
+    region = facts.plant.region
+
+    _binned, answer = behind_open_transaction(
+        lambda: trash_region(Platform(other), region.tenant_id, region.pk),
+        lambda: client.post(url, seen),
+        expect_waiter="blocks",
+    )
+
+    assert answer.status_code == 404
+    assert MethodIssue.objects.filter(pk=issue.pk).exists()
+    assert not RetrospectiveRequest.objects.exists()
 
 
 def test_a_running_calculation_refuses_a_deletion(facts: PlantMethodFacts) -> None:

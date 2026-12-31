@@ -85,7 +85,9 @@ test("automatic past day requests performance once, shows comparison table and t
     const performanceRequests: URLSearchParams[] = [];
     await page.route("**/plants/21/performance/**", async (route) => {
         const query = new URL(route.request().url()).searchParams;
-        performanceRequests.push(query);
+        // The days beside it are read ahead; see neighbour-days.spec.ts.
+        if (query.get("start_date") === methodDate)
+            performanceRequests.push(query);
         await comparisonGate;
         await route.fulfill({
             json: answer("PerformanceOutput", singleDayComparison(methodDate)),
@@ -304,7 +306,10 @@ test("a chosen time keeps the forecast table and total without requesting perfor
 
     const performanceRequests: URLSearchParams[] = [];
     await page.route("**/plants/21/performance/**", (route) => {
-        performanceRequests.push(new URL(route.request().url()).searchParams);
+        const query = new URL(route.request().url()).searchParams;
+        // The days beside it are read ahead; see neighbour-days.spec.ts.
+        if (query.get("start_date") === methodDate)
+            performanceRequests.push(query);
         return route.fulfill({
             json: answer("PerformanceOutput", singleDayComparison(methodDate)),
         });
@@ -335,7 +340,9 @@ test("failed comparison read keeps the forecast table and retries cleanly", asyn
 
     let attempts = 0;
     await page.route("**/plants/21/performance/**", (route) => {
-        attempts += 1;
+        // The days beside it are read ahead; see neighbour-days.spec.ts.
+        const shown = route.request().url().includes(`=${methodDate}`);
+        if (shown) attempts += 1;
         if (attempts === 1) {
             return route.fulfill({
                 status: 503,
@@ -412,15 +419,16 @@ test("yesterday's compared hours are read again with the forecast, and a failed 
     );
     await expect(page.locator(".day-totals")).toContainText("7,000");
 
-    // An older day's meter is settled: it is read once.
+    // An older day's meter is settled: it is read as it is opened and not again.
     fails = false;
+    forecast = 6;
     await page.getByRole("button", { name: "Önceki gün" }).click();
     await expect(page).toHaveURL(/date=2026-11-10$/);
-    await expect.poll(() => reads).toContain("2026-11-10");
+    await expect(page.locator(".day-totals")).toContainText("6,000");
     reads.length = 0;
     await page.clock.fastForward(601_000);
-    await expect(page.locator(".day-totals")).toContainText("7,000");
-    expect(reads).toEqual([]);
+    await expect(page.locator(".day-totals")).toContainText("6,000");
+    expect(reads).not.toContain("2026-11-10");
 });
 
 test("quarter-hour past day shows collapsed hour rows that open to quarters", async ({

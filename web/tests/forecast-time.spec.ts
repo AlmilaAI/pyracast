@@ -225,10 +225,10 @@ test("a refused forecast time returns the published forecast and picker to the d
         release = resolve;
     });
     await page.route("**/plants/21/forecast/**", async (route) => {
-        const choice = new URL(route.request().url()).searchParams.get(
-            "forecast_id",
-        );
-        attempts.push(choice);
+        const query = new URL(route.request().url()).searchParams;
+        const choice = query.get("forecast_id");
+        // The days beside it are read ahead; see neighbour-days.spec.ts.
+        if (query.get("date") === "2026-11-11") attempts.push(choice);
         if (choice)
             return route.fulfill({
                 status: 400,
@@ -266,7 +266,10 @@ test("another validation error keeps the chosen forecast time and the default an
     page,
 }) => {
     const { requests, times, panel } = await openForecast(page, "2026-11-11");
-    const defaultReads = requests.length;
+    // The days beside it are read ahead; see neighbour-days.spec.ts.
+    const shownReads = () =>
+        requests.filter((url) => url.searchParams.get("date") === "2026-11-11");
+    const defaultReads = shownReads().length;
     const message = "Choose a different forecast date.";
     await page.route("**/plants/21/forecast/**", (route) =>
         new URL(route.request().url()).searchParams.has("forecast_id")
@@ -285,7 +288,7 @@ test("another validation error keeps the chosen forecast time and the default an
     await expect(times).toHaveValue("12");
     await times.selectOption("");
     await expect(panel.locator(".day-total").first()).toContainText("12.500");
-    expect(requests).toHaveLength(defaultReads);
+    expect(shownReads()).toHaveLength(defaultReads);
 });
 
 test("leaving the date returns the forecast time to the default", async ({
@@ -298,8 +301,11 @@ test("leaving the date returns the forecast time to the default", async ({
     await times.selectOption("12");
     await expect.poll(() => last().searchParams.get("forecast_id")).toBe("12");
     await page.getByLabel("Day", { exact: true }).fill("2026-11-10");
-    await expect.poll(() => last().searchParams.get("date")).toBe("2026-11-10");
-    expect(last().searchParams.has("forecast_id")).toBe(false);
+    await expect(page).toHaveURL(/date=2026-11-10$/);
+    // Read as it is opened, or already ahead of that.
+    await expect
+        .poll(() => requests.map((url) => url.search))
+        .toContain("?date=2026-11-10");
     await showsDefault(controls, times);
 
     const returned = requests.length;

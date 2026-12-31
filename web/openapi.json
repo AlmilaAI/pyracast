@@ -17024,6 +17024,14 @@
                     "outage": {
                         "type": "boolean"
                     },
+                    "price_stop": {
+                        "type": "boolean",
+                        "description": "Low prices are the only recorded outage of the hour."
+                    },
+                    "zero_price": {
+                        "type": "boolean",
+                        "description": "The final day-ahead price that the plant is paid was zero or less."
+                    },
                     "curtailed": {
                         "type": "boolean"
                     },
@@ -17810,6 +17818,14 @@
                         "type": "boolean",
                         "default": false,
                         "description": "Final prices may still zero hours in which the plant is known to stand."
+                    },
+                    "zero_price_hours": {
+                        "type": "array",
+                        "items": {
+                            "type": "string",
+                            "format": "date-time"
+                        },
+                        "description": "Starts of the daylight hours whose final day-ahead price, which the plant is paid, is zero or less."
                     },
                     "retrospective": {
                         "allOf": [
