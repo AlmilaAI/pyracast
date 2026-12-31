@@ -14,6 +14,8 @@ from ..series import Model, Point
 # Loading the program and decoding after the last byte come on top of the reader's own limit.
 CHILD_SECONDS = HTTP_BODY_SECONDS + 10
 MAX_BATCH_POINTS = 200
+# Runs that one reader is given at a time; they share its connections, its memory and its limits.
+RUNS_SIDE_BY_SIDE = 16
 # The service may hold a run that its store lacks, so this is no evidence of absence.
 NOT_READY = "provider_run_not_ready"
 PROGRAM = program(__package__)
@@ -29,14 +31,31 @@ def read_run_apart(
 def read_runs_apart(
     model: Model, points: Sequence[Point], run: datetime, hours: int, seconds: float
 ) -> list[dict[str, object]]:
-    order = {
+    order = {"runs": [_order(model, points, run, hours)]}
+    answer = answer_apart(PROGRAM, order, min(seconds, CHILD_SECONDS))
+    (read,) = cast("list[dict[str, object]]", answer["runs"])
+    return cast("list[dict[str, object]]", point_answer(read)["points"])
+
+
+def read_many_runs_apart(
+    point: Point, runs: Sequence[tuple[Model, datetime]], hours: int, seconds: float
+) -> list[dict[str, object]]:
+    """One point's answer from each run, by one reader; `point_answer` raises what a run lacks."""
+    order = {"runs": [_order(model, (point,), run, hours) for model, run in runs]}
+    answer = answer_apart(PROGRAM, order, min(seconds, CHILD_SECONDS))
+    return [
+        read if "failure" in read else cast("list[dict[str, object]]", read["points"])[0]
+        for read in cast("list[dict[str, object]]", answer["runs"])
+    ]
+
+
+def _order(model: Model, points: Sequence[Point], run: datetime, hours: int) -> dict[str, object]:
+    return {
         "model": model.value,
         "points": [(point.latitude, point.longitude) for point in points],
         "run": run.isoformat(),
         "hours": hours,
     }
-    answer = answer_apart(PROGRAM, order, min(seconds, CHILD_SECONDS))
-    return cast("list[dict[str, object]]", answer["points"])
 
 
 def point_answer(answer: dict[str, object]) -> dict[str, object]:

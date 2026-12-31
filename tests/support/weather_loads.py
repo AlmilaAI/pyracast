@@ -1,4 +1,4 @@
-from collections.abc import Callable, Collection, Iterable
+from collections.abc import Callable, Collection, Iterable, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, time, timedelta
 from decimal import Decimal
@@ -49,8 +49,9 @@ from pyracast.method_forecasts import (
 )
 from pyracast.method_forecasts.weather_feeds import active_feeds, ensure_weather_feed, point_fields
 from pyracast.openmeteo import fetch
-from pyracast.openmeteo.client import open_client
-from pyracast.openmeteo.series import VARIABLES, Model
+from pyracast.openmeteo.client import OpenMeteoError, open_client
+from pyracast.openmeteo.series import VARIABLES, HourWindow, Model, Point
+from pyracast.orchestration import background
 from pyracast.orchestration.dispatcher import phases
 from pyracast.orchestration.kinds import register_actors
 from pyracast.plants.capacity import Values
@@ -168,6 +169,44 @@ def weather_answer(request: httpx.Request, *, empty: bool = False) -> httpx.Resp
     )
 
 
+def stored_payload(model: Model, point: Point, run: datetime, hours: int) -> dict[str, object]:
+    """What the public store holds of a run, with the figures of `weather_answer`."""
+    window = HourWindow(run, run + (hours - 1) * HOUR)
+    _, params = fetch.weather_parameters(model, point, window, suffix="", run=run)
+    request = httpx.Request("GET", "https://store.invalid/v1/forecast", params=params)
+    payload: dict[str, object] = weather_answer(request).json()
+    return payload
+
+
+def read_by_one_reader(
+    monkeypatch: pytest.MonkeyPatch,
+    read: Callable[[Model, Point, datetime, int], dict[str, object]] = stored_payload,
+) -> list[list[tuple[Model, datetime]]]:
+    """The public store as `read` answers for each run; the runs that each reader was given."""
+    readers: list[list[tuple[Model, datetime]]] = []
+
+    def read_many(
+        point: Point, runs: Sequence[tuple[Model, datetime]], hours: int, _seconds: float
+    ) -> list[dict[str, object]]:
+        readers.append(list(runs))
+        answers: list[dict[str, object]] = []
+        for model, run in runs:
+            try:
+                answers.append(read(model, point, run, hours))
+            except OpenMeteoError as error:
+                answers.append(
+                    {
+                        "failure": error.code,
+                        "status_code": error.status_code,
+                        "retry_after_seconds": error.retry_after_seconds,
+                    }
+                )
+        return answers
+
+    monkeypatch.setattr(fetch, "read_many_runs_apart", read_many)
+    return readers
+
+
 def verified_absence(request: httpx.Request) -> httpx.Response:
     key = request_key(request)
     recorded = body(f"run-unavailable-{key.model}")
@@ -188,7 +227,6 @@ def store_answer(request: httpx.Request, at: datetime) -> None:
     from pyracast.hosted_weather.plan import HistoryItem, Kind
     from pyracast.hosted_weather.store import store_series
     from pyracast.openmeteo.access import configured_access
-    from pyracast.openmeteo.series import HourWindow, Point
 
     key = request_key(request)
     named = key.kind == "single_run"
@@ -612,6 +650,8 @@ def weather(monkeypatch: pytest.MonkeyPatch, settings: LazySettings) -> Iterable
     broker = StubBroker()
     scenario = WeatherScenario(clock, admin, client, broker, register_actors(broker), monkeypatch)
     scenario.places(1)
+    # A turn's end publishes nothing by itself; a test sees what the dispatcher publishes.
+    monkeypatch.setattr(background, "publish_next_weather", lambda: 0)
     # A shorter turn ends within what a test asks for.
     monkeypatch.setattr(weather_history_delivery, "SLICE_CALLS", 20)
     for model in apps.get_app_config("hosted_weather").get_models():

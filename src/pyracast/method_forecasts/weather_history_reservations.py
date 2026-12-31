@@ -1,4 +1,4 @@
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import date, datetime
 from enum import Enum, auto
@@ -8,13 +8,21 @@ from django.db import transaction
 
 from pyracast.background.lease import owns
 from pyracast.hosted_weather.accounting import lock_receipt, reserve_receipt
-from pyracast.hosted_weather.capacity import Admission, admission, item_spec, lock_service
+from pyracast.hosted_weather.capacity import (
+    MINUTE_FULL,
+    PROCESSING_BUSY,
+    Admission,
+    admission,
+    item_spec,
+    lock_service,
+)
 from pyracast.hosted_weather.coordination import (
     ARMED_CLAIM_TTL,
     arm_attempt,
     expire_weather_claim,
     lock_attempt,
     lock_item,
+    lock_items,
     reserve_attempt,
 )
 from pyracast.hosted_weather.incidents import point_key
@@ -22,6 +30,7 @@ from pyracast.hosted_weather.models import (
     ACTIVE_CLAIMS,
     AttemptPurpose,
     ChargeBucket,
+    HostedRunRecheck,
     Usage,
     WeatherFeed,
     WeatherFeedStatus,
@@ -29,6 +38,7 @@ from pyracast.hosted_weather.models import (
     WeatherPointRepairAllowance,
     WeatherPointSpend,
     WeatherPurchaseAttempt,
+    WeatherReceipt,
     WeatherService,
 )
 from pyracast.hosted_weather.plan import HistoryItem
@@ -42,7 +52,7 @@ from pyracast.update_clock import in_update_window
 from .retrospective_throttle import live_priority_beside_requests
 from .weather_extension_budget import history_remaining_room, ordinary_commitments
 from .weather_extension_planning import archive_floors, extension_purchase
-from .weather_feed_planning import opportunity, pending_purchase
+from .weather_feed_planning import Work, opportunity, pending_purchase, pending_purchases
 from .weather_feeds import active_feeds, point_fields
 from .weather_history_attempts import (
     pending_attempt,
@@ -71,6 +81,9 @@ class ReservationDecision(Enum):
     ENTRY_LIMIT = auto()
     REPAIR_LIMIT = auto()
     LOST = auto()
+    # The road has no place at this moment, or none for longer than a turn.
+    WAIT = auto()
+    CLOSED = auto()
     EXTENSION_MONTH_LIMIT = auto()
     EXTENSION_REPAIR_LIMIT = auto()
     EXTENSION_ENTRY_LIMIT = auto()
@@ -79,6 +92,23 @@ class ReservationDecision(Enum):
 @dataclass(frozen=True)
 class BusyItem:
     retry_at: datetime
+
+
+@dataclass(frozen=True, slots=True)
+class ArmedCall:
+    item: HistoryItem
+    token: UUID
+    recheck: bool
+
+
+@dataclass(frozen=True, slots=True)
+class ArmedCalls:
+    """The first `seen` of the items need no second look; `end` tells why the next got no call."""
+
+    calls: tuple[ArmedCall, ...] = ()
+    seen: int = 0
+    busy: bool = False
+    end: ReservationDecision | None = None
 
 
 def request_fits_lease(expires: datetime | None, now: datetime) -> bool:
@@ -181,6 +211,32 @@ def _extension_limit(
     return None
 
 
+def _charge(
+    spend: WeatherPointSpend,
+    repair: WeatherPointRepairAllowance,
+    settings: WeatherHistorySettings,
+    bucket: ChargeBucket,
+) -> ReservationDecision | None:
+    """Counts one call against the limits of its point."""
+    if bucket == ChargeBucket.ENTRY:
+        if spend.entry_calls >= settings.calls_per_point_entry:
+            return ReservationDecision.ENTRY_LIMIT
+        spend.entry_calls += 1
+        spend.save(update_fields=("entry_calls",))
+    if bucket == ChargeBucket.REPAIR:
+        if repair.calls >= settings.calls_per_point_repair_month:
+            return ReservationDecision.REPAIR_LIMIT
+        repair.calls += 1
+        repair.save(update_fields=("calls",))
+    return None
+
+
+def _purpose(purchase: Work) -> AttemptPurpose:
+    if purchase.bucket == ChargeBucket.REPAIR:
+        return AttemptPurpose.RECHECK
+    return AttemptPurpose.REPAIR if purchase.version > 1 else AttemptPurpose.INITIAL
+
+
 def _reserve(  # noqa: C901
     feed_id: int,
     token: UUID,
@@ -239,32 +295,16 @@ def _reserve(  # noqa: C901
     decision = admission(service, access, spec, usage, sampled, item_key=point_key(receipt))
     if isinstance(decision, str):
         return ReservationDecision.PAUSE
-    if road not in OPEN_FILES:
-        if purchase.bucket == ChargeBucket.ENTRY:
-            if spend.entry_calls >= settings.calls_per_point_entry:
-                return ReservationDecision.ENTRY_LIMIT
-            spend.entry_calls += 1
-            spend.save(update_fields=("entry_calls",))
-        if purchase.bucket == ChargeBucket.REPAIR:
-            if repair.calls >= settings.calls_per_point_repair_month:
-                return ReservationDecision.REPAIR_LIMIT
-            repair.calls += 1
-            repair.save(update_fields=("calls",))
+    if road not in OPEN_FILES and (over := _charge(spend, repair, settings, purchase.bucket)):
+        return over
     recheck = purchase.bucket == ChargeBucket.REPAIR
     previous_trial = spend.extension_next_trial_at if extension else feed.next_trial_at
     trial = previous_trial is not None
-    purpose = (
-        AttemptPurpose.RECHECK
-        if recheck
-        else AttemptPurpose.REPAIR
-        if purchase.version > 1
-        else AttemptPurpose.INITIAL
-    )
     attempt = reserve_attempt(
         receipt,
         purchase.version,
         sampled,
-        purpose=purpose,
+        purpose=_purpose(purchase),
         opportunity=opportunity(feed, sampled),
         month=month,
     )
@@ -400,3 +440,111 @@ def arm_history(
         if feed and feed.pending_attempt_token == attempt.token:
             reconcile_pending_feed_attempt(feed, attempt, spend=spend)
     raise RequestNotSentError
+
+
+def arm_weather_calls(
+    feed_id: int,
+    token: UUID,
+    items: Sequence[HistoryItem],
+    *,
+    now: Callable[[], datetime],
+    road: Road,
+    within_actor_time: Callable[[], bool],
+) -> ArmedCalls:
+    """Calls by a road without an account that stand ready to leave: one transaction takes their
+    place, their share of the road and their time, and they leave as soon as this returns. The feed
+    records none as its pending attempt: a call whose worker dies ends with its own claim."""
+    if live_priority_beside_requests(now()):
+        return ArmedCalls(end=ReservationDecision.PAUSE)
+    with transaction.atomic(durable=True):
+        return _arm_calls(feed_id, token, tuple(items), now, road, within_actor_time)
+
+
+def _arm_calls(
+    feed_id: int,
+    token: UUID,
+    items: tuple[HistoryItem, ...],
+    now: Callable[[], datetime],
+    road: Road,
+    within_actor_time: Callable[[], bool],
+) -> ArmedCalls:
+    feed = active_feeds().select_for_update().filter(pk=feed_id).first()
+    started = now()
+    if feed is None or not owns(feed, token, WeatherFeedStatus.COLLECTING, started):
+        return ArmedCalls(end=ReservationDecision.LOST)
+    # Asked before the service is locked, for which others wait; only these items get a row.
+    wanted = pending_purchases(feed, items, started, own={})
+    spend, repair = _lock_counters(feed, month_start(started))
+    service = lock_service(road)
+    settings = WeatherHistorySettings.objects.select_for_update().get(pk=1)
+    rows = lock_items(Point(float(feed.latitude), float(feed.longitude)), feed.mode, wanted)
+    own = {item: row.active_claim_token for item, row in rows.items()}
+    works = pending_purchases(feed, tuple(rows), now(), own=own)
+    sampled = now()
+    booked: list[tuple[WeatherPurchaseAttempt, WeatherReceipt, ArmedCall]] = []
+    seen, busy, end = 0, False, None
+    for item in items:
+        if work := works.get(item):
+            if own[item]:
+                # The sweep of each cycle ends a claim whose worker died.
+                busy = True
+            else:
+                booking = _book(feed, service, spend, repair, settings, rows[item], work, sampled)
+                if isinstance(booking, ReservationDecision):
+                    end = booking
+                    break
+                booked.append(booking)
+        seen += 1
+    final = now()
+    if (
+        final.date() != started.date()
+        or _request_closed(feed, final, within_actor_time)
+        or not all(
+            arm_attempt(attempt, final, receipt=receipt, allowed=True)
+            for attempt, receipt, _ in booked
+        )
+    ):
+        transaction.set_rollback(True)
+        return ArmedCalls(end=ReservationDecision.PAUSE)
+    return ArmedCalls(tuple(call for _, _, call in booked), seen, busy, end)
+
+
+def _book(
+    feed: WeatherFeed,
+    service: WeatherService,
+    spend: WeatherPointSpend,
+    repair: WeatherPointRepairAllowance,
+    settings: WeatherHistorySettings,
+    row: HostedRunRecheck,
+    work: Work,
+    now: datetime,
+) -> tuple[WeatherPurchaseAttempt, WeatherReceipt, ArmedCall] | ReservationDecision:
+    road = Road(service.mode)
+    usage, spec = Usage("history_" + work.bucket), item_spec(work.item.kind)
+    decision = admission(
+        service, configured_access().by(road), spec, usage, now, item_key=point_key(row)
+    )
+    if isinstance(decision, str):
+        waits = decision in (MINUTE_FULL, PROCESSING_BUSY)
+        return ReservationDecision.WAIT if waits else ReservationDecision.CLOSED
+    if road not in OPEN_FILES and (over := _charge(spend, repair, settings, work.bucket)):
+        return over
+    attempt = reserve_attempt(
+        row,
+        work.version,
+        now,
+        purpose=_purpose(work),
+        opportunity=opportunity(feed, now),
+        month=month_start(now),
+    )
+    receipt = reserve_receipt(
+        service,
+        decision,
+        spec,
+        usage,
+        now,
+        attempt=attempt,
+        bucket="" if road in OPEN_FILES else work.bucket,
+    )
+    recheck = work.bucket == ChargeBucket.REPAIR
+    return attempt, receipt, ArmedCall(work.item, attempt.token, recheck)

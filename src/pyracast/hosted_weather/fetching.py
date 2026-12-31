@@ -4,6 +4,7 @@ from datetime import datetime
 import httpx
 
 from pyracast.openmeteo.access import Access
+from pyracast.openmeteo.client import KeptConnections
 from pyracast.openmeteo.fetch import fetch_by_lead, fetch_run
 from pyracast.openmeteo.series import ModelSeries, Point
 
@@ -18,6 +19,7 @@ def fetch_history_item(
     now: Callable[[], datetime],
     transport: httpx.BaseTransport | None = None,
     before_send: Callable[[], None] | None = None,
+    kept: KeptConnections | None = None,
 ) -> ModelSeries:
     if item.run_time is not None:
         return fetch_run(
@@ -29,6 +31,7 @@ def fetch_history_item(
             now=now,
             transport=transport,
             before_send=before_send,
+            kept=kept,
         )
     return fetch_by_lead(
         access,
@@ -39,4 +42,5 @@ def fetch_history_item(
         now=now,
         transport=transport,
         before_send=before_send,
+        kept=kept,
     )

@@ -127,6 +127,8 @@ from tests.support.weather_loads import (
     midnight,
     missing_keys,
     new_load,
+    read_by_one_reader,
+    stored_payload,
     weather_answer,
     weather_feed,
 )
@@ -884,27 +886,19 @@ def _fake_store_series(item: Any, point: Point, *, hole_offset: int | None = Non
 def test_partial_store_run_with_daylight_hole_falls_back_to_free_host(
     weather: WeatherScenario, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from pyracast.hosted_weather import fetching as hw_fetching
-
     key = WeatherKey(Model.ICON_GLOBAL, midnight(AS_OF.date() - 2 * DAY))
     load = new_load(weather, missing_keys(weather, {key}))
     _switch_paid(False, user=weather.admin)
-    store_calls = 0
 
-    def partial_store(item: Any, access: Any, point: Point, **kwargs: Any) -> ModelSeries:
-        nonlocal store_calls
-        if access.road == Road.STORE:
-            store_calls += 1
-            if kwargs.get("before_send"):
-                kwargs["before_send"]()
-            return _fake_store_series(item, point, hole_offset=10)
-        return hw_fetching.fetch_history_item(item, access, point, **kwargs)
+    def partial(model: Model, point: Point, run: datetime, hours: int) -> dict[str, Any]:
+        payload: dict[str, Any] = stored_payload(model, point, run, hours)
+        # The light of the hour that begins 10 hours after the run.
+        payload["hourly"][Variable.SHORTWAVE_RADIATION][11] = None
+        return payload
 
-    from pyracast.method_forecasts import weather_history_delivery
-
-    monkeypatch.setattr(weather_history_delivery, "fetch_history_item", partial_store)
+    readers = read_by_one_reader(monkeypatch, partial)
     weather.slice(load.pk)
-    assert store_calls == 1
+    assert [len(runs) for runs in readers] == [1]
     assert len(weather.requests) == 1
     assert not weather.requests[0][1].url.host.startswith("customer-")
     stored = HostedRun.objects.get(model=Model.ICON_GLOBAL, first_hour=key.first_hour)
@@ -1107,13 +1101,7 @@ def test_store_reads_run_while_free_road_is_in_cooldown_or_out_of_units(
     load.next_work_at = AS_OF
     load.save(update_fields=("next_attempt_at", "next_work_at"))
 
-    def good_store(item: Any, access: Any, point: Point, **kwargs: Any) -> ModelSeries:
-        assert access.road == Road.STORE
-        if kwargs.get("before_send"):
-            kwargs["before_send"]()
-        return _fake_store_series(item, point)
-
-    monkeypatch.setattr(weather_history_delivery, "fetch_history_item", good_store)
+    read_by_one_reader(monkeypatch)
     weather.slice(load.pk)
     assert not weather.requests
     assert HostedRun.objects.filter(model=Model.ICON_GLOBAL, first_hour=key.first_hour).exists()

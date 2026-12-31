@@ -25,8 +25,11 @@ from .weather_extension_budget import history_remaining_room, ordinary_commitmen
 from .weather_extension_discovery import Span, admitted_spans, union_spans
 from .weather_extension_planning import archive_floors, extension_plan
 from .weather_feeds import PointFields, active_feeds
-from .weather_history_delivery import PACE_SECONDS, SLICE_CALLS
+from .weather_history_delivery import SLICE_CALLS
 from .weather_history_spending import MONTH_END_GUARD, month_start, next_month_start
+
+# One request of a turn with the work around it, rounded up.
+CALL_SECONDS = 1.0
 
 
 @dataclass(frozen=True)
@@ -74,7 +77,7 @@ def simulated_arrivals(
     arrivals: list[datetime] = []
     room = max(0, monthly - committed)
     debt = max(0, committed - monthly)
-    turn = timedelta(seconds=rotation * (SLICE_CALLS * PACE_SECONDS + DISPATCH_POLL_SECONDS))
+    turn = timedelta(seconds=rotation * (SLICE_CALLS * CALL_SECONDS + DISPATCH_POLL_SECONDS))
     while len(arrivals) < calls and cursor < stop:
         if cursor >= until:
             until = next_month_start(cursor)

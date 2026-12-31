@@ -4,7 +4,7 @@ from decimal import Decimal
 
 from django.db.models import Sum
 
-from pyracast.hosted_weather.capacity import Admission, admission, item_spec
+from pyracast.hosted_weather.capacity import MINUTE_FULL, Admission, admission, item_spec
 from pyracast.hosted_weather.contracts import contract_sha256
 from pyracast.hosted_weather.models import (
     HISTORY,
@@ -105,7 +105,8 @@ def background_allowance(now: datetime, *, road: Road | None = None) -> Backgrou
     for kind in ("single_run", "fixed_24h"):
         spec = item_spec(kind)
         decision = admission(service, access, spec, Usage.ENTRY, now)
-        if isinstance(decision, Admission):
+        # A full minute passes within a turn, which waits for it.
+        if isinstance(decision, Admission) or decision == MINUTE_FULL:
             endpoints.add(spec.endpoint)
         elif decision not in ("monthly_limit", "insufficient_capacity", "request_refused"):
             blocked = True
