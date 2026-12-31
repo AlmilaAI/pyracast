@@ -7,6 +7,7 @@ from typing import Any
 import pytest
 from django.utils import timezone
 
+from pyracast.accounts.authorization import Member
 from pyracast.background.failures import BACK_OFF, Deferrals
 from pyracast.epias import TIMEZONE
 from pyracast.incidents.evidence import PRICE_CALL
@@ -16,10 +17,16 @@ from pyracast.method_forecasts.price_stop_costs import Loss, RunsAtLowPrices, ru
 from pyracast.method_forecasts.price_stop_limits import days_with_limit
 from pyracast.method_forecasts.price_stop_past import enter_past_price_stops
 from pyracast.method_forecasts.price_stop_runtime import enter_price_stops
+from pyracast.method_forecasts.price_stops import price_stop_calls
+from pyracast.plants.capacity import capacity_rows
 from pyracast.plants.models import MethodIssueOrigin, Plant, PlantMethodFacts, RegimeOrigin
 from pyracast.plants.present_version import PRESENT_VERSION
 from pyracast.plants.regime import RegimeRow, record_regime
+from pyracast.regions.operations import approve_location_change, request_location_change
 from tests.support.domain import System
+from tests.support.meter_periods import Meter, attach
+from tests.support.method_issues import capacity_of
+from tests.support.plant_operations import replace_capacity_rows
 from tests.support.price_stops import DAY, HOUR, MONDAY, grid_fee, meter, prices, site
 from tests.support.price_stops import market_fixture as market_fixture
 from tests.support.production_history import upload
@@ -309,6 +316,36 @@ def test_a_correction_an_undoing_and_a_new_fee_within_the_year_count_from_the_ne
     assert reason(plant, 5)[0] == STARTING
 
 
+def test_a_fee_corrected_in_the_evening_decides_it_anew(
+    clock: Clock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    first = date(2027, 1, 1)
+    grid_fee(first, MONDAY, transmission="120")
+    _, plant = site("late")
+    for day in range(2):
+        priced(day, h11="200")
+
+    def cycle(day: int, minute: int) -> list[int]:
+        moment = evening(day) + timedelta(minutes=minute)
+        clock(moment)
+        enter_price_stops(moment)
+        return called(plant, day)
+
+    assert cycle(0, 0) == []
+    grid_fee(first, evening(0) + timedelta(minutes=1), transmission="273.62")
+    assert cycle(0, 2) == [11]
+
+    def corrected_meanwhile(*args: Any, **options: Any) -> Any:
+        decision = price_stop_calls(*args, **options)
+        grid_fee(first, evening(1), transmission="120")
+        return decision
+
+    with monkeypatch.context() as deciding:
+        deciding.setattr(price_stop_runtime, "price_stop_calls", corrected_meanwhile)
+        assert cycle(1, 0) == []
+    assert cycle(1, 1) == []
+
+
 def test_no_plant_is_read_while_all_prices_lie_above_every_fee(
     clock: Clock, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -340,7 +377,9 @@ def test_only_market_pay_is_called_below_the_fee(clock: Clock, scheme: str) -> N
 def ran(clock: Clock, plant: Plant, day: int) -> RunsAtLowPrices:
     moment = NEW_YEAR + day * DAY + 20 * HOUR
     clock(moment)
-    return runs_at_low_prices(plant, moment)
+    found = runs_at_low_prices(plant, moment)
+    assert found is not None
+    return found
 
 
 def test_running_below_the_fee_is_counted_in_hours_energy_and_money(clock: Clock) -> None:
@@ -367,7 +406,59 @@ def test_running_below_the_fee_is_counted_in_hours_energy_and_money(clock: Clock
     assert ran(clock, plant, 0).loss == Loss(2, 7.0, 1350)
     # Of the second day the meter has not told anything yet.
     assert ran(clock, plant, 1).loss == Loss(2, 7.0, 1350)
+    # The price that stands now was paid, whatever the stop was told by.
+    prices(FIRST, NEW_YEAR + DAY, 2, **{"10": "150", "11": "500"})
+    assert ran(clock, plant, 1).loss == Loss(1, 5.0, 500)
+    assert called(plant, 0) == [10, 11, 13]
     assert ran(clock, plant, 366).loss is None
+
+
+def test_what_the_inverters_made_is_no_loss(clock: Clock) -> None:
+    published()
+    system, plant = site("inverters", basis="ac_generation")
+    priced(0, h10="0", h11="0")
+    decided(clock, 0)
+    output(clock, system, plant, 0, "5")
+    assert called(plant, 0) == [10, 11]
+    assert ran(clock, plant, 0) == RunsAtLowPrices(Decimal("223.43"), None, always_ran=False)
+
+
+def on_the_support_list(monkeypatch: pytest.MonkeyPatch, system: System, plant: Plant) -> None:
+    attach(monkeypatch, plant, system.admin, evening(0), Meter(3208, code="40W000005014943Y"))
+
+
+def with_battery(_: pytest.MonkeyPatch, system: System, plant: Plant) -> None:
+    rows = capacity_rows(capacity_of(plant))
+    stored = (replace(row, storage=replace(row.storage, present=True)) for row in rows)
+    replace_capacity_rows(plant, tuple(stored))
+
+
+def moved(_: pytest.MonkeyPatch, system: System, plant: Plant) -> None:
+    change = request_location_change(
+        Member(system.member),
+        system.region.pk,
+        system.tenant.pk,
+        expected_revision=system.region.revision,
+        latitude=41,
+        longitude=36,
+    )
+    approve_location_change(system.admin, change.pk, expected_revision=change.base_revision)
+
+
+@pytest.mark.parametrize("hindrance", [on_the_support_list, with_battery, moved])
+def test_a_plant_that_the_rule_would_not_call_reads_no_advice(
+    clock: Clock, monkeypatch: pytest.MonkeyPatch, hindrance: Callable[..., None]
+) -> None:
+    published()
+    system, plant = site("hindered")
+    priced(0, h11="0")
+    clock(evening(0))
+    assert runs_at_low_prices(plant, evening(0)) is not None
+    hindrance(monkeypatch, system, plant)
+    plant = Plant.objects.get(pk=plant.pk)
+    assert runs_at_low_prices(plant, evening(0) + HOUR) is None
+    decided(clock, 0, later=1)
+    assert called(plant, 0) == []
 
 
 def test_running_above_the_fee_or_under_fixed_pay_is_no_loss(clock: Clock) -> None:
@@ -408,8 +499,12 @@ def test_ten_days_without_one_stop_put_the_pay_in_doubt(clock: Clock) -> None:
             decided(clock, day)
     output(clock, system, plant, 0, "0", (11, 12))
     for day in range(1, 11):
-        assert not ran(clock, plant, day).always_ran
-        output(clock, system, plant, day, "5", (11, 12))
+        output(clock, system, plant, day, "5", (11,))
+    # An hour without a reading may be the one in which it stood.
+    assert not ran(clock, plant, 10).always_ran
+    for day in range(1, 11):
+        assert not ran(clock, plant, 10).always_ran
+        output(clock, system, plant, day, "5", (12,))
     found = ran(clock, plant, 10)
     # No fee is known: that the plant always runs shows all the same.
     assert (found.grid_fee, found.loss, found.always_ran) == (None, None, True)

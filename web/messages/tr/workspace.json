@@ -633,7 +633,7 @@
         "stop": "Düşük fiyatta duruş",
         "price": "PTF {prices} TL/MWh",
         "learnedLimit": "Sınır {limit} TL/MWh, santralin önceki duruşlarından",
-        "belowFee": "Güneşli saatlerde fiyat şebeke bedelinin ({fee} TL/MWh) altındaysa santralin durması beklenir.",
+        "belowFee": "Fiyat şebeke bedelinin ({fee} TL/MWh) altındayken üretim zarar ettirir; santralin durması önerilir.",
         "loss": "Son 12 ayda böyle {hours} saatte çalıştı: {energy}, {loss} TL kayıp.",
         "alwaysRan": "Düşük fiyatlı son 10 günde hiç durmadı. Elektriğini gerçekten piyasa fiyatından mı satıyor?",
         "nextDay": "Ertesi günün duruşları",

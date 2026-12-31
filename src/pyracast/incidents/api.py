@@ -643,7 +643,7 @@ class RunsAtLowPricesOutput(serializers.Serializer[RunsAtLowPrices]):
 
 
 class ListedPriceStopsOutput(PriceStopsOutput):
-    # None while the system enters no stops.
+    # None while the system would enter no stop.
     runs = RunsAtLowPricesOutput(allow_null=True)
 
 

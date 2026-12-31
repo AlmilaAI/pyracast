@@ -69,13 +69,13 @@ def market_fixture(monkeypatch: pytest.MonkeyPatch) -> None:
     )
 
 
-def site(label: str, scheme: str = "market") -> tuple[System, Plant]:
+def site(label: str, scheme: str = "market", basis: str = "net_export") -> tuple[System, Plant]:
     system = make_system(approved=True, label=label)
     plant = create_plant(
         Member(system.member),
         system.tenant.pk,
         system.region.pk,
-        PlantParameters(name="Site", production_start=date(2026, 10, 1)),
+        PlantParameters(name="Site", production_start=date(2026, 10, 1), measurement_basis=basis),
         Values(8, 12, inverter_capacity_mw=10),
         regime=InitialRegime("licensed", "self", scheme=scheme),
     )

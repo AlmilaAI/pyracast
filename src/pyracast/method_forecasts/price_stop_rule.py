@@ -1,8 +1,6 @@
-"""When a plant paid by the market should stand. The zeros are a business decision, not a guess at
-output: below its grid fee every MWh fed in loses money, so the firm earns most by standing. From
-2027 on no run ends the call below a fee on record, and a smaller forecast error is no reason to
-drop it; running ends only a limit above the fee, or one of a day without a fee on record.
-Plants under fixed pay are never called."""
+"""When a plant paid by the market should stand: a business decision, not a guess at output. Below
+its grid fee every MWh fed in loses money, so neither that it ran in such hours nor a smaller
+forecast error is a reason to drop the zeros. Plants under fixed pay are never called."""
 
 from collections import Counter, deque
 from collections.abc import Iterable

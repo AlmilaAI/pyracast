@@ -15,6 +15,7 @@ from pyracast.epias import TIMEZONE
 from pyracast.incidents.models import IncidentRevision, PlantIncident, PriceStopSetting
 from pyracast.incidents.operations import hide_price_calls, settle_price_calls
 from pyracast.incidents.price_calls import PriceCall, enters_price_stops
+from pyracast.market_rules.register import revision
 from pyracast.metering.market_price_models import MarketPrice, PriceSeries
 from pyracast.plants.models import (
     Plant,
@@ -55,6 +56,7 @@ class _Facts:
 
     day: date
     prices: int
+    market_rules: int
     region_revision: int
     configuration: int
     capacity: int | None
@@ -256,6 +258,7 @@ def _facts(day: date, newest_price: int, plant_id: int | None = None) -> dict[in
         holds_stop=Exists(_standing(day).filter(plant=own)),
     )
     facts = {}
+    rules = revision()
     for plant in rows:
         regime = plant_regime(plant)
         called_for = (
@@ -268,6 +271,7 @@ def _facts(day: date, newest_price: int, plant_id: int | None = None) -> dict[in
         facts[plant.pk] = _Facts(
             day,
             newest_price,
+            rules,
             plant.region.revision,
             plant.current_configuration_id or 0,
             vars(plant)["capacity_id"],

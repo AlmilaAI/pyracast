@@ -17,7 +17,7 @@ from pyracast.incidents.operations import settle_price_calls
 from pyracast.incidents.price_calls import PriceCall
 from pyracast.plants.models import Plant
 from tests.support.domain import System, make_system
-from tests.support.price_stops import DAY, HOUR, MONDAY, grid_fee, meter, site
+from tests.support.price_stops import DAY, HOUR, MONDAY, grid_fee, meter, prices, site
 from tests.support.price_stops import market_fixture as market_fixture
 from tests.support.production_history import upload
 from tests.support.workspace_screens import client_for
@@ -128,6 +128,7 @@ def test_every_reader_of_error_costs_and_nobody_else_sees_what_running_cost(
     with transaction.atomic():
         settle_price_calls(plant, (today, today + DAY), stop)
     monkeypatch.setattr(timezone, "now", lambda: today + 18 * HOUR)
+    prices((today - MONDAY).days, MONDAY, 1, **{str(hour): "73.62" for hour in range(24)})
     upload(system, plant, [meter((today - MONDAY).days, "6.5", 11)])
     membership = Membership.objects.get(user=system.member, tenant=system.tenant)
     membership.role = WorkspaceRole.VIEWER

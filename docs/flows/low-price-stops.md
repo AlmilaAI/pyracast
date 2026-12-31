@@ -20,23 +20,23 @@ enters tomorrow's stop as a planned outage once the final prices are out.
 1. From complete final prices until midnight, each eligible plant is decided for tomorrow: hours
    up to its limit with the sun above ten degrees.
    - **Grid fee:** prices below the fee of its grid level (unknown: the lower) from the first
-     market day, even if it runs. Days before `STARTS_ON` with a live round have none.
+     market day, even if it runs; live days before `STARTS_ON` have none.
    - **Learned:** a higher limit, at most `highest_limit`, from hours that stood (2 % of
      `rated_power_mw`) on two market-paid dates. Running there ends it.
    - **Starting:** `STARTING_LIMIT` where no fee is known, until the plant runs.
-2. If the facts moved meanwhile, the next cycle decides anew. Stops whose pay or switch ended go
+2. If facts moved meanwhile, the next cycle decides anew. Stops whose pay or switch ended go
    at once. `settle_price_calls` keeps one planned `price` record for each run of hours.
 3. The records reach figures, mails, workbooks and scores like a person's planned stop. No round
-   is recalculated: the zeros are laid over at read time, in the plan-hour figure only those
-   known by its deadline.
+   is recalculated: zeros are laid over at read time, in the plan-hour figure only those known
+   by its deadline.
 4. The Forecast shows `price_awaited` until tomorrow's prices are stored.
 5. **Past days** (`price_stop_past.py`; `PYRACAST_PRICE_STOP_PAST` empty, `measured` or `all`):
    each night, and before a plant's first forecast, days without a live round get the stops the
    rule would have told (planned, `stated_at` the afternoon before) unless their prices came after
    the plan deadline. Hours that stood untold get records for the learning alone (`ONLY_SEEN`).
    Their estimates are renewed.
-6. The group names the fee and last year's loss from running, MWh × (fee − price) by today's
-   register, and doubts the pay after ten days run through.
+6. Where the rule may call, the group names the fee and last year's loss, fed-in MWh ×
+   (fee − price) as known now, and doubts the pay after ten fully read days without a stop.
 
 ## Must hold
 
@@ -52,5 +52,5 @@ enters tomorrow's stop as a planned outage once the final prices are out.
 - **Hidden only while called:** the learning skips standing hours only where a call protects the
   day. It reads them with the switch off or the pay unknown (`read_by_learning`), from
   `price_call.until` on (fixed pay) and for days without a limit (`learns_price_stops`).
-- **No questions:** they need no receipt, ask nothing and explain a proven stop around them unless
-  one of its hours cost more than 500 TL/MWh.
+- **No questions:** they need no receipt and explain a proven stop around them unless one of its
+  hours cost more than 500 TL/MWh.

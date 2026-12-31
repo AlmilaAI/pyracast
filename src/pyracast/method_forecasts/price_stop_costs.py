@@ -1,24 +1,31 @@
 from collections import defaultdict
-from collections.abc import Iterator, Sequence
+from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import date, datetime
 from decimal import ROUND_HALF_UP, Decimal
-from functools import cache
 
 from pyracast.epias import TIMEZONE
 from pyracast.incidents.models import PlantIncident
 from pyracast.incidents.price_calls import price_calls_of
 from pyracast.market_rules.grid_fees import fee_at, grid_fees
-from pyracast.plants.capacity import in_force, plant_capacity
+from pyracast.plants.capacity import in_force
 from pyracast.plants.measurements import select_plant_meter
-from pyracast.plants.models import Plant
-from pyracast.plants.regime import RegimeRow, paid_market_price, plant_regime
+from pyracast.plants.models import MeasurementBasis, Plant
 from pyracast.plants.standing import produced
 
-from .price_stop_inputs import DAY, HOUR, Register
+from .price_stop_inputs import (
+    DAY,
+    Payment,
+    StaleSiteError,
+    inputs,
+    is_market_paid,
+    midnight,
+    prices,
+)
+from .price_stop_limits import term_on
 
 COUNTED = 365 * DAY
-# Its last so many days with called hours, each run through, put the pay of a plant in doubt.
+# So many days on end with called hours, each run through, put the pay of a plant in doubt.
 DOUBTFUL_DAYS = 10
 
 
@@ -41,47 +48,43 @@ class RunsAtLowPrices:
     always_ran: bool
 
 
-@dataclass(frozen=True, slots=True)
-class _Hour:
-    day: date
-    price: Decimal
-    mwh: Decimal
-    ran: bool
+def runs_at_low_prices(plant: Plant, now: datetime) -> RunsAtLowPrices | None:
+    """None for a plant that the rule would not call tomorrow, whatever its prices are."""
+    try:
+        data = inputs(plant, now)
+    except StaleSiteError:
+        return None
 
+    def paid(day: date) -> Payment | None:
+        term = term_on(data, day)
+        return term if term and is_market_paid(term) else None
 
-def runs_at_low_prices(plant: Plant, now: datetime) -> RunsAtLowPrices:
-    regime = plant_regime(plant)
-    pay = regime[1] if regime else ()
-    register = Register(now)
     tomorrow = now.astimezone(TIMEZONE).date() + DAY
-
-    @cache
-    def fee_on(day: date) -> Decimal:
-        """With all that is known today: a late or corrected fee was owed all the same."""
-        return fee_at(grid_fees(register.entries, day), _grid_level(pay, day)) or Decimal(0)
-
-    hours = [hour for hour in _called_hours(plant, now) if paid_market_price(pay, hour.day) is True]
-    lost = [hour for hour in hours if hour.ran and hour.price < fee_on(hour.day)]
-    tl = sum((hour.mwh * (fee_on(hour.day) - hour.price) for hour in lost), Decimal(0))
-    whole_tl = int(tl.quantize(Decimal(1), ROUND_HALF_UP))
-    ran = defaultdict[date, list[bool]](list)
-    for hour in hours:
-        ran[hour.day].append(hour.ran)
-    last = sorted(ran)[-DOUBTFUL_DAYS:]
+    if not (ahead := paid(tomorrow)) or not data.ac(tomorrow):
+        return None
+    called = {day: hours for day, hours in _called_hours(plant, now).items() if paid(day)}
+    # With all that is known today: a late or corrected fee was owed all the same.
+    fees = {
+        day: fee_at(grid_fees(data.register.entries, day), term.grid_level)
+        for day in called
+        if (term := paid(day))
+    }
+    fed_in = _fed_in(plant, called, now)
+    ran = {start: produced(mwh, in_force(data.rows, _day(start))) for start, mwh in fed_in.items()}
+    lost = {start: Decimal(str(mwh)) for start, mwh in fed_in.items() if ran[start]}
     return RunsAtLowPrices(
-        fee_at(register.fees(tomorrow), _grid_level(pay, tomorrow)),
-        Loss(len(lost), float(sum(hour.mwh for hour in lost)), whole_tl) if whole_tl else None,
-        len(last) == DOUBTFUL_DAYS and all(all(ran[day]) for day in last),
+        fee_at(data.register.fees(tomorrow), ahead.grid_level),
+        _loss(lost, fees, now),
+        _always_ran(called, ran),
     )
 
 
-def _grid_level(pay: Sequence[RegimeRow], day: date) -> str | None:
-    row = in_force(pay, day)
-    return row.grid_level if row else None
+def _day(start: datetime) -> date:
+    return start.astimezone(TIMEZONE).date()
 
 
-def _called_hours(plant: Plant, now: datetime) -> Iterator[_Hour]:
-    """The measured hours of the last year in which the system expected the plant to stand."""
+def _called_hours(plant: Plant, now: datetime) -> dict[date, set[datetime]]:
+    """The hours of the last year in which the system expected the plant to stand."""
     stops = PlantIncident.objects.filter(
         plant=plant,
         automatic=True,
@@ -90,16 +93,55 @@ def _called_hours(plant: Plant, now: datetime) -> Iterator[_Hour]:
         starts_at__gte=now - COUNTED,
         starts_at__lt=now,
     )
-    prices = dict(price for call in price_calls_of(stops).values() for price in call.prices)
-    if not prices:
-        return
-    capacity = plant_capacity(plant)[1]
-    # Whatever the outages say: what the meter counted was fed in.
+    called = defaultdict[date, set[datetime]](set)
+    for call in price_calls_of(stops).values():
+        for start, _ in call.prices:
+            called[_day(start)].add(start)
+    return called
+
+
+def _fed_in(
+    plant: Plant, called: Mapping[date, set[datetime]], now: datetime
+) -> dict[datetime, float]:
+    """The MWh of the called hours that a reading of the grid connection tells, whatever the
+    outages say. What the inverters made may have been used on the site: no fee is owed for it."""
+    if not called:
+        return {}
     measured, _ = select_plant_meter(
-        plant, min(prices), max(prices) + HOUR, now, incident_revision_ids=[]
+        plant,
+        midnight(min(called)),
+        midnight(max(called) + DAY),
+        now,
+        measurement_basis=MeasurementBasis.NET_EXPORT,
+        incident_revision_ids=[],
     )
-    for row in measured:
-        if (price := prices.get(row.starts_at)) is not None:
-            day = row.starts_at.astimezone(TIMEZONE).date()
-            mwh = Decimal(str(row.energy_mwh))
-            yield _Hour(day, price, mwh, produced(row.energy_mwh, in_force(capacity, day)))
+    return {
+        row.starts_at: row.energy_mwh
+        for row in measured
+        if row.starts_at in called.get(_day(row.starts_at), ())
+    }
+
+
+def _loss(
+    ran: Mapping[datetime, Decimal], fees: Mapping[date, Decimal | None], now: datetime
+) -> Loss | None:
+    """By the prices that stand now: a corrected one was paid, whatever the stop was told by."""
+    if not ran:
+        return None
+    days = {_day(start) for start in ran}
+    lost = [
+        (ran[price.start], fee - price.value)
+        for day, known in prices(min(days), days, now).items()
+        if (fee := fees.get(day))
+        for price in known.hours
+        if price.start in ran and price.value < fee
+    ]
+    tl = sum((mwh * short for mwh, short in lost), Decimal(0)).quantize(Decimal(1), ROUND_HALF_UP)
+    return Loss(len(lost), float(sum(mwh for mwh, _ in lost)), int(tl)) if tl else None
+
+
+def _always_ran(called: Mapping[date, set[datetime]], ran: Mapping[datetime, bool]) -> bool:
+    """A day says nothing where a reading is missing and no other one tells that it stood."""
+    days = [[ran.get(start) for start in called[day]] for day in sorted(called)]
+    told = [day for day in days if False in day or None not in day][-DOUBTFUL_DAYS:]
+    return len(told) == DOUBTFUL_DAYS and all(all(day) for day in told)
