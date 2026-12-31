@@ -88,6 +88,12 @@ def _settle(plant: Plant, first: date, last: date) -> None:
         acquisition(_source(plant), "settlement_injection", day=day, values=_values(_energies(day)))
 
 
+def _run_morning(plant: Plant, monkeypatch: pytest.MonkeyPatch, *, settled_terms: bool) -> None:
+    with monkeypatch.context() as patched:
+        patched.setattr(present_version, "SETTLED_TERMS", settled_terms)
+        run_morning_schedule(plant, patched)
+
+
 @pytest.fixture(autouse=True)
 def silent_kept_past(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(past_schedule, "_last", None)
@@ -95,7 +101,8 @@ def silent_kept_past(monkeypatch: pytest.MonkeyPatch) -> None:
 
 @pytest.fixture
 def plant(monkeypatch: pytest.MonkeyPatch, settings: LazySettings) -> Plant:
-    """Its live meter is two hours late; it has a forecast of one December day."""
+    """Its live meter is two hours late; its forecast of one December day learnt from that meter
+    as read."""
 
     def build() -> int:
         owner, plant = clouded_plant(monkeypatch, settings, RECORD_DAYS)
@@ -127,7 +134,7 @@ def plant(monkeypatch: pytest.MonkeyPatch, settings: LazySettings) -> Plant:
         CentreRun.objects.filter(pk__in=[run.pk for run in runs]).update(
             published_at=early, read_at=early
         )
-        run_morning_schedule(plant, monkeypatch)
+        _run_morning(plant, monkeypatch, settled_terms=False)
         return plant.pk
 
     pk = prepared("settled_month", build)
@@ -149,20 +156,18 @@ def _powers(issue: MethodIssue) -> FloatArray:
 def test_a_day_is_judged_by_the_two_forecasts_its_morning_could_have_made(
     plant: Plant, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    as_issued = _powers(_issue(plant))
-    with monkeypatch.context() as patched:
-        patched.setattr(present_version, "SETTLED_TERMS", True)
-        MethodIssue.objects.filter(plant=plant).delete()
-        MethodCheck.objects.filter(job__plant=plant).delete()
-        MethodSlotJob.objects.filter(plant=plant).delete()
-        run_morning_schedule(plant, patched)
+    as_read = _powers(_issue(plant))
+    MethodIssue.objects.filter(plant=plant).delete()
+    MethodCheck.objects.filter(job__plant=plant).delete()
+    MethodSlotJob.objects.filter(plant=plant).delete()
+    _run_morning(plant, monkeypatch, settled_terms=True)
     in_settled_terms = _powers(_issue(plant))
-    assert np.abs(in_settled_terms - as_issued).max() > 1
+    assert np.abs(in_settled_terms - as_read).max() > 1
 
     assert compare_day(_issue(plant), LATER, PassWork(plant.pk)) is None
     _settle(plant, TOMORROW, TOMORROW)
     truth = _energies(TOMORROW)
-    added = np.abs(in_settled_terms - truth).sum() - np.abs(as_issued - truth).sum()
+    added = np.abs(in_settled_terms - truth).sum() - np.abs(as_read - truth).sum()
     found = compare_day(_issue(plant), LATER, PassWork(plant.pk))
     assert found is not None
     assert found.differs
