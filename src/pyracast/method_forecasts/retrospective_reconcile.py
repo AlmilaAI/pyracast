@@ -41,6 +41,7 @@ from .models import (
     UnitOutcome,
     UnitStatus,
 )
+from .renewal_inputs import earlier_days_arrive
 from .retrospective_freshness import (
     Slot,
     SlotAssessment,
@@ -288,7 +289,10 @@ def _plan(plant: Plant, now: datetime, is_quiet: QuietCheck) -> None:
     if not method_serves_rows(rows, configuration.measurement_basis):
         return
     planned = _next_work(plant, default_facts, capacity, now)
-    if planned is None or not is_quiet(max(now, timezone.now())):
+    # Nothing renews a forecast again for weather that came after it.
+    if planned is None or earlier_days_arrive(plant.region, now):
+        return
+    if not is_quiet(max(now, timezone.now())):
         return
     work = planned.assessments
     zone = ZoneInfo(plant.region.timezone)

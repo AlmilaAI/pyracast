@@ -10,8 +10,10 @@ from django.db.models import Min
 from pyracast.hosted_weather.plan import SINGLE_RUNS_FROM
 from pyracast.metering.collection_models import EpiasSourceKind, MeterSubscription
 from pyracast.plants.capacity import history_start
+from pyracast.plants.issued_forecasts import days_shown_live
 from pyracast.plants.models import (
     MethodIssue,
+    MethodIssueOrigin,
     MethodIssueStatus,
     Plant,
     PlantConfiguration,
@@ -32,11 +34,13 @@ DAY = timedelta(days=1)
 
 @dataclass(frozen=True, slots=True)
 class StartEffect:
-    """The days without a forecast between two first days: added by the earlier one, and no longer
-    calculated by the later one."""
+    """`days` lie between the two first days without a forecast: added by the earlier one, no longer
+    calculated by the later one. `renewed` have one that is calculated again, because its plant
+    then learns from an earlier month."""
 
     plants: int
     days: int
+    renewed: int = 0
 
 
 def start_effect(setting: date, now: datetime) -> StartEffect:
@@ -45,7 +49,7 @@ def start_effect(setting: date, now: datetime) -> StartEffect:
     if low == high:
         return StartEffect(0, 0)
     learning_from = learning_start(low)
-    begins_earlier = set(facts_that_begin_too_late(learning_from).values_list("pk", flat=True))
+    learns_earlier = set(facts_that_begin_too_late(learning_from).values_list("pk", flat=True))
     counts = []
     for plant in (
         Plant.objects.active()
@@ -57,16 +61,20 @@ def start_effect(setting: date, now: datetime) -> StartEffect:
         if inputs is None or record is None:
             continue
         facts, capacity = inputs
-        learnt = facts.history_from
-        if facts.pk in begins_earlier:
+        today = plant_today(plant, now)
+        learnt, days, renewed = facts.history_from, 0, 0
+        if facts.pk in learns_earlier:
             learnt = max(learning_from, record.production_start)
+            renewed = _renewed_days(plant.pk, today, now) if proposed < recorded else 0
         start = _with_production(record, history_start(learnt, capacity))
-        if start is None:
-            continue
-        first = max(low, start + PRODUCTION_DAYS_NEEDED * DAY)
-        if days := _empty_days(plant.pk, first, min(high, plant_today(plant, now))):
-            counts.append(days)
-    return StartEffect(len(counts), sum(counts))
+        if start is not None:
+            first = max(low, start + PRODUCTION_DAYS_NEEDED * DAY)
+            days = _empty_days(plant.pk, first, min(high, today))
+        if days or renewed:
+            counts.append((days, renewed))
+    return StartEffect(
+        len(counts), sum(days for days, _ in counts), sum(renewed for _, renewed in counts)
+    )
 
 
 def _with_production(record: PlantConfiguration, start: date) -> date | None:
@@ -85,6 +93,15 @@ def _with_production(record: PlantConfiguration, start: date) -> date | None:
     if uploaded is None:
         return None
     return max(start, uploaded.astimezone(ZoneInfo(record.timezone)).date())
+
+
+def _renewed_days(plant_id: int, today: date, now: datetime) -> int:
+    calculated = set(
+        MethodIssue.objects.filter(
+            plant=plant_id, origin=MethodIssueOrigin.RETROSPECTIVE, target_date__lt=today
+        ).values_list("target_date", flat=True)
+    )
+    return len(calculated - days_shown_live(plant_id, calculated, now))
 
 
 def _empty_days(plant_id: int, first: date, stop: date) -> int:

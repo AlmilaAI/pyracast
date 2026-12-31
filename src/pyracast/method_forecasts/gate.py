@@ -4,7 +4,12 @@ from datetime import UTC, date, datetime, time, timedelta
 from typing import Any
 from zoneinfo import ZoneInfo
 
-from pyracast.forecast_method.availability import PRESENT_LAGS, PUBLICATION_LAG, published_at
+from pyracast.forecast_method.availability import (
+    PRESENT_LAGS,
+    PUBLICATION_LAG,
+    PUBLICATION_LAGS,
+    published_at,
+)
 from pyracast.forecast_method.contract import Member
 from pyracast.update_clock import QUIET_BEFORE, is_morning, is_refresh_slot, morning_reference
 
@@ -46,6 +51,17 @@ class Closing:
     def admits(self, member: Member, run: datetime) -> bool:
         at = self.published.get((member, run)) or published_at(member, run, self.lags)
         return at < self.until
+
+    @property
+    def earliest_late_run(self) -> datetime:
+        """Every run that began before it was out in time."""
+        late = (run for (_, run), at in self.published.items() if at >= self.until)
+        usual = self.until - max(PUBLICATION_LAGS[self.lags].values())
+        return min((usual, *late)).astimezone(UTC)
+
+    def admits_fixed_lead(self, member: Member, day: date) -> bool:
+        """That series takes each hour of the UTC day from a run of the day before."""
+        return all(self.admits(member, cycle_at(day - DAY, cycle)) for cycle in (0, 6, 12, 18))
 
     def record(self) -> dict[str, object]:
         runs: dict[str, dict[str, str]] = {}

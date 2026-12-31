@@ -243,6 +243,7 @@ CONSOLE_ROUTES = sorted(
         "admin/r/<path:content_type_id>/<path:object_id>/",
         "admin/settings/",
         "admin/settings/deletions/",
+        "admin/settings/past-days/",
         "admin/settings/weather/",
         "admin/settings/weather/runs/<int:run_id>/withdraw/",
         "admin/weather-grid/",

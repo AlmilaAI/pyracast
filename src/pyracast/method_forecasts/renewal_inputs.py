@@ -4,8 +4,9 @@ from collections.abc import Collection, Mapping
 from datetime import date, datetime, timedelta
 from decimal import Decimal
 
-from django.db.models import Q
+from django.db.models import Exists, OuterRef, Q
 
+from pyracast.hosted_weather.models import WeatherPointSpend
 from pyracast.hosted_weather.points import coordinate_decimal
 from pyracast.plants.models import MethodIssue, MethodIssueOrigin, MethodIssueStatus
 from pyracast.plants.present_version import of_the_morning
@@ -18,16 +19,37 @@ from .weather_history_state import active_feeds
 type Point = tuple[Decimal, Decimal]
 
 
+def _earlier_days_arrive(now: datetime) -> Exists:
+    """For a feed: work that is not due within a day, as after a stop or a spent month, is given up
+    for now."""
+    return Exists(
+        WeatherPointSpend.objects.filter(
+            latitude=OuterRef("latitude"),
+            longitude=OuterRef("longitude"),
+            mode=OuterRef("mode"),
+            extension_complete_at=None,
+            extension_next_work_at__lt=now + timedelta(days=1),
+        )
+    )
+
+
+def earlier_days_arrive(region: Region, now: datetime) -> bool:
+    latitude, longitude = region_point(region)
+    feeds = active_feeds().filter(latitude=latitude, longitude=longitude)
+    return feeds.filter(_earlier_days_arrive(now)).exists()
+
+
 def weather_points(now: datetime, *, point: Point | None = None) -> dict[Point, bool]:
     feeds = active_feeds()
     if point is not None:
         feeds = feeds.filter(latitude=point[0], longitude=point[1])
-    entered = {
-        (latitude, longitude): complete
-        for latitude, longitude, complete in feeds.values_list(
-            "latitude", "longitude", "entry_complete_at"
+    rows = list(
+        feeds.annotate(extended=_earlier_days_arrive(now)).values_list(
+            "latitude", "longitude", "entry_complete_at", "extended"
         )
-    }
+    )
+    entered = {(latitude, longitude): complete for latitude, longitude, complete, _ in rows}
+    extended = {(latitude, longitude) for latitude, longitude, _, arrives in rows if arrives}
     # Judged at each call: tomorrow a past day may read the run that is missing now.
     early = {
         (feed.latitude, feed.longitude)
@@ -43,6 +65,7 @@ def weather_points(now: datetime, *, point: Point | None = None) -> dict[Point, 
     missing = missing_history_points(now, waiting)
     return {
         (latitude, longitude): (complete is not None or (latitude, longitude) in early)
+        and (latitude, longitude) not in extended
         and (float(latitude), float(longitude)) not in missing
         for (latitude, longitude), complete in entered.items()
     }

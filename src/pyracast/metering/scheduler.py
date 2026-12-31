@@ -50,6 +50,7 @@ logger = logging.getLogger(__name__)
 SWEEP_TURNS = 10
 JUST_ANSWERED = timedelta(minutes=5)
 _deferrals = Deferrals(BACK_OFF)
+_extension_deferrals = Deferrals(BACK_OFF)
 
 
 def _open_night(zone: str, now: datetime) -> tuple[datetime, datetime] | None:
@@ -116,7 +117,7 @@ def follow_the_first_past_day(now: datetime) -> None:
     first = learning_start()
     feeds = (
         begun_later(first)
-        .exclude(collection__in=_deferrals.active(now))
+        .exclude(collection__in=_extension_deferrals.active(now))
         .order_by("collection_id")
         .values_list("collection_id", flat=True)
         .distinct()
@@ -132,7 +133,7 @@ def follow_the_first_past_day(now: datetime) -> None:
         logger=logger,
         event="metering_collection_failed",
         name=lambda feed_id: f"collection:{feed_id}",
-        back_off=lambda feed_id: _deferrals.defer(feed_id, now),
+        back_off=lambda feed_id: _extension_deferrals.defer(feed_id, now),
     )
 
 

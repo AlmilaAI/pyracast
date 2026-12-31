@@ -165,7 +165,7 @@ def test_a_closing_knows_each_recorded_publication_from_its_earliest_record() ->
     )
     seen(Source.IFS, SALE, HOUR)
 
-    closing = closing_at(SALE, TODAY)
+    closing = closing_at(SALE)
 
     assert closing.published == {
         (Member.IFS025, MIDNIGHT): MIDNIGHT + 7 * HOUR,
@@ -288,6 +288,37 @@ def test_each_closing_of_a_past_day_has_its_own_weather_and_is_replayed_with_it(
         assert row.pk in verified_plan_replays(plant.pk, {row.pk})
         MethodIssue.objects.filter(pk=row.pk).delete()
     assert [len(group) for group in prepared_together([sale, plan, sale])] == [2, 1]
+
+
+def test_a_run_that_came_after_a_closing_does_not_teach_it_either(plant: Plant) -> None:
+    """The day before is learnt from the run of the morning before it, which came late here."""
+    late, yesterday = MIDNIGHT - DAY, TODAY - DAY
+    for starts_at in (late, late - DAY):
+        _hosted_run(Member.GFS, starts_at)
+    seen = CentreRunState.objects.create(
+        source=Source.GFS, starts_at=late, first_seen_at=SALE + HOUR
+    )
+    work = PassWork(plant.pk)
+    morning = _calculated(plant, None, work)
+    sale, plan = (_calculated(plant, closes, work) for closes in (SALE, PLAN))
+
+    def learnt(row: MethodIssue) -> list[datetime | None]:
+        history = recorded_call(row).prepare().inputs.history
+        return [
+            run.initialised_at
+            for run in history
+            if (run.member, run.day) == (Member.GFS, yesterday)
+        ]
+
+    CentreRunState.objects.filter(pk=seen.pk).update(first_seen_at=late + HOUR)
+    for row, run in ((morning, late), (sale, late - DAY), (plan, late)):
+        stored_again(row)
+        row.refresh_from_db()
+        assert learnt(row) == [run]
+        assert recorded_inputs_match(row, recorded_call(row).prepare())
+        MethodIssue.objects.filter(pk=row.pk).delete()
+    assert sale.inputs["history_sha256"] != plan.inputs["history_sha256"]
+    assert morning.inputs["history_sha256"] == plan.inputs["history_sha256"]
 
 
 def test_the_check_refuses_weather_from_after_the_closing(plant: Plant) -> None:

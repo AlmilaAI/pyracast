@@ -297,16 +297,24 @@ def _select_history_day(
     first_live: date,
     zone: str,
     daylight: frozenset[datetime],
+    closing: Closing | None = None,
 ) -> list[SelectedHistoryRun]:
     starts = hours_on(day, zone)
     selected_runs: list[SelectedHistoryRun] = []
     for member in Member:
         candidates = history_candidates(member, slot, day, first_live)
+        if closing is not None:
+            candidates = tuple(run for run in candidates if closing.admits(member, run))
         selected = next(index.complete(member, candidates, daylight), None)
         if selected is not None:
             selected_runs.append(SelectedHistoryRun(day, member, _SINGLE_RUN, (selected,)))
             continue
-        fixed = tuple(row for row in index.overlapping(member, starts) if row.hour_count > 0)
+        fixed = tuple(
+            row
+            for row in index.overlapping(member, starts)
+            if row.hour_count > 0
+            and (closing is None or closing.admits_fixed_lead(member, row.first_hour.date()))
+        )
         if fixed:
             selected_runs.append(SelectedHistoryRun(day, member, _FIXED_24H, fixed))
     return selected_runs
@@ -377,18 +385,29 @@ class SharedWeather:
     ) -> WeatherSelection:
         days = self.live_days if target_days is None else target_days
         history_days = self.index.history_days(first, min(days[0], self.live_days[0]), self.zone)
-        missing_history = [day for day in history_days if day not in self._history_by_day]
+        # A day is learnt from runs of the days before it.
+        doubtful = (
+            ()
+            if closing is None
+            else tuple(day for day in history_days if day > closing.earliest_late_run.date())
+        )
+        shared_days = history_days[: len(history_days) - len(doubtful)]
+        missing_history = [day for day in shared_days if day not in self._history_by_day]
         daylight = cached_daylight_by_day(
             self.site,
-            (*missing_history, *days),
+            (*missing_history, *doubtful, *days),
             self.zone,
             calculate=self._calculate,
         )
         for day in missing_history:
             self.select_history_day(day, daylight[day])
         targets = _select_targets(self.index, days, self.slot, daylight, closing)
-        history = tuple(entry for day in history_days for entry in self._history_by_day[day])
-        return WeatherSelection(days, targets, history)
+        history = [entry for day in shared_days for entry in self._history_by_day[day]]
+        for day in doubtful:
+            history += _select_history_day(
+                self.index, day, self.slot, self.live_days[0], self.zone, daylight[day], closing
+            )
+        return WeatherSelection(days, targets, tuple(history))
 
 
 def _resolve_shared_weather(

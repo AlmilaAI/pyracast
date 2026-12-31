@@ -1,7 +1,8 @@
 """The first past day that is calculated: one setting for all plants, moved earlier and later."""
 
-from datetime import UTC, date, datetime, timedelta
+from datetime import UTC, date, datetime, time, timedelta
 from pathlib import Path
+from typing import Literal
 
 import pytest
 from django.conf import LazySettings
@@ -9,19 +10,27 @@ from django.contrib.auth.models import User
 from django.db import DatabaseError, transaction
 from django.utils import timezone
 
+from pyracast.background.failures import ItemsFailedError
 from pyracast.epias import TIMEZONE
 from pyracast.errors import ForbiddenError
+from pyracast.forecast_method.contract import Member
+from pyracast.hosted_weather.models import WeatherExtensionSpan, WeatherPointSpend
 from pyracast.hosted_weather.plan import SINGLE_RUNS_FROM
+from pyracast.metering import scheduler
 from pyracast.metering.collection_models import MeterRequirement, MeterSubscription
 from pyracast.metering.models import EpiasCollectionJob
 from pyracast.metering.official_schedule_policy import first_plan_day
-from pyracast.metering.scheduler import follow_the_first_past_day
+from pyracast.metering.requirements import planned_nights
+from pyracast.metering.scheduler import enqueue_due_epias_jobs, follow_the_first_past_day
 from pyracast.metering.subscriptions import read_from
 from pyracast.method_forecasts import operator, retrospective_runtime
 from pyracast.method_forecasts.history_loading import history_loading
 from pyracast.method_forecasts.models import RetrospectiveUnit
 from pyracast.method_forecasts.retrospective import read_selection, start_retrospective
+from pyracast.method_forecasts.retrospective_reconcile import reconcile_retrospective
 from pyracast.method_forecasts.retrospective_runtime import deliver_retrospective_unit
+from pyracast.method_forecasts.weather_extension_discovery import admit_extension_spans
+from pyracast.method_forecasts.weather_feeds import active_feeds, point_fields
 from pyracast.method_forecasts.weather_history_eligibility import initial_history_start
 from pyracast.plants import past_start
 from pyracast.plants.history import has_forecasts
@@ -33,10 +42,11 @@ from pyracast.plants.past_start import (
     oldest_first_day,
     record_first_day,
 )
+from pyracast.platform_admin.forecast_renewal import one_plant
 from tests.support.meter_periods import Meter
 from tests.support.metering import connect
 from tests.support.method_facts import CELL_A, make_site, seed_run
-from tests.support.method_issues import capacity_of
+from tests.support.method_issues import capacity_of, fake_version
 from tests.support.morning import DAY, HOUR, Morning
 from tests.support.past_days import (
     LAST,
@@ -51,7 +61,7 @@ from tests.support.past_days import (
 )
 from tests.support.past_days import site as site
 from tests.support.past_start import administrator, moved_to
-from tests.support.retrospective import TIMES
+from tests.support.retrospective import TIMES, held_run
 from tests.support.weather_loads import weather_feed
 
 pytestmark = pytest.mark.django_db(transaction=True)
@@ -177,6 +187,83 @@ def test_a_later_first_day_keeps_and_renews_what_is_there(site: Morning) -> None
     assert estimated_days(site) == QUALIFYING
 
 
+def earlier_weather_is_asked_for(site: Morning) -> None:
+    feed = active_feeds().get()
+    span = feed.entry_first_day - DAY, feed.entry_first_day
+    assert admit_extension_spans(point_fields(feed), [span], site.now)
+
+
+def planned_without_other_steps(site: Morning) -> list[date]:
+    reconcile_retrospective(site.now)
+    waiting = RetrospectiveUnit.objects.filter(request__plant=site.plant, status="pending")
+    return list(waiting.order_by("-target_date").values_list("target_date", flat=True))
+
+
+def renewal_waits_for(site: Morning) -> str:
+    return one_plant(site.plant, read_selection(site.plant, site.now)).block
+
+
+@pytest.mark.parametrize(
+    ("in_after", "next_work_after"),
+    [(timedelta(), None), (None, None), (None, 20 * DAY)],
+    ids=["in", "stopped or at the limit of the place", "at the limit of the month"],
+)
+def test_days_wait_for_earlier_weather_until_it_is_in_or_given_up(
+    site: Morning, in_after: timedelta | None, next_work_after: timedelta | None
+) -> None:
+    weather_arrives(site)
+    production_arrives(site)
+    earlier_weather_is_asked_for(site)
+    for _ in range(2):
+        assert planned_without_other_steps(site) == []
+    assert renewal_waits_for(site) == "weather_arriving"
+    WeatherPointSpend.objects.update(
+        extension_complete_at=None if in_after is None else site.now + in_after,
+        extension_next_work_at=None if next_work_after is None else site.now + next_work_after,
+    )
+    assert renewal_waits_for(site) == ""
+    assert planned_without_other_steps(site) == QUALIFYING
+
+
+def test_forecasts_are_renewed_once_the_weather_of_an_earlier_learning_is_in(
+    site: Morning,
+) -> None:
+    weather_arrives(site)
+    production_arrives(site)
+    planned_days(site)
+    deliver(site)
+    site.now += HOUR
+    earlier = PlantMethodFacts.objects.get(pk=site.facts.pk)
+    earlier.pk, earlier.revision = None, earlier.revision + 1
+    earlier.history_from, earlier.recorded_at = earlier.history_from - DAY, site.now
+    earlier.save(force_insert=True)
+    earlier_weather_is_asked_for(site)
+    assert planned_without_other_steps(site) == []
+    WeatherPointSpend.objects.update(extension_complete_at=site.now, extension_next_work_at=None)
+    assert planned_without_other_steps(site) == QUALIFYING
+
+
+@pytest.mark.parametrize("reason", ["too_few_members", "short_analog_history"])
+def test_a_day_refused_for_too_little_weather_is_tried_again_when_more_came(
+    site: Morning, reason: Literal["too_few_members", "short_analog_history"]
+) -> None:
+    weather_arrives(site)
+    production_arrives(site)
+    planned_days(site)
+    fake_version(site.monkeypatch, status=reason)
+    assert deliver(site) == [(day, "not_computed", reason) for day in QUALIFYING]
+    fake_version(site.monkeypatch)
+    site.now += HOUR
+    plans_nothing(site)
+    # It lies before the last day alone.
+    midnight = datetime.combine(LAST - DAY, time(), UTC)
+    held_run(midnight, fetched_at=site.now, member=Member.IFS025)
+    site.now += HOUR
+    assert planned_days(site) == [LAST]
+    assert deliver(site) == [(LAST, "computed", "")]
+    plans_nothing(site)
+
+
 def test_a_person_asking_for_the_whole_span_gets_no_day_before_the_first(site: Morning) -> None:
     weather_arrives(site)
     production_arrives(site)
@@ -232,6 +319,49 @@ def test_an_earlier_first_day_asks_every_meter_for_the_months_before(
     assert MeterRequirement.objects.count() == asked
 
 
+def test_a_failed_month_stops_neither_the_months_before_it_nor_the_daily_readings(
+    site: Morning, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    connect(site.plant, site.system.admin, Meter(settlement=77))
+    settled = MeterRequirement.objects.filter(
+        period__collection__source_kind="settlement_injection"
+    )
+    months = settled.count()
+    failed = settled.filter(period__period_start=date(2026, 5, 1))
+    failed.update(status="failed", attempts=3, last_error="http_5xx")
+    before = failed.values().get()
+
+    monkeypatch.setattr(past_start, "FIRST_DAY_WITH_WEATHER", JANUARY)
+    follow_the_first_past_day(site.now)
+    assert settled.count() == months + 1
+    assert settled.filter(period__period_start=date(2025, 11, 1), status="pending").exists()
+    assert failed.values().get() == before
+
+
+def test_an_extension_that_fails_leaves_the_daily_readings_alone(
+    site: Morning, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    connect(site.plant, site.system.admin, Meter(settlement=77))
+    monkeypatch.setattr(past_start, "FIRST_DAY_WITH_WEATHER", JANUARY)
+
+    def broken(*_: object) -> None:
+        raise ValueError("The months cannot be asked for.")
+
+    monkeypatch.setattr(scheduler, "read_from", broken)
+    with pytest.raises(ItemsFailedError):
+        follow_the_first_past_day(site.now)
+    asked: list[int] = []
+
+    def recorded(feeds: list[int], now: datetime) -> object:
+        asked.extend(feeds)
+        return planned_nights(feeds, now)
+
+    monkeypatch.setattr(scheduler, "planned_nights", recorded)
+    enqueue_due_epias_jobs(now=site.now)
+    read = MeterSubscription.objects.filter(active=True).values_list("collection_id", flat=True)
+    assert sorted(asked) == sorted(read)
+
+
 @pytest.fixture
 def december(monkeypatch: pytest.MonkeyPatch, settings: LazySettings) -> datetime:
     settings.PYRACAST_OPENMETEO_API_KEY = "test-only-WEATHER"
@@ -253,6 +383,7 @@ def test_an_earlier_first_day_lets_every_plant_learn_from_before_it(
     *_, new = make_site(first_day=date(2026, 6, 1), approved_at=december, label="new")
     _, admin, *_, metered = make_site(first_day=OLD_PLANT, approved_at=december, label="metered")
     connect(metered, admin, Meter(settlement=77))
+    weather_feed(old)
     operator.reconcile_method_facts(december)
     year = date(2025, 12, 8)
     assert [starts(plant) for plant in (old, new, metered)] == [
@@ -270,6 +401,7 @@ def test_an_earlier_first_day_lets_every_plant_learn_from_before_it(
         [date(2026, 6, 1)],
         [year],
     ]
+    assert WeatherExtensionSpan.objects.get().first_day == november
     follow_the_first_past_day(later)
     for _ in range(2):
         operator.reconcile_method_facts(later)

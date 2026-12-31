@@ -1,18 +1,22 @@
 """The console page of the first past day: what a change brings, saved with who made it."""
 
 import re
+from collections.abc import Callable
 from datetime import UTC, date, datetime, timedelta
 from html import unescape
 
 import pytest
 from django.conf import LazySettings
+from django.contrib.auth.models import User
 from django.test import Client
 from django.urls import reverse
 from django.utils import timezone
 
-from pyracast.accounts.models import SupportVisit
+from pyracast.accounts.authorization import lock_platform_operator
+from pyracast.accounts.models import SupportVisit, Tenant
 from pyracast.epias import TIMEZONE
 from pyracast.forecast_method.contract import Site
+from pyracast.hosted_weather.models import WeatherPointSpend
 from pyracast.method_forecasts import operator
 from pyracast.method_forecasts.models import RetrospectiveUnit
 from pyracast.method_forecasts.past_start_preview import (
@@ -20,13 +24,16 @@ from pyracast.method_forecasts.past_start_preview import (
     first_days_with_data,
     start_effect,
 )
+from pyracast.method_forecasts.retrospective import day_ahead_slot
+from pyracast.method_forecasts.retrospective_reconcile import reconcile_retrospective
 from pyracast.method_forecasts.retrospective_runtime import deliver_retrospective_unit
 from pyracast.plants import past_start
-from pyracast.plants.models import PastDaysStart
+from pyracast.plants.models import MethodIssueOrigin, PastDaysStart, PlantMethodFacts
 from pyracast.plants.past_start import record_first_day
 from pyracast.weather_centres.runs import Source, cloud_run
 from tests.support.api import verified_admin
 from tests.support.centre_weather import keep
+from tests.support.concurrency import behind_open_transaction
 from tests.support.meter_periods import Meter
 from tests.support.metering import connect
 from tests.support.method_facts import CELL_A, make_site, seed_run
@@ -40,6 +47,8 @@ from tests.support.past_days import (
     weather_arrives,
 )
 from tests.support.past_days import site as site
+from tests.support.past_start import moved_to
+from tests.support.retrospective import held_issue
 
 pytestmark = pytest.mark.django_db(transaction=True)
 JANUARY = date(2026, 1, 1)
@@ -83,9 +92,9 @@ def test_a_change_is_shown_before_it_is_saved(site: Morning) -> None:
 def test_the_page_says_from_when_the_days_and_the_weather_are_there() -> None:
     client, _ = verified_admin()
     page = text(client.get(reverse(PAGE), HTTP_ACCEPT_LANGUAGE="tr").content)
-    assert "Şimdi 1 Ocak 2026 Hesaplanan ilk gün 4 Nisan 2026" in page
+    assert "Şimdi 1 Ocak 2026 Hesaplanabilen ilk gün 4 Nisan 2026" in page
     assert "ECMWF IFS 2 Nisan 2026" in page
-    assert "Henüz çalıştırma yok" in page  # noqa: RUF001
+    assert "Henüz veri yok" in page
     settings_page = client.get(reverse("admin:workspace_settings"), HTTP_ACCEPT_LANGUAGE="tr")
     assert "Geçmiş günler İlk gün: 1 Ocak 2026" in text(settings_page.content)
 
@@ -136,6 +145,37 @@ def test_nothing_is_changed_during_a_support_visit(site: Morning) -> None:
     assert not PastDaysStart.objects.exists()
 
 
+def loses_the_right(admin: User) -> None:
+    User.objects.filter(pk=admin.pk).update(is_superuser=False)
+
+
+def opens_a_support_visit(admin: User) -> None:
+    lock_platform_operator(admin.pk)
+    now = timezone.now()
+    SupportVisit.objects.create(
+        user=admin,
+        tenant_id=Tenant.objects.create(name="Firm").pk,
+        workspace="Firm",
+        reason="Review",
+        session_digest="c" * 64,
+        started_at=now,
+        ends_at=now + timedelta(minutes=20),
+    )
+
+
+@pytest.mark.parametrize("meanwhile", [loses_the_right, opens_a_support_visit])
+def test_nobody_saves_who_may_no_longer_when_it_is_written(
+    meanwhile: Callable[[User], None],
+) -> None:
+    client, admin = verified_admin()
+    sent = {"first_day": "2026-06-01", "revision": "0"}
+    _, saved = behind_open_transaction(
+        lambda: meanwhile(admin), lambda: client.post(reverse(PAGE), sent), expect_waiter="blocks"
+    )
+    assert saved.status_code == 403
+    assert not PastDaysStart.objects.exists()
+
+
 def test_a_member_does_not_see_the_page(site: Morning) -> None:
     client = Client()
     client.force_login(site.system.member)
@@ -171,6 +211,45 @@ def test_a_metered_plant_counts_from_the_months_that_will_be_asked_for(
     monkeypatch.setattr(past_start, "FIRST_DAY_WITH_WEATHER", JANUARY)
     october = date(2026, 10, 1)
     assert start_effect(october, now) == StartEffect(1, (october - JANUARY).days)
+
+
+def test_the_days_that_an_earlier_learning_calculates_again_are_counted(
+    monkeypatch: pytest.MonkeyPatch, settings: LazySettings
+) -> None:
+    settings.PYRACAST_OPENMETEO_API_KEY = "test-only-WEATHER"
+    client, _ = verified_admin()
+    now = datetime(2026, 12, 8, 10, tzinfo=UTC)
+    monkeypatch.setattr(timezone, "now", lambda: now)
+    seed_run(*CELL_A, fetched_at=now)
+    october = date(2026, 10, 1)
+    moved_to(october)
+    *_, plant = make_site(first_day=date(2019, 6, 1), approved_at=now)
+    operator.reconcile_method_facts(now)
+    facts = PlantMethodFacts.objects.get(plant=plant)
+    for offset in range(3):
+        day = october + offset * DAY
+        held_issue(facts, day=day, slot=day_ahead_slot(day).slot_at, issued_at=now)
+    # Readers see what was issued live for this day, so its estimate is left alone.
+    live, slot = day + DAY, day_ahead_slot(day + DAY).slot_at
+    held_issue(facts, day=live, slot=slot, origin=MethodIssueOrigin.LIVE, issued_at=slot)
+    held_issue(facts, day=live, slot=slot + timedelta(hours=1, minutes=10), issued_at=now)
+    revision = PastDaysStart.objects.get().pk
+    # Its learning moves within the year that every plant learns from.
+    assert start_effect(october - DAY, now) == StartEffect(0, 0)
+    assert start_effect(october + DAY, now) == StartEffect(0, 0)
+
+    monkeypatch.setattr(past_start, "FIRST_DAY_WITH_WEATHER", JANUARY)
+    assert start_effect(JANUARY, now) == StartEffect(1, 0, renewed=3)
+    page = preview(client, JANUARY, revision)
+    assert "Eklenecek gün 0 Yeniden hesaplanacak gün 3 Hesaplama süresi Yaklaşık" in page  # noqa: RUF001
+
+    moved_to(JANUARY)
+    operator.reconcile_method_facts(now)
+    reconcile_retrospective(now)
+    assert not RetrospectiveUnit.objects.exists()
+    WeatherPointSpend.objects.update(extension_complete_at=now, extension_next_work_at=None)
+    reconcile_retrospective(now)
+    assert RetrospectiveUnit.objects.filter(status="pending").count() == 3
 
 
 def test_each_source_begins_with_its_first_kept_run() -> None:

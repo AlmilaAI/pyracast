@@ -86,6 +86,7 @@ from pyracast.shared_correction.repaired_base import SharedBase
 from pyracast.update_clock import is_morning, is_refresh_slot, morning_reference
 from pyracast.weather_centres.reads import recorded_publications
 from pyracast.weather_centres.runs import HOSTED_MODELS, Source
+from pyracast.weather_centres.schedule import GAP_AFTER
 
 from . import assemble
 from .assemble import (
@@ -117,7 +118,7 @@ from .centre_weather import (
     sources_of,
 )
 from .clock_evidence import ClockMask, Sun
-from .gate import DAY, HOUR, Closing, cycle_at, history_candidates, horizons, slot_day
+from .gate import HOUR, Closing, cycle_at, history_candidates, horizons, slot_day
 from .learnt_readings import LiveReadings, MeterAtPlant, learning_mask
 from .models import RetrospectiveRequest
 from .part_out import LossesOnDays
@@ -580,9 +581,9 @@ def read_weather(row: HostedRun) -> StoredWeather:
     )
 
 
-def closing_at(until: datetime, day: date) -> Closing:
-    """A closing for the forecast of `day`, with what is recorded now of the runs before it."""
-    known = recorded_publications(cycle_at(day - 2 * DAY, 0), until).items()
+def closing_at(until: datetime) -> Closing:
+    """With what is recorded now of every run before it that can have come after it."""
+    known = recorded_publications(until - GAP_AFTER, until).items()
     return Closing(until, {(_HOSTED_MEMBERS[source], run): at for (source, run), at in known})
 
 

@@ -6,7 +6,8 @@ from typing import TYPE_CHECKING, Any, cast
 from django import forms
 from django.contrib import messages
 from django.contrib.auth.models import User
-from django.http import HttpRequest, HttpResponse, HttpResponseForbidden
+from django.db import transaction
+from django.http import HttpRequest, HttpResponse
 from django.shortcuts import redirect
 from django.utils import timezone
 from django.utils.formats import date_format
@@ -17,6 +18,7 @@ from django.views.decorators.http import require_http_methods
 from pyracast.accounts.support import has_live_support_visit
 from pyracast.method_forecasts.past_start_preview import first_days_with_data, start_effect
 from pyracast.method_forecasts.retrospective_progress import rounded_minutes
+from pyracast.method_forecasts.weather_authority import lock_weather_operator
 from pyracast.plants.models import PastDaysStart
 from pyracast.plants.past_start import (
     INITIAL_FIRST_DAY,
@@ -66,9 +68,19 @@ def _effect(first: date, present: date, now: datetime) -> dict[str, Any]:
         "first": first,
         "plants": effect.plants,
         "days": effect.days,
+        "renewed": effect.renewed,
         "earlier": first < present,
-        "duration": duration_label(rounded_minutes(DAY_TAKES * effect.days)),
+        "duration": duration_label(rounded_minutes(DAY_TAKES * (effect.days + effect.renewed))),
     }
+
+
+@transaction.atomic
+def _saved(form: FirstDayForm, operator: User, now: datetime) -> bool:
+    return record_first_day(
+        lock_weather_operator(operator, now),
+        form.cleaned_data["first_day"],
+        expected=form.cleaned_data["revision"],
+    )
 
 
 @require_http_methods(["GET", "POST"])
@@ -85,18 +97,14 @@ def index(request: HttpRequest, *, site: PlatformAdminSite) -> HttpResponse:
         present=present,
         today=timezone.localdate(now),
     )
-    if request.method == "POST":
-        if not can_change:
-            return HttpResponseForbidden()
-        if form.is_valid():
-            day = form.cleaned_data["first_day"]
-            if record_first_day(operator, day, expected=form.cleaned_data["revision"]):
-                messages.success(request, _("First day saved."))
-            else:
-                messages.error(
-                    request, _("The first day was changed meanwhile. Review it and try again.")
-                )
-            return redirect("admin:workspace_past_days")
+    if request.method == "POST" and form.is_valid():
+        if _saved(form, operator, now):
+            messages.success(request, _("First day saved."))
+        else:
+            messages.error(
+                request, _("The first day was changed meanwhile. Review it and try again.")
+            )
+        return redirect("admin:workspace_past_days")
     review = None
     if can_change and request.method == "GET" and form.is_bound and form.is_valid():
         review = _effect(form.cleaned_data["first_day"], present, now)

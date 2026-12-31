@@ -181,7 +181,7 @@ def compute_retrospective(
             {},
             meter_known_by=known_by,
             target_days=(day,),
-            closing=None if weather_until is None else closing_at(weather_until, day),
+            closing=None if weather_until is None else closing_at(weather_until),
             shared=shared,
         )
     except ValueError as error:

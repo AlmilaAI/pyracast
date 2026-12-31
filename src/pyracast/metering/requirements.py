@@ -334,11 +334,10 @@ def seed_collection(feed: MeterCollection, now: datetime, *, reopen: bool = Fals
     today = now.astimezone(TIMEZONE).date()
     periods = _periods(feed, today)
     window = istanbul_nightly_window(now)
-    busy = set(
-        MeterRequirement.objects.filter(period__in=periods, status__in=OPEN).values_list(
-            "period_id", flat=True
-        )
-    )
+    asked = MeterRequirement.objects.filter(period__in=periods)
+    if reopen:
+        asked = asked.filter(status__in=OPEN)
+    busy = set(asked.values_list("period_id", flat=True))
     pending = []
     for period in periods:
         if (

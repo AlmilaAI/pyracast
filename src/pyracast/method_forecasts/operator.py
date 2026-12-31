@@ -584,7 +584,7 @@ def _record_earlier_start(
         or not facts_that_begin_too_late(learning_start()).filter(pk=facts.pk).exists()
     ):
         return None
-    return PlantMethodFacts.objects.create(
+    earlier = PlantMethodFacts.objects.create(
         plant=plant,
         site_location_change_id=facts.site_location_change_id,
         revision=revision,
@@ -596,6 +596,9 @@ def _record_earlier_start(
         origin=MethodFactsOrigin.SYSTEM,
         source_run_id=active_facts_source(facts, at),
     )
+    # Past days wait for its weather from now on.
+    admit_plant(plant, at, nowait=True)
+    return earlier
 
 
 def _record_candidate_facts(candidate: _FactsCandidate, now: datetime) -> PlantMethodFacts | None:

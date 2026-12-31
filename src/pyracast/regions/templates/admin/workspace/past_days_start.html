@@ -25,7 +25,8 @@
       <dl class="facts facts--compact">
         <div><dt>{% translate "Plants" %}</dt><dd>{{ review.plants }}</dd></div>
         <div><dt>{% if review.earlier %}{% translate "Days added" %}{% else %}{% translate "Days no longer calculated" %}{% endif %}</dt><dd>{{ review.days }}</dd></div>
-        {% if review.earlier and review.days %}<div><dt>{% translate "Calculation time" %}</dt><dd>{% blocktranslate with duration=review.duration %}About {{ duration }}{% endblocktranslate %}</dd></div>{% endif %}
+        {% if review.renewed %}<div><dt>{% translate "Days calculated again" %}</dt><dd>{{ review.renewed }}</dd></div>{% endif %}
+        {% if review.earlier and review.plants %}<div><dt>{% translate "Calculation time" %}</dt><dd>{% blocktranslate with duration=review.duration %}About {{ duration }}{% endblocktranslate %}</dd></div>{% endif %}
       </dl>
       <form class="form" method="post" action="{% url 'admin:workspace_past_days' %}">
         {% csrf_token %}
@@ -38,7 +39,7 @@
   <section class="panel panel--narrow" aria-labelledby="sources-title">
     <div class="panel-head"><h2 id="sources-title">{% translate "Weather data from" %}</h2></div>
     <dl class="facts facts--compact">
-      {% for name, first in sources %}<div><dt>{{ name }}</dt><dd>{% if first %}{{ first|date:"j F Y" }}{% else %}{% translate "No run yet" %}{% endif %}</dd></div>{% endfor %}
+      {% for name, first in sources %}<div><dt>{{ name }}</dt><dd>{% if first %}{{ first|date:"j F Y" }}{% else %}{% translate "No data yet" %}{% endif %}</dd></div>{% endfor %}
     </dl>
   </section>
   {% if changes %}

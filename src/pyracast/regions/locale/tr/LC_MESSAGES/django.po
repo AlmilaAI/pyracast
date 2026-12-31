@@ -1132,7 +1132,7 @@ msgid "Calculated"
 msgstr "Hesaplanan"
 
 msgid "Calculated from"
-msgstr "Hesaplanan ilk gün"
+msgstr "Hesaplanabilen ilk gün"
 
 msgid "Calculating"
 msgstr "Hesaplanıyor"
@@ -1821,6 +1821,9 @@ msgstr "Gün öncesi tavan fiyatı (PTF)"
 
 msgid "Days added"
 msgstr "Eklenecek gün"
+
+msgid "Days calculated again"
+msgstr "Yeniden hesaplanacak gün"
 
 msgid "Days no longer calculated"
 msgstr "Artık hesaplanmayacak gün"
@@ -4081,6 +4084,9 @@ msgstr "Bugün gidecek müşteri e-postası yok."
 
 msgid "No data"
 msgstr "Veri yok"
+
+msgid "No data yet"
+msgstr "Henüz veri yok"
 
 msgid "No day is left to renew."
 msgstr "Yenilenecek gün kalmadı."

@@ -16,9 +16,11 @@ from pyracast.background.lease import claimable
 from pyracast.db import violated_constraint
 from pyracast.errors import ConflictError, DomainError, ErrorCode
 from pyracast.forecast_method.levels import METER_LAG_DAYS, MIN_METER_DAYS
+from pyracast.hosted_weather.selection import admissible_runs
 from pyracast.local_time import local_day_bounds
 from pyracast.metering.models import EpiasConnection
 from pyracast.metering.subscriptions import expected_meter_delivery_days
+from pyracast.openmeteo.access import Mode
 from pyracast.plants import past_start
 from pyracast.plants.capacity import capacity_rows, history_start, latest_capacity
 from pyracast.plants.layout import forecast_rows, method_serves_rows
@@ -79,6 +81,7 @@ if TYPE_CHECKING:
 MAX_UNITS = 1000
 RESULT_PAGE = 50
 SHORT_RECORD = (MethodIssueStatus.SHORT_METER_HISTORY, MethodIssueStatus.SHORT_ANALOG_HISTORY)
+SHORT_WEATHER = (MethodIssueStatus.TOO_FEW_MEMBERS,)
 FAULTS = (MethodIssueStatus.METHOD_ERROR, MethodIssueStatus.ATTEMPTS_EXHAUSTED)
 # A fault, or records that moved on, says nothing about the day: what it shows stays.
 KEEPS_THE_DAY = frozenset(
@@ -538,6 +541,13 @@ def _refused_keys(
         # A calculation reads what was stored when it was asked for, not when it ended.
         created_at__gt=OuterRef("request__created_at"),
     )
+    latitude, longitude = region_point(selection.plant.region)
+    weather_since = admissible_runs(Mode.PAID, selection.as_of).filter(
+        latitude=latitude,
+        longitude=longitude,
+        first_hour__lte=OuterRef("slot_at"),
+        availability__available_at__gt=OuterRef("request__created_at"),
+    )
     rows = (
         refused_units(selection.plant)
         .filter(
@@ -549,6 +559,7 @@ def _refused_keys(
             | Q(replacement_key__in=[a.replacement_key for a in missing if a.replacement_key])
         )
         .exclude(Exists(changed_since), reason__in=SHORT_RECORD)
+        .exclude(Exists(weather_since), reason__in=(*SHORT_RECORD, *SHORT_WEATHER))
     )
     if not faults:
         rows = rows.exclude(reason__in=FAULTS)
