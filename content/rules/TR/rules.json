@@ -176,6 +176,11 @@
             "url": "https://www.resmigazete.gov.tr/eskiler/2026/12/20261205-10.htm",
             "readOn": "2026-12-26"
         },
+        "amendmentYearEnd2026": {
+            "title": "Dengeleme ve Uzlaştırma Yönetmeliği değişikliği (Resmî Gazete 31.12.2026, 33477 5. Mükerrer)",
+            "url": "https://www.resmigazete.gov.tr/eskiler/2026/12/20261231M5-5.pdf",
+            "readOn": "2026-12-31"
+        },
         "groupLimit2027Decision": {
             "title": "15046 sayılı Kurul Kararı (Resmî Gazete 05.12.2026, 33451)",
             "url": "https://www.resmigazete.gov.tr/eskiler/2026/12/20261205-12.pdf",
@@ -400,6 +405,26 @@
                     {
                         "source": "amendmentOctober2009",
                         "article": "madde 1 (Yönetmelik geçici madde 3)"
+                    }
+                ]
+            }
+        ],
+        "market.intradayPriceCeiling": [
+            {
+                "value": 7725,
+                "unit": "TL/MWh",
+                "appliesTo": "GİP azami fiyat limiti: en yüksek tavan (7.500) ve bunun en küçük dengesizlik katsayısı kadar (0,03) fazlası",
+                "validFrom": "2027-01-01",
+                "source": "amendmentYearEnd2026",
+                "article": "madde 1 (Yönetmelik 66/C-6)",
+                "also": [
+                    {
+                        "source": "priceLimits2027Decision",
+                        "article": "madde 1–2 (geçici madde 1/5)"
+                    },
+                    {
+                        "source": "imbalanceCoefficientsDecision",
+                        "article": "karar metni"
                     }
                 ]
             }
