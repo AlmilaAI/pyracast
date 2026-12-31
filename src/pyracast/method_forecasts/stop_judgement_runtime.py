@@ -2,7 +2,7 @@ import logging
 from collections import defaultdict
 from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
-from datetime import UTC, date, datetime, timedelta
+from datetime import UTC, date, datetime, time, timedelta
 from functools import partial
 from statistics import fmean
 from typing import cast
@@ -29,14 +29,17 @@ from pyracast.incidents.stop_decisions import (
     PlantReadings,
     decide_stops,
     judged_from,
+    light_that_proved,
     stop_waiting_for_light,
+    unproven_stops,
 )
 from pyracast.local_time import local_day_bounds
 from pyracast.metering.models import EpiasSnapshot
 from pyracast.metering.subscriptions import readings_are_returning
 from pyracast.openmeteo.client import OpenMeteoError
 from pyracast.openmeteo.satellite import HOUR, LIGHT_DELAY, LIGHT_MODELS, in_satellite_area
-from pyracast.outage_engine.stops import Output, Reading
+from pyracast.openmeteo.series import Point
+from pyracast.outage_engine.stops import Output, Proof, Reading, Span, find_stops
 from pyracast.plants.capacity import Row, capacity_rows, current_capacity, in_force
 from pyracast.plants.forecasting import physical_power_ceiling_mw
 from pyracast.plants.measurements import Measurement, select_production_measurements
@@ -51,7 +54,7 @@ from pyracast.plants.standing import produced
 from pyracast.solar import daylight_window, sun_degrees
 
 from .runtime import lock_plant_for_forecast
-from .stop_light import LATE_LIGHT, LIGHT_KEPT, fetch_missing_light
+from .stop_light import LATE_LIGHT, LIGHT_KEPT, ask_for_late_light, fetch_missing_light
 from .weather_requests import morning_forecast_active
 
 logger = logging.getLogger(__name__)
@@ -153,10 +156,7 @@ def deliver_stop_judgement(plant_id: int) -> None:
     if claim is None:
         return
     today = claim.day_of(clock.now())
-    oldest = claim.start_of(today - LIGHT_KEPT + DAY)
-    since = claim.start_of(claim.day_of(max(claim.since, oldest)))
-    first_day = claim.day_of(max(judged_from(plant_id, since), oldest))
-    days = [first_day + index * DAY for index in range((today - first_day).days)]
+    days = _whole_days(claim, claim.since, today)
     point = rounded_point(claim.configuration.latitude, claim.configuration.longitude)
     utc_days = sorted({utc_day for day in days for utc_day in _lit_utc_days(claim, day)})
     try:
@@ -177,17 +177,32 @@ def deliver_stop_judgement(plant_id: int) -> None:
     if not all_asked:
         _look_again(claim, clock.now())
         return
-    light = light_days(point, utc_days)
-    hours = {hour: seen for row in light.values() for hour, seen in light_hours(row).items()}
-    capacity = current_capacity(plant_id)
-    measured, today_has_begun = _plant_readings(claim, capacity, days, hours, clock.now())
-    claim_unless_contended(
-        "stop_judgement",
-        plant_id,
-        partial(
-            _publish, claim, capacity, measured, today if today_has_begun else None, clock.now()
-        ),
-    )
+    if claim_unless_contended(
+        "stop_judgement", plant_id, partial(_publish, claim, point, days, clock.now())
+    ):
+        _look_at_old_stops(claim, point, clock)
+
+
+def _look_at_old_stops(claim: _Claim, point: Point, clock: Clock) -> None:
+    """Judges again from the first old stop that the light held by now proves. The new day is
+    stored before; whatever fails here leaves every decision as it is."""
+    plant_id = claim.plant.pk
+    stops = unproven_stops(plant_id, clock.now() - LIGHT_KEPT + DAY)
+    if not stops:
+        return
+    utc_days = sorted({day for stop in stops for day in _utc_days(stop)})
+    try:
+        claim_unless_contended(
+            "late_light", plant_id, partial(ask_for_late_light, point, utc_days, clock)
+        )
+    except OpenMeteoError as error:
+        log_failure(logger, "late_light_unavailable", error, plant_id=plant_id, **error.log_fields)
+    light = _light(claim, point, utc_days)
+    first = next((stop[0] for stop in stops if _proven_by(light, claim, stop)), None)
+    if first is not None:
+        claim_unless_contended(
+            "late_stops", plant_id, partial(_publish_late, claim, point, first, clock.now())
+        )
 
 
 @transaction.atomic
@@ -231,32 +246,85 @@ def _look_again(claim: _Claim, at: datetime) -> None:
     )
 
 
-@transaction.atomic
-def _publish(
-    claim: _Claim,
-    capacity: PlantCapacity,
-    measured: PlantReadings,
-    today: date | None,
-    now: datetime,
-) -> None:
+def _locked(claim: _Claim) -> Plant | None:
     region = claim.plant.region
     plant = lock_plant_for_forecast(region.tenant_id, region.pk, claim.plant.pk)
-    if (
-        plant is None
-        or plant.stop_judgement_due_at != claim.held_until
-        or plant.current_configuration_id != claim.configuration.pk
-        or current_capacity(plant.pk) != capacity
-    ):
-        return
-    decide_stops(plant.pk, measured, now)
+    if plant is None or plant.current_configuration_id != claim.configuration.pk:
+        return None
+    return plant
+
+
+@transaction.atomic
+def _publish(claim: _Claim, point: Point, days: Sequence[date], now: datetime) -> bool:
+    plant = _locked(claim)
+    if plant is None or plant.stop_judgement_due_at != claim.held_until:
+        return False
+    today_has_begun = _decide(claim, point, days, now)
     since = due = None
     if waiting := stop_waiting_for_light(plant.pk, now - LATE_LIGHT):
         since, due = waiting, now + ASK_LIGHT_AGAIN
-    elif today is not None:
+    elif today_has_begun:
+        today = days[-1] + DAY
         since, due = claim.start_of(today), claim.start_of(today + DAY) + LIGHT_DELAY
     Plant.objects.filter(pk=plant.pk).update(
         stops_unjudged_since=since, stop_judgement_due_at=due, stop_evidence_changed_since=None
     )
+    return True
+
+
+@transaction.atomic
+def _publish_late(claim: _Claim, point: Point, since: datetime, now: datetime) -> None:
+    if _locked(claim) is not None:
+        _decide(claim, point, _whole_days(claim, since, claim.day_of(now)), now)
+
+
+def _decide(claim: _Claim, point: Point, days: Sequence[date], now: datetime) -> bool:
+    """Whether today's readings have begun to arrive. The caller holds the plant lock, so that
+    nothing a decision rests on changes between its reading and its writing."""
+    light = _light(
+        claim, point, _utc_days((claim.start_of(days[0]), claim.start_of(days[-1] + DAY)))
+    )
+    measured, today_has_begun = _plant_readings(
+        claim, current_capacity(claim.plant.pk), days, light, now
+    )
+    decide_stops(claim.plant.pk, measured, now)
+    return today_has_begun
+
+
+def _light(claim: _Claim, point: Point, utc_days: Sequence[date]) -> LightHours:
+    """What the satellites saw. Where one is silent now, an hour by which a stop was proven keeps
+    the light that proved it."""
+    rows = light_days(point, utc_days).values()
+    light = {hour: seen for row in rows for hour, seen in light_hours(row).items()}
+    since = datetime.combine(utc_days[0], time(), UTC)
+    for hour, before in light_that_proved(claim.plant.pk, since).items():
+        now = light.get(hour, (None,) * len(LIGHT_MODELS))
+        light[hour] = tuple(
+            old if new is None else new for new, old in zip(now, before, strict=True)
+        )
+    return light
+
+
+def _proven_by(light: LightHours, claim: _Claim, stop: Span) -> bool:
+    """Whether the rule itself would prove a plant that stood through all of these hours."""
+    standing = [
+        _reading(claim, claim.day_of(start), start, end, Output.STANDING, light)
+        for start, end, _ in _slots((), *stop)
+    ]
+    return any(found.proof is Proof.PROVEN for found in find_stops(standing))
+
+
+def _whole_days(claim: _Claim, since: datetime, today: date) -> list[date]:
+    """From the day of `since`, or of a stop that it would cut, to yesterday."""
+    oldest = claim.start_of(today - LIGHT_KEPT + DAY)
+    start = claim.start_of(claim.day_of(max(since, oldest)))
+    first_day = claim.day_of(max(judged_from(claim.plant.pk, start), oldest))
+    return [first_day + index * DAY for index in range((today - first_day).days)]
+
+
+def _utc_days(span: Span) -> list[date]:
+    first, last = (moment.astimezone(UTC).date() for moment in span)
+    return [first + index * DAY for index in range((last - first).days + 1)]
 
 
 def _lit_utc_days(claim: _Claim, day: date) -> Iterator[date]:
@@ -292,21 +360,19 @@ def _plant_readings(
             shared.add(day)
         for start, end, slot in _slots(rows[day], claim.start_of(day), claim.start_of(day + DAY)):
             measured_mwh = slot.energy_mwh if slot and slot.quality != "invalid" else None
-            reading = Reading(
-                start,
-                end,
-                day,
-                _output(measured_mwh, (end - start) / HOUR, installed),
-                _light_over(light, start, end),
-                sun_degrees(
-                    claim.configuration.latitude,
-                    claim.configuration.longitude,
-                    start + (end - start) / 2,
-                ),
-            )
+            output = _output(measured_mwh, (end - start) / HOUR, installed)
+            reading = _reading(claim, day, start, end, output, light)
             readings.append(reading)
             energy[start] = (measured_mwh or 0.0, _possible_mwh(reading, installed))
     return PlantReadings(readings, energy, frozenset(shared), known), claim.day_of(now) in rows
+
+
+def _reading(
+    claim: _Claim, day: date, start: datetime, end: datetime, output: Output, light: LightHours
+) -> Reading:
+    place = claim.configuration
+    sun = sun_degrees(place.latitude, place.longitude, start + (end - start) / 2)
+    return Reading(start, end, day, output, _light_over(light, start, end), sun)
 
 
 def _slots(

@@ -1,10 +1,11 @@
 from collections.abc import Callable, Mapping
 from dataclasses import replace
-from datetime import date, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from functools import partial
 from types import SimpleNamespace
 from typing import Any, cast
+from unittest.mock import MagicMock
 from uuid import uuid4
 from zoneinfo import ZoneInfo
 
@@ -25,6 +26,7 @@ from pyracast.change_requests.operations import approve_request, submit_incident
 from pyracast.change_requests.queries import request_detail
 from pyracast.hosted_weather.models import SatelliteLightDay, WeatherReceipt, WeatherService
 from pyracast.hosted_weather.points import rounded_point
+from pyracast.hosted_weather.satellite_light import light_hours, store_light
 from pyracast.incidents.candidates import (
     ConfirmCandidate,
     RejectCandidate,
@@ -40,11 +42,13 @@ from pyracast.incidents.models import (
 from pyracast.incidents.open_losses import open_loss_prompts_known_at
 from pyracast.incidents.operations import (
     PastPriceStops,
+    finish_incident,
     settle_past_price_calls,
     settle_price_calls,
 )
 from pyracast.incidents.price_calls import PriceCall
 from pyracast.incidents.stop_decisions import (
+    decide_stops,
     judged_from,
     plants_with_readings_missing,
     settle_unseen_stop_questions,
@@ -58,21 +62,24 @@ from pyracast.method_forecasts.weather_requests import fetch_outage_light
 from pyracast.notifications.presentation import open_loss_prompts
 from pyracast.notifications.rendering import ForecastMail, format_open_loss_prompt
 from pyracast.notifications.report_data import serialize_open_loss_prompt
-from pyracast.openmeteo.client import OpenMeteoError
-from pyracast.openmeteo.satellite import LIGHT_MODELS
+from pyracast.openmeteo.access import Access, Mode
+from pyracast.openmeteo.client import Endpoint, OpenMeteoError, RequestRecord
+from pyracast.openmeteo.satellite import LIGHT_MODELS, SatelliteLight, SatelliteRequest
 from pyracast.orchestration.kinds import STOP_JUDGEMENT, register_actors
+from pyracast.outage_engine.stops import DAYLIGHT_DEGREES
 from pyracast.plants.capacity import (
     OtherGenerationSpec,
     StorageSpec,
 )
 from pyracast.plants.display_units import DisplayUnits
-from pyracast.plants.measurements import select_production_measurements
 from pyracast.plants.models import LicenceKind, Plant, SchemeKind
 from pyracast.plants.production_changes import ObservationInput
 from pyracast.retention import RETENTION
+from pyracast.solar import sun_degrees
 from tests.support.api import verified_admin
 from tests.support.concurrency import (
     behind_open_transaction,
+    paused_in,
     row_locked_elsewhere,
     short_lock_timeout,
 )
@@ -588,15 +595,12 @@ def test_a_battery_recorded_later_takes_the_question_back(site: StandingPlant) -
 def test_a_capacity_saved_during_a_judgement_is_not_overlooked(
     site: StandingPlant, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    def save_first(*arguments: Any) -> Any:
+    def save_first(*arguments: Any) -> bool:
         site.correct_capacity(replace(site.installed(), storage=StorageSpec(present=True)))
-        return select_production_measurements(*arguments)
+        return stop_light.fetch_missing_light(*arguments)
 
     site.measure(MONDAY, range(10, 13))
-    with monkeypatch.context() as saving:
-        saving.setattr(stop_judgement_runtime, "select_production_measurements", save_first)
-        site.judge()
-    assert site.verdicts() == []
+    monkeypatch.setattr(stop_judgement_runtime, "fetch_missing_light", save_first)
     site.judge()
     assert site.verdicts() == ["shared_meter"]
 
@@ -831,6 +835,488 @@ def test_light_that_never_comes_ends_the_wait(site: StandingPlant) -> None:
     site.clock(site.at(MONDAY + 4 * DAY, 3))
     site.judge()
     assert (site.verdicts(), site.marks()) == (["light_missing"], (None, None))
+
+
+def _silent_monday(site: StandingPlant, model: str, at: datetime) -> float | None:
+    return None if at < site.at(TUESDAY, 0) else site.clear_sky(model, at)
+
+
+@pytest.fixture
+def monday_without_light(site: StandingPlant) -> StandingPlant:
+    """Judged for good four days after its stop."""
+    site.sky(partial(_silent_monday, site))
+    site.measure(MONDAY, range(10, 13))
+    site.clock(site.at(MONDAY + 4 * DAY, 3))
+    site.judge()
+    assert (site.verdicts(), site.marks()) == (["light_missing"], (None, None))
+    return site
+
+
+def _judge_day_after(site: StandingPlant, days: int) -> int:
+    """The daily judgement so many days after Monday; how often Monday's light was asked for."""
+    asked = len(site.requests)
+    site.clock(site.at(MONDAY + days * DAY, 3))
+    site.measure(MONDAY + (days - 1) * DAY)
+    site.judge()
+    assert site.marks() == (None, None)
+    return sum(
+        request.url.params["start_hour"] < TUESDAY.isoformat() for request in site.requests[asked:]
+    )
+
+
+def _store_monday(site: StandingPlant, seen: Mapping[int, float]) -> None:
+    """As an answer to another plant at the point: every satellite saw these hours, no other."""
+    configuration = site.plant.current_configuration
+    assert configuration is not None
+    point = rounded_point(configuration.latitude, configuration.longitude)
+    lit = {site.at(MONDAY, hour): value for hour, value in seen.items()}
+    start = datetime(MONDAY.year, MONDAY.month, MONDAY.day, tzinfo=UTC)
+    now = timezone.now()
+    store_light(
+        point,
+        SatelliteLight(
+            start,
+            dict.fromkeys(LIGHT_MODELS, tuple(lit.get(start + n * HOUR) for n in range(24))),
+            point.latitude,
+            point.longitude,
+            RequestRecord(
+                Mode.PAID, Endpoint.SATELLITE, "satellite.test", "/v1/archive", (), now, now, 1.0
+            ),
+        ),
+        [MONDAY],
+    )
+
+
+def _proven_in_training(site: StandingPlant) -> int:
+    now = timezone.now()
+    return len(proven_stops(site.plant.pk, site.at(MONDAY, 0), now, now))
+
+
+def test_a_stop_without_light_is_proven_by_light_that_comes_weeks_later(
+    monday_without_light: StandingPlant,
+) -> None:
+    site = monday_without_light
+    asked = {day: _judge_day_after(site, day) for day in (5, 7, 8, 9, 15, 16, 17)}
+    assert {day for day, times in asked.items() if times} == {8, 16}
+    assert site.verdicts() == ["light_missing"]
+    assert not alarm_count("full_stops_not_checked", timezone.now())
+
+    site.sky(site.clear_sky)
+    assert _judge_day_after(site, 31) == 0
+    assert site.verdicts() == ["light_missing"]
+    assert _judge_day_after(site, 32) == 1
+    assert (site.verdicts(), _proven_in_training(site)) == (["older"], 1)
+    assert _judge_day_after(site, 64) == 0
+
+
+def test_an_old_stop_that_no_light_proves_is_not_judged_again(
+    monday_without_light: StandingPlant, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    site = monday_without_light
+    judged = MagicMock(wraps=decide_stops)
+    monkeypatch.setattr(stop_judgement_runtime, "decide_stops", judged)
+
+    assert _judge_day_after(site, 8) == 1
+
+    judged.assert_called_once()
+
+
+def test_old_light_is_only_asked_for_where_it_can_still_prove_a_stop(site: StandingPlant) -> None:
+    def disputed_monday(model: str, at: datetime) -> float | None:
+        dim = at < site.at(TUESDAY, 0) and model != LIGHT_MODELS[0]
+        return min(site.clear_sky(model, at) or 0.0, 50.0 if dim else 400.0)
+
+    site.sky(disputed_monday)
+    site.measure(MONDAY, range(10, 13))
+    site.clock(site.at(MONDAY + 4 * DAY, 3))
+    site.judge()
+    assert site.verdicts() == ["light_disputed"]
+    assert _judge_day_after(site, 8) == 0
+
+    SatelliteLightDay.objects.filter(utc_date=MONDAY).delete()
+    assert _judge_day_after(site, 149) == 1
+    SatelliteLightDay.objects.filter(utc_date=MONDAY).delete()
+    assert _judge_day_after(site, 150) == 0
+
+
+def test_no_light_is_asked_for_a_stop_that_was_corrected_away(
+    monday_without_light: StandingPlant,
+) -> None:
+    site = monday_without_light
+    site.measure(MONDAY)
+    site.judge()
+    assert site.verdicts() == []
+    assert _judge_day_after(site, 8) == 0
+
+
+def test_old_stops_wait_while_the_new_day_is_not_stored(
+    monday_without_light: StandingPlant, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    site = monday_without_light
+    site.sky(site.clear_sky)
+    new_day = MONDAY + 7 * DAY
+    site.clock(site.at(new_day + DAY, 3))
+    site.measure(new_day)
+
+    def corrected_meanwhile(*args: Any) -> bool:
+        site.measure(new_day, range(10, 13))
+        return stop_light.fetch_missing_light(*args)
+
+    with monkeypatch.context() as asking:
+        asking.setattr(stop_judgement_runtime, "fetch_missing_light", corrected_meanwhile)
+        site.judge()
+    assert site.verdicts() == ["light_missing"]
+
+    site.judge()
+    assert site.verdicts() == ["older", "asked"]
+
+
+def test_an_old_stop_is_judged_by_the_same_rule_as_a_new_one(
+    monday_without_light: StandingPlant,
+) -> None:
+    site = monday_without_light
+    site.sky(
+        lambda model, at: None if at == site.at(MONDAY, 12) else site.clear_sky(model, at),
+    )
+
+    assert _judge_day_after(site, 8) == 1
+
+    assert site.verdicts() == ["older"]
+    [stop] = StopDecision.objects.filter(withdrawn_at__isnull=True)
+    assert len(stop.evidence["proven"]) == 2
+
+
+@pytest.mark.parametrize("before", ["light_missing", "light_disputed"])
+def test_light_that_came_without_a_judgement_is_used_at_the_next_turn(
+    site: StandingPlant, before: str
+) -> None:
+    def sky(model: str, at: datetime) -> float | None:
+        if at >= site.at(TUESDAY, 0) or at.astimezone(ZoneInfo(ISTANBUL)).hour not in LIT:
+            return site.clear_sky(model, at)
+        if before == "light_missing":
+            return None
+        return 400.0 if model == LIGHT_MODELS[0] else 50.0
+
+    site.sky(sky)
+    site.measure(MONDAY, range(10, 13))
+    site.clock(site.at(MONDAY + 4 * DAY, 3))
+    site.judge()
+    assert site.verdicts() == [before]
+    _store_monday(site, dict.fromkeys(LIT, 400.0))
+
+    assert _judge_day_after(site, 5) == 0
+
+    assert (site.verdicts(), _proven_in_training(site)) == (["asked"], 1)
+
+
+def test_the_new_day_is_stored_before_old_stops_are_looked_at(
+    monday_without_light: StandingPlant, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    site = monday_without_light
+    site.clock(site.at(MONDAY + 16 * DAY, 3))
+    site.measure(MONDAY + 15 * DAY, range(10, 13))
+
+    def fail(*_args: object) -> None:
+        raise RuntimeError("the old stop failed")
+
+    monkeypatch.setattr(stop_judgement_runtime, "ask_for_late_light", fail)
+    with pytest.raises(RuntimeError, match="the old stop failed"):
+        site.judge()
+
+    assert (site.verdicts(), site.marks()) == (["light_missing", "asked"], (None, None))
+
+
+@pytest.mark.parametrize("held", [True, False])
+@pytest.mark.parametrize(
+    ("refusal", "code", "asked"),
+    [
+        (httpx.Response(503), "provider_request_failed", ["monday", "later"]),
+        (None, "provider_refused", ["monday", "later"]),
+        (httpx.Response(200, json={}), "invalid_provider_schema", ["monday", "later"]),
+        (None, "live_priority", ["monday"] * 3),
+    ],
+)
+def test_a_refusal_ends_the_turn_and_holds_its_days_back_until_their_age_doubled(
+    monday_without_light: StandingPlant,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    refusal: httpx.Response | None,
+    code: str,
+    asked: list[str],
+    held: bool,
+) -> None:
+    site = monday_without_light
+    later = MONDAY + 15 * DAY
+    site.sky(lambda _model, _at: None)
+    site.clock(site.at(later + 4 * DAY, 3))
+    site.measure(later, range(10, 13))
+    site.judge()
+    if not held:
+        SatelliteLightDay.objects.filter(utc_date=MONDAY).delete()
+    light = SatelliteLightDay.objects.filter(utc_date=MONDAY).values("ghi_wm2", "fetched_at")
+    before = list(light)
+    site.sky(site.clear_sky)
+    fetch = stop_light.fetch_light
+    refused: list[str] = []
+
+    def answer(request: SatelliteRequest, access: Access, **options: Any) -> SatelliteLight:
+        if request.start >= site.at(later + DAY, 0):
+            return fetch(request, access, **options)
+        refused.append("monday" if request.start < site.at(TUESDAY, 0) else "later")
+        if refusal is None:
+            raise OpenMeteoError(code, retryable=True)
+        transport = httpx.MockTransport(lambda _request: refusal)
+        return fetch_outage_light(request, access, transport=transport, **options)
+
+    with monkeypatch.context() as refusing:
+        refusing.setattr(stop_light, "fetch_light", answer)
+        for turn, day in enumerate((40, 41, 42), start=1):
+            _judge_day_after(site, day)
+            assert refused == asked[:turn]
+    assert site.verdicts() == ["light_missing", "light_missing"]
+    assert [
+        record.msg["code"]
+        for record in caplog.records
+        if isinstance(record.msg, dict) and record.msg.get("event") == "late_light_unavailable"
+    ] == [code] * len(asked)
+    assert not held or list(light.all()) == before
+
+    waits = "later" in asked
+    assert _judge_day_after(site, 79) == (0 if waits else 1)
+    assert site.verdicts() == ["light_missing" if waits else "older", "older"]
+    assert _judge_day_after(site, 80) == (1 if waits else 0)
+    assert site.verdicts() == ["older", "older"]
+
+
+@pytest.mark.parametrize(("held", "verdict"), [(True, "light_missing"), (False, "older")])
+def test_a_refusal_keeps_a_later_import_from_asking_only_where_an_answer_is_held(
+    monday_without_light: StandingPlant,
+    monkeypatch: pytest.MonkeyPatch,
+    held: bool,
+    verdict: str,
+) -> None:
+    site = monday_without_light
+    if not held:
+        SatelliteLightDay.objects.filter(utc_date=MONDAY).delete()
+
+    def refuse(*_args: object, **_options: object) -> None:
+        raise OpenMeteoError("provider_refused", retryable=False)
+
+    configuration = site.plant.current_configuration
+    assert configuration is not None
+    point = rounded_point(configuration.latitude, configuration.longitude)
+    site.clock(site.at(MONDAY + 9 * DAY, 3))
+    monkeypatch.setattr(stop_light, "fetch_light", refuse)
+    with pytest.raises(OpenMeteoError):
+        stop_light.ask_for_late_light(point, [MONDAY], Clock(timezone.now()))
+    site.sky(site.clear_sky)
+
+    site.measure(MONDAY, range(10, 14))
+    site.judge()
+
+    assert site.verdicts() == [verdict]
+
+
+def test_an_hour_that_was_seen_once_stays_seen_whoever_stores_last(
+    site: StandingPlant, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def seen() -> dict[int, float]:
+        [row] = SatelliteLightDay.objects.all()
+        return {
+            hour.astimezone(ZoneInfo(ISTANBUL)).hour: values[0]
+            for hour, values in light_hours(row).items()
+            if values[0] is not None
+        }
+
+    _store_monday(site, {})
+    paused_in(
+        monkeypatch,
+        SatelliteLightDay.objects,
+        "bulk_update",
+        lambda: _store_monday(site, {10: 500.0, 11: 500.0}),
+        lambda: _store_monday(site, {11: 300.0, 12: 300.0}),
+        require_blocking=True,
+    )
+    assert seen() == {10: 500.0, 11: 300.0, 12: 300.0}
+
+    _store_monday(site, {})
+    assert seen() == {10: 500.0, 11: 300.0, 12: 300.0}
+
+
+@pytest.mark.parametrize("road", ["daily", "late"])
+def test_nothing_changes_between_the_reading_and_the_decision(
+    monday_without_light: StandingPlant, monkeypatch: pytest.MonkeyPatch, road: str
+) -> None:
+    site = monday_without_light
+    _store_monday(site, dict.fromkeys(LIT, 400.0))
+    site.clock(site.at(MONDAY + 5 * DAY, 3))
+    # Either is the first judgement of the turn that reads Monday.
+    site.measure(MONDAY if road == "daily" else MONDAY + 4 * DAY, range(10, 14))
+    waiting = 0 if road == "daily" else 1
+    gate = SimpleNamespace(decide=decide_stops)
+    judged: list[int] = []
+
+    def decide(*args: Any) -> None:
+        judged.append(len(judged))
+        (gate.decide if judged[-1] == waiting else decide_stops)(*args)
+
+    monkeypatch.setattr(stop_judgement_runtime, "decide_stops", decide)
+    paused_in(
+        monkeypatch,
+        gate,
+        "decide",
+        site.judge,
+        lambda: site.measure(MONDAY),
+        require_blocking=True,
+    )
+
+    assert judged[-1] == waiting
+    assert site.verdicts()[0] == "asked"
+    site.judge()
+    assert site.verdicts() == ([] if road == "daily" else ["asked"])
+
+
+@pytest.mark.parametrize(
+    ("change", "verdicts"),
+    [("corrected_and_judged", []), ("moved", ["light_missing"]), ("nothing", ["asked"])],
+)
+def test_what_changed_while_old_light_was_asked_for_counts(
+    monday_without_light: StandingPlant,
+    monkeypatch: pytest.MonkeyPatch,
+    change: str,
+    verdicts: list[str],
+) -> None:
+    site = monday_without_light
+    site.clock(site.at(MONDAY + 6 * DAY, 3))
+    site.measure(MONDAY + 5 * DAY)
+    site.sky(site.clear_sky)
+    SatelliteLightDay.objects.filter(utc_date=MONDAY).delete()
+
+    def meanwhile(*args: Any) -> None:
+        asking.undo()
+        stop_light.ask_for_late_light(*args)
+        if change == "corrected_and_judged":
+            site.measure(MONDAY)
+            site.judge()
+            assert (site.verdicts(), site.marks()) == ([], (None, None))
+        elif change == "moved":
+            configuration = site.plant.current_configuration
+            assert configuration is not None
+            configuration.pk = None
+            configuration.revision += 1
+            configuration.save()
+            Plant.objects.filter(pk=site.plant.pk).update(current_configuration=configuration)
+
+    with pytest.MonkeyPatch.context() as asking:
+        asking.setattr(stop_judgement_runtime, "ask_for_late_light", meanwhile)
+        site.judge()
+
+    assert site.verdicts() == verdicts
+
+
+def _lose_light(site: StandingPlant) -> None:
+    SatelliteLightDay.objects.all().delete()
+    site.sky(lambda _model, _at: None)
+
+
+@pytest.mark.parametrize("lost", [False, True])
+def test_a_proven_stop_keeps_its_proof_without_light_while_another_begins(
+    site: StandingPlant, lost: bool
+) -> None:
+    # The sun stands below the height from which a reading without light counts as daylight.
+    assert sun_degrees(*ANATOLIA, site.at(MONDAY, 8, 30)) < DAYLIGHT_DEGREES
+    site.measure(MONDAY, [8, 9])
+    site.judge()
+    [card] = site.questions()
+    decided = StopDecision.objects.values().get()
+    if lost:
+        _lose_light(site)
+
+    site.measure(MONDAY, [8, 9, 13])
+    site.judge()
+
+    assert site.verdicts() == ["asked", "light_missing" if lost else "asked"]
+    assert StopDecision.objects.values().get(pk=decided["id"]) == decided
+    assert site.questions()[0] == card
+
+
+@pytest.mark.parametrize("lost", [False, True])
+def test_a_proven_stop_ends_with_the_meter_although_its_light_is_lost(
+    site: StandingPlant, lost: bool
+) -> None:
+    site.measure(MONDAY, range(14, 17))
+    site.judge()
+    [card] = site.questions()
+    assert (card.status, StopDecision.objects.get().still_standing) == ("ongoing", True)
+    if lost:
+        _lose_light(site)
+
+    site.clock(site.at(WEDNESDAY, 3))
+    site.measure(TUESDAY)
+    site.judge()
+
+    [card] = site.questions()
+    assert (card.status, card.ends_at) == ("recovered", site.at(MONDAY, 17))
+    assert (site.verdicts(), StopDecision.objects.get().still_standing) == (["asked"], False)
+    site.measure(MONDAY, [15, 16])
+    site.judge()
+    assert (site.questions()[0].starts_at, _proven_in_training(site)) == (site.at(MONDAY, 15), 1)
+    site.measure(MONDAY)
+    site.judge()
+    assert (site.verdicts(), site.questions(), _proven_in_training(site)) == ([], [], 0)
+    site.measure(MONDAY, [15, 16])
+    site.judge()
+    assert site.verdicts() == ["light_missing" if lost else "asked"]
+
+
+@pytest.mark.parametrize("lost", [False, True])
+@pytest.mark.parametrize(("planned", "verdict"), [(False, "recorded"), (True, "asked")])
+def test_a_recorded_stop_follows_its_record_although_its_light_is_lost(
+    site: StandingPlant, planned: bool, verdict: str, lost: bool
+) -> None:
+    if planned:
+        site.clock(site.at(MONDAY - DAY, 12))
+    incident = site.record(site.at(MONDAY, 10), site.at(MONDAY, 13))
+    site.clock(site.at(TUESDAY, 3))
+    site.measure(MONDAY, range(10, 13))
+    site.judge()
+    assert (site.verdicts(), _proven_in_training(site)) == (["recorded"], 1)
+    if lost:
+        _lose_light(site)
+
+    finish_incident(
+        Member(site.system.member),
+        site.system.tenant.pk,
+        site.system.region.pk,
+        site.plant.pk,
+        incident_id=incident.pk,
+        expected_revision=incident.revision,
+        cancel=True,
+    )
+    site.judge()
+
+    assert (site.verdicts(), _proven_in_training(site)) == ([verdict], 1)
+    assert len(site.questions()) == planned
+
+
+def test_old_stops_are_judged_by_the_light_that_proved_their_neighbours(
+    site: StandingPlant,
+) -> None:
+    dark = site.at(MONDAY, 10), site.at(MONDAY, 12)
+    site.sky(lambda model, at: None if dark[0] <= at < dark[1] else site.clear_sky(model, at))
+    site.clock(site.at(MONDAY + 4 * DAY, 3))
+    site.measure(MONDAY, [10, 11, 13, 14])
+    site.judge()
+    assert site.verdicts() == ["light_missing", "asked"]
+    [card] = site.questions()
+    _lose_light(site)
+    _store_monday(site, {10: 400.0, 11: 400.0})
+
+    assert _judge_day_after(site, 5) == 0
+
+    assert site.verdicts() == ["asked", "asked"]
+    assert site.questions()[1] == card
+    assert _proven_in_training(site) == 2
 
 
 def test_two_plants_on_one_weather_point_share_its_light(site: StandingPlant) -> None:

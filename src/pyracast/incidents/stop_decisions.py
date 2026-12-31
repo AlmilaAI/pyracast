@@ -101,6 +101,32 @@ def stop_waiting_for_light(plant_id: int, ended_after: datetime) -> datetime | N
     )
 
 
+def unproven_stops(plant_id: int, starts_after: datetime) -> list[Span]:
+    """Stops that other light may prove, in time order."""
+    return list(
+        StopDecision.objects.filter(
+            plant_id=plant_id,
+            withdrawn_at__isnull=True,
+            verdict__in=(StopVerdict.LIGHT_MISSING, StopVerdict.LIGHT_DISPUTED),
+            starts_at__gte=starts_after,
+        )
+        .order_by("starts_at")
+        .values_list("starts_at", "ends_at")
+    )
+
+
+def light_that_proved(plant_id: int, since: datetime) -> dict[datetime, Sequence[float | None]]:
+    """What the satellites saw in each UTC hour by which a standing decision is proven."""
+    decided = StopDecision.objects.filter(
+        plant_id=plant_id, withdrawn_at__isnull=True, ends_at__gt=since
+    )
+    return {
+        datetime.fromisoformat(start).astimezone(UTC).replace(minute=0): seen
+        for evidence in decided.values_list("evidence", flat=True)
+        for start, seen in zip(evidence["proven"], evidence["light_wm2"], strict=True)
+    }
+
+
 def plants_with_readings_missing() -> QuerySet[StopDecision, int]:
     """Plants whose meter still sends zeros although a person said that they are running."""
     recorded = PlantIncident.objects.filter(
