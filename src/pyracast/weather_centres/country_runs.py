@@ -111,26 +111,30 @@ def archived_runs(now: datetime) -> OlderRuns:
 
 
 def _next_run(now: datetime) -> Run | None:
-    wanted = wanted_runs(now) + missing_archived_runs(now)
+    """The archive is looked at only once no run of ECMWF is due."""
+    run = None if _resting(Source.IFS, now) else _first_due(wanted_runs(now), now)
+    if run is None and not _resting(Source.WEATHERNEXT, now):
+        run = _first_due(missing_archived_runs(now), now)
+    return run
+
+
+def _first_due(runs: list[Run], now: datetime) -> Run | None:
+    if not runs:
+        return None
     asked = {
         Run(Source(source), starts_at): next_ask_at
         for source, starts_at, next_ask_at in CountryRun.objects.filter(
-            starts_at__gte=min(run.starts_at for run in wanted)
+            starts_at__gte=min(run.starts_at for run in runs)
         ).values_list("source", "starts_at", "next_ask_at")
     }
     return next(
-        (
-            run
-            for run in wanted
-            if (run not in asked or ((at := asked[run]) and at <= now)) and not _resting(run, now)
-        ),
-        None,
+        (run for run in runs if run not in asked or ((at := asked[run]) and at <= now)), None
     )
 
 
-def _resting(run: Run, now: datetime) -> bool:
+def _resting(source: Source, now: datetime) -> bool:
     """From 08:20 to 10:00 in Istanbul nothing is read beside the daily email."""
-    if run.source == Source.WEATHERNEXT:
+    if source == Source.WEATHERNEXT:
         return _PLANS_FROM_UTC <= now.astimezone(UTC).time() < _PLANS_UNTIL_UTC
     return past_days_rest(now) or past_days_rest(now + QUIET_BEFORE)
 
@@ -179,7 +183,7 @@ def deliver_country_run(job: int) -> None:
         if not free:
             _missing(run).update(next_ask_at=now)
             return
-        if _resting(run, now) or not _missing(run).exists():
+        if _resting(run.source, now) or not _missing(run).exists():
             return
         archived = run.source == Source.WEATHERNEXT
         for road in (Road.GOOGLE,) if archived else COUNTRY_ROADS:

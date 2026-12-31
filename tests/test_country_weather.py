@@ -456,7 +456,7 @@ def test_the_dispatchers_question_stays_the_same_as_the_copy_grows(
         )
         for run in wanted
     )
-    with django_assert_num_queries(2):
+    with django_assert_num_queries(1):
         assert _sent() == []
 
 
