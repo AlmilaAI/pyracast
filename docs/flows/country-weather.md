@@ -25,7 +25,7 @@ for all of Türkiye.
    another and is counted once; each day is judged and stored alone. After a failure each day
    is asked alone.
 4. **What past days wait for:** the plant's whole weather history, but not the runs that are held
-   until the morning's checks are over (`MORNING_UTC`): no past day reads them, and they come with
+   until the morning's checks are over (`morning_deadline`): no past day reads them, and they come with
    the later runs (`_leave_later_runs`).
 
 ## Must hold
