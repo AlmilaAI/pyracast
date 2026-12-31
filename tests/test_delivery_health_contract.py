@@ -27,6 +27,7 @@ COUNTERS = (
     "meter_identity_contradictions",
     "tomorrow_missing",
     "forecasts_stopped",
+    "first_forecast_missing",
     "past_difference",
     "forecast_version_failed",
     "forecast_version_broken",

@@ -2699,6 +2699,9 @@ msgstr "İlk geçerlilik tarihi"
 msgid "First email: %(when)s"
 msgstr "İlk e-posta: %(when)s"
 
+msgid "First forecast missing"
+msgstr "İlk tahmini gelmeyen santraller"
+
 msgid "First hour"
 msgstr "İlk saat"
 
@@ -3421,6 +3424,10 @@ msgstr "Son 90 gün: %(recent)s e-posta, %(answers)s yanıt"
 msgid "Last attempt"
 msgstr "Son deneme"
 
+#, python-format
+msgid "Last attempt, %(slot)s: %(reason)s"
+msgstr "Son deneme, %(slot)s: %(reason)s"
+
 msgid "Last changed"
 msgstr "Son değişiklik"
 
@@ -4081,6 +4088,9 @@ msgstr ""
 
 msgid "No forecast emails yet."
 msgstr "Henüz tahmin e-postası yok."
+
+msgid "No forecast has been tried yet."
+msgstr "Henüz hiç tahmin denenmedi."
 
 msgid "No forecast yet."
 msgstr "Henüz tahmin yok."
@@ -7380,6 +7390,13 @@ msgstr "Alınamayan planlar yeniden denenirken santral bilgileri değişti."
 
 msgid "The plant changed while rechecking was requested."
 msgstr "Yeniden doğrulama istenirken santral bilgileri değişti."
+
+msgid ""
+"The plant has had everything a forecast needs for two hours and still has "
+"none. The plant list gives the reason."
+msgstr ""
+"Santralde iki saattir tahmin için gereken her şey var ama tahmin hâlâ yok. "
+"Nedeni konsoldaki santral listesinde yazar."
 
 msgid ""
 "The plant has had no forecast since its location or meter point changed. The"

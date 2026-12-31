@@ -109,6 +109,17 @@ def update_start(region: Region) -> datetime | None:
     return region.approved_at
 
 
+def returns(region: int | OuterRef, since: datetime, now: datetime) -> QuerySet[AuditEvent]:
+    """Approvals and restores in between. `approved_at` keeps the first one at a location, so it
+    does not tell that the plant was paused or in the trash until one of these."""
+    return AuditEvent.objects.filter(
+        region=region,
+        action__in=(AuditAction.REGION_APPROVED, AuditAction.REGION_RESTORED),
+        created_at__gt=since,
+        created_at__lte=now,
+    )
+
+
 def set_review_status(
     region: Region,
     target: RegionStatus,

@@ -5,6 +5,7 @@ from datetime import date, datetime, timedelta
 from typing import TYPE_CHECKING
 from zoneinfo import ZoneInfo
 
+from django.db.models import Q
 from django.utils import timezone
 from django.utils.formats import date_format, number_format
 from django.utils.translation import gettext as _
@@ -13,6 +14,7 @@ from django.utils.translation import gettext_lazy, ngettext
 from pyracast.forecast_method.contract import Member
 from pyracast.forecast_method.levels import MIN_METER_DAYS
 from pyracast.metering.status import meter_silence
+from pyracast.method_forecasts.models import MethodSlotJob
 from pyracast.method_forecasts.readiness import (
     ForecastReason,
     ForecastWaitCode,
@@ -318,6 +320,26 @@ def failed_morning_reasons(window: Window) -> dict[int, tuple[str, ...]]:
     return reasons
 
 
+def missing_first_forecast_reasons(window: Window) -> dict[int, tuple[str, ...]]:
+    regions = list(listed(check("first_forecast_missing"), window).values_list("pk", flat=True))
+    tried = (
+        MethodSlotJob.objects.filter(~Q(last_error=""), plant__region__in=regions)
+        .order_by("plant__region_id", "-slot_at")
+        .distinct("plant__region_id")
+        .values_list("plant__region_id", "slot_at", "last_error")
+    )
+    reasons: dict[int, tuple[str, ...]] = dict.fromkeys(
+        regions, (_("No forecast has been tried yet."),)
+    )
+    for region_id, slot_at, error in tried:
+        text = _("Last attempt, %(slot)s: %(reason)s") % {
+            "slot": moment(slot_at),
+            "reason": FAILED_MORNING_REASONS.get(error, error),
+        }
+        reasons[region_id] = (text,)
+    return reasons
+
+
 def silent_meter_reasons(window: Window) -> dict[int, tuple[str, ...]]:
     listed_regions = listed(check("meter_days_missing"), window).values_list("pk", flat=True)
     silence = meter_silence(window.now)
@@ -354,6 +376,7 @@ REASONS: Mapping[str, Callable[[Window], dict[int, tuple[str, ...]]]] = {
     "plants_not_forecast_yet": not_forecast_yet_reasons,
     "tomorrow_missing": missing_tomorrow_reasons,
     "forecasts_stopped": stopped_forecast_reasons,
+    "first_forecast_missing": missing_first_forecast_reasons,
     "production_above_power": above_power_reasons,
     "failed_method_jobs": failed_morning_reasons,
     "meter_days_missing": silent_meter_reasons,

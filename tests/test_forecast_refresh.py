@@ -842,7 +842,7 @@ def test_two_arrivals_in_a_minute_gather_into_one_job_with_three_minute_cap(
     assert len(_refresh_jobs(plant)) == 2
 
 
-def test_plant_approved_at_noon_opens_no_refresh_today(
+def test_plant_without_a_morning_has_its_first_round_beside_the_others(
     monkeypatch: pytest.MonkeyPatch, settings: LazySettings
 ) -> None:
     _, existing = _setup_morning(monkeypatch, settings)
@@ -857,15 +857,22 @@ def test_plant_approved_at_noon_opens_no_refresh_today(
     _dispatch_method(noon + 35 * MINUTE, monkeypatch)
     assert bid_round_settled(noon_plant, TOMORROW, REFERENCE, noon + 35 * MINUTE)
     assert len(_refresh_jobs(existing)) == 1
-    assert _refresh_jobs(noon_plant) == []
+    (first_round,) = _refresh_jobs(noon_plant)
+    assert deliver_method_issue(first_round.pk)
+    assert len(_day_issues(noon_plant, TOMORROW)) == 1
 
 
 def test_failed_morning_opens_no_refresh(
     monkeypatch: pytest.MonkeyPatch, settings: LazySettings
 ) -> None:
     _, plant = _setup_morning(monkeypatch, settings)
-    # Simulate a morning that failed: no ISSUED morning forecast exists.
+    # Simulate a morning that failed: the plant shows what the morning before gave it.
+    shown = list(MethodIssue.objects.filter(plant=plant, reference_at=REFERENCE))
     MethodIssue.objects.filter(plant=plant, reference_at=REFERENCE).delete()
+    for row in shown:
+        row.pk = None
+        row.reference_at = row.slot_at = REFERENCE - DAY
+    MethodIssue.objects.bulk_create(shown)
     MethodSlotJob.objects.filter(plant=plant, slot_at=REFERENCE).update(
         status=SlotStatus.FAILED, last_error="attempts_exhausted", finished_at=PROTECTION_END
     )

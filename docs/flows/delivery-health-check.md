@@ -31,7 +31,10 @@ read-only console ([platform-console.md](platform-console.md)).
    (distinct from resolved incidents).
 4. **Forecast alarms:** `tomorrow_missing` alarms for enrolled computable plants with a live
    paid issue at their current location/meter point; `forecasts_stopped` for plants whose live
-   issues are only from an earlier one. `forecast_version_failed` tracks plants whose newest
+   issues are only from an earlier one; `first_forecast_missing`
+   (`overdue_first_forecasts.py`) for plants without any that had enough readings and weather
+   two hours ago, or enough readings and no weather at all, whatever was tried. Plants waiting
+   for details or readings are only listed. `forecast_version_failed` tracks plants whose newest
    ahead forecast names a failed version (`pyracast.plants.models.FAILED_VERSIONS`);
    `forecast_version_broken` alarms once a version fails for a day at two ordinary plants.
    `failed_method_jobs` excludes `pyracast.plants.layout.LAYOUT_REFUSALS`.

@@ -87,6 +87,7 @@ from pyracast.method_forecasts.kept_past import (
     difference_alarm,
 )
 from pyracast.method_forecasts.models import MethodSlotJob, SlotStatus
+from pyracast.method_forecasts.overdue_first_forecasts import regions_without_their_first_forecast
 from pyracast.method_forecasts.readiness import (
     ForecastReason,
     above_power_by_region,
@@ -232,6 +233,10 @@ class Window:
     @cached_property
     def above_power(self) -> Mapping[int, ForecastReason]:
         return above_power_by_region(self.now)
+
+    @cached_property
+    def without_first_forecast(self) -> Collection[int]:
+        return regions_without_their_first_forecast(self.now)
 
 
 class Told(StrEnum):
@@ -527,6 +532,13 @@ CHECKS: tuple[Check, ...] = (
         "forecasts_stopped",
         "plants",
         lambda window: Q(pk__in=regions_with_stopped_forecasts(window.now)),
+        customers_only=True,
+        told=Told.BOTH_ENDS,
+    ),
+    Check(
+        "first_forecast_missing",
+        "plants",
+        lambda window: _regions(window.without_first_forecast),
         customers_only=True,
         told=Told.BOTH_ENDS,
     ),

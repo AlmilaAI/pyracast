@@ -50,6 +50,7 @@ from pyracast.regions.customer_order import (
     unseen_by_customers,
 )
 from pyracast.regions.models import Region, RegionStatus, approved_at_current_revision
+from pyracast.regions.review import returns
 from pyracast.update_clock import (
     QUALIFIED_ZONES,
     grid_passed,
@@ -215,7 +216,9 @@ def regions_missing_tomorrow(
         plant_id=OuterRef("pk"), recorded_at__lte=reference
     )
     ever_issued = issued_as_the_plant_is_now(now)
-    saved = ever_issued.filter(of_the_morning(), reference_at__gte=reference)
+    # A plant that came back after the morning has its forecasts from the rounds since then.
+    back = returns(OuterRef("plant__region"), reference, now)
+    saved = ever_issued.filter(of_the_morning() | Q(Exists(back)), reference_at__gte=reference)
     missing = Q()
     for zone in QUALIFIED_ZONES:
         day = slot_day(reference, zone) + timedelta(days=1)
@@ -226,7 +229,7 @@ def regions_missing_tomorrow(
         .filter(
             approved_at_current_revision("region__"),
             Exists(enrolled),
-            Exists(ever_issued),
+            Exists(ever_issued.filter(reference_at__lte=reference)),
             missing,
             ~Q(pk__in=plants_in_turn),
             filters.computable,

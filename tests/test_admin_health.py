@@ -31,6 +31,7 @@ COUNTERS: list[tuple[str, HealthCategory, ConsolePlacement, str]] = [
     ("invalid_reminder_recipients", "action", "warning", "plants"),
     ("tomorrow_missing", "action", "warning", "plants"),
     ("forecasts_stopped", "action", "warning", "plants"),
+    ("first_forecast_missing", "action", "warning", "plants"),
     ("forecast_version_failed", "action", "warning", "plants"),
     ("past_difference", "action", "warning", "all_plants"),
     ("forecast_version_broken", "action", "warning", "plants"),

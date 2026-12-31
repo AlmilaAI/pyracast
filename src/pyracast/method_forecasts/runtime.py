@@ -887,6 +887,48 @@ def _wake_forecast_updates_if_behind(
         request_forward_forecast_update(plant_id)
 
 
+def _tells_more(row: MethodIssue) -> bool:
+    """Whether a refused first forecast says anything that the plant's last one did not."""
+    last = (
+        MethodIssue.objects.filter(
+            plant_id=row.plant_id, target_date=row.target_date, origin=MethodIssueOrigin.LIVE
+        )
+        .order_by("-reference_at", "-slot_at")
+        .first()
+    )
+    return (
+        last is None
+        or any(
+            getattr(last, name) != getattr(row, name)
+            for name in ("status", "configuration_id", "capacity_id", "facts_id")
+        )
+        or last.diagnostics.get("history_progress") != row.diagnostics.get("history_progress")
+    )
+
+
+def _first_day_refusal(row: MethodIssue, plan: RefreshPlan, now: datetime) -> str:
+    """Why a day that shows no forecast gets none; empty where the row is its first."""
+    if row.target_date not in plan.first:
+        return "no_morning_forecast"
+    if row.status != MethodIssueStatus.ISSUED:
+        return row.status
+    daylight = frozenset(map(datetime.fromisoformat, row.inputs["daylight"]))
+    if not refresh_open(row.target_date, now, daylight, meter_changed=False, first=True):
+        return "gate_closed"
+    return ""
+
+
+def _readings_changed(lease: Lease, rows: list[MethodIssue], cutoff: datetime) -> bool:
+    read = [row for row in rows if "meter_state" in row.inputs]
+    if not lease.configuration or not read:
+        return False
+    meter = _meter_at(lease, lease.configuration.measurement_basis, cutoff)
+    return any(
+        meter.through(row.target_date - METER_LAG_DAYS * DAY) != row.inputs["meter_state"]
+        for row in read
+    )
+
+
 def _publish(
     lease: Lease,
     job: MethodSlotJob,
@@ -895,29 +937,23 @@ def _publish(
     plan: RefreshPlan | None = None,
 ) -> str:
     """Recheck the visible issues while lease.current still holds the plant lock."""
-    if lease.configuration and any("meter_state" in row.inputs for row in rows):
-        meter = _meter_at(
-            lease, lease.configuration.measurement_basis, lease.started_at if plan else job.slot_at
-        )
-        for row in rows:
-            if (
-                "meter_state" in row.inputs
-                and meter.through(row.target_date - METER_LAG_DAYS * DAY)
-                != row.inputs["meter_state"]
-            ):
-                if plan:
-                    raise ComputationError
-                raise PastChangedError
+    if _readings_changed(lease, rows, lease.started_at if plan else job.slot_at):
+        raise ComputationError if plan else PastChangedError
     current = newest_shown_issues([job.plant_id], [r.target_date for r in rows])
     ids = [p.get("id") for r in current.values() for p in (r.inputs["target_runs"] or {}).values()]
     withdrawn = withdrawn_runs(ids, now) if plan else set()
     reason = ""
     for row in rows.copy():
         prior = current.get((job.plant_id, row.target_date))
-        if row.status != MethodIssueStatus.ISSUED or prior is None:
+        if plan and (prior is None or row.target_date in plan.first):
+            reason = _first_day_refusal(row, plan, now)
+            if reason and not (reason == row.status and _tells_more(row)):
+                rows.remove(row)
+            continue
+        if prior is None or row.status != MethodIssueStatus.ISSUED:
             if plan:
                 rows.remove(row)
-                reason = row.status if prior else "no_morning_forecast"
+                reason = row.status
             continue
         try:
             change = newer_for_day(
@@ -1680,9 +1716,10 @@ def _refresh_day(
     def commit(job: MethodSlotJob, now: datetime) -> tuple[bool, str]:
         lease.trial.verify()
         reason = _publish(lease, job, result.rows, now, plan)
-        if result.rows:
+        issued = any(row.status == MethodIssueStatus.ISSUED for row in result.rows)
+        if issued:
             job.save(update_fields=("check_retry",))
-        return bool(result.rows), reason
+        return issued, reason
 
     policy = (
         _DeferPolicy(

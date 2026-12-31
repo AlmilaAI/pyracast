@@ -152,6 +152,16 @@ PRESENTATION: Mapping[str, Presentation] = {
         "action",
         "warning",
     ),
+    "first_forecast_missing": Presentation(
+        gettext_lazy("First forecast missing"),
+        gettext_lazy(
+            "The plant has had everything a forecast needs for two hours and still has none. "
+            "The plant list gives the reason."
+        ),
+        PLANTS,
+        "action",
+        "warning",
+    ),
     "past_difference": Presentation(
         gettext_lazy("Prepared forecast reuse suspended"),
         gettext_lazy("Check the server log for forecast differences or interrupted comparisons."),
