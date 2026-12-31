@@ -19,8 +19,8 @@ execute jobs. Shared job guarantees live in
 
 ## How it works
 
-1. Each cycle runs every phase in `dispatcher.py` independently (recording failure codes, never
-   provider messages). Full-queue work waits in PostgreSQL; heartbeats renew only after broker
+1. Each cycle runs every phase in `dispatcher.py`, and every part of `background`, independently
+   (recording failure codes, never provider messages). Full-queue work waits in PostgreSQL; heartbeats renew only after broker
    acknowledgement so the watchdog restarts a wedged dispatcher.
 2. **Priority (`customer_order.py`):** mailed plants rank first, then customer-visible plants,
    then internal/rest; rotation stays within a rank. `morning_opportunity_open` shields live

@@ -7,11 +7,12 @@ from collections.abc import Callable, Collection
 from dataclasses import dataclass
 from datetime import UTC, datetime, time, timedelta
 
-from django.db import close_old_connections
-from django.db.models import DateTimeField, Max, QuerySet, SmallIntegerField, Value
+from django.db import close_old_connections, transaction
+from django.db.models import DateTimeField, Exists, Max, Q, QuerySet, SmallIntegerField, Value
 from django.utils import timezone
 from dramatiq import Actor
 
+from pyracast.accounts.models import ServiceCursor
 from pyracast.background.deadlines import DISPATCH_RESERVATION
 from pyracast.background.failures import queue_full
 from pyracast.hosted_weather.plan import (
@@ -42,6 +43,10 @@ READ_SECONDS = 90.0
 LONGEST_READING = timedelta(seconds=MOST_SECONDS)
 FIRST_RETRY = timedelta(minutes=10)
 LONGEST_RETRY = timedelta(days=7)
+OLDER_WEATHER_UNREAD = "older_weather_unread"
+# A bad run is followed by the next day's, and the store still has a run for ten days after its
+# turn.
+_UNREAD_FOR = timedelta(days=3)
 _SOURCES = {HOSTED_MODELS[source]: source for source in COUNTRY_SOURCES}
 # An archived WeatherNext run holds the one place for reading up to a minute, so it stays clear of
 # the hours in which a live run may still change a plan: 08:20 to 15:30 in Istanbul.
@@ -64,6 +69,23 @@ def wanted_runs(now: datetime) -> list[Run]:
         for source in COUNTRY_SOURCES
         if HOSTED_MODELS[source] in models
     ]
+
+
+def _unread(source: Source) -> dict[str, str | int]:
+    """The mark of a source of which a reading began and no run has been kept since."""
+    return {"scope": f"{OLDER_WEATHER_UNREAD}:{int(source)}", "workspace_id": 0}
+
+
+def unread_for_days(now: datetime) -> Q:
+    """The marks that have stood for days, while the source still has a run to give."""
+    alarm = Q(pk__in=[])
+    for runs in (wanted_runs(now), archived_runs(now)):
+        for source in {run.source for run in runs}:
+            lacking = CountryRun.objects.filter(
+                source=source, content__isnull=True, starts_at__gte=runs[-1].starts_at
+            )
+            alarm |= Q(**_unread(source), updated_at__lte=now - _UNREAD_FOR) & Q(Exists(lacking))
+    return alarm
 
 
 @dataclass(frozen=True, slots=True)
@@ -185,6 +207,8 @@ def deliver_country_run(job: int, *, pause: Pause) -> None:
         if not free or not _has_its_turn(run, last, now, pause):
             on_its_way.update(next_ask_at=now)
             return
+        # Before the reading, as a worker that is killed in it leaves no failure.
+        ServiceCursor.objects.get_or_create(**_unread(run.source), defaults={"updated_at": now})
         for road in (Road.GOOGLE,) if archived else COUNTRY_ROADS:
             try:
                 answer = _read(run, road)
@@ -214,10 +238,11 @@ def _read(run: Run, road: Road) -> ReadRun:
     return answer
 
 
+@transaction.atomic
 def _keep(run: Run, road: Road, answer: ReadRun) -> None:
     # A run that is held is never replaced.
     if run.source == Source.WEATHERNEXT:
-        WeatherNextBox.objects.get_or_create(
+        _, stored = WeatherNextBox.objects.get_or_create(
             starts_at=run.starts_at,
             defaults={
                 "published_at": answer.published_at,
@@ -228,15 +253,20 @@ def _keep(run: Run, road: Road, answer: ReadRun) -> None:
         )
         _missing(run).delete()
     else:
-        _missing(run).update(
-            next_ask_at=None,
-            road=road.value,
-            published_at=answer.published_at,
-            read_at=timezone.now(),
-            downloaded_bytes=answer.downloaded_bytes,
-            sha256=digest(answer.content),
-            content=answer.content,
+        stored = bool(
+            _missing(run).update(
+                next_ask_at=None,
+                road=road.value,
+                published_at=answer.published_at,
+                read_at=timezone.now(),
+                downloaded_bytes=answer.downloaded_bytes,
+                sha256=digest(answer.content),
+                content=answer.content,
+            )
         )
+    if not stored:
+        return
+    ServiceCursor.objects.filter(**_unread(run.source)).delete()
     logger.info(
         "country_run_kept source=%s run=%s road=%s bytes=%s",
         run.source.name,
@@ -278,7 +308,8 @@ def held_items(point: Point, items: Collection[HistoryItem]) -> frozenset[Histor
 def held_steps(
     point: Point, items: Collection[HistoryItem]
 ) -> dict[tuple[Model, datetime], HeldSteps]:
-    """The steps around the point of each run that is held. A damaged copy counts as none."""
+    """The steps around the point of each run that is held. A damaged copy counts as none and is
+    read again."""
     named = _named(point, items)
     rows = CountryRun.objects.filter(
         content__isnull=False, starts_at__in={run.starts_at for run in named}
@@ -290,13 +321,19 @@ def held_steps(
             continue
         content = bytes(row.content or b"")
         try:
-            intact = digest(content) == row.sha256
-        except zlib.error:
-            intact = False
-        if not intact:
+            if digest(content) != row.sha256:
+                raise ValuesError("Stored values are not those that were read.")
+            steps[named[run].model, run.starts_at] = steps_around(
+                run.source, Road(row.road), content, point.latitude, point.longitude
+            )
+        except zlib.error, ValuesError:
             logger.error("country_run_damaged id=%s", row.pk)
-            continue
-        steps[named[run].model, run.starts_at] = steps_around(
-            run.source, Road(row.road), content, point.latitude, point.longitude
-        )
+            _give_up(row)
     return steps
+
+
+def _give_up(damaged: CountryRun) -> None:
+    # Unless another reader did so and the run was read again meanwhile.
+    CountryRun.objects.filter(pk=damaged.pk, read_at=damaged.read_at, content__isnull=False).update(
+        content=None, sha256="", road="", failures=0, next_ask_at=timezone.now()
+    )
