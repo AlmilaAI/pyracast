@@ -1,6 +1,6 @@
 # Solar plants as their people see them
 
-Read before designing a screen, a record or a mail. Hours, duties and the cost of an error: [MARKET.md](MARKET.md). Read 1 January 2027. (?) = common practice, not surveyed.
+Read before designing screens, records or mails. Hours, duties and the cost of an error: [MARKET.md](MARKET.md). Read 1 January 2027. (?) = common practice, not surveyed.
 
 ## What one more MWh earns
 Stopping incentives need meter evidence.
@@ -17,7 +17,7 @@ Stopping incentives need meter evidence.
 
 - Transmission costs a licensed plant 273.62 TL per MWh injected in 2027 [15223], 170.39 in 2026 [14204]: market-paid plants stop at higher prices. An unlicensed one on TEİAŞ's grid pays only the use part, 176.13, on its surplus if behind one meter with consumption.
 - Unlicensed plants above 50 kW pay the network operator and the incumbent supplier a yearly fee, by the last working day of July and December [LÜY] 36(2). 2027, together [15217]: 20,649 TL up to 250 kW, 41,297 TL up to 5 MW, 82,589 TL above.
-- When a plant paid a fixed price stands at zero price, look for an instruction or a fault first: stopping would cost it money. Where support is on no public record, ask the office: "Piyasa fiyatı sıfırken santrali durdurursanız gelir kaybeder misiniz?"
+- When a fixed-price plant stands at zero price, look for an instruction or a fault first: stopping for the price would cost it money. Where support is on no public record, ask the office: "Piyasa fiyatı sıfırken santrali durdurursanız gelir kaybeder misiniz?"
 - A blank support end is unknown and counts as supported. EPİAŞ's hourly supported solar total (service 5.245) shows a plant's first month, for GES-4 often months before the tender estimate.
 - Show the cost of an error as the plant's own only where the plant carries it. Promise an unlicensed owner neither market savings nor that an error is free.
 - For unlicensed netting ask which consumption sites are grouped. Standalone consumption can count alongside 5(1)(ç) and (h) (RG 2026/12/20261223-12.pdf, 15129).
@@ -51,7 +51,7 @@ The person who enters an outage is often not the one who files the plan: name wh
 
 - "Not known" is an answer of its own, apart from zero and "no".
 - Do not ask what is on no paper they hold (ground cover ratio, albedo, losses): assume it and show it.
-- Ask only what the kind of plant needs. The engineer can leave commercial facts to the office.
+- Ask only what the kind of plant needs. Commercial facts form a step the engineer can leave to the office.
 - An outage names its cause from a choice, counts affected stations and records an expected end, which the fault notice needs. At a partial return, site operations check in station or inverter records what is back and say when the rest follows.
 - A peak alone cannot settle panel MW or meter scale: below clipping, twice the DC and half the fitted factor yield the same output. Check whether storage or another generator shares the meter before attributing readings to panels.
 - A zero-MWe ministry acceptance can accompany another inverter or a panel change; require the [signed equipment schedule](https://birlesimgrupenerji.com/files/yatirimci_iliskileri/halka_arz/izahname_ekleri/ek_8_glbahar_ges_deerleme_raporu_2022_zel_439.pdf#page=43) before assigning the event type. An [EPDK project return](https://www.epdk.gov.tr/Detay/Icerik/3-0-86/elektriklisans-islemleri) records status at reporting time and cannot date first delivery.
@@ -61,7 +61,7 @@ The person who enters an outage is often not the one who files the plan: name wh
   the aggregator at once where one files. Zero export can leave generation for own use. Offers,
   KGÜP, EAK and disclosure follow [the market rules](MARKET.md#a-temporary-export-limit).
 - A licensed plant may not feed more than the AC power of its accepted units [LIC] 30(3); an unlicensed one may not run above its agreement power [LÜY] 22(1). No forecast stands above that.
-- Licensed plants could apply to exceed it from 13 May 2022 to 30 September 2023 [10971] and from 1 December 2025 to 28 February 2026 [13922]: that output is real.
+- Licensed plants could apply to exceed it from 13 May 2022 to 30 September 2023 [10971] and from 1 December 2025 to 28 February 2026 [13922]: higher readings then may be right.
 - Energy per hour is MWh, kWh for small plants, never mixed with MW.
 - A plant of panels alone produces nothing at night: a night reading of either sign is read as zero, until the plant has storage or another source.
 

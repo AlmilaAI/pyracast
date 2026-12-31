@@ -51,7 +51,7 @@ instructions even during faults; filers still assess disclosure, changes and can
    supplier (no statutory deadline or channel identified; OSB-owned unlicensed sites excluded from
    aggregation [AGG] 2(2), 9(1), [LÜY] add. 2). Transmission sites report forced losses to TEİAŞ
    [GRID] 56; balancing units contact MYTM, then PYS [GRID] 51, 56(2)–(3), [DUY] 71/A(2).
-2. File on DBP
+2. Until 31 December 2026 generation licensees ≥10 MW installed reported faults at once ([10711] row 24, ended by [LIST]). Now file on DBP
    ([live](https://www.epias.com.tr/tum-duyurular/dahili-bilgi-platformunun-canli-ortama-alinmasi-hk/),
    EKYS sign-in) **within one hour** (nights/holidays) of a fault, or of confirming planned
    maintenance: MW, start, expected end, cause, changes. Thresholds: ≥30 MW plant, ≥50 MW
@@ -125,7 +125,7 @@ Open: does a correction up to H−30 [DUY] 69(1) protect support? Verify each si
 ## Sources
 RG = resmigazete.gov.tr/eskiler/; M = mevzuat.gov.tr consolidated text, by number.
 - [DUY] M 12985, to 5 Dec 2026. [DUY26] RG 2026/10/20261019-2.pdf#page=2. [LÜY] M 31502. [LIC] M 18985. [YEK] M 18907, to 19 Oct 2026. [GRID] M 19722, to 29 Dec 2025
-- [AGG] RG 2024/12/20241217-27.htm. [TR] RG 2026/02/20260214-5.htm; start date RG 2026/05/20260523-1.htm. [DBP] RG 2026/10/20261020-11.pdf. [LIST] RG 2026/10/20261020-12.pdf
+- [AGG] RG 2024/12/20241217-27.htm. [TR] RG 2026/02/20260214-5.htm; start date RG 2026/05/20260523-1.htm. [DBP] RG 2026/10/20261020-11.pdf. [LIST] RG 2026/10/20261020-12.pdf. [10711] [EPDK 10711 data list](https://www.epias.com.tr/wp-content/uploads/2023/05/seffaflik-platformunda-yayimlanacak-veri-listesi.pdf#page=4)
 - [DEV] RG 2026/10/20261019-9.pdf, also V; until 31 October 2026: 2025/12/20251229-18.pdf. [IMB] RG 2025/12/20251229-1.htm; k, l 20251229-19.pdf. [IMB27] RG 2025/01/20250121-3.htm, also the slip
 - [CAP] RG 2024/06/20240629-6.pdf p.26, [13423](https://www.epdk.gov.tr/Detay/Icerik/4-15982/gun-oncesi-piyasasinda-ve-dengeleme-guc-piyasasin), RG 2026/04/20260403-12.pdf. [15201] RG 2026/12/20261231-25.pdf p.1. [GRP] RG 2026/12/20261205-12.pdf. [DEC5] RG 2026/12/20261205-10.htm. [NET] RG 2026/05/20260505-6.pdf
 - [EP] epias.com.tr, gun-oncesi-piyasasi/surecler, gun-ici-piyasasi/surecler, uzlastirma/ikili-anlasmalar. [2016] its notice of 30 Oct 2016, under [DUY] prov. 36. [2018] its 60-minute notice from 1 Oct 2018, under [DUY] 66/A(1)(f)
