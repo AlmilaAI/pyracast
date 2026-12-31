@@ -77,6 +77,8 @@ class SlotAssessment:
     current_incident_ids: tuple[int, ...] = ()
     # When a person last corrected production or the meter point, whatever else is stale.
     corrected_at: datetime | None = None
+    # Its outages are others now, and it still shows on the present meter point.
+    shown_with_other_outages: bool = False
     source_version: str = ""
     # Calculations of another version stand on the day, shown or not.
     has_other_rows: bool = False
@@ -491,6 +493,7 @@ def _classify_sources(
             sha256(canonical_json(identity).encode()).hexdigest(),
             current,
             corrected_at,
+            previous != current and row.measurement_basis == corrections.measurement_basis,
             source_version=row.version,
         )
     return results

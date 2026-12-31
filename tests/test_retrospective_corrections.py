@@ -164,15 +164,34 @@ def test_only_estimates_that_learnt_from_the_corrected_day_are_renewed(site: Mor
     assert planned_days(site) == [LAST]
 
 
-def test_withdrawn_production_renews_the_estimates(site: Morning) -> None:
-    production_arrives(site, first=PRODUCTION_FROM - STEP, last=PRODUCTION_FROM)
-    filled(site)
-    for row in readings(site, PRODUCTION_FROM):
+def withdraw(site: Morning, day: date) -> None:
+    for row in readings(site, day):
         ProductionObservation.objects.filter(pk=row.pk).update(is_current=False)
         row.pk, row.supersedes_id, row.is_reverted = None, row.pk, True
         row.save(force_insert=True)
+
+
+def test_withdrawn_production_renews_the_estimates(site: Morning) -> None:
+    production_arrives(site, first=PRODUCTION_FROM - STEP, last=PRODUCTION_FROM)
+    filled(site)
+    withdraw(site, PRODUCTION_FROM)
     site.now += HOUR
     assert planned_days(site) == QUALIFYING
+
+
+def test_an_outage_edit_renews_estimates_that_a_correction_left_with_a_short_record(
+    site: Morning,
+) -> None:
+    filled(site)
+    for offset in range(20):
+        withdraw(site, PRODUCTION_FROM + offset * STEP)
+    site.now += HOUR
+    plans_nothing(site)
+    starts_at = local_day_bounds(PRODUCTION_FROM + 30 * STEP, site.system.region.timezone)[0]
+    incident(site.system, site.plant, starts_at, starts_at + HOUR)
+    assert planned_days(site) == QUALIFYING
+    assert {outcome for _, outcome, _ in deliver(site)} == {"replaced"}
+    plans_nothing(site)
 
 
 def test_a_file_sent_again_and_market_readings_renew_nothing(site: Morning) -> None:
@@ -359,13 +378,15 @@ def test_estimates_follow_a_corrected_meter_point_once_its_production_is_in(
     plans_nothing(site)
 
 
-def test_a_capacity_edit_beside_a_corrected_meter_point_waits_for_its_production(
+def test_edits_beside_a_corrected_meter_point_wait_for_its_production(
     site: Morning,
 ) -> None:
     inverters_at_the_export_limit(site)
     filled(site)
     correct_meter_point(site)
     count_stations(site.plant, site.system.admin, site.now, 30)
+    starts_at = local_day_bounds(PRODUCTION_FROM + STEP, site.system.region.timezone)[0]
+    incident(site.system, site.plant, starts_at, starts_at + HOUR)
     plans_nothing(site)
     site.now += HOUR
     plans_nothing(site)
