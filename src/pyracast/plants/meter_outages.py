@@ -4,10 +4,10 @@ from datetime import UTC, datetime, timedelta
 from typing import cast
 from zoneinfo import ZoneInfo
 
-from pyracast.plants.capacity import Row, capacity_rows, in_force, latest_capacity
-from pyracast.plants.incident_policy import IncidentEvidence
+from pyracast.plants.capacity import capacity_rows, latest_capacity
+from pyracast.plants.incident_policy import IncidentEvidence, producing_line
 from pyracast.plants.models import PlantCapacity
-from pyracast.plants.standing import produced
+from pyracast.plants.standing import ProducingLine
 
 _HOUR = timedelta(hours=1)
 
@@ -19,7 +19,7 @@ class MeterOutages:
     """The outages of a plant and what tells whether a planned stop among them took place."""
 
     incidents: tuple[IncidentEvidence, ...]
-    capacity: tuple[Row, ...]
+    line: ProducingLine
     zone: ZoneInfo
 
     def answered_by(
@@ -64,7 +64,7 @@ class MeterOutages:
         still_from = start = plan.starts_at.astimezone(UTC)
         while start < plan_end:
             end = min(self._next_hour(start), plan_end)
-            if self._produced(_energy(near, start, end) / ((end - start) / _HOUR), start):
+            if self.line.produced(_energy(near, start, end) / ((end - start) / _HOUR), start):
                 if still_from < start:
                     yield replace(plan, starts_at=still_from, ends_at=start)
                 still_from = end
@@ -81,12 +81,8 @@ class MeterOutages:
     def _next_hour(self, moment: datetime) -> datetime:
         return self._hour_start(moment) + _HOUR
 
-    def _produced(self, mean_power_mw: float, moment: datetime) -> bool:
-        installed = in_force(self.capacity, moment.astimezone(self.zone).date())
-        return produced(mean_power_mw, installed)
 
-
-NO_OUTAGES = MeterOutages((), (), ZoneInfo("UTC"))
+NO_OUTAGES = MeterOutages((), ProducingLine(()), ZoneInfo("UTC"))
 
 
 def _energy(readings: Sequence[Reading], start: datetime, end: datetime) -> float:
@@ -103,13 +99,16 @@ def meter_outages(
     known_at: datetime,
     zone: str,
     *,
+    losses: Iterable[IncidentEvidence] | None = None,
     capacity: PlantCapacity | None = None,
 ) -> MeterOutages:
-    """A given capacity list, such as the corrected one of a replay, replaces the one known then."""
-    if not any(row.planned for row in incidents):
-        capacity = None
-    elif capacity is None:
-        capacity = latest_capacity(plant_id, as_of=known_at)
-    return MeterOutages(
-        tuple(incidents), capacity_rows(capacity) if capacity is not None else (), ZoneInfo(zone)
-    )
+    """`losses` stand for the partial ones among `incidents` where those leave some out. A given
+    capacity list, such as the corrected one of a replay, replaces the one known then."""
+    line = NO_OUTAGES.line
+    if any(row.planned for row in incidents) and (
+        capacity := capacity or latest_capacity(plant_id, as_of=known_at)
+    ):
+        line = producing_line(
+            capacity_rows(capacity), incidents if losses is None else losses, zone
+        )
+    return MeterOutages(tuple(incidents), line, ZoneInfo(zone))

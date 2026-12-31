@@ -49,6 +49,7 @@ from tests.support.forecast_replay import (
     without_reconcile_time_budget,
 )
 from tests.support.method_issues import LIVE_SLOT, capacity_of, enrol_capacity
+from tests.support.outage_records import record_outage
 from tests.support.production_changes import edit, write
 from tests.support.stop_questions import DAY, LIT, RUNNING, StandingPlant, asked_stop
 
@@ -317,6 +318,23 @@ def test_the_zeros_of_a_running_plant_teach_nothing_until_it_is_measured_again(
         (day, hour) for day in (MONDAY, TUESDAY, WEDNESDAY) for hour in LIT
     ]
     assert [row.pk for row in site.questions()] == [card.pk]
+
+
+def test_the_rest_of_a_plant_with_a_loss_shows_that_it_is_measured_again(
+    site: StandingPlant,
+) -> None:
+    # 0.7 MW of a plant of 100 MW with a tenth of its panels in service.
+    record_outage(
+        site.system, site.plant, site.at(MONDAY, 0), None, "reduced_capacity", panels_mw=13
+    )
+    site.measure(MONDAY, LIT)
+    site.judge()
+    [card] = site.questions()
+    site.review(card, RUNNING)
+    site.clock(site.at(WEDNESDAY, 3))
+    # The hours that nobody has judged yet show it as well.
+    write(site.system, site.plant, [edit(site.at(TUESDAY, hour), 0.7) for hour in LIT])
+    assert unlearnt(site, MONDAY, TUESDAY) == hours(MONDAY, *LIT)
 
 
 def test_an_answer_taken_back_asks_again_and_the_zeros_count(site: StandingPlant) -> None:

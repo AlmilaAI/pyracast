@@ -4,6 +4,9 @@ from typing import Protocol
 from pyracast.incidents.evidence import (
     IncidentEvidence as IncidentEvidence,
 )
+from pyracast.incidents.evidence import (
+    producing_line as producing_line,
+)
 
 
 class _WithGridLimit(Protocol):

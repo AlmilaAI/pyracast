@@ -50,7 +50,7 @@ from pyracast.incidents.open_losses import (
     return_is_awaited,
 )
 from pyracast.incidents.price_calls import PriceCall, hours_people_decided, price_calls_of
-from pyracast.incidents.stop_decisions import whole_plant_record_changed
+from pyracast.incidents.stop_decisions import outage_record_changed
 from pyracast.local_time import local_day_bounds
 from pyracast.plants.capacity import (
     BEFORE_PRODUCTION,
@@ -389,8 +389,8 @@ def _write(
             plant.forecast_updates_dirty_since = now
         if wake and actor is not None:
             request_forward_forecast_update(plant.pk)
-    if forecast_changed and effects.intersection((*WHOLE_PLANT_EFFECTS, OutageEffect.GRID_LIMIT)):
-        whole_plant_record_changed(plant.pk, min(starts), now)
+    if forecast_changed:
+        outage_record_changed(plant.pk, min(starts), now)
     return row
 
 

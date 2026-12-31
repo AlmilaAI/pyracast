@@ -18,8 +18,7 @@ from pyracast.incidents.capacity_timeline import (
     capacity_timeline,
     in_force,
 )
-from pyracast.incidents.evidence import IncidentEvidence
-from pyracast.incidents.models import PARTIAL_EFFECTS
+from pyracast.incidents.evidence import partial_outages as partial_outages
 from pyracast.local_time import local_day_bounds
 from pyracast.plants.capacity import Row, covering, local_day
 from pyracast.plants.display_units import DisplayUnits, display_units_for
@@ -29,20 +28,6 @@ if TYPE_CHECKING:
     from django_stubs_ext import StrOrPromise
 
 WHOLE_HOUR = gettext_lazy("Choose a whole hour.")
-
-
-def partial_outages(evidence: Iterable[IncidentEvidence]) -> tuple[PartialOutage, ...]:
-    return tuple(
-        PartialOutage(
-            row.starts_at,
-            row.ends_at,
-            frozenset(row.stations_out),
-            row.available_dc_mw,
-            grid_limit_mw=row.grid_limit_mw,
-        )
-        for row in evidence
-        if row.cancelled_at is None and row.effect in PARTIAL_EFFECTS
-    )
 
 
 def _first_of_each_run(facts: Iterable[DatedFacts]) -> tuple[DatedFacts, ...]:

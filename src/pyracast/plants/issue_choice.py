@@ -314,7 +314,9 @@ def past_days(
     if snapshot is None and found.has_incidents:
         snapshot = known_by_day(plant, days, plans.known_by, production)
     overlays, known = snapshot or ({}, KnownOutages())
-    production = without_false_zeros(plant, production, found.false_zeros, overlays)
+    production = without_false_zeros(
+        plant, production, found.false_zeros, overlays, known.losses or ()
+    )
     plan_hours = plans.hours(days)
 
     past: dict[date, PastDay] = {}

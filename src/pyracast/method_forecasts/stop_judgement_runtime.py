@@ -24,6 +24,7 @@ from pyracast.background.failures import log_failure, queue_full
 from pyracast.epias import TIMEZONE
 from pyracast.hosted_weather.points import rounded_point
 from pyracast.hosted_weather.satellite_light import LightHours, light_days, light_hours
+from pyracast.incidents.evidence import producing_line, select_incidents
 from pyracast.incidents.stop_decisions import (
     DAY,
     PlantReadings,
@@ -47,7 +48,6 @@ from pyracast.plants.models import (
     ProductionObservation,
     active_plant,
 )
-from pyracast.plants.standing import produced
 from pyracast.solar import daylight_window, sun_degrees
 
 from .runtime import lock_plant_for_forecast
@@ -283,6 +283,15 @@ def _plant_readings(
     known = [(row.starts_at, row.ends_at) for row in measured.selection.effective]
     known += [(head.starts_at, head.ends_at) for head in measured.heads if head.is_reverted]
     installations = capacity_rows(capacity)
+    recorded = select_incidents(claim.plant.pk, claim.start_of(days[0]), now, now)
+    line = producing_line(installations, recorded, claim.configuration.timezone)
+
+    def output(measured_mwh: float | None, start: datetime, end: datetime) -> Output:
+        if measured_mwh is None:
+            return Output.MISSING
+        ran = line.produced(measured_mwh / ((end - start) / HOUR), start)
+        return Output.PRODUCING if ran else Output.STANDING
+
     readings: list[Reading] = []
     energy: dict[datetime, tuple[float, float]] = {}
     shared: set[date] = set()
@@ -296,7 +305,7 @@ def _plant_readings(
                 start,
                 end,
                 day,
-                _output(measured_mwh, (end - start) / HOUR, installed),
+                output(measured_mwh, start, end) if installed else Output.MISSING,
                 _light_over(light, start, end),
                 sun_degrees(
                     claim.configuration.latitude,
@@ -322,12 +331,6 @@ def _slots(
         if row is not None and row.starts_at == start:
             yield start, row.ends_at, row
             start = row.ends_at
-
-
-def _output(energy_mwh: float | None, hours: float, installed: Row | None) -> Output:
-    if energy_mwh is None or installed is None:
-        return Output.MISSING
-    return Output.PRODUCING if produced(energy_mwh / hours, installed) else Output.STANDING
 
 
 def _light_over(light: LightHours, start: datetime, end: datetime) -> tuple[float | None, ...]:

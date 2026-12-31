@@ -10,7 +10,7 @@ limits. See [full-stops.md](full-stops.md) for unrecorded full-stop detection.
   and platform notices.
 - `src/pyracast/incidents/acknowledgements.py`, `acknowledgements_api.py` — desk receipt
   confirmations (`IncidentAcknowledgement`, `acknowledge_incident`).
-- `src/pyracast/plants/standing.py` — production-presence threshold (`produced`) used by
+- `src/pyracast/plants/standing.py` — production-presence threshold (`ProducingLine`) used by
   outage and stop rules.
 - `src/pyracast/method_forecasts/open_stop_runtime.py`, `forecast_update_impact.py`,
   `outage_impact.py` — meter end/reopen moves and forecast-impact estimation.

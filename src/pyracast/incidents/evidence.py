@@ -8,6 +8,7 @@ from django.contrib.postgres.expressions import ArraySubquery
 from django.db.models import Exists, F, OuterRef, Q, QuerySet, Subquery
 from django.db.models.functions import JSONObject
 
+from pyracast.incidents.capacity_timeline import PartialOutage, capacity_timeline
 from pyracast.incidents.models import (
     PARTIAL_EFFECTS,
     UNPROVEN_VERDICTS,
@@ -18,6 +19,8 @@ from pyracast.incidents.models import (
     StopVerdict,
 )
 from pyracast.outage_engine.stops import Span
+from pyracast.plants.capacity import Row
+from pyracast.plants.standing import ProducingLine, producing_limit_mw
 from pyracast.stored_data import DamagedStoredDataError, decoding
 
 # In the snapshot of a revision: why the system expects this stop, see `price_calls`.
@@ -84,6 +87,37 @@ class IncidentEvidence:
 
     def overlaps(self, start: datetime, end: datetime) -> bool:
         return self.starts_at < end and (self.ends_at is None or self.ends_at > start)
+
+
+def partial_outages(evidence: Iterable[IncidentEvidence]) -> tuple[PartialOutage, ...]:
+    return tuple(
+        PartialOutage(
+            row.starts_at,
+            row.ends_at,
+            frozenset(row.stations_out),
+            row.available_dc_mw,
+            grid_limit_mw=row.grid_limit_mw,
+        )
+        for row in evidence
+        if row.cancelled_at is None and row.effect in PARTIAL_EFFECTS
+    )
+
+
+def producing_line(
+    rows: Sequence[Row], evidence: Iterable[IncidentEvidence], zone: str
+) -> ProducingLine:
+    """The line by what the recorded losses of stations and panels left in service."""
+    if not rows:
+        return ProducingLine(())
+    return ProducingLine(
+        tuple(
+            (
+                period.starts_at,
+                producing_limit_mw(period.capacity.row, 1 - period.capacity.share_out),
+            )
+            for period in capacity_timeline(rows, partial_outages(evidence), zone).periods
+        )
+    )
 
 
 def decode_instant(value: object) -> datetime:
