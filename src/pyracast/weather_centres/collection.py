@@ -63,7 +63,7 @@ from pyracast.stored_data import DamagedStoredDataError, decoding
 from pyracast.update_clock import in_morning_protection, morning_of
 
 from . import point_history
-from .archive import first_weathernext_day
+from .archive import days_beyond_a_year, first_weathernext_day
 from .boxes import cut_box, cut_renewal
 from .damaged_runs import EMPTIED, filled_again
 from .models import CentreRun, CentreRunState, Gap, WeatherNextBox, WeatherNextRenewal
@@ -373,7 +373,7 @@ def _old(run: Run, now: datetime) -> bool:
 def _wanted(now: datetime, in_time: Collection[Run], history: bool = True) -> Iterator[Run]:
     """The runs that a forecast could read, newest day first."""
     newest = now.astimezone(UTC).date() + 2 * DAY
-    for back in range((HISTORY_DAYS if history else 0) + 2):
+    for back in range((HISTORY_DAYS + days_beyond_a_year(now) if history else 0) + 2):
         day = newest - back * DAY
         morning = morning_run(day)
         yield morning
@@ -797,11 +797,10 @@ def _due_runs_with_mode(
         return []
     today = now.astimezone(UTC).date()
     tomorrow = today + DAY
-    first = (
-        today - (max(HISTORY_DAYS, point_history.HISTORY_DAYS) - 1) * DAY
-        if demand.history
-        else today
-    )
+    first = today
+    if demand.history:
+        days = max(HISTORY_DAYS, point_history.HISTORY_DAYS) + days_beyond_a_year(now)
+        first = today - (days - 1) * DAY
     since = datetime.combine(first - 2 * DAY, time(), UTC)
     boxes, states = load_boxes_and_states(since, now, now.astimezone(TIMEZONE).date())
     on_record, point_rows, earlier = _load_centre_runs(

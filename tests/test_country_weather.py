@@ -68,6 +68,7 @@ from tests.support.ecmwf_files import (
     temperature,
     wind,
 )
+from tests.support.past_start import moved_to
 from tests.support.retrospective import past_day_unit, retrospective_plant
 
 JUNE = datetime(2026, 6, 20, 18, tzinfo=UTC)
@@ -253,6 +254,7 @@ def _sent(now: datetime = NOW, pause: timedelta | None = timedelta()) -> list[Ru
     return sent
 
 
+@pytest.mark.django_db
 def test_only_runs_that_the_store_will_soon_have_lost_are_wanted() -> None:
     wanted = wanted_runs(NOW)
     last = (NOW - COPY_AFTER).replace(hour=0)
@@ -267,7 +269,12 @@ def test_only_runs_that_the_store_will_soon_have_lost_are_wanted() -> None:
     # The provider's archive of named runs begins on 2 April.
     assert wanted[-1] == Run(Source.AIFS, datetime(2026, 4, 2, tzinfo=UTC))
     assert len(wanted) == len(set(wanted)) == 4 * ((last - wanted[-1].starts_at).days + 1)
+    # Later the first past day decides, and a year where that is shorter.
     later = datetime(2027, 12, 23, 12, tzinfo=UTC)
+    assert wanted_runs(later)[-1] == wanted[-1]
+    moved_to(date(2026, 11, 1))
+    assert wanted_runs(later)[-1].starts_at == datetime(2026, 8, 29, tzinfo=UTC)
+    moved_to(date(2027, 11, 1))
     assert wanted_runs(later)[-1].starts_at == datetime(2026, 12, 21, tzinfo=UTC)
 
 
@@ -592,7 +599,10 @@ def test_the_last_run_that_the_archive_lacks_alarms_as_long_as_it_is_wanted(
         _reads_next(at, now)
     assert CountryRun.objects.get(starts_at=last.starts_at).failures == 0
     assert alarm_count(OLDER_WEATHER_UNREAD, now + 3 * DAY) == 1
-    # A year of history reaches its day until 3 April 2027.
+    # The learning for the first past day reads it, whatever the year.
+    assert alarm_count(OLDER_WEATHER_UNREAD, datetime(2028, 4, 4, 12, tzinfo=UTC)) == 1
+    # For a later one a year of history reaches its day until 3 April 2027.
+    moved_to(date(2026, 8, 1))
     assert alarm_count(OLDER_WEATHER_UNREAD, datetime(2027, 4, 3, 12, tzinfo=UTC)) == 1
     assert alarm_count(OLDER_WEATHER_UNREAD, datetime(2027, 4, 4, 12, tzinfo=UTC)) == 0
     # Another worker kept it while the message was on its way.
@@ -610,8 +620,11 @@ def test_an_archived_run_that_is_held_is_neither_asked_for_nor_replaced(
     assert len(runs) == (date(2026, 8, 28) - FIRST_ARCHIVED_DAY).days + 1
     _hold(*runs[1:])
     assert missing_archived_runs(NOW) == runs[:1]
-    # The past of a point goes back a year.
-    assert missing_archived_runs(datetime(2027, 8, 28, tzinfo=UTC)) == []
+    # The past of a point goes back a year, and as far as the first past day needs.
+    later = datetime(2027, 8, 28, tzinfo=UTC)
+    assert missing_archived_runs(later) == runs[:1]
+    moved_to(date(2027, 8, 1))
+    assert missing_archived_runs(later) == []
 
     CountryRun.objects.create(
         source=Source.WEATHERNEXT, starts_at=runs[0].starts_at, next_ask_at=NOW

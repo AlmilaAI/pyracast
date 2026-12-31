@@ -5,6 +5,8 @@ from datetime import UTC, date, datetime
 
 from django.conf import settings
 
+from pyracast.plants.past_start import back_to_learning
+
 from .models import WeatherNextBox
 from .runs import (
     DAY,
@@ -17,10 +19,17 @@ from .runs import (
 )
 
 
+def days_beyond_a_year(now: datetime) -> int:
+    """How far the learning of the first past day reaches back before a year of history."""
+    year = now.astimezone(UTC).date() - (HISTORY_DAYS - 1) * DAY
+    return (year - back_to_learning(year)).days
+
+
 def archived_runs(now: datetime) -> list[Run]:
-    """The dawn runs, newest first, of the days that a year of history still reaches."""
+    """The dawn runs, newest first, of the days that history still reaches."""
     last = WEATHERNEXT_LIVE_FROM.date()
-    first = max(FIRST_ARCHIVED_DAY, now.astimezone(UTC).date() - (HISTORY_DAYS - 1) * DAY)
+    days = HISTORY_DAYS + days_beyond_a_year(now)
+    first = max(FIRST_ARCHIVED_DAY, now.astimezone(UTC).date() - (days - 1) * DAY)
     return [weathernext_runs(last - back * DAY)[0] for back in range((last - first).days + 1)]
 
 

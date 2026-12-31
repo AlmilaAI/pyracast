@@ -72,6 +72,7 @@ from pyracast.weather_centres.state import DISPATCH_COOL, claim_dispatch
 from pyracast.weather_centres.values import MISSING_LIGHT, packed
 from tests.support.centre_weather import keep, stored_run
 from tests.support.method_issues import open_point_feed
+from tests.support.past_start import moved_to
 from tests.support.plant_operations import make_plant, replace_capacity_rows
 from tests.support.retrospective import retrospective_plant
 from tests.support.weather_centres import deliver, live_plant
@@ -1090,6 +1091,32 @@ def test_a_live_run_that_finds_the_worker_busy_is_sent_again_at_once(
     assert collection.dispatch_centre_run(actor, now=NOW) == 1
 
     assert {call.args for call in actor.send.call_args_list} == {(live.job,)}
+
+
+def test_weather_is_read_from_where_the_learning_of_the_first_past_day_begins(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    approve(A)
+    for module in (point_history, collection):
+        monkeypatch.setattr(module, "HISTORY_DAYS", 365)
+    late = datetime(2027, 12, 8, 12, tzinfo=UTC)
+
+    def first_days() -> set[date]:
+        due = _due(late)
+        return {
+            min(run.day for run in due if run.source == source)
+            for source in (Source.ENSEMBLE, Source.MET_OFFICE, Source.CLOUD_LAYERS)
+        }
+
+    first = date(2026, 2, 1)
+    assert first_days() == {first}
+    for run in (ensemble_run(first), morning_run(first), cloud_run(first)):
+        stored_run(Site(*A, 0), run, 1.0).save()
+    assert first_days() == {first + ONE_DAY}
+    moved_to(date(2026, 10, 1))
+    assert first_days() == {date(2026, 8, 1)}
+    moved_to(date(2027, 11, 1))
+    assert first_days() == {date(2026, 12, 9)}
 
 
 def test_history_turn_ends_when_the_paid_read_no_longer_fits(

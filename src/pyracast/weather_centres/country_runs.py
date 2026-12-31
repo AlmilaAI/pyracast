@@ -27,7 +27,7 @@ from pyracast.openmeteo.public_store.objects import unreadable
 from pyracast.openmeteo.series import Model, Point
 from pyracast.update_clock import QUIET_BEFORE, past_days_rest
 
-from .archive import archived_runs, missing_archived_runs
+from .archive import archived_runs, days_beyond_a_year, missing_archived_runs
 from .collection import only_reading
 from .country import COUNTRY_ROADS, COUNTRY_SOURCES, in_country, steps_around
 from .models import CountryRun, WeatherNextBox
@@ -60,7 +60,9 @@ def wanted_runs(now: datetime) -> list[Run]:
     last = (now - COPY_AFTER).astimezone(UTC).date()
     first = max(
         SINGLE_RUNS_FROM.date(),
-        now.astimezone(UTC).date() - HISTORY_DAYS * DAY - NAMED_RUN_LOOKBACK,
+        now.astimezone(UTC).date()
+        - (HISTORY_DAYS + days_beyond_a_year(now)) * DAY
+        - NAMED_RUN_LOOKBACK,
     )
     return [
         Run(source, datetime.combine(last - back * DAY, time(cycle), UTC))

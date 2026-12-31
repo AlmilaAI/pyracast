@@ -1,8 +1,8 @@
 # Country copy of older runs
 
-Open-Meteo's public store drops a run after `STORE_HISTORY_DAYS`; a new plant needs a year of
-them. ECMWF's own files stay public, so production keeps their 00 and 18 UTC IFS and AIFS runs
-for all of Türkiye. The same filler keeps WeatherNext's dawn runs from `FIRST_ARCHIVED_DAY` until
+Open-Meteo's public store drops a run after `STORE_HISTORY_DAYS`; a plant needs a year of them, or
+more (`days_beyond_a_year`). ECMWF's own files stay public, so production keeps their 00 and 18 UTC
+IFS and AIFS runs for all of Türkiye. The same filler keeps WeatherNext's dawn runs from `FIRST_ARCHIVED_DAY` until
 its first live one.
 
 ## Where

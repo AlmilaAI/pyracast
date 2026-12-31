@@ -12,7 +12,7 @@ from django.db.models.fields.json import KeyTextTransform
 
 from pyracast.update_clock import morning_of
 
-from .archive import first_weathernext_day
+from .archive import days_beyond_a_year, first_weathernext_day
 from .damaged_runs import EMPTIED
 from .models import CentreRun
 from .reading.weathernext_files import box_cell
@@ -78,11 +78,12 @@ def collected_points(
     now: datetime, *, day: date | None = None
 ) -> tuple[dict[Run, Coverage], dict[Run, Coverage]]:
     """The usual forecast day and the earlier one must not fill each other's gaps."""
-    first = now.astimezone(UTC).date() - (HISTORY_DAYS - 1) * DAY
     base = CentreRun.objects.filter(~EMPTIED, source__in=POINT_SOURCES)
     if day is not None:
         base = base.filter(day=day)
     else:
+        days = HISTORY_DAYS + days_beyond_a_year(now)
+        first = now.astimezone(UTC).date() - (days - 1) * DAY
         base = base.filter(~FOR_TODAY | Q(day__gte=morning_of(now).date()), day__gte=first)
     rows = base.annotate(
         in_time=CAME_IN_TIME, raw_points=KeyTextTransform("points", "layout")
@@ -144,7 +145,7 @@ def past_work(
         )
     if not points:
         return
-    for back in range(HISTORY_DAYS):
+    for back in range(HISTORY_DAYS + days_beyond_a_year(now)):
         yield from work_on_day(
             today - back * DAY, points, inside, held, boxes=boxes, first_weathernext=first
         )
