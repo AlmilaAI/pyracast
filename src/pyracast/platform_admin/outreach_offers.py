@@ -254,6 +254,8 @@ def offer_page(request: HttpRequest, mail_id: int, *, site: PlatformAdminSite) -
             form.cleaned_data["open_until"],
             form.ended(),
             refused_ids=form.refused_ids(),
+            refused_by=form.refusal_source(),
+            refused_at=form.cleaned_data["refused_at"],
         )
         messages.success(request, _("Saved."))
         return redirect("admin:workspace_email_offer_answer", mail_id=mail.pk)

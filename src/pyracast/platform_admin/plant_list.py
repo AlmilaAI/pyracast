@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from collections.abc import Callable, Collection, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import date, datetime
 from typing import TYPE_CHECKING, Any, TypedDict
@@ -17,6 +17,7 @@ from pyracast.db import read_snapshot
 from pyracast.metering.code_state import reviewed_market_code
 from pyracast.metering.models import EpiasConnection, EpiasConnectionRevision, PlantCodeProposal
 from pyracast.method_forecasts.scheduler import missing_tomorrow_reference
+from pyracast.method_forecasts.settled_terms import READ_IN_SETTLED_TERMS
 from pyracast.orchestration.delivery_health import DISPATCH_LAG, Scope, Window, listed
 from pyracast.orchestration.waiting_steps import (
     CHECK_KEY,
@@ -312,19 +313,30 @@ def _clock_reasons(now: datetime) -> dict[int, tuple[str, ...]]:
     reasons: dict[int, tuple[str, ...]] = {}
     for region, connection, rt, settlement, start, pins in connections:
         pin = pins and pins["clock"]
-        if not pin or not pin.get("since") or not start or not settlement:
+        if not pin or pin.get("fallback") or not start or not settlement:
             continue
         if (pin["connection"], pin["period"], pin["rt"], pin["settlement"]) == (
             connection,
             start,
             rt,
             settlement,
-        ):
-            reasons[region] = (
-                _("Provisional readings excluded since %(day)s.")
-                % {"day": date_format(date.fromisoformat(pin["since"]), "j M Y")},
-            )
+        ) and (found := tuple(_clock_effects(pin))):
+            reasons[region] = found
     return reasons
+
+
+def _clock_effects(pin: Mapping[str, Any]) -> Iterator[str]:
+    if since := pin.get("since"):
+        yield _("Provisional readings excluded since %(day)s.") % {
+            "day": date_format(date.fromisoformat(since), "j M Y")
+        }
+    treatments = (pin.get("days") or {}).values()
+    if days := sum(treatment in READ_IN_SETTLED_TERMS for treatment in treatments):
+        yield ngettext(
+            "Provisional readings of %(days)s day read in settled terms.",
+            "Provisional readings of %(days)s days read in settled terms.",
+            days,
+        ) % {"days": days}
 
 
 def _listed_plants(issue: str, now: datetime) -> ListedPlants | None:

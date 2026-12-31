@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, time, timedelta
 
 from django.db import close_old_connections
-from django.db.models import Max, QuerySet
+from django.db.models import DateTimeField, Max, QuerySet, SmallIntegerField, Value
 from django.utils import timezone
 from dramatiq import Actor
 
@@ -32,14 +32,7 @@ from .country import COUNTRY_ROADS, COUNTRY_SOURCES, in_country, steps_around
 from .models import CountryRun, WeatherNextBox
 from .reading.child import MOST_SECONDS, ReadRun, read_apart
 from .reading.weathernext_files import BOX_SHAPE
-from .runs import (
-    DAY,
-    HISTORY_DAYS,
-    HOSTED_MODELS,
-    Road,
-    Run,
-    Source,
-)
+from .runs import DAY, HISTORY_DAYS, HOSTED_MODELS, Road, Run, Source
 from .values import ValuesError, digest, unpacked
 
 logger = logging.getLogger(__name__)
@@ -53,7 +46,7 @@ _SOURCES = {HOSTED_MODELS[source]: source for source in COUNTRY_SOURCES}
 # An archived WeatherNext run holds the one place for reading up to a minute, so it stays clear of
 # the hours in which a live run may still change a plan: 08:20 to 15:30 in Istanbul.
 _PLANS_FROM_UTC, _PLANS_UNTIL_UTC = time(5, 20), time(12, 30)
-
+# How long to rest since the last run was read, or None while other work goes first.
 type Pause = Callable[[datetime, Source], timedelta | None]
 
 
@@ -94,26 +87,33 @@ def archive_kept(now: datetime) -> OlderRuns:
     return OlderRuns(wanted - len(missing_archived_runs(now)), wanted)
 
 
-def _next_run(now: datetime) -> Run | None:
-    """The archive is looked at only once no run of ECMWF is due."""
-    run = None if _resting(Source.IFS, now) else _first_due(wanted_runs(now), now)
-    if run is None and not _resting(Source.WEATHERNEXT, now):
-        run = _first_due(missing_archived_runs(now), now)
-    return run
-
-
-def _first_due(runs: list[Run], now: datetime) -> Run | None:
-    if not runs:
-        return None
-    asked = {
-        Run(Source(source), starts_at): next_ask_at
-        for source, starts_at, next_ask_at in CountryRun.objects.filter(
-            starts_at__gte=min(run.starts_at for run in runs)
-        ).values_list("source", "starts_at", "next_ask_at")
-    }
-    return next(
-        (run for run in runs if run not in asked or ((at := asked[run]) and at <= now)), None
+def _next_run(now: datetime, pause: Pause) -> Run | None:
+    """The run whose turn it is; none while one is on its way to a worker. WeatherNext's archive
+    goes first, and ECMWF's runs use the time in which it may not be read."""
+    wanted = wanted_runs(now)
+    columns = "source", "starts_at", "next_ask_at", "read_at"
+    # ECMWF's oldest run is older than the archive's.
+    since = wanted[-1].starts_at
+    never = Value(None, DateTimeField())
+    # A box counts as a run that is held.
+    boxes = WeatherNextBox.objects.filter(starts_at__gte=since).annotate(
+        source=Value(int(Source.WEATHERNEXT), SmallIntegerField()),
+        next_ask_at=never,
+        read_at=never,
     )
+    rows = CountryRun.objects.filter(starts_at__gte=since).values_list(*columns)
+    asked = {
+        Run(Source(source), starts_at): (due, read)
+        for source, starts_at, due, read in rows.union(boxes.values_list(*columns), all=True)
+    }
+    if any(due and due > now and read is None for due, read in asked.values()):
+        return None
+    last = max((read for _, read in asked.values() if read), default=None)
+    for runs in (archived_runs(now), wanted):
+        due_runs = (r for r in runs if r not in asked or ((due := asked[r][0]) and due <= now))
+        if (run := next(due_runs, None)) and _has_its_turn(run, last, now, pause):
+            return run
+    return None
 
 
 def _resting(source: Source, now: datetime) -> bool:
@@ -125,9 +125,14 @@ def _resting(source: Source, now: datetime) -> bool:
     return past_days_rest(now) or past_days_rest(now + QUIET_BEFORE)
 
 
+def _has_its_turn(run: Run, last: datetime | None, now: datetime, pause: Pause) -> bool:
+    if _resting(run.source, now) or (rest := pause(now, run.source)) is None:
+        return False
+    return last is None or now >= last + rest
+
+
 def dispatch_country_run(actor: Actor[[int], None], *, now: datetime, pause: Pause) -> int:
-    """Sends the next run to a worker. `pause` tells how long to rest since the last one, or None
-    while other work goes first. A failure stays here, as no forecast waits for these runs."""
+    """Sends the next run to a worker. A failure stays here, as no forecast waits for these runs."""
     try:
         return _dispatch(actor, now, pause)
     except Exception as error:
@@ -137,23 +142,24 @@ def dispatch_country_run(actor: Actor[[int], None], *, now: datetime, pause: Pau
 
 
 def _dispatch(actor: Actor[[int], None], now: datetime, pause: Pause) -> int:
-    if (run := _next_run(now)) is None or (rest := pause(now, run.source)) is None:
+    # The one question of a cycle in which the copy is whole.
+    if all(_resting(source, now) for source in (Source.IFS, Source.WEATHERNEXT)):
         return 0
-    last = CountryRun.objects.aggregate(at=Max("read_at"))["at"]
-    if (last is not None and now < last + rest) or queue_full(actor, logger):
+    if (run := _next_run(now, pause)) is None or queue_full(actor, logger):
         return 0
     CountryRun.objects.bulk_create(
         [CountryRun(source=run.source, starts_at=run.starts_at, next_ask_at=now)],
         ignore_conflicts=True,
     )
-    if (
-        not _missing(run)
+    # A worker may have written a longer wait since the choice.
+    reserved = (
+        _missing(run)
         .filter(next_ask_at__lte=now)
-        .update(next_ask_at=now + DISPATCH_RESERVATION)
-    ):
-        return 0
-    actor.send(run.job)
-    return 1
+        .update(next_ask_at=now + DISPATCH_RESERVATION, read_at=None)
+    )
+    if reserved:
+        actor.send(run.job)
+    return reserved
 
 
 def _missing(run: Run) -> QuerySet[CountryRun]:
@@ -164,18 +170,20 @@ def _missing(run: Run) -> QuerySet[CountryRun]:
 
 def deliver_country_run(job: int, *, pause: Pause) -> None:
     """Reads one run. What may go first is asked again here, as its message may have waited; a run
-    put off for that has not failed."""
+    put off for that has not failed. A second message for a run that failed does nothing."""
     run = Run.of_job(job)
     archived = run.source == Source.WEATHERNEXT
+    on_its_way = _missing(run).filter(read_at=None)
     with only_reading() as free:
         now = timezone.now()
         if archived and WeatherNextBox.objects.filter(starts_at=run.starts_at).exists():
             _missing(run).delete()
             return
-        if not _missing(run).exists():
+        if not on_its_way.exists():
             return
-        if not free or _resting(run.source, now) or pause(now, run.source) is None:
-            _missing(run).update(next_ask_at=now)
+        last = CountryRun.objects.aggregate(at=Max("read_at"))["at"]
+        if not free or not _has_its_turn(run, last, now, pause):
+            on_its_way.update(next_ask_at=now)
             return
         for road in (Road.GOOGLE,) if archived else COUNTRY_ROADS:
             try:
@@ -241,7 +249,8 @@ def _keep(run: Run, road: Road, answer: ReadRun) -> None:
 def _ask_later(run: Run) -> None:
     for row in _missing(run):
         wait = min(FIRST_RETRY * 4 ** min(row.failures, 6), LONGEST_RETRY)
-        _missing(run).update(failures=row.failures + 1, next_ask_at=timezone.now() + wait)
+        now = timezone.now()
+        _missing(run).update(failures=row.failures + 1, next_ask_at=now + wait, read_at=now)
 
 
 def _named(point: Point, items: Collection[HistoryItem]) -> dict[Run, HistoryItem]:

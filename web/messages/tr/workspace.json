@@ -1099,17 +1099,17 @@
         "address": "E-posta adresi"
     },
     "EmailRefusal": {
-        "question": "Tanıtım ve teklif e-postaları dursun mu?",
-        "stopped": "Bu e-postalar durdu",
-        "receivedTitle": "İsteğiniz alındı",
-        "unavailable": "Bu bağlantı çalışmıyor. E-postayı yanıtlayın, size bir daha yazmayalım.",
-        "noMoreTo": "{address} adresine bir daha yazmayız.",
-        "otherAddress": "Bu e-posta bana başka bir adresten geldi",
-        "enterOwnAddress": "Bu e-postanın geldiği kendi e-posta adresinizi yazın.",
+        "question": "Ticari e-posta almak istemiyor musunuz?",
+        "unavailable": "Bu bağlantı çalışmıyor. E-postayı yanıtlayın, bir daha yazmayalım.",
+        "noMoreTo": "{address} adresine tanıtım ve teklif e-postası göndermeyiz.",
+        "noMoreToChosen": "Seçtiğiniz adrese tanıtım ve teklif e-postası göndermeyiz.",
+        "noMoreToTyped": "Yazdığınız adrese tanıtım ve teklif e-postası göndermeyiz.",
+        "otherAddress": "Başka bir adresime geldi",
         "addressLabel": "E-posta adresiniz",
-        "receivedNote": "{address} bu e-postanın alıcıları arasındaysa artık tanıtım ve teklif e-postası göndermeyiz. Adresi yanlış yazdıysanız e-postayı yanıtlayabilirsiniz.",
-        "forecastGoesOn": "Tahmin e-postası alıyorsanız o sürer.",
-        "confirm": "Evet, dursun"
+        "stopped": "Tamam, <whole>{address}</whole> adresine artık ticari e-posta göndermeyeceğiz.",
+        "asked": "İsteğiniz: {day}",
+        "forecastGoesOn": "Tahmin, rapor ve hesap e-postalarınız sürer.",
+        "confirm": "Bir daha göndermeyin"
     },
     "DbpNotice": {
         "requiredPlant": "Bu kesintide yaklaşık {mw} MW devre dışı. 30 MW ve üzeri kayıplar, gecikmeksizin, ortaya çıktığı andan itibaren en geç 1 saat içinde Dahili Bilgi Platformu'na (DBP) girilir; değişirse veya biterse orada da gecikmeksizin güncellenir. Pyracast bu girişi yapmaz.",

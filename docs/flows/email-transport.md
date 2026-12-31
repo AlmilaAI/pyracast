@@ -46,8 +46,8 @@ Shared at-most-once rules live in [ARCHITECTURE.md](../ARCHITECTURE.md#backgroun
   recipients to draft; after the transmit marker, outreach ends sent or uncertain (never
   resent), returning to draft only on proof of definite non-delivery or a late refusal without
   recorded answer. Restores return planned outreach to draft except [offers](company-offers.md)
-  and leave outreach with a transmit marker uncertain. Refusals block company mail across all
-  companies without affecting forecast or account mail. Workspace screens, exports and support
+  and leave outreach with a transmit marker uncertain. [Refusals](commercial-message-register.md)
+  block company mail across all companies without affecting forecast or account mail. Workspace screens, exports and support
   visits hide outreach rows; deleting a workspace cascades contacts, notes and
   `WorkspaceCallRecord` (`call_records.py`); account erasure removes contacts and unsent mail
   while keeping sent mail.

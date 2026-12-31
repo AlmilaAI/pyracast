@@ -891,6 +891,10 @@ def test_production_weather_centre_addresses_are_pinned_https_hosts() -> None:
         (Source.CLOUD_LAYERS, Road.AWS): "openmeteo.s3.amazonaws.com",
         (Source.ICON, Road.DWD): "opendata.dwd.de",
         (Source.WEATHERNEXT, Road.GOOGLE): "wn.dynamical.org",
+        (Source.IFS, Road.GOOGLE): "storage.googleapis.com",
+        (Source.IFS, Road.AWS): "ecmwf-forecasts.s3.eu-central-1.amazonaws.com",
+        (Source.AIFS, Road.GOOGLE): "storage.googleapis.com",
+        (Source.AIFS, Road.AWS): "ecmwf-forecasts.s3.eu-central-1.amazonaws.com",
     }
     assert set(roads.ADDRESSES) == set(expected_hosts)
     for place, expected_host in expected_hosts.items():

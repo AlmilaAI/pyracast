@@ -650,6 +650,9 @@ def test_a_run_held_elsewhere_gives_the_answer_of_the_store(
         "hourly": payload["hourly"] | {name: [None] * 73 for name in clouds}
     }
     assert not [request for request in store.requests if "data_run" in request.url.path]
+    order = named_run.RunOrder(model, (point,), run, 73, named_run.HeldCells(*first, steps))
+    with _client(store) as client:
+        assert named_run.read_orders(client, [order]) == [[answered]]
 
 
 @pytest.mark.parametrize(

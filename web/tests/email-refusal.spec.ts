@@ -1,105 +1,145 @@
+import type { Page } from "@playwright/test";
 import { errorBody } from "./support/errors";
 import { expect, test } from "./support/test";
 import { answer, mockApi } from "./support/workspace";
 
 const PAGE = "/app/stop-emails/#token=reader-secret";
+const QUESTION = "No more commercial emails?";
+const PRESS = "Do not send them again";
+const stopped = (address: string) =>
+    `Done. We will no longer send commercial emails to ${address}.`;
 
-test("a single-recipient mail stops with one press and also accepts another address", async ({
-    page,
-}) => {
+type Answer = {
+    addresses: { choice: number; address: string }[];
+    refused_on: string | null;
+};
+
+// Collects the presses; `answers` gives the mask and first day the server would answer with.
+async function refusalPage(
+    page: Page,
+    preview: Answer,
+    answers: Answer = { addresses: [], refused_on: null },
+) {
     await mockApi(page, { anonymous: true });
     page.on("request", (request) => {
         expect(request.url()).not.toContain("reader-secret");
     });
     await page.route("**/api/email-refusals/preview/", (route) =>
-        route.fulfill({
-            json: answer("MailRefusalOutput", {
-                address: "a•••••@ornek.example",
-                refused: false,
-            }),
-        }),
+        route.fulfill({ json: answer("MailRefusalOutput", preview) }),
     );
-    const refused: unknown[] = [];
+    const pressed: unknown[] = [];
     await page.route("**/api/email-refusals/", (route) => {
-        const body = route.request().postDataJSON() as { address?: string };
-        refused.push(body);
-        return route.fulfill({
-            json: answer(
-                "MailRefusalOutput",
-                body.address
-                    ? { address: null, refused: false }
-                    : { address: "a•••••@ornek.example", refused: true },
-            ),
-        });
+        pressed.push(route.request().postDataJSON());
+        return route.fulfill({ json: answer("MailRefusalOutput", answers) });
     });
     await page.goto(PAGE);
-    await expect(page.getByRole("main")).toContainText(
-        "We will not write to a•••••@ornek.example again.",
-    );
-    expect(refused).toEqual([]);
-    await page.getByRole("button", { name: "Yes, stop them" }).click();
-    await expect(
-        page.getByRole("heading", { name: "These emails have stopped" }),
-    ).toBeVisible();
-    expect(refused).toEqual([{ token: "reader-secret" }]);
+    return pressed;
+}
 
-    // A Bcc recipient can still open the disclosure and submit their own address.
-    await page.getByText("This email came to me at another address").click();
-    await page.getByLabel("Your email address").fill("gizli@ornek.example");
-    await page.getByRole("button", { name: "Yes, stop them" }).click();
-    await expect(
-        page.getByRole("heading", { name: "Request recorded" }),
-    ).toBeVisible();
-    await expect(page.getByRole("main")).toContainText(
-        "If this email was sent to gizli@ornek.example, we will no longer write to it",
+test("a mail to one address stops with one press, and opening the page sends nothing", async ({
+    page,
+}) => {
+    const pressed = await refusalPage(
+        page,
+        {
+            addresses: [{ choice: 0, address: "in…@ornek.example" }],
+            refused_on: null,
+        },
+        {
+            addresses: [{ choice: 0, address: "in…@ornek.example" }],
+            refused_on: "2026-12-31",
+        },
     );
-    expect(refused).toEqual([
-        { token: "reader-secret" },
+    const main = page.getByRole("main");
+    await expect(main.getByRole("heading", { name: QUESTION })).toBeVisible();
+    await expect(main).toContainText(
+        "We will not send introductions or offers to in…@ornek.example.",
+    );
+    expect(pressed).toEqual([]);
+    await main.getByRole("button", { name: PRESS }).click();
+    await expect(main.getByRole("heading")).toHaveText(
+        stopped("in…@ornek.example"),
+    );
+    await expect(main.getByRole("heading")).toBeFocused();
+    await expect(main).toContainText(
+        "Your forecast, report and account emails continue.",
+    );
+    await expect(main).toContainText("You asked on 31 December 2026");
+    await expect(main.getByRole("button")).toHaveCount(0);
+    expect(pressed).toEqual([{ token: "reader-secret", choice: 0 }]);
+});
+
+test("a second visit shows the first day and still takes another address", async ({
+    page,
+}) => {
+    const pressed = await refusalPage(page, {
+        addresses: [{ choice: 0, address: "in…@ornek.example" }],
+        refused_on: "2026-12-28",
+    });
+    const main = page.getByRole("main");
+    await expect(main.getByRole("heading")).toHaveText(
+        stopped("in…@ornek.example"),
+    );
+    await expect(main).toContainText("You asked on 28 December 2026");
+    await main.getByText("It came to another address of mine").click();
+    await main.getByLabel("Your email address").fill("gizli@ornek.example");
+    await main.getByRole("button", { name: PRESS }).click();
+    await expect(main.getByRole("heading")).toHaveText(
+        stopped("gizli@ornek.example"),
+    );
+    await expect(main.getByRole("heading")).toBeFocused();
+    // Whether the typed address stood on the mail, or was refused before, stays unsaid.
+    await expect(main).not.toContainText("You asked on");
+    expect(pressed).toEqual([
         { token: "reader-secret", address: "gizli@ornek.example" },
     ]);
 });
 
-test("a shared mail asks for the reader's own address without showing other recipients", async ({
+test("a mail to several asks which address and sends nothing without one", async ({
     page,
 }) => {
-    await mockApi(page, { anonymous: true });
-    page.on("request", (request) => {
-        expect(request.url()).not.toContain("reader-secret");
+    const pressed = await refusalPage(
+        page,
+        {
+            // The recipient between them is one of ours.
+            addresses: [
+                { choice: 0, address: "ay…@ornek.example" },
+                { choice: 2, address: "me…@ornek.example" },
+            ],
+            refused_on: null,
+        },
+        {
+            addresses: [{ choice: 2, address: "me…@ornek.example" }],
+            refused_on: "2026-12-31",
+        },
+    );
+    const main = page.getByRole("main");
+    await main.getByRole("button", { name: PRESS }).click();
+    await expect(main.getByRole("heading", { name: QUESTION })).toBeVisible();
+    expect(pressed).toEqual([]);
+    await main.getByRole("radio", { name: "me…@ornek.example" }).check();
+    await main.getByRole("button", { name: PRESS }).click();
+    await expect(main.getByRole("heading")).toHaveText(
+        stopped("me…@ornek.example"),
+    );
+    expect(pressed).toEqual([{ token: "reader-secret", choice: 2 }]);
+});
+
+test("a mail without a visible recipient asks for the address at once", async ({
+    page,
+}) => {
+    const pressed = await refusalPage(page, {
+        addresses: [],
+        refused_on: null,
     });
-    await page.route("**/api/email-refusals/preview/", (route) =>
-        route.fulfill({
-            json: answer("MailRefusalOutput", {
-                address: null,
-                refused: false,
-            }),
-        }),
+    const main = page.getByRole("main");
+    await main.getByLabel("Your email address").fill("gizli@ornek.example");
+    await main.getByRole("button", { name: PRESS }).click();
+    await expect(main.getByRole("heading")).toHaveText(
+        stopped("gizli@ornek.example"),
     );
-    const refused: unknown[] = [];
-    await page.route("**/api/email-refusals/", (route) => {
-        refused.push(route.request().postDataJSON());
-        return route.fulfill({
-            json: answer("MailRefusalOutput", {
-                address: null,
-                refused: false,
-            }),
-        });
-    });
-    await page.goto(PAGE);
-    await expect(page.getByRole("main")).toContainText(
-        "Enter the email address that received this message.",
-    );
-    expect(refused).toEqual([]);
-    await page.getByLabel("Your email address").fill("mehmet@ornek.example");
-    await page.getByRole("button", { name: "Yes, stop them" }).click();
-    await expect(
-        page.getByRole("heading", { name: "Request recorded" }),
-    ).toBeVisible();
-    await expect(page.getByRole("main")).toContainText(
-        "If this email was sent to mehmet@ornek.example, we will no longer write to it",
-    );
-    await expect(page.getByRole("main").getByRole("button")).toHaveCount(0);
-    expect(refused).toEqual([
-        { token: "reader-secret", address: "mehmet@ornek.example" },
+    expect(pressed).toEqual([
+        { token: "reader-secret", address: "gizli@ornek.example" },
     ]);
 });
 
@@ -116,7 +156,7 @@ test("a link without a usable token offers another way to stop the emails", asyn
     for (const address of [PAGE, "/app/stop-emails/"]) {
         await page.goto(address);
         await expect(page.getByRole("main").getByRole("alert")).toContainText(
-            "Reply to the email and we stop writing to you.",
+            "Reply to the email and we will not write again.",
         );
     }
 });
@@ -131,8 +171,8 @@ test("a question that could not be read can be asked again, also for another lin
             ? route.abort()
             : route.fulfill({
                   json: answer("MailRefusalOutput", {
-                      address: null,
-                      refused: false,
+                      addresses: [{ choice: 0, address: "in…@ornek.example" }],
+                      refused_on: null,
                   }),
               }),
     );
@@ -141,11 +181,34 @@ test("a question that could not be read can be asked again, also for another lin
     await expect(main.getByRole("alert")).toBeVisible();
     fails = false;
     await main.getByRole("button").click();
-    await expect(page.getByLabel("Your email address")).toBeVisible();
+    await expect(main.getByRole("button", { name: PRESS })).toBeVisible();
     await page.evaluate(() => {
         window.location.hash = "";
     });
     await expect(main.getByRole("alert")).toContainText(
-        "Reply to the email and we stop writing to you.",
+        "Reply to the email and we will not write again.",
     );
+});
+
+test("without scripts the page says how to stop the emails", async ({
+    browser,
+    baseURL,
+}) => {
+    const context = await browser.newContext({
+        baseURL,
+        javaScriptEnabled: false,
+        locale: "tr-TR",
+    });
+    try {
+        const page = await context.newPage();
+        await page.goto("/app/stop-emails/");
+        const says = page.locator("main noscript p");
+        await expect(says).toBeVisible();
+        await expect(says).toHaveText(
+            "E-postayı yanıtlayın, bir daha yazmayalım.",
+        );
+        await expect(page.getByRole("progressbar")).toBeHidden();
+    } finally {
+        await context.close();
+    }
 });

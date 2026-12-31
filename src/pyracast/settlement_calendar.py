@@ -2,7 +2,7 @@ from dataclasses import dataclass
 from datetime import date, time, timedelta
 
 _DAY = timedelta(days=1)
-_FIXED_HOLIDAYS = frozenset({(1, 1), (4, 23), (5, 1), (5, 19), (7, 15), (8, 30), (10, 29)})
+FIXED_HOLIDAYS = frozenset({(1, 1), (4, 23), (5, 1), (5, 19), (7, 15), (8, 30), (10, 29)})
 # Law 2429 arts. 1 and 2. Ramazan and Kurban eves from Diyanet's official holiday lists
 # https://vakithesaplama.diyanet.gov.tr/icerik.php?icerik=157 (2025), 158, 159, 193 (2028).
 _EVES = {
@@ -21,14 +21,18 @@ class SettlementCalendar:
     review_on: date
 
 
+def holidays_entered(year: int) -> bool:
+    return year in _EVES
+
+
 def public_holiday_start(day: date) -> time | None:
-    if day.year not in _EVES:
+    if not holidays_entered(day.year):
         raise ValueError(f"Unknown Turkish settlement holiday calendar for {day.year}.")
     ramazan, kurban = _EVES[day.year]
     if day in (ramazan, kurban) or (day.month, day.day) == (10, 28):
         return time(13)
     if (
-        (day.month, day.day) in _FIXED_HOLIDAYS
+        (day.month, day.day) in FIXED_HOLIDAYS
         or 1 <= (day - ramazan).days <= 3
         or 1 <= (day - kurban).days <= 4
     ):

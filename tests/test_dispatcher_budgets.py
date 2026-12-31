@@ -95,6 +95,7 @@ from pyracast.orchestration.delivery_health import (
 )
 from pyracast.orchestration.dispatcher import phases, record_dispatch_phase
 from pyracast.orchestration.kinds import METERING, RETROSPECTIVE_UNIT, register_actors
+from pyracast.outreach.models import MailRefusal, RefusalSource
 from pyracast.plants.models import (
     MeasurementBasis,
     MethodFactsOrigin,
@@ -108,6 +109,7 @@ from pyracast.plants.models import (
 )
 from pyracast.regions.models import Region
 from tests.support.budgets import captured_statements
+from tests.support.country_weather import keep_the_whole_copy
 from tests.support.delivery_health import dispatched, health_count
 from tests.support.domain import System, make_system
 from tests.support.forecast_replay import without_reconcile_time_budget
@@ -1318,6 +1320,12 @@ def test_delivery_health_counts_match_listed_across_all_checks_and_boundaries(
         finished_at=t_early - MINUTE,
         context={},
     )
+    MailRefusal.objects.create(
+        address_digest="0" * 64,
+        address="no@gol.example",
+        source=RefusalSource.PHONE,
+        refused_at=t_early - 10 * DAY,
+    )
     platform_scopes = {
         "weather",
         "weather_centres",
@@ -1328,6 +1336,7 @@ def test_delivery_health_counts_match_listed_across_all_checks_and_boundaries(
         "market_acquisitions",
         "market_prices",
         "outreach",
+        "outreach_refusals",
         "forecast_past",
     }
 
@@ -1756,6 +1765,7 @@ def test_the_live_work_question_looks_nothing_up_for_readings_that_have_not_arri
 def test_idle_one_plant_quiet_cycle_stays_within_statement_budget(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    keep_the_whole_copy(QUIET_AT)
     _seed_idle_plant(QUIET_AT, monkeypatch)
     broker = StubBroker()
     actors = register_actors(broker)

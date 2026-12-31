@@ -31,6 +31,7 @@ One guide per area: entry points, behaviour and invariants. Cross-area rules liv
 | Forecasts | How and when are forecasts issued and refreshed? | [forecast-issuance](forecast-issuance.md) |
 | | How does kept-past caching work and validate? | [kept-past](kept-past.md) |
 | | How does one job calculate many past days? | [past-days-pass](past-days-pass.md) |
+| | When are live readings learnt in settled terms? | [settled-terms](settled-terms.md) |
 | | How is Open-Meteo weather bought, stored and rotated? | [hosted-weather](hosted-weather.md) |
 | | How are weather-centre public runs collected? | [weather-centres](weather-centres.md) |
 | | Where do a new plant's older ECMWF runs come from? | [country-weather](country-weather.md) |
@@ -43,6 +44,7 @@ One guide per area: entry points, behaviour and invariants. Cross-area rules liv
 | | How are daily and updated forecast emails sent and stopped? | [forecast-email](forecast-email.md) |
 | Operations | How does background dispatch and contention retry work? | [background-processing](background-processing.md) |
 | | How do transactional and company outreach mails send? | [email-transport](email-transport.md) |
+| | How is a refused company address kept and entered in İYS? | [commercial-message-register](commercial-message-register.md) |
 | | How do numbered company offers, trials and invoices work? | [company-offers](company-offers.md) |
 | | What defines delivery health and operator alarms? | [delivery-health-check](delivery-health-check.md) |
 | | How do standing faults become start/end emails? | [fault-mails](fault-mails.md) |

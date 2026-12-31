@@ -32,7 +32,7 @@ from pyracast.notifications.recipients import carries_exactly
 from pyracast.notifications.transmitting import sender_at_work
 from pyracast.outreach import departure, mailbox, offers
 from pyracast.outreach.comparisons import lost_a_day
-from pyracast.outreach.composition import from_address, with_refusal_token
+from pyracast.outreach.composition import can_be_refused, from_address, with_refusal_token
 from pyracast.outreach.models import (
     TRANSMITTED,
     Comparison,
@@ -299,6 +299,8 @@ def _obstacle(
         return HeldBack.REFUSED, ", ".join(refusing)
     if bad := invalid_recipients(mail):
         return HeldBack.NOT_OF_THE_FIRM, ", ".join(bad)
+    if mail.copy_of_id is None and not can_be_refused(mail):
+        return HeldBack.NO_REFUSAL_LINK, ""
     if (
         mail.copy_of_id is None
         and mail.comparison is not None

@@ -326,6 +326,12 @@ def _identity_mismatch() -> Q:
 
 
 def activation_candidates(now: datetime) -> QuerySet[PlantCodeProposal]:
+    waiting = _proposals().filter(
+        accepted_at__isnull=False, verification__isnull=True, available_at__lte=now
+    )
+    if not waiting.exists():
+        # Most cycles end here, without reading the directories.
+        return waiting.none()
     # A genuine retry drops both edition stamps and keeps its decision until a result arrives.
     invalid = (
         Q(outcome__in=(LookupOutcome.AMBIGUOUS, LookupOutcome.NOT_FOUND))
@@ -339,13 +345,7 @@ def activation_candidates(now: datetime) -> QuerySet[PlantCodeProposal]:
         )
     )
     ready = Q(outcome=LookupOutcome.MATCHED, manual_error="") & _confirmed_by_directory(now)
-    return _proposals().filter(
-        _eligible(),
-        invalid | ready,
-        accepted_at__isnull=False,
-        verification__isnull=True,
-        available_at__lte=now,
-    )
+    return waiting.filter(_eligible(), invalid | ready)
 
 
 def _requires_settlement() -> Q:

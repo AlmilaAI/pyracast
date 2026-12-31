@@ -2,6 +2,7 @@
 
 import json
 import struct
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from email.utils import format_datetime
@@ -61,7 +62,12 @@ def _signed(degrees: float) -> int:
 
 
 def message(
-    param: str, starts_at: datetime, step: int, values: Field, first_longitude: float = 180
+    param: str,
+    starts_at: datetime,
+    step: int,
+    values: Field,
+    first_longitude: float = 180,
+    sum_begins: int = 0,
 ) -> bytes:
     category, number, surface, height = _CODES[param]
     one = struct.pack(
@@ -79,7 +85,7 @@ def message(
     four = struct.pack(
         ">IBHHBBBBBHBBIBBIBBI",
         *(58 if total else 34, 4, 0, 8 if total else 0, category, number, 2, 0, 0, 0, 0, 1),
-        *(0 if total else step, surface, 0, height, 255, 0, 0),
+        *(sum_begins if total else step, surface, 0, height, 255, 0, 0),
     )
     if total:
         end = starts_at + timedelta(hours=step)
@@ -117,19 +123,27 @@ class EcmwfFiles:
     stream: str = "oper"
     first_longitude: float = 180
     light: float = 1
+    warmer: float = 0
+    # W/m² of single steps, by their ends, in place of the formula's.
+    means: Mapping[int, float] = field(default_factory=dict)
+    # The hour of the run from which a sum of light says that it counts.
+    sum_begins: int = 0
     missing_step: int | None = None
     written_as: datetime | None = None
+    # What becomes of each index and each message, by the name of its file.
+    spoilt: Callable[[str, bytes], bytes] = lambda _name, body: body
     requests: list[httpx.Request] = field(default_factory=list)
 
     def _values(self, param: str, step: int) -> Field:
         longitudes = (self.first_longitude + np.arange(1440) * 0.25 + 180) % 360 - 180
         latitude, longitude = LATITUDES[:, None], longitudes[None, :]
         if param == "2t":
-            return temperature(latitude, longitude, step) + 273.15
+            return temperature(latitude, longitude, step) + 273.15 + self.warmer
         if param == "ssrd":
             hours = STEP_HOURS[self.run.source]
-            means = [mean_light(self.run, at) for at in range(0, step + 1, hours)]
-            return np.full((721, 1440), sum(means) * self.light * hours * 3600)
+            ends = range(0, step + 1, hours)
+            means = [self.means.get(at, mean_light(self.run, at) * self.light) for at in ends]
+            return np.full((721, 1440), sum(means) * hours * 3600)
         sign = 1 if param == "10u" else -1
         return sign * wind(latitude, longitude, step)
 
@@ -152,12 +166,19 @@ class EcmwfFiles:
             places[offset] = param
             offset += length
         if name.endswith(".index"):
-            held = whole("\n".join(lines).encode())
+            held = whole(self.spoilt(name, "\n".join(lines).encode()))
         else:
             start = int(request.headers["Range"].removeprefix("bytes=").partition("-")[0])
             param, values = places[start], self._values(places[start], step)
-            body = message(param, self.written_as or at, step, values, self.first_longitude)
-            held = StoredObject(offset, ((start, body),))
+            body = message(
+                param,
+                self.written_as or at,
+                step,
+                values,
+                self.first_longitude,
+                self.sum_begins,
+            )
+            held = StoredObject(offset, ((start, self.spoilt(name, body)),))
         response = part_of(held, request)
         changed = self.changed - timedelta(minutes=LAST_STEP[source] - step)
         response.headers["Last-Modified"] = format_datetime(changed, usegmt=True)

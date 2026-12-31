@@ -17,7 +17,12 @@ def seller_of(sender: SenderDetails | None) -> Seller:
     if sender is None:
         return Seller("", "", mailbox.address())
     return Seller(
-        sender.name, sender.phone, mailbox.address(), sender.registration_number, sender.address
+        sender.name,
+        sender.phone,
+        mailbox.address(),
+        sender.registration,
+        sender.address,
+        sender.trade_name,
     )
 
 

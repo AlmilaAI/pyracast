@@ -1,0 +1,20 @@
+{% load i18n l10n %}{% with refusal=row.refusal %}<li class="row"><div class="row-main">
+    {% if refusal.recipient %}<a class="row-title" href="{% url 'admin:workspace_email' refusal.recipient.mail_id %}">{{ refusal.address }}</a>{% else %}<p class="row-title-plain">{{ refusal.address }}</p>{% endif %}
+    <p class="row-meta">{% if refusal.firm_name %}{{ refusal.firm_name }} · {% endif %}{{ refusal.refused_at|date:"j M Y H:i" }} · {% if refusal.source == "link" %}{% translate "button" context "refusal" %}{% elif refusal.source == "typed" %}{% translate "button, address typed by hand" %}{% elif refusal.source == "reply" %}{% translate "reply" context "refusal" %}{% elif refusal.source == "phone" %}{% translate "phone" context "refusal" %}{% elif refusal.source == "register" %}İYS{% else %}{% translate "told you" %}{% endif %}{% if refusal.note %} · {{ refusal.note }}{% endif %}</p>
+    {% if row.last_day %}<p class="row-meta" lang="tr">E-posta · Tacir · Ret · {{ refusal.refused_at|date:"d.m.Y H:i" }}</p>{% endif %}
+    {% if refusal.entered_at %}<p class="row-meta">{% blocktranslate with day=refusal.entered_at|date:"j M Y H:i" name=refusal.entered_by.get_full_name|default:refusal.entered_by.email %}Entered in İYS on {{ day }} by {{ name }}{% endblocktranslate %}</p>{% endif %}
+    {% if refusal.withdrawn_at %}<p class="row-meta">{% blocktranslate with day=refusal.withdrawn_at|date:"j M Y" note=refusal.withdrawal_note %}Withdrawn on {{ day }}: {{ note }}{% endblocktranslate %}</p>
+    {% else %}<details class="disclosure"{% if row.withdrawal.errors %} open{% endif %}><summary>{% translate "They asked us to write again" %}</summary>
+      <form method="post" class="form" action="{% url 'admin:workspace_email_refusal_withdraw' refusal.pk %}">{% csrf_token %}
+        {% if row.withdrawal.errors %}<div class="notice notice--error" role="alert">{% include "admin/workspace/form_errors.html" with form=row.withdrawal %}</div>{% endif %}
+        {{ row.withdrawal.revision }}
+        {% include "admin/workspace/field.html" with field=row.withdrawal.note %}
+        <div class="form-actions"><button type="submit" class="btn">{% translate "They asked us to write again" %}</button></div>
+      </form>
+    </details>{% endif %}</div>
+    {% if row.last_day %}<form method="post" class="row-side form-actions" action="{% url 'admin:workspace_email_refusal_entered' refusal.pk %}">{% csrf_token %}
+      <input type="hidden" name="revision" value="{{ refusal.revision|unlocalize }}"><input type="hidden" id="address-{{ refusal.pk|unlocalize }}" value="{{ refusal.address }}">
+      <span class="{% if row.late %}badge badge--failed{% else %}row-meta{% endif %}">{% if row.late %}{% blocktranslate with day=row.last_day|date:"j F" %}Last day was {{ day }}{% endblocktranslate %}{% else %}{% blocktranslate with day=row.last_day|date:"j F l" %}Last day {{ day }}{% endblocktranslate %}{% endif %}</span>
+      <button type="button" class="btn btn--quiet" data-copy="address-{{ refusal.pk|unlocalize }}" data-done="{% translate 'Copied' %}">{% translate "Copy the address" %}</button>
+      <button type="submit" class="btn">{% translate "I entered it in İYS" %}<span class="visually-hidden"> {{ refusal.address }}</span></button></form>{% endif %}
+  </li>{% endwith %}

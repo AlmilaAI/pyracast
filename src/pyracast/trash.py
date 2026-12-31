@@ -99,6 +99,7 @@ from pyracast.method_forecasts.models import (
     MethodSlotJob,
     RetrospectiveRequest,
     RetrospectiveUnit,
+    SettledTermsMonth,
 )
 from pyracast.notifications.cancellation import cancel_open_deliveries
 from pyracast.notifications.models import (
@@ -555,6 +556,7 @@ def _delete_plant_records(plant: Plant, budget: _Budget) -> None:
     _delete(MethodIssueVersion.objects.filter(plant=plant), budget)
     _delete(MethodIssue.objects.filter(plant=plant), budget)
     _delete(KeptPast.objects.filter(plant=plant), budget)
+    _delete(SettledTermsMonth.objects.filter(plant=plant), budget)
     _delete(MethodCheck.objects.filter(job__plant=plant), budget)
     _delete(MethodSlotJob.objects.filter(plant=plant), budget)
     _delete(RetrospectiveUnit.objects.filter(request__plant=plant), budget)

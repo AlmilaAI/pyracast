@@ -19,6 +19,7 @@ apply forecast weather, in-service capacity and reading age.
    past once yesterday is complete, yielding to live forecasts, outage updates, mornings and
    bid closes while preceding retrospective renewals. Today's is also kept with yesterday's
    readings where today's rounds may learn from them.
+   A call with time left compares [settled months](settled-terms.md) under the same lease.
 2. Eligible live issues and corrected version-7 outage update groups (where all changed days
    and the recorded calculation are version 7 and at least one target is today or later in
    Istanbul) reuse a kept past once one plant of that calculation build has passed bit-exact
@@ -45,6 +46,9 @@ apply forecast weather, in-service capacity and reading age.
     build (check server logs for the first differing field).
   - A `past_difference` lane row in `accounts_servicecursor` stops fleet-wide reuse until
     deleted.
+- **A refused claim frees its place:** a reservation without a lease stops every computation, so
+  the refused job clears the one it arrived with; one that failed keeps it as a rest
+  (`tests/test_refused_reservations.py`).
 - **Ephemeral table:** the kept-past table is `UNLOGGED` and excluded from backups, so it may
   be truncated safely at any time.
 

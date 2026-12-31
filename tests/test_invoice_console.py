@@ -228,7 +228,7 @@ def test_the_overview_begins_with_what_waits(
     assert f'href="{url("offer_answer", offer)}">Kabul edildi: teyidi gönderin' in listed
     assert "Örnek GES · Örnek Enerji · 24 Aralık 2026 gününden beri" in listed  # noqa: RUF001 -- Turkish copy.
     confirm(operator(), offer)
-    monkeypatch.setattr(departure, "RELIGIOUS_HOLIDAYS", {})
+    monkeypatch.setattr(departure, "holidays_entered", lambda year: year < 2027)
     renewal = text(console.get(overview))
     people = reverse("admin:workspace_email_people")
     assert f'href="{people}?firm={firm.tenant_id}">The paid year ends on' in renewal

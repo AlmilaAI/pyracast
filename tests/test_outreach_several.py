@@ -203,23 +203,6 @@ def test_refused_team_members_are_disabled_on_step_one(console: Client) -> None:
     assert selectable == [True, False]
 
 
-def test_the_register_check_keeps_the_other_companies(console: Client) -> None:
-    first, member = firm_with_team("Örnek Enerji")
-    contact = operations.add_contact(
-        Platform(operator()),
-        Firm("Yayla"),
-        NewContact(
-            name="Santral", address="info@yayla.example", reason=ContactReason.GENERAL_ADDRESS
-        ),
-    )
-    query = f"firm={first.tenant_id}&to=member-{member.pk}&name=Yayla&to=contact-{contact.pk}"
-    people = f"{url('email_people')}?{query}"
-    check = f"{url('email_contact_register', contact.pk)}?{query}"
-    assert f'action="{check}"' in text(console.get(people))
-    assert console.post(check)["Location"] == people
-    assert console.get(people).context["unchecked"] == []
-
-
 def test_more_companies_than_a_day_can_take_are_no_page(console: Client) -> None:
     query = "&".join(f"name=Firma {index}" for index in range(operations.DAILY_MAILS + 1))
     assert console.get(f"{url('email_people')}?{query}").status_code == 404

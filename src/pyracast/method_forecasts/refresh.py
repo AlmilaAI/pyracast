@@ -20,7 +20,7 @@ from pyracast.weather_centres.runs import bid_run
 from .assemble import canonical_json
 from .calculation import DUAL_AXIS
 from .centre_weather import sources_of
-from .clock_evidence import excluded_starts
+from .clock_evidence import effect
 
 DAY = timedelta(days=1)
 CLOCK_KEY = "clock"
@@ -139,8 +139,8 @@ def newer_for_day(
             calculated.get(k) == shown.inputs.get(k) for k in ("meter_sha256", "age_hours_sha256")
         ):
             different.clear()
-        # An older edition may change learned MWh without changing a single clock exclusion.
-        if CLOCK_KEY in different and excluded_starts(shown.inputs) == excluded_starts(calculated):
+        # An older edition may change learned MWh without changing what the clock rule does.
+        if CLOCK_KEY in different and effect(shown.inputs) == effect(calculated):
             different.remove(CLOCK_KEY)
         # A renewal that brings a change of the plant's record is shown whatever weather it had.
         record_changed = morning is None and bool(

@@ -266,3 +266,29 @@ class KeptPast(models.Model):
                 fields=("plant", "target_date", "members"), name="keptpast_day_members_uniq"
             ),
         )
+
+
+class SettledTermsMonth(models.Model):
+    """How the morning forecasts of a settled month would have missed with the live readings in
+    the terms of the settled ones, beside the readings as they stood. Filled day by day."""
+
+    # The unique constraint begins with the plant and serves as its index.
+    plant = models.ForeignKey("plants.Plant", on_delete=models.CASCADE, db_index=False)
+    month = models.DateField()
+    # The last day compared, and on how many the two forecasts learnt from different readings.
+    through = models.DateField(null=True)
+    different_days = models.PositiveSmallIntegerField(default=0)
+    energy_mwh = models.FloatField(default=0)
+    # Below zero where the settled terms missed less.
+    added_miss_mwh = models.FloatField(default=0)
+    finished_at = models.DateTimeField(null=True)
+
+    class Meta:
+        constraints = (
+            models.UniqueConstraint(
+                fields=("plant", "month"), name="settledtermsmonth_plant_month_uniq"
+            ),
+            models.CheckConstraint(
+                condition=Q(month__day=1), name="settledtermsmonth_first_day_chk"
+            ),
+        )

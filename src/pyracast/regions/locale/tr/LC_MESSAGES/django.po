@@ -18,15 +18,12 @@ msgstr ""
 "gönderilmez."
 
 #, python-format
+msgid "%(address)s is already on this list."
+msgstr "%(address)s zaten bu listede."
+
+#, python-format
 msgid "%(address)s is listed more than once."
 msgstr "%(address)s birden fazla kez yazılmış."
-
-msgid ""
-"%(address)s is not checked in İYS, the state's register for promotional "
-"emails. The fine starts at %(amount)s TL in %(year)s."
-msgstr ""
-"%(address)s İYS’de kontrol edilmedi. İYS, devletin tanıtım e-postası "
-"kaydıdır; cezası %(year)s yılında %(amount)s TL’den başlıyor."
 
 #, python-format
 msgid "%(address)s no longer belongs to the company's people."
@@ -614,6 +611,13 @@ msgstr "Geçiş anahtarı ekle"
 msgid "Add a passkey in the console to make changes."
 msgstr "Değişiklik yapmak için konsolda bir geçiş anahtarı ekleyin."
 
+msgid "Add a refusal"
+msgstr "Ret ekle"
+
+#, python-format
+msgid "Add a refusal: %(firm)s"
+msgstr "Ret ekle: %(firm)s"
+
 msgid "Add a second passkey on another device in case you lose this one."
 msgstr ""
 "Bunu kaybetme ihtimaline karşı başka bir cihaza ikinci bir geçiş anahtarı "
@@ -1104,6 +1108,12 @@ msgstr ""
 "Her iki çalışma alanının kendi santrali olur ve birbirini görmez. Bu "
 "firmanın adını başvuran firmaya söylemeyin."
 
+msgid "By phone"
+msgstr "Telefonla"
+
+msgid "By reply"
+msgstr "E-postayı yanıtlayarak"
+
 msgid "CFO trial approval pack"
 msgstr "Deneme onay paketi"
 
@@ -1404,6 +1414,9 @@ msgstr "Kime alanına en az bir alıcı seçin."
 msgid "Choose each member's role once."
 msgstr "Her üyenin rolünü bir kez seçin."
 
+msgid "Choose how they said so."
+msgstr "Nasıl söylediklerini seçin."
+
 msgid "Choose now or an earlier time."
 msgstr "Şimdiki saati veya daha önceki bir saati seçin."
 
@@ -1450,6 +1463,9 @@ msgstr "E-postalarımızı kimin istemediğini seçin."
 
 msgid "Choose yes or no."
 msgstr "Evet veya hayır seçin."
+
+msgid "Choose your address."
+msgstr "Adresinizi seçin."
 
 msgid "Chosen"
 msgstr "Seçili"
@@ -1676,6 +1692,9 @@ msgstr "Bağlantıyı kopyala"
 
 msgid "Copy reply"
 msgstr "Yanıtı kopyala"
+
+msgid "Copy the address"
+msgstr "Adresi kopyala"
 
 msgid "Copy the link now. It is shown only once. No email has been sent."
 msgstr ""
@@ -2015,6 +2034,10 @@ msgstr "Etkilenen açık seri"
 msgid "Distinct reviewed series"
 msgstr "İncelenen seri"
 
+#, python-format
+msgid "Done: %(count)s"
+msgstr "Tamamlananlar: %(count)s"
+
 msgid "Done: %(done)s of %(total)s"
 msgstr "Biten: %(done)s / %(total)s"
 
@@ -2326,6 +2349,12 @@ msgstr "Şebekeye verilen enerji"
 msgid "Enter"
 msgstr "Gir"
 
+#, python-format
+msgid "Enter %(count)d refusal in İYS by %(day)s"
+msgid_plural "Enter %(count)d refusals in İYS by %(day)s"
+msgstr[0] "İYS’ye girilecek %(count)d ret var, son gün %(day)s"
+msgstr[1] "İYS’ye girilecek %(count)d ret var, son gün %(day)s"
+
 msgid "Enter 16 characters."
 msgstr "16 karakter girin."
 
@@ -2423,9 +2452,6 @@ msgstr "Başlangıç ve bitiş tarihlerini birlikte girin."
 msgid "Enter either DC share for every array or DC power for every array."
 msgstr "Her dizi için yalnızca DC payı ya da yalnızca DC gücü girin."
 
-msgid "Enter it in İYS by %(day)s."
-msgstr "İYS’ye son giriş günü: %(day)s."
-
 msgid "Enter less than the panel capacity of %(value)s %(unit)s."
 msgstr "%(value)s %(unit)s panel gücünden az bir değer girin."
 
@@ -2479,6 +2505,10 @@ msgstr "Kesintinin biteceği zamanı girin."
 
 msgid "Enter zero or a positive number."
 msgstr "Sıfır veya pozitif bir sayı girin."
+
+#, python-format
+msgid "Entered in İYS on %(day)s by %(name)s"
+msgstr "İYS’ye girildi: %(day)s, %(name)s"
 
 msgid "Epias provider failure"
 msgstr "EPİAŞ sağlayıcı hatası"
@@ -3071,17 +3101,20 @@ msgstr "Saatlik kaynak bilinmiyor"
 msgid "Hourly table"
 msgstr "Saatlik tablo"
 
+msgid "How did they say so?"
+msgstr "Nasıl söylediler?"
+
 msgid "How did you confirm authority?"
 msgstr "Yetkiyi nasıl doğruladınız?"
-
-msgid "I checked it"
-msgstr "Kontrol ettim"
 
 msgid "I checked the first day, source and rates."
 msgstr "İlk günü, dayanağı ve oranları kontrol ettim."
 
 msgid "I confirm the plant code"
 msgstr "Santral kodunu onaylıyorum"
+
+msgid "I entered it in İYS"
+msgstr "İYS’ye girdim"
 
 msgid ""
 "I have reviewed the affected forecasts and want to withdraw this observation"
@@ -3095,9 +3128,6 @@ msgstr "Gelen kutuma baktım, yanıt yok"
 
 msgid "I looked in the inbox today"
 msgstr "Bugün gelen kutusuna baktım"
-
-msgid "I registered"
-msgstr "Kaydoldum"
 
 msgid "I sent the confirmation"
 msgstr "Teyidi gönderdim"
@@ -3397,8 +3427,16 @@ msgstr "Son değişiklik"
 msgid "Last day"
 msgstr "Son gün"
 
+#, python-format
+msgid "Last day %(day)s"
+msgstr "Son gün %(day)s"
+
 msgid "Last day the offer covers"
 msgstr "Teklifin kapsadığı son gün"
+
+#, python-format
+msgid "Last day was %(day)s"
+msgstr "Son gün %(day)s idi"
 
 #, python-format
 msgid "Last day with data: %(day)s."
@@ -4306,16 +4344,9 @@ msgstr "Henüz kimse yok."
 msgid "Nobody of the company is a member yet."
 msgstr "Firmadan henüz üye yok."
 
-msgid "Nobody so far."
-msgstr "Şimdiye kadar kimse yok."
-
 msgid "Nobody to write to here yet. Add an address below."
 msgstr "Burada yazılacak kimse yok. Aşağıdan adres ekleyin."
 
-msgid "None"
-msgstr "Yok"
-
-msgctxt "registration"
 msgid "None"
 msgstr "Yok"
 
@@ -4434,6 +4465,13 @@ msgstr "Gitmedi: Google posta kutusunu kabul etmedi. Yeniden bağlayın."
 msgid "Not sent: an answer to the offer was recorded."
 msgstr "Gitmedi: teklifin yanıtı kaydedildi."
 
+msgid ""
+"Not sent: its button to stop these emails would not work. Look at it and "
+"send it again."
+msgstr ""
+"Gitmedi: “Ticari e-posta almak istemiyorum” düğmesi çalışmayacaktı. "
+"E-postaya bakıp yeniden gönderin."
+
 msgid "Not sent: its day ended before it could leave."
 msgstr "Gitmedi: gideceği gün bitti."
 
@@ -4509,6 +4547,9 @@ msgid ""
 msgstr ""
 "Bekletme kaldırılana kadar yedekten dönen veritabanının açık tuttuğu hiçbir "
 "şey gönderilmez ve zamanlanmış iş çalışmaz."
+
+msgid "Nothing to enter."
+msgstr "Girilecek ret yok."
 
 msgid "Nothing to retry."
 msgstr "Yeniden denenecek yükleme yok."
@@ -4774,6 +4815,9 @@ msgstr "İşlemleri aç"
 
 msgid "Open the list"
 msgstr "Listeyi aç"
+
+msgid "Open the refusals"
+msgstr "Retleri aç"
 
 msgid "Open the running calculation"
 msgstr "Süren hesaplamayı aç"
@@ -5061,7 +5105,7 @@ msgid "People to add"
 msgstr "Eklenecek kişiler"
 
 msgid "People who want no emails"
-msgstr "Yazmamızı istemeyenler"
+msgstr "E-posta istemeyenler"
 
 msgid "Period"
 msgstr "Dönem"
@@ -5496,6 +5540,16 @@ msgid "Provisional readings excluded since %(day)s."
 msgstr ""
 "%(day)s tarihinden beri geçici üretim verileri tahminde kullanılmıyor."
 
+#, python-format
+msgid "Provisional readings of %(days)s day read in settled terms."
+msgid_plural "Provisional readings of %(days)s days read in settled terms."
+msgstr[0] ""
+"%(days)s günün geçici üretimi kesinleşen üretime göre düzeltilerek "
+"kullanılıyor."
+msgstr[1] ""
+"%(days)s günün geçici üretimi kesinleşen üretime göre düzeltilerek "
+"kullanılıyor."
+
 msgid "Public record"
 msgstr "Kamusal kayıt"
 
@@ -5701,6 +5755,9 @@ msgstr "Yenile"
 
 msgid "Refresh progress"
 msgstr "İlerlemeyi yenile"
+
+msgid "Refusals not entered in İYS in time"
+msgstr "İYS’ye zamanında girilmeyen retler"
 
 msgid "Refused"
 msgstr "Reddedildi"
@@ -6261,6 +6318,9 @@ msgstr "Uydu haritasında gör"
 
 msgid "Seen"
 msgstr "Görüldü"
+
+msgid "Seen in İYS"
+msgstr "İYS’de gördüm"
 
 msgid ""
 "Select a basis only when you have verified how the market plan measures "
@@ -6848,6 +6908,9 @@ msgstr "Firma listede yok"
 
 msgid "The company itself"
 msgstr "Firmanın kendisi"
+
+msgid "The company wants no emails"
+msgstr "Firma e-posta istemiyor"
 
 msgid "The company's full legal name"
 msgstr "Firmanın tam unvanı"
@@ -7477,9 +7540,11 @@ msgstr "İstememe kaydı geri alındı."
 
 #, python-format
 msgid ""
-"The religious holidays of %(year)s are not entered; mails may leave on them"
+"The religious holidays of %(year)s are not entered; mails may leave and last"
+" days may fall on them"
 msgstr ""
-"%(year)s yılının dini bayramları girilmedi; e-postalar bayramda da çıkabilir"
+"%(year)s yılının dini bayramları girilmedi; e-postalar bayramda çıkabilir, "
+"son günler bayrama denk gelebilir"
 
 msgid "The requested item was not found."
 msgstr "İstenen öğe bulunamadı."
@@ -7734,6 +7799,10 @@ msgstr "Bu hesapta geçiş anahtarı yok."
 
 msgid "This address belongs to this company"
 msgstr "Bu adres bu firmanın"
+
+msgid ""
+"This address can no longer be chosen. Open the link in the email again."
+msgstr "Bu adres artık seçilemez. E-postadaki bağlantıyı yeniden açın."
 
 msgid "This address is not a member of the selected workspace."
 msgstr "Bu adres seçilen çalışma alanına üye değil."
@@ -8060,6 +8129,9 @@ msgstr "Bu inceleme kararı güncel inceleme durumu için kullanılamaz."
 msgid "This sentence names offer %(named)s, not %(this)s."
 msgstr "Bu cümle %(this)s değil, %(named)s sayılı teklifi anıyor."
 
+msgid "This time has not come yet."
+msgstr "Bu saat henüz gelmedi."
+
 msgid "This took too long. Try again later."
 msgstr "İşlem çok uzun sürdü. Daha sonra tekrar deneyin."
 
@@ -8098,6 +8170,9 @@ msgstr "Bu çalışma alanı silindi."
 msgid "This workspace was deleted. Delete the draft instead."
 msgstr "Bu çalışma alanı silindi. Taslağı silin."
 
+msgid "Three working days have passed. Enter them in İYS now."
+msgstr "Üç iş günü geçti. Şimdi İYS’ye girin."
+
 msgid "Through"
 msgstr "Bitiş (dahil)"
 
@@ -8119,6 +8194,9 @@ msgstr "Hesaplanacak: %(count)s"
 
 msgid "To date (YYYY-MM-DD)"
 msgstr "Bitiş tarihi (YYYY-AA-GG)"
+
+msgid "To enter in İYS"
+msgstr "İYS’ye girilecekler"
 
 #, python-format
 msgid ""
@@ -8162,6 +8240,9 @@ msgstr "Kısa sürede çok fazla deneme yapıldı. Biraz bekleyip tekrar deneyin
 
 msgid "Too many invitations were sent. Try again later."
 msgstr "Çok fazla davet gönderildi. Daha sonra tekrar deneyin."
+
+msgid "Trade name"
+msgstr "Ticaret unvanı"
 
 msgid "Trading desk"
 msgstr "Ticaret masası"
@@ -8712,8 +8793,14 @@ msgstr "Ne oldu?"
 msgid "What happens"
 msgstr "Ne olacak"
 
+msgid "When did they say so?"
+msgstr "Ne zaman söylediler?"
+
 msgid "When should it leave?"
 msgstr "Ne zaman gitsin?"
+
+msgid "Which addresses?"
+msgstr "Hangi adresler?"
 
 msgid "Which company first?"
 msgstr "Önce hangi firma?"
@@ -8933,9 +9020,6 @@ msgstr "Adınız"
 msgid "Your own text"
 msgstr "Kendi yazım"
 
-msgid "Your registration"
-msgstr "Kaydınız"
-
 msgid "Your session has ended."
 msgstr "Oturum kapandı."
 
@@ -8981,6 +9065,13 @@ msgstr[1] "%(count)s santralde"
 msgid "before %(end)s"
 msgstr "%(end)s öncesi"
 
+msgctxt "refusal"
+msgid "button"
+msgstr "düğme"
+
+msgid "button, address typed by hand"
+msgstr "düğme, adresi elle yazdı"
+
 msgid "ends without a successor"
 msgstr "yerine yeni oran girilmeden sona eriyor"
 
@@ -9023,6 +9114,10 @@ msgstr "yeni sekmede açılır"
 msgid "partly or wholly with older weather: %(older)s"
 msgstr "kısmen veya tümüyle eski hava verisiyle: %(older)s"
 
+msgctxt "refusal"
+msgid "phone"
+msgstr "telefon"
+
 msgid "plant"
 msgstr "santral"
 
@@ -9034,6 +9129,10 @@ msgstr "istek sınırı aşıldı (HTTP 429)"
 
 msgid "renewal point refused"
 msgstr "yenileme noktası reddedildi"
+
+msgctxt "refusal"
+msgid "reply"
+msgstr "yanıt"
 
 msgid "run not published yet"
 msgstr "henüz yayımlanmadı"
@@ -9073,9 +9172,6 @@ msgstr "yeterli hava tahmini gelmedi."
 msgid "valid until %(day)s"
 msgstr "%(day)s gününe kadar geçerli"
 
-msgid "with the link in the email"
-msgstr "e-postadaki bağlantıyla"
-
 msgid "with the plant's first forecast"
 msgstr "santralin ilk tahminiyle"
 
@@ -9087,14 +9183,6 @@ msgstr "· Pyracast konsolu"
 
 msgid "· Requested"
 msgstr "· Talep tarihi:"
-
-msgid ""
-"İYS is the state's register for promotional emails. Register before you "
-"write to a company that did not ask; the fine starts at %(amount)s TL in "
-"%(year)s."
-msgstr ""
-"İYS, devletin tanıtım e-postası kaydıdır. Sizden istemeyen firmaya yazmadan "
-"önce kaydolun; cezası %(year)s yılında %(amount)s TL’den başlıyor."
 
 #, python-format
 msgid ""
