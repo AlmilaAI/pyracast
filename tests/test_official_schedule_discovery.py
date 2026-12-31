@@ -47,6 +47,11 @@ pytestmark = pytest.mark.django_db(transaction=True)
 PLANT_EIC = "40W000000000788Y"
 UNIT_EIC = "40W000000000841Z"
 OTHER_EIC = "40W000000000842Z"
+OWN_NEED_UNIT: dict[str, object] = {
+    "id": 842,
+    "eic": OTHER_EIC,
+    "name": "EXACT UNIT_İÇ İHTİYAÇ DİĞER",
+}
 TODAY = NOW.date()
 YESTERDAY = TODAY - timedelta(days=1)
 
@@ -245,6 +250,8 @@ def test_discovery_archives_dated_plant_evidence_and_audits_basis_separately(
         ("missing_pms_unit", "request_failed"),
         ("missing_eic", "schedule_discovery_ambiguous"),
         ("partial_orgs", "schedule_discovery_unmatched"),
+        ("unlisted_second_unit", "schedule_discovery_unmatched"),
+        ("only_own_need_unit", "schedule_discovery_unmatched"),
         ("duplicate_org_match", "schedule_discovery_ambiguous"),
         ("duplicate_organization", "schedule_discovery_ambiguous"),
     ],
@@ -264,6 +271,10 @@ def test_missing_or_conflicting_identity_never_creates_a_mapping(
         server.pms_units = [{"id": 841, "eic": None}]
     elif issue == "partial_orgs":
         server.bulk_rows.clear()
+    elif issue == "unlisted_second_unit":
+        server.pms_units.append({"id": 842, "eic": OTHER_EIC, "name": "Second unit"})
+    elif issue == "only_own_need_unit":
+        server.pms_units = [OWN_NEED_UNIT]
     elif issue == "duplicate_org_match":
         server.bulk_rows.append({"orgId": 3, "id": 841, "eic": UNIT_EIC})
     else:
@@ -277,6 +288,46 @@ def test_missing_or_conflicting_identity_never_creates_a_mapping(
     assert error.value.retryable is (issue == "missing_pms_unit")
     assert OfficialScheduleMapping.objects.count() == 0
     assert OfficialScheduleSnapshot.objects.count() == 0
+
+
+def test_a_unit_for_own_need_that_files_no_plan_leaves_the_plan_link_whole(
+    trusted: tuple[System, Plant, EpiasConnectionRevision],
+) -> None:
+    _, _, revision = trusted
+    server = CatalogServer()
+    server.pms_units.append(OWN_NEED_UNIT)
+    with httpx.Client(transport=httpx.MockTransport(server.respond)) as http:
+        provider = EpiasClient(http, username=USERNAME, password=PASSWORD)
+        mapping = discover_official_schedule_mapping(
+            revision.connection_id, revision.revision, now=NOW, client=provider
+        )
+        assert mapping is not None
+        assert list(mapping.units.values_list("uevcb_id", "uevcb_eic")) == [(841, UNIT_EIC)]
+        receipt = collect_official_schedule(mapping.pk, YESTERDAY, client=provider)
+        assert receipt is not None
+        assert receipt.snapshot is not None
+        # Once the unit files a plan too, the first unit alone is no longer the plant's plan.
+        server.bulk_rows.append({"orgId": 502, **OWN_NEED_UNIT})
+        with pytest.raises(EpiasError, match="epias_schedule_identity_mismatch"):
+            collect_official_schedule(mapping.pk, YESTERDAY, client=provider, refresh=True)
+
+
+def test_a_unit_for_own_need_that_files_a_plan_belongs_to_the_plan_link(
+    trusted: tuple[System, Plant, EpiasConnectionRevision],
+) -> None:
+    _, _, revision = trusted
+    server = CatalogServer()
+    server.pms_units.append(OWN_NEED_UNIT)
+    server.bulk_rows.append({"orgId": 502, **OWN_NEED_UNIT})
+    with httpx.Client(transport=httpx.MockTransport(server.respond)) as http:
+        mapping = discover_official_schedule_mapping(
+            revision.connection_id,
+            revision.revision,
+            now=NOW,
+            client=EpiasClient(http, username=USERNAME, password=PASSWORD),
+        )
+    assert mapping is not None
+    assert set(mapping.units.values_list("uevcb_id", flat=True)) == {841, 842}
 
 
 def test_saved_manual_scope_and_disabled_or_revoked_sources_skip_discovery(
