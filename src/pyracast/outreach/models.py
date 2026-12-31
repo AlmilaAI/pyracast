@@ -32,8 +32,6 @@ class Contact(models.Model):
     request = models.CharField(max_length=200, blank=True, default="")
     # Where the address came from; the first mail to it says so.
     source = models.CharField(max_length=120, blank=True, default="", db_default="")
-    # When the operator looked the general address up in İYS, the state's consent register.
-    iys_checked_at = models.DateTimeField(null=True)
     created_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT)
     created_at = models.DateTimeField()
 
@@ -112,6 +110,7 @@ class HeldBack(models.TextChoices):
     OFFER_ANSWERED = "offer_answered"
     # Forecasts under its comparison were deleted.
     DAYS_DELETED = "days_deleted"
+    NO_REFUSAL_LINK = "no_refusal_link"
 
 
 class OutreachOutcome(models.TextChoices):
@@ -600,20 +599,38 @@ class OfferCounter(models.Model):
 
 
 class RefusalSource(models.TextChoices):
+    # The button of the mail, or an address its reader typed on the page behind it.
     LINK = "link"
+    TYPED = "typed"
+    REPLY = "reply"
+    PHONE = "phone"
+    # Before the console asked how.
     TOLD = "told"
+    # Seen in İYS, the state's register of commercial messages.
+    REGISTER = "register"
 
 
 class MailRefusal(models.Model):
     """An address that gets none of these mails again, from any firm; the forecast goes on."""
 
     address_digest = models.CharField(max_length=64, unique=True)
+    address = models.EmailField(max_length=254, db_default="")
+    firm_name = models.CharField(max_length=200, blank=True, default="", db_default="")
+    # The mail it answered, where one is known.
     recipient = models.ForeignKey(
-        OutreachRecipient, on_delete=models.PROTECT, related_name="refusals"
+        OutreachRecipient, on_delete=models.PROTECT, null=True, related_name="refusals"
     )
-    source = models.CharField(max_length=4, choices=RefusalSource)
+    note = models.CharField(max_length=300, blank=True, default="", db_default="")
+    source = models.CharField(max_length=8, choices=RefusalSource)
     recorded_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, null=True)
     refused_at = models.DateTimeField()
+    # Another one with each new refusal and each earlier day; forms of the console carry it.
+    revision = models.PositiveIntegerField(default=1, db_default=1)
+    # When the operator entered it in İYS, by hand on its website.
+    entered_at = models.DateTimeField(null=True)
+    entered_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.PROTECT, null=True, related_name="+"
+    )
     withdrawn_at = models.DateTimeField(null=True)
     withdrawn_by = models.ForeignKey(
         settings.AUTH_USER_MODEL, on_delete=models.PROTECT, null=True, related_name="+"
@@ -623,6 +640,15 @@ class MailRefusal(models.Model):
     class Meta:
         constraints = (
             choices_check("source", RefusalSource),
+            models.CheckConstraint(condition=~Q(address=""), name="%(class)s_address_chk"),
+            models.CheckConstraint(
+                condition=Q(entered_at__isnull=True, entered_by__isnull=True)
+                | (
+                    Q(entered_at__isnull=False, entered_by__isnull=False)
+                    & ~Q(source=RefusalSource.REGISTER)
+                ),
+                name="%(class)s_entered_chk",
+            ),
             models.CheckConstraint(
                 condition=Q(
                     withdrawn_at__isnull=True, withdrawn_by__isnull=True, withdrawal_note=""
@@ -638,6 +664,15 @@ class MailRefusal(models.Model):
     def __str__(self) -> str:
         return f"Mail refusal {self.pk}"
 
+    @property
+    def to_enter(self) -> bool:
+        """Whether İYS still has to hear of it; `refusals.TO_ENTER` in a query."""
+        return (
+            self.withdrawn_at is None
+            and self.entered_at is None
+            and self.source != RefusalSource.REGISTER
+        )
+
 
 class SenderDetails(models.Model):
     """Who signs every mail; the row exists only when it is complete."""
@@ -646,8 +681,8 @@ class SenderDetails(models.Model):
     name = models.CharField(max_length=80)
     phone = models.CharField(max_length=30)
     address = models.CharField(max_length=200)
+    trade_name = models.CharField(max_length=200, blank=True, default="", db_default="")
     registration_number = models.CharField(max_length=30, blank=True, default="")
-    iys_registered_on = models.DateField(null=True)
     # Set by a refused credential and cleared only by a mail the mailbox sent.
     mailbox_refused_at = models.DateTimeField(null=True)
     daily_limit_at = models.DateTimeField(null=True)
@@ -665,6 +700,12 @@ class SenderDetails(models.Model):
 
     def __str__(self) -> str:
         return "Sender details"
+
+    @property
+    def registration(self) -> str:
+        number = self.registration_number
+        label = {10: "VKN", 16: "MERSİS No"}.get(len(number)) if number.isdecimal() else None
+        return f"{label} {number}" if label else number
 
 
 class WorkspaceCallRecord(models.Model):

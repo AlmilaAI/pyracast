@@ -1,5 +1,6 @@
 {
     "Bootstrap": {
+        "refuseWithoutScript": "Reply to the email and we will not write again.",
         "title": "Pyracast could not be opened",
         "retry": "Try again",
         "loading": "Loading…",

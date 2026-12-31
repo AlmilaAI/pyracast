@@ -848,7 +848,7 @@ def next_run(
 
 
 @contextmanager
-def _only_reading() -> Iterator[bool]:
+def only_reading() -> Iterator[bool]:
     with connection.cursor() as cursor:
         cursor.execute("SELECT pg_try_advisory_lock(%s)", [_READING_LOCK])
         taken = bool(cursor.fetchone()[0])
@@ -891,7 +891,7 @@ def _dispatch(actor: Actor[[int], None], now: datetime) -> int:
 def deliver_centre_run(job: int, *, paid_meter: PaidMeter, batch: bool = True) -> None:
     run = Run.of_job(job)
     until = monotonic() + HISTORY_TURN_SECONDS
-    with _only_reading() as free:
+    with only_reading() as free:
         if not free:
             return
         now = timezone.now()

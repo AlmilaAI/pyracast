@@ -2,7 +2,9 @@ import json
 import logging
 import subprocess
 from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
 from datetime import datetime
+from types import MappingProxyType
 from typing import cast
 
 from pyracast.background.child import program, run_child
@@ -22,6 +24,20 @@ PROGRAM = program(__package__)
 logger = logging.getLogger(__name__)
 
 
+@dataclass(frozen=True, slots=True)
+class HeldSteps:
+    """A run's own steps at the cells around a point, which need not be read from the store.
+
+    `steps` holds each of the store's variables by row, column and step from the run on.
+    """
+
+    row: int
+    column: int
+    steps: Mapping[str, list[list[list[float]]]]
+    # Whose files they are from.
+    host: str
+
+
 def read_run_apart(
     model: Model, point: Point, run: datetime, hours: int, seconds: float = CHILD_SECONDS
 ) -> dict[str, object]:
@@ -38,10 +54,19 @@ def read_runs_apart(
 
 
 def read_many_runs_apart(
-    point: Point, runs: Sequence[tuple[Model, datetime]], hours: int, seconds: float
+    point: Point,
+    runs: Sequence[tuple[Model, datetime]],
+    hours: int,
+    seconds: float,
+    held: Mapping[tuple[Model, datetime], HeldSteps] = MappingProxyType({}),
 ) -> list[dict[str, object]]:
     """One point's answer from each run, by one reader; `point_answer` raises what a run lacks."""
-    order = {"runs": [_order(model, (point,), run, hours) for model, run in runs]}
+    order = {
+        "runs": [
+            _order(model, (point,), run, hours) | _held(held.get((model, run)))
+            for model, run in runs
+        ]
+    }
     answer = answer_apart(PROGRAM, order, min(seconds, CHILD_SECONDS))
     return [
         read if "failure" in read else cast("list[dict[str, object]]", read["points"])[0]
@@ -56,6 +81,12 @@ def _order(model: Model, points: Sequence[Point], run: datetime, hours: int) -> 
         "run": run.isoformat(),
         "hours": hours,
     }
+
+
+def _held(steps: HeldSteps | None) -> dict[str, object]:
+    if steps is None:
+        return {}
+    return {"held": {"row": steps.row, "column": steps.column, "steps": steps.steps}}
 
 
 def point_answer(answer: dict[str, object]) -> dict[str, object]:

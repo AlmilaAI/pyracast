@@ -1,6 +1,6 @@
 # Hosted weather
 
-Open-Meteo access, point-feed accounting, run storage and credential rotation.
+Open-Meteo access, accounting, run storage and key rotation.
 [Irradiance units and missingness](../IRRADIANCE.md) apply to every run; lock order
 lives in [ARCHITECTURE.md](../ARCHITECTURE.md#tenancy-and-authorization).
 
@@ -10,7 +10,7 @@ lives in [ARCHITECTURE.md](../ARCHITECTURE.md#tenancy-and-authorization).
 - `src/pyracast/hosted_weather/contracts.py`, `capacity.py`, `roads.py`, `plan.py`,
   `rechecks.py` — contracts, budgets, road routing, archive plan and miss rechecks.
 - `src/pyracast/method_forecasts/weather_history_delivery.py`, `weather_lanes.py`,
-  `weather_history_spending.py` — history delivery, its two lanes and spending guards.
+  `weather_history_spending.py` — history delivery, lanes and spending guards.
 
 ## How it works
 
@@ -18,21 +18,20 @@ lives in [ARCHITECTURE.md](../ARCHITECTURE.md#tenancy-and-authorization).
    production; Settings toggles the paid road (unused roads close without alarms).
    When paid is off, refused or rate-limited, `ROADS` falls back: morning tries stored
    [ICON](weather-centres.md) and the public store; history reads named runs of
-   `STORE_HISTORY_DAYS` from the store before free hosts; others use free hosts.
-   [Weather-centre collection](weather-centres.md) pre-stores live IFS/AIFS/GFS runs, and
-   morning shares one store read across waiting points.
+   `STORE_HISTORY_DAYS` from the store, older ones from the [country copy](country-weather.md),
+   the rest from free hosts. Live IFS/AIFS/GFS runs are [pre-stored](weather-centres.md);
+   waiting points share one morning store read.
 2. **Budgets (`capacity.py`):** every exchange reserves weight from Open-Meteo pricing and
    verified Settings terms (or trailing period + exposure buffer when unverified; clearing the
    buffer pauses discretionary buys). Operational work (morning, steady-state satellite) holds a
    reserve; history, diagnostics and backfill share the rest, and free roads stop history first.
 3. **Point feeds:** supported external sites open a paid rounded-point feed (hundredths, ties
-   away from zero; zone derived at six decimals) covering prior local days and published named
-   runs; later plants share it and may add [earlier days](weather-extensions.md). Internal
-   workspaces read only held runs.
+   away from zero) covering prior local days and named runs; later plants share it and may add
+   [earlier days](weather-extensions.md). Internal workspaces read only held runs.
 4. **New history (`_SideBySideTurn`):** one point at a time on two lanes: one reader takes
    `RUNS_SIDE_BY_SIDE` store runs while `FREE_HISTORY_AT_ONCE` calls wait at the free host.
-   Turns wait for a full minute; a full hour or day closes the lane. Live work keeps
-   `LIVE_QUEUE_PLACES`.
+   Turns wait for a full minute; a full hour or day closes the lane; failures count once the
+   store lane is empty. Live work keeps `LIVE_QUEUE_PLACES`.
 
 ## Must hold
 

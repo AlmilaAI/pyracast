@@ -155,8 +155,9 @@ class _Pages(FPDF):
     def _seller(self) -> None:
         seller = self.offer.seller
         contact = (seller.phone, seller.mailbox, seller.registration)
-        details = [seller.address, " · ".join(part for part in contact if part)]
-        name = f"Teklifi veren: {seller.name} · Pyracast"
+        signer = seller.name if seller.trade_name else ""
+        details = [signer, seller.address, " · ".join(part for part in contact if part)]
+        name = f"Teklifi veren: {seller.party} · Pyracast"
         text = "\n".join(line for line in details if line)
         height = 3 + self._height(name, 10, bold=True) + self._height(text, 10)
         top = min(SELLER_TOP, PAGE_BOTTOM - height)
@@ -169,7 +170,7 @@ class _Pages(FPDF):
         self.add_page()
         self.set_y(35)
         self._write("Hizmet koşulları", 18, bold=True, color=DEEP)  # noqa: RUF001 -- Turkish copy.
-        seller, buyer = self.offer.seller.name, self.offer.legal_name
+        seller, buyer = self.offer.seller.party, self.offer.legal_name
         self._write(f"“Biz”: teklifi veren {seller} (Pyracast). “Siz”: {buyer}", 9.5, color=MUTED)
         self.ln(1)
         for heading, text in headed(f"terms-{self.offer.terms_version}", self.offer):

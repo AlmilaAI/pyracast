@@ -25,7 +25,9 @@
   {% if table_sendable %}<form method="post" action="{% url 'admin:workspace_email_table' row.mail.pk %}">{% csrf_token %}<button type="submit" class="btn">{% translate "Send the hourly table" %}</button></form>{% endif %}
   {% if form %}<form method="post" class="panel form">{% csrf_token %}
     {% include "admin/workspace/field.html" with field=form.outcome %}
-    {% if form.asks_who_refused %}<div class="refused-recipients">{% include "admin/workspace/field.html" with field=form.refused_recipients %}</div>{% endif %}
+    {% if form.asks_how %}<div class="refused-recipients">{% if form.asks_who_refused %}{% include "admin/workspace/field.html" with field=form.refused_recipients %}{% endif %}
+      {% include "admin/workspace/field.html" with field=form.refused_by %}
+      {% include "admin/workspace/field.html" with field=form.refused_at %}</div>{% endif %}
     {% include "admin/workspace/field.html" with field=form.note %}
     <div class="form-actions"><button type="submit" class="btn btn--primary">{% translate "Save" %}</button></div>
   </form>{% endif %}

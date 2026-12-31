@@ -2,6 +2,7 @@ from collections.abc import Callable, Mapping, Sequence
 from concurrent.futures import Executor, ThreadPoolExecutor
 from dataclasses import dataclass
 from datetime import datetime, timedelta
+from functools import partial
 from itertools import product
 
 import httpx
@@ -193,21 +194,46 @@ type PointAnswer = dict[str, object] | OpenMeteoError
 
 
 @dataclass(frozen=True, slots=True)
+class HeldCells:
+    """The steps that `child.HeldSteps` sends along with an order."""
+
+    row: int
+    column: int
+    steps: Mapping[str, list[list[list[float]]]]
+
+    def at(self, name: str, cell: Cell, count: int) -> Floats:
+        if name not in self.steps:
+            return np.full(count, np.nan, dtype=np.float32)
+        around = np.array(self.steps[name], dtype=np.float32)
+        row, column = cell.row - self.row, cell.column - self.column
+        rows, columns, held = around.shape
+        if not (0 <= row < rows and 0 <= column < columns) or held < count:
+            raise unreadable()
+        steps: Floats = around[row, column, :count]
+        return steps
+
+
+@dataclass(frozen=True, slots=True)
 class RunOrder:
     model: Model
     points: tuple[Point, ...]
     run: datetime
     hours: int
+    held: HeldCells | None = None
 
 
 def read_named_runs(
     client: httpx.Client, model: Model, points: Sequence[Point], run: datetime, hours: int
 ) -> list[PointAnswer]:
-    batch = len(points) > 1
+    return _read_alone(client, RunOrder(model, tuple(points), run, hours))
+
+
+def _read_alone(client: httpx.Client, order: RunOrder) -> list[PointAnswer]:
+    batch = len(order.points) > 1
     objects = SharedObjects(client, _BATCH_LIMITS) if batch else StoreObjects(client)
     pool = ThreadPoolExecutor(BATCH_STREAMS if batch else SIDE_BY_SIDE)
     try:
-        return _read_run(objects, pool, RunOrder(model, tuple(points), run, hours))
+        return _read_run(objects, pool, order)
     finally:
         pool.shutdown(cancel_futures=True)
 
@@ -218,9 +244,7 @@ def read_orders(
     """Each run has its own answer; the ground and the grid that runs share are read once."""
     if len(orders) == 1:
         (only,) = orders
-        return [
-            _attempt(lambda: read_named_runs(client, only.model, only.points, only.run, only.hours))
-        ]
+        return [_attempt(lambda: _read_alone(client, only))]
     objects = SharedObjects(client, _BATCH_LIMITS)
     # A run waits for its parts and no part waits for a run, so the two need separate threads.
     parts = ThreadPoolExecutor(MANY_RUNS_STREAMS)
@@ -238,6 +262,15 @@ def _read_run(objects: StoreObjects, pool: Executor, order: RunOrder) -> list[Po
     model, points, run, hours = order.model, order.points, order.run, order.hours
     domain = _DOMAINS[model]
     names = (*domain.light_names, *_STATES)
+    if held := order.held:
+        count = _last_step(domain, hours) + 3
+
+        def answer_held(point: Point) -> dict[str, object]:
+            place = read_place(objects, model, point)
+            steps = {name: held.at(name, place.cell, count) for name in names}
+            return run_answer(model, run, hours, place, steps)
+
+        return [_attempt(partial(answer_held, point)) for point in points]
     try:
         _require_complete(objects, domain, run)
         opening = {
@@ -340,10 +373,14 @@ class _Field:
         return steps
 
 
+def _last_step(domain: _Domain, hours: int) -> int:
+    return -(-(hours - 1) * HOUR_SECONDS // domain.step_seconds)
+
+
 def _field(array: StoredArray, domain: _Domain, run: datetime, count: int) -> _Field:
     """The steps from the run on, two past the last hour where the file has them."""
     start = int(run.timestamp())
-    last = -(-(count - 1) * HOUR_SECONDS // domain.step_seconds)
+    last = _last_step(domain, count)
     wanted = start + np.arange(last + 3) * domain.step_seconds
     times = array.times()
     if array.reference_time() != start or array.shape[2:] != times.shape:

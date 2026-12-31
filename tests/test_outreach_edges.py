@@ -245,20 +245,6 @@ def test_a_contact_is_added_once_and_never_beside_a_member(operator: User) -> No
     assert Contact.objects.count() == 1
 
 
-def test_the_registration_is_recorded_once_and_needs_a_sender(operator: User) -> None:
-    access = Platform(operator)
-    operations.record_iys_registration(access)
-    first = SenderDetails.objects.get().iys_registered_on
-    SenderDetails.objects.update(iys_registered_on=first - timedelta(days=9) if first else None)
-    operations.record_iys_registration(access)
-    kept = SenderDetails.objects.get().iys_registered_on
-    assert first is not None
-    assert kept == first - timedelta(days=9)
-    SenderDetails.objects.all().delete()
-    with pytest.raises(DomainError, match="sender's details"):
-        operations.record_iys_registration(access)
-
-
 def test_a_support_visit_writes_no_mail(operator: User) -> None:
     firm, _user = firm_with_team()
     assert firm.tenant_id is not None

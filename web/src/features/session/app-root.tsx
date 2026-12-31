@@ -147,7 +147,16 @@ function Bootstrap({
             : failure?.kind === "language"
               ? language("failed")
               : failure?.message;
-    return <LaunchCard failure={error ? { error, retry } : undefined} />;
+    const bootstrap = useTranslations("Bootstrap");
+    const refusal = usePathname().startsWith("/app/stop-emails");
+    return (
+        <LaunchCard
+            failure={error ? { error, retry } : undefined}
+            withoutScript={
+                refusal ? bootstrap("refuseWithoutScript") : undefined
+            }
+        />
+    );
 }
 
 // Shown until a read is handed over; a retry whose read fails shows that read's error instead.
@@ -177,8 +186,10 @@ function SavedFiguresUnchecked() {
 
 export function LaunchCard({
     failure,
+    withoutScript,
 }: {
     failure?: { error: string; retry: () => void };
+    withoutScript?: string;
 }) {
     const t = useTranslations("Bootstrap");
     const page = useTranslations("AppError");
@@ -209,6 +220,11 @@ export function LaunchCard({
                                 aria-label={t("loading")}
                             />
                         </div>
+                        {withoutScript && (
+                            <noscript>
+                                <p>{withoutScript}</p>
+                            </noscript>
+                        )}
                     </>
                 )}
             </div>

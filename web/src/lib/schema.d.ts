@@ -3376,11 +3376,13 @@ export interface components {
         };
         MailRefusalInput: {
             token: string;
+            choice?: number | null;
             address?: string;
         };
         MailRefusalOutput: {
-            address: string | null;
-            refused: boolean;
+            addresses: components["schemas"]["ShownAddressOutput"][];
+            /** Format: date */
+            refused_on: string | null;
         };
         MailRefusalPreviewInput: {
             token: string;
@@ -5693,6 +5695,10 @@ export interface components {
             readonly mfa_required: boolean;
             readonly is_platform_account: boolean;
             readonly language_preference: string | null;
+        };
+        ShownAddressOutput: {
+            choice: number;
+            address: string;
         };
         /**
          * @description * `setup_incomplete` - Setup Incomplete

@@ -69,6 +69,13 @@ def test_an_amount_shows_kurus_only_when_it_has_any() -> None:
     assert lira(Decimal("1234567.50")) == "1.234.567,50 TL"
 
 
+def test_the_offer_binds_the_trade_name_and_names_its_signer() -> None:
+    seller = replace(OFFER.seller, trade_name="Örnek Yazılım Ltd. Şti.")  # noqa: RUF001 -- Turkish copy.
+    first, second = pages(replace(OFFER, seller=seller))
+    assert "Teklifi veren: Örnek Yazılım Ltd. Şti. · Pyracast Deniz Örnek" in first  # noqa: RUF001 -- Turkish copy.
+    assert "teklifi veren Örnek Yazılım Ltd. Şti. (Pyracast)" in second  # noqa: RUF001 -- Turkish copy.
+
+
 def test_the_pdf_and_the_mail_say_the_same() -> None:
     first, second = pages(OFFER)
     mail = mail_of(OFFER)
