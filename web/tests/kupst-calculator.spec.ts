@@ -584,6 +584,8 @@ test.describe("a phone", () => {
             await send("touchStart");
             for (let step = 1; step <= 8; step++)
                 await send("touchMove", step / 4, -25 * step);
+            // Chromium flings on lift unless the finger has rested for 80 ms, and scrollIntoView does not stop a fling.
+            await page.waitForTimeout(100);
             await send("touchEnd");
         }
         await expect
