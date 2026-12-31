@@ -1,11 +1,13 @@
 from datetime import UTC, datetime, timedelta
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from threading import Event, Thread
 
 import httpx
 import pytest
 
 from pyracast.openmeteo.access import access_for
-from pyracast.openmeteo.client import OpenMeteoError
+from pyracast.openmeteo.client import KeptConnections, OpenMeteoError, open_client
 from pyracast.openmeteo.fetch import fetch_by_lead, fetch_run
 from pyracast.openmeteo.series import (
     HourWindow,
@@ -247,3 +249,44 @@ def test_the_entire_named_run_query_including_its_prefix_is_subject_to_the_cost_
         )
     assert caught.value.retryable is False
     assert not requests
+
+
+def test_the_requests_of_one_job_share_a_connection_until_it_is_released() -> None:
+    opened: list[object] = []
+    closed = Event()
+
+    class Handler(BaseHTTPRequestHandler):
+        protocol_version = "HTTP/1.1"
+
+        def setup(self) -> None:
+            opened.append(self.client_address)
+            super().setup()
+
+        def do_GET(self) -> None:
+            self.send_response(200)
+            self.send_header("Content-Length", "2")
+            self.end_headers()
+            self.wfile.write(b"{}")
+
+        def finish(self) -> None:
+            super().finish()
+            closed.set()
+
+        def log_message(self, format: str, *args: object) -> None:
+            pass
+
+    kept = KeptConnections(1)
+    with ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server:
+        thread = Thread(target=server.serve_forever)
+        thread.start()
+        try:
+            for _ in range(3):
+                with open_client(None, before_send=lambda: None, kept=kept) as client:
+                    answer = client.get(f"http://127.0.0.1:{server.server_port}/")
+                    assert answer.json() == {}
+            assert (len(opened), closed.is_set()) == (1, False)
+            kept.release()
+            assert closed.wait(10)
+        finally:
+            server.shutdown()
+            thread.join()

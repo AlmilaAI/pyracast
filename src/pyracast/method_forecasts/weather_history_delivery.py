@@ -650,13 +650,14 @@ def _runs_beside(lease: DeliveryLease, access: Access) -> bool:
     )
 
 
-# Answers after which the point asks on; any other ends the turn.
-_ANSWERED = (
-    AttemptOutcome.STORED_USABLE,
-    AttemptOutcome.STORED_UNUSABLE,
-    AttemptOutcome.REUSED_EQUAL,
-    AttemptOutcome.VERIFIED_ABSENCE,
-    AttemptOutcome.EXPLICIT_EMPTY,
+# Each of these gives the point back, with a stop or a next attempt; after any other it asks on.
+_ENDING = (
+    *UNANSWERED,
+    AttemptOutcome.UNSUPPORTED_REQUEST,
+    AttemptOutcome.ACCESS_REFUSED,
+    AttemptOutcome.AUTHENTICATION_FAILED,
+    AttemptOutcome.QUOTA_EXCEEDED,
+    AttemptOutcome.UNKNOWN_DENIAL,
 )
 
 
@@ -851,7 +852,7 @@ class _SideBySideTurn:
         # One failure for the turn, counted when the other calls are back and the store is read.
         if (
             answer.road != Road.STORE
-            and attempt.outcome not in _ANSWERED
+            and attempt.outcome in _ENDING
             and (self._failed is None or _lasts(attempt) > _lasts(self._failed[1]))
         ):
             self._failed = answer.call, attempt
@@ -863,7 +864,7 @@ class _SideBySideTurn:
             self._fall_back(call.item)
             return
         self._calls += 1
-        if attempt.outcome not in _ANSWERED:
+        if attempt.outcome in _ENDING:
             self._close(Road.FREE)
         elif not self._lost:
             self._apply(call, attempt)
@@ -892,9 +893,9 @@ class _SideBySideTurn:
             return
         if self._failed:
             call, attempt = self._failed
-            if _apply_response(lease, now, call.item, attempt, self._outcome, beside=call) is None:
-                return
-        elif not (self._calls or self._busy or self._held_back):
+            _apply_response(lease, now, call.item, attempt, self._outcome, beside=call)
+            return
+        if not (self._calls or self._busy or self._held_back):
             if self._store_missed:
                 _defer_store_only(lease, now)
                 return

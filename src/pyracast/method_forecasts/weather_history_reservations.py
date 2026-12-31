@@ -442,12 +442,6 @@ def arm_history(
     raise RequestNotSentError
 
 
-class ExpiredClaimError(Exception):
-    def __init__(self, attempt_id: int) -> None:
-        super().__init__(attempt_id)
-        self.attempt_id = attempt_id
-
-
 def arm_weather_calls(
     feed_id: int,
     token: UUID,
@@ -462,15 +456,8 @@ def arm_weather_calls(
     records none as its pending attempt: a call whose worker dies ends with its own claim."""
     if live_priority_beside_requests(now()):
         return ArmedCalls(end=ReservationDecision.PAUSE)
-    for _ in range(3):
-        try:
-            with transaction.atomic(durable=True):
-                return _arm_calls(feed_id, token, tuple(items), now, road, within_actor_time)
-        except MonthChangedError:
-            continue
-        except ExpiredClaimError as error:
-            expire_weather_claim(error.attempt_id, clock=now)
-    return ArmedCalls(end=ReservationDecision.PAUSE)
+    with transaction.atomic(durable=True):
+        return _arm_calls(feed_id, token, tuple(items), now, road, within_actor_time)
 
 
 def _arm_calls(
@@ -482,28 +469,24 @@ def _arm_calls(
     within_actor_time: Callable[[], bool],
 ) -> ArmedCalls:
     feed = active_feeds().select_for_update().filter(pk=feed_id).first()
-    sampled = now()
-    if feed is None or not owns(feed, token, WeatherFeedStatus.COLLECTING, sampled):
+    started = now()
+    if feed is None or not owns(feed, token, WeatherFeedStatus.COLLECTING, started):
         return ArmedCalls(end=ReservationDecision.LOST)
     # Asked before the service is locked, for which others wait; only these items get a row.
-    wanted = pending_purchases(feed, items, sampled, own={})
-    month = month_start(sampled)
-    spend, repair = _lock_counters(feed, month)
+    wanted = pending_purchases(feed, items, started, own={})
+    spend, repair = _lock_counters(feed, month_start(started))
     service = lock_service(road)
     settings = WeatherHistorySettings.objects.select_for_update().get(pk=1)
     rows = lock_items(Point(float(feed.latitude), float(feed.longitude)), feed.mode, wanted)
     own = {item: row.active_claim_token for item, row in rows.items()}
     works = pending_purchases(feed, tuple(rows), now(), own=own)
     sampled = now()
-    if _request_closed(feed, sampled, within_actor_time):
-        return ArmedCalls(end=ReservationDecision.PAUSE)
-    if month != month_start(sampled):
-        raise MonthChangedError
     booked: list[tuple[WeatherPurchaseAttempt, WeatherReceipt, ArmedCall]] = []
     seen, busy, end = 0, False, None
     for item in items:
         if work := works.get(item):
-            if _claimed_elsewhere(rows[item], sampled):
+            if own[item]:
+                # The sweep of each cycle ends a claim whose worker died.
                 busy = True
             else:
                 booking = _book(feed, service, spend, repair, settings, rows[item], work, sampled)
@@ -513,25 +496,17 @@ def _arm_calls(
                 booked.append(booking)
         seen += 1
     final = now()
-    if _request_closed(feed, final, within_actor_time):
+    if (
+        final.date() != started.date()
+        or _request_closed(feed, final, within_actor_time)
+        or not all(
+            arm_attempt(attempt, final, receipt=receipt, allowed=True)
+            for attempt, receipt, _ in booked
+        )
+    ):
         transaction.set_rollback(True)
         return ArmedCalls(end=ReservationDecision.PAUSE)
-    if final.date() != sampled.date():
-        raise MonthChangedError
-    for attempt, receipt, _ in booked:
-        if not arm_attempt(attempt, final, receipt=receipt, allowed=True):
-            transaction.set_rollback(True)
-            return ArmedCalls(end=ReservationDecision.PAUSE)
     return ArmedCalls(tuple(call for _, _, call in booked), seen, busy, end)
-
-
-def _claimed_elsewhere(row: HostedRunRecheck, now: datetime) -> bool:
-    if row.active_claim_token is None:
-        return False
-    claim = WeatherPurchaseAttempt.objects.get(token=row.active_claim_token)
-    if claim.claim_expires_at <= now:
-        raise ExpiredClaimError(claim.pk)
-    return True
 
 
 def _book(

@@ -183,8 +183,6 @@ def publish_next_weather() -> int:
     """Gives the place that a point's turn left to the next point at once; when the broker or the
     database fails here, the dispatcher fills it."""
     try:
-        if not broker_url():
-            return 0
         broker = make_broker(
             socket_timeout=WAKE_BROKER_SOCKET_SECONDS,
             call_timeout=WAKE_BROKER_CALL_SECONDS,

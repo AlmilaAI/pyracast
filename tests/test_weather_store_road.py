@@ -641,6 +641,48 @@ def test_store_first_history_handles_reservation_pause_lost_and_unsent(
     ).exists()
 
 
+@pytest.mark.parametrize("free_is_full", [False, True])
+def test_a_trial_takes_no_run_of_the_store_that_lacks_hours(
+    scenario: WeatherScenario, monkeypatch: pytest.MonkeyPatch, free_is_full: bool
+) -> None:
+    from pyracast.hosted_weather import capacity
+    from pyracast.hosted_weather.models import WeatherFeed
+    from pyracast.method_forecasts.weather_history_delivery import STORE_MISS_RETRY
+
+    load = new_load(
+        scenario, missing_keys(scenario, {WeatherKey(Model.ICON_GLOBAL, midnight(ENTRY_START))})
+    )
+    WeatherService.objects.filter(mode="paid").update(in_use=False)
+    due = scenario.clock.now
+    WeatherFeed.objects.filter(pk=load.pk).update(no_data_count=20, next_trial_at=due)
+
+    def read(model: Model, point: Point, run: datetime, hours: int, _s: float) -> dict[str, Any]:
+        payload: dict[str, Any] = stored_payload(model, point, run, hours)
+        payload["hourly"] = {
+            name: values if name == "time" else [None] * len(values)
+            for name, values in payload["hourly"].items()
+        }
+        return payload
+
+    monkeypatch.setattr(fetch, "read_run_apart", read)
+    if free_is_full:
+        monkeypatch.setattr(
+            capacity, "free_window_usage", lambda *_: (("hour", Decimal(5000), 5000),)
+        )
+    scenario.answer = weather_answer
+    scenario.slice(load.pk)
+
+    load.refresh_from_db()
+    assert (load.status, load.failures) == ("active", 0)
+    if free_is_full:
+        assert scenario.requests == []
+        assert load.next_attempt_at == due + STORE_MISS_RETRY
+        assert (load.no_data_count, load.next_trial_at) == (20, due)
+    else:
+        assert len(scenario.requests) == 1
+        assert (load.no_data_count, load.next_trial_at) == (0, None)
+
+
 @pytest.mark.parametrize("damage", [{"hourly": {}}, {"latitude": None}])
 def test_an_answer_of_the_store_that_cannot_be_used_is_no_evidence(
     morning: Morning, damage: dict[str, Any]
