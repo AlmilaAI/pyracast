@@ -20,6 +20,9 @@ PRESENT_VERSION: str = centre_version.OPEN_BLEND_V7
 # Whether a round of the day itself learns from the readings of yesterday. A stored one is replayed
 # by its own record, whatever this says.
 TODAY_KNOWS_YESTERDAY: bool = True
+# Whether readings with a proven large fault are learnt in the terms of the settled ones, and days
+# settled in the dark not at all. A stored forecast is replayed by its own record.
+SETTLED_TERMS: bool = False
 
 
 def at_the_morning(moment: str) -> Q:

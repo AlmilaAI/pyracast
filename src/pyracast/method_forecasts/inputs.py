@@ -115,12 +115,13 @@ from .centre_weather import (
     read_source,
     sources_of,
 )
-from .clock_evidence import ClockMask, Sun, clock_mask
+from .clock_evidence import ClockMask, Sun
 from .gate import HOUR, cycle_at, history_candidates, horizons, slot_day
+from .learnt_readings import LiveReadings, MeterAtPlant, learning_mask
 from .models import RetrospectiveRequest
 from .part_out import LossesOnDays
 from .price_stop_limits import days_with_limit
-from .standing_hours import LeftOut, stood_hours, without_hours
+from .standing_hours import LeftOut, hours_touched, stood_hours
 
 # Recorded together; an issue made before them holds neither and reads outages by receipt time.
 _READ_PINS = ("incident_revision_ids", "facts_sha256")
@@ -984,7 +985,7 @@ def history_refusal(
         policy=MEASUREMENT_POLICY,
     )
     # Early refusal must hold even with all the ordinary readings available for fallback.
-    _, ordinary = _ordinary_learning(site, window, rows, None, window.cutoff)
+    ordinary, _ = _left_out(site, window, rows, window.cutoff).split(rows)
     meter_starts = tuple(row.starts_at for row in ordinary)
     weather: tuple[RunSummary, ...] = ()
     shared_weather: SharedWeather | None = None
@@ -1036,56 +1037,47 @@ class _Learning:
     clock_by_day: Mapping[date, ClockMask | None]
 
 
-def _ordinary_learning(
-    site: WeatherSite,
-    window: MeterWindow,
-    rows: Sequence[Measurement],
-    recorded: LeftOut | None,
-    known_at: datetime,
-) -> tuple[LeftOut, tuple[Measurement, ...]]:
-    left = recorded or _left_out(site, window, rows, known_at)
-    return left, tuple(without_hours(rows, left.spans))
-
-
 def _learning(
     site: WeatherSite,
     work: SharedWork,
     window: MeterWindow,
     rows: Sequence[Measurement],
     evidence: MeterEvidence,
+    stops_learnt: frozenset[datetime],
     days: tuple[date, ...],
     recorded: LeftOut | None,
     pinned_clock: ClockMask | None,
     stops_known_at: datetime | None,
     read_through: date | None,
+    live_readings: LiveReadings,
 ) -> _Learning:
-    left, ordinary = _ordinary_learning(
-        site, window, rows, recorded, stops_known_at or window.cutoff
-    )
+    left = recorded or _left_out(site, window, rows, stops_known_at or window.cutoff)
+    ordinary, stood = left.split(rows)
     unlearnt = frozenset(evidence.outage_hours | _starts(rows) - _starts(ordinary))
     masks: dict[date, ClockMask | None] = {}
     mask = pinned_clock or left.clock
     if evidence.paired and site.plant.timezone == "Europe/Istanbul":
-        location = site.plant.site
+        meter = MeterAtPlant(
+            site.facts.plant_id,
+            evidence.paired,
+            capacity_rows(site.capacity),
+            site.plant.site,
+            hours_touched(left.spans),
+            stops_learnt | evidence.outage_hours,
+            work.sun,
+        )
         by_end: dict[date, ClockMask | None] = {}
         for day in days:
             through = last_meter_day(site.slot, site.plant.timezone, day, read_through=read_through)
             if through not in by_end:
-                by_end[through] = clock_mask(
-                    evidence.paired,
-                    capacity_rows(site.capacity),
-                    location.latitude,
-                    location.longitude,
-                    through,
-                    window.cutoff,
-                    work.sun,
-                )
+                found = learning_mask(meter, through, window.cutoff, live_readings)
+                by_end[through] = found and found.beside_stops(stood)
             masks[day] = by_end[through]
         if len(by_end) == 1 or not any(masks.values()):
             mask = next(iter(by_end.values()), None)
             masks.clear()
     left = replace(left, clock=mask)
-    learnt = left.learning(ordinary) if mask else ordinary
+    learnt = left.learning(rows)
     return _Learning(left, learnt, unlearnt, ordinary if learnt != ordinary else (), masks)
 
 
@@ -1099,6 +1091,7 @@ def _meter_history(
     window: MeterWindow,
     outages: tuple[IncidentEvidence, ...],
     *,
+    stops_learnt: frozenset[datetime],
     snapshot_ids: list[int] | None,
     meter_evidence_id_cutoff: int | None,
     meter_withdrawal_ids: list[int] | None,
@@ -1109,6 +1102,7 @@ def _meter_history(
     days: tuple[date, ...],
     stops_known_at: datetime | None,
     read_through: date | None,
+    live_readings: LiveReadings,
 ) -> _MeterHistory:
     if snapshot_ids is None and meter_evidence_id_cutoff is None:
         configurations, meter_evidence_id_cutoff = meter_configuration_snapshot(
@@ -1147,11 +1141,13 @@ def _meter_history(
         window,
         rows,
         evidence,
+        stops_learnt,
         days,
         recorded_left_out,
         pinned_clock,
         stops_known_at,
         read_through,
+        live_readings,
     )
     left_out = selection.left_out
     snapshot_pins = evidence.snapshot_ids or {
@@ -1193,7 +1189,11 @@ def _meter_history(
         pins,
         selection.ordinary if snapshot_ids is None else (),
         selection.clock_by_day,
-        filed_hours(evidence, *local_day_bounds(read_through, site.plant.timezone), meter_policy)
+        filed_hours(
+            left_out.clock.filed(evidence.filed) if left_out.clock else evidence.filed,
+            *local_day_bounds(read_through, site.plant.timezone),
+            meter_policy,
+        )
         if read_through is not None and snapshot_ids is None
         else None,
     )
@@ -1240,6 +1240,7 @@ class _PrepareOptions(TypedDict, total=False):
     measurement_selection_policy: str
     max_meter_end: datetime | None
     read_through: date | None
+    live_readings: LiveReadings
     recorded_left_out: LeftOut | None
     pinned_clock: ClockMask | None
     stops_known_at: datetime | None
@@ -1343,6 +1344,9 @@ def _prepare_base(
         work,
         window,
         hidden,
+        stops_learnt=hours_touched(
+            (row.starts_at, row.ends_at or window.end) for row in {*meter_outages_rows} - {*hidden}
+        ),
         snapshot_ids=options.get("snapshot_ids"),
         meter_evidence_id_cutoff=options.get("meter_evidence_id_cutoff"),
         meter_withdrawal_ids=options.get("meter_withdrawal_ids"),
@@ -1353,6 +1357,7 @@ def _prepare_base(
         days=days,
         stops_known_at=options.get("stops_known_at"),
         read_through=read_through,
+        live_readings=options.get("live_readings", LiveReadings.BY_RULE),
     )
     meter = tuple(
         sorted(
@@ -1545,7 +1550,7 @@ def for_target[T: PreparedCall](prepared: T, day: date) -> T:
     if mask is None:
         return replace(prepared, clock_by_day={})
     rows = prepared.meter_sources
-    learnt = LeftOut(clock=mask).learning(rows)
+    learnt = mask.learning(rows)
     return _with_meter(prepared, learnt, mask.applied(rows), rows if learnt != rows else ())
 
 

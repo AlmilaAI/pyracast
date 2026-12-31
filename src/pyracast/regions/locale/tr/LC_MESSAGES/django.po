@@ -5484,6 +5484,16 @@ msgid "Provisional readings excluded since %(day)s."
 msgstr ""
 "%(day)s tarihinden beri geçici üretim verileri tahminde kullanılmıyor."
 
+#, python-format
+msgid "Provisional readings of %(days)s day read in settled terms."
+msgid_plural "Provisional readings of %(days)s days read in settled terms."
+msgstr[0] ""
+"%(days)s günün geçici üretimi kesinleşen üretime göre düzeltilerek "
+"kullanılıyor."
+msgstr[1] ""
+"%(days)s günün geçici üretimi kesinleşen üretime göre düzeltilerek "
+"kullanılıyor."
+
 msgid "Public record"
 msgstr "Kamusal kayıt"
 

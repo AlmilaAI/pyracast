@@ -104,7 +104,11 @@ _NEWEST_SHOWN_SQL = sql.SQL(
             CASE WHEN v.issue_id IS NOT NULL THEN v.capacity_id ELSE m.capacity_id END,
             'meter_sha256', p.meter_sha256,
             'age_hours_sha256', p.age_hours_sha256,
-            'provisional_clock', jsonb_build_object('applied', p.provisional_clock -> 'applied')
+            'provisional_clock', jsonb_build_object(
+                'applied', p.provisional_clock -> 'applied',
+                'mapping', p.provisional_clock -> 'mapping',
+                'days', p.provisional_clock -> 'days'
+            )
         )
     FROM chosen
     JOIN plants_methodissue m ON m.id = chosen.pk

@@ -15,6 +15,7 @@ from pyracast.hosted_weather.models import HostedRun
 from pyracast.hosted_weather.selection import admissible_runs, at_point, summaries, summary
 from pyracast.local_time import local_day_bounds
 from pyracast.method_forecasts.assemble import CoverageIndex, StoredWeather, weather_hours_on
+from pyracast.method_forecasts.clock_evidence import Hours
 from pyracast.method_forecasts.gate import cycle_at, history_candidates, horizons
 from pyracast.method_forecasts.inputs import (
     RecordedCall,
@@ -23,7 +24,6 @@ from pyracast.method_forecasts.inputs import (
     read_weather,
     recorded_call,
 )
-from pyracast.method_forecasts.standing_hours import without_hours
 from pyracast.outage_engine.stops import Span
 from pyracast.plants.capacity import Row, begun_by, covering, local_day
 from pyracast.plants.layout import dated_layouts
@@ -53,7 +53,8 @@ type _MeterScopeKey = tuple[
     str,
     str,
     tuple[Span, ...],
-    frozenset[tuple[datetime, int]],
+    Hours,
+    Hours,
 ]
 type _WeatherScopeKey = tuple[
     float, float, str, datetime, datetime, tuple[int, ...], tuple[Member, ...]
@@ -156,9 +157,11 @@ def _meter_hours_in_window(
         call.meter_policy.value,
         call.measurement_selection_policy,
         call.left_out.spans,
-        call.left_out.clock.suspect
-        if call.left_out.clock and not call.left_out.clock.pin["fallback"]
-        else frozenset(),
+        *(
+            (call.left_out.clock.suspect, frozenset(call.left_out.clock.energies))
+            if call.left_out.clock and not call.left_out.clock.pin["fallback"]
+            else (frozenset(), frozenset())
+        ),
     )
     day_cache = cache.meter_by_day.setdefault(key, {})
     span_days = (win_last - win_first).days + 1
@@ -185,7 +188,7 @@ def _meter_hours_in_window(
             policy=call.measurement_selection_policy,
         )
         grouped: defaultdict[date, set[datetime]] = defaultdict(set)
-        for row in call.left_out.learning(without_hours(rows, call.left_out.spans)):
+        for row in call.left_out.learning(rows):
             utc_start = row.starts_at.astimezone(UTC)
             grouped[local_day(utc_start, zone)].add(utc_start)
         fill_days = (hi_day - lo_day).days + 1

@@ -1,8 +1,8 @@
 from collections import defaultdict
-from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from collections.abc import Iterable, Mapping, Sequence
+from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime
-from typing import Any
+from typing import Any, cast
 
 from pyracast.epias import TIMEZONE
 from pyracast.local_time import local_day_bounds
@@ -17,9 +17,15 @@ _RT = "realtime_generation"
 _SETTLEMENT = "settlement_injection"
 type Sun = dict[tuple[date, float, float], tuple[float, float] | None]
 type Hours = frozenset[tuple[datetime, int]]
+# MWh by the start of the hour and the snapshot that read it.
+type Energies = Mapping[tuple[datetime, int], float]
 
 
-def _light(day: date, lat: float, lon: float, cache: Sun) -> tuple[float, float] | None:
+def _market_day(moment: datetime) -> date:
+    return moment.astimezone(TIMEZONE).date()
+
+
+def daylight_of(day: date, lat: float, lon: float, cache: Sun) -> tuple[float, float] | None:
     key = day, lat, lon
     if key not in cache:
         start, end = local_day_bounds(day, str(TIMEZONE))
@@ -30,7 +36,7 @@ def _light(day: date, lat: float, lon: float, cache: Sun) -> tuple[float, float]
     return cache[key]
 
 
-def _intervals(hours: Hours) -> list[list[str | int]]:
+def intervals_of(hours: Hours) -> list[list[str | int]]:
     spans: list[list[str | int]] = []
     for start, pk in sorted(hours):
         end = (start + HOUR).isoformat()
@@ -58,27 +64,83 @@ def _hours(spans: Sequence[tuple[str, str, int]]) -> Hours:
     return frozenset(result)
 
 
+def encoded(energies: Energies) -> list[list[Any]]:
+    return [
+        [left, right, pk, [energies[hour] for hour in sorted(_hours([(left, right, pk)]))]]
+        for left, right, pk in cast(list[tuple[str, str, int]], intervals_of(frozenset(energies)))
+    ]
+
+
+def _energies(spans: Sequence[tuple[str, str, int, Sequence[float]]]) -> Energies:
+    return {
+        hour: energy
+        for left, right, pk, values in spans
+        for hour, energy in zip(sorted(_hours([(left, right, pk)])), values, strict=True)
+    }
+
+
 def excluded_starts(inputs: Mapping[str, Any]) -> frozenset[datetime]:
     pin = inputs.get("provisional_clock") or {}
     return frozenset(start for start, _ in _hours(pin.get("applied") or ()))
 
 
+def effect(inputs: Mapping[str, Any]) -> tuple[object, ...]:
+    """What was done to the readings, whatever evidence it rests on."""
+    pin = inputs.get("provisional_clock") or {}
+    return excluded_starts(inputs), pin.get("mapping"), pin.get("days")
+
+
 @dataclass(frozen=True)
 class ClockMask:
+    """The hours of the provider that a forecast does not learn from, and those that it learns
+    in the terms of the settled ones. A person's own entries belong to no snapshot and stand."""
+
     pin: Mapping[str, Any]
     suspect: Hours
+    energies: Energies = field(default_factory=dict)
+    # Hours at which the live clock shows a stop and the settled one does not.
+    produced: tuple[Measurement, ...] = ()
 
     @classmethod
     def recorded(cls, pin: Mapping[str, Any]) -> ClockMask:
-        return cls(pin, _hours(pin["suspect"]))
+        return cls(pin, _hours(pin["suspect"]), _energies(pin.get("readings") or ()))
+
+    def _hour(self, row: Measurement) -> tuple[datetime, int] | None:
+        if self.pin.get("fallback") or row.snapshot is None:
+            return None
+        return row.starts_at.astimezone(UTC), row.snapshot.pk
 
     def excludes(self, row: Measurement) -> bool:
-        return (
-            not self.pin.get("fallback")
-            and row.source == _RT
-            and row.snapshot is not None
-            and (row.starts_at.astimezone(UTC), row.snapshot.pk) in self.suspect
+        return self._hour(row) in self.suspect
+
+    def beside_stops(self, stood: Iterable[Measurement]) -> ClockMask:
+        """With those of the rows left out for a stop that are learnt in settled terms."""
+        return replace(
+            self, produced=tuple(row for row in stood if self._hour(row) in self.energies)
         )
+
+    def learning(self, rows: Sequence[Measurement]) -> tuple[Measurement, ...]:
+        if self.produced:
+            held = {row.starts_at for row in rows}
+            added = (row for row in self.produced if row.starts_at not in held)
+            rows = sorted((*rows, *added), key=lambda row: row.starts_at)
+        return tuple(self._as_learnt(row) for row in rows if not self.excludes(row))
+
+    def _as_learnt(self, row: Measurement) -> Measurement:
+        hour = self._hour(row)
+        if hour is None or hour not in self.energies:
+            return row
+        return replace(row, energy_mwh=self.energies[hour])
+
+    def filed(self, rows: Sequence[Measurement]) -> tuple[Measurement, ...]:
+        """The rows of the last day as it is judged: in settled terms where they are learnt so.
+        A day that is left out as a whole keeps its rows, which then name the reason."""
+        if not self.energies:
+            return tuple(rows)
+        learnt = self.learning(rows)
+        days = {_market_day(row.starts_at) for row in learnt}
+        whole = (row for row in rows if self.excludes(row))
+        return (*learnt, *(row for row in whole if _market_day(row.starts_at) not in days))
 
     def applied(self, rows: Sequence[Measurement]) -> dict[str, object]:
         removed = frozenset(
@@ -95,10 +157,10 @@ class ClockMask:
             ),
             default=None,
         )
-        return {**self.pin, "applied": _intervals(removed), "since": first}
+        return {**self.pin, "applied": intervals_of(removed), "since": first}
 
 
-def _solar(row: Row | None) -> bool:
+def panels_alone(row: Row | None) -> bool:
     return (
         row is not None and row.storage.present is False and row.other_generation.present is False
     )
@@ -134,16 +196,16 @@ def clock_mask(
     periods: dict[date, dict[date, clock.Observation]] = defaultdict(dict)
     for day, kinds in sorted(vectors.items()):
         installed = in_force(rows, day)
-        if not _solar(installed):
+        if not panels_alone(installed):
             continue
-        light = _light(day, lat, lon, cache)
+        light = daylight_of(day, lat, lon, cache)
         if light is None:
             continue
         for kind in kinds:
             if (kind, day) in paired.invalid:
                 kinds[kind] = [float("nan")]
         boundary = max(
-            (r.first_day for r in rows if r.first_day <= day and not _solar(r)),
+            (r.first_day for r in rows if r.first_day <= day and not panels_alone(r)),
             default=date.min,
         )
         periods[boundary][day] = clock.assess(kinds.get(_RT, []), kinds.get(_SETTLEMENT, []), light)
@@ -175,8 +237,8 @@ def clock_mask(
                 ],
             }
     current = in_force(rows, through)
-    if not _solar(current) or any(
-        not _solar(r) and since and since < r.first_day <= through for r in rows
+    if not panels_alone(current) or any(
+        not panels_alone(r) and since and since < r.first_day <= through for r in rows
     ):
         since = None
     if not suspect:
@@ -203,7 +265,7 @@ def clock_mask(
             if d in suspect
         },
         "episode": since.isoformat() if since else None,
-        "suspect": _intervals(intervals),
+        "suspect": intervals_of(intervals),
         "fallback": False,
     }
     return ClockMask(pin, intervals)
