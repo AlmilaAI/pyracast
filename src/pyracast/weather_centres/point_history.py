@@ -1,12 +1,16 @@
+import json
+import logging
 from collections.abc import Collection, Iterator, Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime
 
 from django.db.models import Q
+from django.db.models.fields.json import KeyTextTransform
 
 from pyracast.update_clock import morning_of
 
 from .archive import first_weathernext_day
+from .damaged_runs import EMPTIED
 from .models import CentreRun
 from .reading.weathernext_files import box_cell
 from .reads import CAME_IN_TIME, FOR_TODAY
@@ -23,12 +27,27 @@ from .runs import (
 )
 from .runs import HISTORY_DAYS as HISTORY_DAYS
 
+logger = logging.getLogger(__name__)
 type WeatherPoint = tuple[float, float]
 POINT_SOURCES = (Source.CLOUD_LAYERS, Source.WEATHERNEXT)
 
 
 def point_pairs(points: list[list[float]]) -> Iterator[WeatherPoint]:
     return ((latitude, longitude) for latitude, longitude in points)
+
+
+def stored_points(run: Run, part: int, points: str | None) -> tuple[WeatherPoint, ...]:
+    """None where they cannot be read, so that they are asked for again."""
+    try:
+        return tuple(point_pairs(json.loads(points or "[]")))
+    except TypeError, ValueError:
+        logger.warning(
+            "centre_run_points_unreadable source=%s run=%s part=%s",
+            run.source.name,
+            run.starts_at.isoformat(),
+            part,
+        )
+        return ()
 
 
 def points_in_box(points: Collection[WeatherPoint]) -> set[WeatherPoint]:
@@ -55,16 +74,18 @@ def collected_points(
 ) -> tuple[dict[Run, Coverage], dict[Run, Coverage]]:
     """The usual forecast day and the earlier one must not fill each other's gaps."""
     first = now.astimezone(UTC).date() - (HISTORY_DAYS - 1) * DAY
-    base = CentreRun.objects.filter(source__in=POINT_SOURCES)
+    base = CentreRun.objects.filter(~EMPTIED, source__in=POINT_SOURCES)
     if day is not None:
         base = base.filter(day=day)
     else:
         base = base.filter(~FOR_TODAY | Q(day__gte=morning_of(now).date()), day__gte=first)
-    rows = base.annotate(in_time=CAME_IN_TIME).values_list(
+    rows = base.annotate(
+        in_time=CAME_IN_TIME, raw_points=KeyTextTransform("points", "layout")
+    ).values_list(
         "source",
         "starts_at",
         "gap",
-        "layout__points",
+        "raw_points",
         "layout__archive_gap",
         "in_time",
         "part",
@@ -73,20 +94,21 @@ def collected_points(
     )
     primary: dict[Run, Coverage] = {}
     earlier: dict[Run, Coverage] = {}
-    for source, starts_at, gap, points, archive_gap, in_time, part, target, road in rows.iterator():
+    for source, starts_at, gap, raw, archive_gap, in_time, part, target, road in rows.iterator():
         run = Run(Source(source), starts_at)
+        points = stored_points(run, part, raw)
         held = primary if target == run.day else earlier
         cover = held.setdefault(run, Coverage())
         cover.last_part = max(cover.last_part, part)
         if gap:
-            cover.gaps.update(point_pairs(points or []))
-            cover.archive_gap |= bool(archive_gap) or points is None
+            cover.gaps.update(points)
+            cover.archive_gap |= bool(archive_gap) or raw is None
         else:
-            cover.points.update(point_pairs(points or []))
+            cover.points.update(points)
             if road == Road.GOOGLE and run == bid_run(target):
-                cover.public_bid.update(point_pairs(points or []))
+                cover.public_bid.update(points)
             if in_time:
-                cover.in_time.update(point_pairs(points or []))
+                cover.in_time.update(points)
     return primary, earlier
 
 

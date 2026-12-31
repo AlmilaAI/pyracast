@@ -8,7 +8,7 @@ irradiance, prompting users, and excluding proven stops or false zeros from fore
 - `src/pyracast/outage_engine/stops.py` — stop detection rule and version.
 - `src/pyracast/method_forecasts/stop_judgement_runtime.py`, `stop_light.py` — `judge_stops`
   execution and shared UTC-day satellite light cache.
-- `src/pyracast/orchestration/kinds.py` — `STOP_JUDGEMENT` job definition.
+- `src/pyracast/orchestration/kinds.py` — `STOP_JUDGEMENT` and `LATE_STOPS` job definitions.
 - `src/pyracast/incidents/stop_decisions.py` — `StopDecision` storage, expiry and undo.
 - `src/pyracast/plants/standing.py`, `false_zeros.py` — `produced` threshold and false-zero
   exclusion.
@@ -26,8 +26,9 @@ irradiance, prompting users, and excluding proven stops or false zeros from fore
    and break a stop within its day.
 3. Satellite light (`stop_light.py`) stores one shared row per weather point and UTC day
    (retained per `retention.py`) and never queries future hours. A silent day is asked for
-   again every few hours within `LATE_LIGHT`; after that the plant's daily judgement asks each
-   time the day's age has doubled, and judges the stop again once the light has come.
+   again every few hours within `LATE_LIGHT`. After that each judgement sends
+   `judge_late_stops`, which asks each time the day's age has doubled and, once light has come,
+   judges by the same rule from that stop on. Its failure changes no decision.
 4. Each proven stop writes one versioned `StopDecision`. Qualifying recent stops surface on
    Forecast, Comparison, [Outages](outage-management.md) and the regular daily email (if
    standing through yesterday's dusk; update emails never ask).

@@ -1,3 +1,4 @@
+import json
 from collections.abc import Callable, Mapping
 from dataclasses import replace
 from datetime import date, datetime, timedelta
@@ -5,6 +6,7 @@ from decimal import Decimal
 from functools import partial
 from types import SimpleNamespace
 from typing import Any, cast
+from unittest.mock import MagicMock
 from uuid import uuid4
 from zoneinfo import ZoneInfo
 
@@ -83,6 +85,7 @@ from tests.support.method_issues import enrol_capacity
 from tests.support.outage_cards import outage_card
 from tests.support.outage_records import record_outage
 from tests.support.production_files import import_file
+from tests.support.rabbitmq import install_fake_rabbitmq
 from tests.support.stop_questions import ANATOLIA, DAY, HOUR, ISTANBUL, LIT, StandingPlant
 from tests.support.workspace_screens import client_for
 
@@ -837,12 +840,26 @@ def _silent_monday(site: StandingPlant, model: str, at: datetime) -> float | Non
     return None if at < site.at(TUESDAY, 0) else site.clear_sky(model, at)
 
 
+@pytest.fixture
+def monday_without_light(site: StandingPlant) -> StandingPlant:
+    """Judged for good four days after its stop."""
+    site.sky(partial(_silent_monday, site))
+    site.measure(MONDAY, range(10, 13))
+    site.clock(site.at(MONDAY + 4 * DAY, 3))
+    site.judge()
+    assert (site.verdicts(), site.marks()) == (["light_missing"], (None, None))
+    return site
+
+
 def _judge_day_after(site: StandingPlant, days: int) -> int:
-    """The daily judgement so many days after Monday; how often it asked about Monday."""
+    """The daily judgement so many days after Monday and what follows it; how often Monday's light
+    was asked for."""
     asked = len(site.requests)
     site.clock(site.at(MONDAY + days * DAY, 3))
     site.measure(MONDAY + (days - 1) * DAY)
     site.judge()
+    assert site.marks() == (None, None)
+    site.judge_late()
     assert site.marks() == (None, None)
     return sum(
         request.url.params["start_hour"] < TUESDAY.isoformat() for request in site.requests[asked:]
@@ -850,12 +867,9 @@ def _judge_day_after(site: StandingPlant, days: int) -> int:
 
 
 def test_a_stop_without_light_is_proven_by_light_that_comes_weeks_later(
-    site: StandingPlant,
+    monday_without_light: StandingPlant,
 ) -> None:
-    site.sky(partial(_silent_monday, site))
-    site.measure(MONDAY, range(10, 13))
-    site.clock(site.at(MONDAY + 4 * DAY, 3))
-    site.judge()
+    site = monday_without_light
     asked = {day: _judge_day_after(site, day) for day in (5, 7, 8, 9, 15, 16, 17)}
     assert {day for day, times in asked.items() if times} == {8, 16}
     assert site.verdicts() == ["light_missing"]
@@ -870,11 +884,42 @@ def test_a_stop_without_light_is_proven_by_light_that_comes_weeks_later(
     assert _judge_day_after(site, 64) == 0
 
 
-def test_light_that_came_for_a_lost_judgement_is_used_by_the_next(site: StandingPlant) -> None:
-    site.sky(partial(_silent_monday, site))
-    site.measure(MONDAY, range(10, 13))
-    site.clock(site.at(MONDAY + 4 * DAY, 3))
+def test_an_old_stop_without_newer_light_costs_no_reading_of_the_meter(
+    monday_without_light: StandingPlant, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    site = monday_without_light
+    site.clock(site.at(MONDAY + 5 * DAY, 3))
+    site.measure(MONDAY + 4 * DAY)
     site.judge()
+    read = MagicMock()
+    monkeypatch.setattr(stop_judgement_runtime, "select_production_measurements", read)
+
+    site.judge_late()
+
+    read.assert_not_called()
+
+
+def test_an_old_stop_is_judged_by_the_same_rule_as_a_new_one(
+    monday_without_light: StandingPlant,
+) -> None:
+    site = monday_without_light
+
+    def two_of_three_hours(model: str, at: datetime) -> float | None:
+        return None if at == site.at(MONDAY, 12) else site.clear_sky(model, at)
+
+    site.sky(two_of_three_hours)
+
+    assert _judge_day_after(site, 8) == 1
+
+    assert site.verdicts() == ["older"]
+    [stop] = StopDecision.objects.filter(withdrawn_at__isnull=True)
+    assert len(stop.evidence["proven"]) == 2
+
+
+def test_light_that_came_for_a_lost_judgement_is_used_by_the_next(
+    monday_without_light: StandingPlant,
+) -> None:
+    site = monday_without_light
     site.sky(site.clear_sky)
     site.clock(site.at(MONDAY + 8 * DAY, 3))
     configuration = site.plant.current_configuration
@@ -886,32 +931,122 @@ def test_light_that_came_for_a_lost_judgement_is_used_by_the_next(site: Standing
     assert site.verdicts() == ["older"]
 
 
-def test_old_light_that_cannot_be_asked_for_does_not_hold_up_the_new_day(
-    site: StandingPlant, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+def _refuse_light(
+    monkeypatch: pytest.MonkeyPatch, refused: Callable[[SatelliteRequest], bool]
 ) -> None:
-    site.sky(partial(_silent_monday, site))
-    site.measure(MONDAY, range(10, 13))
-    site.clock(site.at(MONDAY + 4 * DAY, 3))
-    site.judge()
-    # As when the paid access was off.
-    SatelliteLightDay.objects.filter(utc_date=MONDAY).delete()
     fetch = stop_light.fetch_light
 
-    def refused(request: SatelliteRequest, *args: Any, **kwargs: Any) -> SatelliteLight:
-        if request.start < site.at(TUESDAY, 0):
+    def answer(request: SatelliteRequest, *args: Any, **kwargs: Any) -> SatelliteLight:
+        if refused(request):
             raise OpenMeteoError("monthly_limit", retryable=True)
         return fetch(request, *args, **kwargs)
 
-    monkeypatch.setattr(stop_light, "fetch_light", refused)
-    site.clock(site.at(MONDAY + 6 * DAY, 3))
-    site.measure(MONDAY + 5 * DAY, range(10, 13))
+    monkeypatch.setattr(stop_light, "fetch_light", answer)
+
+
+def test_an_old_stop_whose_light_came_never_holds_up_the_new_day(
+    monday_without_light: StandingPlant, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    site = monday_without_light
+    site.sky(site.clear_sky)
+    # Nothing was measured or asked for in the two weeks between.
+    _refuse_light(
+        monkeypatch,
+        lambda request: site.at(TUESDAY, 0) < request.start < site.at(MONDAY + 13 * DAY, 0),
+    )
+    site.clock(site.at(MONDAY + 16 * DAY, 3))
+    site.measure(MONDAY + 15 * DAY, range(10, 13))
+
     site.judge()
 
     assert site.verdicts() == ["light_missing", "asked"]
-    assert site.marks() == (None, None)
+    site.judge_late()
+    assert site.verdicts() == ["older", "asked"]
+
+
+def test_old_light_that_is_refused_changes_nothing(
+    monday_without_light: StandingPlant,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    site = monday_without_light
+    # As when the paid access was off.
+    SatelliteLightDay.objects.filter(utc_date=MONDAY).delete()
+    with monkeypatch.context() as refusing:
+        _refuse_light(refusing, lambda request: request.start < site.at(TUESDAY, 0))
+        assert _judge_day_after(site, 6) == 0
+    assert site.verdicts() == ["light_missing"]
     assert "late_light_unavailable" in caplog.text
-    monkeypatch.setattr(stop_light, "fetch_light", fetch)
+
+    site.sky(site.clear_sky)
     assert _judge_day_after(site, 7) == 1
+    assert site.verdicts() == ["asked"]
+
+
+@pytest.mark.parametrize("why", ["new_day", "morning", "readings_return"])
+def test_old_stops_wait_for_what_goes_first(
+    monday_without_light: StandingPlant, monkeypatch: pytest.MonkeyPatch, why: str
+) -> None:
+    site = monday_without_light
+    site.sky(site.clear_sky)
+    site.clock(site.at(MONDAY + 8 * DAY, 3))
+    if why == "new_day":
+        site.measure(MONDAY + 7 * DAY)
+    else:
+        name = "morning_forecast_active" if why == "morning" else "readings_are_returning"
+        monkeypatch.setattr(stop_judgement_runtime, name, lambda *_args: True)
+
+    site.judge_late()
+
+    assert site.verdicts() == ["light_missing"]
+
+
+@pytest.mark.parametrize("change", ["readings", "capacity"])
+def test_a_change_during_the_judgement_of_old_stops_goes_first(
+    monday_without_light: StandingPlant, change: str
+) -> None:
+    site = monday_without_light
+    changed: list[str] = []
+
+    def sky(model: str, start: datetime) -> float | None:
+        if not changed:
+            changed.append(change)
+            if change == "readings":
+                site.measure(MONDAY, range(10, 14))
+            else:
+                site.correct_capacity(replace(site.installed(), dc_capacity_mw=140))
+        return site.clear_sky(model, start)
+
+    site.sky(sky)
+    site.clock(site.at(MONDAY + 8 * DAY, 3))
+
+    site.judge_late()
+
+    assert (site.verdicts(), changed) == (["light_missing"], [change])
+    site.judge()
+    assert site.verdicts() == ["older"]
+
+
+def test_the_daily_judgement_sends_for_old_stops_once_it_is_stored(
+    monday_without_light: StandingPlant, monkeypatch: pytest.MonkeyPatch, settings: Any
+) -> None:
+    site = monday_without_light
+    settings.PYRACAST_RABBITMQ_URL = "amqp://fake"
+    server = install_fake_rabbitmq(monkeypatch)
+
+    _judge_day_after(site, 5)
+
+    [message] = server.queues["outages"]
+    sent = json.loads(message)
+    assert (sent["actor_name"], sent["args"]) == ("judge_late_stops", [site.plant.pk])
+    server.reachable = False
+    _judge_day_after(site, 6)
+    site.sky(site.clear_sky)
+    _judge_day_after(site, 8)
+    assert site.verdicts() == ["older"]
+    server.reachable = True
+    _judge_day_after(site, 9)
+    assert server.published("outages") == 1
 
 
 def test_two_plants_on_one_weather_point_share_its_light(site: StandingPlant) -> None:

@@ -14,7 +14,7 @@ from pyracast.openmeteo.series import Point
 from pyracast.regions.models import Region, approved_at_current_revision
 from pyracast.shared_correction.centre_light import DAY_HOURS, CentreWeather, MetOfficeLight
 from pyracast.shared_correction.centre_version import CENTRE_VERSIONS
-from pyracast.stored_data import DamagedStoredDataError, decoding
+from pyracast.stored_data import decoding
 from pyracast.weather_centres.models import CentreRun
 from pyracast.weather_centres.reads import (
     Place,
@@ -141,10 +141,8 @@ class SourceReading:
             for run in runs
             if "_warm_target_refresh" in run.__dict__
         }
-        gone = {run.pk for run in runs}
-        held = versioned_runs().filter(pk__in=gone)
+        held = versioned_runs().filter(pk__in=[run.pk for run in runs])
         for run in held.iterator(chunk_size=_AT_ONCE):
-            gone.discard(run.pk)
             if (checked := warm_checks.pop(run.id, None)) is not None:
                 expected, refresh = checked
                 if (run.sha256, run.row_version) != (expected.sha256, expected.row_version):
@@ -156,9 +154,6 @@ class SourceReading:
             yield from self._decode_stored_run(run)
         for _, refresh in warm_checks.values():
             yield from self._refreshed_target(refresh)
-        # The issue would record a run that it has not read.
-        for pk in gone - warm_checks.keys():
-            raise DamagedStoredDataError("centre_run", pk, "DoesNotExist")
 
     @cached_property
     def by_day(self) -> Mapping[date, Any]:

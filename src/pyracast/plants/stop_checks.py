@@ -10,6 +10,8 @@ from pyracast.plants.models import Plant
 
 # Sent with `plant_id` after the commit of a write that can end or contradict an open loss.
 open_stop_check_due = Signal()
+# Sent with `plant_id` after a judgement of the plant's stops while older ones still lack light.
+late_stops_due = Signal()
 
 
 def open_loss_changed(plant_id: int, now: datetime) -> None:

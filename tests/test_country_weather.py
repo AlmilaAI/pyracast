@@ -517,6 +517,50 @@ def test_a_source_whose_older_runs_fail_for_days_alarms_until_one_is_kept(
 
 
 @pytest.mark.django_db(transaction=True)
+def test_a_repeated_message_of_a_kept_run_leaves_the_alarm_of_another(
+    centre: Centre, at: Callable[[datetime], None]
+) -> None:
+    now = NOW + HOUR
+    kept, lacking, *others = missing_archived_runs(now)
+    _hold(*others)
+    assert _reads_next(at, now) == kept
+    centre.answers = {Road.GOOGLE: OpenMeteoError("provider_request_failed", retryable=True)}
+    assert _reads_next(at, now) == lacking
+    later = now + 3 * DAY
+    at(later)
+    assert alarm_count(OLDER_WEATHER_UNREAD, later) == 1
+
+    _deliver(kept.job)
+
+    assert alarm_count(OLDER_WEATHER_UNREAD, later) == 1
+    centre.answers = {}
+    _deliver(_reads_next(at, later).job)
+    assert alarm_count(OLDER_WEATHER_UNREAD, later) == 0
+
+
+@pytest.mark.django_db(transaction=True)
+def test_a_run_that_another_reader_kept_meanwhile_is_left_as_it_is(
+    centre: Centre, at: Callable[[datetime], None], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    now = NOW + HOUR
+    run, *_ = missing_archived_runs(now)
+
+    def late(*asked: Any, **limits: Any) -> ReadRun:
+        _hold(run)
+        return centre(*asked, **limits)
+
+    with monkeypatch.context() as reading:
+        reading.setattr(country_runs, "read_apart", late)
+        assert _reads_next(at, now) == run
+    assert bytes(WeatherNextBox.objects.get().content) == b"held"
+    assert not CountryRun.objects.filter(starts_at=run.starts_at).exists()
+
+    centre.answers = {Road.GOOGLE: OpenMeteoError("provider_request_failed", retryable=True)}
+    _reads_next(at, now + 2 * DAY)
+    assert alarm_count(OLDER_WEATHER_UNREAD, now + 3 * DAY) == 1
+
+
+@pytest.mark.django_db(transaction=True)
 def test_one_bad_run_among_good_ones_does_not_alarm(
     centre: Centre, at: Callable[[datetime], None]
 ) -> None:

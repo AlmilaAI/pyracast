@@ -42,6 +42,7 @@ from pyracast.openmeteo.client import OpenMeteoError
 from pyracast.openmeteo.public_store.child import NOT_READY
 from pyracast.openmeteo.series import HOUR, Model, Point, Variable, stamp
 
+from .damaged_runs import EMPTIED
 from .models import CentreRun
 from .runs import (
     CENTRE_SOURCES,
@@ -151,6 +152,7 @@ def runs_by_day(
     target = _target_condition(last, include_bid=include_bid, include_today=include_today)
     history = CAME_IN_TIME & ~_AFTER_MORNING
     held = versioned_runs().filter(
+        ~EMPTIED,
         target | history,
         source=source,
         day__range=(first, last),
@@ -1174,6 +1176,7 @@ def refresh_point_target(
     candidates = (
         versioned_runs()
         .filter(
+            ~EMPTIED,
             target,
             source=source,
             day=last,

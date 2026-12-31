@@ -199,7 +199,7 @@ def deliver_country_run(job: int, *, pause: Pause) -> None:
     with only_reading() as free:
         now = timezone.now()
         if archived and WeatherNextBox.objects.filter(starts_at=run.starts_at).exists():
-            _note_held(run)
+            _missing(run).delete()
             return
         if not on_its_way.exists():
             return
@@ -239,17 +239,10 @@ def _read(run: Run, road: Road) -> ReadRun:
 
 
 @transaction.atomic
-def _note_held(run: Run) -> None:
-    ServiceCursor.objects.filter(**_unread(run.source)).delete()
-    if run.source == Source.WEATHERNEXT:
-        _missing(run).delete()
-
-
-@transaction.atomic
 def _keep(run: Run, road: Road, answer: ReadRun) -> None:
     # A run that is held is never replaced.
     if run.source == Source.WEATHERNEXT:
-        WeatherNextBox.objects.get_or_create(
+        _, stored = WeatherNextBox.objects.get_or_create(
             starts_at=run.starts_at,
             defaults={
                 "published_at": answer.published_at,
@@ -258,17 +251,22 @@ def _keep(run: Run, road: Road, answer: ReadRun) -> None:
                 "content": answer.content,
             },
         )
+        _missing(run).delete()
     else:
-        _missing(run).update(
-            next_ask_at=None,
-            road=road.value,
-            published_at=answer.published_at,
-            read_at=timezone.now(),
-            downloaded_bytes=answer.downloaded_bytes,
-            sha256=digest(answer.content),
-            content=answer.content,
+        stored = bool(
+            _missing(run).update(
+                next_ask_at=None,
+                road=road.value,
+                published_at=answer.published_at,
+                read_at=timezone.now(),
+                downloaded_bytes=answer.downloaded_bytes,
+                sha256=digest(answer.content),
+                content=answer.content,
+            )
         )
-    _note_held(run)
+    if not stored:
+        return
+    ServiceCursor.objects.filter(**_unread(run.source)).delete()
     logger.info(
         "country_run_kept source=%s run=%s road=%s bytes=%s",
         run.source.name,

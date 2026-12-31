@@ -8,7 +8,7 @@ from datetime import UTC, date, datetime, timedelta
 from functools import reduce
 from operator import or_
 
-from django.db import DatabaseError, connection, transaction
+from django.db import DatabaseError, connection
 from django.db.models import Q, Value
 from django.db.models.functions import Coalesce, Greatest
 
@@ -20,11 +20,10 @@ from pyracast.openmeteo.access import Mode
 from pyracast.openmeteo.access import Road as OpenMeteoRoad
 from pyracast.openmeteo.series import Model
 
-from .models import CentreRun, CentreRunState
+from .models import CentreRunState
 from .point_history import WeatherPoint
 from .runs import HOSTED_MODELS, Road, Run, Source
 from .schedule import BROKEN_WAITS, GAP_AFTER
-from .values import is_whole
 
 logger = logging.getLogger(__name__)
 # How long a dispatcher's queued claim holds before another dispatcher may re-queue a lost message.
@@ -284,22 +283,6 @@ def clear_dispatch(run: Run) -> None:
     """Clears the short dispatch claim without disturbing persisted network waits or backoff."""
     CentreRunState.objects.filter(source=run.source, starts_at=run.starts_at).update(
         dispatched_at=None
-    )
-
-
-def drop_damaged_run(pk: int) -> None:
-    """Without its row the run is asked for as one that never came. One whose numbers are intact
-    stays, whatever its reader makes of it."""
-    with transaction.atomic():
-        run = CentreRun.objects.select_for_update().filter(pk=pk, gap="").first()
-        if run is None or is_whole(bytes(run.content or b""), run.sha256):
-            return
-        run.delete()
-    logger.error(
-        "centre_run_damaged id=%s source=%s run=%s",
-        pk,
-        Source(run.source).name,
-        run.starts_at.isoformat(),
     )
 
 

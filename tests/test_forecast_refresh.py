@@ -88,6 +88,7 @@ from pyracast.stored_data import DamagedStoredDataError
 from pyracast.update_clock import morning_of
 from pyracast.weather_centres import collection
 from pyracast.weather_centres.collection import _dispatch as dispatch_weather
+from pyracast.weather_centres.damaged_runs import empty_damaged_run, filled_again
 from pyracast.weather_centres.models import CentreRun, WeatherNextBox
 from pyracast.weather_centres.reading.child import ReadRun
 from pyracast.weather_centres.runs import (
@@ -705,6 +706,28 @@ def test_late_older_run_does_not_open_refresh_and_regression_is_refused(
     pins = refreshed.inputs["centre_runs"]["target"]
     assert pins["met_office"]["starts_at"] == morning_run(TOMORROW).starts_at.isoformat()
     assert pins["weathernext"]["starts_at"] == bid_run(TOMORROW).starts_at.isoformat()
+
+
+def test_a_damaged_bid_run_opens_its_round_only_once_it_is_read_again(
+    monkeypatch: pytest.MonkeyPatch, settings: LazySettings
+) -> None:
+    _, plant = _setup_morning(monkeypatch, settings)
+    (bid,) = _keep_at(bid_run(TOMORROW), at=BID_TIME, share=0.15)
+    CentreRun.objects.filter(pk=bid.pk).update(content=b"damaged")
+    empty_damaged_run(bid.pk)
+    ready = BID_TIME + timedelta(seconds=90)
+
+    _dispatch_method(ready, monkeypatch)
+
+    assert _refresh_jobs(plant) == []
+    assert not bid_round_settled(plant, TOMORROW, REFERENCE, ready)
+
+    assert filled_again(stored_run(SITE, bid_run(TOMORROW), 0.15))
+    _dispatch_method(ready + MINUTE, monkeypatch)
+    (job,) = _refresh_jobs(plant)
+    assert deliver_method_issue(job.pk)
+    pins = _day_issues(plant, TOMORROW)[-1].inputs["centre_runs"]["target"]
+    assert pins["weathernext"]["id"] == bid.pk
 
 
 def test_same_run_or_identical_meter_read_again_does_not_reissue_or_loop(

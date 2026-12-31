@@ -35,6 +35,7 @@ from pyracast.regions.review import set_review_status
 from pyracast.shared_correction.centre_light import MetOfficeLight
 from pyracast.stored_data import DamagedStoredDataError
 from pyracast.weather_centres import reads
+from pyracast.weather_centres.damaged_runs import empty_damaged_run
 from pyracast.weather_centres.models import CentreRun
 from pyracast.weather_centres.runs import (
     ROADS,
@@ -1594,6 +1595,24 @@ def test_pg_cross_tenant_coordinates_and_grid_boundary_plants_share_only_map_dat
     np.testing.assert_array_equal(w_west_two.weathernext[DAY], 35.0)
     np.testing.assert_array_equal(w_east.weathernext[DAY], 35.0)
     np.testing.assert_array_equal(w_north.weathernext[DAY], 55.0)
+
+
+@pytest.mark.django_db
+def test_pg_an_emptied_target_run_counts_as_one_that_never_came() -> None:
+    dawn_spec, evening_spec = weathernext_runs(DAY)
+    evening = _store_db_run(stored_run(WEST, evening_spec, 0.5), np.full((1, 24), 28.0))
+    dawn = _store_db_run(stored_run(WEST, dawn_spec, 0.5), np.full((1, 24), 64.0))
+    CentreRun.objects.filter(pk=dawn.pk).update(content=b"damaged")
+    empty_damaged_run(dawn.pk)
+    missing: set[date] = set()
+
+    chosen = reads.runs_by_day(
+        Source.WEATHERNEXT, DAY, DAY, NOW, place=POINT_WEST, missing=missing
+    )[DAY]
+    again = reads.refresh_point_target(Source.WEATHERNEXT, DAY, NOW, POINT_WEST, missing=missing)
+
+    assert chosen == again == evening
+    assert missing == set()
 
 
 @pytest.mark.django_db(transaction=True)

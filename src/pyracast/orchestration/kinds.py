@@ -38,7 +38,10 @@ from pyracast.method_forecasts.past_delivery import deliver_past
 from pyracast.method_forecasts.projection_priority import projection_priorities
 from pyracast.method_forecasts.retrospective_throttle import foreground_projection_ready
 from pyracast.method_forecasts.slots import open_method_slots
-from pyracast.method_forecasts.stop_judgement_runtime import deliver_stop_judgement
+from pyracast.method_forecasts.stop_judgement_runtime import (
+    deliver_late_stops,
+    deliver_stop_judgement,
+)
 from pyracast.method_forecasts.weather_history_delivery import deliver_weather_feed
 from pyracast.method_forecasts.weather_requests import centre_run_meter
 from pyracast.notifications.issue_mail_status import forget_forecasts
@@ -205,6 +208,7 @@ COUNTRY_RUN = JobKind(
     priority=95,
 )
 STOP_JUDGEMENT = JobKind("judge_stops", "outages", deliver_stop_judgement, priority=55)
+LATE_STOPS = JobKind("judge_late_stops", "outages", deliver_late_stops, priority=85)
 OUTREACH_MAIL = JobKind("send_outreach_mail", "outreach", deliver_outreach_mail, priority=90)
 KINDS = (
     REMINDER,
@@ -220,6 +224,7 @@ KINDS = (
     WEATHER_FEED,
     PRODUCTION_IMPORT,
     STOP_JUDGEMENT,
+    LATE_STOPS,
     CENTRE_RUN,
     COUNTRY_RUN,
     OUTREACH_MAIL,

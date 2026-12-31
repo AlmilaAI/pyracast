@@ -3,7 +3,6 @@
 No forecast waits for it: a failure leaves a line in the log and the run is asked for again.
 """
 
-import json
 import logging
 from abc import abstractmethod
 from collections.abc import Callable, Collection, Iterator, Mapping, Sequence
@@ -66,6 +65,7 @@ from pyracast.update_clock import in_morning_protection, morning_of
 from . import point_history
 from .archive import first_weathernext_day
 from .boxes import cut_box, cut_renewal
+from .damaged_runs import EMPTIED, filled_again
 from .models import CentreRun, CentreRunState, Gap, WeatherNextBox, WeatherNextRenewal
 from .point_history import (
     POINT_SOURCES,
@@ -76,6 +76,7 @@ from .point_history import (
     point_coverage,
     point_pairs,
     points_in_box,
+    stored_points,
     work_on_day,
 )
 from .reading.child import MOST_SECONDS, ReadRun, most_seconds, read_apart
@@ -466,7 +467,7 @@ def _centre_statement(
 ) -> tuple[str, tuple[Any, ...]]:
     # ICON is live-only.
     return (
-        CentreRun.objects.filter(~FOR_TODAY | Q(day__gte=today_start), day__gte=first)
+        CentreRun.objects.filter(~EMPTIED, ~FOR_TODAY | Q(day__gte=today_start), day__gte=first)
         .exclude(
             Q(source=Source.ICON, starts_at__lt=icon_run(tomorrow).starts_at)
             | Q(
@@ -540,7 +541,7 @@ def _load_centre_runs(
             continue
         pts = parsed_points.get(raw_points)
         if pts is None:
-            pts = tuple(point_pairs(json.loads(raw_points)))
+            pts = stored_points(run, part, raw_points)
             parsed_points[raw_points] = pts
         held = primary if target == run.day else earlier
         cover = held.setdefault(run, Coverage())
@@ -664,11 +665,10 @@ def _hosted_query_pairs(
     now: datetime,
     *,
     without: Collection[int],
-    past_only: bool,
     morning_held: bool,
 ) -> list[tuple[Model, datetime]]:
     """Hosted (model, first_hour) pairs eligible to start now; empty skips hosted-table reads."""
-    if past_only or not active_points:
+    if not active_points:
         return []
     candidates = (
         ifs_runs(tomorrow)[0],
@@ -789,11 +789,10 @@ def _due_runs_with_mode(
     now: datetime,
     *,
     without: Collection[int] = (),
-    past_only: bool = False,
     demand: _Demand | None = None,
 ) -> list[_Due]:
     demand = demand or _points(now)
-    active_points = set() if past_only else demand.live
+    active_points = demand.live
     if not active_points and not demand.history:
         return []
     today = now.astimezone(UTC).date()
@@ -815,7 +814,6 @@ def _due_runs_with_mode(
         states,
         now,
         without=without,
-        past_only=past_only,
         morning_held=morning_held,
     )
     store_open = bool(hosted_pairs) and store_is_open(now)
@@ -847,7 +845,7 @@ def _due_runs_with_mode(
 
     absent: list[_Due] = []
     for run, work in candidates.items():
-        if run.job in without or (past_only and not _batchable(run, now, live=bool(demand.live))):
+        if run.job in without:
             continue
         if not _seconds_for(run, now, morning_held=morning_held):
             continue
@@ -877,9 +875,20 @@ def next_run(
     without: Collection[int] = (),
     past_only: bool = False,
 ) -> Run | None:
-    """The highest-priority run due now; mail runs first, then nearest last use, then history."""
-    due = _due_runs_with_mode(now, without=without, past_only=past_only)
-    return due[0].run if due else None
+    """The highest-priority run due now; mail runs first, then nearest last use, then history.
+    With `past_only` none while a live run is due or on its way to the worker."""
+    due = _due_runs_with_mode(now, without=without)
+    if not due or (past_only and (due[0].live or _live_run_sent(now))):
+        return None
+    return due[0].run
+
+
+def _live_run_sent(now: datetime) -> bool:
+    sent = CentreRunState.objects.filter(dispatched_at__gt=now - DISPATCH_COOL)
+    return any(
+        not _batchable(Run(Source(source), starts_at), now, live=True)
+        for source, starts_at in sent.values_list("source", "starts_at")
+    )
 
 
 @contextmanager
@@ -928,6 +937,8 @@ def deliver_centre_run(job: int, *, paid_meter: PaidMeter, batch: bool = True) -
     until = monotonic() + HISTORY_TURN_SECONDS
     with only_reading() as free:
         if not free:
+            # The turn that is under way sees that the run is due.
+            clear_dispatch(run)
             return
         now = timezone.now()
         if not batch or not _batchable(run, now, live=True):
@@ -956,7 +967,7 @@ def _morning_held(now: datetime) -> bool:
     tomorrow = now.astimezone(UTC).date() + DAY
     morning = morning_run(tomorrow)
     return CentreRun.objects.filter(
-        source=morning.source, starts_at=morning.starts_at, day=morning.day, gap=""
+        ~EMPTIED, source=morning.source, starts_at=morning.starts_at, day=morning.day, gap=""
     ).exists()
 
 
@@ -1322,7 +1333,7 @@ def _save_rows(rows: list[CentreRun], *, instead_of: CentreRun | None = None) ->
         with transaction.atomic():
             if instead_of is not None:
                 instead_of.delete()
-            CentreRun.objects.bulk_create(rows)
+            CentreRun.objects.bulk_create([row for row in rows if not filled_again(row)])
     except IntegrityError as error:
         cause = error.__cause__
         if (
@@ -1638,7 +1649,7 @@ def _gap_to_fill(run: Run, now: datetime) -> CentreRun | None:
 
 def _held(run: Run) -> bool:
     return CentreRun.objects.filter(
-        source=run.source, starts_at=run.starts_at, day=run.day
+        ~EMPTIED, source=run.source, starts_at=run.starts_at, day=run.day
     ).exists()
 
 

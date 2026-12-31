@@ -48,7 +48,7 @@ from pyracast.shared_correction.version import (
 )
 from pyracast.solar import daylight_window, forecast_cutoff
 from pyracast.stored_data import DamagedStoredDataError
-from pyracast.weather_centres.state import drop_damaged_run
+from pyracast.weather_centres.damaged_runs import empty_damaged_run
 
 from .assemble import HistoryCoverageRefusal, HistoryThresholds
 from .calculation import DUAL_AXIS, Calculation, recorded_calculation, shared_fit_applies
@@ -470,7 +470,7 @@ class _Issuance:
             version=version,
         )
         if isinstance(error, DamagedStoredDataError) and error.kind == "centre_run":
-            transaction.on_commit(partial(drop_damaged_run, error.identity), robust=True)
+            transaction.on_commit(partial(empty_damaged_run, error.identity), robust=True)
 
     def failed_rows(self, days: tuple[date, ...], error: Exception) -> list[MethodIssue]:
         self.log_failure(SERVED[0].version, error)

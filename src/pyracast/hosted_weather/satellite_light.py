@@ -34,18 +34,14 @@ def light_hours(row: SatelliteLightDay) -> LightHours:
     return {start + index * HOUR: values for index, values in enumerate(zip(*seen, strict=True))}
 
 
-def lit_hours(row: SatelliteLightDay) -> LightHours:
-    """Those of `light_hours` that a satellite or the sun's height shows lit."""
+def every_satellite_answered(row: SatelliteLightDay) -> bool:
+    """Whether no satellite is silent in an hour that another one or the sun's height shows lit."""
     place = float(row.latitude), float(row.longitude)
-    return {
-        start: values
+    lit = [
+        values
         for start, values in light_hours(row).items()
         if any(values) or sun_degrees(*place, start + HOUR / 2) >= DAYLIGHT_DEGREES
-    }
-
-
-def every_satellite_answered(row: SatelliteLightDay) -> bool:
-    lit = lit_hours(row).values()
+    ]
     return bool(lit) and not any(None in values for values in lit)
 
 

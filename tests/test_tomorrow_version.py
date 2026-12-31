@@ -14,6 +14,7 @@ from django.conf import LazySettings
 from django.contrib.auth.models import User
 from django.db import DatabaseError, connection, connections, transaction
 from django.db.models import F
+from django.forms import model_to_dict
 from django.test import Client
 from django.utils import timezone
 from dramatiq.brokers.stub import StubBroker
@@ -47,10 +48,10 @@ from pyracast.shared_correction.centre_version import (
 from pyracast.shared_correction.correction_file import DamagedCorrectionFileError
 from pyracast.shared_correction.day_net import DayNet
 from pyracast.shared_correction.version import BaseDiagnostics
-from pyracast.stored_data import DamagedStoredDataError
 from pyracast.weather_centres import collection
 from pyracast.weather_centres.models import CentreRun
 from pyracast.weather_centres.point_history import missing_history_points
+from pyracast.weather_centres.reading.child import ReadRun
 from pyracast.weather_centres.runs import (
     Run,
     Source,
@@ -64,7 +65,7 @@ from pyracast.weather_centres.runs import (
 )
 from pyracast.weather_centres.values import packed
 from tests.support import morning_history
-from tests.support.centre_weather import cloud_of, keep, weathernext_light
+from tests.support.centre_weather import cloud_of, keep, stored_run, weathernext_light
 from tests.support.clouded_morning import CENTRE_DAYS, SITE, clouded_plant, updated
 from tests.support.forecast_replay import prepare_recorded_issue
 from tests.support.method_issues import capacity_of, enrol_capacity, issue_only_by
@@ -80,6 +81,7 @@ from tests.support.morning_history import (
     run_morning_schedule,
 )
 from tests.support.refused_tables import locked
+from tests.support.weather_centres import deliver
 from tests.support.weather_loads import verified_absence
 from tests.support.weather_roads import centre_keeps
 
@@ -761,7 +763,6 @@ def test_a_damaged_run_of_the_past_is_not_used_and_is_read_again(
     _keep_tomorrow(ensemble_run, evening_run, cloud_run)
     run = ensemble_run(TODAY)
     row = CentreRun.objects.get(source=run.source, starts_at=run.starts_at)
-    whole = CentreRun.objects.exclude(pk=row.pk).count()
     CentreRun.objects.filter(pk=row.pk).update(content=damage(row))
 
     run_morning_schedule(plant, monkeypatch)
@@ -773,18 +774,50 @@ def test_a_damaged_run_of_the_past_is_not_used_and_is_read_again(
         assert issued.inputs["calculation"]["corrected"] == (issued not in failed)
         assert row.pk not in issued.inputs.get("centre_runs", {"ids": []})["ids"]
     assert f"centre_run_damaged id={row.pk}" in pyracast_logs.text
-    assert not CentreRun.objects.filter(pk=row.pk).exists()
-    assert CentreRun.objects.count() == whole
-    assert run in {due.run for due in collection._due_runs_with_mode(timezone.now() + HOUR)}
+    emptied = CentreRun.objects.get(pk=row.pk)
+    assert (model_to_dict(emptied), emptied.content) == (model_to_dict(row), b"")
+    later = timezone.now() + HOUR
+    monkeypatch.setattr(timezone, "now", lambda: later)
+    assert run in {due.run for due in collection._due_runs_with_mode(later)}
+
+    answer = ReadRun(later, later, 1, row.layout, bytes(row.content or b""))
+    monkeypatch.setattr(collection, "read_apart", lambda *_args, **_options: answer)
+    deliver(run)
+
+    again = CentreRun.objects.get(source=run.source, starts_at=run.starts_at)
+    assert (model_to_dict(again), again.content) == (model_to_dict(row), row.content)
 
 
-def test_a_chosen_run_that_is_gone_when_it_is_read_fails_the_reading(plant: Plant) -> None:
-    reading = read_source(Source.ENSEMBLE, SITE, TODAY - DAY, TODAY, known_at=timezone.now())
-    before, _ = reading.runs
-    CentreRun.objects.filter(pk=before.pk).delete()
+def test_a_forecast_outlives_the_damage_that_another_reader_found_in_one_of_its_runs(
+    plant: Plant, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _keep_tomorrow(ensemble_run, evening_run, cloud_run)
+    _keep_weathernext(5)
+    run_morning_schedule(plant, monkeypatch)
+    row = _tomorrow(plant)
 
-    with pytest.raises(DamagedStoredDataError, match=str(before.pk)):
-        _ = reading.by_day
+    def next_round() -> tuple[object, object]:
+        again = updated([row], row.capacity)[row.pk]
+        payloads, made = again.values["payloads"], again.inputs["calculation"]
+        assert isinstance(payloads, dict)
+        assert isinstance(made, dict)
+        return payloads["60"]["model_version"], made["corrected"]
+
+    figures = {version: _figures(row, version) for version in (NEW, BEFORE)}
+    assert next_round() == (NEW, True)
+    run = CentreRun.objects.get(source=Source.WEATHERNEXT, day=TODAY)
+    CentreRun.objects.filter(pk=run.pk).update(content=_other_numbers(run))
+
+    _again(row, MethodIssueOrigin.RETROSPECTIVE)
+
+    assert CentreRun.objects.get(pk=run.pk).content == b""
+    assert next_round() == (BEFORE, True)
+    assert _figures(row, BEFORE) == figures[BEFORE]
+
+    collection._save_rows([stored_run(SITE, _dawn_run(TODAY), cloud_of(TODAY))])
+
+    assert next_round() == (NEW, True)
+    assert {version: _figures(row, version) for version in figures} == figures
 
 
 def test_a_whole_run_that_a_forecast_cannot_read_is_kept(
