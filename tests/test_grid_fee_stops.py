@@ -18,10 +18,12 @@ from pyracast.method_forecasts.price_stop_limits import days_with_limit
 from pyracast.method_forecasts.price_stop_past import enter_past_price_stops
 from pyracast.method_forecasts.price_stop_runtime import enter_price_stops
 from pyracast.method_forecasts.price_stops import price_stop_calls
+from pyracast.plants.approval import ReviewDecision, decide_review
 from pyracast.plants.capacity import capacity_rows
 from pyracast.plants.models import MethodIssueOrigin, Plant, PlantMethodFacts, RegimeOrigin
 from pyracast.plants.present_version import PRESENT_VERSION
 from pyracast.plants.regime import RegimeRow, record_regime
+from pyracast.regions.models import Region
 from pyracast.regions.operations import approve_location_change, request_location_change
 from tests.support.domain import System
 from tests.support.meter_periods import Meter, attach
@@ -413,14 +415,16 @@ def test_running_below_the_fee_is_counted_in_hours_energy_and_money(clock: Clock
     assert ran(clock, plant, 366).loss is None
 
 
-def test_what_the_inverters_made_is_no_loss(clock: Clock) -> None:
+def test_what_the_inverters_made_doubts_the_pay_and_is_no_loss(clock: Clock) -> None:
     published()
     system, plant = site("inverters", basis="ac_generation")
-    priced(0, h10="0", h11="0")
-    decided(clock, 0)
-    output(clock, system, plant, 0, "5")
-    assert called(plant, 0) == [10, 11]
-    assert ran(clock, plant, 0) == RunsAtLowPrices(Decimal("223.43"), None, always_ran=False)
+    for day in range(10):
+        priced(day, h10="0", h11="0")
+        decided(clock, day)
+        assert called(plant, day) == [10, 11]
+        assert ran(clock, plant, day) == RunsAtLowPrices(Decimal("223.43"), None, always_ran=False)
+        output(clock, system, plant, day, "5")
+    assert ran(clock, plant, 9) == RunsAtLowPrices(Decimal("223.43"), None, always_ran=True)
 
 
 def on_the_support_list(monkeypatch: pytest.MonkeyPatch, system: System, plant: Plant) -> None:
@@ -445,7 +449,17 @@ def moved(_: pytest.MonkeyPatch, system: System, plant: Plant) -> None:
     approve_location_change(system.admin, change.pk, expected_revision=change.base_revision)
 
 
-@pytest.mark.parametrize("hindrance", [on_the_support_list, with_battery, moved])
+def suspended(_: pytest.MonkeyPatch, system: System, plant: Plant) -> None:
+    decide_review(system.admin, system.region.pk, ReviewDecision.SUSPEND, reason="Paused")
+
+
+def without_delivery(_: pytest.MonkeyPatch, system: System, plant: Plant) -> None:
+    Region.objects.filter(pk=system.region.pk).update(delivery_ends_at=NEW_YEAR)
+
+
+@pytest.mark.parametrize(
+    "hindrance", [on_the_support_list, with_battery, moved, suspended, without_delivery]
+)
 def test_a_plant_that_the_rule_would_not_call_reads_no_advice(
     clock: Clock, monkeypatch: pytest.MonkeyPatch, hindrance: Callable[..., None]
 ) -> None:

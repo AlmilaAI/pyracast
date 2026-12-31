@@ -232,15 +232,20 @@ def _highest_call(day: date) -> Decimal:
     return max([learning_cap(fees), *fees.values()])
 
 
-def _facts(day: date, newest_price: int, plant_id: int | None = None) -> dict[int, _Facts]:
-    """Of the plants that may be called and of those that hold a stop: the others have nothing to
-    decide."""
-    plants: QuerySet[Plant] = Plant.objects.filter(
+def plants_to_decide(day: date) -> QuerySet[Plant]:
+    """The plants that the evening before a day looks at, whatever they are paid."""
+    return Plant.objects.filter(
         eligible_update_plant(),
         delivery_on_at(midnight(day), "region__"),
         current_configuration__timezone=str(TIMEZONE),
         current_configuration__production_start__lte=day,
     )
+
+
+def _facts(day: date, newest_price: int, plant_id: int | None = None) -> dict[int, _Facts]:
+    """Of the plants that may be called and of those that hold a stop: the others have nothing to
+    decide."""
+    plants = plants_to_decide(day)
     if plant_id is not None:
         plants = plants.filter(pk=plant_id)
     own = OuterRef("pk")

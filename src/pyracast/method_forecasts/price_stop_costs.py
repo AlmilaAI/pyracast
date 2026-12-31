@@ -23,6 +23,7 @@ from .price_stop_inputs import (
     prices,
 )
 from .price_stop_limits import term_on
+from .price_stop_runtime import plants_to_decide
 
 COUNTED = 365 * DAY
 # So many days on end with called hours, each run through, put the pay of a plant in doubt.
@@ -60,7 +61,11 @@ def runs_at_low_prices(plant: Plant, now: datetime) -> RunsAtLowPrices | None:
         return term if term and is_market_paid(term) else None
 
     tomorrow = now.astimezone(TIMEZONE).date() + DAY
-    if not (ahead := paid(tomorrow)) or not data.ac(tomorrow):
+    if (
+        not (ahead := paid(tomorrow))
+        or not data.ac(tomorrow)
+        or not plants_to_decide(tomorrow).filter(pk=plant.pk).exists()
+    ):
         return None
     called = {day: hours for day, hours in _called_hours(plant, now).items() if paid(day)}
     # With all that is known today: a late or corrected fee was owed all the same.
@@ -69,8 +74,11 @@ def runs_at_low_prices(plant: Plant, now: datetime) -> RunsAtLowPrices | None:
         for day in called
         if (term := paid(day))
     }
-    fed_in = _fed_in(plant, called, now)
-    ran = {start: produced(mwh, in_force(data.rows, _day(start))) for start, mwh in fed_in.items()}
+    fed_in = _read(plant, called, now, MeasurementBasis.NET_EXPORT)
+    # What the inverters made may have been used on the site: it tells that the plant ran, but no
+    # fee is owed for it.
+    made = _read(plant, called, now, MeasurementBasis.AC_GENERATION) | fed_in
+    ran = {start: produced(mwh, in_force(data.rows, _day(start))) for start, mwh in made.items()}
     lost = {start: Decimal(str(mwh)) for start, mwh in fed_in.items() if ran[start]}
     return RunsAtLowPrices(
         fee_at(data.register.fees(tomorrow), ahead.grid_level),
@@ -100,11 +108,10 @@ def _called_hours(plant: Plant, now: datetime) -> dict[date, set[datetime]]:
     return called
 
 
-def _fed_in(
-    plant: Plant, called: Mapping[date, set[datetime]], now: datetime
+def _read(
+    plant: Plant, called: Mapping[date, set[datetime]], now: datetime, basis: MeasurementBasis
 ) -> dict[datetime, float]:
-    """The MWh of the called hours that a reading of the grid connection tells, whatever the
-    outages say. What the inverters made may have been used on the site: no fee is owed for it."""
+    """The MWh of the called hours by one kind of reading, whatever the outages say."""
     if not called:
         return {}
     measured, _ = select_plant_meter(
@@ -112,7 +119,7 @@ def _fed_in(
         midnight(min(called)),
         midnight(max(called) + DAY),
         now,
-        measurement_basis=MeasurementBasis.NET_EXPORT,
+        measurement_basis=basis,
         incident_revision_ids=[],
     )
     return {
