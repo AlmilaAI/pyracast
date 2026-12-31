@@ -53,6 +53,7 @@ from pyracast.plants.models import (
 )
 from pyracast.plants.production_import_runtime import deliver_production_import
 from pyracast.weather_centres.collection import deliver_centre_run
+from pyracast.weather_centres.country_runs import deliver_country_run
 
 
 @dataclass(frozen=True)
@@ -196,6 +197,7 @@ CENTRE_RUN = JobKind(
     partial(deliver_centre_run, paid_meter=centre_run_meter),
     priority=80,
 )
+COUNTRY_RUN = JobKind("collect_country_run", BACKGROUND_QUEUE, deliver_country_run, priority=95)
 STOP_JUDGEMENT = JobKind("judge_stops", "outages", deliver_stop_judgement, priority=55)
 OUTREACH_MAIL = JobKind("send_outreach_mail", "outreach", deliver_outreach_mail, priority=90)
 KINDS = (
@@ -213,6 +215,7 @@ KINDS = (
     PRODUCTION_IMPORT,
     STOP_JUDGEMENT,
     CENTRE_RUN,
+    COUNTRY_RUN,
     OUTREACH_MAIL,
 )
 QUEUES = tuple(dict.fromkeys(kind.queue for kind in KINDS))

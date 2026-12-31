@@ -8,6 +8,7 @@ from pyracast.openmeteo.client import OpenMeteoError
 from pyracast.openmeteo.public_store.child import CHILD_SECONDS
 from pyracast.openmeteo.public_store.named_run import (
     MANY_RUNS_STREAMS,
+    HeldCells,
     PointAnswer,
     RunOrder,
     read_orders,
@@ -49,6 +50,7 @@ runs = [
         tuple(Point(*point) for point in run["points"]),
         datetime.fromisoformat(run["run"]),
         run["hours"],
+        HeldCells(**run["held"]) if "held" in run else None,
     )
     for run in order["runs"]
 ]

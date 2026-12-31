@@ -609,6 +609,72 @@ def test_one_reader_gives_each_of_many_runs_its_own_answer(
     assert len(terrain) == len(set(terrain))
 
 
+@pytest.mark.parametrize(
+    "recorded",
+    [answer for answer in RECORDED["answers"] if answer["model"].startswith("ecmwf")],
+    ids=lambda answer: f"{answer['model']}-{answer['latitude']}",
+)
+def test_a_run_held_elsewhere_gives_the_answer_of_the_store(
+    monkeypatch: pytest.MonkeyPatch, recorded: dict[str, Any]
+) -> None:
+    model, run = Model(recorded["model"]), recorded_run(recorded)
+    point, payload = Point(recorded["latitude"], recorded["longitude"]), recorded["payload"]
+    row, column = round((payload["latitude"] + 90) * 4), round((payload["longitude"] + 180) * 4)
+    first = round((point.latitude + 90) * 4) - 1, round((point.longitude + 180) * 4) - 1
+    store = recorded_store()
+    steps = {}
+    winds = ("wind_u_component_10m", "wind_v_component_10m")
+    with _client(store) as client:
+        reading = StoreObjects(client)
+        for name in ("shortwave_radiation", "temperature_2m", *winds):
+            path = f"data_run/{model.value}/{run:%Y/%m/%d/%H%M}Z/{name}.om"
+            count, length = (27, 3) if model == Model.ECMWF_IFS025 else (15, 6)
+            array = StoredArray(reading, path, (721, 1440))
+            # Light has no value at the run itself, for which its file has no place.
+            at = ((array.times() - int(run.timestamp())) // (length * 3600)).tolist()
+            values = dict(zip(at, array.read(row, column, slice(0, None)).tolist(), strict=True))
+            around = np.full((3, 3, count), 7.0)
+            around[row - first[0], column - first[1]] = [
+                values.get(step, np.nan) for step in range(count)
+            ]
+            steps[name] = around.tolist()
+    store.requests.clear()
+
+    with served(store) as address:
+        monkeypatch.setattr(child, "PROGRAM", reader_of(address))
+        held = {(model, run): child.HeldSteps(*first, steps, "files.example")}
+        (answered,) = child.read_many_runs_apart(point, [(model, run)], 73, 30, held)
+
+    clouds = {name for name in payload["hourly"] if name.startswith("cloud_cover")}
+    assert answered == payload | {
+        "hourly": payload["hourly"] | {name: [None] * 73 for name in clouds}
+    }
+    assert not [request for request in store.requests if "data_run" in request.url.path]
+
+
+@pytest.mark.parametrize(
+    ("row", "column", "count"), [(515, 860, 27), (517, 860, 27), (516, 861, 27), (516, 860, 26)]
+)
+def test_held_steps_that_lack_the_cell_or_an_hour_give_no_weather(
+    row: int, column: int, count: int
+) -> None:
+    # The point's cell is row 516, column 860.
+    steps = {"shortwave_radiation": np.zeros((1, 1, count)).tolist()}
+    order = named_run.RunOrder(
+        Model.ECMWF_IFS025,
+        (POINT,),
+        datetime(2026, 12, 22, 18, tzinfo=UTC),
+        73,
+        named_run.HeldCells(row, column, steps),
+    )
+    with _client(recorded_store()) as client:
+        (answers,) = named_run.read_orders(client, [order])
+    assert isinstance(answers, list)
+    (answer,) = answers
+    assert isinstance(answer, OpenMeteoError)
+    assert answer.code == "invalid_provider_schema"
+
+
 def test_sixteen_runs_share_a_small_pool() -> None:
     store, release = recorded_store(), Event()
     before, most = threading.active_count(), 0

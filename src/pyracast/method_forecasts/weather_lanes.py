@@ -1,10 +1,10 @@
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass, field
 from datetime import datetime
 from threading import Condition
 from time import monotonic
-from types import TracebackType
+from types import MappingProxyType, TracebackType
 from typing import Self
 
 from pyracast.hosted_weather.capacity import FREE_HISTORY_AT_ONCE
@@ -13,8 +13,8 @@ from pyracast.hosted_weather.plan import HistoryItem
 from pyracast.openmeteo.access import Access, Road
 from pyracast.openmeteo.client import KeptConnections, OpenMeteoError, RequestNotSentError
 from pyracast.openmeteo.fetch import fetch_runs_from_store
-from pyracast.openmeteo.public_store.child import RUNS_SIDE_BY_SIDE
-from pyracast.openmeteo.series import ModelSeries, Point
+from pyracast.openmeteo.public_store.child import RUNS_SIDE_BY_SIDE, HeldSteps
+from pyracast.openmeteo.series import Model, ModelSeries, Point
 
 from .weather_history_reservations import ArmedCall
 
@@ -86,9 +86,15 @@ class WeatherLanes:
             return 0 if taken else RUNS_SIDE_BY_SIDE
         return max(0, self._free_at_once - taken)
 
-    def start(self, road: Road, items: tuple[HistoryItem, ...]) -> None:
+    def start(
+        self,
+        road: Road,
+        items: tuple[HistoryItem, ...],
+        held: Mapping[tuple[Model, datetime], HeldSteps] = MappingProxyType({}),
+    ) -> None:
+        """`held` are the steps of runs that the reader need not take from the public store."""
         if road == Road.STORE:
-            self._follow(self._pool.submit(self._read, items), road)
+            self._follow(self._pool.submit(self._read, items, held), road)
             return
         for item in items:
             self._follow(self._pool.submit(self._ask, road, item), road)
@@ -147,7 +153,9 @@ class WeatherLanes:
         quick = seconds < SLOW_ANSWER_SECONDS
         self._free_at_once = min(self._free_at_once + 1, FREE_HISTORY_AT_ONCE) if quick else 1
 
-    def _read(self, items: tuple[HistoryItem, ...]) -> list[Answer]:
+    def _read(
+        self, items: tuple[HistoryItem, ...], held: Mapping[tuple[Model, datetime], HeldSteps]
+    ) -> list[Answer]:
         calls = self._leaving(Road.STORE, items)
         if not calls:
             return []
@@ -157,6 +165,7 @@ class WeatherLanes:
             self._point,
             [(call.item.model, call.item.window) for call in calls],
             now=self._now,
+            held=held,
         )
         seconds = monotonic() - left
         return [

@@ -33,6 +33,7 @@ One guide per area: entry points, behaviour and invariants. Cross-area rules liv
 | | How does one job calculate many past days? | [past-days-pass](past-days-pass.md) |
 | | How is Open-Meteo weather bought, stored and rotated? | [hosted-weather](hosted-weather.md) |
 | | How are weather-centre public runs collected? | [weather-centres](weather-centres.md) |
+| | Where do a new plant's older ECMWF runs come from? | [country-weather](country-weather.md) |
 | | How do points extend earlier weather and retry bad replies? | [weather-extensions](weather-extensions.md) |
 | | How are past days estimated retrospectively? | [retrospective-values](retrospective-values.md) |
 | | How are forecasts of past days deleted? | [deleted-days](deleted-days.md) |

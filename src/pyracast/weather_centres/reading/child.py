@@ -49,7 +49,9 @@ def read_apart(
     cached: RenewalSlice | None = None,
 ) -> ReadRun:
     """The run over one road, read at low priority by a process that ends with its time."""
-    seconds = min(seconds, most_seconds(run.source))
+    # The limit of a hosted source is that of the public store's reader, which is not used here.
+    most = MOST_SECONDS if run.source in HOSTED_SOURCES else most_seconds(run.source)
+    seconds = min(seconds, most)
     order: dict[str, Any] = {
         "job": run.job,
         "road": road.value,

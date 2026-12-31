@@ -303,6 +303,9 @@ msgid_plural "%(fault)s (%(count)s plants)"
 msgstr[0] "%(fault)s (%(count)s santral)"
 msgstr[1] "%(fault)s (%(count)s santral)"
 
+msgid "%(held)s of %(wanted)s runs kept"
+msgstr "%(wanted)s çalıştırmadan %(held)s tanesi saklandı"
+
 msgid "%(hours)s %(minutes)s"
 msgstr "%(hours)s %(minutes)s"
 
@@ -4619,6 +4622,9 @@ msgstr "Resmî planlar (KGÜP)"
 
 msgid "Official source link"
 msgstr "Resmî kaynak bağlantısı"
+
+msgid "Older ECMWF runs for new plants"
+msgstr "Yeni santraller için eski ECMWF çalıştırmaları"
 
 msgid "Oldest due"
 msgstr "En eski bekleyen"

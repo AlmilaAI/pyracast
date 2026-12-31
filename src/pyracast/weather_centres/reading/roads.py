@@ -24,9 +24,11 @@ from pyracast.openmeteo.public_store.objects import (
 from pyracast.outbound import UnboundedResponseError, read_bounded
 from pyracast.provider_retry import retry_after_within_a_day
 
+from ..country import COUNTRY_ROADS, COUNTRY_SOURCES
 from ..runs import Road, Run, Source
 from .cloud_layers import read_cloud_layers
 from .content import Content, RenewalSlice
+from .country_run import read_country_run
 from .ensemble import read_ensemble
 from .icon import read_icon
 from .light import RefusedLightError, screen
@@ -35,8 +37,11 @@ from .weathernext_files import PART_BYTES, read_weathernext_files
 
 ADDRESSES = {
     (Source.ENSEMBLE, Road.AZURE): "https://ai4edataeuwest.blob.core.windows.net/ecmwf",
-    (Source.ENSEMBLE, Road.GOOGLE): "https://storage.googleapis.com/ecmwf-open-data",
-    (Source.ENSEMBLE, Road.AWS): "https://ecmwf-forecasts.s3.eu-central-1.amazonaws.com",
+    **{
+        (source, road): address
+        for source in (Source.ENSEMBLE, *COUNTRY_SOURCES)
+        for road, address in COUNTRY_ROADS.items()
+    },
     (Source.MET_OFFICE, Road.AWS): (
         "https://met-office-atmospheric-model-data.s3.eu-west-2.amazonaws.com"
     ),
@@ -155,6 +160,8 @@ def read_run(
                     with store_client(ADDRESSES[Source.CLOUD_LAYERS, Road.AWS]) as store:
                         places = SharedObjects(store, _limits_for(run, road, seconds))
                         content = read_icon(objects, places, run, points)
+                case Source.IFS | Source.AIFS:
+                    content = read_country_run(objects, run)
                 case Source.WEATHERNEXT:
                     content = read_weathernext_files(objects, run, points, day=day, cached=cached)
                 case _:
@@ -163,6 +170,8 @@ def read_run(
             raise OpenMeteoError(NOT_READY, retryable=True) from None
     if content.published_at is None:
         raise unreadable()
+    if run.source in COUNTRY_SOURCES:
+        return content, objects.bytes
     try:
         return screen(run, content, day=day), objects.bytes
     except RefusedLightError as error:

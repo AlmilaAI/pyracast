@@ -44,9 +44,11 @@ from pyracast.hosted_weather.selection import complete_store_response
 from pyracast.hosted_weather.settlement import settle_acquisition_attempt
 from pyracast.openmeteo.access import Access, Mode, Road, configured_access
 from pyracast.openmeteo.client import Endpoint, OpenMeteoError, RequestNotSentError
+from pyracast.openmeteo.fetch import fetch_runs_from_store
 from pyracast.openmeteo.public_store.child import NOT_READY
 from pyracast.openmeteo.series import ModelSeries, Point
 from pyracast.update_clock import in_update_window
+from pyracast.weather_centres.country_runs import held_steps
 from pyracast.weather_centres.state import record_hosted_arrival
 
 from .background_admission import BackgroundKind, CycleAdmission, may_claim_background
@@ -81,6 +83,7 @@ from .weather_history_spending import (
 from .weather_history_spending import (
     BackgroundAllowance,
     background_allowance,
+    open_file_items,
 )
 from .weather_history_state import weather_place_freed
 from .weather_lanes import Answer, Departure, WeatherLanes
@@ -428,13 +431,12 @@ def _finish_slice(lease: DeliveryLease, now: Callable[[], datetime], *, answered
 STORE_MISS_RETRY = timedelta(minutes=5)
 
 
-def _may_read_store(lease: DeliveryLease, access: Access, item: HistoryItem, now: datetime) -> bool:
-    return (
-        access.road == Road.FREE
-        and item.kind == "single_run"
-        and item.window.start >= now - STORE_HISTORY_DAYS
-        and Road.STORE in roads_in_use(Mode(lease.feed.mode))
-    )
+def _from_open_files(
+    lease: DeliveryLease, access: Access, items: tuple[HistoryItem, ...], now: datetime
+) -> frozenset[HistoryItem]:
+    if access.road != Road.FREE or Road.STORE not in roads_in_use(Mode(lease.feed.mode)):
+        return frozenset()
+    return open_file_items(lease.feed, items, now - STORE_HISTORY_DAYS)
 
 
 def _defer_store_only(lease: DeliveryLease, now: Callable[[], datetime]) -> None:
@@ -493,9 +495,13 @@ def _read_from_store(
     )
     response: ModelSeries | OpenMeteoError
     try:
-        response = fetch_history_item(
-            item, access.by(Road.STORE), point, now=now, before_send=before_send
+        steps = held_steps(point, (item,))
+        before_send()
+        (response,) = fetch_runs_from_store(
+            access.by(Road.STORE), point, [(item.model, item.window)], now=now, held=steps
         )
+        if isinstance(response, OpenMeteoError):
+            raise response
         if not complete_store_response(point, item, response):
             raise OpenMeteoError(NOT_READY, retryable=True)
     except RequestNotSentError:
@@ -546,12 +552,13 @@ def _run_slice(  # noqa: C901
     remaining: set[HistoryItem] | None = None
     busy = False
     store_missed = False
+    filed = _from_open_files(lease, access, items, now())
     for item in items:
         if remaining is not None and item not in remaining:
             continue
         if calls >= SLICE_CALLS:
             break
-        if _may_read_store(lease, access, item, now()):
+        if item in filed:
             stored = _read_from_store(lease, access, item, point, now, monotonic, deadline, outcome)
             if stored == "lost":
                 return
@@ -687,10 +694,10 @@ class _SideBySideTurn:
         self._now = now
         self._open = open_endpoints
         self._point = Point(float(lease.feed.latitude), float(lease.feed.longitude))
-        stored = {item for item in items if _may_read_store(lease, access, item, now())}
+        filed = _from_open_files(lease, access, items, now())
         self._waiting = {
-            Road.STORE: deque(item for item in items if item in stored),
-            Road.FREE: deque(item for item in items if item not in stored),
+            Road.STORE: deque(item for item in items if item in filed),
+            Road.FREE: deque(item for item in items if item not in filed),
         }
         self._outcome = DeliveryOutcome.NEUTRAL
         self._failed: tuple[ArmedCall, WeatherPurchaseAttempt] | None = None
@@ -737,7 +744,8 @@ class _SideBySideTurn:
                     continue
                 places = min(lanes.places(road), len(waiting))
                 if items := tuple(waiting.popleft() for _ in range(places)):
-                    lanes.start(road, items)
+                    held = held_steps(self._point, items) if road == Road.STORE else {}
+                    lanes.start(road, items, held)
             waited = not self._arrived
             if waited:
                 if not lanes.under_way:
@@ -813,6 +821,7 @@ class _SideBySideTurn:
                 )
             case _:
                 self._over = self._held_back = True
+                self._waiting[road].extendleft(reversed(items[armed.seen :]))
         return armed
 
     def _close(self, road: Road) -> None:
@@ -891,7 +900,9 @@ class _SideBySideTurn:
         lease, now = self._lease, self._now
         if self._lost:
             return
-        if self._failed:
+        # A service that fails for now holds back no run of the open files: they go on in the next
+        # turn, and its failure counts once they are in.
+        if self._failed and not (self._waiting[Road.STORE] and not _lasts(self._failed[1])):
             call, attempt = self._failed
             _apply_response(lease, now, call.item, attempt, self._outcome, beside=call)
             return

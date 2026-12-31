@@ -1,3 +1,4 @@
+from collections.abc import Collection
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
@@ -19,6 +20,8 @@ from pyracast.hosted_weather.plan import HistoryItem
 from pyracast.hosted_weather.roads import HISTORY_ENDPOINT, open_road, primary_road, roads_in_use
 from pyracast.openmeteo.access import Mode, Road, configured_access
 from pyracast.openmeteo.client import Endpoint, OpenMeteoError
+from pyracast.openmeteo.series import Point
+from pyracast.weather_centres.country_runs import held_items
 
 # Final admission under the allowance lock sets the charge month; the guard allows for clock skew.
 MONTH_END_GUARD = timedelta(seconds=60)
@@ -49,6 +52,17 @@ def allowance_used(now: datetime, road: Road | None = None) -> int:
     return int(value or 0)
 
 
+def open_file_items(
+    feed: WeatherFeed, items: Collection[HistoryItem], store_since: datetime
+) -> frozenset[HistoryItem]:
+    """The runs that need no service: the public store has the newer ones, and our own copy of the
+    country has those of ECMWF from before."""
+    point = Point(float(feed.latitude), float(feed.longitude))
+    return held_items(point, items) | {
+        item for item in items if item.kind == "single_run" and item.window.start >= store_since
+    }
+
+
 @dataclass(frozen=True)
 class BackgroundAllowance:
     endpoints: frozenset[Endpoint]
@@ -69,6 +83,7 @@ class BackgroundAllowance:
     ) -> tuple[HistoryItem, ...]:
         if self.unrestricted(feed):
             return items
+        filed = open_file_items(feed, items, self.store_since) if self.store_since else frozenset()
         return tuple(
             item
             for item in items
@@ -82,11 +97,7 @@ class BackgroundAllowance:
                 )
                 not in self.refused
             )
-            or (
-                self.store_since is not None
-                and item.kind == "single_run"
-                and item.window.start >= self.store_since
-            )
+            or item in filed
         )
 
 

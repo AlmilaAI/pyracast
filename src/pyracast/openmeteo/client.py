@@ -53,6 +53,11 @@ HOSTS: Mapping[tuple[Road, Endpoint], str] = {
     (Road.PAID, Endpoint.SINGLE_RUNS): "customer-single-runs-api.open-meteo.com",
     (Road.PAID, Endpoint.ENSEMBLE): "customer-ensemble-api.open-meteo.com",
 }
+# ECMWF's own files, from which older runs are kept for the whole country (weather_centres).
+CENTRE_FILE_HOSTS = (
+    "storage.googleapis.com",
+    "ecmwf-forecasts.s3.eu-central-1.amazonaws.com",
+)
 
 
 class ExchangeKind(StrEnum):

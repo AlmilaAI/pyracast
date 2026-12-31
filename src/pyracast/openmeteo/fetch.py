@@ -1,5 +1,6 @@
 from collections.abc import Callable, Mapping, Sequence
 from datetime import datetime
+from types import MappingProxyType
 
 import httpx
 
@@ -20,6 +21,7 @@ from .client import (
 )
 from .public_store.child import (
     CHILD_SECONDS,
+    HeldSteps,
     point_answer,
     read_many_runs_apart,
     read_run_apart,
@@ -142,22 +144,25 @@ def fetch_runs_from_store(
     runs: Sequence[tuple[Model, HourWindow]],
     *,
     now: Callable[[], datetime],
+    held: Mapping[tuple[Model, datetime], HeldSteps] = MappingProxyType({}),
 ) -> list[ModelSeries | OpenMeteoError]:
     """Runs that start with their windows, all of one length, by one reader. Each has its own
-    answer; all were asked for before the first and had arrived after the last of them."""
+    answer; all were asked for before the first and had arrived after the last of them. Of runs
+    that are `held` the store gives only the ground and the grid."""
     (hours,) = {_run_hours(window.start, window) for _, window in runs}
     for _, window in runs:
         _validate_run(window.start, window)
     fetched_at = now()
     try:
         payloads = read_many_runs_apart(
-            point, [(model, window.start) for model, window in runs], hours, CHILD_SECONDS
+            point, [(model, window.start) for model, window in runs], hours, CHILD_SECONDS, held
         )
     except OpenMeteoError as error:
         return [error] * len(runs)
     received_at = now()
     answers: list[ModelSeries | OpenMeteoError] = []
     for (model, window), payload in zip(runs, payloads, strict=True):
+        steps = held.get((model, window.start))
         try:
             answers.append(
                 _series_from_files(
@@ -169,6 +174,7 @@ def fetch_runs_from_store(
                     window,
                     fetched_at,
                     received_at,
+                    host=steps.host if steps else "",
                 )
             )
         except OpenMeteoError as error:
@@ -189,6 +195,8 @@ def _series_from_files(
     window: HourWindow,
     fetched_at: datetime,
     received_at: datetime,
+    *,
+    host: str = "",
 ) -> ModelSeries:
     first_stamp, params = weather_parameters(model, point, window, suffix="", run=run)
     try:
@@ -199,7 +207,7 @@ def _series_from_files(
     record = RequestRecord(
         access.mode,
         Endpoint.SINGLE_RUNS,
-        HOSTS[access.road, Endpoint.SINGLE_RUNS],
+        host or HOSTS[access.road, Endpoint.SINGLE_RUNS],
         FORECAST_PATH,
         params,
         fetched_at,
