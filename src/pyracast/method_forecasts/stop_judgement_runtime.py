@@ -23,20 +23,27 @@ from pyracast.background.deadlines import DISPATCH_RESERVATION, LEASE
 from pyracast.background.failures import log_failure, queue_full
 from pyracast.epias import TIMEZONE
 from pyracast.hosted_weather.points import rounded_point
-from pyracast.hosted_weather.satellite_light import LightHours, light_days, light_hours
+from pyracast.hosted_weather.satellite_light import (
+    LightHours,
+    light_days,
+    light_hours,
+    lit_hours,
+)
 from pyracast.incidents.stop_decisions import (
     DAY,
     PlantReadings,
     decide_stops,
     judged_from,
     stop_waiting_for_light,
+    stops_without_light,
 )
 from pyracast.local_time import local_day_bounds
 from pyracast.metering.models import EpiasSnapshot
 from pyracast.metering.subscriptions import readings_are_returning
 from pyracast.openmeteo.client import OpenMeteoError
 from pyracast.openmeteo.satellite import HOUR, LIGHT_DELAY, LIGHT_MODELS, in_satellite_area
-from pyracast.outage_engine.stops import Output, Reading
+from pyracast.openmeteo.series import Point
+from pyracast.outage_engine.stops import BRIGHT_WITNESSES, Output, Reading
 from pyracast.plants.capacity import Row, capacity_rows, current_capacity, in_force
 from pyracast.plants.forecasting import physical_power_ceiling_mw
 from pyracast.plants.measurements import Measurement, select_production_measurements
@@ -51,7 +58,7 @@ from pyracast.plants.standing import produced
 from pyracast.solar import daylight_window, sun_degrees
 
 from .runtime import lock_plant_for_forecast
-from .stop_light import LATE_LIGHT, LIGHT_KEPT, fetch_missing_light
+from .stop_light import LATE_LIGHT, LIGHT_KEPT, ask_for_late_light, fetch_missing_light
 from .weather_requests import morning_forecast_active
 
 logger = logging.getLogger(__name__)
@@ -60,7 +67,7 @@ DISPATCH_LIMIT = 12
 ASK_LIGHT_AGAIN = timedelta(hours=6)
 PROVIDER_RETRY = timedelta(hours=1)
 LOOK_FOR_READINGS_AGAIN = timedelta(minutes=5)
-# A stop that the satellites stay silent about is given up after LATE_LIGHT and its mark cleared.
+# The mark of a stop that the satellites stay silent about is cleared after LATE_LIGHT.
 UNJUDGED_ALARM_AFTER = LATE_LIGHT - DAY
 
 
@@ -154,12 +161,13 @@ def deliver_stop_judgement(plant_id: int) -> None:
         return
     today = claim.day_of(clock.now())
     oldest = claim.start_of(today - LIGHT_KEPT + DAY)
-    since = claim.start_of(claim.day_of(max(claim.since, oldest)))
-    first_day = claim.day_of(max(judged_from(plant_id, since), oldest))
-    days = [first_day + index * DAY for index in range((today - first_day).days)]
     point = rounded_point(claim.configuration.latitude, claim.configuration.longitude)
-    utc_days = sorted({utc_day for day in days for utc_day in _lit_utc_days(claim, day)})
     try:
+        since = min(claim.since, _late_light_since(claim, point, oldest, clock) or claim.since)
+        since = claim.start_of(claim.day_of(max(since, oldest)))
+        first_day = claim.day_of(max(judged_from(plant_id, since), oldest))
+        days = [first_day + index * DAY for index in range((today - first_day).days)]
+        utc_days = sorted({utc_day for day in days for utc_day in _lit_utc_days(claim, day)})
         all_asked = fetch_missing_light(point, utc_days, clock)
     except OperationalError as error:
         if not isinstance(error.__cause__, LockNotAvailable):
@@ -188,6 +196,42 @@ def deliver_stop_judgement(plant_id: int) -> None:
             _publish, claim, capacity, measured, today if today_has_begun else None, clock.now()
         ),
     )
+
+
+def _late_light_since(
+    claim: _Claim, point: Point, oldest: datetime, clock: Clock
+) -> datetime | None:
+    """The start of the earliest stop whose light came only after it was judged without it."""
+    stops = stops_without_light(claim.plant.pk, oldest, clock.now() - LATE_LIGHT)
+    days = {stop: _utc_days(stop.starts_at, stop.ends_at) for stop in stops}
+    utc_days = sorted({day for touched in days.values() for day in touched})
+    if not utc_days:
+        return None
+    try:
+        ask_for_late_light(point, utc_days, clock)
+    except OpenMeteoError as error:
+        # The new day is judged all the same.
+        log_failure(
+            logger, "late_light_unavailable", error, plant_id=claim.plant.pk, **error.log_fields
+        )
+    light = light_days(point, utc_days)
+    for stop, touched in days.items():
+        rows = [light[day] for day in touched if day in light]
+        seen = [
+            sum(value is not None for value in values)
+            for row in rows
+            for start, values in lit_hours(row).items()
+            if start < stop.ends_at and start + HOUR > stop.starts_at
+        ]
+        later = any(row.fetched_at > stop.decided_at for row in rows)
+        if later and seen and min(seen) >= BRIGHT_WITNESSES:
+            return stop.starts_at
+    return None
+
+
+def _utc_days(start: datetime, end: datetime) -> list[date]:
+    first, last = start.astimezone(UTC).date(), end.astimezone(UTC).date()
+    return [first + index * DAY for index in range((last - first).days + 1)]
 
 
 @transaction.atomic

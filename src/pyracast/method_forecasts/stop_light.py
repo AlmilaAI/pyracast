@@ -35,9 +35,6 @@ LATE_LIGHT = timedelta(days=3)
 
 def fetch_missing_light(point: Point, utc_days: Sequence[date], clock: Clock) -> bool:
     """Whether every day that has begun was asked for; the job's time may end before."""
-    access = configured_access()
-    if access.mode != Mode.PAID or not satellite_area_supported(point.latitude, point.longitude):
-        return True
     now = clock.now()
     held = light_days(point, utc_days)
     wanted = [
@@ -45,6 +42,22 @@ def fetch_missing_light(point: Point, utc_days: Sequence[date], clock: Clock) ->
         for day in utc_days
         if _first_hour_passed(day, now) and (day not in held or _may_still_come(held[day], now))
     ]
+    return _fetch(point, wanted, clock)
+
+
+def ask_for_late_light(point: Point, utc_days: Sequence[date], clock: Clock) -> None:
+    """Ask for old days that a satellite is silent about, each time their age has doubled."""
+    now = clock.now()
+    held = light_days(point, utc_days)
+    _fetch(
+        point, [day for day in utc_days if day not in held or _twice_as_old(held[day], now)], clock
+    )
+
+
+def _fetch(point: Point, wanted: Sequence[date], clock: Clock) -> bool:
+    access = configured_access()
+    if access.mode != Mode.PAID or not satellite_area_supported(point.latitude, point.longitude):
+        return True
 
     def within_time() -> bool:
         return clock.elapsed() < LAST_REQUEST_START.total_seconds()
@@ -81,6 +94,11 @@ def _may_still_come(row: SatelliteLightDay, now: datetime) -> bool:
         and row.fetched_at <= now - LIGHT_DELAY
         and not every_satellite_answered(row)
     )
+
+
+def _twice_as_old(row: SatelliteLightDay, now: datetime) -> bool:
+    start = _start_of(row.utc_date)
+    return now - start >= 2 * (row.fetched_at - start) and not every_satellite_answered(row)
 
 
 def purge_old_light(cutoff: datetime, limit: int) -> int:

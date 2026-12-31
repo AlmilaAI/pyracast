@@ -25,8 +25,9 @@ irradiance, prompting users, and excluding proven stops or false zeros from fore
    hours and across a night when the next morning also stands. Missing readings prove nothing
    and break a stop within its day.
 3. Satellite light (`stop_light.py`) stores one shared row per weather point and UTC day
-   (retained per `retention.py`), re-fetching only within the recent-delivery window and never
-   querying future hours.
+   (retained per `retention.py`) and never queries future hours. A silent day is asked for
+   again every few hours within `LATE_LIGHT`; after that the plant's daily judgement asks each
+   time the day's age has doubled, and judges the stop again once the light has come.
 4. Each proven stop writes one versioned `StopDecision`. Qualifying recent stops surface on
    Forecast, Comparison, [Outages](outage-management.md) and the regular daily email (if
    standing through yesterday's dusk; update emails never ask).

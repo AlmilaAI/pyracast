@@ -101,6 +101,18 @@ def stop_waiting_for_light(plant_id: int, ended_after: datetime) -> datetime | N
     )
 
 
+def stops_without_light(
+    plant_id: int, starts_after: datetime, ended_by: datetime
+) -> QuerySet[StopDecision]:
+    return StopDecision.objects.filter(
+        plant_id=plant_id,
+        withdrawn_at__isnull=True,
+        verdict=StopVerdict.LIGHT_MISSING,
+        starts_at__gte=starts_after,
+        ends_at__lte=ended_by,
+    ).order_by("starts_at")
+
+
 def plants_with_readings_missing() -> QuerySet[StopDecision, int]:
     """Plants whose meter still sends zeros although a person said that they are running."""
     recorded = PlantIncident.objects.filter(
