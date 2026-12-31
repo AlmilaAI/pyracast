@@ -337,7 +337,9 @@ test("the plant and its plan change the KÜPST and a plant that cannot sell sees
     await kind.selectOption("licensed");
     await form(page).getByLabel("Tarih").fill("2026-10-31");
     // The day arrives with its prices; figures typed before that are replaced.
-    await expect(cost(page)).toHaveText("—");
+    await expect(field(page, "Gün öncesi fiyatı (PTF, TL/MWh)")).toHaveValue(
+        "",
+    );
     await field(page, "Gün öncesi fiyatı (PTF, TL/MWh)").fill("2450");
     await field(page, "Sistem fiyatı (SMF, TL/MWh)").fill("3200");
     await expect(cost(page)).not.toHaveText("—");
@@ -692,6 +694,8 @@ test.describe("a phone", () => {
             await touch("touchStart", 0);
             for (let step = 1; step <= 8; step++)
                 await touch("touchMove", step * 25);
+            // Chromium flings on lift unless the finger has rested for 80 ms, and scrollIntoView does not stop a fling.
+            await page.waitForTimeout(100);
             await cdp.send("Input.dispatchTouchEvent", {
                 type: "touchEnd",
                 touchPoints: [],
