@@ -6,7 +6,7 @@ description: "Toplayıcıyla çalışan GES'te dengesizlik, toplu KÜPST, {rule:
 market: TR
 language: tr
 published: "2026-12-29"
-updated: "2026-12-29"
+updated: "2026-12-31"
 checked: "2026-12-29"
 sources:
     - aggregationRegulation
@@ -199,7 +199,7 @@ Tablodaki dengesizlik maliyeti net kayıptır. Açık için EPİAŞ'a ödediğin
 
 KÜPST için {example:pool.solarMw} güneş ile {example:pool.windMw} rüzgârın aynı toplulukta olduğunu düşünün. Tolerans {example:pool.weightedTolerance} olur. Rüzgâr o saat 2 MWh fazla verirse {example:pool.plan}'lik toplam planda sapma {example:pool.dev}'e iner. Bu sapma {example:pool.toleranceMwh} toleransın altında kalır, topluluğun KÜPST'si **0 TL** çıkar. Yine de 2 MWh net portföy açığı sürer. Rüzgâr da açık verirse portföy maliyeti tek santralin üstüne çıkabilir.
 
-Bu tutarlar karşılaştırma içindir, faturanıza yansıyanı sözleşmeniz belirler. Ocak 2027'nin uç fiyatlı saatlerinde [dengesizlik formülünün](/tr/rehber/ges-2027-degisiklikleri/#dengesizlik-formulu) nasıl uygulanacağı konusunda tereddüt var. Şubat dökümünü bu yüzden ayrıca inceleyin.
+Bu tutarlar karşılaştırma içindir, faturanıza yansıyanı sözleşmeniz belirler.
 
 {% source rule="imbalance.k.deficit" /%}
 {% source rule="imbalance.groupLimit" /%}

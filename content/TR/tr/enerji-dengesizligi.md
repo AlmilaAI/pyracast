@@ -6,7 +6,7 @@ description: "Sattığınızdan az ya da fazla üretirseniz o saat ne kaybedersi
 market: TR
 language: tr
 published: "2026-12-26"
-updated: "2026-12-30"
+updated: "2026-12-31"
 checked: "2026-12-30"
 sources:
     - consolidatedDuy
@@ -68,7 +68,7 @@ Enerji dengesizliği, bir saatteki net üretiminiz ile net satışınız arasın
 
 **Eksik üretimi** piyasa takas fiyatı (PTF) ile sistem marjinal fiyatının (SMF) yüksek olanından geri alır, üstüne sistem yönüne göre ek bedel ödersiniz. **Fazla üretime** EPİAŞ düşük olanı kesintiyle öder. Hesap, satışı PTF'den yaptığınızı varsayar.
 
-2027'de de aynı formülle hesaplıyoruz; uç fiyatlı saatlerin tutarı [kesinleşmedi](#ne-degisiyor).
+2027'de de [aynı formülle](#ne-degisiyor) hesaplıyoruz.
 
 2026'nın son iki ayında iki fiyat da {rule:imbalance.lowPriceThreshold@2026-12-31} altındaysa eksiğin hesabı bu eşikten başlar. Yüksek fiyat {rule:market.priceCeiling@2026-12-31} tavanına ulaşırsa önce {rule:imbalance.ceilingStep@2026-12-31} artar, ek bedel sonra eklenir. Fiyatlardan biri bile eşiğin altındaysa fazlaya borç yazılır: {rule:imbalance.lowPriceBase@2026-12-31} ve kesinti oranı. Bu borç ve diğer saatlerdeki alacaklarınız ayrı hesaplanır.
 
@@ -123,7 +123,7 @@ Düşük fiyatlı saatlerde KÜPST {rule:kupst.priceFloor} tabanından hesapland
 | Ucuz saatte fazlaya | Borç                                          | Borç                                   |
 | Tavanda ek artış    | {rule:imbalance.ceilingStep@2026-12-31}       | {rule:imbalance.ceilingStep@2027-01-01} |
 
-2027'de dengesizlik bedelini 2026'nın formülüyle hesaplıyoruz; EPDK'nın [güncel yönetmelik metni](https://www.epdk.gov.tr/Detay/DownloadDocument?id=LJSDjh5r4hM%3D) de bu formülü içeriyor. Ocak 2025 tarihli bir değişiklik 1 Ocak 2027 için daha sade bir formül öngörmüştü ve açıkça kaldırılmadı. İkisi yalnız fiyat {rule:imbalance.lowPriceThreshold@2027-01-01} altına indiğinde veya tavana değdiğinde ayrışıyor; bu saatleri “kesinleşmedi” diye gösteriyoruz. [Diğer 2027 değişiklikleri](/tr/rehber/ges-2027-degisiklikleri/#dengesizlik-formulu)
+2027'de dengesizlik bedelini 2026'nın formülüyle hesaplıyoruz; EPDK'nın [güncel yönetmelik metni](https://www.epdk.gov.tr/Detay/DownloadDocument?id=LJSDjh5r4hM%3D) de bu formülü içeriyor. Ocak 2025 tarihli bir değişiklik 1 Ocak 2027 için daha sade bir formül öngörmüştü ve açıkça kaldırılmadı. İkisi yalnız fiyat {rule:imbalance.lowPriceThreshold@2027-01-01} altına indiğinde veya tavana değdiğinde ayrışıyor. [Diğer 2027 değişiklikleri](/tr/rehber/ges-2027-degisiklikleri/#dengesizlik-formulu)
 
 {% source doc="groupLimit2026Decision" article="13869 sayılı karar" /%}
 {% source doc="groupLimit2027Decision" article="15046 sayılı karar" /%}
