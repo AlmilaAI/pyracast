@@ -108,14 +108,154 @@ test("a shared December hour keeps its day, prices and rules in January", async 
         guide.path +
             "#case=day=2026-12-15&hour=12&kind=licensed&faults=0&plan=10&actual=8&ptf=2555,05&smf=3494",
     );
+    await expect(result(page)).toHaveText(/^209,64\sTL$/);
     await fold(page, settings);
     await expect(instrument(page).getByLabel("Tarih")).toHaveValue(
         "2026-12-15",
     );
-    await expect(result(page)).toHaveText(/^209,64\sTL$/);
     const ptf = field(page, "Gün öncesi fiyatı (PTF, TL/MWh)");
     await ptf.fill("9000");
     await expect(ptf).toHaveAccessibleDescription(new RegExp(december));
+});
+
+test("a shared or chosen day stays when the year changes, only the page's own day moves", async ({
+    page,
+    context,
+}) => {
+    await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+    const form = instrument(page);
+    const date = form.getByLabel("Tarih");
+    const at = (instant: string) => page.clock.setFixedTime(new Date(instant));
+    const copyLink = async () => {
+        await fold(page, "Paylaş");
+        await form.getByRole("button", { name: "Bağlantıyı kopyala" }).click();
+        await expect(form).toContainText("Kopyalandı");
+        return page.evaluate(() => navigator.clipboard.readText());
+    };
+    await at("2026-12-31T23:50:00+03:00");
+    await page.goto(guide.path);
+    const december = await copyLink();
+    expect(december).toContain("day=2026-12-10");
+    // Opened before midnight and used after it.
+    await page.goto("about:blank");
+    await page.goto(december);
+    await expect(date).toBeEnabled();
+    await expect(date).toHaveValue("2026-12-10");
+    await at("2027-01-01T00:10:00+03:00");
+    await press(page, "Gelmedi");
+    await expect(caption(page)).toContainText(/304,02\sTL/);
+    await expect(date).toHaveValue("2026-12-10");
+    // Opened days later.
+    await at("2027-01-05T10:00:00+03:00");
+    await page.goto("about:blank");
+    await page.goto(december);
+    await expect(date).toHaveValue("2026-12-10");
+    await expect(form.getByText("Örnek", { exact: true })).toBeVisible();
+
+    await page.goto("about:blank");
+    await at("2027-01-01T10:00:00+03:00");
+    await page.goto(guide.path);
+    await expect(date).toHaveValue("2027-01-01");
+    const january = await copyLink();
+    await at("2027-01-05T10:00:00+03:00");
+    await press(page, "Gelmedi");
+    await expect(date).toHaveValue("2027-01-05");
+    await page.goto("about:blank");
+    await page.goto(january);
+    await expect(date).toHaveValue("2027-01-01");
+    await expect(form.getByText("Örnek", { exact: true })).toBeVisible();
+    await expect(assumptions(page)).toContainText(samplePrices);
+    await expect(result(page)).toHaveText(/^192,00\sTL$/);
+
+    await page.goto("about:blank");
+    await at("2026-12-31T23:50:00+03:00");
+    await page.goto(guide.path);
+    await fold(page, settings);
+    await date.fill("2026-12-15");
+    await expect(assumptions(page)).toContainText("15 Aralık 2026");
+    await date.fill("2026-12-10");
+    await expect(assumptions(page)).toContainText("10 Aralık 2026");
+    await at("2027-01-01T00:10:00+03:00");
+    await form.getByLabel("Santral türü").selectOption("storage");
+    await expect(assumptions(page)).toContainText(
+        /10 Aralık 2026 · Gün öncesi fiyatı \(PTF\)\s2\.450.*Depolamalı GES/,
+    );
+    await expect(date).toHaveValue("2026-12-10");
+});
+
+test("a pasted day drops the prices of the day it leaves", async ({ page }) => {
+    await page.goto(guide.path);
+    await fold(page, settings);
+    await fold(page, paste);
+    const form = instrument(page);
+    const date = form.getByLabel("Tarih");
+    const ptf = field(page, "Gün öncesi fiyatı (PTF, TL/MWh)");
+    const plan = field(page, "Planladığınız üretim (MWh)");
+    const sheet = form.getByLabel(/Plan ve üretim/);
+    await date.fill("2026-12-15");
+    await expect(ptf).toHaveValue("2555,05");
+    await sheet.fill(
+        Array.from({ length: 24 }, (_, hour) =>
+            hour === 12 ? "10;8" : "0;0",
+        ).join("\n"),
+    );
+    await expect(result(page)).toHaveText(/^209,64\sTL$/);
+
+    await date.fill("2027-01-03");
+    await expect(assumptions(page)).toContainText("3 Ocak 2027 · fiyat eksik");
+    await expect(ptf).toHaveValue("");
+    await expect(sheet).toHaveAccessibleDescription(
+        /^Bu gün için kayıtlı fiyat yok/,
+    );
+    await date.fill("2026-12-15");
+    await expect(result(page)).toHaveText(/^209,64\sTL$/);
+    await expect(sheet).not.toHaveAccessibleDescription(/kayıtlı fiyat yok/);
+    // The night has no recorded price, and none is not zero.
+    await hours(page).selectOption("8");
+    await date.fill("2027-01-03");
+    await expect(ptf).toHaveValue("");
+    await plan.fill("11");
+    await expect(result(page)).toHaveText("—");
+    await expect(caption(page)).toContainText("PTF ve SMF'yi girin.");
+});
+
+test("a pasted text is read again under the limits of another day or plant", async ({
+    page,
+}) => {
+    await page.goto(guide.path);
+    await fold(page, settings);
+    await fold(page, paste);
+    const form = instrument(page);
+    const date = form.getByLabel("Tarih");
+    const sheet = form.getByLabel(/Plan ve üretim/);
+    await sheet.fill("10;8;6200;5000");
+    await expect(sheet).toHaveAccessibleDescription(
+        /1\. satır: PTF için 0 ile 4\.500/,
+    );
+    await expect(result(page)).toHaveText("—");
+    await date.fill("2027-01-05");
+    await expect(result(page)).toHaveText(/^372,00\sTL$/);
+    await expect(sheet).not.toHaveAccessibleDescription(/PTF için/);
+    await date.fill("2026-12-20");
+    await expect(result(page)).toHaveText("—");
+    await expect(sheet).toHaveAccessibleDescription(
+        /1\. satır: PTF için 0 ile 4\.500/,
+    );
+
+    const kind = form.getByLabel("Santral türü");
+    await kind.selectOption("unlicensedTransmission");
+    await sheet.fill("10;-1;2000;1000");
+    await expect(sheet).toHaveAccessibleDescription(/sıfırdan küçük olamaz/);
+    await expect(result(page)).toHaveText("—");
+    await kind.selectOption("licensed");
+    await expect(sheet).not.toHaveAccessibleDescription(/sıfırdan küçük/);
+    await expect(result(page)).not.toHaveText("—");
+    // The reader's own hour stays in front when only its day changes.
+    await field(page, "Planladığınız üretim (MWh)").fill("11");
+    await date.fill("2027-01-05");
+    await expect(assumptions(page)).toContainText("5 Ocak 2027");
+    await expect(page.locator("#tutar")).toContainText("00:00–01:00");
+    await expect(caption(page)).toContainText("Fiyat eksik");
 });
 
 test("borrowed example prices are named in the pasted day and in the copied summary", async ({
@@ -543,9 +683,15 @@ test("the later of two quick days wins", async ({ page }) => {
     const day = instrument(page).getByLabel("Tarih");
     await day.fill("2026-11-15");
     await day.fill("2026-12-11");
+    // A price typed now would be replaced by the day's own.
+    const ptf = field(page, "Gün öncesi fiyatı (PTF, TL/MWh)");
+    await ptf.evaluate((input) => (input as HTMLInputElement).focus());
+    await expect(ptf).not.toBeFocused();
     release();
     await expect(assumptions(page)).toContainText("11 Aralık 2026");
     await expect(day).toHaveValue("2026-12-11");
+    await ptf.focus();
+    await expect(ptf).toBeFocused();
 });
 
 test("prices that cannot be loaded are asked for", async ({ page }) => {

@@ -4,7 +4,7 @@ import { PriceSources } from "@/features/public-site/price-sources";
 import { priceMessage } from "@/lib/content/price-message";
 
 import { deviationPath } from "@/lib/deviation-metadata";
-import { useEffect, useState } from "react";
+import { useEffect, useEffectEvent, useState } from "react";
 import { decimal, money, percent } from "@/lib/content/figures";
 import { guidePath, instrumentSlugs } from "@/lib/content/paths";
 import { formatDay } from "@/lib/format/time";
@@ -398,6 +398,7 @@ function Settings({ days: ranges, directions, source, period }: StageProps) {
                 </Labelled>
                 <div
                     className={shared.prices}
+                    inert={loading}
                     onBlur={() => act({ type: "settle" })}
                 >
                     <NumberField
@@ -533,8 +534,10 @@ function DayFields({
 }: typeof import("./paste")) {
     const { view, act } = useCase();
     const { kind } = view.plant;
-    const [text, setText] = useState("");
-    const [problem, setProblem] = useState<string>();
+    const [{ text, uniform }, setPasted] = useState({
+        text: "",
+        uniform: false,
+    });
     const { dayAheadPrice, systemMarginalPrice } = view.charge;
     const charges =
         view.show === "sheet"
@@ -542,42 +545,34 @@ function DayFields({
                   charge.amount ? [{ id, charge }] : [],
               )
             : [];
-    function paste(value: string, mode?: "uniform" | "sample") {
-        setText(value);
-        if (!value) {
-            act({ type: "pending", pending: false });
-            setProblem(undefined);
-            return;
-        }
-        const day = readPasteDay(value, kind, {
+    const read = (value: string, onePrice: boolean) =>
+        readPasteDay(value, kind, {
             day: view.dayPrices,
             limits: view.rules.limits,
-            uniform:
-                mode === "uniform"
-                    ? { dayAheadPrice, systemMarginalPrice }
-                    : undefined,
+            uniform: onePrice ? { dayAheadPrice, systemMarginalPrice } : null,
         });
-        if ("partial" in day) {
-            act({ type: "pending", pending: true });
-            setProblem(
-                `${day.partial}/24 saat. Eksik satırları tamamlayın veya her satıra PTF ve SMF ekleyin.`,
-            );
+    function problemOf(day: ReturnType<typeof read>) {
+        if ("partial" in day)
+            return `${day.partial}/24 saat. Eksik satırları tamamlayın veya her satıra PTF ve SMF ekleyin.`;
+        if (!("problem" in day)) return undefined;
+        const message =
+            day.problem === "priceOutOfRange"
+                ? priceMessage(day.field!, view.rules.limits)
+                : day.problem in pasteProblems
+                  ? pasteProblems[day.problem as keyof typeof pasteProblems]
+                  : copy.problems[day.problem as keyof typeof copy.problems];
+        return (day.row ? `${day.row}. satır: ` : "") + message;
+    }
+    // Read on every render, so the text always answers to the day and plant in view.
+    const problem = text
+        ? problemOf(read(text, uniform && !view.pending))
+        : undefined;
+    function send(value: string, mode?: "uniform" | "sample") {
+        const day = value ? read(value, mode === "uniform") : null;
+        if (!day || !("hours" in day)) {
+            act({ type: "pending", pending: !!day });
             return;
         }
-        if ("problem" in day) {
-            act({ type: "pending", pending: true });
-            const msg =
-                day.problem === "priceOutOfRange"
-                    ? priceMessage(day.field!, view.rules.limits)
-                    : day.problem in pasteProblems
-                      ? pasteProblems[day.problem as keyof typeof pasteProblems]
-                      : copy.problems[
-                            day.problem as keyof typeof copy.problems
-                        ];
-            setProblem((day.row ? `${day.row}. satır: ` : "") + msg);
-            return;
-        }
-        setProblem(undefined);
         act({
             type: "paste",
             sample: mode === "sample",
@@ -586,6 +581,15 @@ function DayFields({
             priceSource: day.priceSource,
         });
     }
+    function paste(value: string, mode?: "uniform" | "sample") {
+        setPasted({ text: value, uniform: mode === "uniform" });
+        send(value, mode);
+    }
+    // Another day or plant may accept the text that waits.
+    const sendWaiting = useEffectEvent(() => {
+        if (text && view.pending) send(text);
+    });
+    useEffect(() => sendWaiting(), [view.day, kind]);
     return (
         <fieldset className={shared.settings} disabled={!useClientEnabled()}>
             <div className={kit.actions}>
