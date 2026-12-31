@@ -878,9 +878,13 @@ def next_run(
     """The highest-priority run due now; mail runs first, then nearest last use, then history.
     With `past_only` none while a live run is due or on its way to the worker."""
     due = _due_runs_with_mode(now, without=without)
-    if not due or (past_only and (due[0].live or _live_run_sent(now))):
+    if not due or (past_only and _live_run_waits(due, now)):
         return None
     return due[0].run
+
+
+def _live_run_waits(due: Sequence[_Due], now: datetime) -> bool:
+    return any(first.live for first in due[:1]) or _live_run_sent(now)
 
 
 def _live_run_sent(now: datetime) -> bool:
@@ -944,7 +948,14 @@ def deliver_centre_run(job: int, *, paid_meter: PaidMeter, batch: bool = True) -
         if not batch or not _batchable(run, now, live=True):
             _run_live_or_single(run, paid_meter)
             return
-        while until - monotonic() >= LEAST_SECONDS:
+        if until - monotonic() < LEAST_SECONDS:
+            return
+        with limited_transaction(QUERY_LIMIT):
+            yields = _live_run_waits(_due_runs_with_mode(now), now)
+        if yields:
+            clear_dispatch(run)
+            return
+        while True:
             if not _run_live_or_single(run, paid_meter, until=until, past_only=True):
                 break
             now = timezone.now()

@@ -301,7 +301,11 @@ def test_a_damaged_run_is_read_again_at_its_points_beside_the_other_parts(
     assert (untouched, untouched.content) == (other, other.content)
 
 
-@pytest.mark.parametrize("points", [list(A), "A", [[*A, 0.0]]])
+@pytest.mark.parametrize(
+    "points",
+    [list(A), "A", [[*A, 0.0]], [[[A[0]], A[1]]], [[str(A[0]), A[1]]], [[10**400, A[1]]]],
+    ids=["flat", "text", "three", "nested", "text_in_pair", "too_large"],
+)
 def test_a_layout_that_cannot_be_read_holds_back_only_its_own_points(
     store: Store, pyracast_logs: pytest.LogCaptureFixture, points: object
 ) -> None:
@@ -319,6 +323,10 @@ def test_a_layout_that_cannot_be_read_holds_back_only_its_own_points(
     assert store.asked == {CLOUDS: 2, DAWN: 1}
     assert not point_history.missing_history_points(NOW, {A})
     assert "centre_run_points_unreadable source=CLOUD_LAYERS" in pyracast_logs.text
+
+
+def test_points_that_are_no_finite_numbers_count_as_unreadable() -> None:
+    assert point_history.stored_points(CLOUDS, 0, "[[NaN, 41]]") == ()
 
 
 def test_a_run_of_another_plant_with_the_same_numbers_does_not_fill_a_damaged_one(
@@ -1000,27 +1008,69 @@ def test_a_stored_run_can_exhaust_the_history_turn(
     assert CentreRun.objects.get().starts_at == CLOUDS.starts_at
 
 
+@pytest.mark.parametrize("already", [True, False])
 @pytest.mark.parametrize("live_run", ["due", "sent", "read"])
-def test_a_history_turn_reads_no_further_run_while_a_live_one_waits(
-    store: Store, monkeypatch: pytest.MonkeyPatch, live_run: str
+def test_a_history_turn_reads_no_run_while_a_live_one_waits(
+    store: Store, monkeypatch: pytest.MonkeyPatch, live_run: str, already: bool
 ) -> None:
     approve(A)
     older = cloud_run(DAY - timedelta(days=1))
-    live_plant(*A)
     live = morning_run(DAY + timedelta(days=1))
     monkeypatch.setattr(point_history, "HISTORY_DAYS", 2)
     monkeypatch.setattr(collection, "_wanted", lambda *_: iter((live,)))
     monkeypatch.setattr(archive, "FIRST_WEATHERNEXT_DAY", DAY + timedelta(days=2))
-    if live_run == "sent":
-        assert claim_dispatch(live, NOW)
-    elif live_run == "read":
-        keep(Site(*A, 0), live)
-    following = collection.next_run(NOW, past_only=True)
-    assert following == (CLOUDS if live_run == "read" else None)
+
+    def goes_live() -> None:
+        live_plant(*A)
+        if live_run == "sent":
+            assert claim_dispatch(live, NOW)
+        elif live_run == "read":
+            keep(Site(*A, 0), live)
+
+    def reading(
+        run: Run, road: Road, points: list[tuple[float, float]], *, seconds: float
+    ) -> ReadRun:
+        if not already and not store.asked:
+            goes_live()
+        return store(run, road, points, seconds=seconds)
+
+    monkeypatch.setattr(collection, "read_apart", reading)
+    if already:
+        goes_live()
+        following = collection.next_run(NOW, past_only=True)
+        assert following == (CLOUDS if live_run == "read" else None)
 
     collection.deliver_centre_run(CLOUDS.job, paid_meter=centre_run_meter)
 
-    assert store.asked == ({CLOUDS: 1, older: 1} if live_run == "read" else {CLOUDS: 1})
+    if live_run == "read":
+        assert store.asked == {CLOUDS: 1, older: 1}
+    else:
+        assert store.asked == ({} if already else {CLOUDS: 1})
+
+
+def test_history_that_was_sent_before_a_plant_went_live_lets_its_run_go_first(
+    store: Store, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    approve(A)
+    live = morning_run(DAY + timedelta(days=1))
+    monkeypatch.setattr(point_history, "HISTORY_DAYS", 2)
+    monkeypatch.setattr(collection, "_wanted", lambda *_: iter((live,)))
+    monkeypatch.setattr(archive, "FIRST_WEATHERNEXT_DAY", DAY + timedelta(days=2))
+    actor = MagicMock()
+    for _ in range(2):
+        assert collection.dispatch_centre_run(actor, now=NOW) == 1
+    sent = [call.args[0] for call in actor.send.call_args_list]
+    live_plant(*A)
+
+    for job in sent:
+        collection.deliver_centre_run(job, paid_meter=centre_run_meter)
+
+    assert not store.asked
+    assert collection.next_run(NOW) == live
+    keep(Site(*A, 0), live)
+    for _ in range(2):
+        assert collection.dispatch_centre_run(actor, now=NOW) == 1
+    assert [call.args[0] for call in actor.send.call_args_list[2:]] == sent
 
 
 def test_a_live_run_that_finds_the_worker_busy_is_sent_again_at_once(
@@ -1146,20 +1196,6 @@ def test_a_settled_absence_stays_global_after_a_worker_crash(
     monkeypatch.setattr(timezone, "now", lambda: NOW + timedelta(minutes=4))
     deliver(run)
     assert WeatherReceipt.objects.count() == 1
-
-
-def test_an_already_dispatched_archive_run_gets_its_turn(
-    store: Store, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    approve(A)
-    live_plant(*A)
-    live = morning_run(DAY + timedelta(days=1))
-    monkeypatch.setattr(collection, "_wanted", lambda *_: iter((live,)))
-
-    collection.deliver_centre_run(CLOUDS.job, paid_meter=centre_run_meter)
-
-    assert store.asked[CLOUDS] == 1
-    assert live not in store.asked
 
 
 def test_missing_archive_box_does_not_erase_an_existing_point(store: Store) -> None:

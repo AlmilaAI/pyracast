@@ -142,8 +142,6 @@ def wake_forward_forecast_updates(plant_id: int) -> None:
 
 def publish_late_stops(plant_id: int) -> None:
     """Lost here, it is sent again after the plant's next judgement."""
-    if not broker_url():
-        return
     try:
         broker = make_broker(
             socket_timeout=WAKE_BROKER_SOCKET_SECONDS,

@@ -9,7 +9,8 @@ from typing import cast
 from zoneinfo import ZoneInfo
 
 from django.db import OperationalError, transaction
-from django.db.models import Exists, OuterRef, QuerySet
+from django.db.models import Exists, OuterRef, QuerySet, TextField
+from django.db.models.expressions import RawSQL
 from django.db.models.functions import TruncDate
 from django.utils import timezone
 from dramatiq import Actor
@@ -199,6 +200,7 @@ def deliver_late_stops(plant_id: int) -> None:
     new light, or when any of it fails, every decision stays."""
     clock = Clock(timezone.now())
     now = clock.now()
+    seen = _row_version(plant_id)
     plant = (
         Plant.objects.filter(active_plant(), pk=plant_id, current_configuration__isnull=False)
         .exclude(stop_judgement_due_at__lte=now)
@@ -213,11 +215,10 @@ def deliver_late_stops(plant_id: int) -> None:
     point = rounded_point(site.configuration.latitude, site.configuration.longitude)
     stops = {stop: _utc_days(stop.starts_at, stop.ends_at) for stop in _old_stops(plant_id, now)}
     asked = sorted({day for touched in stops.values() for day in touched})
-    try:
-        claim_unless_contended(
-            "late_light", plant_id, partial(ask_for_late_light, point, asked, clock)
-        )
-    except OpenMeteoError as error:
+    refusals = claim_unless_contended(
+        "late_light", plant_id, partial(ask_for_late_light, point, asked, clock)
+    )
+    for error in refusals or ():
         log_failure(logger, "late_light_unavailable", error, plant_id=plant_id, **error.log_fields)
     held = light_days(point, asked)
     since = next(
@@ -236,7 +237,7 @@ def deliver_late_stops(plant_id: int) -> None:
     capacity = current_capacity(plant_id)
     measured, _ = _plant_readings(site, capacity, days, light, now)
     claim_unless_contended(
-        "late_stops", plant_id, partial(_publish_late, site, capacity, measured, now)
+        "late_stops", plant_id, partial(_publish_late, site, seen, capacity, measured, now)
     )
 
 
@@ -304,12 +305,24 @@ def _lock_unchanged(site: _Site, capacity: PlantCapacity) -> Plant | None:
 
 @transaction.atomic
 def _publish_late(
-    site: _Site, capacity: PlantCapacity, measured: PlantReadings, now: datetime
+    site: _Site, seen: str | None, capacity: PlantCapacity, measured: PlantReadings, now: datetime
 ) -> None:
     plant = _lock_unchanged(site, capacity)
-    # Newer readings are judged first, and send for the old stops again.
-    if plant and plant.stop_judgement_due_at == site.plant.stop_judgement_due_at:
-        decide_stops(plant.pk, measured, now)
+    if plant is None or _row_version(plant.pk) != seen:
+        _send_for_old_stops(site.plant.pk)
+        return
+    decide_stops(plant.pk, measured, now)
+
+
+def _row_version(plant_id: int) -> str | None:
+    """Another one after every change of what stops are judged by, also after a change that has been
+    judged since and left no mark."""
+    version = RawSQL("ROW(xmin, ctid)::text", (), output_field=TextField())
+    return Plant.objects.filter(pk=plant_id).values_list(version, flat=True).first()
+
+
+def _send_for_old_stops(plant_id: int) -> None:
+    transaction.on_commit(partial(late_stops_due.send, Plant, plant_id=plant_id))
 
 
 @transaction.atomic
@@ -333,7 +346,7 @@ def _publish(
         stops_unjudged_since=since, stop_judgement_due_at=due, stop_evidence_changed_since=None
     )
     if _old_stops(plant.pk, now).exists():
-        transaction.on_commit(partial(late_stops_due.send, Plant, plant_id=plant.pk))
+        _send_for_old_stops(plant.pk)
 
 
 def _whole_days(site: _Site, since: datetime, today: date) -> list[date]:

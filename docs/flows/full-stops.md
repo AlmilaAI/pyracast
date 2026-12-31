@@ -28,7 +28,9 @@ irradiance, prompting users, and excluding proven stops or false zeros from fore
    (retained per `retention.py`) and never queries future hours. A silent day is asked for
    again every few hours within `LATE_LIGHT`. After that each judgement sends
    `judge_late_stops`, which asks each time the day's age has doubled and, once light has come,
-   judges by the same rule from that stop on. Its failure changes no decision.
+   judges by the same rule from that stop on. Its failure, or a change of the plant meanwhile,
+   changes no decision; a refused request holds back its own days only. An hour once seen stays
+   seen, and missing light never replaces a proven stop whose hours still stand.
 4. Each proven stop writes one versioned `StopDecision`. Qualifying recent stops surface on
    Forecast, Comparison, [Outages](outage-management.md) and the regular daily email (if
    standing through yesterday's dusk; update emails never ask).

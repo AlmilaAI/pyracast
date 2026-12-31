@@ -1,8 +1,11 @@
 import json
 import logging
 from collections.abc import Collection, Iterator, Mapping
+from contextlib import suppress
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime
+from itertools import chain
+from math import fsum, isfinite
 
 from django.db.models import Q
 from django.db.models.fields.json import KeyTextTransform
@@ -38,16 +41,18 @@ def point_pairs(points: list[list[float]]) -> Iterator[WeatherPoint]:
 
 def stored_points(run: Run, part: int, points: str | None) -> tuple[WeatherPoint, ...]:
     """None where they cannot be read, so that they are asked for again."""
-    try:
-        return tuple(point_pairs(json.loads(points or "[]")))
-    except TypeError, ValueError:
-        logger.warning(
-            "centre_run_points_unreadable source=%s run=%s part=%s",
-            run.source.name,
-            run.starts_at.isoformat(),
-            part,
-        )
-        return ()
+    with suppress(TypeError, ValueError, OverflowError):
+        pairs = tuple(point_pairs(json.loads(points or "[]")))
+        # The sum refuses whatever is no number.
+        if isfinite(fsum(chain.from_iterable(pairs))):
+            return pairs
+    logger.warning(
+        "centre_run_points_unreadable source=%s run=%s part=%s",
+        run.source.name,
+        run.starts_at.isoformat(),
+        part,
+    )
+    return ()
 
 
 def points_in_box(points: Collection[WeatherPoint]) -> set[WeatherPoint]:

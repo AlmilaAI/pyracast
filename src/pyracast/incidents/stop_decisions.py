@@ -418,6 +418,8 @@ def _store(plant_id: int, judged: _Judged, measured: PlantReadings, now: datetim
     # The verdict of a recorded stop does not show that its clock was doubted.
     proven = stop.proven if stop.proof is Proof.PROVEN else ()
     row = judged.decision or StopDecision(plant_id=plant_id)
+    if verdict is StopVerdict.LIGHT_MISSING and _was_proven(row, stop):
+        return
     values: dict[str, object] = {
         "starts_at": stop.starts_at,
         "ends_at": stop.ends_at,
@@ -448,6 +450,13 @@ def _store(plant_id: int, judged: _Judged, measured: PlantReadings, now: datetim
             setattr(row, name, value)
         row.decided_at = now
         row.save()
+
+
+def _was_proven(row: StopDecision, stop: Stop) -> bool:
+    """By light that has gone missing since, in hours that all still stand."""
+    proven = (row.evidence or {}).get("proven", ())
+    standing = {reading.starts_at for reading in stop.standing}
+    return bool(proven) and standing.issuperset(map(datetime.fromisoformat, proven))
 
 
 def _ask(
