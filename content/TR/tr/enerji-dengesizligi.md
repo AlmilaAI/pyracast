@@ -6,8 +6,8 @@ description: "Sattığınızdan az ya da fazla üretirseniz o saat ne kaybedersi
 market: TR
 language: tr
 published: "2026-12-26"
-updated: "2026-12-31"
-checked: "2026-12-30"
+updated: "2027-01-01"
+checked: "2027-01-01"
 sources:
     - consolidatedDuy
     - amendmentDecember2025

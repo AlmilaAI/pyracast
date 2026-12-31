@@ -6,8 +6,8 @@ description: "Kış sabahı düşük GES üretiminde kar, sis, sayaç sessizliğ
 market: TR
 language: tr
 published: "2026-12-29"
-updated: "2026-12-30"
-checked: "2026-12-29"
+updated: "2027-01-01"
+checked: "2027-01-01"
 sources:
   - epiasDayAheadProcess
   - epiasKgupProcess

@@ -6,8 +6,8 @@ description: "Güneş tahmininin hatasını nasıl ölçüyoruz? KGÜP tahmini, 
 market: TR
 language: tr
 published: "2026-12-29"
-updated: "2026-12-31"
-checked: "2026-12-30"
+updated: "2027-01-01"
+checked: "2027-01-01"
 sources:
   - epiasDayAheadProcess
   - consolidatedDuy

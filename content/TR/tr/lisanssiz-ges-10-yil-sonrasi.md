@@ -6,8 +6,8 @@ description: "10 yıllık YEKDEM bitince lisanssız GES ne kazanır? LÜ-2 eksi 
 market: TR
 language: tr
 published: "2026-12-29"
-updated: "2026-12-31"
-checked: "2026-12-31"
+updated: "2027-01-01"
+checked: "2027-01-01"
 sources:
   - unlicensedAfterTenYearsDecree
   - unlicensed2026SaleDecision
@@ -91,7 +91,7 @@ examples:
     unit: "TL/MWh"
 ---
 
-Diyelim ki dağıtıma bağlı GES'inizde 10 yıllık YEKDEM bitti. Lisanssız kalırsanız Aralık 2026 fiyatıyla dağıtım bedelinden sonra elinize en fazla **{example:lu2NetHigh}** geçer. Ocak 2027 fiyatı 31 Aralık 2026 itibarıyla [yayımlanmadı](#2027-takibi).
+Diyelim ki dağıtıma bağlı GES'inizde 10 yıllık YEKDEM bitti. Lisanssız kalırsanız Aralık 2026 fiyatıyla dağıtım bedelinden sonra elinize en fazla **{example:lu2NetHigh}** geçer. Ocak 2027 fiyatı 1 Ocak 2027 itibarıyla [yayımlanmadı](#2027-takibi).
 
 Brüt satış tavanı, güncel güneş YEKDEM fiyatının {rule:unlicensed.afterTenYearsYekShare}'ı. Aralık 2026 fiyatıyla bu tavan {example:cap90}. O saatin Piyasa Takas Fiyatı (PTF) daha düşükse elektriği PTF'den satarsınız.
 
@@ -238,7 +238,7 @@ Karar vermeden önce EPDK'nın açıklayacağı bedelle hesabı yeniden yapın.
 
 ## 2027 başında hangi rakamlara bakmalı? {% #2027-takibi %}
 
-2027 için beklediğimiz üç belge Resmî Gazete'de ve EPİAŞ'ın sitesinde henüz yayımlanmadı. Son kontrol tarihi: 31 Aralık 2026.
+2027 için beklediğimiz üç belge Resmî Gazete'de ve EPİAŞ'ın sitesinde henüz yayımlanmadı. Son kontrol tarihi: 1 Ocak 2027.
 
 - **Ulusal dağıtım tarifesi.** Yeni tarifede LÜ-2 ile Tek Terimli Üretici bedelini karşılaştırın. Mevcut tarifede LÜ-2 {rule:unlicensed.distributionExportLu2}, Tek Terimli Üretici bedeli ise {rule:licensed.distributionExportSingleTerm}. OSB ve endüstri bölgeleri için 15143 sayılı kararlar ayrıca yayımlandı.
 - **Lisans başvurusu.** EPDK'nın 7599 sayılı Kanun uyarınca vereceği kararda MW başına bedeli ve güç birimini kontrol edin. Lisans süresine ve başvuru tarihlerine de bakın.

@@ -6,8 +6,8 @@ description: "KGÜP bir gün önce {rule:plan.firstNotice}'a kadar bildirilir, t
 market: TR
 language: tr
 published: "2026-12-27"
-updated: "2026-12-30"
-checked: "2026-12-27"
+updated: "2027-01-01"
+checked: "2027-01-01"
 sources:
   - consolidatedDuy
   - amendment2025

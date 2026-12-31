@@ -4,8 +4,8 @@ description: "1 Ocak 2027'de GES'ler için değişenler: gün öncesinde 7.500, 
 market: TR
 language: tr
 published: "2026-12-26"
-updated: "2026-12-31"
-checked: "2026-12-31"
+updated: "2027-01-01"
+checked: "2027-01-01"
 sources:
   - fines2027Notice
   - transparencyRegulation
@@ -113,7 +113,7 @@ Daha ağır olanı, açıklanmamış arıza bilgisini kullanıp gün içi piyasa
 
 ## İletim bedeli {rule:licensed.transmissionExport@2027-01-01} oldu {% #iletim-bedeli %}
 
-Santraliniz Türkiye Elektrik İletim A.Ş.'nin (TEİAŞ) şebekesine bağlıysa şebekeye verdiğiniz her MWh için iletim bedeli ödersiniz. Dağıtıma bağlı santrallerin 2027 ulusal tarifesi 31 Aralık 2026 itibarıyla yayımlanmadı.
+Santraliniz Türkiye Elektrik İletim A.Ş.'nin (TEİAŞ) şebekesine bağlıysa şebekeye verdiğiniz her MWh için iletim bedeli ödersiniz. Dağıtıma bağlı santrallerin 2027 ulusal tarifesi 1 Ocak 2027 itibarıyla yayımlanmadı.
 
 | Şebekeye verilen enerji için | 2026 | 2027 |
 | --- | --- | --- |
@@ -270,6 +270,6 @@ Temmuz–aralık bildirimlerini ocak sonuna, ocak–haziran bildirimlerini temmu
 
 ---
 
-2027 uygulaması için son kontrol tarihi: 31 Aralık 2026. Resmî yükümlülük ve uyuşmazlıklarda güncel mevzuat metinlerini esas alın.
+2027 uygulaması için son kontrol tarihi: 1 Ocak 2027. Resmî yükümlülük ve uyuşmazlıklarda güncel mevzuat metinlerini esas alın.
 
 [Pyracast, güneş santralleri için saatlik üretim tahmini hazırlar ve seçtiğiniz saatte e-postayla gönderir.](/tr/)

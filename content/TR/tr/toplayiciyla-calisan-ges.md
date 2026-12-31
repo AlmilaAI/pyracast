@@ -6,8 +6,8 @@ description: "Toplayıcıyla çalışan GES'te dengesizlik, toplu KÜPST, {rule:
 market: TR
 language: tr
 published: "2026-12-29"
-updated: "2026-12-31"
-checked: "2026-12-29"
+updated: "2027-01-01"
+checked: "2027-01-01"
 sources:
     - aggregationRegulation
     - consolidatedDuy
@@ -258,6 +258,6 @@ Toplayıcılık hizmeti anlaşması özel hukuka tabidir, EPDK onayına gitmez. 
 
 ---
 
-Son mevzuat kontrol tarihi: 29 Aralık 2026. Resmî yükümlülük ve sözleşme uyuşmazlıklarında güncel mevzuat metinlerini esas alın.
+Son mevzuat kontrol tarihi: 1 Ocak 2027. Resmî yükümlülük ve sözleşme uyuşmazlıklarında güncel mevzuat metinlerini esas alın.
 
 [Pyracast, güneş santralleri için saatlik üretim tahmini hazırlar ve seçtiğiniz saatte e-postayla gönderir.](/tr/)
