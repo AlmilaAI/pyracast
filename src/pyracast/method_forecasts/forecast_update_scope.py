@@ -89,7 +89,6 @@ _FORECAST_SNAPSHOT_FIELDS = (
     "stations_out",
     "available_dc_mw",
     "grid_limit_mw",
-    "read_by_learning",
 )
 
 type EffectiveValue = tuple[object, ...]
@@ -284,6 +283,11 @@ def _clipped(
     return merge_time_spans([(start, end) for start, end in clipped if start < end])
 
 
+def _starts_update(row: IncidentEvidence) -> bool:
+    """The system's own stops for the price never do: the next round learns from them."""
+    return excludes_meter_hours(row) and not row.called
+
+
 def _clipped_stops(
     incidents: Sequence[IncidentEvidence], start_at: datetime, end_at: datetime, *, planned: bool
 ) -> tuple[Span, ...]:
@@ -291,7 +295,7 @@ def _clipped_stops(
         (
             (row.starts_at, row.ends_at)
             for row in incidents
-            if row.planned == planned and excludes_meter_hours(row)
+            if row.planned == planned and _starts_update(row)
         ),
         start_at,
         end_at,
@@ -668,6 +672,7 @@ def _baseline_incidents_for_call(
         history_start_at,
         max(effective_meter_end, target_end_at),
         call.window.cutoff,
+        learning=True,
     )
 
 
@@ -712,7 +717,6 @@ def _evidence_forecast_fields(row: IncidentEvidence) -> tuple[object, ...]:
         row.stations_out,
         row.available_dc_mw,
         row.grid_limit_mw,
-        row.read_by_learning,
     )
 
 
@@ -725,7 +729,7 @@ def _incident_relevant_to_call(
 ) -> bool:
     if row.effect in PARTIAL_EFFECTS and _overlaps(row, call_history_start, call_target_end):
         return True
-    return excludes_meter_hours(row) and _overlaps(row, call_history_start, exclusions_end)
+    return _starts_update(row) and _overlaps(row, call_history_start, exclusions_end)
 
 
 def _incident_introducing_time(
@@ -1552,7 +1556,7 @@ def assess_plant_calls(  # noqa: C901
     _, global_end = local_day_bounds(max(latest_target, earliest_history), zone)
     all_revisions = plant_incident_revisions(plant.pk, now)
     current_incidents = select_incidents_from_revisions(
-        all_revisions, global_start, global_end, now
+        all_revisions, global_start, global_end, now, learning=True
     )
     current_answered = tuple(
         zeros.asked for zeros in false_zeros(plant.pk, global_start, global_end, now)

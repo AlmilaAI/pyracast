@@ -871,7 +871,7 @@ def select_configuration_meter(
             policy=policy,
         )
     incidents = (
-        select_incidents(plant_id, start, end, cutoff)
+        select_incidents(plant_id, start, end, cutoff, learning=True)
         if incident_revision_ids is None
         else pinned_incidents(plant_id, incident_revision_ids)
     )

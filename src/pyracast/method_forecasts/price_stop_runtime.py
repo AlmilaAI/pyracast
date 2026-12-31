@@ -30,7 +30,8 @@ from pyracast.plants.regime import (
 from pyracast.regions.delivery import delivery_on_at
 
 from .price_stop_inputs import DAY, StaleSiteError, midnight, prices
-from .price_stop_rule import HIGHEST_LIMIT, RULE_VERSION, Pay
+from .price_stop_limits import is_market_paid
+from .price_stop_rule import HIGHEST_LIMIT, RULE_VERSION
 from .price_stops import Call, price_stop_calls
 from .runtime import lock_plant_for_forecast
 
@@ -266,15 +267,9 @@ def _decide(plant_id: int, facts: _Facts, now: datetime) -> PriceCall | StaleSit
 
 
 def price_call(call: Call) -> PriceCall | None:
-    """The hours the system enters as a stop, None without any. The plant's own record must say
-    that it is paid the market price; the public support register can only speak against it."""
+    """The hours the system enters as a stop, None without any."""
     payment, limit = call.payment, call.decision.limit
-    if (
-        limit is None
-        or not call.hours
-        or payment.firm != Pay.MARKET
-        or payment.pay not in (Pay.MARKET, Pay.UNKNOWN)
-    ):
+    if limit is None or not call.hours or not is_market_paid(payment):
         return None
     pay: Mapping[str, object] = {
         "regime_revision": call.meter.regime_revision,
@@ -283,5 +278,9 @@ def price_call(call: Call) -> PriceCall | None:
         "register": payment.public.pay.value if payment.public else None,
     }
     return PriceCall(
-        RULE_VERSION, limit, pay, tuple((price.start, price.value) for price in call.hours)
+        RULE_VERSION,
+        limit,
+        pay,
+        tuple((price.start, price.value) for price in call.hours),
+        None if call.until is None else midnight(call.until),
     )

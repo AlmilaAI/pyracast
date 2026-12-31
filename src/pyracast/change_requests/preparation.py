@@ -20,7 +20,7 @@ from pyracast.change_requests.models import (
     ProductionChangeAction,
 )
 from pyracast.errors import UNEXPECTED
-from pyracast.incidents.models import PlantIncident
+from pyracast.incidents.models import ONLY_SEEN, PlantIncident
 from pyracast.incidents.open_losses import latest_open_loss_answer_id
 from pyracast.incidents.operations import prepare_incident, prepare_incident_finish
 from pyracast.plants.capacity import capacity_rows, current_capacity
@@ -366,6 +366,7 @@ def review_context(
             relevant |= overlap
         context["incidents"] = list(
             PlantIncident.objects.filter(relevant, plant=plant)
+            .exclude(ONLY_SEEN)
             .order_by("pk")
             .values_list("pk", "revision")
         )

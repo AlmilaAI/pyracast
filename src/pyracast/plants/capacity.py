@@ -431,6 +431,11 @@ def in_force[T: Dated](rows: Sequence[T], day: date) -> T | None:
     return next((row for row in reversed(rows) if row.first_day <= day), None)
 
 
+def meters_only_panels(installed: Row) -> bool:
+    """A battery or another source can feed the meter while the panels stand still."""
+    return not installed.storage.present and not installed.other_generation.present
+
+
 def begun_by[T: Dated](rows: Sequence[T], day: date) -> tuple[T, ...]:
     return tuple(row for row in rows if row.first_day <= day)
 

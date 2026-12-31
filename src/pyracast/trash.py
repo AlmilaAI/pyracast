@@ -46,6 +46,7 @@ from pyracast.deletion_record import (
 )
 from pyracast.errors import ConflictError, DomainError, ErrorCode, ForbiddenError
 from pyracast.incidents.models import (
+    ONLY_SEEN,
     IncidentAcknowledgement,
     IncidentRevision,
     OpenLossAnswer,
@@ -653,7 +654,7 @@ def plant_records(plant: Plant) -> PlantRecords:
     return PlantRecords(
         ProductionObservation.objects.filter(plant=plant, is_current=True).count(),
         ProductionImport.objects.filter(plant=plant).count(),
-        PlantIncident.objects.filter(plant=plant).count(),
+        PlantIncident.objects.filter(plant=plant).exclude(ONLY_SEEN).count(),
         MethodIssue.objects.filter(plant=plant).values("target_date").distinct().count(),
         NotificationDelivery.objects.filter(schedule__region=plant.region_id).count(),
     )

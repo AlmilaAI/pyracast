@@ -296,6 +296,25 @@ def test_a_day_without_a_calculation_is_saved_only_where_its_live_forecast_is_sh
 
 
 @pytest.mark.parametrize(
+    ("later", "changes", "ended"),
+    [
+        (6 * HOUR, {}, STANDS),
+        (7 * HOUR, {}, COMPUTED),
+        (6 * HOUR, {"diagnostics": RESERVE}, COMPUTED),
+    ],
+    ids=["before the plan deadline", "after it", "reserve"],
+)
+def test_a_live_forecast_that_stood_at_the_plan_deadline_leaves_nothing_to_calculate(
+    ready: Morning, later: timedelta, changes: dict[str, Any], ended: tuple[str, str]
+) -> None:
+    ready.monkeypatch.setattr(
+        "pyracast.plants.present_version.ONE_REFERENCE_FROM", ready.now - 60 * STEP
+    )
+    live(ready, LAST, version=VERSION, later=later, **changes)
+    assert finish(press(ready, LAST)) == [ended]
+
+
+@pytest.mark.parametrize(
     ("later", "ended"),
     [(LATER_LOOK, COMPUTED), (timedelta(0), ("not_computed", "superseded_inputs"))],
     ids=["later look", "first look"],
@@ -1099,7 +1118,7 @@ def test_morning_and_later_round_of_present_version_hold_the_day(ready: Morning)
     assert after["workbook_times"] == ["2026-12-09 10:45:00"]
 
 
-def test_a_later_round_alone_is_shown_and_the_morning_is_still_calculated(ready: Morning) -> None:
+def test_a_later_round_alone_is_shown_and_no_morning_is_calculated(ready: Morning) -> None:
     site = _december_ready(ready)
     later = _make_readable_live(site, DEC_DAY, LATER_ROUND, version=VERSION, power_mw=20.0)
     _make_readable_live(site, DEC_NOW.date() + STEP, LATER_ROUND, version=VERSION, power_mw=20.0)
@@ -1117,20 +1136,11 @@ def test_a_later_round_alone_is_shown_and_the_morning_is_still_calculated(ready:
     assert first_live_issue_day(site.plant) is None
     assert before["old_days"] == frozenset()
     assert "tomorrow_missing" in before["alarms"]
-    assert DEC_DAY in planned_days(site)
+    assert DEC_DAY not in planned_days(site)
     assert all_plants(site.now) == []
     listed = one_plant(site.plant, read_selection(site.plant, now=site.now))
     assert listed.left == frozenset()
-    assert DEC_DAY in listed.missing
-    assert (DEC_DAY, "computed", "") in deliver(site)
-
-    after = _surfaces(site, DEC_DAY)
-    for surface in ("compared", "saved", "workbook_forecast_sum", "workbook_times"):
-        assert after[surface] == before[surface]
-    assert after["page"]["selection"]["forecast_id"] == later.pk
-    assert after["page"]["retrospective"] is None
-    assert after["old_days"] == frozenset()
-    plans_nothing(site)
+    assert DEC_DAY not in listed.missing
 
 
 def test_old_morning_beside_a_present_later_round_stays_and_leaves_it_its_day(

@@ -196,6 +196,8 @@ class PassWork(SharedWork):
     """Holds one record of the plant, however many days are computed. `start` reads again what
     is stored; what was computed stays, as it is compared with the hours that it rests on."""
 
+    price_limits_read = 30
+
     def __init__(self, plant_id: int) -> None:
         super().__init__()
         self.base = PassBase()
@@ -211,6 +213,7 @@ class PassWork(SharedWork):
     def start(self) -> None:
         self._meter = self._catalogue = None
         self._centre_runs.clear()
+        self._price_limits.clear()
 
     def capacity(self, held: PlantCapacity) -> PlantCapacity:
         """The same version with its rows, which a day asks for many times."""
