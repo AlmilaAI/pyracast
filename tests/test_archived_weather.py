@@ -4,6 +4,7 @@ from datetime import date, timedelta
 from runpy import run_path
 
 import pytest
+from django.conf import LazySettings
 from django.core.exceptions import ImproperlyConfigured
 
 from pyracast.forecast_method.contract import Site
@@ -39,7 +40,9 @@ def _estimate(
     return held_issue(facts, day=day, inputs=inputs, version=version).pk
 
 
-def test_each_past_day_is_renewed_waiting_or_failed(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_each_past_day_is_renewed_waiting_or_failed(
+    monkeypatch: pytest.MonkeyPatch, settings: LazySettings
+) -> None:
     _, plant, facts = retrospective_plant(monkeypatch)
     _estimate(facts, LAST, "ensemble", "weathernext")
     waiting, failed = (_estimate(facts, LAST - n * STEP, "ensemble") for n in (1, 2))
@@ -47,6 +50,8 @@ def test_each_past_day_is_renewed_waiting_or_failed(monkeypatch: pytest.MonkeyPa
     _estimate(facts, LAST + STEP, "ensemble")
     _estimate(facts, LAST - 3 * STEP, pins=False)
     _estimate(facts, LAST - 4 * STEP, "ensemble", version="open-blend-v6")
+    assert archived_past_days() is None
+    settings.PYRACAST_WEATHERNEXT_PAST = "read"
     assert archived_past_days() == PastDays(renewed=1, waiting=2, failed=0)
 
     def refused(issue: int, reason: str, hours: int) -> None:
@@ -63,7 +68,7 @@ def test_each_past_day_is_renewed_waiting_or_failed(monkeypatch: pytest.MonkeyPa
         )
 
     refused(failed, "method_error", 2)
-    assert archived_past_days().failed == 0
+    assert archived_past_days() == PastDays(renewed=1, waiting=2, failed=0)
     run = stored_run(Site(39, 35, 0), weathernext_runs(LAST)[0], 0.5)
     run.read_at = NOW + HOUR
     run.save()

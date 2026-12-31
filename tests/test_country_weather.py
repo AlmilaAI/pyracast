@@ -9,6 +9,7 @@ from unittest.mock import MagicMock
 import httpx
 import numpy as np
 import pytest
+from django.conf import LazySettings
 from django.db import IntegrityError, transaction
 from django.utils import timezone
 from pytest_django import DjangoAssertNumQueries
@@ -576,7 +577,9 @@ def test_the_archive_lets_past_days_that_are_due_and_live_runs_on_their_way_go_f
 
 
 @pytest.mark.django_db
-def test_settings_say_how_much_of_the_copy_is_there(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_settings_say_how_much_of_the_copy_is_there(
+    monkeypatch: pytest.MonkeyPatch, settings: LazySettings
+) -> None:
     client, _ = verified_admin()
     monkeypatch.setattr(timezone, "now", lambda: NOW)
     wanted = wanted_runs(NOW)
@@ -594,4 +597,7 @@ def test_settings_say_how_much_of_the_copy_is_there(monkeypatch: pytest.MonkeyPa
     _hold(*archive[:3])
     page = client.get("/admin/settings/").content.decode()
     assert f"3 of {len(archive)} runs kept" in page
+    assert "Past days:" not in page
+    settings.PYRACAST_WEATHERNEXT_PAST = "read"
+    page = client.get("/admin/settings/").content.decode()
     assert "Past days: 0 renewed · 0 waiting · 0 failed" in page

@@ -42,4 +42,5 @@ its first live one.
 
 ## Check
 
-- Settings, Weather sources: runs kept of those wanted; for the archive also its past days.
+- Settings, Weather sources: runs kept of those wanted; for the archive also its past
+  days once the switch is set.
