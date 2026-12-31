@@ -302,10 +302,12 @@ def test_a_point_that_comes_after_the_run_was_read_gets_today_too(
     if competing_writer:
         save = collection._save_rows
 
-        def save_after_competitor(rows: list[CentreRun]) -> bool:
+        def save_after_competitor(
+            rows: list[CentreRun], *, instead_of: CentreRun | None = None
+        ) -> bool:
             assert save([copy(row) for row in rows])
             conflicts.extend(row.day for row in rows)
-            return save(rows)
+            return save(rows, instead_of=instead_of)
 
         monkeypatch.setattr(collection, "_save_rows", save_after_competitor)
     collection.deliver_centre_run(DAWN_TOMORROW.job, paid_meter=centre_run_meter)
@@ -505,9 +507,15 @@ def test_today_failure_preserves_tomorrow_bytes(
             return work
 
         def after_commit(
-            run: Run, rows: list[CentreRun], part: int, started: float, *, asked: int
+            run: Run,
+            rows: list[CentreRun],
+            part: int,
+            started: float,
+            *,
+            asked: int,
+            gap: CentreRun | None = None,
         ) -> bool:
-            kept = keep_rows(run, rows, part, started, asked=asked)
+            kept = keep_rows(run, rows, part, started, asked=asked, gap=gap)
             if rows[0].day == TODAY:
                 transaction.on_commit(
                     lambda: clock.__setitem__(0, datetime.combine(TODAY, time(5, 35), UTC))

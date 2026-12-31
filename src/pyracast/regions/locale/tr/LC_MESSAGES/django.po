@@ -2699,6 +2699,9 @@ msgstr "İlk geçerlilik tarihi"
 msgid "First email: %(when)s"
 msgstr "İlk e-posta: %(when)s"
 
+msgid "First forecast missing"
+msgstr "İlk tahmini gelmeyen santraller"
+
 msgid "First hour"
 msgstr "İlk saat"
 
@@ -2734,6 +2737,15 @@ msgstr ""
 
 msgid "For review"
 msgstr "İnceleme için"
+
+msgid ""
+"For three days no older run of a weather source could be stored. Forecasts "
+"go on; new plants may wait longer for their past days. The server log names "
+"the reason."
+msgstr ""
+"Üç gündür bir hava kaynağının eski çıktılarından hiçbiri kaydedilemedi. "
+"Tahminler sürüyor; yeni santraller geçmiş günlerini daha geç görebilir. "
+"Nedeni sunucu kaydında yazıyor."
 
 msgid "Forecast"
 msgstr "Tahmin"
@@ -3430,6 +3442,10 @@ msgstr "Son 90 gün: %(recent)s e-posta, %(answers)s yanıt"
 msgid "Last attempt"
 msgstr "Son deneme"
 
+#, python-format
+msgid "Last attempt, %(slot)s: %(reason)s"
+msgstr "Son deneme, %(slot)s: %(reason)s"
+
 msgid "Last changed"
 msgstr "Son değişiklik"
 
@@ -4091,6 +4107,9 @@ msgstr ""
 msgid "No forecast emails yet."
 msgstr "Henüz tahmin e-postası yok."
 
+msgid "No forecast has been tried yet."
+msgstr "Henüz hiç tahmin denenmedi."
+
 msgid "No forecast yet."
 msgstr "Henüz tahmin yok."
 
@@ -4675,6 +4694,9 @@ msgstr "Resmî kaynak bağlantısı"
 
 msgid "Older ECMWF runs for new plants"
 msgstr "Yeni santraller için eski ECMWF çalıştırmaları"
+
+msgid "Older weather runs not arriving"
+msgstr "Eski hava modeli çıktıları gelmiyor"
 
 msgid "Oldest due"
 msgstr "En eski bekleyen"
@@ -7396,6 +7418,13 @@ msgstr "Alınamayan planlar yeniden denenirken santral bilgileri değişti."
 
 msgid "The plant changed while rechecking was requested."
 msgstr "Yeniden doğrulama istenirken santral bilgileri değişti."
+
+msgid ""
+"The plant has had everything a forecast needs for two hours and still has "
+"none for tomorrow. The plant list gives the reason."
+msgstr ""
+"Santralde iki saattir tahmin için gereken her şey var ama yarının tahmini "
+"hâlâ yok. Nedeni konsoldaki santral listesinde yazar."
 
 msgid ""
 "The plant has had no forecast since its location or meter point changed. The"

@@ -434,5 +434,5 @@ def test_the_whole_report_reads_a_fixed_number_of_statements_whatever_the_tenant
     assert_scale_invariant(seed, report, small=1, large=4)
     with captured_statements() as statements:
         report()
-    # BEGIN, the isolation, the statement_timeout, seventeen reads and COMMIT.
-    assert len(statements) <= 21
+    # BEGIN, the isolation, the statement_timeout, eighteen reads and COMMIT.
+    assert len(statements) <= 22

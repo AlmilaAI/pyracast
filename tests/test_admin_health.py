@@ -31,6 +31,7 @@ COUNTERS: list[tuple[str, HealthCategory, ConsolePlacement, str]] = [
     ("invalid_reminder_recipients", "action", "warning", "plants"),
     ("tomorrow_missing", "action", "warning", "plants"),
     ("forecasts_stopped", "action", "warning", "plants"),
+    ("first_forecast_missing", "action", "warning", "plants"),
     ("forecast_version_failed", "action", "warning", "plants"),
     ("past_difference", "action", "warning", "all_plants"),
     ("forecast_version_broken", "action", "warning", "plants"),
@@ -72,6 +73,7 @@ COUNTERS: list[tuple[str, HealthCategory, ConsolePlacement, str]] = [
     ("interrupted_production_imports", "action", "detail", "production_imports"),
     ("failed_production_imports", "review", "history", "production_imports"),
     ("weather_centre_silent", "action", "warning", "weather_sources"),
+    ("older_weather_unread", "action", "warning", "weather_sources"),
     ("overdue_forecast_updates", "action", "warning", "plants"),
     ("failed_forecast_updates", "action", "warning", "plants"),
 ]

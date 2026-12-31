@@ -305,15 +305,48 @@ def _background_actors(actors: Mapping[str, Actor[[int], None]]) -> BackgroundAc
     }
 
 
+def _background(
+    actors: Mapping[str, Actor[[int], None]], admission: CycleAdmission, now: datetime
+) -> PhaseOutcome:
+    """Each part goes on although another one fails; the weather comes in by the last."""
+
+    def forward_updates() -> int:
+        if admission.ready_forward_updates is False:
+            return 0
+        return dispatch_forward_forecast_updates(actors[FORECAST_UPDATE_FORWARD.actor], now=now)
+
+    def kept_pasts() -> int:
+        past_schedule.wake(now)
+        return 0
+
+    def weather_runs() -> int:
+        return dispatch_centre_run(actors[CENTRE_RUN.actor], now=now) or dispatch_country_run(
+            actors[COUNTRY_RUN.actor],
+            now=now,
+            pause=partial(country_run_pause, admission=admission),
+        )
+
+    published = 0
+    failure = ""
+    for name, part in (
+        ("forward_updates", forward_updates),
+        ("kept_pasts", kept_pasts),
+        ("work", partial(dispatch_background, _background_actors(actors), admission=admission)),
+        ("weather_runs", weather_runs),
+    ):
+        try:
+            published += part()
+        except Exception as error:
+            failure = failure or type(error).__name__
+            log_failure(logger, "background_part_failed", error, part=name)
+            close_old_connections()
+    return PhaseOutcome(published, failure)
+
+
 def phases(
     actors: Mapping[str, Actor[[int], None]], now: datetime, *, sweep_turn: int | None = None
 ) -> tuple[Phase, ...]:
     admission = CycleAdmission(now)
-
-    def background() -> int:
-        past_schedule.wake(now)
-        return dispatch_background(_background_actors(actors), admission=admission)
-
     return (
         ("method", partial(_method, actors, now)),
         (
@@ -341,29 +374,7 @@ def phases(
             ),
         ),
         ("reconcile", partial(reconcile, now, admission=admission)),
-        (
-            "background",
-            _published(
-                lambda: (
-                    (
-                        0
-                        if admission.ready_forward_updates is False
-                        else dispatch_forward_forecast_updates(
-                            actors[FORECAST_UPDATE_FORWARD.actor], now=now
-                        )
-                    )
-                    + background()
-                    + (
-                        dispatch_centre_run(actors[CENTRE_RUN.actor], now=now)
-                        or dispatch_country_run(
-                            actors[COUNTRY_RUN.actor],
-                            now=now,
-                            pause=partial(country_run_pause, admission=admission),
-                        )
-                    )
-                )
-            ),
-        ),
+        ("background", partial(_background, actors, admission, now)),
         ("outage_detection", partial(_outages, actors[STOP_JUDGEMENT.actor], now)),
     )
 

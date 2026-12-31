@@ -13,6 +13,7 @@ from django.utils.translation import gettext_lazy, ngettext, override
 from pyracast.orchestration import waiting_steps as waiting
 from pyracast.orchestration.delivery_health import Check, HealthReport, Scope, check
 from pyracast.orchestration.standing_faults import Notice
+from pyracast.weather_centres.country_runs import OLDER_WEATHER_UNREAD
 from pyracast.weather_centres.runs import Source
 
 if TYPE_CHECKING:
@@ -147,6 +148,16 @@ PRESENTATION: Mapping[str, Presentation] = {
         gettext_lazy(
             "The plant has had no forecast since its location or meter point changed. The plant"
             " list says what is missing."
+        ),
+        PLANTS,
+        "action",
+        "warning",
+    ),
+    "first_forecast_missing": Presentation(
+        gettext_lazy("First forecast missing"),
+        gettext_lazy(
+            "The plant has had everything a forecast needs for two hours and still has none for "
+            "tomorrow. The plant list gives the reason."
         ),
         PLANTS,
         "action",
@@ -325,6 +336,16 @@ PRESENTATION: Mapping[str, Presentation] = {
             "without a new run. Open Weather sources in Settings to inspect its last arrival "
             "and any hold."
         ),
+    ),
+    OLDER_WEATHER_UNREAD: Presentation(
+        gettext_lazy("Older weather runs not arriving"),
+        gettext_lazy(
+            "For three days no older run of a weather source could be stored. Forecasts go on; "
+            "new plants may wait longer for their past days. The server log names the reason."
+        ),
+        gettext_lazy("Review weather sources"),
+        "action",
+        "warning",
     ),
     "weather_grid_cell_changed": Presentation(
         gettext_lazy("Weather grid height changed"),
@@ -609,7 +630,7 @@ def action_url(key: str) -> str:
         return reverse("admin:workspace_weather_grid")
     if scope == "weather":
         return f"{reverse('admin:workspace_settings')}?issue={key}#weather-history"
-    if scope == "weather_centres":
+    if scope in ("weather_centres", "older_weather"):
         return f"{reverse('admin:workspace_settings')}#weather-sources"
     if scope in ("plants", "sites"):
         return f"{reverse('admin:workspace_plants')}?issue={key}"

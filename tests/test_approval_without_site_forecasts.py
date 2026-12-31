@@ -110,7 +110,7 @@ def _enable_forecast_reminder(member: User, plant: Plant, at: datetime) -> None:
     )
 
 
-def test_a_morning_job_cannot_claim_the_previous_location_configuration(
+def test_an_approval_that_the_morning_overtakes_opens_no_job_for_it(
     site_free: SiteFree, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     _approve_ob4_plant(site_free, monkeypatch)
@@ -149,17 +149,9 @@ def test_a_morning_job_cannot_claim_the_previous_location_configuration(
         actor=site_free.operator,
         reason="Method facts at the corrected location",
     )
+    # The morning would still read the configuration of the previous location.
     _schedule(relocated_facts, MORNING_TICK)
-    job = MethodSlotJob.objects.get(plant=site_free.plant, slot_at=MORNING)
-    scope = method_runtime.Scope(
-        job.pk, site_free.plant.pk, site_free.region.pk, site_free.tenant.pk
-    )
-    monkeypatch.setattr(timezone, "now", lambda: MORNING_TICK)
-
-    assert method_runtime._claim(scope) is None
-    job.refresh_from_db()
-    assert (job.status, job.last_error) == (SlotStatus.STALE, "region_changed")
-    assert not MethodIssue.objects.filter(plant=site_free.plant).exists()
+    assert not MethodSlotJob.objects.filter(plant=site_free.plant).exists()
 
 
 def test_dispatch_closes_a_waiting_morning_job_after_location_approval_changes(

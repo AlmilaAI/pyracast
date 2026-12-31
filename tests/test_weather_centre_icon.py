@@ -20,7 +20,7 @@ from pyracast.weather_centres.reading import icon, roads
 from pyracast.weather_centres.reading.child import most_seconds, read_apart
 from pyracast.weather_centres.reading.content import Content
 from pyracast.weather_centres.runs import Road, Run, Source
-from pyracast.weather_centres.values import packed, unpacked
+from pyracast.weather_centres.values import digest, packed, unpacked
 from tests.support import weather_centres as recorded
 from tests.support.public_store import whole
 from tests.support.weather_centres import ICON, ICON_FILES, ICON_POINTS, CentreStores
@@ -58,11 +58,13 @@ def _failure() -> str:
 
 
 def _row(run: Run, content: Content) -> CentreRun:
+    numbers = packed(content.values, content.per_unit)
     return CentreRun(
         source=run.source,
         starts_at=run.starts_at,
         day=run.day,
-        content=packed(content.values, content.per_unit),
+        content=numbers,
+        sha256=digest(numbers),
         layout={
             **content.layout,
             "shape": list(content.values.shape),

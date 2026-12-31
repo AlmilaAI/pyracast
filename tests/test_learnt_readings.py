@@ -457,6 +457,16 @@ def test_yesterday_is_judged_as_it_is_learnt(
     )
 
 
+@pytest.mark.parametrize("ahead", [(0,), (1, 2), (3,)])
+def test_the_newest_day_that_is_read_belongs_to_one_near_day(
+    monkeypatch: pytest.MonkeyPatch, switched_on: None, ahead: tuple[int, ...]
+) -> None:
+    meter = Meter(monkeypatch, 30)
+    days = tuple(LAST + timedelta(days=n) for n in ahead)
+    with pytest.raises(ValueError, match="one target day alone"):
+        prepare(meter.site, SLOT, {}, target_days=days, meter_known_by=SLOT, read_through=LAST)
+
+
 def test_a_yesterday_that_fits_neither_way_is_refused_for_its_clock(
     monkeypatch: pytest.MonkeyPatch, switched_on: None
 ) -> None:

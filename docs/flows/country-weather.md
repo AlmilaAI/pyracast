@@ -36,19 +36,20 @@ its first live one.
 
 ## Must hold
 
-- A held run is never replaced. A row's digest is checked at each reading; a damaged row counts
-  as missing and is logged as `country_run_damaged`.
+- A held run is never replaced. Each reading checks the row's digest; a damaged row
+  (`country_run_damaged`) counts as missing and is read again.
 - Light outside the bounds of [weather-centres](weather-centres.md) anywhere in the country
   refuses the whole run. What lies within one packing step of ECMWF's coarse sums is rounding
-  and is kept as it is.
+  and is kept.
 - ECMWF's open files have no clouds.
-- Values equal those of the public store: same cells, same formulas, same rounding.
+- Values equal those of the public store: cells, formulas, rounding.
 - The archive was written in one go in August 2026: its rows carry the run's usual arrival, which
   teaches no arrival habit, and the true time as `written_at`.
 - Only this filler downloads for days before the first live run. A cell that a box lacks stays
   missing.
-- Emptying the switch stops new cuts and renewals only: rows already cut are still read.
+- Emptying the switch stops new cuts and renewals only.
 
 ## Check
 
 - Settings, Weather sources: runs kept of those wanted, and the archive's past days.
+- Alarm `older_weather_unread`: a source's readings kept no run for three days.

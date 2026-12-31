@@ -26,12 +26,16 @@ read-only console ([platform-console.md](platform-console.md)).
    regardless of cause. Market incidents (`official_schedule_incidents`,
    `meter_identity_contradictions`, `missing_market_prices`) and weather checks
    (`weather_history_stopped`, `weather_without_access`, `weather_history_no_data`,
-   `weather_centre_silent`, `weather_model_silent`) track upstream health; open incidents on
-   stopped official schedules move to `stopped_official_schedule_incidents` without alarming
-   (distinct from resolved incidents).
+   `weather_centre_silent`, `older_weather_unread`, `weather_model_silent`) track upstream
+   health; open incidents on stopped official schedules move to
+   `stopped_official_schedule_incidents` without alarming (distinct from resolved incidents).
 4. **Forecast alarms:** `tomorrow_missing` alarms for enrolled computable plants with a live
    paid issue at their current location/meter point; `forecasts_stopped` for plants whose live
-   issues are only from an earlier one. `forecast_version_failed` tracks plants whose newest
+   issues are only from an earlier one; `first_forecast_missing`
+   (`overdue_first_forecasts.py`) for plants without one of tomorrow since they
+   [began](forecast-issuance.md), two hours after that and after enough readings and weather, or
+   enough readings and no weather at all, whatever was tried. Plants waiting for details or
+   readings are only listed. `forecast_version_failed` tracks plants whose newest
    ahead forecast names a failed version (`pyracast.plants.models.FAILED_VERSIONS`);
    `forecast_version_broken` alarms once a version fails for a day at two ordinary plants.
    `failed_method_jobs` excludes `pyracast.plants.layout.LAYOUT_REFUSALS`.

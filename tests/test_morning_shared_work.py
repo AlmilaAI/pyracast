@@ -154,7 +154,7 @@ def test_one_morning_job_reads_meter_and_weather_once(morning: Morning) -> None:
     assert shared_ahead == unshared_ahead
     assert shared_today == unshared_today
     assert (len(unshared_queries), len(shared_queries)) == (24, 17)
-    assert len(job_queries) == 69
+    assert len(job_queries) == 73
 
 
 def _after_first(morning: Morning, name: str, act: Callable[[], object]) -> None:
