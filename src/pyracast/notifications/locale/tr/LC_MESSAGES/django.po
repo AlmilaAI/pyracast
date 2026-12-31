@@ -391,9 +391,6 @@ msgstr "Planlı tam kesinti dahil."
 msgid "Includes the recorded full outage."
 msgstr "Kayıtlı tam kesinti dahil."
 
-msgid "Includes the stop at low prices."
-msgstr "Düşük fiyatta duruş dahil."
-
 #, python-format
 msgid "Inverter station %(numbers)s"
 msgid_plural "Inverter stations %(numbers)s"
@@ -582,8 +579,11 @@ msgstr "Tahmin sütunu planlı tam kesintiyi içerir."
 msgid "The Forecast column includes the recorded full outage."
 msgstr "Tahmin sütunu kayıtlı tam kesintiyi içerir."
 
-msgid "The Forecast column includes the stop at low prices."
-msgstr "Tahmin sütunu düşük fiyatta duruşu içerir."
+msgid ""
+"The Forecast column is zero in the low-price hours, in which the plant is "
+"expected to stand."
+msgstr ""
+"Tahmin sütunu, santralin durması beklenen düşük fiyatlı saatlerde sıfır."
 
 msgid "The forecast could not be updated."
 msgstr "Tahmin güncellenemedi."
@@ -689,6 +689,13 @@ msgid ""
 "again?"
 msgstr ""
 "Santral %(day)s %(time)s itibarıyla üretmiyor. Üretim yeniden başladı mı?"
+
+msgid ""
+"The plant is expected to stand in the low-price hours; the forecast is zero "
+"then."
+msgstr ""
+"Düşük fiyatlı saatlerde santralin durması bekleniyor; bu saatlerde tahmin "
+"sıfır."
 
 #, python-format
 msgid ""

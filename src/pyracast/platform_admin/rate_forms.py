@@ -14,7 +14,11 @@ from pyracast.market_rules.catalog import RULES, Rule
 from pyracast.market_rules.models import MarketDecision
 from pyracast.market_rules.register import Entry
 
-GROUPS = {"imbalance": gettext_lazy("Imbalance"), "kupst": gettext_lazy("Deviation charge")}
+GROUPS = {
+    "imbalance": gettext_lazy("Imbalance"),
+    "kupst": gettext_lazy("Deviation charge"),
+    "grid": gettext_lazy("Grid fee of licensed producers"),
+}
 FORMULAS = {
     "stepped": gettext_lazy("With threshold and ceiling increase"),
     "plain": gettext_lazy("Without threshold or ceiling increase"),
@@ -22,7 +26,8 @@ FORMULAS = {
 
 
 def group_of(code: str) -> str:
-    return "kupst" if code.startswith("kupst.") else "imbalance"
+    prefix = code.partition(".")[0]
+    return prefix if prefix in GROUPS else "imbalance"
 
 
 def display(code: str, entry: Entry | None) -> str:

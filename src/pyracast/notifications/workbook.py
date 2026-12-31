@@ -71,7 +71,12 @@ def _notes(
     if any(shown.outage_planned for shown in named):
         notes.append(_("The Forecast column includes the planned full outage."))
     if len(named) < len(included):
-        notes.append(_("The Forecast column includes the stop at low prices."))
+        notes.append(
+            _(
+                "The Forecast column is zero in the low-price hours, "
+                "in which the plant is expected to stand."
+            )
+        )
     notes.extend(
         dict.fromkeys(
             line.replace(NBSP, " ")

@@ -14892,7 +14892,7 @@
                         }
                     },
                     "price_stops": {
-                        "$ref": "#/components/schemas/PriceStopsOutput"
+                        "$ref": "#/components/schemas/ListedPriceStopsOutput"
                     },
                     "results": {
                         "type": "array",
@@ -15349,6 +15349,23 @@
                 "type": "string",
                 "description": "* `export_limit` - export_limit\n* `inverter_capacity` - inverter_capacity"
             },
+            "ListedPriceStopsOutput": {
+                "type": "object",
+                "properties": {
+                    "automatic": {
+                        "type": "boolean"
+                    },
+                    "runs": {
+                        "allOf": [
+                            {
+                                "$ref": "#/components/schemas/RunsAtLowPricesOutput"
+                            }
+                        ],
+                        "nullable": true
+                    }
+                },
+                "required": ["automatic", "runs"]
+            },
             "LivePlantCodeConnectionOutput": {
                 "type": "object",
                 "properties": {
@@ -15501,6 +15518,22 @@
                         }
                     }
                 ]
+            },
+            "LowPriceLossOutput": {
+                "type": "object",
+                "properties": {
+                    "hours": {
+                        "type": "integer"
+                    },
+                    "mwh": {
+                        "type": "number",
+                        "format": "double"
+                    },
+                    "tl": {
+                        "type": "integer"
+                    }
+                },
+                "required": ["hours", "mwh", "tl"]
             },
             "MailRefusalInput": {
                 "type": "object",
@@ -18350,9 +18383,15 @@
                         "type": "number",
                         "format": "double",
                         "readOnly": true
+                    },
+                    "learned_limit": {
+                        "type": "number",
+                        "format": "double",
+                        "nullable": true,
+                        "readOnly": true
                     }
                 },
-                "required": ["highest_price", "lowest_price"]
+                "required": ["highest_price", "learned_limit", "lowest_price"]
             },
             "PriceStopsInput": {
                 "type": "object",
@@ -21227,6 +21266,29 @@
                     }
                 },
                 "required": ["expected_revision"]
+            },
+            "RunsAtLowPricesOutput": {
+                "type": "object",
+                "description": "Of the last twelve months; the grid fee is tomorrow's, in TL/MWh.",
+                "properties": {
+                    "grid_fee": {
+                        "type": "number",
+                        "format": "double",
+                        "nullable": true
+                    },
+                    "loss": {
+                        "allOf": [
+                            {
+                                "$ref": "#/components/schemas/LowPriceLossOutput"
+                            }
+                        ],
+                        "nullable": true
+                    },
+                    "always_ran": {
+                        "type": "boolean"
+                    }
+                },
+                "required": ["always_ran", "grid_fee", "loss"]
             },
             "SavedProductionDayOutput": {
                 "type": "object",

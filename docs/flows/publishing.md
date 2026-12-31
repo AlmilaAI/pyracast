@@ -1,12 +1,12 @@
 # Publishing guides and rules
 
 Publishing Turkish guides, media and notice deadlines through the protected `content` branch
-without rebuilding app images, alongside console-owned market rates.
+without rebuilding app images, and console market rates.
 
 ## Where
 
 - `src/pyracast/market_rules/catalog.py`, `src/pyracast/platform_admin/market_rules.py` —
-  console-owned market rate register and append-only decisions.
+  append-only market rate register.
 - `web/src/lib/content/market-file.ts`, `store.ts`, `blocks.ts` — rate-file ownership rules,
   bundle reader and `SCHEMA_VERSION` / `MIN_SCHEMA_VERSION`.
 - `scripts/publish_content.py`, `.github/workflows/content.yml` — `content` branch validation
@@ -17,17 +17,17 @@ without rebuilding app images, alongside console-owned market rates.
 
 ## Market rates
 
-Confirm dated decisions in **Piyasa oranları** by passkey. Source corrections (Gazette, EPDK or EPİAŞ HTTPS links) preserve history and source IDs. Only decisions with no superseded rates qualify.
-Changes that leave a day unpriced need a second tick.
+Confirm dated decisions in **Piyasa oranları** by passkey. Source corrections (Gazette, EPDK or EPİAŞ HTTPS links) preserve history and source IDs. Decisions with superseded rates do not qualify.
+Changes that leave a day unpriced need a second tick. The page asks for each year's grid fees.
 
 - The console owns `kupst.*`, `imbalance.*`, `market.priceFloor`, `market.priceCeiling`,
-  `market.balancingPriceCeiling`, `yekdem.solarJ` and `balancing.quarterHour`; `web/src/lib/content/market-file.ts` refuses
+  `market.balancingPriceCeiling`, `yekdem.solarJ`, `balancing.quarterHour` and `grid.fee.*`; `web/src/lib/content/market-file.ts` refuses
   them in `content/rules/TR/rules.json`.
-- The dispatcher writes `TR.json` after each decision; releases and restores write it before
-  opening the site. The web server reads it without the API; content checks and the watcher
-  read `https://pyracast.app/market-rules.json`. Missing files, damaged checksums and unreadable known rates suppress outputs.
+- The dispatcher writes `TR.json` after each decision; releases and restores do so before
+  opening. The web server reads it without the API; content checks and the watcher
+  read `https://pyracast.app/market-rules.json`. Missing files, damaged checksums or unreadable known rates suppress outputs.
   Unknown rates or formulas leave other rates usable on rollback.
-- Set `PYRACAST_MARKET_RULES_DIR` to override fresh-install rates in local builds and browser tests. Deploy compatible readers before publication. After reversal republish and verify both delivery boundaries. Retain console support for historical codes.
+- Set `PYRACAST_MARKET_RULES_DIR` to override fresh-install rates in local builds and browser tests. Deploy compatible readers before publication. After reversal republish and verify both delivery boundaries. Keep historical codes in the console.
 
 ## How it works
 
@@ -48,7 +48,7 @@ Changes that leave a day unpriced need a second tick.
 ## Must hold
 
 - **Release decoupling:** app releases never download content and never block on `content`.
-  New hosts serve `503` (`Retry-After: 60`) for guides until the first sync succeeds.
+  New hosts serve `503` (`Retry-After: 60`) until the first sync.
 - **Withdrawn slugs are permanent:** remove the `.md` file and add the slug to
   `content/withdrawn.json`. Both CI and host rollback refuse to resurrect it; the site returns
   `410 Gone` with `noindex`.

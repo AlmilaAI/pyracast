@@ -110,9 +110,11 @@ def test_publication_is_private_atomic_and_recovers(
     file = tmp_path / "TR.json"
     publish()
     snapshot = json.loads(file.read_text())
-    assert snapshot["decisions"] == json.loads(SEED.read_text())["decisions"] + json.loads(
-        SEED.with_name("price_limits.json").read_text()
-    )
+    assert snapshot["decisions"] == [
+        *json.loads(SEED.read_text())["decisions"],
+        *json.loads(SEED.with_name("price_limits.json").read_text()),
+        *json.loads(SEED.with_name("grid_fees.json").read_text()),
+    ]
     file.write_text("{")
     publish()
     assert json.loads(file.read_text()) == snapshot
@@ -670,6 +672,57 @@ def test_split_limits_step_at_the_day_ahead_limit_only(monkeypatch: pytest.Monke
     assert shortage_price(peak, plain) == 7950
 
 
+def test_the_console_asks_for_the_grid_fees_of_a_new_year(monkeypatch: pytest.MonkeyPatch) -> None:
+    path = reverse("admin:workspace_market_rules")
+    client, user = verified_admin()
+    key = PasskeyDevice().seed(user, "Console")
+    with_proof(client, user, "mfa", age=0, reauthenticated=True, type=key.type, id=key.pk)
+    transmission, distribution = "grid.fee.transmission", "grid.fee.distribution"
+
+    def asked(today: date) -> list[Any]:
+        monkeypatch.setattr(timezone, "localdate", lambda: today)
+        page = client.get(path)
+        found = [alert[1:] for alert in page.context["alerts"] if alert[4] == "renew"]
+        shown = "has no value for this year yet" in page.content.decode()
+        assert shown == bool(found)
+        return found
+
+    new_year = date(2027, 1, 1)
+    assert asked(date(2026, 12, 31)) == []
+    assert asked(new_year) == [(new_year, "grid", distribution, "renew")]
+    assert [alert[2] for alert in asked(date(2028, 1, 3))] == [transmission, distribution]
+
+    monkeypatch.setattr(timezone, "localdate", lambda: date(2027, 2, 1))
+    form = {
+        "revision": revision(),
+        "group": "grid",
+        "first_day": "2027-01-01",
+        "title": "Tariff",
+        "gazette_url": URL,
+        "article": "1",
+        "final": "yes",
+        distribution: "273,2",
+    }
+    slipped = client.post(path, {**form, distribution: "2732"})
+    assert slipped.context["form"].errors.keys() == {distribution}
+    check = client.post(path, form)
+    page = check.content.decode()
+    assert "223.43 TL/MWh → 273.2 TL/MWh" in page
+    assert "plants paid the market price are expected to stand below this fee" in page
+    assert "Example for a licensed solar plant" not in page
+    assert "Past months will change too." not in page
+    saved = client.post(path, {"ticket": check.context["ticket"], "confirm": "yes"})
+    assert saved.status_code == 302
+    assert on_day(timeline(history()), new_year)[distribution].values == {
+        distribution: Decimal("273.2")
+    }
+    assert asked(new_year) == []
+
+
+def price_ceilings_of_2027() -> Entry:
+    return next(entry for entry in history() if entry.decision.title.startswith("15201 "))
+
+
 def test_source_only_confirmation_preserves_rates_and_undo_republishes(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -680,13 +733,12 @@ def test_source_only_confirmation_preserves_rates_and_undo_republishes(
     client, user = verified_admin()
     key = PasskeyDevice().seed(user, "Console")
     with_proof(client, user, "mfa", age=0, reauthenticated=True, type=key.type, id=key.pk)
-    source = history()[0]
-    assert source.decision.title.startswith("15201 ")
+    source = price_ceilings_of_2027()
     data = {"revision": revision(), "source": source.decision.pk}
     assert client.post(path, {**data, "source": 0, "gazette_url": URL}).status_code == 400
     unchanged = client.post(path, {**data, "gazette_url": source.decision.gazette_url})
     assert unchanged.status_code == 302
-    assert revision() == source.decision.pk
+    assert revision() == data["revision"]
     for url in [
         "epdk.gov.tr/a",
         "http://epdk.gov.tr/a",
@@ -740,7 +792,7 @@ def test_source_only_confirmation_preserves_rates_and_undo_republishes(
 
 
 def test_source_edit_cannot_revive_a_superseded_ceiling() -> None:
-    original = history()[0].decision
+    original = price_ceilings_of_2027().decision
     correction = proposal(7000).decision
     correction.first_day = original.first_day
     assert record(Entry(correction, {"market.priceCeiling": Decimal(7000)}), revision())
