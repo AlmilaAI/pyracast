@@ -19,7 +19,8 @@ stored weather and production records without calling external providers.
    version, slot or status, reserves included: it cannot be made again (later record edits append
    `MethodIssueVersion`, [forecast-issuance.md](forecast-issuance.md)). A day needs no estimate
    only where readers show its live issue from the morning before or, else, one that stood at the
-   plan deadline (`days_shown_live`); an estimate shown beside a live issue is renewed. A slot
+   plan deadline (`days_shown_live`), or its forecasts were [deleted](deleted-days.md); an
+   estimate beside a live issue is renewed like any other. A slot
    stores one row a day, so a live issue that cannot be shown at the estimate's own slot
    (`day_ahead_slot`) leaves a day without an estimate empty, with its reason.
 2. **Missing and stale work:** automatic planning queues missing days newest-first after

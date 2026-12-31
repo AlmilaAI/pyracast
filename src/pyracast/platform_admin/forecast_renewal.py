@@ -20,6 +20,7 @@ from django.views.decorators.http import require_POST
 
 from pyracast.background.lease import holding
 from pyracast.errors import DomainError, ErrorCode, retryable_database_code
+from pyracast.method_forecasts.deleted_days import is_a_deletion
 from pyracast.method_forecasts.models import (
     RequestOrigin,
     RequestStatus,
@@ -140,13 +141,19 @@ class PlantDays:
 
 
 def _latest_runs(left: Mapping[int, frozenset[date]]) -> tuple[dict[int, Run], set[int]]:
-    """The newest run of each plant, and the plants where another calculation is open."""
+    """The newest run of each plant, and the plants where another calculation is open. A deletion
+    ends what the run before it had to report."""
     newest = list(
         RetrospectiveRequest.objects.filter(
             plant__in=left, origin=RequestOrigin.MANUAL, withdrawal__isnull=True
         )
         .order_by("plant_id", "-created_at", "-pk")
         .distinct("plant_id")
+        .values_list("pk", flat=True)
+    )
+    newest = list(
+        RetrospectiveRequest.objects.filter(pk__in=newest)
+        .exclude(is_a_deletion())
         .values_list("pk", flat=True)
     )
     calculated = (UnitOutcome.COMPUTED, UnitOutcome.REPLACED)
@@ -293,7 +300,7 @@ def _plant_url(plant: Plant) -> str:
     return reverse("admin:workspace_retrospective", args=(plant.region_id,))
 
 
-def _ranges(days: Iterable[date]) -> list[tuple[date, date]]:
+def day_ranges(days: Iterable[date]) -> list[tuple[date, date]]:
     runs = groupby(enumerate(sorted(days)), key=lambda item: item[1].toordinal() - item[0])
     spans = [[day for _index, day in run] for _key, run in runs]
     return [(span[0], span[-1]) for span in spans]
@@ -318,7 +325,7 @@ def _reasons(of_plants: Iterable[tuple[Plant, Mapping[date, str]]]) -> dict[str,
                     "name": _plant_name(plant),
                     "url": _plant_url(plant),
                     "reason": _reason(code),
-                    "ranges": _ranges(days),
+                    "ranges": day_ranges(days),
                 }
             )
     if not rows:

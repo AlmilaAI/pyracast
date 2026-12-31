@@ -22,6 +22,7 @@ One guide per area: entry points, behaviour and invariants. Cross-area rules liv
 | | How are plants registered and approved? | [plant-onboarding-and-approval](plant-onboarding-and-approval.md) |
 | | How do plant configuration, capacity and units evolve? | [plant-details](plant-details.md) |
 | | How do plant trash, restore, purge and reset work? | [plant-trash-and-restore](plant-trash-and-restore.md) |
+| | How do operators delete plants and workspaces? | [console-deletion](console-deletion.md) |
 | | How are outages recorded, reconciled and acknowledged? | [outage-management](outage-management.md) |
 | | How are unrecorded full stops detected and handled? | [full-stops](full-stops.md) |
 | | When does the system enter a stop at low prices? | [low-price-stops](low-price-stops.md) |
@@ -34,6 +35,7 @@ One guide per area: entry points, behaviour and invariants. Cross-area rules liv
 | | How are weather-centre public runs collected? | [weather-centres](weather-centres.md) |
 | | How do points extend earlier weather and retry bad replies? | [weather-extensions](weather-extensions.md) |
 | | How are past days estimated retrospectively? | [retrospective-values](retrospective-values.md) |
+| | How are forecasts of past days deleted? | [deleted-days](deleted-days.md) |
 | | Which forecast shows and what moved since the mail or the plan? | [forecast-and-comparison](forecast-and-comparison.md) |
 | | How are comparisons scored? | [comparison-scores](comparison-scores.md) |
 | | How are monthly imbalance and KÜPST error costs computed? | [error-cost](error-cost.md) |

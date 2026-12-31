@@ -21,6 +21,7 @@ from pyracast.accounts.models import (
     SupportRead,
     SupportVisit,
     Tenant,
+    active_workspace,
 )
 from pyracast.accounts.security import has_mfa_evidence, holds_passkey
 
@@ -51,11 +52,17 @@ def has_live_support_visit(user_id: int, *, now: datetime | None = None) -> bool
     ).exists()
 
 
+def in_live_workspace(visit: SupportVisit) -> bool:
+    """A deleted workspace ends its visits by itself; their rows close with the next request or,
+    at the latest, with the restore."""
+    return Tenant.objects.filter(active_workspace(), pk=visit.tenant_id).exists()
+
+
 def current_visit(request: HttpRequest) -> SupportVisit | None:
     if not authorization.has_platform_admin_session(request):
         return None
     visit = session_visit(request)
-    if visit is None or visit.ends_at <= timezone.now():
+    if visit is None or visit.ends_at <= timezone.now() or not in_live_workspace(visit):
         return None
     return visit
 
@@ -127,9 +134,6 @@ def open_visit(request: HttpRequest, tenant_id: int, reason: str) -> SupportVisi
         raise PermissionDenied
     if not has_mfa_evidence(request):
         raise PermissionDenied
-    tenant = Tenant.objects.filter(pk=tenant_id).first()
-    if tenant is None:
-        raise Http404
     tag = cast(str, session_tag.session_tag(request))
     digest = _tag_digest(tag)
     previous = SupportVisit.objects.filter(user=actor, closed_at__isnull=True).first()
@@ -142,6 +146,15 @@ def open_visit(request: HttpRequest, tenant_id: int, reason: str) -> SupportVisi
         ):
             return previous
         close(previous, SupportClosing.REPLACED, request=request)
+    # After the visits, as every transaction that holds both: a deletion that is being pressed is
+    # waited for here.
+    tenant = (
+        Tenant.objects.select_for_update(no_key=True)
+        .filter(active_workspace(), pk=tenant_id)
+        .first()
+    )
+    if tenant is None:
+        raise Http404
     visit = SupportVisit.objects.create(
         user=actor,
         tenant_id=tenant_id,
@@ -174,7 +187,7 @@ def _locked_open_visit(request: HttpRequest, visit: SupportVisit) -> SupportVisi
     if current.ends_at <= timezone.now():
         close(current, SupportClosing.EXPIRED, request=request)
         return None
-    if revoked:
+    if revoked or not in_live_workspace(current):
         close(current, SupportClosing.REVOKED, request=request)
         return None
     return current

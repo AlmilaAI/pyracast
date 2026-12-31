@@ -8,7 +8,7 @@ from zoneinfo import ZoneInfo
 
 from django.contrib.auth.models import User
 from django.db import IntegrityError, transaction
-from django.db.models import Case, Count, Exists, F, OuterRef, Q, QuerySet, When
+from django.db.models import Case, Count, Exists, F, Min, OuterRef, Q, QuerySet, When
 from django.db.models.functions import ExtractHour, ExtractMinute
 
 from pyracast.accounts.authorization import require_platform_admin
@@ -51,9 +51,11 @@ from pyracast.regions.models import Region, RegionStatus
 from pyracast.regions.review import update_start
 from pyracast.update_clock import MORNING_UTC, morning_clock, past_days_rest
 
+from .deleted_days import deleted_days
 from .gate import DAY
 from .inputs import automatic_retrospective_facts_queryset, latest_site_facts
 from .models import (
+    DELETIONS,
     MethodSlotJob,
     RequestOrigin,
     RequestStatus,
@@ -385,7 +387,8 @@ def start_retrospective(
     now: datetime,
     only: Collection[date] | None = None,
 ) -> RetrospectiveRequest:
-    """`only` are the days to calculate where not all from `first` to `last` are."""
+    """`only` are the days to calculate where not all from `first` to `last` are. Only a request
+    without it, for the days themselves, calculates days whose forecasts were deleted."""
     require_platform_admin(actor)
     identity = (
         Plant.objects.active()
@@ -410,11 +413,12 @@ def start_retrospective(
                     ErrorCode.CONFLICT,
                     details={"expected_facts": facts.pk, "expected_capacity": capacity.pk},
                 )
-            slots = tuple(
-                slot
-                for slot in _requested_slots(selection.period, first, last, times)
-                if only is None or slot.target_date in only
-            )
+            slots = _requested_slots(selection.period, first, last, times)
+            if only is not None:
+                wanted = set(only) - deleted_days([plant.pk])[plant.pk]
+                slots = tuple(slot for slot in slots if slot.target_date in wanted)
+                if not slots:
+                    raise ConflictError(ErrorCode.CONFLICT)
             request = RetrospectiveRequest(
                 plant=plant,
                 facts=facts,
@@ -451,6 +455,8 @@ class RequestProgress:
     already_there: int
     not_computed_count: int
     saved_at_start: int
+    # Of a request that only deleted: what it deleted.
+    deletion: str | None
 
     @property
     def completed(self) -> int:
@@ -494,7 +500,7 @@ class RetrospectivePage:
 def refused_units(plant: Plant) -> QuerySet[RetrospectiveUnit]:
     return RetrospectiveUnit.objects.filter(
         request__plant=plant, outcome=UnitOutcome.NOT_COMPUTED
-    ).exclude(reason=RetrospectiveRefusalReason.SUPERSEDED_INPUTS)
+    ).exclude(reason__in=(RetrospectiveRefusalReason.SUPERSEDED_INPUTS, *DELETIONS))
 
 
 def _refused_keys(
@@ -653,12 +659,16 @@ def _days_to_calculate(
     selection: Selection, period: Period, *, after_a_fault: bool = False
 ) -> list[SlotAssessment]:
     estimated = _estimated_days(selection, period)
+    deleted = deleted_days([selection.plant.pk])[selection.plant.pk]
     first = _first_calculable_day(selection.facts, selection.capacity)
     days = [
         item
         for item in _work(selection, tuple(reversed(_period_slots(period))))
-        if item.state != SlotState.ABSENT
-        or (item.slot.target_date >= first and item.slot.target_date not in estimated)
+        if item.slot.target_date not in deleted
+        and (
+            item.state != SlotState.ABSENT
+            or (item.slot.target_date >= first and item.slot.target_date not in estimated)
+        )
     ]
     refused = _refused_keys(selection, days, faults=not after_a_fault) if days else set()
     return [item for item in days if item.slot not in refused]
@@ -782,6 +792,7 @@ class SelectionPreview:
     to_calculate: int
     saved: int
     refused_before: int
+    deleted_before: int
     # Days whose live forecast cannot be shown and leaves no place for a calculated one.
     stay_empty: int
 
@@ -797,8 +808,13 @@ def selection_preview(selection: Selection, first: date, last: date) -> Selectio
     work = [item for item in assessments if not item.settled]
     saved = sum(item.settled and item.stands for item in assessments)
     refused = _refused_keys(selection, work) if work else set()
+    deleted = deleted_days([selection.plant.pk])[selection.plant.pk]
     return SelectionPreview(
-        len(work), saved, len(refused), stay_empty=len(assessments) - len(work) - saved
+        len(work),
+        saved,
+        sum(slot.target_date not in deleted for slot in refused),
+        sum(item.slot.target_date in deleted for item in work),
+        stay_empty=len(assessments) - len(work) - saved,
     )
 
 
@@ -809,6 +825,7 @@ class ProgressCounts(TypedDict):
     already_there: int
     not_computed_count: int
     saved_at_start: int
+    deletion: str | None
 
 
 def _requests(region_id: int) -> QuerySet[RetrospectiveRequest]:
@@ -842,6 +859,7 @@ def _with_counts(
             "units",
             filter=Q(units__outcome=UnitOutcome.ALREADY_THERE, units__finished_at=F("created_at")),
         ),
+        deletion=Min("units__reason", filter=Q(units__reason__in=DELETIONS)),
     )
 
 
@@ -861,6 +879,7 @@ def _progress(request: WithAnnotations[RetrospectiveRequest, ProgressCounts]) ->
         request.already_there,
         request.not_computed_count,
         request.saved_at_start,
+        request.deletion,
     )
 
 

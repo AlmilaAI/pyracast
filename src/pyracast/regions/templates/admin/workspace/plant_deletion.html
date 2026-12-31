@@ -1,0 +1,23 @@
+{% extends "admin/workspace/base.html" %}
+{% load i18n %}
+{% block title %}{{ title }}{% endblock %}
+{% block heading %}{{ title }}{% endblock %}
+{% block backlink %}<a class="back-link" href="{% url 'admin:workspace_plant' region.pk %}">{{ name }}</a>{% endblock %}
+{% block lead %}<p class="lead"><strong>{{ name }}</strong> · {{ region.tenant.name }}</p>{% endblock %}
+{% block content %}<div class="form-page">
+  {% if form.errors %}<section class="notice notice--error" role="alert" tabindex="-1" data-error-summary>{% include "admin/workspace/form_errors.html" %}</section>{% endif %}
+  {% if suspends %}
+    <section class="panel" aria-labelledby="softer-title">
+      <div class="panel-head"><h2 id="softer-title">{% translate "Instead of deleting" %}</h2></div>
+      <ul class="plain-list">
+        {% if turns_off %}<li><a class="text-link" href="{% url 'admin:workspace_plant' region.pk %}#delivery-title">{% translate "Turn off tonight" %}</a></li>{% endif %}
+        <li><a class="text-link" href="{% url 'admin:workspace_plant' region.pk %}#decision-title">{% translate "Suspend this plant" %}</a></li>
+      </ul>
+    </section>
+  {% endif %}
+  <section class="panel" aria-labelledby="deletion-title">
+    <div class="panel-head"><h2 id="deletion-title">{% translate "Delete plant" %}</h2></div>
+    {% include "admin/workspace/deletion_counts.html" %}
+    {% include "admin/workspace/bin_form.html" with button=_("Delete plant") %}
+  </section>
+</div>{% endblock %}

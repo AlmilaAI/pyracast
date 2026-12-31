@@ -89,6 +89,15 @@ def live_issue_mail_statuses(
     return result
 
 
+def named_in_open_mail(issue_ids: Collection[int]) -> frozenset[int]:
+    """Those of the forecasts that an email still being prepared or sent names."""
+    sides = NotificationDelivery.objects.filter(
+        Q(status__in=(Status.PENDING, Status.RETRY, Status.SENDING)) | Q(lease_token__isnull=False),
+        Q(method_issue__in=issue_ids) | Q(today_issue__in=issue_ids),
+    ).values_list("method_issue_id", "today_issue_id")
+    return frozenset(issue_ids).intersection(pk for pair in sides for pk in pair)
+
+
 def forget_forecasts(issue_ids: Collection[int]) -> None:
     """The emails of a past day outlive its forecast: a side that names one of these names none."""
     deliveries = NotificationDelivery.objects.all()

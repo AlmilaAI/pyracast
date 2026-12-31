@@ -1,0 +1,33 @@
+{% extends "admin/workspace/base.html" %}
+{% load i18n l10n %}
+{% block title %}{{ title }}{% endblock %}
+{% block heading %}{{ title }}{% endblock %}
+{% block backlink %}<a class="back-link" href="{% url 'admin:workspace_settings' %}">{% translate "Settings" %}</a>{% endblock %}
+{% block content %}
+  <section class="panel" aria-label="{{ title }}">
+    {% if rows %}
+      <div class="table-wrap" role="region" aria-label="{{ title }}" tabindex="0">
+        <table class="table table--stack">
+          <thead><tr>
+            <th scope="col">{% translate "What" context "deletion" %}</th>
+            <th scope="col">{% translate "Content" context "deletion" %}</th>
+            <th scope="col">{% translate "Who asked" %}</th>
+            <th scope="col" class="cell-fit">{% translate "Deleted on" %}</th>
+          </tr></thead>
+          <tbody>{% for row in rows %}<tr>
+            <th scope="row" data-label="{% translate "What" context "deletion" %}"><span class="cell"><span class="row-title-plain">{{ row.name }}</span><span class="row-meta">{{ row.kind }} · {% blocktranslate with number=row.number|unlocalize %}No. {{ number }}{% endblocktranslate %}{% if row.workspace %} · {{ row.workspace }}{% endif %}</span></span></th>
+            <td data-label="{% translate "Content" context "deletion" %}"><span class="cell">
+              {% for label, count in row.counts %}<span class="row-meta">{{ label }}: {{ count|floatformat:"0g" }}</span>{% endfor %}
+              {% if row.first_day %}<span class="row-meta">{{ row.first_day|date:"j M Y" }} – {{ row.last_day|date:"j M Y" }}</span>{% endif %}
+              {% if row.error_share is not None %}<span class="row-meta">{% blocktranslate count days=row.score_days with share=row.error_share|floatformat:1 %}Forecast error {{ share }}% over {{ days }} day{% plural %}Forecast error {{ share }}% over {{ days }} days{% endblocktranslate %}</span>{% endif %}
+              {% if row.do_not_call %}<span class="row-meta">{% translate "Wanted no calls" %}</span>{% endif %}
+            </span></td>
+            <td data-label="{% translate "Who asked" %}"><span class="cell"><span>{{ row.asked_by|default:"–" }}</span><span class="row-meta">{{ row.person }}</span></span></td>
+            <td data-label="{% translate "Deleted on" %}"><time datetime="{{ row.at|date:'c' }}"><span class="nowrap">{{ row.at|date:"j M Y," }}</span> <span class="nowrap">{{ row.at|date:"H:i" }}</span></time></td>
+          </tr>{% endfor %}</tbody>
+        </table>
+      </div>
+    {% else %}<p class="empty">{% translate "Nothing has been deleted for good." %}</p>{% endif %}
+    {% include "admin/workspace/work_pager.html" with label=title page=page links=links only %}
+  </section>
+{% endblock %}

@@ -383,6 +383,9 @@ progress {
 .retrospective-failure + .retrospective-failure {
     margin-top: 16px;
 }
+.retrospective > .disclosure {
+    margin-bottom: 24px;
+}
 .retrospective-ranges {
     padding-left: 20px;
 }

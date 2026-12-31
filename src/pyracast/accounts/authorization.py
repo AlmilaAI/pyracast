@@ -9,6 +9,7 @@ from django.core.exceptions import PermissionDenied
 from django.db.models import Q, QuerySet
 from django.http import HttpRequest
 from django.utils import timezone
+from django.utils.translation import gettext_lazy
 
 from pyracast.accounts import support
 from pyracast.accounts.acting import ActingRole
@@ -18,14 +19,17 @@ from pyracast.accounts.models import (
     SupportVisit,
     Tenant,
     WorkspaceRole,
+    active_workspace,
 )
 from pyracast.accounts.security import has_mfa_evidence
-from pyracast.errors import ErrorCode, ForbiddenError
+from pyracast.errors import ConflictError, ErrorCode, ForbiddenError
+
+WORKSPACE_DELETED = gettext_lazy("This workspace is deleted. Restore it first.")
 
 
 def active_membership(user_id: int, tenant_id: int) -> Membership | None:
     return Membership.objects.filter(
-        tenant_id=tenant_id, user_id=user_id, user__is_active=True
+        active_workspace("tenant__"), tenant_id=tenant_id, user_id=user_id, user__is_active=True
     ).first()
 
 
@@ -113,6 +117,15 @@ def member_of(request: HttpRequest) -> Member:
     return access
 
 
+def lock_live_workspace(tenant_id: int) -> Tenant:
+    """Every change of a workspace itself starts here: one in the recycle bin changes only by its
+    restore or its final deletion, also when the deletion committed while this waited."""
+    tenant = Tenant.objects.select_for_update().get(pk=tenant_id)
+    if tenant.deleted_at is not None:
+        raise ConflictError(ErrorCode.CONFLICT, WORKSPACE_DELETED)
+    return tenant
+
+
 def visit_in_progress(request: HttpRequest, tenant_id: int) -> SupportVisit:
     visit = support.named_visit(request, tenant_id)
     if visit is None:
@@ -120,7 +133,7 @@ def visit_in_progress(request: HttpRequest, tenant_id: int) -> SupportVisit:
     if visit.ends_at <= timezone.now():
         support.close(visit, SupportClosing.EXPIRED, request=request)
         raise ForbiddenError(ErrorCode.SUPPORT_ENDED)
-    if not has_platform_admin_session(request):
+    if not has_platform_admin_session(request) or not support.in_live_workspace(visit):
         support.close(visit, SupportClosing.REVOKED, request=request)
         raise ForbiddenError(ErrorCode.SUPPORT_ENDED)
     return visit
@@ -147,7 +160,7 @@ def _visit_authority(visit: SupportVisit, tenant_id: int) -> Authority:
         )
         .first()
     )
-    if open_visit is None:
+    if open_visit is None or not support.in_live_workspace(open_visit):
         raise ForbiddenError(ErrorCode.SUPPORT_ENDED)
     return Authority(tenant_id, open_visit.user, True, None)
 
@@ -158,9 +171,10 @@ def _changing_visit_authority(visit: SupportVisit, tenant_id: int) -> Authority:
     current = SupportVisit.objects.select_for_update().get(pk=visit.pk)
     if current.tenant_id != tenant_id:
         raise ForbiddenError(ErrorCode.SUPPORT_ENDED)
-    Tenant.objects.select_for_update().get(pk=tenant_id)
+    tenant = Tenant.objects.select_for_update().get(pk=tenant_id)
     if (
         not is_platform_admin(operator)
+        or tenant.deleted_at is not None
         or current.closed_at is not None
         or current.ends_at <= timezone.now()
     ):
@@ -212,7 +226,7 @@ def authorize_under_lock(
             authority = _changing_visit_authority(visit, tenant_id)
         case Platform(user):
             authority = _platform_authority(user, tenant_id)
-            Tenant.objects.select_for_update().get(pk=tenant_id)
+            lock_live_workspace(tenant_id)
         case _ as unexpected:
             assert_never(unexpected)
     return _with_role(authority, role)

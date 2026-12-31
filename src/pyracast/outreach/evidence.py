@@ -20,6 +20,10 @@ from pyracast.method_forecasts.as_issued_reads import (
     span_truth,
 )
 from pyracast.method_forecasts.as_issued_scores import Meter
+from pyracast.method_forecasts.deleted_days import (
+    days_without_their_forecast,
+    first_deleted_live_day,
+)
 from pyracast.method_forecasts.kgup_reads import KgupDay, kgup_forecast_days
 from pyracast.outreach.departure import ZONE
 from pyracast.outreach.figures import (
@@ -81,6 +85,19 @@ def closed_months(today: date) -> list[date]:
     return closed
 
 
+def record_start(now: datetime) -> date:
+    """The first day of the twelve closed months that a figure for a firm may draw on."""
+    return closed_months(now.astimezone(ZONE).date())[0]
+
+
+def deleted_from_the_record(plant_id: int, now: datetime, first: date | None = None) -> list[date]:
+    """The days whose forecasts we deleted, also those before the record from `first` on. With one
+    of them no comparison, no offer mail and no pack shows a figure of the plant: what is left
+    would look better than the record was, and an older month would stand in for it."""
+    start = record_start(now)
+    return sorted(days_without_their_forecast(plant_id, min(start, first or start)))
+
+
 def next_to_close(today: date) -> tuple[date, date]:
     """The month that can be compared next, and from which day on."""
     month = today.replace(day=1)
@@ -94,6 +111,7 @@ class Evidence:
     months: tuple[Month, ...]
     # Real-time generation, which anyone can read; else the plant's own settlement meter.
     public: bool
+    deleted: tuple[date, ...]
 
 
 def read_evidence(plant: Plant, now: datetime) -> Evidence:
@@ -102,13 +120,15 @@ def read_evidence(plant: Plant, now: datetime) -> Evidence:
     first, last = months[0], month_after(months[-1]) - timedelta(days=1)
     with read_snapshot(), limited_savepoint(READ_LIMIT), no_query_after(READ_LIMIT):
         truth = span_truth(plant, first, last, now)
-        # Even a superseded method marks the start of live months. Never backfill them.
-        first_live = (
+        # Even a superseded or deleted forecast marks the start of live months. Never backfill them.
+        live = (
             live_issue_rounds(plant.pk, date.min, last, known_by=now)
             .order_by("target_date")
             .values_list("target_date", flat=True)
             .first()
         )
+        starts = (live, first_deleted_live_day(plant.pk, last))
+        first_live = min((day for day in starts if day is not None), default=None)
         issued = kgup_forecast_days(plant, first, last, now)
         recalculated = recalculated_issues(plant.pk, first, last, today, known_by=now)
         meter = _covering_meter(truth.meters)
@@ -121,7 +141,11 @@ def read_evidence(plant: Plant, now: datetime) -> Evidence:
             plant_capacity(plant)[1],
             first_live,
         )
-        return Evidence(tuple(map(reading.month, months)), public=meter == "provisional")
+        return Evidence(
+            tuple(map(reading.month, months)),
+            public=meter == "provisional",
+            deleted=tuple(deleted_from_the_record(plant.pk, now)),
+        )
 
 
 def _covering_meter(meters: MeterHoursBySource) -> Meter:

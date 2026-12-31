@@ -185,7 +185,7 @@ _RESULTS: dict[OfferAnswer, tuple[OfferState | None, str]] = {
 def answer_of(offer: Offer) -> OfferAnswer:
     if offer.ended_on is not None:
         return OfferAnswer.ENDED
-    if offer.state != OfferState.OPEN:
+    if offer.state not in (OfferState.OPEN, OfferState.CLOSED):
         return OfferAnswer(offer.state)
     refuses = mail_outcome(offer.mail) == OutreachOutcome.NO_MORE_MAIL
     return OfferAnswer.NO_MORE_MAIL if refuses else OfferAnswer.NONE
@@ -330,6 +330,11 @@ def record_answer(  # noqa: C901
         .get(mail_id=mail_id, mail__status__in=TRANSMITTED)
     )
     refuse_old_page(mail, revision)
+    if offer.state == OfferState.CLOSED and answer != OfferAnswer.NO_MORE_MAIL:
+        raise ConflictError(
+            ErrorCode.CONFLICT,
+            _("This plant was deleted for good, so its offer is closed. No answer is recorded."),
+        )
     mail.revision += 1
     now = timezone.now()
     last_day, confirmed = offer.last_day, _confirmed_facts(offer)

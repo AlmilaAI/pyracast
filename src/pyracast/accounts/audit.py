@@ -72,6 +72,7 @@ class SecurityEvent(StrEnum):
     ADMIN_MFA_PROVISIONED = "admin_mfa_provisioned"
     MFA_RESET_BY_OPERATOR = "mfa_reset_by_operator"
     ACCOUNT_ERASED = "account_erased"
+    DATA_DELETED = "data_deleted"
     INVALID_PROXY_HEADERS = "invalid_proxy_headers"
     AUTHENTICATION_REQUEST_THROTTLED = "authentication_request_throttled"
     API_REQUEST_THROTTLED = "api_throttled"
@@ -85,6 +86,8 @@ class SecurityEvent(StrEnum):
     INVITATION_DENIED = "invitation_denied"
     WORKSPACE_MEMBER_REMOVED = "workspace_member_removed"
     WORKSPACE_ADMIN_REASSIGNED = "workspace_admin_reassigned"
+    WORKSPACE_DELETED = "workspace_deleted"
+    WORKSPACE_RESTORED = "workspace_restored"
     FEED_TOKEN_MINTED = "feed_token_minted"  # noqa: S105
     FEED_TOKEN_ROTATED = "feed_token_rotated"  # noqa: S105
     FEED_TOKEN_REVOKED = "feed_token_revoked"  # noqa: S105
@@ -128,11 +131,14 @@ CHANGE_EVENTS = frozenset(
         SecurityEvent.ADMIN_MFA_PROVISIONED,
         SecurityEvent.MFA_RESET_BY_OPERATOR,
         SecurityEvent.ACCOUNT_ERASED,
+        SecurityEvent.DATA_DELETED,
         SecurityEvent.INVITATION_SENT,
         SecurityEvent.INVITATION_REVOKED,
         SecurityEvent.INVITATION_ACCEPTED,
         SecurityEvent.WORKSPACE_MEMBER_REMOVED,
         SecurityEvent.WORKSPACE_ADMIN_REASSIGNED,
+        SecurityEvent.WORKSPACE_DELETED,
+        SecurityEvent.WORKSPACE_RESTORED,
         SecurityEvent.SUPPORT_ENTERED,
         SecurityEvent.SUPPORT_READ,
         SecurityEvent.SUPPORT_CLOSED,
@@ -214,6 +220,8 @@ SECURITY_EVENT_DETAILS: Mapping[SecurityEvent, frozenset[str]] = {
     SecurityEvent.ADMIN_MFA_PROVISIONED: frozenset({"reason"}),
     SecurityEvent.MFA_RESET_BY_OPERATOR: frozenset({"reason", "count"}),
     SecurityEvent.ACCOUNT_ERASED: frozenset({"target_id"}),
+    # What was deleted for good: a plant, a workspace or forecasts of a plant.
+    SecurityEvent.DATA_DELETED: WORKSPACE_DETAILS | {"reason", "count"},
     SecurityEvent.INVALID_PROXY_HEADERS: frozenset(),
     SecurityEvent.AUTHENTICATION_REQUEST_THROTTLED: frozenset(),
     SecurityEvent.API_REQUEST_THROTTLED: frozenset({"scope"}),
@@ -227,6 +235,8 @@ SECURITY_EVENT_DETAILS: Mapping[SecurityEvent, frozenset[str]] = {
     SecurityEvent.INVITATION_DENIED: WORKSPACE_DETAILS | {"reason"},
     SecurityEvent.WORKSPACE_MEMBER_REMOVED: WORKSPACE_DETAILS,
     SecurityEvent.WORKSPACE_ADMIN_REASSIGNED: WORKSPACE_DETAILS,
+    SecurityEvent.WORKSPACE_DELETED: frozenset({"tenant_id", "count"}),
+    SecurityEvent.WORKSPACE_RESTORED: frozenset({"tenant_id", "count"}),
     SecurityEvent.SUPPORT_ENTERED: WORKSPACE_DETAILS,
     SecurityEvent.SUPPORT_READ: WORKSPACE_DETAILS | {"view", "site_id"},
     SecurityEvent.SUPPORT_CLOSED: WORKSPACE_DETAILS | {"reason"},

@@ -1,0 +1,12 @@
+{% load i18n %}<form class="form" method="get"{% if action %} action="{{ action }}"{% endif %}>
+  {% if form.errors %}
+    <div class="notice notice--error" role="alert" tabindex="-1" data-error-summary>
+      {% include "admin/workspace/form_errors.html" %}
+    </div>
+  {% endif %}
+  <div class="field-grid">
+    {% include "admin/workspace/field.html" with field=form.first_day %}
+    {% include "admin/workspace/field.html" with field=form.last_day %}
+  </div>
+  <div class="form-actions"><button class="btn btn--quiet" type="submit">{% translate "Continue" %}</button></div>
+</form>

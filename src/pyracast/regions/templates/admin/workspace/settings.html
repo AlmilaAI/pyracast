@@ -120,4 +120,8 @@
       </li>
     {% endfor %}</ul>
   </section>
+  <section class="panel panel--narrow" aria-labelledby="deletions-title">
+    <div class="panel-head"><h2 id="deletions-title">{% translate "Deletions" %}</h2></div>
+    <p><a href="{% url 'admin:workspace_deletion_records' %}">{% translate "Deletion records" %}</a></p>
+  </section>
 {% endblock %}
