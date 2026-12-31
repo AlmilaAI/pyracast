@@ -1,13 +1,15 @@
 from collections.abc import Sequence
-from typing import Any
+from datetime import datetime
+from typing import Any, cast
 
 from django import forms
 from django.core.exceptions import ValidationError
+from django.utils import timezone
 from django.utils.translation import gettext as _
 from django.utils.translation import gettext_lazy
 
 from pyracast.accounts.addresses import plain_address
-from pyracast.outreach.models import OutreachOutcome, OutreachRecipient
+from pyracast.outreach.models import OutreachOutcome, OutreachRecipient, RefusalSource
 from pyracast.outreach.operations import NewContact, Signature, When
 from pyracast.outreach.wording import one_line, refuse_figures_and_verdicts
 lazy from pyracast.outreach.offer_pdf import refuse_undrawable
@@ -46,6 +48,62 @@ class ContactForm(forms.Form):
             name=data.get("name") or "",
             domain_confirmed=bool(data.get("domain_confirmed")),
         )
+
+
+class EnteredForm(forms.Form):
+    revision = forms.IntegerField(widget=forms.HiddenInput)
+
+
+class SaidAtField(forms.DateTimeField):
+    """When they said it, in the console's time: İYS wants the day and the hour."""
+
+    def __init__(self, **kwargs: Any) -> None:
+        super().__init__(
+            label=gettext_lazy("When did they say so?"),
+            initial=timezone.now,
+            widget=forms.DateTimeInput(format="%Y-%m-%dT%H:%M", attrs={"type": "datetime-local"}),
+            **kwargs,
+        )
+
+    def validate(self, value: datetime | None) -> None:
+        super().validate(value)
+        if value is not None and value > timezone.now():
+            raise ValidationError(_("This time has not come yet."))
+
+
+TOLD_BY = (
+    (RefusalSource.REPLY, gettext_lazy("By reply")),
+    (RefusalSource.PHONE, gettext_lazy("By phone")),
+)
+
+
+class RefusalForm(forms.Form):
+    """One typed address, or the known addresses of a firm that wants no mail at all."""
+
+    address = forms.EmailField(max_length=254, label=gettext_lazy("Email address"))
+    addresses = forms.MultipleChoiceField(
+        widget=forms.CheckboxSelectMultiple, label=gettext_lazy("Which addresses?")
+    )
+    source = forms.ChoiceField(
+        choices=(*TOLD_BY, (RefusalSource.REGISTER, gettext_lazy("Seen in İYS"))),
+        widget=forms.RadioSelect,
+        label=gettext_lazy("How did they say so?"),
+    )
+    refused_at = SaidAtField()
+    note = LineField(max_length=300, required=False, label=gettext_lazy("Note"))
+
+    def __init__(self, *args: Any, known: Sequence[str] = (), **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        if known:
+            del self.fields["address"]
+            field = cast(forms.MultipleChoiceField, self.fields["addresses"])
+            field.choices, field.initial = [(address, address) for address in known], known
+        else:
+            del self.fields["addresses"]
+
+    def chosen(self) -> list[str]:
+        data = self.cleaned_data
+        return data["addresses"] if "addresses" in data else [data["address"]]
 
 
 class TextForm(forms.Form):
@@ -88,7 +146,49 @@ def refusal_choices(recipients: Sequence[OutreachRecipient]) -> list[tuple[str, 
     ]
 
 
-class OutcomeForm(forms.Form):
+class ToldRefusalForm(forms.Form):
+    """Who told us that they want none of these emails, and how."""
+
+    refused_recipients = forms.MultipleChoiceField(
+        required=False,
+        widget=forms.CheckboxSelectMultiple,
+        label=gettext_lazy("Who does not want our emails?"),
+    )
+    refused_by = forms.ChoiceField(
+        required=False,
+        choices=TOLD_BY,
+        widget=forms.RadioSelect,
+        label=gettext_lazy("How did they say so?"),
+    )
+    refused_at = SaidAtField(required=False)
+
+    def offer_refusals(
+        self,
+        recipients: Sequence[OutreachRecipient],
+        unrefused: Sequence[OutreachRecipient] | None,
+    ) -> None:
+        valid = refusal_choices(recipients)
+        pending = refusal_choices(recipients if unrefused is None else unrefused)
+        field = self.fields["refused_recipients"]
+        field.choices = valid  # type: ignore[attr-defined]
+        field.widget.choices = pending
+        self.asks_how = bool(pending)
+        self.asks_who_refused = len(valid) > 1 and self.asks_how
+
+    def require_refusal(self) -> None:
+        if self.asks_who_refused and not self.cleaned_data.get("refused_recipients"):
+            self.add_error("refused_recipients", _("Choose who does not want our emails."))
+        if self.asks_how and not self.cleaned_data.get("refused_by"):
+            self.add_error("refused_by", _("Choose how they said so."))
+
+    def refused_ids(self) -> list[int]:
+        return [int(value) for value in self.cleaned_data.get("refused_recipients") or ()]
+
+    def refusal_source(self) -> RefusalSource:
+        return RefusalSource(self.cleaned_data.get("refused_by") or RefusalSource.TOLD)
+
+
+class OutcomeForm(ToldRefusalForm):
     outcome = forms.ChoiceField(
         required=False,
         choices=(
@@ -99,11 +199,6 @@ class OutcomeForm(forms.Form):
         ),
         widget=forms.RadioSelect,
         label=gettext_lazy("What happened?"),
-    )
-    refused_recipients = forms.MultipleChoiceField(
-        required=False,
-        widget=forms.CheckboxSelectMultiple,
-        label=gettext_lazy("Who does not want our emails?"),
     )
     note = forms.CharField(
         required=False,
@@ -121,29 +216,16 @@ class OutcomeForm(forms.Form):
         **kwargs: Any,
     ) -> None:
         super().__init__(*args, **kwargs)
-        valid = refusal_choices(recipients)
-        pending = refusal_choices(recipients if unrefused is None else unrefused)
-        field = self.fields["refused_recipients"]
-        field.choices = valid  # type: ignore[attr-defined]
-        field.widget.choices = pending
-        self.asks_who_refused = len(valid) > 1 and bool(pending)
+        self.offer_refusals(recipients, unrefused)
 
     def clean(self) -> dict[str, Any] | None:
         data = super().clean()
-        if (
-            self.asks_who_refused
-            and self.cleaned_data.get("outcome") == OutreachOutcome.NO_MORE_MAIL
-            and not self.cleaned_data.get("refused_recipients")
-        ):
-            self.add_error("refused_recipients", _("Choose who does not want our emails."))
+        if self.cleaned_data.get("outcome") == OutreachOutcome.NO_MORE_MAIL:
+            self.require_refusal()
         return data
 
-    def refused_ids(self) -> list[int]:
-        return [int(value) for value in self.cleaned_data.get("refused_recipients") or ()]
 
-
-class RefusalWithdrawalForm(forms.Form):
-    refused_at = forms.DateTimeField(widget=forms.HiddenInput)
+class RefusalWithdrawalForm(EnteredForm):
     note = LineField(
         max_length=300,
         label=gettext_lazy("Who asked, and when?"),
@@ -166,6 +248,12 @@ class SenderForm(forms.Form):
             )
         },
     )
+    trade_name = LineField(
+        max_length=200,
+        required=False,
+        label=gettext_lazy("Trade name"),
+        help_text=gettext_lazy("If you have one."),
+    )
     registration_number = LineField(
         max_length=30,
         required=False,
@@ -174,7 +262,7 @@ class SenderForm(forms.Form):
     )
 
     def clean(self) -> dict[str, Any] | None:
-        for field in ("name", "phone", "address", "registration_number"):
+        for field in ("name", "phone", "address", "trade_name", "registration_number"):
             text = self.cleaned_data.get(field, "")
             for check in (refuse_figures_and_verdicts, refuse_undrawable):
                 try:

@@ -1,6 +1,6 @@
 """What waits for us today. Every line follows from an offer, its invoice, a plant's last mail day,
-a restore or the calendar, and is gone once the missing fact is typed; nothing here stores that
-somebody saw it."""
+a refusal, a restore or the calendar, and is gone once the missing fact is typed; nothing here
+stores that somebody saw it."""
 
 import re
 from collections.abc import Callable, Iterator, Sequence
@@ -24,6 +24,7 @@ from pyracast.outreach.models import (
     Invoice,
     LastMailDay,
     LastMailDayEnd,
+    MailRefusal,
     Offer,
     OfferState,
     ProofRequestStatus,
@@ -43,7 +44,7 @@ from pyracast.outreach.people import (
     regions_mailing_their_firm,
 )
 from pyracast.outreach.proof_lifecycle import requests_needing_reply
-from pyracast.outreach.refusals import refused_among
+from pyracast.outreach.refusals import TO_ENTER, last_day_to_enter, refused_among
 from pyracast.outreach.wording import name_key
 from pyracast.plants.capacity import local_day
 from pyracast.plants.models import Plant
@@ -71,6 +72,7 @@ class Task(StrEnum):
     DAY_PASSED = "passed"
     STOPPED = "stopped"
     AFTER_RESTORE = "restore"
+    REGISTER = "register"
     PROOF = "proof"
     HOLIDAYS = "holidays"
 
@@ -350,10 +352,11 @@ def _restore_line(now: datetime) -> WaitingLine | None:
 def _holiday_line(today: date) -> WaitingLine | None:
     if (year := departure.year_without_holidays(today)) is None:
         return None
-    text = _("The religious holidays of %(year)s are not entered; mails may leave on them") % {
-        "year": year
-    }
-    return WaitingLine(Task.HOLIDAYS, date(year - 1, 12, 1), text)
+    text = _(
+        "The religious holidays of %(year)s are not entered; mails may leave and last days may "
+        "fall on them"
+    ) % {"year": year}
+    return WaitingLine(Task.HOLIDAYS, date(year - 1, 1, 1), text)
 
 
 def _offers() -> list[Offer]:
@@ -404,6 +407,24 @@ def _proof_line(today: date) -> WaitingLine | None:
     return WaitingLine(Task.PROOF, istanbul_day(pending[0][1]), text, request_keys=keys)
 
 
+def _register_line() -> WaitingLine | None:
+    refusals = list(
+        MailRefusal.objects.filter(TO_ENTER)
+        .order_by("refused_at", "pk")
+        .values_list("refused_at", "pk", "revision")
+    )
+    if not refusals:
+        return None
+    oldest = refusals[0][0]
+    text = ngettext(
+        "Enter %(count)d refusal in İYS by %(day)s",
+        "Enter %(count)d refusals in İYS by %(day)s",
+        len(refusals),
+    ) % {"count": len(refusals), "day": _day(last_day_to_enter(oldest))}
+    keys = tuple(f"register:{pk}:{revision}" for _, pk, revision in refusals)
+    return WaitingLine(Task.REGISTER, istanbul_day(oldest), text, request_keys=keys)
+
+
 def _all_lines(
     offers: Sequence[Offer],
     stopped: Sequence[Plant],
@@ -413,7 +434,14 @@ def _all_lines(
     today = istanbul_day(now)
     restore, holidays = _restore_line(now), _holiday_line(today)
     ending = [*_last_mail_lines(last_days, now), *(_stopped_line(plant, now) for plant in stopped)]
-    lines = [restore, _proof_line(today), *ending, *_offer_lines(offers, now), holidays]
+    lines = [
+        restore,
+        _register_line(),
+        _proof_line(today),
+        *ending,
+        *_offer_lines(offers, now),
+        holidays,
+    ]
     return [line for line in lines if line is not None]
 
 

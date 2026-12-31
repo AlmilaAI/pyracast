@@ -186,6 +186,7 @@ KEPT = {
     "outreach.OutreachMail.author": HISTORY,
     "outreach.OutreachRecipient.member": "a sent mail stays as the record its reader may ask for",
     "outreach.MailRefusal.recorded_by": HISTORY,
+    "outreach.MailRefusal.entered_by": HISTORY,
     "outreach.MailRefusal.withdrawn_by": HISTORY,
     "outreach.ProofRequest.verified_by": HISTORY,
     "outreach.ProofRequest.released_by": HISTORY,

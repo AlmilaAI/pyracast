@@ -29,7 +29,7 @@ from pyracast.outreach.offer_operations import (
 from pyracast.outreach.people import Firm
 from pyracast.outreach.wording import readable, refuse_figures_and_verdicts
 from pyracast.plants.models import Plant
-from pyracast.platform_admin.outreach_forms import LineField, SendForm, refusal_choices
+from pyracast.platform_admin.outreach_forms import LineField, SendForm, ToldRefusalForm
 lazy from pyracast.outreach.offer_pdf import refuse_undrawable
 
 if TYPE_CHECKING:
@@ -199,7 +199,8 @@ class OfferForm(forms.Form):
 def _seller_texts(sender: SenderDetails | None) -> list[str]:
     texts: list[str] = []
     if sender is not None:
-        texts.extend((sender.name, sender.phone, sender.address, sender.registration_number))
+        texts.extend((sender.name, sender.phone, sender.address, sender.trade_name))
+        texts.append(sender.registration)
     texts.append(mailbox.address())
     return texts
 
@@ -252,17 +253,12 @@ _ANSWERS: tuple[tuple[str, Any], ...] = (
 )
 
 
-class OfferAnswerForm(OfferConfirmationForm, OfferNoteForm):
+class OfferAnswerForm(OfferConfirmationForm, OfferNoteForm, ToldRefusalForm):
     answer = forms.ChoiceField(
         required=False,
         choices=_ANSWERS,
         widget=forms.RadioSelect,
         label=gettext_lazy("What happened?"),
-    )
-    refused_recipients = forms.MultipleChoiceField(
-        required=False,
-        widget=forms.CheckboxSelectMultiple,
-        label=gettext_lazy("Who does not want our emails?"),
     )
     open_until = day_field(
         gettext_lazy("Until when do we keep the offer open?"),
@@ -307,12 +303,7 @@ class OfferAnswerForm(OfferConfirmationForm, OfferNoteForm):
         **kwargs: Any,
     ) -> None:
         super().__init__(*args, **kwargs)
-        valid = refusal_choices(recipients)
-        pending = refusal_choices(recipients if unrefused is None else unrefused)
-        field = self.fields["refused_recipients"]
-        field.choices = valid  # type: ignore[attr-defined]
-        field.widget.choices = pending
-        self.asks_who_refused = len(valid) > 1 and bool(pending)
+        self.offer_refusals(recipients, unrefused)
         if self.initial["answer"] not in (OfferAnswer.ACCEPTED, OfferAnswer.ENDED):
             cast(forms.ChoiceField, self.fields["answer"]).choices = [
                 choice for choice in _ANSWERS if choice[0] != OfferAnswer.ENDED
@@ -329,16 +320,9 @@ class OfferAnswerForm(OfferConfirmationForm, OfferNoteForm):
             self._require(self.EVIDENCE, _("Needed for an acceptance."))
         elif answer == OfferAnswer.ENDED:
             self._require(self.END, _("Needed for an early end."))
-        elif (
-            answer == OfferAnswer.NO_MORE_MAIL
-            and self.asks_who_refused
-            and not self.cleaned_data.get("refused_recipients")
-        ):
-            self.add_error("refused_recipients", _("Choose who does not want our emails."))
+        elif answer == OfferAnswer.NO_MORE_MAIL:
+            self.require_refusal()
         return data
-
-    def refused_ids(self) -> list[int]:
-        return [int(value) for value in self.cleaned_data.get("refused_recipients") or ()]
 
     def _require(self, fields: Sequence[str], reason: str) -> None:
         for field in fields:

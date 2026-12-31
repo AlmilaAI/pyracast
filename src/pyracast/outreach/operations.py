@@ -40,6 +40,7 @@ from pyracast.outreach.models import (
     OutreachRecipient,
     OutreachStatus,
     RecipientRole,
+    RefusalSource,
     SenderDetails,
 )
 from pyracast.outreach.offer_mail import compose_mail, seller_of
@@ -48,6 +49,7 @@ from pyracast.outreach.people import (
     ROLE_ORDER,
     Addressee,
     Firm,
+    firm_name_of,
     firm_of,
     has_company_to,
     own_address,
@@ -65,7 +67,12 @@ from pyracast.outreach.queue import (
     refused_recipients,
     return_to_draft,
 )
-from pyracast.outreach.refusals import lock_addresses, record_told_refusals
+from pyracast.outreach.refusals import (
+    day_and_way,
+    lock_addresses,
+    record_refusals,
+    record_told_refusals,
+)
 from pyracast.outreach.shared_text import refuse_names_of_one
 from pyracast.outreach.wording import one_line
 
@@ -147,15 +154,6 @@ def add_contact(access: Platform, firm: Firm, entry: NewContact) -> Contact:
     )
     _log(operator, contact, ADDITION, "Added a contact.")
     return contact
-
-
-@transaction.atomic
-def record_iys_check(access: Platform, contact_id: int) -> None:
-    operator = _operator(access)
-    contact = Contact.objects.select_for_update().get(pk=contact_id)
-    contact.iys_checked_at = timezone.now()
-    contact.save(update_fields=["iys_checked_at"])
-    _log(operator, contact, CHANGE, "Checked the address in the consent register.")
 
 
 @transaction.atomic
@@ -785,13 +783,17 @@ def record_outcome(
     note: str,
     *,
     refused_ids: Collection[int] = (),
+    refused_by: RefusalSource = RefusalSource.TOLD,
+    refused_at: datetime | None = None,
 ) -> None:
     operator = _operator(access)
     mail = OutreachMail.objects.select_for_update().get(
         pk=mail_id, copy_of=None, status__in=TRANSMITTED
     )
     if outcome == OutreachOutcome.NO_MORE_MAIL:
-        record_told_refusals(mail, refused_ids, timezone.now(), operator.pk)
+        record_told_refusals(
+            mail, refused_ids, refused_at or timezone.now(), operator.pk, refused_by
+        )
     else:
         mail.outcome = outcome or ""
     mail.note = note
@@ -810,10 +812,67 @@ def record_note(access: Platform, mail_id: int, note: str) -> None:
     _log(operator, mail, CHANGE, "Changed the note.")
 
 
+def _refusal_as_shown(refusal_id: int, revision: int) -> MailRefusal:
+    """Locked against a transmission and a new refusal of the same address."""
+    lock_addresses([MailRefusal.objects.get(pk=refusal_id).address])
+    refusal = MailRefusal.objects.select_for_update().get(pk=refusal_id)
+    if refusal.revision != revision:
+        raise _refusal_changed()
+    return refusal
+
+
+def _refusal_changed() -> ConflictError:
+    return ConflictError(
+        ErrorCode.CONFLICT, _("The refusal changed after you opened this page. Open it again.")
+    )
+
+
 @transaction.atomic
-def withdraw_refusal(
-    access: Platform, refusal_id: int, note: str, *, refused_at: datetime
-) -> MailRefusal:
+def enter_refusal(access: Platform, refusal_id: int, *, revision: int) -> None:
+    """The operator entered it in İYS."""
+    operator = _operator(access)
+    refusal = _refusal_as_shown(refusal_id, revision)
+    if refusal.entered_at is not None:
+        return  # Pressed twice.
+    if not refusal.to_enter:
+        raise _refusal_changed()
+    refusal.entered_at, refusal.entered_by = timezone.now(), operator
+    refusal.save(update_fields=["entered_at", "entered_by"])
+    _log(operator, refusal, CHANGE, "Entered the refusal in the consent register.")
+
+
+@transaction.atomic
+def add_refusals(
+    access: Platform,
+    addresses: Collection[str],
+    source: RefusalSource,
+    refused_at: datetime,
+    note: str,
+    *,
+    firm: Firm | None = None,
+) -> None:
+    """A no that answers no mail of ours: of one address, or of every address of a firm."""
+    operator = _operator(access)
+    cleaned = {plain_address(address.strip().lower()) for address in addresses}
+    refusals = record_refusals(
+        cleaned,
+        source,
+        refused_at,
+        firm_name=firm.name if firm else firm_name_of(min(cleaned)),
+        recorded_by=operator.pk,
+        note=one_line(note)[:300],
+    )
+    if not refusals:
+        raise DomainError(
+            ErrorCode.INVALID_REQUEST,
+            _("%(address)s is already on this list.") % {"address": ", ".join(sorted(cleaned))},
+        )
+    for refusal in refusals:
+        _log(operator, refusal, ADDITION, "Recorded a refusal.")
+
+
+@transaction.atomic
+def withdraw_refusal(access: Platform, refusal_id: int, note: str, *, revision: int) -> MailRefusal:
     """Keep the refusal in history as withdrawn so the person can be written to again."""
     operator = _operator(access)
     cleaned = one_line(note)
@@ -823,26 +882,18 @@ def withdraw_refusal(
             _("Write who asked us to write again and when."),
             field="note",
         )
-    address = (
-        MailRefusal.objects.select_related("recipient")
-        .values_list("recipient__address", flat=True)
-        .get(pk=refusal_id)
-    )
-    lock_addresses([address])
-    refusal = (
-        MailRefusal.objects.select_for_update().select_related("recipient__mail").get(pk=refusal_id)
-    )
-    if refusal.refused_at != refused_at:
-        raise ConflictError(
-            ErrorCode.CONFLICT,
-            _("The refusal changed after you opened this page. Open it again."),
-        )
+    refusal = _refusal_as_shown(refusal_id, revision)
     if refusal.withdrawn_at is None:
         refusal.withdrawn_at = timezone.now()
         refusal.withdrawn_by = operator
         refusal.withdrawal_note = cleaned[:300]
         refusal.save(update_fields=["withdrawn_at", "withdrawn_by", "withdrawal_note"])
-        _log(operator, refusal, CHANGE, f"Withdrew the refusal: {refusal.withdrawal_note}")
+        _log(
+            operator,
+            refusal,
+            CHANGE,
+            f"Withdrew the refusal of {day_and_way(refusal)}: {refusal.withdrawal_note}",
+        )
     return refusal
 
 
@@ -851,6 +902,7 @@ class Signature:
     name: str
     phone: str
     address: str
+    trade_name: str = ""
     registration_number: str = ""
 
 
@@ -863,23 +915,10 @@ def save_sender(access: Platform, signature: Signature) -> None:
             "name": signature.name,
             "phone": signature.phone,
             "address": signature.address,
+            "trade_name": signature.trade_name,
             "registration_number": signature.registration_number,
             "updated_by": operator,
             "updated_at": timezone.now(),
         },
     )
     _log(operator, sender, CHANGE, "Changed the sender's details.")
-
-
-@transaction.atomic
-def record_iys_registration(access: Platform) -> None:
-    operator = _operator(access)
-    sender = SenderDetails.objects.select_for_update().filter(pk=1).first()
-    if sender is None:
-        raise DomainError(
-            ErrorCode.INVALID_REQUEST, _("Complete the sender's details first."), status=409
-        )
-    if sender.iys_registered_on is None:
-        sender.iys_registered_on = departure.local(timezone.now()).date()
-        sender.save(update_fields=["iys_registered_on"])
-        _log(operator, sender, CHANGE, "Registered with the consent register.")

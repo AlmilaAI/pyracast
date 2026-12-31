@@ -365,6 +365,11 @@ textarea:focus-visible,
         animation: none;
     }
 }
+@media (scripting: none) {
+    .loading-indicator {
+        display: none;
+    }
+}
 .user-box {
     display: flex;
     gap: var(--space-2-25);
@@ -2414,6 +2419,15 @@ details details {
 .auth-card h1 {
     font-size: 28px;
     margin-bottom: var(--space-2);
+}
+.auth-card h1.auth-answer {
+    font-size: 21px;
+    line-height: 1.35;
+}
+.auth-answer span {
+    display: inline-block;
+    max-width: 100%;
+    overflow-wrap: anywhere;
 }
 .auth-card > p {
     font-size: 14px;

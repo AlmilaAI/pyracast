@@ -95,6 +95,7 @@ from pyracast.orchestration.delivery_health import (
 )
 from pyracast.orchestration.dispatcher import phases, record_dispatch_phase
 from pyracast.orchestration.kinds import METERING, RETROSPECTIVE_UNIT, register_actors
+from pyracast.outreach.models import MailRefusal, RefusalSource
 from pyracast.plants.models import (
     MeasurementBasis,
     MethodFactsOrigin,
@@ -1319,6 +1320,12 @@ def test_delivery_health_counts_match_listed_across_all_checks_and_boundaries(
         finished_at=t_early - MINUTE,
         context={},
     )
+    MailRefusal.objects.create(
+        address_digest="0" * 64,
+        address="no@gol.example",
+        source=RefusalSource.PHONE,
+        refused_at=t_early - 10 * DAY,
+    )
     platform_scopes = {
         "weather",
         "weather_centres",
@@ -1329,6 +1336,7 @@ def test_delivery_health_counts_match_listed_across_all_checks_and_boundaries(
         "market_acquisitions",
         "market_prices",
         "outreach",
+        "outreach_refusals",
         "forecast_past",
     }
 

@@ -523,7 +523,7 @@ def test_who_wants_no_more_mail_may_still_accept(operator: User, firm: Firm) -> 
     answer(operator, offer.mail, OfferAnswer.NO_MORE_MAIL)
     offer = Offer.objects.get()
     assert (offer.state, answer_of(offer)) == (OfferState.OPEN, OfferAnswer.NO_MORE_MAIL)
-    assert MailRefusal.objects.get().recipient.mail == offer.mail
+    assert MailRefusal.objects.get(recipient__mail=offer.mail)
 
 
 def test_a_refusal_by_link_makes_the_open_answer_page_old(

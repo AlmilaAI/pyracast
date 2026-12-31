@@ -142,6 +142,26 @@ def test_a_mail_leaves_once_from_the_separate_mailbox(
     assert mail.outbox == []
 
 
+def test_a_mail_that_nobody_could_stop_stays_here(operator: User, mailbox: type[Mailbox]) -> None:
+    # The site got another address after the mail was planned.
+    with override_settings(PYRACAST_PUBLIC_ORIGIN="https://before.example"):
+        row = planned(operator)
+    queue.send_outreach_mail(row.pk, LEAVES)
+    assert mailbox.sent == []
+    assert status(row) == ("draft", HeldBack.NO_REFUSAL_LINK)
+
+    copy = plan(operator, row.submission, NOON)[0]
+    for part in ("text", "html"):
+        whole = getattr(copy, part)
+        OutreachMail.objects.filter(pk=copy.pk).update(**{part: "Merhaba"})
+        queue.send_outreach_mail(copy.pk, LEAVES)
+        assert status(copy) == ("draft", HeldBack.NO_REFUSAL_LINK)
+        copy = plan(operator, row.submission, NOON)[0]
+        assert getattr(copy, part) == whole
+    queue.send_outreach_mail(copy.pk, LEAVES)
+    assert len(mailbox.sent) == 1
+
+
 def test_the_typed_text_is_escaped(operator: User) -> None:
     firm, _user = firm_with_team()
     submission = draft(operator, firm)
@@ -283,6 +303,7 @@ def _refuse(_operator: User, row: OutreachMail) -> None:
     )
     MailRefusal.objects.create(
         address_digest=address_digest(address.upper()),
+        address=address.lower(),
         recipient=other_recipient,
         source=RefusalSource.LINK,
         refused_at=NOON,
@@ -505,12 +526,13 @@ def test_a_reader_stops_the_mails_with_the_link(operator: User, mailbox: type[Ma
     client = Client(headers={"accept-language": "tr"})
 
     address = row.recipients.get().address
+    shown = {"choice": 0, "address": masked(address)}
     preview = client.post(
         "/api/email-refusals/preview/", {"token": token}, content_type="application/json"
     )
-    assert preview.json() == {"address": masked(address), "refused": False}
-    assert not refused(address)
-    # Single company recipient: one press without typing an address records refusal.
+    assert preview.json() == {"addresses": [shown], "refused_on": None}
+    # Mail scanners open links too: opening alone records nothing.
+    assert not MailRefusal.objects.exists()
     for _press in range(2):
         answer = client.post(
             "/api/email-refusals/",
@@ -519,8 +541,12 @@ def test_a_reader_stops_the_mails_with_the_link(operator: User, mailbox: type[Ma
         )
         assert (answer.status_code, answer.json()) == (
             200,
-            {"address": masked(address), "refused": True},
+            {"addresses": [shown], "refused_on": "2026-12-24"},
         )
+    again = client.post(
+        "/api/email-refusals/preview/", {"token": token}, content_type="application/json"
+    )
+    assert again.json() == {"addresses": [shown], "refused_on": "2026-12-24"}
     assert refused(address.upper())
     row.refresh_from_db()
     assert mail_outcome(row) == OutreachOutcome.NO_MORE_MAIL
