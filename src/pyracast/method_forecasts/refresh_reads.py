@@ -31,7 +31,6 @@ from pyracast.metering.models import (
 from pyracast.openmeteo.access import Mode
 from pyracast.openmeteo.series import Point
 from pyracast.plants.capacity import usable_history_start
-from pyracast.plants.issued_forecasts import issue_at_current_basis, issue_at_current_location
 from pyracast.plants.measurements import (
     current_meter_publications,
     rank_meter_snapshots,
@@ -39,9 +38,6 @@ from pyracast.plants.measurements import (
 )
 from pyracast.plants.models import (
     MeasurementBasis,
-    MethodIssue,
-    MethodIssueOrigin,
-    MethodIssueStatus,
     Plant,
     PlantCapacity,
     PlantRegime,
@@ -56,6 +52,7 @@ from pyracast.plants.morning_work import (
 )
 from pyracast.plants.plan_source import MARKET_ZONE, MarketGate, files_plan, gate_window
 from pyracast.plants.present_version import PRESENT_VERSION
+from pyracast.regions.review import beginning
 from pyracast.stored_data import log_fault
 from pyracast.update_clock import bid_finish_end, is_refresh_slot, morning_of
 from pyracast.weather_centres.damaged_runs import EMPTIED
@@ -66,6 +63,7 @@ from pyracast.weather_centres.runs import Source, bid_run
 from . import provisional_clock
 from .assemble import CoverageIndex, canonical_json
 from .centre_weather import sources_of
+from .first_rounds import first_inputs, shown_forecasts, without_a_morning
 from .gate import target_candidates
 from .inputs import valid_site_facts_queryset
 from .models import MethodSlotJob
@@ -147,13 +145,7 @@ def newest_shown_issues(
     """The forecasts that the plants see: an outage or capacity change shows as a version."""
     if not plant_ids or not days:
         return {}
-    live = MethodIssue.objects.customer_visible().filter(
-        issue_at_current_location(),
-        issue_at_current_basis(),
-        origin=MethodIssueOrigin.LIVE,
-        status=MethodIssueStatus.ISSUED,
-        mode="paid",
-    )
+    live = shown_forecasts()
     rows = live.filter(plant_id__in=plant_ids, target_date__in=days)
     if morning:
         opened = live.filter(
@@ -581,13 +573,15 @@ def jobs(morning: datetime) -> QuerySet[MethodSlotJob]:
     )
 
 
-def attempts(plans: dict[int, RefreshPlan], morning: datetime) -> None:
+def attempts(plans: dict[int, RefreshPlan], morning: datetime, now: datetime) -> None:
     rows = jobs(morning).filter(plant_id__in=list(plans))
-    for pk, status, record, slot in rows.values_list(
-        "plant_id", "status", "check_retry", "slot_at"
+    for pk, status, record, slot, began in rows.values_list(
+        "plant_id", "status", "check_retry", "slot_at", beginning("plant__region__", now)
     ):
         # Preserve ordering across a clock step. The slot never decides freshness.
         plans[pk].slot = max(plans[pk].slot, slot + timedelta(microseconds=1))
+        if slot < began:
+            continue
         if status in OPEN_STATUSES:
             plans[pk].active = True
         elif record:
@@ -637,15 +631,43 @@ def _next_gate(shown: Shown, now: datetime) -> datetime | None:
 
 
 def refresh_open(
-    day: date, now: datetime, daylight: frozenset[datetime], meter_changed: bool
+    day: date,
+    now: datetime,
+    daylight: frozenset[datetime],
+    meter_changed: bool,
+    *,
+    first: bool = False,
 ) -> bool:
+    """`first` for a day without a forecast: any day ahead, and today while it has light."""
     local_day = now.astimezone(MARKET_ZONE).date()
-    if local_day > morning_of(now).date() and day != local_day:
+    if not first and local_day > morning_of(now).date() and day != local_day:
         return False
     return day > local_day or (
         day == local_day
-        and (meter_changed or any(start > now + _GATE_LEADS[-1] for start in daylight))
+        and (
+            (meter_changed and not first)
+            or any(start > now + _GATE_LEADS[-1] for start in daylight)
+        )
     )
+
+
+def _first_days(
+    plants: Mapping[int, Plant],
+    since: Mapping[int, datetime],
+    ahead: tuple[date, ...],
+    local_day: date,
+    now: datetime,
+) -> tuple[dict[tuple[int, date], Shown], dict[tuple[int, date], tuple[int, ...]]]:
+    """Of plants without a morning: what the rounds gave them `since` then or since they began, and
+    the days that still lack a forecast and can have one, with what it would be calculated from."""
+    shown = {
+        key: row
+        for key, row in newest_shown_issues(list(plants), ahead).items()
+        if row.reference >= since[key[0]]
+    }
+    lacking = {pk: [day for day in ahead if (pk, day) not in shown] for pk in plants}
+    inputs = first_inputs([p for pk, p in plants.items() if lacking[pk]], local_day, now)
+    return shown, {(pk, day): known for pk, known in inputs.items() for day in lacking[pk]}
 
 
 def refresh_plans(
@@ -659,6 +681,8 @@ def refresh_plans(
     plants = Plant.objects.filter(issuable_plant()).exclude(pk__in=exclude)
     if ids is not None:
         plants = plants.filter(pk__in=ids)
+    today, tomorrow = morning.date(), morning.date() + DAY
+    local_day = now.astimezone(MARKET_ZONE).date()
     latest = PlantCapacity.objects.filter(plant_id=OuterRef("pk"), recorded_at__lte=now).order_by(
         "-revision"
     )
@@ -673,17 +697,27 @@ def refresh_plans(
                 latest.order_by("-revision", "rows__first_day").values("rows__first_day")[:1]
             ),
             basis=F("current_configuration__measurement_basis"),
+            began=beginning("region__", now),
+            without_morning=db.ExpressionWrapper(
+                without_a_morning(morning, local_day), output_field=db.BooleanField()
+            ),
         )
         if p.facts_from and p.capacity_from
     }
-    today, tomorrow = morning.date(), morning.date() + DAY
-    local_day = now.astimezone(MARKET_ZONE).date()
-    days = (local_day,) if local_day > today else (today, tomorrow, tomorrow + DAY)
+    ahead = tuple(d for d in (today, tomorrow, tomorrow + DAY) if d >= local_day)
+    days = ahead[:1] if local_day > today else ahead
     shown = newest_shown_issues(list(sites), days, morning)
+    first: dict[tuple[int, date], tuple[int, ...]] = {}
+    if new := {pk: p for pk, p in sites.items() if p.without_morning}:
+        since = {pk: max(morning, p.began) for pk, p in new.items()}
+        of_the_day, first = _first_days(new, since, ahead, local_day, now)
+        shown |= {key: row for key, row in of_the_day.items() if key[1] in days}
+        shown |= dict.fromkeys(first, Shown(morning, {"target_runs": {}}))
+        days = tuple(d for d in ahead if d in days or any(day == d for _, day in first))
     plans = {pk: RefreshPlan(now) for pk, _ in shown}
     if not shown:
         return plans
-    attempts(plans, morning)
+    attempts(plans, morning, now)
     history = {
         pk: usable_history_start(p.facts_from, p.capacity_from)
         for pk, p in sites.items()
@@ -745,10 +779,19 @@ def refresh_plans(
                 arrivals=meter.arrivals,
                 bid_known=bid_known,
                 withdrawn=withdrawn,
-                revisions=(p.forecast_incident_revision_id or 0, p.cap or 0),
+                revisions=(
+                    p.forecast_incident_revision_id or 0,
+                    p.cap or 0,
+                    *first.get((pk, day), ()),
+                ),
             )
-            if refresh_open(day, now, daylight, change.meter_changed or change.check_clock):
+            begins = (pk, day) in first
+            if refresh_open(
+                day, now, daylight, change.meter_changed or change.check_clock, first=begins
+            ):
                 plan.days[day] = change
+                if begins:
+                    plan.first.add(day)
         except (LookupError, AttributeError, TypeError, ValueError, ArithmeticError) as error:
             log_fault("plant", pk, day, "refresh", error)
     return plans
@@ -793,7 +836,8 @@ def round_rank(morning: datetime, now: datetime) -> db.Case:
     if now < bid_finish_end(morning):
         pending = jobs(morning).filter(status__in=OPEN_STATUSES)
         zones = dict(pending.values_list("plant_id", "plant__region__timezone"))
-        # Only the bid's run makes a plan a bid's; the plans read every meter history.
+        # Only the bid's run makes a plan a bid's; the plans read every meter history. A plant's
+        # first forecast waits behind the bids of the others.
         if (
             zones
             and CentreRun.objects.filter(
@@ -803,7 +847,7 @@ def round_rank(morning: datetime, now: datetime) -> db.Case:
             bid = {
                 pk
                 for pk, p in refresh_plans(morning, now, zones.keys()).items()
-                if any(c.bid for c in p.pending.values())
+                if any(c.bid for day, c in p.pending.items() if day not in p.first)
             }
     if bid and now < gate_window(MarketGate.SALE, tomorrow).deadline:
         latest = PlantRegime.objects.filter(plant_id=OuterRef("plant_id")).order_by("-revision")

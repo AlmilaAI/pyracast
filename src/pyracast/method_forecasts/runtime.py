@@ -53,7 +53,7 @@ from pyracast.plants.models import (
 from pyracast.plants.morning_work import morning_phase
 from pyracast.provider_retry import next_retry_at
 from pyracast.regions.models import Region, RegionStatus
-from pyracast.regions.review import update_start
+from pyracast.regions.review import began_at
 from pyracast.stored_data import log_fault
 from pyracast.update_clock import (
     catch_up_checks,
@@ -90,6 +90,7 @@ from .inputs import (
     PreparedCall,
     SharedWork,
     WeatherSite,
+    ended_since_the_morning,
     history_refusal,
     latest_site_facts,
     prepare,
@@ -267,7 +268,7 @@ class Lease:
             )
             raise WeatherChangedError(facts)
         region = job.plant.region
-        start = update_start(region)
+        start = began_at(region, now)
         if region.revision != self.region_revision or start is None or start > job.slot_at:
             _end(job, SlotStatus.STALE, now, "region_changed")
             return "stale"
@@ -556,7 +557,7 @@ def _claim(scope: Scope, prepared: Preparation | None = None) -> Lease | Repeek 
         ):
             _end(job, SlotStatus.STALE, now, "region_changed")
             return None
-        start = update_start(region)
+        start = began_at(region, now)
         if start is None:
             return None
         refresh = is_refresh_slot(job.slot_at)
@@ -573,9 +574,6 @@ def _claim(scope: Scope, prepared: Preparation | None = None) -> Lease | Repeek 
             return None
         as_of = now if refresh else job.slot_at
         configuration = _configuration(job, as_of)
-        if configuration is not None and configuration.region_revision != region.revision:
-            _end(job, SlotStatus.STALE, now, "region_changed")
-            return None
         facts = latest_site_facts(job.plant_id, region, as_of=as_of, withdrawal_as_of=now)
         if facts is None:
             if refresh:
@@ -889,6 +887,48 @@ def _wake_forecast_updates_if_behind(
         request_forward_forecast_update(plant_id)
 
 
+def _tells_more(row: MethodIssue) -> bool:
+    """Whether a refused first forecast says anything that the plant's last one did not."""
+    last = (
+        MethodIssue.objects.filter(
+            plant_id=row.plant_id, target_date=row.target_date, origin=MethodIssueOrigin.LIVE
+        )
+        .order_by("-reference_at", "-slot_at")
+        .first()
+    )
+    return (
+        last is None
+        or any(
+            getattr(last, name) != getattr(row, name)
+            for name in ("status", "configuration_id", "capacity_id", "facts_id")
+        )
+        or last.diagnostics.get("history_progress") != row.diagnostics.get("history_progress")
+    )
+
+
+def _first_day_refusal(row: MethodIssue, plan: RefreshPlan, now: datetime) -> str:
+    """Why a day that shows no forecast gets none; empty where the row is its first."""
+    if row.target_date not in plan.first:
+        return "no_morning_forecast"
+    if row.status != MethodIssueStatus.ISSUED:
+        return row.status
+    daylight = frozenset(map(datetime.fromisoformat, row.inputs["daylight"]))
+    if not refresh_open(row.target_date, now, daylight, meter_changed=False, first=True):
+        return "gate_closed"
+    return ""
+
+
+def _readings_changed(lease: Lease, rows: list[MethodIssue], cutoff: datetime) -> bool:
+    read = [row for row in rows if "meter_state" in row.inputs]
+    if not lease.configuration or not read:
+        return False
+    meter = _meter_at(lease, lease.configuration.measurement_basis, cutoff)
+    return any(
+        meter.through(row.target_date - METER_LAG_DAYS * DAY) != row.inputs["meter_state"]
+        for row in read
+    )
+
+
 def _publish(
     lease: Lease,
     job: MethodSlotJob,
@@ -897,29 +937,23 @@ def _publish(
     plan: RefreshPlan | None = None,
 ) -> str:
     """Recheck the visible issues while lease.current still holds the plant lock."""
-    if lease.configuration and any("meter_state" in row.inputs for row in rows):
-        meter = _meter_at(
-            lease, lease.configuration.measurement_basis, lease.started_at if plan else job.slot_at
-        )
-        for row in rows:
-            if (
-                "meter_state" in row.inputs
-                and meter.through(row.target_date - METER_LAG_DAYS * DAY)
-                != row.inputs["meter_state"]
-            ):
-                if plan:
-                    raise ComputationError
-                raise PastChangedError
+    if _readings_changed(lease, rows, lease.started_at if plan else job.slot_at):
+        raise ComputationError if plan else PastChangedError
     current = newest_shown_issues([job.plant_id], [r.target_date for r in rows])
     ids = [p.get("id") for r in current.values() for p in (r.inputs["target_runs"] or {}).values()]
     withdrawn = withdrawn_runs(ids, now) if plan else set()
     reason = ""
     for row in rows.copy():
         prior = current.get((job.plant_id, row.target_date))
-        if row.status != MethodIssueStatus.ISSUED or prior is None:
+        if plan and (prior is None or row.target_date in plan.first):
+            reason = _first_day_refusal(row, plan, now)
+            if reason and not (reason == row.status and _tells_more(row)):
+                rows.remove(row)
+            continue
+        if prior is None or row.status != MethodIssueStatus.ISSUED:
             if plan:
                 rows.remove(row)
-                reason = row.status if prior else "no_morning_forecast"
+                reason = row.status
             continue
         try:
             change = newer_for_day(
@@ -1488,7 +1522,7 @@ def _prepare_check(
 ) -> Preparation | OpportunityBusy | Repeek:
     region = job.plant.region
     now = timezone.now()
-    start = update_start(region)
+    start = began_at(region, now)
     if (
         start is None
         or start > job.slot_at
@@ -1649,7 +1683,9 @@ def _compute_refresh(
             known = yesterday.Yesterday(last, answer)
     if not rows:
         # As if yesterday had not been asked: its readings also decide which older ones count.
-        prepared = prepared_with(None)
+        # By the slot, so that a repetition after midnight reads the same days.
+        ended = ended_since_the_morning(site.slot, site.plant.timezone, day)
+        prepared = prepared_with(ended if day in plan.first else None)
         rows = _compute_group(site, lease, prepared, label, elapsed, since=since)
     for row in rows:
         if known:
@@ -1682,9 +1718,10 @@ def _refresh_day(
     def commit(job: MethodSlotJob, now: datetime) -> tuple[bool, str]:
         lease.trial.verify()
         reason = _publish(lease, job, result.rows, now, plan)
-        if result.rows:
+        issued = any(row.status == MethodIssueStatus.ISSUED for row in result.rows)
+        if issued:
             job.save(update_fields=("check_retry",))
-        return bool(result.rows), reason
+        return issued, reason
 
     policy = (
         _DeferPolicy(
