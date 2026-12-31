@@ -607,3 +607,61 @@ for (const [language, curtailed, columns] of [
         );
         expect(await accessibilityViolations(page)).toEqual([]);
     });
+
+for (const { language, price, outage } of [
+    { language: "tr", price: "fiyat 0 TL", outage: "Kesinti" },
+    { language: "en", price: "price 0 TL", outage: "Outage" },
+] as const)
+    test(`an hour that earned nothing carries one mark at its time (${language})`, async ({
+        page,
+    }) => {
+        await page.setViewportSize({ width: 390, height: 844 });
+        const day = "2026-11-11";
+        const data = hourlyComparison();
+        const stopped = { outage: true, scored: true };
+        await mockHourlyComparison(page, language, "viewer", () => ({
+            ...data,
+            days: data.days.map((row) =>
+                row.date === day
+                    ? {
+                          ...row,
+                          hours: [
+                              comparisonHour(day, 8, 3, 4),
+                              {
+                                  ...comparisonHour(day, 9, 12, 11),
+                                  zero_price: true,
+                              },
+                              {
+                                  ...comparisonHour(day, 10, 0, 0, stopped),
+                                  price_stop: true,
+                                  zero_price: true,
+                              },
+                              {
+                                  ...comparisonHour(day, 11, 0, 0, stopped),
+                                  zero_price: true,
+                              },
+                              {
+                                  ...comparisonHour(day, 12, 0, 0, stopped),
+                                  price_stop: true,
+                              },
+                          ],
+                      }
+                    : row,
+            ),
+        }));
+        await page.goto(`${address}&day=${day}`);
+        for (const name of [
+            "08:00–09:00",
+            `09:00–10:00 ${price}`,
+            `10:00–11:00 ${price}`,
+            `11:00–12:00 ${outage} ${price}`,
+            `12:00–13:00 ${outage}`,
+        ])
+            await expect(
+                page.getByRole("rowheader", { name, exact: true }),
+            ).toBeVisible();
+        expect(await accessibilityViolations(page)).toEqual([]);
+        expect(
+            await page.evaluate(() => document.documentElement.scrollWidth),
+        ).toBeLessThanOrEqual(390);
+    });

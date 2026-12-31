@@ -3,6 +3,7 @@ import { useTranslations } from "next-intl";
 import { scaleDecimal } from "@/lib/format/number";
 import { useFormat } from "@/lib/format/use-format";
 import { usePlantUnits } from "@/ui/plant-units";
+import { ZeroPrice } from "../zero-price";
 import type { DayHour, DayView } from "./day-view";
 import { SeriesMark, type FigureNames } from "./figure-names";
 import styles from "./forecast-hours.module.css";
@@ -274,7 +275,7 @@ export function ForecastChart({
                             percent={percent}
                         />
                     ))}
-                    {stops.map(({ from, to }) => (
+                    {stops.map(({ from, to, zeroPrice }) => (
                         <div
                             key={`${from}-${to}`}
                             className={`${styles.stop} ${!aligned && (to - from) / hours.length < NARROW_STOP ? styles.slim : ""}`}
@@ -284,7 +285,9 @@ export function ForecastChart({
                                 height: `${stopHeight(lineValues.slice(from, to), percent)}%`,
                             }}
                         >
-                            <span>{t("outageShort")}</span>
+                            <span>
+                                {zeroPrice ? <ZeroPrice /> : t("outageShort")}
+                            </span>
                         </div>
                     ))}
                     {path && (

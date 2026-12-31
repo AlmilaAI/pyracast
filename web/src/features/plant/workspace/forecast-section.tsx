@@ -17,6 +17,7 @@ import {
 import { useForecastUpdatePoll } from "@/features/forecast/update-poll";
 import { ForecastTimeControl } from "@/features/forecast/forecast-time";
 import type { Performance } from "@/features/forecast/comparison-figures";
+import { useNeighbourDays } from "@/features/forecast/neighbour-days";
 import { usePastDayComparison } from "@/features/forecast/past-day-comparison";
 import { plantDay } from "@/lib/format/time";
 import { useFormat } from "@/lib/format/use-format";
@@ -91,6 +92,15 @@ export function ForecastSection({
     );
     const query: ForecastQuery = { ...read, forecastId };
     const shown = useForecastRead(query, inRange);
+    useNeighbourDays(read, {
+        first: bounds.min,
+        today,
+        enabled:
+            !!shown.data &&
+            !shown.fetching &&
+            !!comparison?.data &&
+            !comparison.fetching,
+    });
     const refused = shown.invalidFields.includes("forecast_id");
     const recovering =
         forecastId !== undefined && !refused && !!shown.error && !shown.data;
