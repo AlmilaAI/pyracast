@@ -36,12 +36,14 @@ from pyracast.metering.market_calendar import (
     ROLLING_MONTHS,
     horizon,
     istanbul_nightly_window,
+    settled_year,
 )
 from pyracast.metering.models import (
     MeterReceipt,
     MeterReceiptOutcome,
     MeterWithdrawal,
 )
+from pyracast.plants.past_start import back_to_learning
 
 
 def open_meter_incidents() -> QuerySet[MeterIncident]:
@@ -228,8 +230,10 @@ def publication_check(
     )
 
 
-def _periods(feed: MeterCollection, today: date) -> list[MeterPeriod]:
-    slots = horizon(today, settlement=feed.source_kind == EpiasSourceKind.SETTLEMENT_INJECTION)
+def _periods(feed: MeterCollection, today: date, first: date | None = None) -> list[MeterPeriod]:
+    settlement = feed.source_kind == EpiasSourceKind.SETTLEMENT_INJECTION
+    first = first or back_to_learning(settled_year(today))
+    slots = horizon(today, settlement=settlement, first=first)
     rows = MeterPeriod.objects.filter(
         collection=feed, period_start__range=(slots[-1][0], slots[0][0])
     )
@@ -325,17 +329,18 @@ def _hydrate_held_publications(feed: MeterCollection, now: datetime) -> None:
 
 
 @transaction.atomic
-def seed_collection(feed: MeterCollection, now: datetime, *, reopen: bool = False) -> None:
+def seed_collection(
+    feed: MeterCollection, now: datetime, *, first: date | None = None, reopen: bool = False
+) -> None:
     if not reopen:
         _hydrate_held_publications(feed, now)
     today = now.astimezone(TIMEZONE).date()
-    periods = _periods(feed, today)
+    periods = _periods(feed, today, first)
     window = istanbul_nightly_window(now)
-    busy = set(
-        MeterRequirement.objects.filter(period__in=periods, status__in=OPEN).values_list(
-            "period_id", flat=True
-        )
-    )
+    asked = MeterRequirement.objects.filter(period__in=periods)
+    if reopen:
+        asked = asked.filter(status__in=OPEN)
+    busy = set(asked.values_list("period_id", flat=True))
     pending = []
     for period in periods:
         if (
@@ -585,8 +590,9 @@ def planned_nights(
     if not window or not feed_ids:
         return lambda feed: []
     today = now.astimezone(TIMEZONE).date()
+    first = back_to_learning(settled_year(today))
     slots: dict[str, tuple[tuple[date, date], ...]] = {
-        kind: horizon(today, settlement=kind == EpiasSourceKind.SETTLEMENT_INJECTION)
+        kind: horizon(today, settlement=kind == EpiasSourceKind.SETTLEMENT_INJECTION, first=first)
         for kind in EpiasSourceKind
     }
     bounds = Q()

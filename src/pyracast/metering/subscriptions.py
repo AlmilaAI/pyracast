@@ -46,6 +46,7 @@ from pyracast.metering.requirements import (
 from pyracast.plants.measurements import meter_days
 from pyracast.plants.models import MeasurementBasis, Plant, PlantConfiguration
 from pyracast.plants.operations import configuration_is_current
+from pyracast.plants.past_start import learning_start
 
 SETTLEMENT = EpiasSourceKind.SETTLEMENT_INJECTION
 REALTIME = EpiasSourceKind.REALTIME_GENERATION
@@ -206,6 +207,7 @@ def ensure_subscriptions(
     }
     feeds = {key: _open_feed(*key, now) for key in sorted(identities)}
     day = now.astimezone(TIMEZONE).date()
+    first = learning_start()
     result = []
     for link, config in eligible:
         products = _products(link, eligible_settlements=eligible_settlements)
@@ -226,7 +228,7 @@ def ensure_subscriptions(
                     "plant_id": link.plant_id,
                     "entered_at": now,
                     "entry_market_day": day,
-                    "entry_floor_day": entry_floor(day, settlement=settlement),
+                    "entry_floor_day": entry_floor(day, settlement=settlement, first=first),
                     "settlement_enriched_at": now
                     if settlement
                     and subscriptions.filter(
@@ -244,6 +246,24 @@ def ensure_subscriptions(
             _queue(sub, link, config, now)
             result.append(sub)
     return result
+
+
+def begun_later(first: date) -> QuerySet[MeterSubscription]:
+    """Whose settled production is not asked for from `first` on, as it now is."""
+    return MeterSubscription.objects.filter(
+        active=True,
+        source_kind=SETTLEMENT,
+        entry_floor_day__gt=first,
+        collection__status=CollectionState.ACTIVE,
+    )
+
+
+@transaction.atomic
+def read_from(first: date, collection_id: int, now: datetime) -> None:
+    feed = MeterCollection.objects.select_for_update().get(pk=collection_id)
+    if begun_later(first).filter(collection=feed).update(entry_floor_day=first):
+        # The setting may have moved since the sweep read it.
+        seed_collection(feed, now, first=first)
 
 
 def _missing_deliveries(

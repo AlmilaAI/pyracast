@@ -130,6 +130,10 @@
       </li>
     </ul>
   </section>
+  <section class="panel panel--narrow" aria-labelledby="past-days-title">
+    <div class="panel-head"><h2 id="past-days-title">{% translate "Past days" %}</h2></div>
+    <p><a href="{% url 'admin:workspace_past_days' %}">{% translate "First day" %}: {{ first_past_day|date:"j F Y" }}</a></p>
+  </section>
   <section class="panel panel--narrow" aria-labelledby="deletions-title">
     <div class="panel-head"><h2 id="deletions-title">{% translate "Deletions" %}</h2></div>
     <p><a href="{% url 'admin:workspace_deletion_records' %}">{% translate "Deletion records" %}</a></p>

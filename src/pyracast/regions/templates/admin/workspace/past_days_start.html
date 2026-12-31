@@ -1,0 +1,53 @@
+{% extends "admin/workspace/base.html" %}
+{% load i18n l10n %}
+{% block title %}{{ title }}{% endblock %}
+{% block heading %}{{ title }}{% endblock %}
+{% block backlink %}<a class="back-link" href="{% url 'admin:workspace_settings' %}">{% translate "Settings" %}</a>{% endblock %}
+{% block content %}
+  {% if form.errors %}<section class="notice notice--error" role="alert" tabindex="-1" data-error-summary>{% include "admin/workspace/form_errors.html" %}</section>{% endif %}
+  <section class="panel panel--narrow" aria-labelledby="first-day-title">
+    <div class="panel-head"><h2 id="first-day-title">{% translate "First day" %}</h2></div>
+    <dl class="facts facts--compact">
+      <div><dt>{% translate "Now" %}</dt><dd>{{ present|date:"j F Y" }}</dd></div>
+      {% if calculated_from != present %}<div><dt>{% translate "Calculated from" %}</dt><dd>{{ calculated_from|date:"j F Y" }}</dd></div>{% endif %}
+    </dl>
+    {% if form %}
+      <form class="form" method="get">
+        <div class="field{% if form.first_day.errors %} field--error{% endif %}">{{ form.first_day.as_field_group }}</div>
+        {{ form.revision }}
+        <div class="form-actions"><button type="submit" class="btn">{% translate "Preview" %}</button></div>
+      </form>
+    {% endif %}
+  </section>
+  {% if review %}
+    <section class="panel panel--narrow" aria-labelledby="review-title" id="review">
+      <div class="panel-head"><h2 id="review-title">{{ present|date:"j F Y" }} → {{ review.first|date:"j F Y" }}</h2></div>
+      <dl class="facts facts--compact">
+        <div><dt>{% translate "Plants" %}</dt><dd>{{ review.plants }}</dd></div>
+        <div><dt>{% if review.earlier %}{% translate "Days added" %}{% else %}{% translate "Days no longer calculated" %}{% endif %}</dt><dd>{{ review.days }}</dd></div>
+        {% if review.renewed %}<div><dt>{% translate "Days calculated again" %}</dt><dd>{{ review.renewed }}</dd></div>{% endif %}
+        {% if review.earlier and review.plants %}<div><dt>{% translate "Calculation time" %}</dt><dd>{% blocktranslate with duration=review.duration %}About {{ duration }}{% endblocktranslate %}</dd></div>{% endif %}
+      </dl>
+      <form class="form" method="post" action="{% url 'admin:workspace_past_days' %}">
+        {% csrf_token %}
+        <input type="hidden" name="first_day" value="{{ review.first|date:'Y-m-d' }}">
+        <input type="hidden" name="revision" value="{{ form.revision.value|unlocalize }}">
+        <div class="form-actions"><button type="submit" class="btn btn--primary">{% translate "Save" %}</button></div>
+      </form>
+    </section>
+  {% endif %}
+  <section class="panel panel--narrow" aria-labelledby="sources-title">
+    <div class="panel-head"><h2 id="sources-title">{% translate "Weather data from" %}</h2></div>
+    <dl class="facts facts--compact">
+      {% for name, first in sources %}<div><dt>{{ name }}</dt><dd>{% if first %}{{ first|date:"j F Y" }}{% else %}{% translate "No data yet" %}{% endif %}</dd></div>{% endfor %}
+    </dl>
+  </section>
+  {% if changes %}
+    <section class="panel panel--narrow" aria-labelledby="changes-title">
+      <div class="panel-head"><h2 id="changes-title">{% translate "Changes" %}</h2></div>
+      <ul class="plain-list">{% for change in changes %}
+        <li><strong>{{ change.first_day|date:"j F Y" }}</strong><p class="row-meta">{{ change.recorded_at|date:"j M Y H:i" }} · {{ change.recorded_by.username }}</p></li>
+      {% endfor %}</ul>
+    </section>
+  {% endif %}
+{% endblock %}

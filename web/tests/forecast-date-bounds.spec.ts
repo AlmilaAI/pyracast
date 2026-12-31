@@ -22,6 +22,10 @@ test("forecast dates span a year back and two days ahead", () => {
     });
 });
 
+test("forecast dates never begin after 1 January 2026", () => {
+    expect(dateBounds("2027-06-01").min).toBe("2026-01-01");
+});
+
 browserTest(
     "the date input ends two days after today at the plant and later addresses make no forecast read",
     async ({ page }) => {

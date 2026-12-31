@@ -1666,6 +1666,17 @@ SCHEMA_OBJECTS: tuple[SchemaObject, ...] = (
         )
         for table in ("marketdecision", "marketrulevalue")
     ),
+    RowTrigger(
+        "pastdaysstart_append_only",
+        "plants_pastdaysstart",
+        "BEFORE DELETE OR UPDATE",
+        "refuse_pastdaysstart_change",
+        """
+        BEGIN
+            RAISE EXCEPTION 'The first past day is append-only' USING ERRCODE = '23514';
+        END;
+        """,
+    ),
     CompositeForeignKey(
         "filedplanconfirmation_configuration_plant_fk",
         "plants_filedplanconfirmation",

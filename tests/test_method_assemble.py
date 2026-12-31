@@ -133,6 +133,28 @@ def test_daylight_requires_all_radiation_components_and_temperature(
     assert chosen_runs(SLOT, (TOMORROW,), too_old) == ()
 
 
+def test_a_closing_learns_no_fixed_lead_day_whose_last_run_came_after_it() -> None:
+    from pyracast.forecast_method.contract import Member, PlantFacts, Site
+    from pyracast.method_forecasts.assemble import select_weather
+    from pyracast.method_forecasts.gate import Closing
+
+    midnight = datetime.combine(TODAY, datetime.min.time(), UTC)
+    days = [midnight - timedelta(days=offset) for offset in (2, 1, 0)]
+    rows = [weather(pk, first, kind="fixed_24h").summary for pk, first in enumerate(days, 1)]
+    plant = PlantFacts(Site(39, 35, 1000), "Europe/Istanbul", (), ())
+    closes = midnight + timedelta(hours=9, minutes=30)
+    evening = midnight - timedelta(hours=6)
+
+    def learnt(closing: Closing) -> list[int]:
+        chosen = select_weather(
+            plant, SLOT, TODAY - timedelta(days=1), rows, as_of=SLOT, closing=closing
+        )
+        return sorted(chosen.history_ids)
+
+    assert learnt(Closing(closes)) == [1, 2, 3]
+    assert learnt(Closing(closes, {(Member.ICON_GLOBAL, evening): closes})) == [1, 2]
+
+
 def test_history_uses_the_gate_relation_and_retains_fixed_lead_gaps() -> None:
     from pyracast.forecast_method.contract import DatedFacts, PlantFacts, Site
     from pyracast.method_forecasts.assemble import assemble_with_weather, history_digest

@@ -51,9 +51,9 @@ from pyracast.metering.official_publication_models import (
 )
 from pyracast.metering.official_schedule_policy import (
     DAILY_RETRY,
-    HISTORY_DAYS,
     PUBLICATION_DEADLINE,
     RETURN_PAUSES,
+    first_plan_day,
 )
 
 logger = logging.getLogger(__name__)
@@ -395,7 +395,7 @@ def _retry(row: OfficialRequest, now: datetime, gap: bool) -> bool:
         at = job_retry_at(
             now, 0, row.provider_pause_until, minimum=RETURN_PAUSES[row.automatic_returns]
         )
-        if (at.astimezone(TIMEZONE).date() - row.target_date).days >= HISTORY_DAYS:
+        if row.target_date < first_plan_day(at.astimezone(TIMEZONE).date()):
             return False
         if (
             gap

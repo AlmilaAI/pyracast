@@ -12,7 +12,7 @@
 2. Overview (`first_page.py`), plant lists (`src/pyracast/regions/customer_order.py`) and
    Operations read [delivery health](delivery-health-check.md) locally via `health.py`.
 3. Operators manage [plant approval](plant-onboarding-and-approval.md), market and weather
-   settings, [renewals](retrospective-values.md), trials, sales packs,
+   settings, [past days](retrospective-values.md), trials, sales packs,
    [outreach](email-transport.md) and [offers](company-offers.md).
 4. **Private comparisons.** Emails and morning tasks count requests marked *Awaiting reply*.
    Submitted and verified requests stay visible. Waiting requests return when a settled month
@@ -35,8 +35,8 @@
   addresses, second factors, sessions and `PortfolioFeedToken`. Times use Türkiye time except
   labelled UTC for weather grid, runs and account.
 - **Support.** [Visits](support-visit.md) block market collection, plant connection/reconnection,
-  weather authority and grid review, market rules, workspace designation, trial roles/adoption,
-  outreach and call records across operator sessions.
+  weather authority, grid review, market rules, first past day, workspace designation, trial
+  roles/adoption, outreach and call records across operator sessions.
 - **Comparisons.** Public intake (`/proof-request/`, `/tr/proof-request/`) checks no plant or
   account (200/day per IPv6 /48; 2,000/day alerts `proof_intake_full`). Require a passkey
   outside support visits; restrict preview/release to internal plants or requester memberships

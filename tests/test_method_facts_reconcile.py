@@ -94,6 +94,7 @@ from tests.support.domain import System, make_system
 from tests.support.hosted_weather import seed_hosted_runs
 from tests.support.method_facts import CELL_A, QUIET_NOW, START, make_site, seed_run
 from tests.support.method_issues import capacity_of
+from tests.support.past_start import moved_to
 from tests.support.production_files import import_file
 from tests.support.weather_accounts import seed_services
 
@@ -1054,6 +1055,8 @@ def test_reconciliation_has_constant_cost_with_saved_or_queued_estimates(
 APPROVAL = datetime(2027, 7, 1, 7, tzinfo=UTC)
 PRODUCTION = date(2024, 1, 1)
 FIRST_DAY = date(2026, 7, 1)
+# The first past day whose learning begins no earlier than the year before the approval.
+YEAR_ALONE = date(2026, 8, 30)
 FIRST_HOUR = datetime(2026, 6, 30, 21, tzinfo=UTC)
 MORNING = datetime(2027, 7, 6, 5, 40, tzinfo=UTC)
 
@@ -1115,6 +1118,7 @@ def test_midnight_arrivals_keep_the_same_training_hours_and_first_past_day(
         if boundaries:
             call_command("flush", verbosity=0, interactive=False)
             seed_services()
+        moved_to(YEAR_ALONE)
         now = APPROVAL
         _, _, _, _, plant = make_site(
             first_day=PRODUCTION, capacity_start=date(2025, 1, 1), approved_at=now
@@ -1176,6 +1180,7 @@ def test_empty_location_uses_plant_creation_despite_a_later_edit(
 ) -> None:
     now = datetime(2024, 6, 1, 10, tzinfo=UTC)
     monkeypatch.setattr(timezone, "now", lambda: now)
+    moved_to(YEAR_ALONE)
     system = make_system()
     set_review_status(system.region, RegionStatus.APPROVED, now=now)
     now = APPROVAL
@@ -1202,6 +1207,7 @@ def test_reapproval_and_restore_keep_the_original_approval_day(
 ) -> None:
     now = APPROVAL - 11 * DAY
     monkeypatch.setattr(timezone, "now", lambda: now)
+    moved_to(YEAR_ALONE)
     member, admin, tenant, region, plant = make_site(approved=False, first_day=PRODUCTION)
     now = APPROVAL
     approve_region(admin, region.pk, now, verified_market_code=False)
@@ -1223,6 +1229,7 @@ def test_reapproval_and_restore_keep_the_original_approval_day(
 def test_leap_day_approval_counts_back_exactly_365_days(monkeypatch: pytest.MonkeyPatch) -> None:
     now = datetime(2028, 2, 29, 9, tzinfo=UTC)
     monkeypatch.setattr(timezone, "now", lambda: now)
+    moved_to(date(2027, 5, 1))
     make_site(first_day=PRODUCTION, approved_at=now)
     now += 5 * DAY
     seed_run(*CELL_A, fetched_at=now)
@@ -1235,6 +1242,7 @@ def test_three_year_archive_respects_each_plants_first_capacity_and_recorded_sta
 ) -> None:
     now = APPROVAL - 400 * DAY
     monkeypatch.setattr(timezone, "now", lambda: now)
+    moved_to(YEAR_ALONE)
     _, admin, _, region, established = make_site(
         label="established", first_day=PRODUCTION, approved_at=now
     )
@@ -1337,6 +1345,7 @@ def test_training_starts_at_private_midnight_and_preserves_missing_weather(
 ) -> None:
     now = APPROVAL
     monkeypatch.setattr(timezone, "now", lambda: now)
+    moved_to(YEAR_ALONE)
     system = make_system()
     plant = _register_tracker(system)
     approve_region(system.admin, system.region.pk, now, verified_market_code=False)

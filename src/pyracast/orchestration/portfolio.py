@@ -35,7 +35,7 @@ from pyracast.method_forecasts.part_out import WHOLE_PLANT, DayWithoutLosses
 from pyracast.plants.capacity import capacity_rows_subquery, with_latest_capacity
 from pyracast.plants.day_overlays import answered_outages
 from pyracast.plants.forecasting import stored_figure, stored_instant
-from pyracast.plants.history import FORECAST_DAYS
+from pyracast.plants.history import has_forecasts
 from pyracast.plants.incident_forecasts import KnownOutages
 from pyracast.plants.issue_choice import chosen_days
 from pyracast.plants.issued_forecasts import (
@@ -854,7 +854,7 @@ def load_portfolio_day(
     moment_now = timezone.now() if now is None else now
     today_market = moment_now.astimezone(MARKET_ZONE).date()
     delivery_date = default_portfolio_date(moment_now) if target_date is None else target_date
-    if (delivery_date - today_market).days not in FORECAST_DAYS:
+    if not has_forecasts(delivery_date, today_market):
         raise DomainError(ErrorCode.DATE_OUT_OF_RANGE)
     is_past = delivery_date < today_market
 

@@ -4,10 +4,17 @@ from collections.abc import Collection, Mapping
 from datetime import date, datetime, timedelta
 from decimal import Decimal
 
-from django.db.models import Q
+from django.db.models import Exists, OuterRef, Q
 
-from pyracast.hosted_weather.points import coordinate_decimal
-from pyracast.plants.models import MethodIssue, MethodIssueOrigin, MethodIssueStatus
+from pyracast.hosted_weather.models import WeatherPointSpend
+from pyracast.hosted_weather.points import coordinate_decimal, coordinate_decimal_sql
+from pyracast.openmeteo.access import Mode
+from pyracast.plants.models import (
+    MethodIssue,
+    MethodIssueOrigin,
+    MethodIssueStatus,
+    PlantMethodFacts,
+)
 from pyracast.plants.present_version import of_the_morning
 from pyracast.regions.models import Region
 from pyracast.weather_centres.point_history import missing_history_points
@@ -16,18 +23,42 @@ from .weather_feed_planning import past_days_may_begin
 from .weather_history_state import active_feeds
 
 type Point = tuple[Decimal, Decimal]
+DAY = timedelta(days=1)
+
+
+def waiting_for_earlier_weather(plant_ids: Collection[int], now: datetime) -> set[int]:
+    """The plants whose earlier weather is being fetched, for a day at most from the facts that
+    first reached back to it. What is due later than that day is not waited for."""
+    asked_before = PlantMethodFacts.objects.filter(
+        plant=OuterRef("plant"),
+        history_from__lte=OuterRef("history_from"),
+        recorded_at__lte=now - DAY,
+    )
+    fetched = WeatherPointSpend.objects.filter(
+        latitude=OuterRef("cell_latitude"),
+        longitude=OuterRef("cell_longitude"),
+        mode=Mode.PAID,
+        extension_complete_at=None,
+        extension_next_work_at__lt=OuterRef("recorded_at") + DAY,
+    )
+    facts = PlantMethodFacts.objects.alias(
+        cell_latitude=coordinate_decimal_sql("latitude"),
+        cell_longitude=coordinate_decimal_sql("longitude"),
+    ).filter(
+        ~Exists(asked_before),
+        Exists(fetched),
+        plant__in=plant_ids,
+        recorded_at__gt=now - DAY,
+    )
+    return set(facts.values_list("plant_id", flat=True))
 
 
 def weather_points(now: datetime, *, point: Point | None = None) -> dict[Point, bool]:
     feeds = active_feeds()
     if point is not None:
         feeds = feeds.filter(latitude=point[0], longitude=point[1])
-    entered = {
-        (latitude, longitude): complete
-        for latitude, longitude, complete in feeds.values_list(
-            "latitude", "longitude", "entry_complete_at"
-        )
-    }
+    rows = feeds.values_list("latitude", "longitude", "entry_complete_at")
+    entered = {(latitude, longitude): complete for latitude, longitude, complete in rows}
     # Judged at each call: tomorrow a past day may read the run that is missing now.
     early = {
         (feed.latitude, feed.longitude)

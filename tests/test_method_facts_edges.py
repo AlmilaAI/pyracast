@@ -61,6 +61,7 @@ from tests.support.approvals import approve_region
 from tests.support.concurrency import paused_in
 from tests.support.domain import NOW, make_system
 from tests.support.hosted_weather import seed_hosted_run
+from tests.support.past_start import moved_to
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -424,6 +425,7 @@ def test_the_local_approval_day_requires_current_configuration_and_capacity(
     *_, plant = _make_site(label="midnight")
     plant.region.approved_at = approval
     now = approval + timedelta(days=1)
+    moved_to(date(2026, 9, 30))
 
     def proposal() -> ProposedFacts:
         return operator.proposed_facts(plant, now.date(), as_of=now, mode=Mode.PAID)

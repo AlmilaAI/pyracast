@@ -43,6 +43,7 @@ from pyracast.platform_admin import (
     outreach_several,
     pages,
     passkeys,
+    past_days_start,
     plant_review,
     proof_requests,
     sales_packs,
@@ -241,6 +242,11 @@ class PlatformAdminSite(admin.AdminSite):
                 "settings/deletions/",
                 partial(deletion.records, site=self),
                 "workspace_deletion_records",
+            ),
+            (
+                "settings/past-days/",
+                partial(past_days_start.index, site=self),
+                "workspace_past_days",
             ),
             (
                 "settings/weather/",

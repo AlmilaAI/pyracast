@@ -41,6 +41,7 @@ from pyracast.hosted_weather.selection import (
     at_point,
     usable_hours,
 )
+from pyracast.metering.subscriptions import begun_later
 from pyracast.openmeteo.access import Mode, configured_access
 from pyracast.openmeteo.client import OpenMeteoError
 from pyracast.openmeteo.series import Model, Point
@@ -56,6 +57,11 @@ from pyracast.plants.models import (
     PlantMethodFacts,
 )
 from pyracast.plants.parameters import declaration
+from pyracast.plants.past_start import (
+    back_to_learning,
+    earliest_learning_start,
+    learning_start,
+)
 from pyracast.plants.production import plant_today, production_timezone
 from pyracast.regions.models import Region, approved_at_current_revision
 from pyracast.regions.review import update_start
@@ -239,7 +245,9 @@ def _initial_history_from(plant: Plant, today: date) -> date | None:
         return None
     _, rows = capacity
     approved = local_day(max(start, plant.created_at), region.timezone)
-    return max(approved - ANNUAL_WINDOW, record.production_start, rows[0].first_day)
+    return max(
+        back_to_learning(approved - ANNUAL_WINDOW), record.production_start, rows[0].first_day
+    )
 
 
 def proposed_facts(
@@ -428,10 +436,11 @@ class _FactsCandidate:
     mode: Mode
 
 
-def _facts_from_a_later_typed_start() -> QuerySet[PlantMethodFacts]:
+def facts_that_begin_too_late(learning_from: date) -> QuerySet[PlantMethodFacts]:
     """Facts whose history begins at a production start or first capacity day that a person has
-    since corrected to an earlier one. Neither an added earlier capacity nor a history start that a
-    person set is such a correction."""
+    since corrected to an earlier one, or that no record explains and that is after the day from
+    which past days learn. Neither an added earlier capacity nor a history start that a person set
+    is such a correction."""
     newest = valid_site_facts_queryset().filter(plant_id=OuterRef("plant_id")).order_by("-revision")
     set_by_person = PlantMethodFacts.objects.filter(
         plant_id=OuterRef("plant_id"),
@@ -447,6 +456,9 @@ def _facts_from_a_later_typed_start() -> QuerySet[PlantMethodFacts]:
         entry=OuterRef("entry"),
         first_day=OuterRef(OuterRef("history_from")),
     )
+    recorded_day = PlantCapacityRow.objects.filter(
+        capacity__plant_id=OuterRef("plant_id"), first_day=OuterRef("history_from")
+    )
     earlier_rows = PlantCapacityRow.objects.filter(
         capacity_id=OuterRef("capacity_id"), first_day__lt=OuterRef("history_from")
     )
@@ -454,8 +466,10 @@ def _facts_from_a_later_typed_start() -> QuerySet[PlantMethodFacts]:
         newest_id=Subquery(newest.values("pk")[:1]),
         capacity_id=Subquery(capacity.values("pk")[:1]),
     ).filter(
-        Q(Exists(typed_start), Exists(earlier_rows))
-        | Exists(earlier_rows.filter(Exists(typed_day))),
+        Exists(earlier_rows),
+        Exists(typed_start)
+        | Exists(earlier_rows.filter(Exists(typed_day)))
+        | Q(~Exists(recorded_day), history_from__gt=learning_from),
         ~Exists(set_by_person),
         pk=F("newest_id"),
         origin=MethodFactsOrigin.SYSTEM,
@@ -467,12 +481,25 @@ def _facts_candidates(now: datetime) -> list[_FactsCandidate]:
     mode = configured_facts_mode()
     if mode is None:
         return []
+    earliest = earliest_learning_start()
+    found = _candidates_learning_from(earliest, now, mode)
+    # The setting is read only where it can count.
+    if found and (learning_from := learning_start()) > earliest:
+        return _candidates_learning_from(learning_from, now, mode)
+    return found
+
+
+def _candidates_learning_from(
+    learning_from: date, now: datetime, mode: Mode
+) -> list[_FactsCandidate]:
     held_run = _facts_sources(now, mode).filter(
         latitude=OuterRef("cell_latitude"),
         longitude=OuterRef("cell_longitude"),
     )
     site_facts = valid_site_facts_queryset().filter(plant_id=OuterRef("pk"))
-    corrected = _facts_from_a_later_typed_start().filter(plant_id=OuterRef("pk"))
+    too_late = facts_that_begin_too_late(learning_from).filter(plant_id=OuterRef("pk"))
+    # Learning from a day whose settled production is not even asked for would not wait for it.
+    not_asked_for = begun_later(learning_from).filter(plant_id=OuterRef("pk"))
     latest_revision = (
         PlantMethodFacts.objects.filter(plant_id=OuterRef("pk"))
         .order_by("-revision")
@@ -488,7 +515,7 @@ def _facts_candidates(now: datetime) -> list[_FactsCandidate]:
             approved_at_current_revision("region__"),
             layout_filters().computable,
             Exists(held_run),
-            ~Exists(site_facts) | Exists(corrected),
+            ~Exists(site_facts) | Q(Exists(too_late), ~Exists(not_asked_for)),
             region__timezone__in=QUALIFIED_ZONES,
             current_configuration__region_revision=F("region__revision"),
         )
@@ -547,17 +574,17 @@ def reassess_system_facts(
     )
 
 
-def _record_corrected_start(
+def _record_earlier_start(
     plant: Plant, facts: PlantMethodFacts, revision: int, today: date, at: datetime
 ) -> PlantMethodFacts | None:
     history_from = _initial_history_from(plant, today)
     if (
         history_from is None
         or history_from >= facts.history_from
-        or not _facts_from_a_later_typed_start().filter(pk=facts.pk).exists()
+        or not facts_that_begin_too_late(learning_start()).filter(pk=facts.pk).exists()
     ):
         return None
-    return PlantMethodFacts.objects.create(
+    earlier = PlantMethodFacts.objects.create(
         plant=plant,
         site_location_change_id=facts.site_location_change_id,
         revision=revision,
@@ -569,6 +596,9 @@ def _record_corrected_start(
         origin=MethodFactsOrigin.SYSTEM,
         source_run_id=active_facts_source(facts, at),
     )
+    # Past days wait for its weather from now on.
+    admit_plant(plant, at, nowait=True)
+    return earlier
 
 
 def _record_candidate_facts(candidate: _FactsCandidate, now: datetime) -> PlantMethodFacts | None:
@@ -597,7 +627,7 @@ def _record_candidate_facts(candidate: _FactsCandidate, now: datetime) -> PlantM
             today = local_day(recorded_at, region.timezone)
             proposal = proposed_facts(plant, today, as_of=recorded_at, mode=candidate.mode)
             if proposal.current_facts is not None:
-                return _record_corrected_start(
+                return _record_earlier_start(
                     plant, proposal.current_facts, revision + 1, today, recorded_at
                 )
             if (

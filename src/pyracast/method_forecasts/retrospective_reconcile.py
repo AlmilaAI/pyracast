@@ -41,6 +41,7 @@ from .models import (
     UnitOutcome,
     UnitStatus,
 )
+from .renewal_inputs import waiting_for_earlier_weather
 from .retrospective_freshness import (
     Slot,
     SlotAssessment,
@@ -206,14 +207,12 @@ def failed_replacements(plant: Plant, now: datetime, issue_ids: set[int]) -> set
     active = RetrospectiveUnit.objects.filter(
         request__plant=plant, replacement_key=OuterRef("replacement_key")
     ).exclude(status=UnitStatus.DONE)
-    rows = (
-        retrospective.refused_units(plant)
-        .exclude(Exists(active))
-        .filter(replaces_issue_id__in=issue_ids)
-        .exclude(replacement_key="")
-        .values_list("replacement_key", "replaces_issue_id")
-    )
-    refused = {key: pk for key, pk in rows if pk is not None}
+    found = retrospective.refusals(plant, now, Q(~Exists(active), replaces_issue_id__in=issue_ids))
+    refused = {
+        row.replacement_key: row.replaces_issue_id
+        for row, again in found.items()
+        if now < again and row.replaces_issue_id is not None
+    }
     if not refused or (inputs := retrospective.latest_inputs(plant, now, automatic=True)) is None:
         return set()
     default, capacity = inputs
@@ -234,18 +233,15 @@ def _replacement_work(
         for a in classify_slots(plant, facts, capacity, slots, now)
         if a.state in (SlotState.STALE, SlotState.INVALID_EVIDENCE)
     ]
-    refused = set(
-        retrospective.refused_units(plant)
-        .filter(replacement_key__in=[a.replacement_key for a in candidates])
-        .exclude(replacement_key="")
-        .values_list("replacement_key", flat=True)
-    )
+    keys = Q(replacement_key__in=[a.replacement_key for a in candidates])
+    found = retrospective.refusals(plant, now, keys)
+    refused = {row.replacement_key for row, again in found.items() if now < again}
     return tuple(a for a in candidates if a.replacement_key not in refused)
 
 
 def _records_have_rested(estimates: Iterable[SlotAssessment], now: datetime) -> bool:
     corrections = [item.corrected_at for item in estimates if item.corrected_at is not None]
-    return now - max(corrections, default=now - RECORDS_REST) >= RECORDS_REST
+    return all(now - at >= RECORDS_REST for at in corrections)
 
 
 def _next_work(
@@ -288,7 +284,10 @@ def _plan(plant: Plant, now: datetime, is_quiet: QuietCheck) -> None:
     if not method_serves_rows(rows, configuration.measurement_basis):
         return
     planned = _next_work(plant, default_facts, capacity, now)
-    if planned is None or not is_quiet(max(now, timezone.now())):
+    # Nothing renews a forecast again for weather that came after it.
+    if planned is None or waiting_for_earlier_weather((plant.pk,), now):
+        return
+    if not is_quiet(max(now, timezone.now())):
         return
     work = planned.assessments
     zone = ZoneInfo(plant.region.timezone)

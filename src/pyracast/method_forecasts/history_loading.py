@@ -14,10 +14,6 @@ from pyracast.metering.collection_models import CollectionState, MeterRequiremen
 from pyracast.metering.market_priority import covered_by_settlement
 from pyracast.metering.models import EpiasCollectionJob, EpiasJobStatus
 from pyracast.method_forecasts.models import RequestStatus, RetrospectiveUnit, UnitOutcome
-from pyracast.method_forecasts.retrospective import (
-    FIRST_DAY_WITH_WEATHER,
-    PRODUCTION_DAYS_NEEDED,
-)
 from pyracast.method_forecasts.weather_feeds import current_point_feeds
 from pyracast.method_forecasts.weather_history_progress import history_budget
 from pyracast.plants.models import (
@@ -28,6 +24,7 @@ from pyracast.plants.models import (
     PlantMethodFacts,
     active_plant,
 )
+from pyracast.plants.past_start import PRODUCTION_DAYS_NEEDED, first_past_day
 from pyracast.regions.models import RegionStatus
 
 # Loading comes in bursts: the slower of the day's and the last hours' pace gives the day.
@@ -174,6 +171,7 @@ def _days_missing(now: datetime, plants: Collection[int]) -> dict[int, int]:
         .distinct("plant_id")
         .values_list("plant_id", "history_from")
     )
+    earliest = first_past_day()
     shown = {
         plant: (live, past)
         for plant, live, past in MethodIssue.objects.filter(
@@ -184,7 +182,9 @@ def _days_missing(now: datetime, plants: Collection[int]) -> dict[int, int]:
         .annotate(
             live=Min("target_date", filter=Q(origin=MethodIssueOrigin.LIVE)),
             past=Count(
-                "target_date", filter=Q(origin=MethodIssueOrigin.RETROSPECTIVE), distinct=True
+                "target_date",
+                filter=Q(origin=MethodIssueOrigin.RETROSPECTIVE, target_date__gte=earliest),
+                distinct=True,
             ),
         )
         .values_list("plant_id", "live", "past")
@@ -192,7 +192,7 @@ def _days_missing(now: datetime, plants: Collection[int]) -> dict[int, int]:
     missing = {}
     for plant, start in starts.items():
         live, past = shown.get(plant, (None, 0))
-        first = max(FIRST_DAY_WITH_WEATHER, start + HISTORY_NEEDED)
+        first = max(earliest, start + HISTORY_NEEDED)
         days = ((live or now.date()) - first).days - past
         if days > 0:
             missing[plant] = days

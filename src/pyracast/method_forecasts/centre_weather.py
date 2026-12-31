@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from functools import cached_property
 from hashlib import sha256
-from typing import Any, Required, TypedDict
+from typing import Any, Required, TypedDict, cast
 
 import numpy as np
 
@@ -64,7 +64,15 @@ class RecordedRuns:
         return [run for run in self._runs if run.source == source]
 
 
-def pins_of(readings: Iterable[SourceReading], day: date) -> dict[str, object]:
+def _publication(run: CentreRun) -> dict[str, object]:
+    """An archived run counts from the time that a live one takes and says when it was written."""
+    assumed = {"written_at": run.layout["written_at"]} if "written_at" in run.layout else {}
+    return {"published_at": cast(datetime, run.published_at).isoformat()} | assumed
+
+
+def pins_of(
+    readings: Iterable[SourceReading], day: date, *, with_publication: bool = False
+) -> dict[str, object]:
     """The runs that an issue for the day records."""
     held = sorted((run for reading in readings for run in reading.runs), key=lambda run: run.pk)
     lines = "".join(f"{run.pk}:{run.sha256}\n" for run in held)
@@ -78,6 +86,7 @@ def pins_of(readings: Iterable[SourceReading], day: date) -> dict[str, object]:
                 "road": run.road,
                 "sha256": run.sha256,
             }
+            | (_publication(run) if with_publication else {})
             for run in held
             if run.day == day
         },
@@ -297,6 +306,7 @@ def _attach_warm_target_refresh(
     place: Point,
     include_bid: bool,
     include_today: bool,
+    published_before: datetime | None,
     missing: set[date] | None,
 ) -> None:
     def refresh() -> CentreRun | None:
@@ -307,6 +317,7 @@ def _attach_warm_target_refresh(
             place,
             include_bid=include_bid,
             include_today=include_today,
+            published_before=published_before,
             missing=missing,
         )
         _replace_day_run(runs, day, winner)
@@ -320,6 +331,7 @@ class SourceOptions(TypedDict, total=False):
     recorded: RecordedRuns | None
     include_bid: bool
     include_today: bool
+    published_before: datetime | None
     missing: set[date] | None
 
 
@@ -333,6 +345,7 @@ def read_source(
     recorded: RecordedRuns | None = None,
     include_bid: bool = False,
     include_today: bool = False,
+    published_before: datetime | None = None,
     missing: set[date] | None = None,
     earlier: RunsBefore | None = None,
 ) -> SourceReading:
@@ -351,6 +364,7 @@ def read_source(
         known_at,
         include_bid=include_bid,
         include_today=include_today,
+        published_before=published_before,
         place=place,
         missing=missing,
         shared=shared,
@@ -374,6 +388,7 @@ def read_source(
             place=place,
             include_bid=include_bid,
             include_today=include_today,
+            published_before=published_before,
             missing=missing,
         )
     return _ChosenReading(runs, site)

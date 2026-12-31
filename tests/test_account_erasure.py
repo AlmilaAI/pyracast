@@ -163,6 +163,7 @@ KEPT = {
     "plants.ProductionImportJob.actor": HISTORY,
     "plants.ProductionImport.imported_by": HISTORY,
     "plants.ProductionObservation.recorded_by": HISTORY,
+    "plants.PastDaysStart.recorded_by": HISTORY,
     "plants.FiledPlanConfirmation.recorded_by": HISTORY,
     "plants.PlantProductionPlan.recorded_by": HISTORY,
     "plants.PlantProductionPlanHour.cost_recorded_by": HISTORY,

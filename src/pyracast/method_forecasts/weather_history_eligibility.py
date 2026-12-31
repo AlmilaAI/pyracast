@@ -35,6 +35,7 @@ from pyracast.plants.models import (
     PlantSubmission,
 )
 from pyracast.plants.observations import manual_observation_scope, observation_heads
+from pyracast.plants.past_start import back_to_learning
 from pyracast.regions.models import Region
 from pyracast.update_clock import qualified_zone
 
@@ -111,7 +112,7 @@ def history_capacity(
 
 def initial_history_start(plant: Plant, now: datetime, zone: ZoneInfo) -> date:
     approved = max(plant.region.approved_at or now, plant.created_at)
-    return approved.astimezone(zone).date() - ANNUAL_WINDOW
+    return back_to_learning(approved.astimezone(zone).date() - ANNUAL_WINDOW)
 
 
 def history_site(

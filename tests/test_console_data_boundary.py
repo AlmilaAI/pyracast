@@ -148,6 +148,7 @@ PAGES = (
     ("workspace_weather_grid", (), 200),
     ("workspace_weather_grid_change", ("change_id",), 200),
     ("workspace_settings", (), 200),
+    ("workspace_past_days", (), 200),
     ("workspace_deletion_records", (), 200),
     ("workspace_weather_runs", (), 200),
     ("workspace_weather_withdraw", ("run_id",), 200),
