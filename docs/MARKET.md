@@ -109,7 +109,7 @@ Distribution pooling and exemptions began 1 Nov 2026, others 1 Jan. Groups give 
 - Short pays max(V, PTF, SMF) × (1+k); at the day-ahead cap, cap × 1.05 × (1+k).
 - Surplus earns min(PTF, SMF) × (1−l); below V it pays B₀ × (1+l).
 
-Plain [IMB27] is unused. Cite [EPDK's 5 December 2026 text](https://www.epdk.gov.tr/Detay/DownloadDocument?id=LJSDjh5r4hM%3D), not mevzuat.gov.tr. Mark “kesinleşmedi”: short with PTF and SMF below V, PTF at its cap, or SMF at its cap and PTF not higher; surplus with either below V. Unnamed step cap: day-ahead 60% likely, higher price's market 35%. Recheck 1 January (intraday cap 7,725?), 11 and 15 February.
+Plain [IMB27] is unused. Cite [EPDK's 5 December 2026 text](https://www.epdk.gov.tr/Detay/DownloadDocument?id=LJSDjh5r4hM%3D), not mevzuat.gov.tr. Recorded as final on 31 December; undo it in the console if the Gazette says otherwise. The rival differs only below V and at the caps. Unnamed step cap: day-ahead 60% likely, higher price's market 35%. Recheck 1 January (intraday cap 7,725?), 11 and 15 February.
 
 V = 100 (150 until 31 October 2026), B₀ = 100 TL/MWh. Short k/l 0.06/0.03, long 0.03/0.06, balanced 0.03/0.03. Offer limits by delivery day, TL/MWh [CAP]. Floor 0. Ceiling: PTF 7,500, balancing offers 6,000 since 2027-01-01 [15201] (earlier: 4,500 from 2026-04-04; 3,400 from 2025-04-05; 3,000 from 2024-07-01). Balanced SMF equals final PTF [DUY] 109(1)(c), even above 6,000.
 
