@@ -96,6 +96,7 @@ from pyracast.method_forecasts.models import (
     MethodCheck,
     MethodSlotJob,
     RetrospectiveRequest,
+    SettledTermsMonth,
 )
 from pyracast.method_forecasts.operator import reconcile_method_facts
 from pyracast.method_forecasts.weather_extension_discovery import admit_extension_spans
@@ -224,6 +225,7 @@ FOREIGN_KEYS = {
     ("method_forecasts.RetrospectiveRequest", "facts"): ORDERED,
     ("method_forecasts.RetrospectiveRequest", "plant"): ORDERED,
     ("method_forecasts.RetrospectiveUnit", "request"): ORDERED,
+    ("method_forecasts.SettledTermsMonth", "plant"): ORDERED,
     ("notifications.DeliveryRecipient", "delivery"): ORDERED,
     ("notifications.NotificationDelivery", "method_issue"): ORDERED,
     ("notifications.NotificationDelivery", "method_issue_version"): ORDERED,
@@ -423,6 +425,7 @@ def test_every_purge_statement_keeps_the_stated_references_consistent(
     unit = retrospective.units.create(target_date=NOW.date(), slot_at=previous, available_at=NOW)
     job = pending_slot(plant, NOW)
     KeptPast.objects.create(plant=plant, target_date=NOW.date(), members=b"members", due_at=NOW)
+    SettledTermsMonth.objects.create(plant=plant, month=NOW.date().replace(day=1))
     check = MethodCheck.objects.create(
         job=job,
         check_at=NOW,
@@ -498,6 +501,7 @@ def test_every_purge_statement_keeps_the_stated_references_consistent(
     assert not MethodIssue.objects.filter(pk__in=(today.pk, tomorrow.pk)).exists()
     assert not NotificationDelivery.objects.filter(pk=delivery_id).exists()
     assert not KeptPast.objects.filter(plant_id=plant.pk).exists()
+    assert not SettledTermsMonth.objects.filter(plant_id=plant.pk).exists()
     assert not PriceStopSetting.objects.filter(plant_id=plant.pk).exists()
     assert not MethodCheck.objects.filter(pk=check.pk).exists()
     assert not MethodSlotJob.objects.filter(pk=job.pk).exists()

@@ -33,6 +33,7 @@ DAY = timedelta(days=1)
 HOUR = timedelta(hours=1)
 MORNING = datetime(2026, 11, 28, 5, 40, tzinfo=UTC)
 BASE_DAY = date(2026, 11, 28)
+NO_CLOCK = {"applied": None, "mapping": None, "days": None}
 
 
 def _reference_pins(inputs: Any, capacity_id: int) -> dict[str, Any]:
@@ -48,7 +49,10 @@ def _reference_pins(inputs: Any, capacity_id: int) -> dict[str, Any]:
         "capacity_id": capacity_id,
         "meter_sha256": data.get("meter_sha256"),
         "age_hours_sha256": data.get("age_hours_sha256"),
-        "provisional_clock": {"applied": clock.get("applied") if isinstance(clock, dict) else None},
+        "provisional_clock": {
+            key: clock.get(key) if isinstance(clock, dict) else None
+            for key in ("applied", "mapping", "days")
+        },
     }
 
 
@@ -180,6 +184,8 @@ def _full_inputs(tag: str, *, meter_value: int, corrected: bool = True) -> dict[
         "age_hours_sha256": f"{tag}-age",
         "provisional_clock": {
             "applied": [["2026-11-20T05:00:00+00:00", "2026-11-20T06:00:00+00:00", meter_value]],
+            "mapping": {"weights": [0.1, meter_value]},
+            "days": {"2026-11-20": "settled_terms"},
             "support": {"should_not_leak": True},
         },
         "weather_ids": [1001, 1002, 1003],
@@ -573,7 +579,11 @@ def test_newest_shown_issues_matches_reference_across_versions_nulls_filters_and
     # Extra unprojected keys never leak out of inputs.
     assert "weather_ids" not in with_morning[(plant_a.pk, days[0])].inputs
     assert set(with_morning[(plant_a.pk, days[0])].inputs["centre_runs"]) == {"target"}
-    assert set(with_morning[(plant_a.pk, days[0])].inputs["provisional_clock"]) == {"applied"}
+    assert set(with_morning[(plant_a.pk, days[0])].inputs["provisional_clock"]) == {
+        "applied",
+        "mapping",
+        "days",
+    }
 
     # Versioned day 1: meter_state from issue (20), pins and capacity from v2 (22, cap_a2).
     d1 = with_morning[(plant_a.pk, days[1])]
@@ -594,7 +604,7 @@ def test_newest_shown_issues_matches_reference_across_versions_nulls_filters_and
     assert d2.inputs["incident_revision_ids"] is None
     assert d2.inputs["meter_sha256"] is None
     assert d2.inputs["age_hours_sha256"] is None
-    assert d2.inputs["provisional_clock"] == {"applied": None}
+    assert d2.inputs["provisional_clock"] == NO_CLOCK
 
     # Falsy empty containers on day 7 preserved verbatim.
     d7 = with_morning[(plant_a.pk, days[7])]
@@ -606,7 +616,7 @@ def test_newest_shown_issues_matches_reference_across_versions_nulls_filters_and
     assert d7.inputs["incident_revision_ids"] == []
     assert d7.inputs["meter_sha256"] == ""
     assert d7.inputs["age_hours_sha256"] == ""
-    assert d7.inputs["provisional_clock"] == {"applied": []}
+    assert d7.inputs["provisional_clock"] == NO_CLOCK | {"applied": []}
 
     # Day 8 winner is d8-winner (82); day 9 excluded with morning, included without morning.
     assert with_morning[(plant_a.pk, days[8])].inputs["meter_sha256"] == "d8-winner-meter"
@@ -690,14 +700,14 @@ def test_newest_shown_issues_handles_non_object_root_inputs_and_preserves_night_
         assert unversioned.inputs["meter_state"] is None
         assert unversioned.inputs["target_runs"] is None
         assert unversioned.inputs["centre_runs"] == {"target": None}
-        assert unversioned.inputs["provisional_clock"] == {"applied": None}
+        assert unversioned.inputs["provisional_clock"] == NO_CLOCK
         assert unversioned.inputs["capacity_id"] == cap_a0.pk
 
         malformed_ver = shown_all[(plant_a.pk, days[base_offset + index])]
         assert malformed_ver.inputs["meter_state"] == {"2026-11-26": 200 + index}
         assert malformed_ver.inputs["target_runs"] is None
         assert malformed_ver.inputs["centre_runs"] == {"target": None}
-        assert malformed_ver.inputs["provisional_clock"] == {"applied": None}
+        assert malformed_ver.inputs["provisional_clock"] == NO_CLOCK
         assert malformed_ver.inputs["capacity_id"] == cap_a1.pk
 
     mixed = shown_all[(plant_a.pk, mixed_day)]
