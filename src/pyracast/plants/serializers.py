@@ -1517,7 +1517,7 @@ class PlantForecastOutput(SelectedForecastEnvelope):
     day_outages = DayOutageOutput(many=True, default=list)
     price_awaited = serializers.BooleanField(
         default=False,
-        help_text="Final prices may still zero hours in which the plant is known to stand.",
+        help_text="Final prices, by which the system enters low-price stops, are still to come.",
     )
     zero_price_hours = serializers.ListField(
         child=serializers.DateTimeField(),

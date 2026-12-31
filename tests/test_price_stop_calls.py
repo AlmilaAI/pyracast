@@ -63,7 +63,7 @@ def clock(monkeypatch: pytest.MonkeyPatch) -> Clock:
 @pytest.fixture(autouse=True)
 def fresh_process(monkeypatch: pytest.MonkeyPatch) -> Callable[[], None]:
     def restart() -> None:
-        monkeypatch.setattr(price_stop_runtime, "_settled", {})
+        monkeypatch.setattr(price_stop_runtime, "_tried", {})
         monkeypatch.setattr(price_stop_runtime, "_failed", Deferrals(BACK_OFF))
 
     restart()

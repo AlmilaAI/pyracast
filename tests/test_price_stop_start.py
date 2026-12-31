@@ -1,11 +1,14 @@
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Iterator
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 from dataclasses import replace
 from datetime import date, datetime
+from threading import Event
 from typing import Any
 
 import pytest
-from django.db import connections
+from django.db import connection, connections, transaction
+from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 
 from pyracast.accounts.authorization import Member
@@ -25,6 +28,7 @@ from pyracast.method_forecasts.price_stop_limits import days_with_limit
 from pyracast.method_forecasts.price_stop_past import enter_past_price_stops
 from pyracast.method_forecasts.price_stop_runtime import enter_price_stops, price_awaited
 from pyracast.method_forecasts.price_stops import price_stop_calls
+from pyracast.method_forecasts.runtime import lock_plant_for_forecast
 from pyracast.plants.capacity import capacity_rows, latest_capacity
 from pyracast.plants.models import Plant, RegimeOrigin
 from pyracast.plants.regime import RegimeRow, record_regime
@@ -40,6 +44,7 @@ pytestmark = [pytest.mark.django_db(transaction=True), pytest.mark.usefixtures("
 NEW_YEAR = datetime(2027, 1, 1, tzinfo=TIMEZONE)
 FIRST = (NEW_YEAR - MONDAY).days
 EVENING = NEW_YEAR - 5 * HOUR
+MINUTE = HOUR / 60
 CHEAP = range(10, 14)
 
 type Clock = Callable[[datetime], None]
@@ -47,8 +52,9 @@ type Clock = Callable[[datetime], None]
 
 @pytest.fixture
 def clock(monkeypatch: pytest.MonkeyPatch) -> Clock:
+    monkeypatch.setattr(price_stop_runtime, "_tried", {})
+    monkeypatch.setattr(price_stop_past, "_settled", {})
     for module in (price_stop_runtime, price_stop_past):
-        monkeypatch.setattr(module, "_settled", {})
         monkeypatch.setattr(module, "_failed", Deferrals(BACK_OFF))
     return lambda moment: monkeypatch.setattr(timezone, "now", lambda: moment)
 
@@ -160,7 +166,7 @@ def test_a_plant_whose_fixed_pay_ends_is_called_from_its_first_market_day(clock:
     step(clock, EVENING)
     assert stops(plant) == [(10, 13), (15, 16)]
     assert reasons(plant) == [("starting limit", 100)] * 2
-    price_stop_runtime._settled.clear()
+    price_stop_runtime._tried.clear()
     step(clock, EVENING + HOUR)
     assert IncidentRevision.objects.count() == 2
 
@@ -351,7 +357,9 @@ def test_only_a_break_in_market_pay_empties_what_the_plant_did(
 def test_a_price_corrected_while_the_stop_is_written_is_applied_in_the_next_cycle(
     clock: Clock, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    _, plant = site("corrected")
+    """Also with more plants waiting than a cycle takes."""
+    monkeypatch.setattr(price_stop_runtime, "PLANTS_PER_CYCLE", 1)
+    plant, *waiting = [site(label)[1] for label in ("corrected", "second", "third")]
     prices(FIRST, EVENING, 1, **day_prices())
 
     def correct() -> None:
@@ -369,11 +377,97 @@ def test_a_price_corrected_while_the_stop_is_written_is_applied_in_the_next_cycl
         writing.setattr(price_stop_runtime, "settle_price_calls", corrected_meanwhile)
         step(clock, EVENING)
     assert stops(plant) == [(10, 14)]
-    step(clock, EVENING + HOUR / 60)
+    step(clock, EVENING + MINUTE)
     assert stops(plant) == [(10, 13)]
+    for cycle in (2, 3):
+        step(clock, EVENING + cycle * MINUTE)
+    assert [stops(row) for row in waiting] == [[(10, 13)]] * 2
 
 
-def test_prices_are_awaited_before_the_first_stop_too(
+def test_a_stop_that_the_pay_ended_goes_in_the_first_cycle_after_a_restart(
+    clock: Clock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(price_stop_runtime, "PLANTS_PER_CYCLE", 1)
+    stay = [site(label)[1] for label in ("first", "second")]
+    system, leaves = site("leaves")
+    prices(FIRST, EVENING, 1, **day_prices())
+    for cycle in range(3):
+        step(clock, EVENING + cycle * MINUTE)
+    assert [stops(plant) for plant in (*stay, leaves)] == [[(10, 14)]] * 3
+
+    pays(system, leaves, (date(2027, 1, 1), "yekdem"))
+    price_stop_runtime._tried.clear()
+    step(clock, EVENING + 3 * MINUTE)
+    assert [stops(plant) for plant in (*stay, leaves)] == [[(10, 14)], [(10, 14)], []]
+
+
+@contextmanager
+def held_by_another_worker(plants: Iterable[Plant]) -> Iterator[None]:
+    taken, done = Event(), Event()
+
+    def hold() -> None:
+        try:
+            with transaction.atomic():
+                rows = Plant.objects.select_for_update().filter(pk__in=[row.pk for row in plants])
+                assert rows.count() == len(list(rows))
+                taken.set()
+                assert done.wait(60)
+        finally:
+            connections.close_all()
+
+    with ThreadPoolExecutor(1) as pool:
+        holding = pool.submit(hold)
+        try:
+            assert taken.wait(30)
+            yield
+        finally:
+            done.set()
+            holding.result(timeout=30)
+
+
+def test_plants_that_another_worker_holds_do_not_hold_up_the_others(clock: Clock) -> None:
+    held = [site(f"held-{n}")[1] for n in range(price_stop_runtime.PLANTS_PER_CYCLE)]
+    _, free = site("free")
+    prices(FIRST, EVENING, 1, **day_prices())
+    with held_by_another_worker(held):
+        step(clock, EVENING)
+        assert not PlantIncident.objects.exists()
+        step(clock, EVENING + MINUTE)
+        assert stops(free) == [(10, 14)]
+    step(clock, EVENING + 2 * MINUTE)
+    assert [stops(plant) for plant in held] == [[(10, 14)]] * len(held)
+
+
+def test_a_plant_that_no_price_stops_costs_nothing(
+    clock: Clock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    site("fixed", "yekdem")
+    _, called = site("called")
+    prices(FIRST, EVENING, 1, **day_prices())
+    step(clock, EVENING)
+    assert stops(called) == [(10, 14)]
+    locked: list[int] = []
+
+    def noted(tenant: int, region: int, plant: int, *, nowait: bool = False) -> Plant | None:
+        locked.append(plant)
+        return lock_plant_for_forecast(tenant, region, plant, nowait=nowait)
+
+    monkeypatch.setattr(price_stop_runtime, "lock_plant_for_forecast", noted)
+
+    def queries_after_a_restart() -> int:
+        price_stop_runtime._tried.clear()
+        with CaptureQueriesContext(connection) as queries:
+            step(clock, EVENING + MINUTE)
+        return len(queries)
+
+    before = queries_after_a_restart()
+    for label in ("second", "third"):
+        site(label, "yekdem")
+    assert queries_after_a_restart() == before
+    assert locked == [called.pk] * 2
+
+
+def test_prices_are_awaited_wherever_the_market_pays_tomorrow(
     clock: Clock, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     leaving, fixed, battery = site("leaving"), site("fixed", "yekdem"), site("battery")
@@ -388,13 +482,16 @@ def test_prices_are_awaited_before_the_first_stop_too(
         when = (NEW_YEAR + day * DAY).date()
         return [price_awaited(plant.pk, when, morning) for _, plant in (leaving, fixed, battery)]
 
-    assert awaited(-1) == [False, False, False]
-    assert awaited(0) == [True, False, False]
-    # On the first of January it ran at such a price, so none zeroes its hours of the fourth.
+    assert awaited(-1) == [False, False, True]
+    assert awaited(0) == [True, False, True]
+    # No matter what it did at such prices, and without reading it.
     prices(FIRST, NEW_YEAR - 10 * HOUR, 1, **day_prices())
     output(clock, leaving, 0, "5")
-    assert awaited(3) == [False, False, False]
-    assert not PlantIncident.objects.exists()
+    with CaptureQueriesContext(connection) as queries:
+        assert awaited(3) == [True, False, True]
+    assert not [query for query in queries if "observation" in query["sql"]]
+    switched_off(monkeypatch, *leaving)
+    assert awaited(3) == [False, False, True]
 
 
 def test_a_stop_of_the_first_rule_stands_under_the_next_one(
@@ -423,9 +520,9 @@ def test_a_stop_of_the_first_rule_stands_under_the_next_one(
     assert set(first.snapshot[PRICE_CALL]) == {"rule", "limit", "pay", "prices"}
     assert price_calls_of([row])[row.pk].basis == "learned limit"
 
-    price_stop_runtime._settled.clear()
+    price_stop_runtime._tried.clear()
     step(clock, EVENING + HOUR)
-    assert plant.pk in price_stop_runtime._settled
+    assert price_stop_runtime._tried[plant.pk].facts
     assert IncidentRevision.objects.get() == first
 
     # A change of its facts is told by the present rule.
@@ -433,26 +530,3 @@ def test_a_stop_of_the_first_rule_stands_under_the_next_one(
     step(clock, EVENING + 2 * HOUR)
     newest = IncidentRevision.objects.get(incident=row, revision=2).snapshot[PRICE_CALL]
     assert (newest["rule"], newest["basis"]) == ("price-stops-2", "learned limit")
-
-
-def test_plants_that_may_be_called_come_first_and_leave_the_others_their_turn(
-    clock: Clock, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setattr(price_stop_runtime, "PLANTS_PER_CYCLE", 1)
-    for label in ("first", "second"):
-        site(label, "yekdem")
-    _, stays = site("stays")
-    system, leaves = site("leaves")
-    prices(FIRST, EVENING - 5 * HOUR, 1, **day_prices())
-    again = price_stop_runtime.LOOK_AGAIN
-    begin = EVENING - 4 * HOUR
-    step(clock, begin)
-    assert (stops(stays), stops(leaves)) == ([(10, 14)], [])
-    step(clock, begin + again)
-    assert stops(leaves) == [(10, 14)]
-
-    # From here on the one that stays is due in every cycle, to be looked at again.
-    pays(system, leaves, (date(2027, 1, 1), "yekdem"))
-    for cycle in range(2, 6):
-        step(clock, begin + cycle * again)
-    assert (stops(stays), stops(leaves)) == ([(10, 14)], [])

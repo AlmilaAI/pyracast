@@ -23,13 +23,13 @@ system enters tomorrow's stop as a planned outage once the final prices are out.
    - **Starting:** else `STARTING_LIMIT`, from the first market day and without readings. A last
      day at such prices on which the plant ran ends it until it stands again. Days before
      `STARTS_ON` have none and keep their stops and forecasts.
-2. If the facts moved by the time the plant is locked, the next cycle decides anew.
-   `settle_price_calls` keeps one planned `price` record for each run of hours and revises,
-   cancels or adds records on any change.
+2. The oldest try comes first; if the facts moved meanwhile, the next cycle decides anew. Stops
+   whose pay or switch ended go at once. `settle_price_calls` keeps one planned `price` record for
+   each run of hours.
 3. The records reach figures, mails, workbooks and scores like a person's planned stop. No round
    is recalculated for them: the zeros are laid over at read time, so the plan-hour figure holds
    only records made before the plan deadline.
-4. The Forecast shows `price_awaited` while the prices of tomorrow may still zero hours.
+4. The Forecast shows `price_awaited` where the market pays tomorrow, until its prices are stored.
 5. **Past days** (`price_stop_past.py`; `PYRACAST_PRICE_STOP_PAST` empty, `measured` or `all`):
    each night, and before a plant's first forecast, days without a live round get the stops the
    rule would have told (planned, `stated_at` the afternoon before) unless their prices came after
