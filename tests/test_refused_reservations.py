@@ -65,7 +65,7 @@ def test_a_refused_kept_past_leaves_the_place_free_and_is_not_offered_again(
     assert not list(ranked_background_candidates(LIVE_WORK_DUE, Resource.COMPUTATION))
 
 
-def test_a_claim_that_fails_gives_its_reservation_back(morning: Morning) -> None:
+def test_a_claim_that_fails_keeps_its_reservation_as_a_rest(morning: Morning) -> None:
     row = _reserved_past(morning)
 
     def fail(*_: object, **__: object) -> bool:
@@ -74,7 +74,7 @@ def test_a_claim_that_fails_gives_its_reservation_back(morning: Morning) -> None
     morning.monkeypatch.setattr(past_delivery, "may_claim_background", fail)
     past_delivery.deliver_past(row.pk)
     row.refresh_from_db()
-    assert row.dispatched_at is None
+    assert row.dispatched_at == BEFORE_LIVE_WORK
 
 
 def test_a_refused_claim_keeps_a_reservation_made_anew(morning: Morning) -> None:

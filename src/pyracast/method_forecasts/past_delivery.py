@@ -48,20 +48,18 @@ def _claim(pk: int, now: datetime) -> KeptPast | None:
 
 
 def _claim_or_give_back(pk: int, now: datetime) -> KeptPast | None:
-    """A reservation without a lease keeps the computing place from every kind of work."""
+    """A reservation without a lease keeps the computing place from every kind of work. After an
+    error it stays, so that a claim that keeps failing is not sent again at once."""
     with storage():
         reserved = KeptPast.objects.filter(pk=pk).values_list("dispatched_at", flat=True).first()
-    claimed = None
-    try:
-        claimed = _claim(pk, now)
-    finally:
-        if claimed is None:
-            with storage():
-                KeptPast.objects.filter(
-                    Q(lease_expires_at__isnull=True) | Q(lease_expires_at__lte=now),
-                    pk=pk,
-                    dispatched_at=reserved,
-                ).update(dispatched_at=None)
+    claimed = _claim(pk, now)
+    if claimed is None:
+        with storage():
+            KeptPast.objects.filter(
+                Q(lease_expires_at__isnull=True) | Q(lease_expires_at__lte=now),
+                pk=pk,
+                dispatched_at=reserved,
+            ).update(dispatched_at=None)
     return claimed
 
 
