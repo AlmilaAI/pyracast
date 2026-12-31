@@ -2,6 +2,7 @@
 
 import json
 import struct
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from email.utils import format_datetime
@@ -117,15 +118,18 @@ class EcmwfFiles:
     stream: str = "oper"
     first_longitude: float = 180
     light: float = 1
+    warmer: float = 0
     missing_step: int | None = None
     written_as: datetime | None = None
+    # What becomes of each index and each message, by the name of its file.
+    spoilt: Callable[[str, bytes], bytes] = lambda _name, body: body
     requests: list[httpx.Request] = field(default_factory=list)
 
     def _values(self, param: str, step: int) -> Field:
         longitudes = (self.first_longitude + np.arange(1440) * 0.25 + 180) % 360 - 180
         latitude, longitude = LATITUDES[:, None], longitudes[None, :]
         if param == "2t":
-            return temperature(latitude, longitude, step) + 273.15
+            return temperature(latitude, longitude, step) + 273.15 + self.warmer
         if param == "ssrd":
             hours = STEP_HOURS[self.run.source]
             means = [mean_light(self.run, at) for at in range(0, step + 1, hours)]
@@ -152,12 +156,12 @@ class EcmwfFiles:
             places[offset] = param
             offset += length
         if name.endswith(".index"):
-            held = whole("\n".join(lines).encode())
+            held = whole(self.spoilt(name, "\n".join(lines).encode()))
         else:
             start = int(request.headers["Range"].removeprefix("bytes=").partition("-")[0])
             param, values = places[start], self._values(places[start], step)
             body = message(param, self.written_as or at, step, values, self.first_longitude)
-            held = StoredObject(offset, ((start, body),))
+            held = StoredObject(offset, ((start, self.spoilt(name, body)),))
         response = part_of(held, request)
         changed = self.changed - timedelta(minutes=LAST_STEP[source] - step)
         response.headers["Last-Modified"] = format_datetime(changed, usegmt=True)

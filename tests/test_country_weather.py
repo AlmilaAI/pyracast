@@ -125,16 +125,37 @@ def test_the_country_is_cut_from_the_centres_own_files(
         ({"missing_step": 84}, {"failure": NOT_READY}),
         ({"missing_step": 30}, {"failure": NOT_READY}),
         ({"written_as": JUNE - DAY}, {"failure": "invalid_provider_schema"}),
+        ({"warmer": 100}, {"failure": "invalid_provider_schema"}),
         ({"light": 2.2}, {"refused_light": (6, "bright_day")}),
         ({"light": 0.0}, {"refused_light": (27 * 79, "daylight_zero")}),
     ],
-    ids=["unfinished", "hole", "another_run", "too_bright", "dark"],
+    ids=["unfinished", "hole", "another_run", "too_warm", "too_bright", "dark"],
 )
 def test_a_run_that_is_unfinished_or_damaged_is_not_kept(
     monkeypatch: pytest.MonkeyPatch, change: dict[str, Any], answer: dict[str, Any]
 ) -> None:
     files = replace(EcmwfFiles(AIFS, CHANGED), **change)
     assert _read(files, monkeypatch) == answer
+
+
+@pytest.mark.parametrize(
+    ("ending", "spoil"),
+    [
+        (".index", lambda index: b"{" + index),
+        (".index", lambda index: index.replace(b'"2t"', b'"2d"')),
+        (".grib2", lambda message: message[:-4] + b"0000"),
+        (".grib2", lambda message: message[:16] + bytes(len(message) - 20) + b"7777"),
+    ],
+    ids=["broken_index", "field_not_listed", "cut_message", "unreadable_message"],
+)
+def test_a_spoilt_index_or_message_refuses_the_run(
+    monkeypatch: pytest.MonkeyPatch, ending: str, spoil: Callable[[bytes], bytes]
+) -> None:
+    def spoilt(name: str, body: bytes) -> bytes:
+        return spoil(body) if name.endswith(ending) else body
+
+    files = EcmwfFiles(AIFS, CHANGED, spoilt=spoilt)
+    assert _read(files, monkeypatch) == {"failure": "invalid_provider_schema"}
 
 
 def _answer(run: Run, light: float = 100) -> ReadRun:
