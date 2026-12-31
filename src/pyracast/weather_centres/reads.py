@@ -1020,6 +1020,7 @@ def _values(run: CentreRun) -> Values:
             bytes(resolved.content or b""),
             resolved.layout["shape"],
             resolved.layout["per_unit"],
+            said=resolved.sha256,
         )
 
 
@@ -1085,7 +1086,7 @@ def _decode_loaded_point(
     first_index, shape, scale = prepared
     try:
         with np.errstate(divide="ignore", invalid="ignore", over="ignore"):
-            values = unpacked(bytes(content or b""), shape, scale)
+            values = unpacked(bytes(content or b""), shape, scale, said=run.sha256)
     except LookupError, TypeError, ValueError, ArithmeticError:
         logger.warning("invalid_centre_values run=%s", run.pk)
         return _PointOutcome.UNREADABLE

@@ -1,7 +1,7 @@
 # Runs of the weather centres
 
 Collecting public ICON, ECMWF ensemble/cloud layers, Met Office, WeatherNext and live
-open-store IFS/AIFS/GFS runs used by [FORECAST_METHOD.md](../FORECAST_METHOD.md#versions).
+open-store IFS/AIFS/GFS runs for [FORECAST_METHOD.md](../FORECAST_METHOD.md#versions).
 
 ## Where
 
@@ -15,12 +15,11 @@ open-store IFS/AIFS/GFS runs used by [FORECAST_METHOD.md](../FORECAST_METHOD.md#
 ## How it works
 
 1. **Eligibility:** live public runs serve approved external plants with a computable target
-   (even during delivery pauses or history stops); one eligible plant suffices for a shared
-   point. Only the governing paid feed authorizes history. WeatherNext requires live demand
+   (even during delivery pauses or history stops); one suffices for a shared point. Only the governing paid feed authorizes history. WeatherNext requires live demand
    even on the free route.
 2. **Collection and decoding:** lost messages leave runs eligible; `state.py` persists retries,
    road waits and per-point refusals. `schedule.py` learns cadence from recent arrivals per
-   source and cycle; during the morning email window only runs needed by the daily mail start. Live runs precede history. Each decoder
+   source and cycle; in the morning email window only the mail's runs start. Live runs precede history. Each decoder
    runs in a lowest-priority subprocess with time and memory limits.
 3. **Storage and pinning:** runs belong to the day after `LAST_LOOK_UTC`. Cloud layers and
    WeatherNext append immutable parts for new points; `centre_weather.py` selects the newest
@@ -28,18 +27,19 @@ open-store IFS/AIFS/GFS runs used by [FORECAST_METHOD.md](../FORECAST_METHOD.md#
    and GFS runs store into [hosted weather](hosted-weather.md).
 4. **New locations (`point_history.py`):** a new location's retrospective past waits until
    cloud/WeatherNext history has values or recorded gaps and hosted history completes (a stalled
-   archive blocks no past for ever).
+   archive blocks no past).
 
 ## Must hold
 
 - **Intake validation:** cap each interval at top-of-atmosphere beam and compare daily energy
   against horizontal reference (ensemble darkness uses member mean); refused points leave gaps.
   Met Office's `light_is` distinguishes hourly means from instants (instants keep range
-  checks). Damaged rows affect only versions reading that source; slow reads fall back to
-  base.
+  checks). Slow reads fall back to base.
+- **Damaged rows:** a row whose numbers miss their digest costs one forecast its correction,
+  is deleted (`centre_run_damaged`) and read again.
 - **WeatherNext and hosted reserve:** try Google's public files first; verify units and
   embedded `init_time` before bulk reads (never rewrite `init_time` — it detects stale copies).
-  Runs written after their forecast day began leave gaps; those of the [archive](country-weather.md)
+  Runs written after their day began leave gaps; those of the [archive](country-weather.md)
   count from their usual arrival (`weathernext_arrival`). Hosted reserves lack embedded
   `init_time`, so metadata must match the requested run before and after fetch and shared
   points must differ from other runs that day.

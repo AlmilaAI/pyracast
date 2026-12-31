@@ -202,7 +202,9 @@ def test_a_failure_leaves_tomorrow_to_the_base_and_is_named(
     seeded: Seed, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     _, plant = seeded(20)
-    CentreRun.objects.filter(day=TODAY).update(content=b"damaged")
+    run = CentreRun.objects.get(source=Source.ENSEMBLE, day=TODAY)
+    run.layout["shape"][0] += 1
+    run.save()
 
     run_morning_schedule(plant, monkeypatch)
 

@@ -2,9 +2,10 @@ import logging
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import date, datetime, timedelta
+from functools import partial
 from typing import Any
 
-from django.db import OperationalError, connection
+from django.db import OperationalError, connection, transaction
 from django.utils import timezone
 
 from pyracast.background.failures import log_failure
@@ -46,6 +47,8 @@ from pyracast.shared_correction.version import (
     record_days,
 )
 from pyracast.solar import daylight_window, forecast_cutoff
+from pyracast.stored_data import DamagedStoredDataError
+from pyracast.weather_centres.state import drop_damaged_run
 
 from .assemble import HistoryCoverageRefusal, HistoryThresholds
 from .calculation import DUAL_AXIS, Calculation, recorded_calculation, shared_fit_applies
@@ -466,6 +469,8 @@ class _Issuance:
             plant_id=self.site.facts.plant_id,
             version=version,
         )
+        if isinstance(error, DamagedStoredDataError) and error.kind == "centre_run":
+            transaction.on_commit(partial(drop_damaged_run, error.identity), robust=True)
 
     def failed_rows(self, days: tuple[date, ...], error: Exception) -> list[MethodIssue]:
         self.log_failure(SERVED[0].version, error)

@@ -8,6 +8,7 @@ from threading import Barrier
 from typing import Any
 
 import httpx
+import numpy as np
 import pytest
 from django.conf import LazySettings
 from django.contrib.auth.models import User
@@ -46,6 +47,8 @@ from pyracast.shared_correction.centre_version import (
 from pyracast.shared_correction.correction_file import DamagedCorrectionFileError
 from pyracast.shared_correction.day_net import DayNet
 from pyracast.shared_correction.version import BaseDiagnostics
+from pyracast.stored_data import DamagedStoredDataError
+from pyracast.weather_centres import collection
 from pyracast.weather_centres.models import CentreRun
 from pyracast.weather_centres.point_history import missing_history_points
 from pyracast.weather_centres.runs import (
@@ -59,6 +62,7 @@ from pyracast.weather_centres.runs import (
     morning_run,
     weathernext_runs,
 )
+from pyracast.weather_centres.values import packed
 from tests.support import morning_history
 from tests.support.centre_weather import cloud_of, keep, weathernext_light
 from tests.support.clouded_morning import CENTRE_DAYS, SITE, clouded_plant, updated
@@ -681,15 +685,15 @@ def test_runs_that_cannot_be_read_in_time_leave_every_day_to_the_base(
     assert _rings(plant)
 
 
-def _unreadable(run: CentreRun) -> None:
-    run.content = b"damaged"
+def _of_another_shape(run: CentreRun) -> None:
+    run.layout["shape"][0] += 1
 
 
 def _of_another_country(run: CentreRun) -> None:
     run.layout["latitudes"]["first"] += 20
 
 
-@pytest.mark.parametrize("damage", [_unreadable, _of_another_country])
+@pytest.mark.parametrize("damage", [_of_another_shape, _of_another_country])
 def test_a_run_of_both_versions_that_cannot_answer_leaves_every_day_to_the_base(
     plant: Plant,
     monkeypatch: pytest.MonkeyPatch,
@@ -725,7 +729,9 @@ def test_a_failed_version_rings_until_the_day_has_a_forecast_without_one(
     plant: Plant, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     _keep_tomorrow(ensemble_run, evening_run, cloud_run)
-    CentreRun.objects.filter(day=TODAY).update(content=b"damaged")
+    run = CentreRun.objects.get(source=Source.ENSEMBLE, day=TODAY)
+    _of_another_shape(run)
+    run.save()
     run_morning_schedule(plant, monkeypatch)
 
     assert _rings(plant)
@@ -739,6 +745,60 @@ def test_a_failed_version_rings_until_the_day_has_a_forecast_without_one(
         del row.diagnostics["failed_versions"]
         row.save()
     assert not _rings(plant)
+
+
+def _other_numbers(row: CentreRun) -> bytes:
+    return packed(np.ones(row.layout["shape"]), 1)
+
+
+@pytest.mark.parametrize("damage", [lambda _: b"damaged", _other_numbers], ids=["torn", "other"])
+def test_a_damaged_run_of_the_past_is_not_used_and_is_read_again(
+    plant: Plant,
+    monkeypatch: pytest.MonkeyPatch,
+    pyracast_logs: pytest.LogCaptureFixture,
+    damage: Callable[[CentreRun], bytes],
+) -> None:
+    _keep_tomorrow(ensemble_run, evening_run, cloud_run)
+    run = ensemble_run(TODAY)
+    row = CentreRun.objects.get(source=run.source, starts_at=run.starts_at)
+    whole = CentreRun.objects.exclude(pk=row.pk).count()
+    CentreRun.objects.filter(pk=row.pk).update(content=damage(row))
+
+    run_morning_schedule(plant, monkeypatch)
+
+    issues = list(MethodIssue.objects.all())
+    failed = [issue for issue in issues if "failed_versions" in issue.diagnostics]
+    assert 0 < len(failed) < len(issues)
+    for issued in issues:
+        assert issued.inputs["calculation"]["corrected"] == (issued not in failed)
+        assert row.pk not in issued.inputs.get("centre_runs", {"ids": []})["ids"]
+    assert f"centre_run_damaged id={row.pk}" in pyracast_logs.text
+    assert not CentreRun.objects.filter(pk=row.pk).exists()
+    assert CentreRun.objects.count() == whole
+    assert run in {due.run for due in collection._due_runs_with_mode(timezone.now() + HOUR)}
+
+
+def test_a_chosen_run_that_is_gone_when_it_is_read_fails_the_reading(plant: Plant) -> None:
+    reading = read_source(Source.ENSEMBLE, SITE, TODAY - DAY, TODAY, known_at=timezone.now())
+    before, _ = reading.runs
+    CentreRun.objects.filter(pk=before.pk).delete()
+
+    with pytest.raises(DamagedStoredDataError, match=str(before.pk)):
+        _ = reading.by_day
+
+
+def test_a_whole_run_that_a_forecast_cannot_read_is_kept(
+    plant: Plant, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _keep_tomorrow(ensemble_run, evening_run, cloud_run)
+    runs = CentreRun.objects.filter(source=Source.ENSEMBLE, day=TODAY)
+    held = list(runs.values_list("pk", flat=True))
+    runs.update(layout={})
+
+    run_morning_schedule(plant, monkeypatch)
+
+    assert _tomorrow(plant).diagnostics["failed_versions"]
+    assert list(runs.values_list("pk", flat=True)) == held
 
 
 def test_production_above_the_declared_power_refuses_every_calculation(
