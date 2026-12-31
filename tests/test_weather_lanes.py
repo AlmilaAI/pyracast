@@ -537,11 +537,10 @@ def test_both_ways_of_a_turn_leave_the_same_rows(weather: WeatherScenario) -> No
     with weather.monkeypatch.context() as one_by_one:
         one_by_one.setattr(delivery, "_runs_beside", lambda *_: False)
         weather.deliver(loads[0].pk)
-    assert not readers
-    asked = len(weather.requests)
+    read_beside, asked = len(readers), len(weather.requests)
     weather.deliver(loads[1].pk)
 
-    assert readers
+    assert read_beside == 0 < len(readers)
     assert len(weather.requests) == 2 * asked > 10
     assert _brought(loads[0]) == _brought(loads[1])
 
