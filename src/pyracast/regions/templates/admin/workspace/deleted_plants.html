@@ -1,0 +1,22 @@
+{% load i18n %}<section class="panel" aria-labelledby="deleted-plants-title">
+  <div class="panel-head"><h2 id="deleted-plants-title">{% translate "Deleted plants" %}</h2></div>
+  <div class="table-wrap" role="region" aria-labelledby="deleted-plants-title">
+    <table class="table table--stack">
+      <thead><tr>
+        <th scope="col">{% translate "Plant" %}</th>
+        <th scope="col" class="cell-fit">{% translate "Deleted on" %}</th>
+        <th scope="col" class="cell-fit">{% translate "Can be restored until" %}</th>
+        {% if acts %}<th scope="col" class="cell-action"><span class="visually-hidden">{% translate "Actions" %}</span></th>{% endif %}
+      </tr></thead>
+      <tbody>{% for plant in rows %}<tr>
+        <th scope="row" data-label="{% translate "Plant" %}"><span class="cell"><span class="row-title-plain">{{ plant.name }}</span>{% if not plant.leaving %}{% if plant.kept %}<span class="row-meta">{{ plant.kept }}</span>{% endif %}{% if plant.blocked %}<span class="row-meta">{{ plant.blocked }}</span>{% endif %}{% endif %}</span></th>
+        <td data-label="{% translate "Deleted on" %}"><time datetime="{{ plant.deleted_at|date:'c' }}" class="nowrap">{{ plant.deleted_at|date:"j M Y" }}</time></td>
+        <td data-label="{% translate "Can be restored until" %}">{% if plant.leaving %}<span class="badge badge--pending">{% translate "Being deleted" %}</span>{% else %}<time datetime="{{ plant.until|date:'c' }}" class="nowrap">{{ plant.until|date:"j M Y" }}</time>{% endif %}</td>
+        {% if acts %}<td class="cell-action">{% if not plant.leaving %}<div class="cell-actions">
+          {% if not plant.blocked %}<form method="post" action="{% url 'admin:workspace_plant_restore' plant.region_id %}">{% csrf_token %}<button type="submit" class="btn btn--quiet">{% translate "Restore" context "deleted" %}<span class="visually-hidden"> {{ plant.name }}</span></button></form>{% endif %}
+          {% if not plant.kept %}<a class="btn btn--quiet" href="{% url 'admin:workspace_plant_deletion_final' plant.region_id %}">{% translate "Delete permanently now" %}<span class="visually-hidden"> {{ plant.name }}</span></a>{% endif %}
+        </div>{% endif %}</td>{% endif %}
+      </tr>{% endfor %}</tbody>
+    </table>
+  </div>
+</section>

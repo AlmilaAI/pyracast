@@ -1,4 +1,4 @@
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Sequence, Set
 from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime, timedelta
 from time import monotonic
@@ -436,19 +436,31 @@ class UnitsNotListedError(EpiasError):
         super().__init__("epias_schedule_discovery_unmatched", retryable=False)
 
 
+@dataclass(frozen=True)
+class _PlantUnits:
+    pms_id: int
+    identities: frozenset[tuple[int, str]]
+    # Units for the plant's own consumption file no plan unless the organizations' lists name them.
+    own_need: frozenset[tuple[int, str]]
+
+
+def _for_own_need(unit: EpiasScheduleUnit) -> bool:
+    return "İÇ İHTİYAÇ" in (unit.name or "").replace("i", "İ").upper()
+
+
 def _pms_identity(
     provider: EpiasClient | OfficialPublications,
     plant_eic: str,
     target_date: date,
     deadline: float | None,
-) -> tuple[int, set[tuple[int, str]]]:
+) -> _PlantUnits:
     pms_id = provider.pms_plant_id(plant_eic, target_date, deadline=deadline)
     units = provider.pms_schedule_units(pms_id, target_date, deadline=deadline)
     if not units:
         raise EpiasError("epias_schedule_discovery_unmatched", retryable=False)
-    identities = {
+    identities = frozenset(
         (unit.id, unit.eic) for unit in units if unit.eic is not None and is_eic(unit.eic)
-    }
+    )
     if (
         len(units) > MAX_SCHEDULE_UNITS
         or len(identities) != len(units)
@@ -456,14 +468,18 @@ def _pms_identity(
         or len({eic for _, eic in identities}) != len(units)
     ):
         raise EpiasError("epias_schedule_discovery_ambiguous", retryable=False)
-    return pms_id, identities
+    own_need = {unit.id for unit in units if _for_own_need(unit)}
+    return _PlantUnits(
+        pms_id, identities, frozenset(entry for entry in identities if entry[0] in own_need)
+    )
 
 
 def _discover_units(
     provider: EpiasClient | OfficialPublications,
-    identities: set[tuple[int, str]],
+    identities: Set[tuple[int, str]],
     target_date: date,
     deadline: float | None,
+    own_need: Set[tuple[int, str]] = frozenset(),
 ) -> dict[OfficialScheduleUnitInput, EpiasScheduleUnit]:
     organizations = provider.schedule_organizations(target_date, deadline=deadline)
     expected_ids = {identifier for identifier, _ in identities}
@@ -484,7 +500,7 @@ def _discover_units(
             if key not in identities or key in matches:
                 raise EpiasError("epias_schedule_discovery_ambiguous", retryable=False)
             matches[key] = (organization_id, unit)
-    if matches.keys() != identities:
+    if not matches or not identities - matches.keys() <= own_need:
         if any_listed and not matches:
             raise UnitsNotListedError
         raise EpiasError("epias_schedule_discovery_unmatched", retryable=False)
@@ -539,9 +555,9 @@ def discover_official_schedule_mapping(
             acquisition.refresh = not publication.repair
         acquisition.catalogue_since = source.connected_at
     provider = OfficialPublications(client or get_epias_client(), acquisition)
-    pms_id, identities = _pms_identity(provider, source.eic, day, deadline)
-    units = _discover_units(provider, identities, day, deadline)
-    return _publish_discovery(source, plant, day, pms_id, units, publication)
+    listed = _pms_identity(provider, source.eic, day, deadline)
+    units = _discover_units(provider, listed.identities, day, deadline, listed.own_need)
+    return _publish_discovery(source, plant, day, listed.pms_id, units, publication)
 
 
 def _lock_plan_scope(plant: Plant) -> None:
@@ -831,7 +847,7 @@ def read_official_schedule(
         if deadline is None:
             deadline = monotonic() + DISCOVERY_SECONDS
         try:
-            pms_id, identities = _pms_identity(provider, catalogue_code, target_date, deadline)
+            listed = _pms_identity(provider, catalogue_code, target_date, deadline)
         except EpiasError as error:
             unlisted = str(error) == "epias_schedule_discovery_unmatched"
             if unlisted and error.call == EpiasCall.PLANT_LIST:
@@ -839,12 +855,19 @@ def read_official_schedule(
                 linked = {(unit.uevcb_id, unit.uevcb_eic) for unit in units}
                 _discover_units(provider, linked, target_date, deadline)
             raise
-        if plan_identity(
-            mapping.plant_id, catalogue_code, (eic for _, eic in identities)
-        ) != mapping_plan_identity(mapping):
+        pms_id = listed.pms_id
+        linked_identity = mapping_plan_identity(mapping)
+        if linked_identity not in {
+            plan_identity(mapping.plant_id, catalogue_code, (eic for _, eic in identities))
+            for identities in (listed.identities, listed.identities - listed.own_need)
+        }:
             raise EpiasError("epias_schedule_identity_mismatch", retryable=False)
-        verified = _discover_units(provider, identities, target_date, deadline)
+        verified = _discover_units(
+            provider, listed.identities, target_date, deadline, listed.own_need
+        )
         dated_by_eic = {unit.uevcb_eic: unit for unit in verified}
+        if plan_identity(mapping.plant_id, catalogue_code, dated_by_eic) != linked_identity:
+            raise EpiasError("epias_schedule_identity_mismatch", retryable=False)
         dated_units = tuple(dated_by_eic[unit.uevcb_eic] for unit in units)
     _validate_units(dated_units)
     if isinstance(provider, OfficialPublications):

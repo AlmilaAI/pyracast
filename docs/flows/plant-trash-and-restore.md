@@ -1,6 +1,7 @@
 # Recycle bin
 
 Trashing, restoring, permanently purging plants and emptying approved internal test plants.
+Workspaces, final deletions and their record: [console-deletion.md](console-deletion.md).
 
 ## Where
 
@@ -41,7 +42,7 @@ Trashing, restoring, permanently purging plants and emptying approved internal t
   ([platform-console.md](platform-console.md)); changed, missing or ambiguous evidence ends
   consent.
 - **Database-restore grace window:** lifting a database restore's hold extends any purge due
-  within a week and resends the purge warning
+  within a week, a workspace's with its plants', and resends the purge warning
   ([backups](host-supervision-and-alerting.md#backups)).
 - **Purge atomicity and privacy:** a forgotten child table fails at commit on a deferred
   foreign key ([ARCHITECTURE.md](../ARCHITECTURE.md#database)). Purge scrubs addresses and

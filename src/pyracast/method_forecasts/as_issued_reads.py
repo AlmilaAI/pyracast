@@ -2,7 +2,9 @@ from collections import defaultdict
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime, time, timedelta
+from itertools import groupby
 
+from pyracast.deletion_record import LiveScore
 from pyracast.epias import TIMEZONE as MARKET_ZONE
 from pyracast.incidents.evidence import (
     IncidentEvidence,
@@ -39,7 +41,9 @@ from .as_issued_scores import (
     DecisionDay,
     Meter,
     score_decision,
+    summed_errors,
 )
+from .hourly_errors import round4
 
 HOUR = timedelta(hours=1)
 DECISIONS = (time(9), time(12, 30), time(15, 30))
@@ -236,6 +240,27 @@ def as_issued_report(plant: Plant, first: date, last: date, now: datetime) -> As
             scored, morning, tolerance_for=lambda day: licensed_tolerance(rules, day)
         )
     return AsIssuedReport(plant.pk, first, last, now, decisions)
+
+
+def live_score(plant: Plant, days: Collection[date], now: datetime) -> LiveScore | None:
+    """What the live forecasts of these days add to our score at the last decision of the day
+    before; null without a day. Read it before they are deleted."""
+    if not days:
+        return None
+    decided: list[DecisionDay] = []
+    # A month at a time: a plant may have years of them.
+    for _month, together in groupby(sorted(days), key=lambda day: (day.year, day.month)):
+        month = list(together)
+        candidates = span_candidates(plant.pk, month[0], month[-1], now)
+        truth = span_truth(plant, month[0], month[-1], now)
+        decided += [
+            _forecast_at_decision(
+                day_evidence(truth, day, None, {}), candidates, DECISIONS[-1], now
+            )
+            for day in month
+        ]
+    scored, errors = summed_errors(decided)
+    return LiveScore(scored, errors.hours, round4(errors.absolute), round4(errors.metered))
 
 
 def counted_issue(issue: MethodIssue | None) -> CountedIssue | None:

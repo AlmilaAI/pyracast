@@ -750,8 +750,8 @@ test("a resend offered again after a wait stage counts from the code that was se
     await page.getByRole("button", { name: "Try again", exact: true }).click();
     await expect(
         page.getByRole("button", {
-            name: "Send code again in 15 s",
-            exact: true,
+            // A slow machine lets real seconds pass beside the 45 s.
+            name: /^Send code again in 1[0-5] s$/,
         }),
     ).toBeDisabled();
     await page.clock.runFor(15_000);

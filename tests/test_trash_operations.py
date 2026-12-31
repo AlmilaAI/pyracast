@@ -3,6 +3,7 @@ from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta
 from threading import Barrier
+from typing import Any
 
 import pytest
 from django.apps import apps
@@ -13,7 +14,7 @@ from django.db.models import QuerySet
 from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 
-from pyracast.accounts.authorization import Member, WorkspaceAccess
+from pyracast.accounts.authorization import Member, Platform, WorkspaceAccess
 from pyracast.accounts.models import Membership, Tenant, WorkspaceRole
 from pyracast.errors import DomainError
 from pyracast.notifications.models import (
@@ -22,6 +23,7 @@ from pyracast.notifications.models import (
     ReminderMemberRole,
     ReminderSchedule,
 )
+from pyracast.outreach.models import Offer, OutreachMail
 from pyracast.plants.models import Plant, PlantConfiguration, PlantEvent, ProductionObservation
 from pyracast.regions.models import AuditEvent, Region
 from pyracast.trash import (
@@ -35,6 +37,7 @@ from tests.support.domain import NOW, System
 from tests.support.errors import raises_code
 from tests.support.notification_groups import group, member
 from tests.support.notifications import chosen
+from tests.support.offers import sent_offer
 from tests.support.plant_operations import make_plant
 from tests.support.trash_operations import (
     remaining_purge_work,
@@ -200,9 +203,9 @@ def test_concurrent_purge_removes_each_definition_once(monkeypatch: pytest.Monke
     barrier = Barrier(2)
     original = Region.objects.select_for_update
 
-    def synchronized_lock() -> QuerySet[Region]:
+    def synchronized_lock(**options: Any) -> QuerySet[Region]:
         barrier.wait(timeout=10)
-        return original()
+        return original(**options)
 
     monkeypatch.setattr(Region.objects, "select_for_update", synchronized_lock)
 
@@ -242,10 +245,19 @@ def json_columns() -> set[str]:
     }
 
 
-def test_purge_selects_no_json_column(monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize("ours", [False, True], ids=["the firm's deletion", "ours, with offers"])
+def test_purge_selects_no_json_column(monkeypatch: pytest.MonkeyPatch, *, ours: bool) -> None:
     system, plant = make_plant(monkeypatch)
     linked_records(system, plant)
-    trash_region(Member(system.member), system.tenant.pk, system.region.pk)
+    if ours:
+        left_at = NOW - timedelta(days=5)
+        sent_offer(plant, system.admin, left_at)
+        # Only its legal name, shared with the offer above, tells whose plant it means.
+        other = sent_offer(plant, system.admin, left_at, typed=True)
+        OutreachMail.objects.filter(pk=other.mail_id).update(firm_name="Another name")
+        Offer.objects.filter(pk=other.pk).update(typed_firm_key="another name")
+    by = Platform(system.admin) if ours else Member(system.member)
+    trash_region(by, system.tenant.pk, system.region.pk)
     with CaptureQueriesContext(connection) as queries:
         assert purge_expired(NOW + RETENTION) == {"regions": 1, "plants": 1}
     selected = [

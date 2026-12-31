@@ -140,6 +140,9 @@ HELD_BACK: dict[str, StrPromise] = {
     HeldBack.DAY_OVER: gettext_lazy("Not sent: its day ended before it could leave."),
     HeldBack.OFFER_EXPIRED: gettext_lazy("Not sent: the offer's last day has passed."),
     HeldBack.OFFER_ANSWERED: gettext_lazy("Not sent: an answer to the offer was recorded."),
+    HeldBack.DAYS_DELETED: gettext_lazy(
+        "Not sent: the forecasts of days in this comparison were deleted."
+    ),
     HeldBack.RESTORED: gettext_lazy(
         "The database was restored. This email may have left already; check the mailbox's "
         "sent folder first."

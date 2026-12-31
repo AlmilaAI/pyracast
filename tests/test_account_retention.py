@@ -43,6 +43,7 @@ from pyracast.regions.models import Region
 from pyracast.retention import RETENTION as SWEEPS
 from pyracast.retention import SWEEP_BATCH, Retention
 from pyracast.trash import RETENTION, trash_region
+from pyracast.workspace_deletion import delete_workspace
 from tests.support.account_sessions import alongside, browser, elsewhere, session_user
 from tests.support.auth_lifecycle import submit
 from tests.support.company_registration import mailed_code, signup
@@ -179,10 +180,16 @@ def test_the_retention_phase_reclaims_only_abandoned_signups(case: str) -> None:
     assert Tenant.objects.filter(pk__in=tenants).exists() is (bool(tenants) and not reclaimed)
 
 
+def binned(user: User) -> None:
+    operator = User.objects.create(username="deletes", is_staff=True, is_superuser=True)
+    delete_workspace(Platform(operator), Membership.objects.get(user=user).tenant_id)
+
+
 AFTER_SELECTION: dict[str, Callable[[User], None]] = {
     "verified": verified,
     "workspace-with-another-member": shared,
     "workspace-with-an-invitation": invited,
+    "workspace-in-the-bin": binned,
 }
 
 
@@ -198,7 +205,10 @@ def test_a_signup_that_changes_after_selection_is_kept(case: str) -> None:
     assert Tenant.objects.filter(membership__user=user).exists()
 
 
-@pytest.mark.parametrize("case", ["workspace-with-another-member", "workspace-with-an-invitation"])
+@pytest.mark.parametrize(
+    "case",
+    ["workspace-with-another-member", "workspace-with-an-invitation", "workspace-in-the-bin"],
+)
 def test_a_signup_that_changes_before_its_workspaces_are_locked_is_kept(
     case: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:

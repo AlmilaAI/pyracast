@@ -82,9 +82,20 @@ class Tenant(models.Model):
     is_internal = models.BooleanField(default=False, db_default=False)
     designation_revision = models.PositiveIntegerField(default=1, db_default=1)
     name = models.CharField(max_length=200)
+    # While set, the workspace is in the recycle bin and nobody enters it. The plants deleted with
+    # it carry the same moment; one deleted before keeps its own.
+    deleted_at = models.DateTimeField(null=True)
+    # Both as on a plant location: a lifted restore hold's grace, and the deletion begun for good.
+    purge_not_before = models.DateTimeField(null=True)
+    purge_started_at = models.DateTimeField(null=True)
 
     class Meta:
         constraints = (
+            models.CheckConstraint(
+                condition=models.Q(deleted_at__isnull=False)
+                | models.Q(purge_not_before__isnull=True, purge_started_at__isnull=True),
+                name="tenant_purge_deleted_chk",
+            ),
             models.CheckConstraint(
                 condition=models.Q(designation_revision__gte=1), name="tenant_designation_rev_chk"
             ),
@@ -95,6 +106,11 @@ class Tenant(models.Model):
 
     def __str__(self) -> str:
         return self.name
+
+
+def active_workspace(path: str = "") -> models.Q:
+    """Rows whose workspace, reached through `path`, is not in the recycle bin."""
+    return models.Q(**{f"{path}deleted_at__isnull": True})
 
 
 class ErrorCostBearer(models.TextChoices):

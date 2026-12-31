@@ -58,6 +58,12 @@ msgstr[0] "%(count)s firma"
 msgstr[1] "%(count)s firma"
 
 #, python-format
+msgid "%(count)s day"
+msgid_plural "%(count)s days"
+msgstr[0] "%(count)s gün"
+msgstr[1] "%(count)s gün"
+
+#, python-format
 msgid "%(count)s day %(places)s was forecast by an earlier method."
 msgid_plural "%(count)s days %(places)s were forecast by an earlier method."
 msgstr[0] "%(places)s %(count)s günün tahmini eski yöntemle yapılmış."
@@ -112,10 +118,28 @@ msgstr[0] "%(count)s gün boş: %(reasons)s."
 msgstr[1] "%(count)s gün boş: %(reasons)s."
 
 #, python-format
+msgid "%(count)s day shows its live forecast"
+msgid_plural "%(count)s days show their live forecast"
+msgstr[0] "%(count)s günde canlı tahmin görünür"
+msgstr[1] "%(count)s günde canlı tahmin görünür"
+
+#, python-format
+msgid "%(count)s day stays empty"
+msgid_plural "%(count)s days stay empty"
+msgstr[0] "%(count)s gün boş kalır"
+msgstr[1] "%(count)s gün boş kalır"
+
+#, python-format
 msgid "%(count)s day stays empty: its live forecast cannot be used"
 msgid_plural "%(count)s days stay empty: their live forecasts cannot be used"
 msgstr[0] "%(count)s gün boş kalır: canlı tahmini kullanılamıyor"
 msgstr[1] "%(count)s gün boş kalır: canlı tahminleri kullanılamıyor"
+
+#, python-format
+msgid "%(count)s day stays. %(reason)s:"
+msgid_plural "%(count)s days stay. %(reason)s:"
+msgstr[0] "%(count)s gün silinmez. %(reason)s:"
+msgstr[1] "%(count)s gün silinmez. %(reason)s:"
 
 #, python-format
 msgid "%(count)s day was calculated by the present method."
@@ -139,6 +163,10 @@ msgid "%(count)s day · latest %(date)s"
 msgid_plural "%(count)s days · latest %(date)s"
 msgstr[0] "%(count)s gün · son gün %(date)s"
 msgstr[1] "%(count)s gün · son gün %(date)s"
+
+#, python-format
+msgid "%(count)s deleted before"
+msgstr "%(count)s daha önce silindi"
 
 msgid "%(count)s failed before"
 msgstr "%(count)s daha önce hesaplanamadı"
@@ -311,6 +339,15 @@ msgstr "%(name)s eklendi."
 msgid "%(name)s is already the workspace name."
 msgstr "Çalışma alanının adı zaten %(name)s."
 
+msgid "%(name)s is back."
+msgstr "%(name)s geri yüklendi."
+
+msgid "%(name)s is being deleted for good."
+msgstr "%(name)s kalıcı olarak siliniyor."
+
+msgid "%(name)s is deleted. You can restore it here."
+msgstr "%(name)s silindi. Buradan geri yükleyebilirsiniz."
+
 #, python-format
 msgid "%(name)s is now marked as an internal workspace."
 msgstr "%(name)s artık dahili çalışma alanı olarak işaretlendi."
@@ -384,6 +421,9 @@ msgstr "Gönderdikten 5 dakika sonra"
 
 msgid "A calculation is already running for this plant."
 msgstr "Bu santralde bir hesaplama sürüyor."
+
+msgid "A calculation is running for this plant. Try again when it ends."
+msgstr "Bu santralde bir hesaplama sürüyor. Bitince yeniden deneyin."
 
 msgid "A check is pending or was requested within the last hour."
 msgstr "Bekleyen veya son bir saat içinde istenen bir kontrol var."
@@ -744,6 +784,9 @@ msgstr ""
 msgid "An email of this plant went to an address outside the workspace."
 msgstr "Bu santralin bir e-postası çalışma alanı dışındaki bir adrese gitmiş."
 
+msgid "An email with this forecast is still open"
+msgstr "Bu tahmini taşıyan e-posta henüz gitmedi"
+
 msgid "An empty page"
 msgstr "Boş sayfa"
 
@@ -1012,6 +1055,9 @@ msgstr "Arka plan işleri ele alınmıyor"
 msgid "Backtracking"
 msgstr "Geri takip"
 
+msgid "Backups"
+msgstr "Yedekler"
+
 msgid "Balancing group limit"
 msgstr "Dengeleme grubu sınırı"
 
@@ -1027,6 +1073,9 @@ msgstr "Gizli"
 
 msgid "Before"
 msgstr "Önce"
+
+msgid "Being deleted"
+msgstr "Siliniyor"
 
 msgid "Below zero"
 msgstr "Sıfırın altında"
@@ -1073,6 +1122,9 @@ msgstr "Hesaplama hatası"
 
 msgid "Calculation progress"
 msgstr "Hesaplama ilerlemesi"
+
+msgid "Can be restored until"
+msgstr "Geri yükleme için son tarih"
 
 msgctxt "console"
 msgid "Cancel"
@@ -1405,6 +1457,9 @@ msgstr "Temizle"
 msgid "Clear filters"
 msgstr "Filtreleri temizle"
 
+msgid "Closed: deleted for good"
+msgstr "Kapandı: kalıcı olarak silindi"
+
 msgid "Code confirmed as registered"
 msgstr "Kod kayıtlı haliyle onaylandı"
 
@@ -1532,6 +1587,9 @@ msgstr "Doğrulama uygulamanızla onaylayın"
 msgid "Confirm with your passkey"
 msgstr "Geçiş anahtarınızla onaylayın"
 
+msgid "Confirm with your passkey, then press the button again."
+msgstr "Geçiş anahtarınızla onaylayın, ardından düğmeye yeniden basın."
+
 msgid "Confirm with your passkey, then start the visit again."
 msgstr "Geçiş anahtarınızla onaylayın, ardından ziyareti yeniden başlatın."
 
@@ -1540,6 +1598,9 @@ msgstr "İlerlemeyi görmek için kimliğinizi doğrulayın."
 
 msgid "Confirmation to send"
 msgstr "Gönderilecek teyit"
+
+msgid "Confirmed as the filed plan"
+msgstr "Verilen plan olarak onaylanmış"
 
 msgid "Confirmed cause and remedy"
 msgstr "Doğrulanan neden ve çözüm"
@@ -1584,6 +1645,10 @@ msgstr "17/2 (a–ç) kapsamındaki tüketim · tolerans"
 
 msgid "Consumption · coefficient"
 msgstr "Tüketim · katsayı"
+
+msgctxt "deletion"
+msgid "Content"
+msgstr "İçerik"
 
 #, python-format
 msgid "Continue: %(counter)s email"
@@ -1728,6 +1793,12 @@ msgstr ""
 msgid "Days with a forecast"
 msgstr "Tahmini olan gün"
 
+msgid "Days with a live forecast"
+msgstr "Canlı tahmini olan gün"
+
+msgid "Days with a model forecast"
+msgstr "Model tahmini olan gün"
+
 msgid "Dead letters"
 msgstr "Teslim edilemeyen mesajlar"
 
@@ -1768,15 +1839,74 @@ msgstr "Geciken üretim içe aktarmaları"
 msgid "Delayed production readings from EPİAŞ"
 msgstr "EPİAŞ üretim okumaları gecikti"
 
+msgid "Delete live forecasts"
+msgstr "Canlı tahminleri sil"
+
+msgid "Delete model forecasts"
+msgstr "Model tahminlerini sil"
+
+msgid "Delete permanently"
+msgstr "Kalıcı olarak sil"
+
+msgid "Delete permanently now"
+msgstr "Şimdi kalıcı sil"
+
+msgid "Delete plant"
+msgstr "Santrali sil"
+
 msgid "Delete the draft"
 msgstr "Taslağı sil"
+
+#, python-format
+msgid "Delete the live forecasts of %(count)s day"
+msgid_plural "Delete the live forecasts of %(count)s days"
+msgstr[0] "%(count)s günün canlı tahminlerini sil"
+msgstr[1] "%(count)s günün canlı tahminlerini sil"
+
+msgid "Delete the model forecast first"
+msgstr "Önce model tahminini silin"
+
+#, python-format
+msgid "Delete the model forecast of %(count)s day"
+msgid_plural "Delete the model forecasts of %(count)s days"
+msgstr[0] "%(count)s günün model tahminini sil"
+msgstr[1] "%(count)s günün model tahminini sil"
+
+msgid "Delete this plant"
+msgstr "Bu santrali sil"
+
+msgid "Delete this workspace"
+msgstr "Bu çalışma alanını sil"
+
+msgid "Delete workspace"
+msgstr "Çalışma alanını sil"
 
 msgctxt "reset"
 msgid "Deleted"
 msgstr "Silinir"
 
+#, python-format
+msgid "Deleted by %(user)s · %(time)s"
+msgstr "Silen: %(user)s · %(time)s"
+
+msgid "Deleted on"
+msgstr "Silinme tarihi"
+
 msgid "Deleted plants"
 msgstr "Silinen santraller"
+
+msgid "Deleted workspaces"
+msgstr "Silinen çalışma alanları"
+
+msgid "Deleted. To calculate these days again, use “Only certain days”."
+msgstr ""
+"Silindi. Bu günleri “Yalnız belirli günler” ile yeniden hesaplayabilirsiniz."
+
+msgid "Deletion records"
+msgstr "Silme kayıtları"
+
+msgid "Deletions"
+msgstr "Silinenler"
 
 msgid "Delivery"
 msgstr "Gönderim"
@@ -2379,6 +2509,9 @@ msgstr "Lisanslı bir GES için örnek"
 msgid "Exceeds plant capacity"
 msgstr "Santral kapasitesini aşıyor"
 
+msgid "Excel links that end for good"
+msgstr "Kalıcı kapanacak Excel bağlantısı"
+
 msgid "Excel workbook (XLSX)"
 msgstr "Excel çalışma kitabı (XLSX)"
 
@@ -2641,6 +2774,11 @@ msgstr "Bazı saatleri eksik giden tahmin e-postaları"
 msgid "Forecast emails without a forecast"
 msgstr "Tahminsiz giden e-postalar"
 
+msgid "Forecast error %(share)s%% over %(days)s day"
+msgid_plural "Forecast error %(share)s%% over %(days)s days"
+msgstr[0] "Tahmin hatası yüzde %(share)s (%(days)s gün)"
+msgstr[1] "Tahmin hatası yüzde %(share)s (%(days)s gün)"
+
 msgid "Forecast issues"
 msgstr "Tahmin kayıtları"
 
@@ -2720,6 +2858,19 @@ msgstr "Tahminler yalnız firmaya bildirilen günde kapatılır."
 
 msgid "Forecasts issued in advance"
 msgstr "Tahminler önceden verildi"
+
+msgid ""
+"Forecasts of %(count)s day were deleted, the last one of %(day)s. The days "
+"that are left do not show our real error."
+msgid_plural ""
+"Forecasts of %(count)s days were deleted, the last one of %(day)s. The days "
+"that are left do not show our real error."
+msgstr[0] ""
+"%(count)s günün tahmini silindi, sonuncusu %(day)s. Kalan günler gerçek "
+"hatamızı göstermez."
+msgstr[1] ""
+"%(count)s günün tahmini silindi, sonuncusu %(day)s. Kalan günler gerçek "
+"hatamızı göstermez."
 
 msgid "Forecasts or emails are waiting and nothing works on them."
 msgstr "Tahminler veya e-postalar bekliyor, üzerlerinde çalışan yok."
@@ -3022,6 +3173,9 @@ msgstr "Lisans içinde"
 msgid "Inside market unit"
 msgstr "Piyasa biriminde"
 
+msgid "Instead of deleting"
+msgstr "Silmek yerine"
+
 msgid "Insufficient data quality"
 msgstr "Veriler güvenilir değil"
 
@@ -3110,6 +3264,9 @@ msgstr "%(email)s adresine gönderilen davet geri çekildi."
 
 msgid "Invitations"
 msgstr "Davetler"
+
+msgid "Invitations that end for good"
+msgstr "İptal olacak davet"
 
 msgid "Invite member"
 msgstr "Üye davet et"
@@ -3378,6 +3535,18 @@ msgstr "Lisanslı GES · tolerans"
 msgid "Link validity in days"
 msgstr "Bağlantının geçerlilik süresi (gün)"
 
+msgid "Live forecasts"
+msgstr "Canlı tahminler"
+
+msgid "Live forecasts are not deleted."
+msgstr "Canlı tahminler silinmez."
+
+msgid "Live forecasts deleted"
+msgstr "Canlı tahminler silindi"
+
+msgid "Live forecasts do not come back."
+msgstr "Canlı tahminler geri gelmez."
+
 msgid "Live work goes first. It then continues by itself."
 msgstr "Canlı işler önce yapılıyor. Ardından kendiliğinden sürer."
 
@@ -3606,6 +3775,9 @@ msgstr "Üyeler"
 msgid "Members removed"
 msgstr "Çıkarılan üyeler"
 
+msgid "Members who lose access at once"
+msgstr "Erişimi hemen kesilecek üye"
+
 msgid "Menu"
 msgstr "Menü"
 
@@ -3662,6 +3834,9 @@ msgstr "Model alanları"
 
 msgid "Model forecasts"
 msgstr "Model tahmini"
+
+msgid "Model forecasts deleted"
+msgstr "Model tahminleri silindi"
 
 msgid "Module temperature coefficient (1/K)"
 msgstr "Modül sıcaklık katsayısı (1/K)"
@@ -4119,6 +4294,9 @@ msgstr "Bu aramayla eşleşen çalışma alanı yok."
 msgid "No workspaces yet."
 msgstr "Henüz çalışma alanı yok."
 
+msgid "No. %(number)s"
+msgstr "No %(number)s"
+
 msgid "Nobody here yet."
 msgstr "Henüz kimse yok."
 
@@ -4256,6 +4434,9 @@ msgstr "Gitmedi: teklifin yanıtı kaydedildi."
 msgid "Not sent: its day ended before it could leave."
 msgstr "Gitmedi: gideceği gün bitti."
 
+msgid "Not sent: the forecasts of days in this comparison were deleted."
+msgstr "Gitmedi: bu karşılaştırmadaki bazı günlerin tahmini silindi."
+
 msgid "Not sent: the mail server could not be reached."
 msgstr "Gitmedi: posta sunucusuna ulaşılamadı."
 
@@ -4306,6 +4487,12 @@ msgstr "Fatura notu"
 
 msgid "Nothing changed."
 msgstr "Hiçbir şey değişmedi."
+
+msgid "Nothing changed: %(name)s was restored or is already being deleted."
+msgstr "Değişen bir şey yok: %(name)s geri yüklendi veya zaten siliniyor."
+
+msgid "Nothing has been deleted for good."
+msgstr "Kalıcı silinen bir şey yok."
 
 msgid "Nothing is waiting for you."
 msgstr "Sizden beklenen bir şey yok."
@@ -4399,6 +4586,9 @@ msgstr "Teklif %(number)s: yanıtı orada kaydedin"
 
 msgid "Offers that bind you"
 msgstr "Sizi bağlayan teklifler"
+
+msgid "Offers, invoices, emails we wrote, and the record of this deletion"
+msgstr "Teklifler, faturalar, yazdığımız e-postalar ve bu silmenin kaydı"
 
 msgid "Official EPİAŞ UEVÇB catalog reference"
 msgstr "Resmî EPİAŞ UEVÇB katalog başvurusu"
@@ -5701,6 +5891,13 @@ msgstr "Olayı kapat"
 msgid "Resolve the open incident below."
 msgstr "Aşağıdaki açık olayı kapatın."
 
+msgctxt "deleted"
+msgid "Restore"
+msgstr "Geri yükle"
+
+msgid "Restore workspace"
+msgstr "Çalışma alanını geri yükle"
+
 msgid "Result"
 msgstr "Sonuç"
 
@@ -6108,6 +6305,9 @@ msgstr "Gitti"
 
 msgid "Sent emails"
 msgstr "Gönderilen e-postalar"
+
+msgid "Sent emails stay."
+msgstr "Gönderilen e-postalar kalır."
 
 msgid "Sent for approval again by the customer"
 msgstr "Müşterinin yeniden onaya gönderdiği zaman"
@@ -6634,6 +6834,9 @@ msgstr ""
 msgid "The company is not in the list"
 msgstr "Firma listede yok"
 
+msgid "The company itself"
+msgstr "Firmanın kendisi"
+
 msgid "The company's full legal name"
 msgstr "Firmanın tam unvanı"
 
@@ -6805,6 +7008,10 @@ msgstr[1] ""
 "%(count)s santralin tahminleri kapatılmıştı, yeniden açıldı. Firma hâlâ "
 "istemiyorsa yeniden kapatın:"
 
+msgid ""
+"The forecasts of days in this comparison were deleted. Delete the draft."
+msgstr "Bu karşılaştırmadaki bazı günlerin tahmini silindi. Taslağı silin."
+
 msgid "The forecasts turn off at midnight."
 msgstr "Tahminler gece yarısı kapanacak."
 
@@ -6911,6 +7118,13 @@ msgstr "Son piyasa yanıtı toplamanın okuduğu biçimle uyuşmadı."
 msgid "The lead comes from only a few days."
 msgstr "Fark yalnız birkaç günden geliyor."
 
+#, python-format
+msgid "The live forecasts of %(count)s day are deleted; the day stays empty."
+msgid_plural ""
+"The live forecasts of %(count)s days are deleted; the days stay empty."
+msgstr[0] "%(count)s günün canlı tahminleri silinir; bu günler boş kalır."
+msgstr[1] "%(count)s günün canlı tahminleri silinir; bu günler boş kalır."
+
 msgid "The longest period always stands second in the email."
 msgstr "En uzun dönem her e-postada ikinci sıradadır."
 
@@ -6948,6 +7162,12 @@ msgstr ""
 
 msgid "The meter is missing from the directory."
 msgstr "Sayaç dizinde yok."
+
+#, python-format
+msgid "The model forecast of %(count)s day is deleted"
+msgid_plural "The model forecasts of %(count)s days are deleted"
+msgstr[0] "%(count)s günün model tahmini silinir"
+msgstr[1] "%(count)s günün model tahmini silinir"
 
 msgid "The morning update is waiting past its time."
 msgstr "Sabah güncellemesi zamanı geçtiği hâlde bekliyor."
@@ -7408,6 +7628,12 @@ msgstr "Bu dönemde belirgin bir fark yok."
 msgid "There is no entered value to remove."
 msgstr "Kaldırılacak girilen değer yok."
 
+msgid "There is no live forecast on these days."
+msgstr "Bu günlerde canlı tahmin yok."
+
+msgid "There is no model forecast on these days."
+msgstr "Bu günlerde model tahmini yok."
+
 msgid "Thermal class"
 msgstr "Isıl sınıf"
 
@@ -7643,6 +7869,9 @@ msgid ""
 "This month's weather request limit is too low for the rest; see Settings."
 msgstr "Bu ayın hava verisi istek sınırı kalanına yetmiyor; Ayarlar'a bakın."
 
+msgid "This needs a passkey."
+msgstr "Bunun için geçiş anahtarı gerekir."
+
 msgid ""
 "This occurrence was already reviewed or its evidence no longer matches the "
 "page."
@@ -7663,6 +7892,12 @@ msgstr "Bu kesinti artık devam etmiyor."
 
 msgid "This page already wrote to other people. Start a new email."
 msgstr "Bu sayfayla başka kişilere yazıldı. Yeni bir e-posta başlatın."
+
+msgid "This page is out of date."
+msgstr "Bu sayfa güncel değil."
+
+msgid "This page was out of date. Nothing was deleted."
+msgstr "Bu sayfa eskimişti. Hiçbir şey silinmedi."
 
 #, python-format
 msgid ""
@@ -7764,6 +7999,12 @@ msgstr "Bu santral artık bu şirkete ait değil. Taslağı silin."
 
 msgid "This plant was already emptied. Nothing more was deleted."
 msgstr "Bu santral zaten boşaltılmış. Başka bir şey silinmedi."
+
+msgid ""
+"This plant was deleted for good, so its offer is closed. No answer is "
+"recorded."
+msgstr ""
+"Bu santral kalıcı olarak silindi, teklifi de kapandı. Yanıt kaydedilmez."
 
 msgid ""
 "This plant's capacity changed after you opened this page. Reload to see the "
@@ -7938,6 +8179,9 @@ msgstr[1] "Kalan %(count)s günü yeniden dene"
 msgid "Trying the weather service again"
 msgstr "Hava servisi yeniden deneniyor"
 
+msgid "Turn off the forecast emails"
+msgstr "Tahmin e-postalarını kapat"
+
 msgid "Turn off tonight"
 msgstr "Bu gece kapat"
 
@@ -7950,12 +8194,18 @@ msgstr "Tahmin e-postalarını aç"
 msgid "Turns off at midnight"
 msgstr "Gece yarısı kapanıyor"
 
+msgid "Type it exactly like this: %(text)s"
+msgstr "Tam olarak şöyle yazın: %(text)s"
+
 #, python-format
 msgid "Type the name exactly like this: %(name)s"
 msgstr "Adı tam olarak böyle yazın: %(name)s"
 
 msgid "Type the plant's name to confirm"
 msgstr "Onaylamak için santralin adını yazın"
+
+msgid "Type this to confirm: %(text)s"
+msgstr "Onaylamak için şunu yazın: %(text)s"
 
 msgid "UEVÇB EIC"
 msgstr "UEVÇB EIC kodu"
@@ -8068,6 +8318,9 @@ msgstr "Doğrulanmamış önceki tüketim payı (ağırlık)"
 
 msgid "Unverified terms — rolling limit active"
 msgstr "Doğrulanmamış koşullar — kayan sınır etkin"
+
+msgid "Up to 30 days"
+msgstr "30 güne kadar kalır"
 
 msgid "Update preview"
 msgstr "Önizlemeyi güncelle"
@@ -8267,6 +8520,9 @@ msgstr "Yeniden deneme bekleniyor."
 msgid "Waits for the company: %(step)s. Step emails: %(days)s."
 msgstr "Firmadan bekleniyor: %(step)s. Adım e-postaları: %(days)s."
 
+msgid "Wanted no calls"
+msgstr "Aranmak istemedi"
+
 msgid "Wants no emails"
 msgstr "Yazmamızı istemiyor"
 
@@ -8416,6 +8672,10 @@ msgstr "Hava durumu kaynağı sustu"
 msgid "Weather sources"
 msgstr "Hava durumu kaynakları"
 
+msgctxt "deletion"
+msgid "What"
+msgstr "Silinen"
+
 msgid "What a change does"
 msgstr "Değişikliğin etkisi"
 
@@ -8446,11 +8706,17 @@ msgstr "Önce hangi firma?"
 msgid "Who accepted?"
 msgstr "Kabul eden"
 
+msgid "Who asked"
+msgstr "Kim istedi"
+
 msgid "Who asked for it, and when?"
 msgstr "Kim, ne zaman istedi?"
 
 msgid "Who asked for it, and when? Only you see it."
 msgstr "Kim, ne zaman istedi? Yalnız siz görürsünüz."
+
+msgid "Who asked for it? Only you see it. (optional)"
+msgstr "Kim istedi? Yalnızca siz görürsünüz. (isteğe bağlı)"
 
 msgid "Who asked, and when?"
 msgstr "Kim ve ne zaman istedi?"

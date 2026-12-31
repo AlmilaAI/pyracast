@@ -14,7 +14,13 @@ from dramatiq.brokers.stub import StubBroker
 from pyracast.accounts.authorization import Member
 from pyracast.accounts.invitations import invite_workspace_member
 from pyracast.accounts.mail_intents import enqueue_mail
-from pyracast.accounts.models import Membership, OutboundMail, OutboundMailKind, WorkspaceRole
+from pyracast.accounts.models import (
+    Membership,
+    OutboundMail,
+    OutboundMailKind,
+    Tenant,
+    WorkspaceRole,
+)
 from pyracast.background.deadlines import DISPATCH_POLL_SECONDS
 from pyracast.erasure import erase_account
 from pyracast.notifications import runtime
@@ -192,6 +198,8 @@ def test_the_preview_names_what_the_lift_ends_and_writes_nothing(clock: Clock) -
         timezone="Europe/Istanbul",
     )
     Region.objects.filter(pk=recent.pk).update(deleted_at=RESTORED_AT)
+    gone = Tenant.objects.create(name="Gone", deleted_at=LIFTED_AT - RETENTION)
+    Tenant.objects.create(name="Just gone", deleted_at=RESTORED_AT)
     archived = list(OutboundMail.objects.all())
     enqueue_mail(
         OutboundMailKind.PASSWORD_CHANGED,
@@ -217,7 +225,13 @@ def test_the_preview_names_what_the_lift_ends_and_writes_nothing(clock: Clock) -
     during = previewed.split("Mail written during the hold")[1]
     assert f"  {written.pk} {written.kind}\n" in during
     assert f"  {deleted.pk} {LIFTED_AT.isoformat()} -> " in previewed
-    assert f"  {recent.pk} " not in previewed.split("Trashed plants")[1].split("Mail written")[0]
+    plants, workspaces = (
+        previewed.split("Trashed plants")[1].split("Mail written")[0].split("Deleted workspaces")
+    )
+    assert f"  {recent.pk} " not in plants
+    kept = [line for line in workspaces.splitlines() if " -> " in line]
+    assert len(kept) == 1
+    assert kept[0].startswith(f"  {gone.pk} {LIFTED_AT.isoformat()} -> ")
     assert "Dispatcher phases that resume: " in previewed
 
 

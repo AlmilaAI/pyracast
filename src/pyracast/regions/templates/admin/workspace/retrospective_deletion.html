@@ -1,0 +1,16 @@
+{% load i18n l10n %}
+<div data-retrospective-progress data-state="finished">
+  <section class="panel" aria-labelledby="calculation-heading">
+    <h2 id="calculation-heading" tabindex="-1">{{ run_heading }}</h2>
+    {% for failure in failures %}
+      <p>{% blocktranslate count count=failure.group.count %}{{ count }} day{% plural %}{{ count }} days{% endblocktranslate %}</p>
+      <ul class="retrospective-ranges">
+        {% for span in failure.group.ranges %}<li>{{ span.first|date:"j M Y" }}{% if span.first != span.last %} – {{ span.last|date:"j M Y" }}{% endif %}</li>{% endfor %}
+      </ul>
+      {% if failure.group.more %}
+        <a class="text-link" href="{{ failure.more_url }}">{% blocktranslate count count=failure.group.more %}Show {{ count }} more date range{% plural %}Show {{ count }} more date ranges{% endblocktranslate %}</a>
+      {% endif %}
+    {% endfor %}
+    <p class="row-meta">{% include "admin/workspace/retrospective_origin.html" with progress=progress only %}</p>
+  </section>
+</div>

@@ -9,7 +9,7 @@ from zoneinfo import ZoneInfo
 from django.contrib.auth.models import User
 from django.db import transaction
 from django.db.models import OuterRef, Q, Subquery
-from django.utils import formats, timezone, translation
+from django.utils import timezone, translation
 from django.utils.translation import gettext as _
 
 from pyracast.accounts.authorization import Platform, lock_platform_operator
@@ -22,7 +22,12 @@ from pyracast.notifications.regular_plan import first_slot
 from pyracast.orchestration.models import RestoreHold
 from pyracast.outreach.last_mail import close_open_day, open_day
 from pyracast.outreach.models import LastMailDay, LastMailDayEnd, Offer, OfferState
-from pyracast.outreach.offers import accepted_offers_from, istanbul_day, regions_of
+from pyracast.outreach.offers import (
+    accepted_offers_from,
+    istanbul_day,
+    regions_of,
+    running_offer_text,
+)
 from pyracast.outreach.people import Firm, regions_mailing_their_firm, team
 from pyracast.plants.models import Plant
 from pyracast.regions.audit import record_audit
@@ -73,14 +78,7 @@ def end_tonight(operator: User, region: Region, asked_by: str) -> None:
     first_day_off = ends_at.astimezone(ZoneInfo(region.timezone)).date()
     if offers := accepted_offers_from(region, first_day_off):
         offer = max(offers, key=lambda each: each.covered_until)
-        raise ConflictError(
-            ErrorCode.CONFLICT,
-            _(
-                "This plant has an accepted offer until %(day)s (%(number)s). If the company "
-                "leaves earlier, record its end on the offer's page first."
-            )
-            % {"number": offer.number, "day": formats.date_format(offer.covered_until, "j F Y")},
-        )
+        raise ConflictError(ErrorCode.CONFLICT, running_offer_text(offer))
     close_open_day(region, LastMailDayEnd.STOPPED, now)
     region.delivery_ends_at = ends_at
     region.save(update_fields=["delivery_ends_at"])

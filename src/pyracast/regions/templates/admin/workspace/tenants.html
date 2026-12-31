@@ -15,6 +15,7 @@
         <option value="all">{% translate "All workspaces" %}</option>
         <option value="ordinary"{% if kind == "ordinary" %} selected{% endif %}>{% translate "Ordinary workspaces" %}</option>
         <option value="internal"{% if kind == "internal" %} selected{% endif %}>{% translate "Internal workspaces" %}</option>
+        <option value="deleted"{% if kind == "deleted" %} selected{% endif %}>{% translate "Deleted workspaces" %}</option>
       </select>
     </div>
     <div class="field field--check">

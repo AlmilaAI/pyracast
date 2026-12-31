@@ -177,8 +177,8 @@ def approved_workspace_ids() -> models.QuerySet[Region, int]:
 
 
 def purge_due() -> Expression:
-    """When a trashed region's purge is due; null for a region in use. PostgreSQL's GREATEST
-    ignores a null `purge_not_before`."""
+    """When the purge of a trashed region or workspace is due; null for one in use. PostgreSQL's
+    GREATEST ignores a null `purge_not_before`."""
     return Greatest(
         ExpressionWrapper(F("deleted_at") + RETENTION, output_field=DateTimeField()),
         F("purge_not_before"),
@@ -186,9 +186,9 @@ def purge_due() -> Expression:
     )
 
 
-def purge_due_of(region: Region) -> datetime:
-    due = cast(datetime, region.deleted_at) + RETENTION
-    return due if region.purge_not_before is None else max(due, region.purge_not_before)
+def purge_due_of(deleted: Region | Tenant) -> datetime:
+    due = cast(datetime, deleted.deleted_at) + RETENTION
+    return due if deleted.purge_not_before is None else max(due, deleted.purge_not_before)
 
 
 class RegionLocationChangeRequest(models.Model):

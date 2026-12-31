@@ -22,7 +22,7 @@ from pyracast.accounts.models import Tenant
 from pyracast.accounts.support import has_live_support_visit
 from pyracast.errors import ConflictError, DomainError, ErrorCode, ForbiddenError
 from pyracast.outreach import departure, mailbox, offers
-from pyracast.outreach.comparisons import committed_mails
+from pyracast.outreach.comparisons import committed_mails, lost_a_day
 from pyracast.outreach.composition import Composed
 from pyracast.outreach.last_mail_operations import follow_offer, lock_plants
 from pyracast.outreach.models import (
@@ -633,6 +633,12 @@ def plan_mails(
             raise DomainError(
                 ErrorCode.INVALID_REQUEST,
                 _("This plant no longer belongs to the company. Delete the draft."),
+                status=409,
+            )
+        if mail.comparison is not None and lost_a_day(mail.comparison):
+            raise DomainError(
+                ErrorCode.INVALID_REQUEST,
+                _("The forecasts of days in this comparison were deleted. Delete the draft."),
                 status=409,
             )
         if refusing := refused_recipients(mail):

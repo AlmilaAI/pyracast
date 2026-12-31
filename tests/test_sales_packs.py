@@ -132,6 +132,7 @@ from tests.support.compared_month import (
     record_settlement_receipt,
 )
 from tests.support.domain import NOW, make_system
+from tests.support.forecast_deletion import remove_live
 from tests.support.incidents import incident as record_incident
 from tests.support.invariants import stored_again
 from tests.support.series_reads import HOUR, SeriesReads
@@ -1125,6 +1126,34 @@ def test_evidence_pack_refuses_provisional_unrechecked_clock_shift_stops_replays
     )
     assert isinstance(refused_declared, PackRefused)
     assert PackRefusalCode.DECLARED_STOPS in {r.code for r in refused_declared.refusals}
+
+
+@pytest.mark.parametrize("day", [DAYS[3], DAYS[0] - timedelta(days=1)], ids=["in it", "before it"])
+@pytest.mark.django_db(transaction=True)
+def test_no_pack_of_a_plant_with_a_deleted_day(series_reads: SeriesReads, day: date) -> None:
+    _, admin = verified_admin()
+    october = _setup_clean_october_plant(series_reads)
+    if day not in DAYS:
+        october.issue(day, energies())
+    plant = october.read.plant
+    scope = PackScope(tenant_id=plant.region.tenant_id, plant_id=plant.pk)
+    month = EvidenceRequest(month="2026-10")
+    trial = TrialRequest(annual_price_tl=Decimal(84000), month="2026-10")
+    assert isinstance(
+        build_evidence_pack(Platform(admin), scope, month, now=REVIEW_NOW), EvidencePack
+    )
+    assert isinstance(build_trial_pack(Platform(admin), scope, trial, now=REVIEW_NOW), TrialPack)
+
+    remove_live(plant, day, day, by=admin, now=REVIEW_NOW)
+
+    for refused in (
+        build_evidence_pack(Platform(admin), scope, month, now=REVIEW_NOW),
+        build_trial_pack(Platform(admin), scope, trial, now=REVIEW_NOW),
+    ):
+        assert isinstance(refused, PackRefused)
+        assert [(item.code, item.message) for item in refused.refusals] == [
+            ("DELETED_DAYS", "Bu santralin son 12 ayda tahmini silinen günleri var.")
+        ]
 
 
 @pytest.mark.django_db(transaction=True)

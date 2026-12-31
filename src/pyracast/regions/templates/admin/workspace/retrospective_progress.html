@@ -1,5 +1,7 @@
 {% load i18n l10n %}
-{% if progress %}
+{% if progress.deletion %}
+  {% include "admin/workspace/retrospective_deletion.html" %}
+{% elif progress %}
   {% translate "Calculation progress" as progress_label %}
   {% translate "Pause updates" as pause_label %}
   {% translate "Resume updates" as resume_label %}

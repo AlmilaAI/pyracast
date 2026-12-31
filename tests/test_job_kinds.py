@@ -103,7 +103,7 @@ def test_the_dispatcher_routes_actors_through_their_stored_phases(
         monkeypatch.setattr(dispatcher, name, publisher(name, result))
     monkeypatch.setattr(dispatcher, "reconcile", publisher("reconcile", PhaseOutcome()))
     monkeypatch.setattr(dispatcher, "dispatch_background", publish_background)
-    for step in ("purge_expired", "warn_before_purge"):
+    for step in ("purge_bin", "warn_before_purge"):
         monkeypatch.setattr(dispatcher, step, MagicMock())
     monkeypatch.setattr(dispatcher, "RETENTION", ())
     actors = register_actors(StubBroker())
