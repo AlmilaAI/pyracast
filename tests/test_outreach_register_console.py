@@ -99,13 +99,11 @@ def press(client: Client, event: str, **data: object) -> Any:
     return client.post(url("email_register_event"), form | data, follow=True, headers=TURKISH)
 
 
-def test_the_sender_page_connects_the_register(console: Client) -> None:
+def test_the_sender_page_keeps_the_day_of_the_registration(console: Client) -> None:
     page = url("email_sender")
-    assert "İYS bağlı değil." in text(console.get(page, headers=TURKISH))  # noqa: RUF001 -- Turkish copy.
+    assert "Kayıt tarihi" in text(console.get(page, headers=TURKISH))  # noqa: RUF001 -- Turkish copy.
     assert "Saved." in text(register(console))
-    connected = text(console.get(page, headers=TURKISH))
-    assert "İYS bağlı değil." not in connected  # noqa: RUF001 -- Turkish copy.
-    assert 'value="2026-12-01"' in connected
+    assert 'value="2026-12-01"' in text(console.get(page))
     assert "This day has not come yet." in text(register(console, "2026-12-25"))
     assert "Enter a valid date." in text(register(console, "soon"))
     assert SenderDetails.objects.get().iys_registered_on == date(2026, 12, 1)

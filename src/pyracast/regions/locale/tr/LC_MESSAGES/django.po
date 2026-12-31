@@ -9144,9 +9144,6 @@ msgstr "· Pyracast konsolu"
 msgid "· Requested"
 msgstr "· Talep tarihi:"
 
-msgid "İYS is not connected."
-msgstr "İYS bağlı değil."
-
 #, python-format
 msgid ""
 "“%(character)s” cannot be printed on the offer PDF. Write it another way."
