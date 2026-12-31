@@ -1,5 +1,5 @@
-"""Keeps the older runs of ECMWF's models over the country, one read at a time behind all other
-work, and gives new points their past from them."""
+"""Keeps the older runs of ECMWF's models and WeatherNext over the country, one read at a time
+behind all other work, and gives new points their past from ECMWF's."""
 
 import logging
 import zlib
@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, time, timedelta
 
 from django.db import close_old_connections
-from django.db.models import Max, QuerySet
+from django.db.models import DateTimeField, Max, QuerySet, SmallIntegerField, Value
 from django.utils import timezone
 from dramatiq import Actor
 
@@ -22,23 +22,30 @@ from pyracast.hosted_weather.plan import (
 )
 from pyracast.openmeteo.client import OpenMeteoError
 from pyracast.openmeteo.public_store.child import HeldSteps
+from pyracast.openmeteo.public_store.objects import unreadable
 from pyracast.openmeteo.series import Model, Point
 from pyracast.update_clock import QUIET_BEFORE, past_days_rest
 
+from .archive import archived_runs, missing_archived_runs
 from .collection import only_reading
 from .country import COUNTRY_ROADS, COUNTRY_SOURCES, in_country, steps_around
-from .models import CountryRun
-from .reading.child import ReadRun, read_apart
+from .models import CountryRun, WeatherNextBox
+from .reading.child import MOST_SECONDS, ReadRun, read_apart
+from .reading.weathernext_files import BOX_SHAPE
 from .runs import DAY, HISTORY_DAYS, HOSTED_MODELS, Road, Run, Source
-from .values import digest
+from .values import ValuesError, digest, unpacked
 
 logger = logging.getLogger(__name__)
 # The provider's public store gives the runs of its last 80 days point by point.
 COPY_AFTER = timedelta(days=70)
 READ_SECONDS = 90.0
+LONGEST_READING = timedelta(seconds=MOST_SECONDS)
 FIRST_RETRY = timedelta(minutes=10)
 LONGEST_RETRY = timedelta(days=7)
 _SOURCES = {HOSTED_MODELS[source]: source for source in COUNTRY_SOURCES}
+# An archived WeatherNext run holds the one place for reading up to a minute, so it stays clear of
+# the hours in which a live run may still change a plan: 08:20 to 15:30 in Istanbul.
+_PLANS_FROM_UTC, _PLANS_UNTIL_UTC = time(5, 20), time(12, 30)
 # How long to rest since the last run was read, or None while other work goes first.
 type Pause = Callable[[datetime, Source], timedelta | None]
 
@@ -75,30 +82,51 @@ def older_runs(now: datetime) -> OlderRuns:
     return OlderRuns(held.count(), len(wanted))
 
 
-def _next_run(now: datetime) -> tuple[Run, datetime | None] | None:
-    """The run whose turn it is, and when the last one was read or failed; none while one is on
-    its way to a worker."""
+def archive_kept(now: datetime) -> OlderRuns:
+    wanted = len(archived_runs(now))
+    return OlderRuns(wanted - len(missing_archived_runs(now)), wanted)
+
+
+def _next_run(now: datetime, pause: Pause) -> Run | None:
+    """The run whose turn it is; none while one is on its way to a worker. WeatherNext's archive
+    goes first, and ECMWF's runs use the time in which it may not be read."""
     wanted = wanted_runs(now)
-    rows = CountryRun.objects.filter(starts_at__gte=wanted[-1].starts_at).values_list(
-        "source", "starts_at", "next_ask_at", "read_at"
+    columns = "source", "starts_at", "next_ask_at", "read_at"
+    # ECMWF's oldest run is older than the archive's.
+    since = wanted[-1].starts_at
+    never = Value(None, DateTimeField())
+    # A box counts as a run that is held.
+    boxes = WeatherNextBox.objects.filter(starts_at__gte=since).annotate(
+        source=Value(int(Source.WEATHERNEXT), SmallIntegerField()),
+        next_ask_at=never,
+        read_at=never,
     )
-    asked = {Run(Source(source), starts_at): (due, read) for source, starts_at, due, read in rows}
+    rows = CountryRun.objects.filter(starts_at__gte=since).values_list(*columns)
+    asked = {
+        Run(Source(source), starts_at): (due, read)
+        for source, starts_at, due, read in rows.union(boxes.values_list(*columns), all=True)
+    }
     if any(due and due > now and read is None for due, read in asked.values()):
         return None
     last = max((read for _, read in asked.values() if read), default=None)
-    for run in wanted:
-        if run not in asked or ((due := asked[run][0]) and due <= now):
-            return run, last
+    for runs in (archived_runs(now), wanted):
+        due_runs = (r for r in runs if r not in asked or ((due := asked[r][0]) and due <= now))
+        if (run := next(due_runs, None)) and _has_its_turn(run, last, now, pause):
+            return run
     return None
 
 
-def _resting(now: datetime) -> bool:
+def _resting(source: Source, now: datetime) -> bool:
     """From 08:20 to 10:00 in Istanbul nothing is read beside the daily email."""
+    if source == Source.WEATHERNEXT:
+        # None starts that its longest time could carry into those hours.
+        clocks = (at.astimezone(UTC).time() for at in (now, now + LONGEST_READING))
+        return any(_PLANS_FROM_UTC <= clock < _PLANS_UNTIL_UTC for clock in clocks)
     return past_days_rest(now) or past_days_rest(now + QUIET_BEFORE)
 
 
 def _has_its_turn(run: Run, last: datetime | None, now: datetime, pause: Pause) -> bool:
-    if _resting(now) or (rest := pause(now, run.source)) is None:
+    if _resting(run.source, now) or (rest := pause(now, run.source)) is None:
         return False
     return last is None or now >= last + rest
 
@@ -115,18 +143,23 @@ def dispatch_country_run(actor: Actor[[int], None], *, now: datetime, pause: Pau
 
 def _dispatch(actor: Actor[[int], None], now: datetime, pause: Pause) -> int:
     # The one question of a cycle in which the copy is whole.
-    if _resting(now) or (found := _next_run(now)) is None:
+    if all(_resting(source, now) for source in (Source.IFS, Source.WEATHERNEXT)):
         return 0
-    run, last = found
-    if not _has_its_turn(run, last, now, pause) or queue_full(actor, logger):
+    if (run := _next_run(now, pause)) is None or queue_full(actor, logger):
         return 0
     CountryRun.objects.bulk_create(
         [CountryRun(source=run.source, starts_at=run.starts_at, next_ask_at=now)],
         ignore_conflicts=True,
     )
-    _missing(run).update(next_ask_at=now + DISPATCH_RESERVATION, read_at=None)
-    actor.send(run.job)
-    return 1
+    # A worker may have written a longer wait since the choice.
+    reserved = (
+        _missing(run)
+        .filter(next_ask_at__lte=now)
+        .update(next_ask_at=now + DISPATCH_RESERVATION, read_at=None)
+    )
+    if reserved:
+        actor.send(run.job)
+    return reserved
 
 
 def _missing(run: Run) -> QuerySet[CountryRun]:
@@ -139,18 +172,22 @@ def deliver_country_run(job: int, *, pause: Pause) -> None:
     """Reads one run. What may go first is asked again here, as its message may have waited; a run
     put off for that has not failed. A second message for a run that failed does nothing."""
     run = Run.of_job(job)
+    archived = run.source == Source.WEATHERNEXT
     on_its_way = _missing(run).filter(read_at=None)
     with only_reading() as free:
         now = timezone.now()
+        if archived and WeatherNextBox.objects.filter(starts_at=run.starts_at).exists():
+            _missing(run).delete()
+            return
         if not on_its_way.exists():
             return
         last = CountryRun.objects.aggregate(at=Max("read_at"))["at"]
         if not free or not _has_its_turn(run, last, now, pause):
             on_its_way.update(next_ask_at=now)
             return
-        for road in COUNTRY_ROADS:
+        for road in (Road.GOOGLE,) if archived else COUNTRY_ROADS:
             try:
-                answer = read_apart(run, road, (), seconds=READ_SECONDS)
+                answer = _read(run, road)
             except OpenMeteoError as error:
                 logger.info(
                     "country_run_not_read source=%s run=%s road=%s reason=%s status=%s",
@@ -166,17 +203,40 @@ def deliver_country_run(job: int, *, pause: Pause) -> None:
         _ask_later(run)
 
 
+def _read(run: Run, road: Road) -> ReadRun:
+    if run.source != Source.WEATHERNEXT:
+        return read_apart(run, road, (), seconds=READ_SECONDS)
+    answer = read_apart(run, road, (), seconds=MOST_SECONDS)
+    try:
+        unpacked(answer.content, BOX_SHAPE, 1)
+    except ValuesError as error:
+        raise unreadable() from error
+    return answer
+
+
 def _keep(run: Run, road: Road, answer: ReadRun) -> None:
     # A run that is held is never replaced.
-    _missing(run).update(
-        next_ask_at=None,
-        road=road.value,
-        published_at=answer.published_at,
-        read_at=timezone.now(),
-        downloaded_bytes=answer.downloaded_bytes,
-        sha256=digest(answer.content),
-        content=answer.content,
-    )
+    if run.source == Source.WEATHERNEXT:
+        WeatherNextBox.objects.get_or_create(
+            starts_at=run.starts_at,
+            defaults={
+                "published_at": answer.published_at,
+                "first_seen_at": answer.first_seen_at,
+                "downloaded_bytes": answer.downloaded_bytes,
+                "content": answer.content,
+            },
+        )
+        _missing(run).delete()
+    else:
+        _missing(run).update(
+            next_ask_at=None,
+            road=road.value,
+            published_at=answer.published_at,
+            read_at=timezone.now(),
+            downloaded_bytes=answer.downloaded_bytes,
+            sha256=digest(answer.content),
+            content=answer.content,
+        )
     logger.info(
         "country_run_kept source=%s run=%s road=%s bytes=%s",
         run.source.name,

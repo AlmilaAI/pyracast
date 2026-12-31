@@ -2,7 +2,7 @@ from base64 import b64decode
 from collections.abc import Callable
 from contextlib import nullcontext
 from dataclasses import replace
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from functools import partial
 from typing import Any
 from unittest.mock import MagicMock
@@ -10,6 +10,7 @@ from unittest.mock import MagicMock
 import httpx
 import numpy as np
 import pytest
+from django.conf import LazySettings
 from django.db import IntegrityError, transaction
 from django.utils import timezone
 from pytest_django import DjangoAssertNumQueries
@@ -31,6 +32,7 @@ from pyracast.openmeteo.public_store.objects import STORE_ADDRESS
 from pyracast.openmeteo.series import HourWindow, Model, Point
 from pyracast.orchestration.kinds import COUNTRY_RUN
 from pyracast.weather_centres import country, country_runs
+from pyracast.weather_centres.archive import missing_archived_runs
 from pyracast.weather_centres.country_runs import (
     COPY_AFTER,
     FIRST_RETRY,
@@ -41,13 +43,14 @@ from pyracast.weather_centres.country_runs import (
     held_steps,
     wanted_runs,
 )
-from pyracast.weather_centres.models import CountryRun
+from pyracast.weather_centres.models import CentreRun, CentreRunState, CountryRun, WeatherNextBox
 from pyracast.weather_centres.reading import roads
-from pyracast.weather_centres.reading.child import ReadRun
+from pyracast.weather_centres.reading.child import MOST_SECONDS, ReadRun
 from pyracast.weather_centres.reading.light import RefusedLightError
 from pyracast.weather_centres.reading.order import answered
-from pyracast.weather_centres.runs import Road, Run, Source
-from pyracast.weather_centres.values import digest
+from pyracast.weather_centres.reading.weathernext_files import BOX_SHAPE
+from pyracast.weather_centres.runs import FIRST_ARCHIVED_DAY, Road, Run, Source, weathernext_runs
+from pyracast.weather_centres.values import digest, packed
 from tests.support.api import verified_admin
 from tests.support.country_weather import (
     country_numbers,
@@ -62,6 +65,7 @@ from tests.support.ecmwf_files import (
     temperature,
     wind,
 )
+from tests.support.retrospective import past_day_unit, retrospective_plant
 
 JUNE = datetime(2026, 6, 20, 18, tzinfo=UTC)
 CHANGED = datetime(2026, 6, 21, 1, 3, tzinfo=UTC)
@@ -194,7 +198,9 @@ def test_a_step_that_the_packing_puts_below_zero_is_kept_as_the_store_keeps_it(
 
 
 def _answer(run: Run, light: float = 100) -> ReadRun:
-    return ReadRun(run.starts_at + 7 * HOUR, NOW, 95_000_000, {}, country_numbers(run, light))
+    archived = run.source == Source.WEATHERNEXT
+    content = packed(np.zeros(BOX_SHAPE), 1) if archived else country_numbers(run, light)
+    return ReadRun(run.starts_at + 7 * HOUR, NOW, 95_000_000, {}, content)
 
 
 def _item(model: Model, starts_at: datetime) -> HistoryItem:
@@ -210,7 +216,7 @@ class Centre:
 
     def __call__(self, run: Run, road: Road, points: object, *, seconds: float) -> ReadRun:
         assert not points
-        assert 0 < seconds <= 90
+        assert 0 < seconds <= (MOST_SECONDS if run.source == Source.WEATHERNEXT else 90)
         self.asked.append((run, road))
         answer = self.answers.get(road) or _answer(run)
         if isinstance(answer, OpenMeteoError):
@@ -323,6 +329,7 @@ def test_the_second_road_is_asked_and_a_run_that_none_has_waits_longer_each_time
     assert centre.asked == [(first, Road.GOOGLE), (first, Road.AWS)] * 2
     assert "country_run_not_read source=IFS" in pyracast_logs.text
 
+    _hold(*missing_archived_runs(now))
     CountryRun.objects.filter(source=first.source).update(failures=30)
     at(now)
     assert _sent(now) == [first]
@@ -442,6 +449,175 @@ def test_a_reading_that_finds_another_under_way_is_asked_for_again_at_once(
     assert _sent() == [first]
 
 
+def _hold(*runs: Run) -> None:
+    WeatherNextBox.objects.bulk_create(
+        WeatherNextBox(
+            starts_at=run.starts_at,
+            published_at=NOW,
+            first_seen_at=NOW,
+            downloaded_bytes=1,
+            content=b"held",
+        )
+        for run in runs
+    )
+
+
+@pytest.mark.django_db(transaction=True)
+def test_the_archived_runs_follow_newest_first_and_only_their_boxes_are_kept(
+    centre: Centre, at: Callable[[datetime], None]
+) -> None:
+    # 28 August is the last day without a live run.
+    first, second = (weathernext_runs(date(2026, 8, day))[0] for day in (28, 27))
+    now = NOW + HOUR
+    at(now)
+    assert _sent(now) == [first]
+    _deliver(first.job)
+    _deliver(first.job)
+
+    assert centre.asked == [(first, Road.GOOGLE)]
+    box = WeatherNextBox.objects.get()
+    answer = _answer(first)
+    assert (box.starts_at, bytes(box.content)) == (first.starts_at, answer.content)
+    assert (box.published_at, box.downloaded_bytes) == (answer.published_at, 95_000_000)
+    assert not CountryRun.objects.filter(source=Source.WEATHERNEXT).exists()
+    assert not CentreRun.objects.exists()
+    assert _sent(now) == [second]
+
+
+@pytest.mark.django_db
+def test_an_archived_run_that_is_held_is_neither_asked_for_nor_replaced(
+    centre: Centre, at: Callable[[datetime], None]
+) -> None:
+    runs = missing_archived_runs(NOW)
+    assert runs[-1] == weathernext_runs(FIRST_ARCHIVED_DAY)[0]
+    assert len(runs) == (date(2026, 8, 28) - FIRST_ARCHIVED_DAY).days + 1
+    _hold(*runs[1:])
+    assert missing_archived_runs(NOW) == runs[:1]
+    # The past of a point goes back a year.
+    assert missing_archived_runs(datetime(2027, 8, 28, tzinfo=UTC)) == []
+
+    CountryRun.objects.create(
+        source=Source.WEATHERNEXT, starts_at=runs[0].starts_at, next_ask_at=NOW
+    )
+    _hold(runs[0])
+    at(NOW + HOUR)
+    _deliver(runs[0].job)
+    assert bytes(WeatherNextBox.objects.get(starts_at=runs[0].starts_at).content) == b"held"
+    # Another worker kept it while the message was on its way.
+    assert centre.asked == []
+    assert not CountryRun.objects.filter(source=Source.WEATHERNEXT).exists()
+
+
+@pytest.mark.django_db(transaction=True)
+def test_an_archived_run_whose_values_cannot_be_unpacked_is_not_kept(
+    centre: Centre, at: Callable[[datetime], None]
+) -> None:
+    first = missing_archived_runs(NOW)[0]
+    centre.answers = {Road.GOOGLE: replace(_answer(first), content=b"damaged")}
+    now = NOW + HOUR
+    at(now)
+    assert _sent(now) == [first]
+    _deliver(first.job)
+    assert missing_archived_runs(NOW)[0] == first
+    row = CountryRun.objects.get(source=Source.WEATHERNEXT)
+    assert (row.failures, row.next_ask_at) == (1, now + FIRST_RETRY)
+
+
+@pytest.mark.django_db(transaction=True)
+def test_a_live_run_that_came_after_the_message_puts_the_archive_off_without_a_failure(
+    centre: Centre,
+    at: Callable[[datetime], None],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(CycleAdmission, "live_priority", lambda *_, **__: False)
+    first = missing_archived_runs(NOW)[0]
+    now = NOW + HOUR
+    assert _sent(now) == [first]
+    CentreRunState.objects.create(
+        source=Source.MET_OFFICE, starts_at=NOW - 6 * HOUR, dispatched_at=now
+    )
+    at(now + MINUTE / 6)
+    COUNTRY_RUN.deliver(first.job)
+    assert centre.asked == []
+    row = CountryRun.objects.get(source=Source.WEATHERNEXT)
+    assert (row.failures, row.next_ask_at) == (0, now + MINUTE / 6)
+
+    at(now + MINUTE)
+    COUNTRY_RUN.deliver(first.job)
+    assert centre.asked == [(first, Road.GOOGLE)]
+
+
+@pytest.mark.django_db(transaction=True)
+def test_an_archived_run_that_fails_waits_and_the_next_one_is_read(
+    centre: Centre, at: Callable[[datetime], None]
+) -> None:
+    centre.answers = {Road.GOOGLE: OpenMeteoError("weathernext_written_late", retryable=False)}
+    first, second = missing_archived_runs(NOW)[:2]
+    now = NOW + HOUR
+    at(now)
+    assert _sent(now) == [first]
+    _deliver(first.job)
+    assert centre.asked == [(first, Road.GOOGLE)]
+    row = CountryRun.objects.get(source=Source.WEATHERNEXT)
+    assert row.next_ask_at == now + FIRST_RETRY
+    assert not WeatherNextBox.objects.exists()
+    assert _sent(now) == [second]
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize(
+    ("clock", "free"),
+    [((5, 17), True), ((5, 18), False), ((7, 0), False), ((12, 29), False), ((12, 30), True)],
+    ids=lambda value: ":".join(map(str, value)) if isinstance(value, tuple) else "",
+)
+def test_from_0820_to_1530_in_istanbul_ecmwf_is_read_and_not_the_archive(
+    centre: Centre,
+    at: Callable[[datetime], None],
+    clock: tuple[int, int],
+    free: bool,
+) -> None:
+    now = NOW.replace(hour=clock[0], minute=clock[1])
+    first = missing_archived_runs(now)[0]
+    assert _sent(now) == [first if free else wanted_runs(now)[0]]
+    CountryRun.objects.get_or_create(
+        source=first.source, starts_at=first.starts_at, defaults={"next_ask_at": now}
+    )
+    at(now)
+    _deliver(first.job)
+    assert bool(centre.asked) == free
+
+
+@pytest.mark.django_db(transaction=True)
+def test_ecmwf_is_read_while_other_work_goes_before_the_archive(centre: Centre) -> None:
+    def pause(_now: datetime, source: Source) -> timedelta | None:
+        return None if source == Source.WEATHERNEXT else 10 * MINUTE
+
+    now, actor = NOW + HOUR, MagicMock()
+    first, second = wanted_runs(now)[:2]
+    keep_country_run(first, read_at=now - 9 * MINUTE)
+    assert dispatch_country_run(actor, now=now, pause=pause) == 0
+    assert dispatch_country_run(actor, now=now + MINUTE, pause=pause) == 1
+    actor.send.assert_called_once_with(second.job)
+
+
+@pytest.mark.django_db(transaction=True)
+def test_a_wait_written_since_the_choice_is_neither_shortened_nor_sent(
+    centre: Centre, at: Callable[[datetime], None], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    first = wanted_runs(NOW)[0]
+    CountryRun.objects.create(source=first.source, starts_at=first.starts_at, next_ask_at=NOW)
+    centre.answers = dict.fromkeys(country.COUNTRY_ROADS, OpenMeteoError(NOT_READY, retryable=True))
+
+    def a_late_worker_fails(*_: object) -> bool:
+        _deliver(first.job)
+        return False
+
+    monkeypatch.setattr(country_runs, "queue_full", a_late_worker_fails)
+    assert _sent() == []
+    row = CountryRun.objects.get()
+    assert (row.failures, row.next_ask_at, row.read_at) == (1, NOW + FIRST_RETRY, NOW)
+
+
 @pytest.mark.django_db
 def test_a_dispatch_that_fails_ends_no_cycle(
     centre: Centre, pyracast_logs: pytest.LogCaptureFixture
@@ -458,8 +634,11 @@ def test_the_dispatchers_question_stays_the_same_as_the_copy_grows(
     centre: Centre, django_assert_num_queries: DjangoAssertNumQueries
 ) -> None:
     keep_the_whole_copy(NOW)
-    with django_assert_num_queries(1):
-        assert _sent() == []
+    _hold(*missing_archived_runs(NOW))
+    # The archive rests at the first of these hours and not at the second.
+    for now in (NOW, NOW + HOUR):
+        with django_assert_num_queries(1):
+            assert _sent(now) == []
 
 
 @pytest.mark.django_db
@@ -523,27 +702,65 @@ def test_weather_may_name_the_hosts_of_the_centres_files() -> None:
     assert httpx.URL(STORE_ADDRESS).host not in hosts
 
 
+@pytest.mark.django_db
 def test_the_filling_rests_while_past_days_are_calculated_and_stops_for_forecasts(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     admission = CycleAdmission(NOW)
     updating = live = False
     places = 1
+    ecmwf, archive = Source.IFS, Source.WEATHERNEXT
     monkeypatch.setattr(background_admission, "forward_update_active", lambda _: updating)
     monkeypatch.setattr(background_admission, "free_places", lambda *_: places)
     monkeypatch.setattr(CycleAdmission, "live_priority", lambda *_, **__: live)
 
-    assert country_run_pause(NOW, Source.IFS, admission=admission) == timedelta()
+    for source in (ecmwf, archive):
+        assert country_run_pause(NOW, source, admission=admission) == timedelta()
     places = 0
-    assert country_run_pause(NOW, Source.IFS, admission=admission) == COUNTRY_RUN_PAUSE
-    live = True
-    assert country_run_pause(NOW, Source.IFS, admission=admission) is None
+    assert country_run_pause(NOW, ecmwf, admission=admission) == COUNTRY_RUN_PAUSE
+    assert country_run_pause(NOW, archive, admission=admission) is None
+    places, live = 1, True
+    for source in (ecmwf, archive):
+        assert country_run_pause(NOW, source, admission=admission) is None
     live, updating = False, True
-    assert country_run_pause(NOW, Source.IFS, admission=admission) is None
+    for source in (ecmwf, archive):
+        assert country_run_pause(NOW, source, admission=admission) is None
 
 
 @pytest.mark.django_db
-def test_settings_say_how_much_of_the_copy_is_there(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_the_archive_lets_past_days_that_are_due_and_live_runs_on_their_way_go_first(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _, plant, facts = retrospective_plant(monkeypatch)
+    admission = CycleAdmission(NOW)
+    monkeypatch.setattr(CycleAdmission, "live_priority", lambda *_, **__: False)
+
+    def pauses(now: datetime) -> tuple[timedelta | None, ...]:
+        return tuple(
+            country_run_pause(now, source, admission=admission)
+            for source in (Source.IFS, Source.WEATHERNEXT)
+        )
+
+    unit = past_day_unit(plant, facts, available_at=NOW + MINUTE)
+    assert pauses(NOW) == (timedelta(), timedelta())
+    assert pauses(NOW + MINUTE) == (timedelta(), None)
+    unit.delete()
+    assert pauses(NOW + MINUTE) == (timedelta(), timedelta())
+
+    live = CentreRunState.objects.create(
+        source=Source.MET_OFFICE, starts_at=NOW - 6 * HOUR, dispatched_at=NOW
+    )
+    assert pauses(NOW + timedelta(seconds=29)) == (timedelta(), None)
+    assert pauses(NOW + timedelta(seconds=30)) == (timedelta(), timedelta())
+    # Its reading has begun.
+    CentreRunState.objects.filter(pk=live.pk).update(dispatched_at=None)
+    assert pauses(NOW) == (timedelta(), timedelta())
+
+
+@pytest.mark.django_db
+def test_settings_say_how_much_of_the_copy_is_there(
+    monkeypatch: pytest.MonkeyPatch, settings: LazySettings
+) -> None:
     client, _ = verified_admin()
     monkeypatch.setattr(timezone, "now", lambda: NOW)
     wanted = wanted_runs(NOW)
@@ -556,3 +773,12 @@ def test_settings_say_how_much_of_the_copy_is_there(monkeypatch: pytest.MonkeyPa
     )
     page = client.get("/admin/settings/").content.decode()
     assert f"2 of {len(wanted)} runs kept" in page
+    archive = missing_archived_runs(NOW)
+    assert f"0 of {len(archive)} runs kept" in page
+    _hold(*archive[:3])
+    page = client.get("/admin/settings/").content.decode()
+    assert f"3 of {len(archive)} runs kept" in page
+    assert "Past days:" not in page
+    settings.PYRACAST_WEATHERNEXT_PAST = "read"
+    page = client.get("/admin/settings/").content.decode()
+    assert "Past days: 0 renewed · 0 waiting · 0 failed" in page

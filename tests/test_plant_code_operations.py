@@ -17,6 +17,7 @@ from django.test import Client
 from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 from django.utils import timezone
+from pytest_django import DjangoAssertNumQueries
 
 from pyracast.accounts.authorization import Member, Platform
 from pyracast.accounts.models import Membership, WorkspaceRole
@@ -2111,6 +2112,13 @@ def test_a_plant_has_one_connection_with_a_canonical_code(
     for meter in (c1, c2):
         EpiasConnection.objects.filter(pk=meter.pk).update(enabled=False, reconnect_required=True)
     assert EpiasConnection.objects.filter(eic=CODE_A, reconnect_required=True).count() == 2
+
+
+def test_the_directories_are_read_only_once_an_accepted_code_waits(
+    django_assert_num_queries: DjangoAssertNumQueries,
+) -> None:
+    with django_assert_num_queries(1):
+        assert reconcile_production() == []
 
 
 def test_a_released_code_is_available_to_both_workspaces_again(

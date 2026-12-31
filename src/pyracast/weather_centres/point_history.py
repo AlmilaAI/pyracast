@@ -6,6 +6,7 @@ from django.db.models import Q
 
 from pyracast.update_clock import morning_of
 
+from .archive import first_weathernext_day
 from .models import CentreRun
 from .reading.weathernext_files import box_cell
 from .reads import CAME_IN_TIME, FOR_TODAY
@@ -101,14 +102,25 @@ def past_work(
     today = now.astimezone(UTC).date()
     tomorrow = today + DAY
     inside = points_in_box(points)
+    first = first_weathernext_day(now, boxes=boxes)
     if boxes is not None and now >= last_look(tomorrow):
         yield from work_on_day(
-            tomorrow, points, inside, held, boxes=boxes, clouds=False, live=live, refused=refused
+            tomorrow,
+            points,
+            inside,
+            held,
+            boxes=boxes,
+            first_weathernext=first,
+            clouds=False,
+            live=live,
+            refused=refused,
         )
     if not points:
         return
     for back in range(HISTORY_DAYS):
-        yield from work_on_day(today - back * DAY, points, inside, held, boxes=boxes)
+        yield from work_on_day(
+            today - back * DAY, points, inside, held, boxes=boxes, first_weathernext=first
+        )
 
 
 def work_on_day(
@@ -118,6 +130,7 @@ def work_on_day(
     held: Mapping[Run, Coverage],
     *,
     boxes: Collection[datetime] | None,
+    first_weathernext: date,
     clouds: bool = True,
     live: Collection[WeatherPoint] = (),
     refused: Mapping[datetime, frozenset[WeatherPoint]] | None = None,
@@ -130,10 +143,15 @@ def work_on_day(
             yield run, missing
 
     archive = boxes if inside else None
-    if day < FIRST_WEATHERNEXT_DAY or not (inside or live):
+    if day < first_weathernext or not (inside or live):
         return
     dawn, evening = weathernext_runs(day)
     early, reserve = held.get(dawn, empty), held.get(evening, empty)
+    if day < FIRST_WEATHERNEXT_DAY:
+        # The archive is only cut from its boxes. A cell that one lacks stays missing.
+        if not early.archive_gap and (uncovered := inside - early.points - early.gaps):
+            yield dawn, uncovered
+        return
     missing = inside - early.in_time - reserve.in_time
     # An in-time evening run suffices for history. Live forecasts still want dawn.
     if live:

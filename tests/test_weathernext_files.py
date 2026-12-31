@@ -14,7 +14,15 @@ from pyracast.openmeteo.public_store.child import NOT_READY
 from pyracast.weather_centres.reading import order, roads, weathernext_files
 from pyracast.weather_centres.reading.content import Content
 from pyracast.weather_centres.reading.weathernext_files import BAD_INIT_TIME
-from pyracast.weather_centres.runs import Road, bid_run, last_use
+from pyracast.weather_centres.runs import (
+    WEATHERNEXT_LIVE_FROM,
+    Road,
+    bid_run,
+    last_look,
+    last_use,
+    weathernext_arrival,
+    weathernext_runs,
+)
 from pyracast.weather_centres.values import MISSING_LIGHT
 from tests.support.public_store import StoredObject, whole
 from tests.support.weathernext import LIGHT
@@ -84,6 +92,41 @@ def test_a_late_box_is_refused_after_one_header_and_no_bulk_data(
     assert [(req.url.path.lstrip("/"), req.headers["Range"]) for req in files.requests] == [
         (files.hour(1), "bytes=0-63"),
     ]
+
+
+@pytest.mark.parametrize(
+    ("written", "kept"),
+    [
+        (datetime(2026, 8, 27, 9, 19, tzinfo=UTC), True),
+        (datetime(2026, 8, 27, 23, 59, 59, tzinfo=UTC), True),
+        (datetime(2026, 8, 28, 0, 0, 1, tzinfo=UTC), False),
+    ],
+)
+def test_only_what_was_written_with_the_archive_is_read_after_its_day_began(
+    monkeypatch: pytest.MonkeyPatch, written: datetime, kept: bool
+) -> None:
+    monkeypatch.setattr(weathernext_files, "PART_BYTES", 300)
+    run = weathernext_runs(date(2026, 8, 28))[0]
+    files = serve(monkeypatch, WeatherNextFiles(run, {CELL: LIGHT}))
+    files.generations = dict.fromkeys(files.objects, int(written.timestamp() * 1_000_000))
+    if kept:
+        content, _bytes = roads.read_run(run, Road.GOOGLE, tuple(PLAIN), seconds=60)
+        assert content.published_at == written
+        assert content.values.tolist() == [list(LIGHT)]
+    else:
+        with pytest.raises(OpenMeteoError, match="weathernext_written_late"):
+            roads.read_run(run, Road.GOOGLE, tuple(PLAIN), seconds=60)
+
+
+def test_an_archived_run_counts_from_the_time_that_a_live_one_takes() -> None:
+    run = weathernext_runs(date(2026, 8, 28))[0]
+    usual = datetime(2026, 8, 27, 2, tzinfo=UTC)
+    assert weathernext_arrival(run, datetime(2026, 8, 27, 20, 16, tzinfo=UTC)) == usual
+    assert usual < last_look(run.day)
+    early = usual - timedelta(minutes=1)
+    assert weathernext_arrival(run, early) == early
+    for live in (WEATHERNEXT_LIVE_FROM, WEATHERNEXT_LIVE_FROM + timedelta(days=90)):
+        assert weathernext_arrival(run, live) == live
 
 
 def test_every_point_has_the_cell_and_whole_watts_of_the_paid_service(

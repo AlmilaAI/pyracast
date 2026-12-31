@@ -64,6 +64,7 @@ from pyracast.stored_data import DamagedStoredDataError, decoding
 from pyracast.update_clock import in_morning_protection, morning_of
 
 from . import point_history
+from .archive import first_weathernext_day
 from .boxes import cut_box, cut_renewal
 from .models import CentreRun, CentreRunState, Gap, WeatherNextBox, WeatherNextRenewal
 from .point_history import (
@@ -106,6 +107,7 @@ from .runs import (
     last_use,
     later_runs,
     morning_run,
+    weathernext_arrival,
     weathernext_runs,
 )
 from .schedule import (
@@ -449,10 +451,9 @@ def _renewal_points(
 
 @lru_cache(maxsize=4)
 def _centre_statement(
-    today_start: date, first: date, tomorrow: date
+    today_start: date, first: date, tomorrow: date, first_weathernext: date
 ) -> tuple[str, tuple[Any, ...]]:
-    # ICON is live-only. WeatherNext history starts with the first genuine archived run.
-    first_weathernext = min(FIRST_WEATHERNEXT_DAY, today_start)
+    # ICON is live-only.
     return (
         CentreRun.objects.filter(~FOR_TODAY | Q(day__gte=today_start), day__gte=first)
         .exclude(
@@ -489,10 +490,11 @@ def _centre_statement(
 
 
 def _load_centre_runs(
-    now: datetime, first: date, tomorrow: date
+    now: datetime, first: date, tomorrow: date, first_weathernext: date
 ) -> tuple[dict[Run, bool], dict[Run, Coverage], dict[Run, Coverage]]:
     with connection.cursor() as cursor:
-        cursor.execute(*_centre_statement(morning_of(now).date(), first, tomorrow))
+        today = morning_of(now).date()
+        cursor.execute(*_centre_statement(today, first, tomorrow, min(first_weathernext, today)))
         rows = cursor.fetchall()
     on_record: dict[Run, bool] = {}
     primary: dict[Run, Coverage] = {}
@@ -770,10 +772,12 @@ def _due_runs_with_mode(
         if demand.history
         else today
     )
-    on_record, point_rows, earlier = _load_centre_runs(now, first, tomorrow)
     since = datetime.combine(first - 2 * DAY, time(), UTC)
-    morning_held = on_record.get(morning_run(tomorrow), False)
     boxes, states = load_boxes_and_states(since, now, now.astimezone(TIMEZONE).date())
+    on_record, point_rows, earlier = _load_centre_runs(
+        now, first, tomorrow, first_weathernext_day(now, boxes=boxes)
+    )
+    morning_held = on_record.get(morning_run(tomorrow), False)
     hosted_pairs = _hosted_query_pairs(
         tomorrow,
         active_points,
@@ -1105,8 +1109,11 @@ def _prepare_primary_work(
             return None
         points = sorted(demand.live) if run.source == Source.ICON else []
         return _PrimaryWork(points=points, part=0, past=past, box=None)
+    first_weathernext = FIRST_WEATHERNEXT_DAY
     if run.source == Source.WEATHERNEXT and run.day < FIRST_WEATHERNEXT_DAY:
-        return None
+        first_weathernext = first_weathernext_day(now)
+        if run.day < first_weathernext:
+            return None
     tomorrow = now.astimezone(UTC).date() + DAY
     live = demand.live if run.day == tomorrow else set()
     if (past and not demand.history and not live) or (not past and not demand.live):
@@ -1133,6 +1140,7 @@ def _prepare_primary_work(
                 boxes=boxes,
                 live=live,
                 refused=refusals,
+                first_weathernext=first_weathernext,
             )
         )
         if run not in work:
@@ -1923,7 +1931,8 @@ def _extract_box_rows(
     work: _PrimaryWork,
     now: datetime,
 ) -> tuple[list[CentreRun], Points, set[WeatherPoint]]:
-    if work.past and box.published_at > datetime.combine(run.day, time(), UTC):
+    arrival = weathernext_arrival(run, box.published_at)
+    if work.past and arrival > datetime.combine(run.day, time(), UTC):
         return [_gap(run, Gap.MISSING)], [], set()
     points = work.points
     cut = cut_box(box, [point for point in points if point not in work.refused])

@@ -46,6 +46,7 @@ from .models import CentreRun
 from .runs import (
     CENTRE_SOURCES,
     DAY,
+    FIRST_WEATHERNEXT_DAY,
     HOSTED_SOURCES,
     LAST_LOOK_BEFORE_DAY,
     Road,
@@ -86,8 +87,11 @@ CAME_IN_TIME = Q(published_at__lte=F("day") - LAST_LOOK_BEFORE_DAY)
 _AFTER_MORNING = Q(source=Source.WEATHERNEXT, starts_at__gte=F("day") - DAY)
 # The earlier of two days supplied by the same initialisation has separate point coverage.
 FOR_TODAY = Q(source=Source.WEATHERNEXT, starts_at__gt=F("day") - DAY)
-# Primary arrivals exclude WeatherNext's earlier-day renewals except 06 UTC, whose only day is that.
-PRIMARY_ARRIVAL = ~(FOR_TODAY & ~Q(Exact(ExtractHour("starts_at", tzinfo=UTC), 6)))
+# Primary arrivals exclude WeatherNext's earlier-day renewals except 06 UTC, whose only day is that,
+# and its archived runs, whose arrivals are assumed.
+PRIMARY_ARRIVAL = ~(FOR_TODAY & ~Q(Exact(ExtractHour("starts_at", tzinfo=UTC), 6))) & ~Q(
+    source=Source.WEATHERNEXT, day__lt=FIRST_WEATHERNEXT_DAY
+)
 # The 06 and 12 UTC runs can already renew tomorrow. The 18 UTC run waits for its own day.
 SAME_DAY_ONLY = Q(source=Source.WEATHERNEXT, starts_at__gte=F("day") - timedelta(hours=6))
 
@@ -173,6 +177,16 @@ def runs_by_day(
             stamp_versioned_run(run)
         chosen[run.day] = run
     return chosen
+
+
+def held_since(source: Source, last: date, place: Point) -> dict[date, datetime]:
+    """When the first run that the past of a day can read came to the place, by day until `last`."""
+    runs = CentreRun.objects.filter(
+        CAME_IN_TIME & ~_AFTER_MORNING, source=source, day__lte=last, gap=""
+    )
+    # The earliest of a day is the last to be put in.
+    newest_first = runs.defer("content").order_by("-read_at")
+    return {run.day: run.read_at for run in newest_first if covers(run, place)}
 
 
 type Cycle = tuple[Source, int]

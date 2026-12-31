@@ -5025,6 +5025,12 @@ msgstr ""
 "deposu kaldı. Yeni hava verisi alınıp alınmadığı Ayarlar sayfasında yazar. "
 "Ödemeyi veya anahtarı hemen kontrol edin."
 
+msgid ""
+"Past days: %(renewed)s renewed · %(waiting)s waiting · %(failed)s failed"
+msgstr ""
+"Geçmiş günler: %(renewed)s yenilendi · %(waiting)s bekliyor · %(failed)s "
+"yapılamadı"
+
 msgid "Past months will change too."
 msgstr "Geçmiş aylar da değişir."
 
@@ -8758,6 +8764,9 @@ msgstr "Hava durumu kaynağı sustu"
 
 msgid "Weather sources"
 msgstr "Hava durumu kaynakları"
+
+msgid "WeatherNext runs until 28 August 2026"
+msgstr "28 Ağustos 2026'ya kadarki WeatherNext çıktıları"
 
 msgctxt "deletion"
 msgid "What"

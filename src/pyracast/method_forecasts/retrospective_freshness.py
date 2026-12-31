@@ -12,6 +12,7 @@ from django.conf import settings
 from django.db.models import Max, Q, QuerySet
 from django.db.models.functions import TruncDate
 
+from pyracast.hosted_weather.points import rounded_point
 from pyracast.incidents.evidence import (
     IncidentInterval,
     false_zeros,
@@ -37,6 +38,9 @@ from pyracast.plants.models import (
 )
 from pyracast.shared_correction.centre_version import CENTRE_VERSIONS
 from pyracast.stored_data import DamagedStoredDataError, log_fault
+from pyracast.weather_centres.point_history import missing_history_points
+from pyracast.weather_centres.reads import held_since
+from pyracast.weather_centres.runs import WEATHERNEXT_LIVE_FROM, Source
 
 from .assemble import canonical_json
 from .gate import horizons, slot_day
@@ -359,6 +363,33 @@ def classify_slots(
     )
 
 
+def _archived_run_came(
+    plant: Plant, stored: Mapping[Slot, _Stored], now: datetime
+) -> dict[Slot, datetime]:
+    """When the last archived WeatherNext run that a day reads or learns from came to the plant,
+    for the days estimated before that."""
+    last = WEATHERNEXT_LIVE_FROM.date()
+    made = {
+        slot: made_at
+        for slot, row in stored.items()
+        if slot.target_date <= last and (made_at := _instant(row.as_of)) is not None
+    }
+    if not made or not settings.PYRACAST_WEATHERNEXT_PAST:
+        return {}
+    point = rounded_point(plant.region.latitude, plant.region.longitude)
+    held = held_since(Source.WEATHERNEXT, last, point)
+    came = {
+        slot: at
+        for slot, made_at in made.items()
+        if (at := max((at for day, at in held.items() if day <= slot.target_date), default=made_at))
+        > made_at
+    }
+    # No day is renewed before the last run is in, or it would be more than once.
+    if not came or missing_history_points(now, {(point.latitude, point.longitude)}):
+        return {}
+    return came
+
+
 def _fit_since(row: _Stored, day: date) -> Mapping[str, str] | None:
     """The present fit of the day, where another one corrected the estimate."""
     present = present_version.PRESENT_VERSION
@@ -414,6 +445,7 @@ def _classify_sources(
     whole_plant_ids = _whole_plant_issue_ids(
         plant.pk, {row.pk for slot, row in stored.items() if slot.target_date in partial_days}
     )
+    archived = _archived_run_came(plant, stored, now)
     results = {}
     for slot, row in stored.items():
         learnt_before = slot_day(slot.slot_at, zone)
@@ -431,6 +463,7 @@ def _classify_sources(
         fit = _fit_since(row, slot.target_date)
         fresh = previous == current and row.answered == explained and laid_over and fit is None
         corrected_at = corrections.made_after(row, learnt_before)
+        fresh = fresh and slot not in archived
         state = _source_state(row, up_to_date=fresh and corrected_at is None)
         identity: dict[str, object] = {
             "source_issue_id": row.pk,
@@ -444,6 +477,8 @@ def _classify_sources(
             identity["answered_zeros"] = [
                 [first.isoformat(), last.isoformat()] for first, last in explained
             ]
+        if slot in archived:
+            identity["weathernext_since"] = archived[slot].isoformat()
         if fit is not None:
             identity["fit"] = fit
         if corrected_at is not None:

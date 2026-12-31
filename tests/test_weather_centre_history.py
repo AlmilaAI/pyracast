@@ -30,20 +30,25 @@ from pyracast.openmeteo.client import (
     open_client,
 )
 from pyracast.openmeteo.public_store.child import NOT_READY
+from pyracast.openmeteo.series import Point
 from pyracast.plants.capacity import Row, capacity_rows, latest_capacity
 from pyracast.plants.models import Plant
 from pyracast.regions.models import RegionStatus
 from pyracast.regions.operations import correct_location
 from pyracast.regions.review import set_review_status
 from pyracast.trash import trash_region
-from pyracast.weather_centres import collection, point_history
+from pyracast.weather_centres import archive, collection, point_history
 from pyracast.weather_centres.models import CentreRun, CentreRunState, WeatherNextBox
 from pyracast.weather_centres.reading import paid_clouds
 from pyracast.weather_centres.reading.child import ReadRun
 from pyracast.weather_centres.reading.cloud_layers import HOURS
 from pyracast.weather_centres.reading.content import RenewalSlice
 from pyracast.weather_centres.reading.weathernext_files import BOX_SHAPE, WRITTEN_LATE
-from pyracast.weather_centres.reads import newest_arrived_runs, watched_source_states
+from pyracast.weather_centres.reads import (
+    held_since,
+    newest_arrived_runs,
+    watched_source_states,
+)
 from pyracast.weather_centres.runs import (
     Road,
     Run,
@@ -67,6 +72,7 @@ from tests.support.weathernext import LIGHT
 pytestmark = pytest.mark.django_db(transaction=True)
 
 DAY = date(2026, 12, 1)
+ONE_DAY, HOUR = timedelta(days=1), timedelta(hours=1)
 NOW = datetime(2026, 12, 1, 12, tzinfo=UTC)
 A, B = (39.0, 41.0), (41.0, 39.0)
 DAWN, EVENING = weathernext_runs(DAY)
@@ -226,6 +232,102 @@ def test_a_late_run_is_a_gap_and_uses_the_evening_box_while_other_sources_finish
     assert not point_history.missing_history_points(NOW, {A})
     row = read_source(Source.WEATHERNEXT, Site(*A, 0), DAY, DAY, known_at=NOW).runs[0]
     assert row.starts_at == EVENING.starts_at
+
+
+def _archive_of_two_days(monkeypatch: pytest.MonkeyPatch) -> tuple[Run, datetime]:
+    """The last run before the live ones; the archive is that and the one before."""
+    day, now = date(2026, 8, 28), datetime(2026, 8, 28, 12, tzinfo=UTC)
+    monkeypatch.setattr(timezone, "now", lambda: now)
+    monkeypatch.setattr(archive, "FIRST_ARCHIVED_DAY", day - ONE_DAY)
+    for module in (point_history, collection):
+        monkeypatch.setattr(module, "HISTORY_DAYS", 2)
+    return weathernext_runs(day)[0], now
+
+
+def _kept_box(run: Run, written: datetime, content: bytes | None = None) -> None:
+    box = box_of(run)
+    WeatherNextBox.objects.create(
+        starts_at=run.starts_at,
+        published_at=written,
+        first_seen_at=written,
+        downloaded_bytes=box.downloaded_bytes,
+        content=content or box.content,
+    )
+
+
+def _due(now: datetime) -> set[Run]:
+    return {due.run for due in collection._due_runs_with_mode(now)}
+
+
+@pytest.mark.parametrize(
+    ("written", "arrival"),
+    [
+        (datetime(2026, 8, 27, 20, 16, tzinfo=UTC), datetime(2026, 8, 27, 2, tzinfo=UTC)),
+        (datetime(2026, 8, 28, 0, 0, 1, tzinfo=UTC), None),
+    ],
+    ids=["with_the_archive", "late"],
+)
+def test_the_past_reads_an_archived_run_as_of_its_usual_arrival_once_switched_on(
+    store: Store,
+    monkeypatch: pytest.MonkeyPatch,
+    settings: LazySettings,
+    written: datetime,
+    arrival: datetime | None,
+) -> None:
+    approve(A)
+    dawn, now = _archive_of_two_days(monkeypatch)
+    day, site = dawn.day, Site(*A, 0)
+    _kept_box(dawn, written)
+    settings.PYRACAST_WEATHERNEXT_PAST = "read"
+    # One of the two boxes is missing, and then the switch.
+    deliver(dawn)
+    assert dawn not in _due(now)
+    _kept_box(weathernext_runs(day - ONE_DAY)[0], written)
+    settings.PYRACAST_WEATHERNEXT_PAST = ""
+    deliver(dawn)
+    assert dawn not in _due(now)
+    assert not CentreRun.objects.exists()
+
+    settings.PYRACAST_WEATHERNEXT_PAST = "read"
+    assert dawn in _due(now)
+    deliver(dawn)
+    assert not store.asked
+    row = CentreRun.objects.get(starts_at=dawn.starts_at)
+    # The next day's correction learns from it, as from any run that was in time.
+    reading = read_source(Source.WEATHERNEXT, site, day, day + ONE_DAY, known_at=now)
+    if arrival is None:
+        assert (row.gap, reading.runs) == ("missing", [])
+        return
+    assert (row.published_at, row.layout["written_at"]) == (arrival, written.isoformat())
+    assert WeatherNextBox.objects.get(starts_at=dawn.starts_at).published_at == written
+    assert reading.by_day[day].tolist() == [139] * 24
+    assert held_since(Source.WEATHERNEXT, day, Point(*A)) == {day: row.read_at}
+    assert held_since(Source.WEATHERNEXT, day, Point(*B)) == {}
+    assert held_since(Source.WEATHERNEXT, day - ONE_DAY, Point(*A)) == {}
+
+
+def test_a_cell_that_an_archived_box_lacks_stays_missing_and_nothing_is_downloaded(
+    store: Store, monkeypatch: pytest.MonkeyPatch, settings: LazySettings
+) -> None:
+    approve(A)
+    dawn, now = _archive_of_two_days(monkeypatch)
+    before = weathernext_runs(dawn.day - ONE_DAY)[0]
+    _kept_box(dawn, now - 6 * HOUR)
+    values = np.full(BOX_SHAPE, 80.0)
+    values[:, 32, 154] = MISSING_LIGHT
+    _kept_box(before, now - 6 * HOUR, packed(values, 1))
+    settings.PYRACAST_WEATHERNEXT_PAST = "read"
+    deliver(dawn)
+    deliver(before)
+    assert CentreRun.objects.get(starts_at=before.starts_at).gap == "missing"
+    evenings = {weathernext_runs(run.day)[1] for run in (dawn, before)}
+    assert not _due(now) & {dawn, before, *evenings}
+    for evening in evenings:
+        deliver(evening)
+    assert not {run for run in store.asked if run.source == Source.WEATHERNEXT}
+    deliver(cloud_run(dawn.day))
+    deliver(cloud_run(before.day))
+    assert point_history.missing_history_points(now, {A}) == set()
 
 
 def test_a_weather_point_halfway_between_cells_uses_the_float32_grid(store: Store) -> None:
@@ -581,7 +683,7 @@ def test_an_archive_turn_continues_after_an_old_cloud_file(
     store.gaps[previous] = error
     monkeypatch.setattr(collection, "_wanted", lambda *_: iter(()))
     monkeypatch.setattr(point_history, "HISTORY_DAYS", 3)
-    monkeypatch.setattr(point_history, "FIRST_WEATHERNEXT_DAY", DAY + timedelta(days=2))
+    monkeypatch.setattr(archive, "FIRST_WEATHERNEXT_DAY", DAY + timedelta(days=2))
     collection.deliver_centre_run(previous.job, paid_meter=centre_run_meter)
     cloud_rows = CentreRun.objects.filter(source=Source.CLOUD_LAYERS)
     earlier = cloud_rows.filter(day=previous.day)
@@ -785,7 +887,7 @@ def test_history_turn_continues_past_a_due_live_run(
     live = morning_run(DAY + timedelta(days=1))
     monkeypatch.setattr(point_history, "HISTORY_DAYS", 2)
     monkeypatch.setattr(collection, "_wanted", lambda *_: iter((live,)))
-    monkeypatch.setattr(point_history, "FIRST_WEATHERNEXT_DAY", DAY + timedelta(days=2))
+    monkeypatch.setattr(archive, "FIRST_WEATHERNEXT_DAY", DAY + timedelta(days=2))
 
     collection.deliver_centre_run(CLOUDS.job, paid_meter=centre_run_meter)
 
@@ -804,7 +906,7 @@ def test_history_turn_ends_when_the_paid_read_no_longer_fits(
     store.gaps[missing] = NOT_READY
     elapsed = [0.0]
     monkeypatch.setattr(point_history, "HISTORY_DAYS", 3)
-    monkeypatch.setattr(point_history, "FIRST_WEATHERNEXT_DAY", DAY + timedelta(days=2))
+    monkeypatch.setattr(archive, "FIRST_WEATHERNEXT_DAY", DAY + timedelta(days=2))
     monkeypatch.setattr(collection, "_wanted", lambda *_: iter(()))
     monkeypatch.setattr(collection, "monotonic", lambda: elapsed[0])
 
@@ -837,7 +939,7 @@ def test_unfillable_cloud_archive_gets_only_one_attempt_per_poll_for_an_hour(
     monkeypatch.setattr(timezone, "now", lambda: now)
     monkeypatch.setattr(collection, "_wanted", lambda *_: iter(()))
     monkeypatch.setattr(point_history, "HISTORY_DAYS", 275)
-    monkeypatch.setattr(point_history, "FIRST_WEATHERNEXT_DAY", DAY + timedelta(days=2))
+    monkeypatch.setattr(archive, "FIRST_WEATHERNEXT_DAY", DAY + timedelta(days=2))
     store.gaps.update({cloud_run(DAY - timedelta(days=day)): NOT_READY for day in range(275)})
     if refusal == "paid_mode_required":
         settings.DEBUG = True

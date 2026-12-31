@@ -20,7 +20,7 @@ from pyracast.openmeteo.public_store.cells import WEST, nearest
 from pyracast.openmeteo.public_store.hours import rounded
 from pyracast.openmeteo.public_store.objects import ObjectMissingError, StoreObjects, unreadable
 
-from ..runs import HOUR, Run, last_use
+from ..runs import HOUR, Run, last_use, weathernext_arrival
 from .content import Content, RenewalSlice, axis
 
 HOURS = 24
@@ -254,7 +254,7 @@ def _publication(
             raise unreadable()
     elif not run.starts_at <= written <= now:
         raise unreadable()
-    elif written > datetime.combine(run.day, time(), UTC):
+    elif weathernext_arrival(run, written) > datetime.combine(run.day, time(), UTC):
         raise OpenMeteoError(WRITTEN_LATE, retryable=False)
     return written
 

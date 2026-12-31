@@ -13,6 +13,7 @@ from django.views.decorators.http import require_http_methods, require_safe
 
 from pyracast.accounts.authorization import Platform
 from pyracast.accounts.support import has_live_support_visit
+from pyracast.method_forecasts.archived_weather import archived_past_days
 from pyracast.method_forecasts.weather_history_operations import (
     retry_weather_extension,
     retry_weather_feed,
@@ -45,7 +46,7 @@ from pyracast.platform_admin.weather_history import (
     stopped_reason,
     weather_history_notices,
 )
-from pyracast.weather_centres.country_runs import older_runs
+from pyracast.weather_centres.country_runs import archive_kept, older_runs
 
 from .weather_account import ACTIONS, panel, save_account
 
@@ -250,6 +251,8 @@ def settings(request: HttpRequest, *, site: PlatformAdminSite) -> HttpResponse:
         weather_history_form=form,
         collected_sources=collected_sources(now),
         older_runs=older_runs(now),
+        archived_runs=archive_kept(now),
+        archived_past_days=archived_past_days(),
         weather_budget=budget,
         weather_calls_used=number_format(budget.calls_used, force_grouping=True),
         weather_month_limit=number_format(budget.calls_per_month, force_grouping=True),

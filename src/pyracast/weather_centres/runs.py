@@ -12,8 +12,15 @@ from pyracast.update_clock import MORNING_UTC
 HOUR = timedelta(hours=1)
 DAY = timedelta(days=1)
 HISTORY_DAYS = 365
-# Earlier WeatherNext forecast days were backfilled after their target day began.
+# WeatherNext's runs of 2026 until this moment were written in one go on the two days before, and
+# since then each as it is made.
+WEATHERNEXT_LIVE_FROM = datetime(2026, 8, 28, tzinfo=UTC)
+# From its start until its last hour is written, as the live runs take it.
+WEATHERNEXT_TAKES = timedelta(hours=8)
+# The first day with a live run.
 FIRST_WEATHERNEXT_DAY = date(2026, 8, 29)
+# The archived runs are kept from the first past day that has a forecast (`country_runs.py`).
+FIRST_ARCHIVED_DAY = date(2026, 4, 4)
 # A run is in time for a day when it lay at the source at the last look of the morning before.
 LAST_LOOK_UTC = time(5, 50)
 LAST_LOOK_BEFORE_DAY = DAY - timedelta(hours=LAST_LOOK_UTC.hour, minutes=LAST_LOOK_UTC.minute)
@@ -131,6 +138,14 @@ def icon_run(day: date) -> Run:
 def weathernext_runs(day: date) -> tuple[Run, Run]:
     """The run that comes at dawn, and the one of the evening before."""
     return _run(Source.WEATHERNEXT, day, 30), _run(Source.WEATHERNEXT, day, 36)
+
+
+def weathernext_arrival(run: Run, written: datetime) -> datetime:
+    """When a run could be read. An archived one, which saw nothing newer than its start, counts
+    from the time a live run takes, not from the day on which the archive was written."""
+    if written >= WEATHERNEXT_LIVE_FROM:
+        return written
+    return min(written, run.starts_at + WEATHERNEXT_TAKES)
 
 
 def later_runs(day: date) -> tuple[Run, Run]:
