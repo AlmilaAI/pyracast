@@ -46,7 +46,11 @@ from pyracast.weather_centres.reading.order import answered
 from pyracast.weather_centres.runs import Road, Run, Source
 from pyracast.weather_centres.values import digest
 from tests.support.api import verified_admin
-from tests.support.country_weather import country_numbers, keep_country_run
+from tests.support.country_weather import (
+    country_numbers,
+    keep_country_run,
+    keep_the_whole_copy,
+)
 from tests.support.ecmwf_files import (
     LAST_STEP,
     STEP_HOURS,
@@ -335,19 +339,7 @@ def test_a_dispatch_that_fails_ends_no_cycle(
 def test_the_dispatchers_question_stays_the_same_as_the_copy_grows(
     centre: Centre, django_assert_num_queries: DjangoAssertNumQueries
 ) -> None:
-    wanted = wanted_runs(NOW)
-    CountryRun.objects.bulk_create(
-        CountryRun(
-            source=run.source,
-            starts_at=run.starts_at,
-            road="google",
-            published_at=NOW,
-            read_at=NOW,
-            sha256="0" * 64,
-            content=b"",
-        )
-        for run in wanted
-    )
+    keep_the_whole_copy(NOW)
     with django_assert_num_queries(1):
         assert _sent() == []
 

@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, time, timedelta
 
 from django.db import close_old_connections
-from django.db.models import Max, QuerySet
+from django.db.models import QuerySet
 from django.utils import timezone
 from dramatiq import Actor
 
@@ -73,17 +73,18 @@ def older_runs(now: datetime) -> OlderRuns:
     return OlderRuns(held.count(), len(wanted))
 
 
-def _next_run(now: datetime) -> Run | None:
+def _next_run(now: datetime) -> tuple[Run, datetime | None] | None:
+    """The run whose turn it is, and when the last one was read."""
     wanted = wanted_runs(now)
-    asked = {
-        Run(Source(source), starts_at): next_ask_at
-        for source, starts_at, next_ask_at in CountryRun.objects.filter(
-            starts_at__gte=wanted[-1].starts_at
-        ).values_list("source", "starts_at", "next_ask_at")
-    }
-    return next(
-        (run for run in wanted if run not in asked or ((at := asked[run]) and at <= now)), None
+    rows = CountryRun.objects.filter(starts_at__gte=wanted[-1].starts_at).values_list(
+        "source", "starts_at", "next_ask_at", "read_at"
     )
+    asked = {Run(Source(source), starts_at): (due, read) for source, starts_at, due, read in rows}
+    last = max((read for _, read in asked.values() if read), default=None)
+    for run in wanted:
+        if run not in asked or ((due := asked[run][0]) and due <= now):
+            return run, last
+    return None
 
 
 def _resting(now: datetime) -> bool:
@@ -107,9 +108,10 @@ def dispatch_country_run(
 def _dispatch(
     actor: Actor[[int], None], now: datetime, pause: Callable[[datetime], timedelta | None]
 ) -> int:
-    if _resting(now) or (run := _next_run(now)) is None or (rest := pause(now)) is None:
+    # The one question of a cycle in which the copy is whole.
+    if _resting(now) or (found := _next_run(now)) is None or (rest := pause(now)) is None:
         return 0
-    last = CountryRun.objects.aggregate(at=Max("read_at"))["at"]
+    run, last = found
     if (last is not None and now < last + rest) or queue_full(actor, logger):
         return 0
     CountryRun.objects.bulk_create(
