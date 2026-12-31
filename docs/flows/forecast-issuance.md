@@ -9,9 +9,8 @@ ahead; rounds of the day renew them.
 - `src/pyracast/method_forecasts/` — `readiness.py`, `gate.py`, `issue.py`; `runtime.py`,
   `morning_opportunities.py`, `refresh.py`, `first_rounds.py`, `forecast_update_reconcile.py`,
   `forecast_update_runtime.py`.
-- `src/pyracast/forecast_method/availability.py`, `src/pyracast/plants/present_version.py`,
-  `src/pyracast/schema_objects.py` — inferred publication, `of_the_morning` and shadow-mail DB
-  trigger.
+- `src/pyracast/forecast_method/availability.py`, `src/pyracast/plants/present_version.py` —
+  inferred publication and `of_the_morning`.
 
 ## How it works
 
@@ -33,9 +32,11 @@ ahead; rounds of the day renew them.
    retryable.
    Outage, stop-refusal or capacity commits assess today and tomorrow at once, the rest in
    rounds (`forecast_update_reconcile.py`).
-4. **First forecast (`first_rounds.py`):** where no morning left one ahead or the plant came back
-   since, a round at any hour makes it: today while light remains and two days after. It waits
-   for readings, at most an hour for past weather, and retries a refusal once either changed.
+4. **First forecast (`first_rounds.py`):** a plant begins at approval or its last return from
+   pause or trash (`regions/review.py`); nothing issued, queued or counted before holds. Without a
+   morning forecast since, any round makes one, after others' bids: today while light
+   remains and two days after. It waits for enough readings, at most an hour for past weather, and
+   retries a refusal once either changed.
 5. **Selection** differs for [Comparison](forecast-and-comparison.md) and
    [mail](forecast-email.md). `of_the_morning` governs retention and missing-tomorrow alarms.
 6. **Sales** (`kgup_reads.py`) freeze the latest compatible paid D−1 live round of any
@@ -52,8 +53,8 @@ ahead; rounds of the day renew them.
 - **Corrections** keep live issues immutable for scoring. Outage or capacity edits append
   `MethodIssueVersion` (or `MethodIssueRefusal`) from recorded weather and pre-exclusion
   meters without provider calls; meter inputs end at the target day's local midnight
-  (`forecast_update_runtime.py`), so later readings never leak into the past. Facts, capacity,
-  weather, layout, withdrawals and outage revisions stay pinned under `lock_incident_plant`.
+  (`forecast_update_runtime.py`). Facts, capacity, weather, layout, withdrawals and outage
+  revisions stay pinned under `lock_incident_plant`.
   [Retrospective values](retrospective-values.md) replace atomically.
 - **Refusals and withdrawals:** layout refusals neither retry nor
   [alarm](delivery-health-check.md). Withdrawn [weather](hosted-weather.md) is excluded
@@ -66,6 +67,5 @@ ahead; rounds of the day renew them.
 
 ## Check
 
-`forecast_method_status` shows slot state.
 `bash deploy/one-off.sh pyracast replay_forecast_method` replays recorded inputs and fails on
 drift; `compare_yesterday` compares rounds with and without yesterday's readings.

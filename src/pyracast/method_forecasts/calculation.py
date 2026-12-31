@@ -34,8 +34,8 @@ class Calculation:
     fit: Mapping[str, str] | None = None
     # Where the day also asked for the forecast at the level of the year.
     old_readings: OldReadings | None = None
-    # The newest day whose readings it learnt from, where that is a later one than
-    # `METER_LAG_DAYS` before the target day.
+    # The newest day whose readings it learnt from, where the ordinary window ends before it:
+    # yesterday for today, or after midnight the day that has just ended for a first forecast.
     read_through: date | None = None
 
     @property
@@ -83,13 +83,9 @@ def recorded_calculation(version: str, inputs: Mapping[str, Any]) -> Calculation
     recorded = inputs.get("calculation")
     if recorded is None or version not in CENTRE_VERSIONS:
         return Calculation(version)
-    if not recorded["corrected"]:
-        return Calculation(version, corrected=False)
-    old = _recorded_old_readings(recorded.get("old_readings"))
     through = recorded.get("read_through")
-    return Calculation(
-        version,
-        fit=recorded["fit"],
-        old_readings=old,
-        read_through=None if through is None else date.fromisoformat(through),
-    )
+    read_through = None if through is None else date.fromisoformat(through)
+    if not recorded["corrected"]:
+        return Calculation(version, corrected=False, read_through=read_through)
+    old = _recorded_old_readings(recorded.get("old_readings"))
+    return Calculation(version, fit=recorded["fit"], old_readings=old, read_through=read_through)

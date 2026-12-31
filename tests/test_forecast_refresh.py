@@ -83,7 +83,7 @@ from pyracast.plants.models import (
     ProductionObservation,
 )
 from pyracast.plants.plan_source import MarketGate, gate_window
-from pyracast.regions.models import Region
+from pyracast.regions.models import AuditEvent, Region
 from pyracast.stored_data import DamagedStoredDataError
 from pyracast.update_clock import morning_of
 from pyracast.weather_centres import collection
@@ -862,6 +862,55 @@ def test_plant_without_a_morning_has_its_first_round_beside_the_others(
     assert len(_day_issues(noon_plant, TOMORROW)) == 1
 
 
+def test_new_plants_hold_no_bid_round_up(
+    monkeypatch: pytest.MonkeyPatch, settings: LazySettings
+) -> None:
+    _, running = _setup_morning(monkeypatch, settings)
+    before_noon = datetime.combine(TODAY, time(8, 59), UTC)
+    monkeypatch.setattr(timezone, "now", lambda: before_noon)
+    first = TODAY - RECORD_DAYS * DAY
+    new: dict[bool, list[Plant]] = {True: [], False: []}
+    for number in range(20):
+        ready = number % 2 == 0
+        member, _, _, _, plant = make_tracker_site(label=f"new-{number}", first_day=first)
+        since = first if ready else TODAY - 3 * DAY
+        seed_meter_days(plant, member, since, TODAY - DAY, share=share_of_light)
+        new[ready].append(plant)
+    _dispatch_method(before_noon, monkeypatch)
+    assert all(len(_refresh_jobs(plant)) == 1 for plant in new[True])
+    assert not any(_refresh_jobs(plant) for plant in new[False])
+    assert not bid_round_settled(new[False][0], TOMORROW, REFERENCE, before_noon)
+
+    noon = before_noon + MINUTE
+    _keep_at(bid_run(TOMORROW), at=noon, share=0.15)
+    bid_time = noon + 2 * MINUTE
+    _dispatch_method(bid_time, monkeypatch)
+    bid = _refresh_jobs(running)[-1]
+    turns = waiting_turns(bid_time)
+    assert len(turns) == 11
+    assert turns[0][2] == bid.pk
+    assert turns[0][0] < turns[1][0]
+    deliver_in_turn(0)
+    bid.refresh_from_db()
+    assert bid.status == SlotStatus.SUCCEEDED
+
+
+def test_a_plant_whose_first_morning_failed_has_its_forecast_from_a_round(
+    monkeypatch: pytest.MonkeyPatch, settings: LazySettings
+) -> None:
+    _, plant = _setup_morning(monkeypatch, settings)
+    # Simulate a first morning that failed: the plant never had a forecast.
+    MethodIssue.objects.filter(plant=plant).delete()
+    MethodSlotJob.objects.filter(plant=plant, slot_at=REFERENCE).update(
+        status=SlotStatus.FAILED, last_error="attempts_exhausted", finished_at=PROTECTION_END
+    )
+    _dispatch_method(BID_TIME, monkeypatch)
+    (job,) = _refresh_jobs(plant)
+    assert deliver_method_issue(job.pk)
+    (row,) = _day_issues(plant, TOMORROW)
+    assert row.reference_at == job.slot_at
+
+
 def test_failed_morning_opens_no_refresh(
     monkeypatch: pytest.MonkeyPatch, settings: LazySettings
 ) -> None:
@@ -873,6 +922,7 @@ def test_failed_morning_opens_no_refresh(
         row.pk = None
         row.reference_at = row.slot_at = REFERENCE - DAY
     MethodIssue.objects.bulk_create(shown)
+    AuditEvent.objects.filter(region=plant.region).update(created_at=plant.region.approved_at)
     MethodSlotJob.objects.filter(plant=plant, slot_at=REFERENCE).update(
         status=SlotStatus.FAILED, last_error="attempts_exhausted", finished_at=PROTECTION_END
     )

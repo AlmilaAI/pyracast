@@ -50,7 +50,7 @@ from pyracast.regions.customer_order import (
     unseen_by_customers,
 )
 from pyracast.regions.models import Region, RegionStatus, approved_at_current_revision
-from pyracast.regions.review import returns
+from pyracast.regions.review import beginning
 from pyracast.update_clock import (
     QUALIFIED_ZONES,
     grid_passed,
@@ -133,7 +133,7 @@ def _schedule_refreshes(now: datetime) -> None:
             .order_by("pk")
             .values_list("pk", flat=True)
         )
-        attempts(due, morning)
+        attempts(due, morning, now)
         MethodSlotJob.objects.bulk_create(
             [
                 MethodSlotJob(
@@ -216,9 +216,7 @@ def regions_missing_tomorrow(
         plant_id=OuterRef("pk"), recorded_at__lte=reference
     )
     ever_issued = issued_as_the_plant_is_now(now)
-    # A plant that came back after the morning has its forecasts from the rounds since then.
-    back = returns(OuterRef("plant__region"), reference, now)
-    saved = ever_issued.filter(of_the_morning() | Q(Exists(back)), reference_at__gte=reference)
+    saved = ever_issued.filter(of_the_morning(), reference_at__gte=reference)
     missing = Q()
     for zone in QUALIFIED_ZONES:
         day = slot_day(reference, zone) + timedelta(days=1)
@@ -226,6 +224,7 @@ def regions_missing_tomorrow(
     filters = layout_filters()
     return (
         with_latest_capacity_id(Plant.objects.active(), reference, days_ahead=1)
+        .alias(began=beginning("region__", now))
         .filter(
             approved_at_current_revision("region__"),
             Exists(enrolled),
@@ -233,7 +232,7 @@ def regions_missing_tomorrow(
             missing,
             ~Q(pk__in=plants_in_turn),
             filters.computable,
-            region__approved_at__lte=reference,
+            began__lte=reference,
         )
         .values_list("region_id", flat=True)
     )

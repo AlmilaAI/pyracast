@@ -7393,10 +7393,10 @@ msgstr "Yeniden doğrulama istenirken santral bilgileri değişti."
 
 msgid ""
 "The plant has had everything a forecast needs for two hours and still has "
-"none. The plant list gives the reason."
+"none for tomorrow. The plant list gives the reason."
 msgstr ""
-"Santralde iki saattir tahmin için gereken her şey var ama tahmin hâlâ yok. "
-"Nedeni konsoldaki santral listesinde yazar."
+"Santralde iki saattir tahmin için gereken her şey var ama yarının tahmini "
+"hâlâ yok. Nedeni konsoldaki santral listesinde yazar."
 
 msgid ""
 "The plant has had no forecast since its location or meter point changed. The"

@@ -53,7 +53,7 @@ from pyracast.plants.models import (
 from pyracast.plants.morning_work import morning_phase
 from pyracast.provider_retry import next_retry_at
 from pyracast.regions.models import Region, RegionStatus
-from pyracast.regions.review import update_start
+from pyracast.regions.review import began_at
 from pyracast.stored_data import log_fault
 from pyracast.update_clock import (
     catch_up_checks,
@@ -90,6 +90,7 @@ from .inputs import (
     PreparedCall,
     SharedWork,
     WeatherSite,
+    ended_since_the_morning,
     history_refusal,
     latest_site_facts,
     prepare,
@@ -265,7 +266,7 @@ class Lease:
             )
             raise WeatherChangedError(facts)
         region = job.plant.region
-        start = update_start(region)
+        start = began_at(region, now)
         if region.revision != self.region_revision or start is None or start > job.slot_at:
             _end(job, SlotStatus.STALE, now, "region_changed")
             return "stale"
@@ -554,7 +555,7 @@ def _claim(scope: Scope, prepared: Preparation | None = None) -> Lease | Repeek 
         ):
             _end(job, SlotStatus.STALE, now, "region_changed")
             return None
-        start = update_start(region)
+        start = began_at(region, now)
         if start is None:
             return None
         refresh = is_refresh_slot(job.slot_at)
@@ -571,9 +572,6 @@ def _claim(scope: Scope, prepared: Preparation | None = None) -> Lease | Repeek 
             return None
         as_of = now if refresh else job.slot_at
         configuration = _configuration(job, as_of)
-        if configuration is not None and configuration.region_revision != region.revision:
-            _end(job, SlotStatus.STALE, now, "region_changed")
-            return None
         facts = latest_site_facts(job.plant_id, region, as_of=as_of, withdrawal_as_of=now)
         if facts is None:
             if refresh:
@@ -1522,7 +1520,7 @@ def _prepare_check(
 ) -> Preparation | OpportunityBusy | Repeek:
     region = job.plant.region
     now = timezone.now()
-    start = update_start(region)
+    start = began_at(region, now)
     if (
         start is None
         or start > job.slot_at
@@ -1683,7 +1681,9 @@ def _compute_refresh(
             known = yesterday.Yesterday(last, answer)
     if not rows:
         # As if yesterday had not been asked: its readings also decide which older ones count.
-        prepared = prepared_with(None)
+        # By the slot, so that a repetition after midnight reads the same days.
+        ended = ended_since_the_morning(site.slot, site.plant.timezone, day)
+        prepared = prepared_with(ended if day in plan.first else None)
         rows = _compute_group(site, lease, prepared, label, elapsed, since=since)
     for row in rows:
         if known:

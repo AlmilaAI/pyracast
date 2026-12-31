@@ -38,6 +38,7 @@ from pyracast.orchestration.delivery_health import Window, check, listed
 from pyracast.plants.capacity import local_day
 from pyracast.plants.models import MethodIssueStatus, Plant
 from pyracast.platform_admin.health import PRESENTATION
+from pyracast.regions.review import beginning
 
 if TYPE_CHECKING:
     from django_stubs_ext import StrPromise
@@ -323,7 +324,11 @@ def failed_morning_reasons(window: Window) -> dict[int, tuple[str, ...]]:
 def missing_first_forecast_reasons(window: Window) -> dict[int, tuple[str, ...]]:
     regions = list(listed(check("first_forecast_missing"), window).values_list("pk", flat=True))
     tried = (
-        MethodSlotJob.objects.filter(~Q(last_error=""), plant__region__in=regions)
+        MethodSlotJob.objects.filter(
+            ~Q(last_error=""),
+            plant__region__in=regions,
+            slot_at__gte=beginning("plant__region__", window.now),
+        )
         .order_by("plant__region_id", "-slot_at")
         .distinct("plant__region_id")
         .values_list("plant__region_id", "slot_at", "last_error")

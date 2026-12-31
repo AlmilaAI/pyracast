@@ -52,6 +52,7 @@ from pyracast.plants.morning_work import (
 )
 from pyracast.plants.plan_source import MARKET_ZONE, MarketGate, files_plan, gate_window
 from pyracast.plants.present_version import PRESENT_VERSION
+from pyracast.regions.review import beginning
 from pyracast.stored_data import log_fault
 from pyracast.update_clock import bid_finish_end, is_refresh_slot, morning_of
 from pyracast.weather_centres.models import CentreRun
@@ -571,13 +572,15 @@ def jobs(morning: datetime) -> QuerySet[MethodSlotJob]:
     )
 
 
-def attempts(plans: dict[int, RefreshPlan], morning: datetime) -> None:
+def attempts(plans: dict[int, RefreshPlan], morning: datetime, now: datetime) -> None:
     rows = jobs(morning).filter(plant_id__in=list(plans))
-    for pk, status, record, slot in rows.values_list(
-        "plant_id", "status", "check_retry", "slot_at"
+    for pk, status, record, slot, began in rows.values_list(
+        "plant_id", "status", "check_retry", "slot_at", beginning("plant__region__", now)
     ):
         # Preserve ordering across a clock step. The slot never decides freshness.
         plans[pk].slot = max(plans[pk].slot, slot + timedelta(microseconds=1))
+        if slot < began:
+            continue
         if status in OPEN_STATUSES:
             plans[pk].active = True
         elif record:
@@ -649,18 +652,17 @@ def refresh_open(
 
 def _first_days(
     plants: Mapping[int, Plant],
+    since: Mapping[int, datetime],
     ahead: tuple[date, ...],
-    morning: datetime,
     local_day: date,
     now: datetime,
 ) -> tuple[dict[tuple[int, date], Shown], dict[tuple[int, date], tuple[int, ...]]]:
-    """Of plants without a morning: what the rounds since then gave them, and the days that still
-    lack a forecast and can have one, with what it would be calculated from. A forecast from
-    before a pause counts for none, as a morning would replace it."""
+    """Of plants without a morning: what the rounds gave them `since` then or since they began, and
+    the days that still lack a forecast and can have one, with what it would be calculated from."""
     shown = {
         key: row
         for key, row in newest_shown_issues(list(plants), ahead).items()
-        if row.reference >= morning
+        if row.reference >= since[key[0]]
     }
     lacking = {pk: [day for day in ahead if (pk, day) not in shown] for pk in plants}
     inputs = first_inputs([p for pk, p in plants.items() if lacking[pk]], local_day, now)
@@ -694,8 +696,9 @@ def refresh_plans(
                 latest.order_by("-revision", "rows__first_day").values("rows__first_day")[:1]
             ),
             basis=F("current_configuration__measurement_basis"),
+            began=beginning("region__", now),
             without_morning=db.ExpressionWrapper(
-                without_a_morning(morning, local_day, now), output_field=db.BooleanField()
+                without_a_morning(morning, local_day), output_field=db.BooleanField()
             ),
         )
         if p.facts_from and p.capacity_from
@@ -705,14 +708,15 @@ def refresh_plans(
     shown = newest_shown_issues(list(sites), days, morning)
     first: dict[tuple[int, date], tuple[int, ...]] = {}
     if new := {pk: p for pk, p in sites.items() if p.without_morning}:
-        of_the_day, first = _first_days(new, ahead, morning, local_day, now)
+        since = {pk: max(morning, p.began) for pk, p in new.items()}
+        of_the_day, first = _first_days(new, since, ahead, local_day, now)
         shown |= {key: row for key, row in of_the_day.items() if key[1] in days}
         shown |= dict.fromkeys(first, Shown(morning, {"target_runs": {}}))
         days = tuple(d for d in ahead if d in days or any(day == d for _, day in first))
     plans = {pk: RefreshPlan(now) for pk, _ in shown}
     if not shown:
         return plans
-    attempts(plans, morning)
+    attempts(plans, morning, now)
     history = {
         pk: usable_history_start(p.facts_from, p.capacity_from)
         for pk, p in sites.items()
@@ -831,7 +835,8 @@ def round_rank(morning: datetime, now: datetime) -> db.Case:
     if now < bid_finish_end(morning):
         pending = jobs(morning).filter(status__in=OPEN_STATUSES)
         zones = dict(pending.values_list("plant_id", "plant__region__timezone"))
-        # Only the bid's run makes a plan a bid's; the plans read every meter history.
+        # Only the bid's run makes a plan a bid's; the plans read every meter history. A plant's
+        # first forecast waits behind the bids of the others.
         if (
             zones
             and CentreRun.objects.filter(
@@ -841,7 +846,7 @@ def round_rank(morning: datetime, now: datetime) -> db.Case:
             bid = {
                 pk
                 for pk, p in refresh_plans(morning, now, zones.keys()).items()
-                if any(c.bid for c in p.pending.values())
+                if any(c.bid for day, c in p.pending.items() if day not in p.first)
             }
     if bid and now < gate_window(MarketGate.SALE, tomorrow).deadline:
         latest = PlantRegime.objects.filter(plant_id=OuterRef("plant_id")).order_by("-revision")

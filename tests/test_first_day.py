@@ -15,8 +15,9 @@ import httpx
 import pytest
 from django.conf import LazySettings
 from django.contrib.auth.models import User
-from django.db import connections
+from django.db import connection, connections, reset_queries
 from django.test import Client
+from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 from dramatiq import Actor, Message
 from dramatiq.brokers.stub import StubBroker
@@ -26,6 +27,7 @@ from pyracast.accounts.authorization import Member
 from pyracast.background.deadlines import LEASE
 from pyracast.epias import EpiasClient
 from pyracast.hosted_weather.models import WeatherFeed
+from pyracast.incidents.operations import save_incident
 from pyracast.metering import client as market_client
 from pyracast.metering.code_state import reviewed_market_code
 from pyracast.metering.models import EpiasConnection
@@ -40,6 +42,7 @@ from pyracast.method_forecasts import (
     weather_feeds,
     weather_history_eligibility,
 )
+from pyracast.method_forecasts.inputs import recorded_call, recorded_inputs_match
 from pyracast.method_forecasts.models import MethodSlotJob, SlotStatus
 from pyracast.method_forecasts.overdue_first_forecasts import regions_without_their_first_forecast
 from pyracast.method_forecasts.refresh_reads import due_refreshes
@@ -51,12 +54,19 @@ from pyracast.orchestration.dispatcher import phases
 from pyracast.orchestration.kinds import register_actors
 from pyracast.plants.approval import decide_review
 from pyracast.plants.issued_forecasts import recalculated_issues
-from pyracast.plants.models import MethodIssue, MethodIssueStatus, Plant
+from pyracast.plants.models import (
+    MethodIssue,
+    MethodIssueStatus,
+    Plant,
+    PlantMethodFacts,
+    ProductionObservation,
+)
 from pyracast.plants.plan_source import plan_submission_deadline
 from pyracast.plants.present_version import of_the_morning
 from pyracast.plants.standing_forecast import rounds_before
 from pyracast.regions.operations import approve_location_change, request_location_change
 from pyracast.trash import restore_region, trash_region
+from pyracast.update_clock import morning_of
 from tests.support.api import verified_admin
 from tests.support.approvals import approve_region
 from tests.support.domain import make_system
@@ -125,6 +135,14 @@ class FirstDay:
         for _ in range(minutes):
             self.now += MINUTE
             self.cycle()
+
+    def run_until(self, reached: Callable[[], bool], step: timedelta = MINUTE) -> None:
+        for _ in range(100):
+            if reached():
+                return
+            self.now += step
+            self.cycle()
+        raise AssertionError
 
     def approve(self, label: str, moment: datetime, **site: Any) -> tuple[User, User, Plant]:
         self.now = moment
@@ -240,6 +258,37 @@ def test_readings_that_reach_the_needed_days_bring_the_forecast(first_day: First
     member, _, plant = first_day.with_weather()
     seed_meter_days(plant, member, TODAY - 4 * DAY, TODAY - 2 * DAY)
     first_day.run(2)
+    (reason,) = page(member, plant, TOMORROW)["forecast_reasons"]
+    assert (reason["code"], reason["progress"]) == ("gathering_history", None)
+    assert not MethodSlotJob.objects.filter(plant=plant).exists()
+    first_day.now += 3 * HOUR
+    assert first_day.alarms() == set()
+
+    seed_meter_days(plant, member, FIRST, TODAY - 5 * DAY)
+    first_day.run(2)
+    assert TOMORROW in forecast_days(member, plant)
+    assert first_day.alarms() == set()
+
+
+def test_readings_that_an_outage_takes_away_are_refused_once(first_day: FirstDay) -> None:
+    member, _, plant = first_day.with_weather()
+    seed_meter_days(plant, member, TODAY - 9 * DAY, TODAY - DAY)
+
+    def stopped(first: date, last: date) -> None:
+        save_incident(
+            Member(member),
+            plant.region.tenant_id,
+            plant.region_id,
+            plant.pk,
+            kind="inverter",
+            title="All inverters",
+            notes="",
+            starts_at=at(0, day=first),
+            ends_at=at(0, day=last + DAY),
+            effect="plant_stopped",
+            stations_out=[],
+            available_dc_mw=None,
+        )
 
     def told() -> tuple[str, str, int, int]:
         (reason,) = page(member, plant, TOMORROW)["forecast_reasons"]
@@ -251,28 +300,23 @@ def test_readings_that_reach_the_needed_days_bring_the_forecast(first_day: First
             progress["required_meter_days"],
         )
 
+    stopped(TODAY - 4 * DAY, TODAY - 2 * DAY)
+    first_day.run(2)
+    assert told() == ("gathering_history", "production_file", 6, 7)
+    jobs = MethodSlotJob.objects.filter(plant=plant)
     refused = MethodIssue.objects.filter(plant=plant, target_date=TOMORROW)
-    assert not forecast_days(member, plant)
-    assert told() == ("gathering_history", "production_file", 3, 7)
-    assert refused.count() == 1
+    assert (jobs.count(), refused.count()) == (1, 1)
 
     # Nothing new is known, so nothing is calculated again; a reading of today changes no count.
-    jobs = MethodSlotJob.objects.filter(plant=plant)
     first_day.run(3)
     assert jobs.count() == 1
     seed_meter_days(plant, member, TODAY, TODAY)
     first_day.run(2)
     assert (jobs.count(), refused.count()) == (2, 1)
-
-    seed_meter_days(plant, member, TODAY - 5 * DAY, TODAY - 5 * DAY)
+    stopped(TODAY - 6 * DAY, TODAY - 6 * DAY)
     first_day.run(2)
-    assert told() == ("gathering_history", "production_file", 4, 7)
+    assert told() == ("gathering_history", "production_file", 5, 7)
     first_day.now += 3 * HOUR
-    assert first_day.alarms() == set()
-
-    seed_meter_days(plant, member, FIRST, TODAY - 6 * DAY)
-    first_day.run(2)
-    assert TOMORROW in forecast_days(member, plant)
     assert first_day.alarms() == set()
 
 
@@ -301,8 +345,8 @@ def test_a_moved_plant_has_its_forecast_after_the_new_approval(first_day: FirstD
     region = plant.region
     change = request_location_change(
         Member(member),
-        region.tenant_id,
         region.pk,
+        region.tenant_id,
         expected_revision=region.revision,
         latitude=38.5,
         longitude=34.5,
@@ -357,6 +401,125 @@ def test_a_plant_that_comes_back_has_its_forecast(
     assert {row.target_date for row in new} >= {today, today + DAY}
     # None is dated back to the morning at which the plant was away.
     assert all(row.reference_at > back for row in new)
+    assert first_day.alarms() == set()
+
+
+def away(first_day: FirstDay, admin: User, plant: Plant, back: datetime) -> None:
+    decide_review(admin, plant.region_id, "suspend", reason="Paused")
+    first_day.now = back
+    approve_region(admin, plant.region_id, back, verified_market_code=False)
+
+
+def test_a_forecast_from_before_a_pause_stays_until_the_new_one_and_counts_for_nothing(
+    first_day: FirstDay,
+) -> None:
+    member, admin, plant = first_day.with_weather()
+    seed_meter_days(plant, member, FIRST, TODAY - DAY)
+    first_day.run(2)
+    ahead = {TODAY, TOMORROW, AFTER}
+    before = issued(plant)
+    assert {row.target_date for row in before} == ahead
+
+    back = at(15, 4)
+    away(first_day, admin, plant, back)
+    assert forecast_days(member, plant) == ahead
+    first_day.working = False
+    first_day.now = at(17, 3)
+    assert first_day.alarms() == set()
+    first_day.now = at(17, 4)
+    assert first_day.alarms() == {"first_forecast_missing"}
+
+    first_day.working = True
+    first_day.run(2)
+    new = [row for row in issued(plant) if row not in before]
+    assert {row.target_date for row in new} == {TOMORROW, AFTER}
+    assert all(row.reference_at > back for row in new)
+    assert first_day.alarms() == set()
+
+
+@pytest.mark.parametrize("queued", [at(14, 57), at(8, 40, TOMORROW)])
+def test_a_job_from_before_a_pause_is_void_when_a_worker_takes_it(
+    first_day: FirstDay, queued: datetime
+) -> None:
+    member, admin, plant = first_day.with_weather()
+    seed_meter_days(plant, member, FIRST, TODAY - DAY)
+    first_day.working = False
+    first_day.now = queued
+    first_day.cycle()
+    old = MethodSlotJob.objects.get(plant=plant)
+    assert (old.slot_at, old.status) == (queued, SlotStatus.PENDING)
+
+    first_day.now += MINUTE
+    back = first_day.now + 6 * MINUTE
+    away(first_day, admin, plant, back)
+    first_day.working = True
+    first_day.run(1)
+    old.refresh_from_db()
+    assert (old.status, old.last_error) == (SlotStatus.STALE, "region_changed")
+
+    first_day.now = max(first_day.now, at(9, 20, queued.astimezone(ISTANBUL).date()))
+    first_day.run(2)
+    rows = issued(plant)
+    assert {row.target_date for row in rows} == {
+        day for day in (TODAY, TOMORROW, AFTER, AFTER + DAY) if queued.date() <= day
+    } - {AFTER + DAY if queued.date() == TODAY else TODAY}
+    assert all(row.reference_at > back for row in rows)
+
+
+def test_a_pause_during_the_calculation_voids_it(first_day: FirstDay) -> None:
+    member, admin, plant = first_day.with_weather()
+    seed_meter_days(plant, member, FIRST, TODAY - DAY)
+    compute = runtime._compute_refresh
+    back = at(14, 59)
+
+    def interrupted(*args: Any, **kwargs: Any) -> object:
+        result = compute(*args, **kwargs)
+        if first_day.now < back:
+            away(first_day, admin, plant, back)
+        return result
+
+    with patch.object(runtime, "_compute_refresh", side_effect=interrupted):
+        first_day.run(1)
+    old = MethodSlotJob.objects.get(plant=plant)
+    assert (old.status, old.last_error) == (SlotStatus.STALE, "region_changed")
+    assert not issued(plant)
+
+    first_day.run(2)
+    assert forecast_days(member, plant) == {TODAY, TOMORROW, AFTER}
+    assert all(row.reference_at > back for row in issued(plant))
+
+
+def test_a_first_round_after_midnight_reads_the_day_that_has_just_ended(
+    first_day: FirstDay,
+) -> None:
+    member, _, plant = first_day.approve("night", at(1, 40, TOMORROW))
+    seed_meter_days(plant, member, TODAY - 6 * DAY, TODAY)
+    compute = runtime._compute_refresh
+    read: list[object] = []
+
+    def computed(*args: Any, **kwargs: Any) -> Any:
+        result = compute(*args, **kwargs)
+        read.extend(row.inputs["meter_sha256"] for row in result.rows if row.target_date == AFTER)
+        return result
+
+    with patch.object(runtime, "_compute_refresh", side_effect=computed):
+        with (
+            patch.object(runtime, "_publish", side_effect=SystemExit),
+            pytest.raises(SystemExit),
+        ):
+            first_day.run(9)
+        assert not issued(plant)
+        first_day.now += LEASE
+        first_day.run(2)
+    assert MethodSlotJob.objects.filter(plant=plant).count() == 1
+    assert read[0] == read[-1]
+
+    # Today would need the readings of one day more.
+    (row,) = issued(plant)
+    assert row.target_date == AFTER
+    assert row.diagnostics["method"]["record_days"] == 7
+    assert recorded_inputs_match(row, recorded_call(row).prepare())
+    first_day.now = at(3, 50, TOMORROW)
     assert first_day.alarms() == set()
 
 
@@ -503,9 +666,7 @@ def test_a_ready_plant_without_a_forecast_raises_one_alarm_until_it_has_one(
     # A round that fails takes nothing away from the alarm.
     first_day.working = True
     with patch.object(runtime, "_compute_refresh", side_effect=ValueError):
-        while not MethodSlotJob.objects.filter(status=SlotStatus.FAILED).exists():
-            first_day.now += 5 * MINUTE
-            first_day.cycle()
+        first_day.run_until(MethodSlotJob.objects.filter(status=SlotStatus.FAILED).exists, LEASE)
     assert first_day.alarms() == {"first_forecast_missing"}
     assert "the forecast could not be calculated." in listing()
 
@@ -518,16 +679,92 @@ def test_a_ready_plant_without_a_forecast_raises_one_alarm_until_it_has_one(
 def test_weather_that_never_comes_to_a_ready_plant_raises_the_alarm(
     first_day: FirstDay, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    _transport(lambda: httpx.Response(503), monkeypatch)
+    out = True
+    _transport(lambda: httpx.Response(503) if out else None, monkeypatch)
     member, _, plant = first_day.approve("dry", at(14, 50))
     seed_meter_days(plant, member, FIRST, TODAY - DAY)
     owner, _, short = first_day.approve("dry-short", at(14, 50))
     seed_meter_days(short, owner, TODAY - 3 * DAY, TODAY - DAY)
+    owner, _, hourly = first_day.approve("dry-hourly", at(14, 50))
+    seed_meter_days(hourly, owner, TODAY - 7 * DAY, TODAY - DAY)
+    noon = {at(12, day=TODAY - ago * DAY) for ago in range(1, 8)}
+    ProductionObservation.objects.filter(plant=hourly).exclude(starts_at__in=noon).delete()
     first_day.run(3)
     assert first_day.alarms() == set()
     first_day.now = at(16, 51)
     assert first_day.alarms() == {"first_forecast_missing"}
     assert regions_without_their_first_forecast(first_day.now) == (plant.region_id,)
+
+    # The weather that comes at last ends nothing yet, only the forecast does.
+    out = False
+    first_day.run_until(PlantMethodFacts.objects.filter(plant=plant).exists)
+    assert not issued(plant)
+    assert first_day.alarms() == {"first_forecast_missing"}
+    first_day.run_until(lambda: bool(issued(plant)))
+    assert first_day.alarms() == set()
+
+
+def test_a_pause_begins_the_two_hours_of_the_alarm_again(
+    first_day: FirstDay, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _transport(lambda: httpx.Response(503), monkeypatch)
+    member, admin, plant = first_day.approve("dry", at(15, 7))
+    seed_meter_days(plant, member, FIRST, TODAY - DAY)
+    first_day.now = at(15, 8)
+    away(first_day, admin, plant, at(17, 19))
+    first_day.now = at(19, 18)
+    assert first_day.alarms() == set()
+    first_day.now = at(19, 19)
+    assert first_day.alarms() == {"first_forecast_missing"}
+
+
+def test_a_forecast_of_today_alone_ends_no_alarm(first_day: FirstDay) -> None:
+    member, _, plant = first_day.with_weather()
+    seed_meter_days(plant, member, FIRST, TODAY - DAY)
+    compute = runtime._compute_refresh
+
+    def only_today(*args: Any, **kwargs: Any) -> object:
+        if args[4] != TODAY:
+            raise ValueError
+        return compute(*args, **kwargs)
+
+    with patch.object(runtime, "_compute_refresh", side_effect=only_today):
+        first_day.run_until(MethodSlotJob.objects.filter(status=SlotStatus.FAILED).exists, LEASE)
+    assert forecast_days(member, plant) == {TODAY}
+    first_day.now = at(17)
+    assert first_day.alarms() == {"first_forecast_missing"}
+    first_day.now = at(9, 1, TOMORROW)
+    assert first_day.alarms() == {"tomorrow_missing"}
+
+    first_day.now = at(17)
+    seed_meter_days(plant, member, TODAY, TODAY)
+    first_day.run(2)
+    assert TOMORROW in forecast_days(member, plant)
+    assert first_day.alarms() == set()
+
+
+def test_plants_short_of_readings_are_counted_together(first_day: FirstDay) -> None:
+    def short(label: str) -> None:
+        member, _, plant = first_day.approve(label, first_day.now)
+        seed_meter_days(plant, member, TODAY - 3 * DAY, TODAY - DAY)
+
+    def queries(of: Callable[[], object]) -> int:
+        reset_queries()
+        with CaptureQueriesContext(connection) as captured:
+            of()
+        return len(captured)
+
+    first_day.with_weather()
+    later = at(18)
+    read = (
+        lambda: delivery_health(later),
+        lambda: due_refreshes(morning_of(later), later),
+    )
+    short("one")
+    for_one = [queries(of) for of in read]
+    for label in ("two", "three", "four"):
+        short(label)
+    assert [queries(of) for of in read] == for_one
 
 
 class SunnyMarket(MarketServer):

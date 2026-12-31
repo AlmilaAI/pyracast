@@ -155,8 +155,8 @@ PRESENTATION: Mapping[str, Presentation] = {
     "first_forecast_missing": Presentation(
         gettext_lazy("First forecast missing"),
         gettext_lazy(
-            "The plant has had everything a forecast needs for two hours and still has none. "
-            "The plant list gives the reason."
+            "The plant has had everything a forecast needs for two hours and still has none for "
+            "tomorrow. The plant list gives the reason."
         ),
         PLANTS,
         "action",

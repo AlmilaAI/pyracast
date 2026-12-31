@@ -2,6 +2,7 @@ from datetime import datetime
 from typing import TYPE_CHECKING, TypedDict
 
 from django.db.models import Case, OuterRef, QuerySet, Subquery, When
+from django.db.models.functions import Greatest
 from django.utils import timezone
 from django.utils.translation import gettext_lazy
 
@@ -109,15 +110,23 @@ def update_start(region: Region) -> datetime | None:
     return region.approved_at
 
 
-def returns(region: int | OuterRef, since: datetime, now: datetime) -> QuerySet[AuditEvent]:
-    """Approvals and restores in between. `approved_at` keeps the first one at a location, so it
-    does not tell that the plant was paused or in the trash until one of these."""
-    return AuditEvent.objects.filter(
-        region=region,
+def beginning(region: str, now: datetime) -> Greatest:
+    """When a plant last began: its approval at this location or a later return from a pause or
+    the trash, of which `approved_at` tells nothing. A forecast, a job or a wait from before it does
+    not count. `region` is the path to the region, "region__" for a plant."""
+    returns = AuditEvent.objects.filter(
+        region=OuterRef(f"{region}pk"),
         action__in=(AuditAction.REGION_APPROVED, AuditAction.REGION_RESTORED),
-        created_at__gt=since,
         created_at__lte=now,
-    )
+    ).order_by("-created_at")
+    return Greatest(f"{region}approved_at", Subquery(returns.values("created_at")[:1]))
+
+
+def began_at(region: Region, now: datetime) -> datetime | None:
+    if update_start(region) is None:
+        return None
+    began: datetime = Region.objects.values_list(beginning("", now), flat=True).get(pk=region.pk)
+    return began
 
 
 def set_review_status(

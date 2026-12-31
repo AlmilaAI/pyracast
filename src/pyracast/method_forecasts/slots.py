@@ -12,7 +12,7 @@ from pyracast.plants.morning_work import (
     morning_phase,
 )
 from pyracast.plants.present_version import at_the_morning
-from pyracast.regions.review import returns, update_start
+from pyracast.regions.review import began_at
 from pyracast.update_clock import morning_of
 
 from .gate import morning_day_over
@@ -30,7 +30,7 @@ def morning_to_open(facts: PlantMethodFacts, now: datetime) -> datetime | None:
     """The morning whose job the dispatcher opens for these facts at `now`, if any; reads only."""
     slot = morning_of(now)
     region = facts.plant.region
-    start = update_start(region)
+    start = began_at(region, now)
     enrolled = facts.recorded_at
     if facts.effective_from:
         enrolled = (
@@ -44,7 +44,6 @@ def morning_to_open(facts: PlantMethodFacts, now: datetime) -> datetime | None:
         or (facts.latitude, facts.longitude) != (region.latitude, region.longitude)
         or slot < max(enrolled, start)
         or morning_day_over(slot, region.timezone, now)
-        or returns(region.pk, slot, now).exists()
     ):
         return None
     return slot

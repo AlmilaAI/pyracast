@@ -328,7 +328,12 @@ def recorded_inputs(
         return recorded
     if calculation.corrected:
         recorded["centre_runs"] = prepared.centre_pins(day, calculation.version)
-    return recorded | {"calculation": calculation.record(day)}
+    record = calculation.record(day)
+    through = prepared.read_through
+    if through is not None and through == day - timedelta(days=METER_LAG_DAYS):
+        # Unlike yesterday's readings, those of this day teach the base and every version.
+        record["read_through"] = through.isoformat()
+    return recorded | {"calculation": record}
 
 
 def recorded_diagnostics(site: WeatherSite, prepared: PreparedCall, day: date) -> dict[str, object]:
