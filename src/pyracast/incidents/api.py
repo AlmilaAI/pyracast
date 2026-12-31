@@ -53,6 +53,7 @@ from pyracast.incidents.price_calls import (
     enters_price_stops,
     price_calls_of,
 )
+from pyracast.method_forecasts import price_stop_costs
 from pyracast.method_forecasts.capacity_save import StatedStations, with_stated_stations
 from pyracast.method_forecasts.forecast_update_impact import (
     LARGE_UPDATE_CONFIRMATION_THRESHOLD,
@@ -62,11 +63,6 @@ from pyracast.method_forecasts.forecast_update_impact import (
     incident_impact_for_write,
     incidents_impact_for_write,
     tomorrow_forecast,
-)
-from pyracast.method_forecasts.price_stop_costs import (
-    Loss,
-    RunsAtLowPrices,
-    runs_at_low_prices,
 )
 from pyracast.notifications.change_follow_up import NextEmail, change_follow_up
 from pyracast.plants.api import ScopedView
@@ -628,13 +624,13 @@ class PriceStopsOutput(serializers.Serializer[dict[str, Any]]):
     automatic = serializers.BooleanField()
 
 
-class LowPriceLossOutput(serializers.Serializer[Loss]):
+class LowPriceLossOutput(serializers.Serializer[price_stop_costs.Loss]):
     hours = serializers.IntegerField()
     mwh = serializers.FloatField()
     tl = serializers.IntegerField()
 
 
-class RunsAtLowPricesOutput(serializers.Serializer[RunsAtLowPrices]):
+class RunsAtLowPricesOutput(serializers.Serializer[price_stop_costs.RunsAtLowPrices]):
     """Of the last twelve months; the grid fee is tomorrow's, in TL/MWh."""
 
     grid_fee = serializers.FloatField(allow_null=True)
@@ -721,7 +717,7 @@ class IncidentsView(ScopedView[PlantIncident]):
                 response.data["other_in_service_dc_mw"] = other_in_service
             if _is_paid_market_price_tomorrow(plant, now):
                 automatic = enters_price_stops(plant.pk)
-                runs = runs_at_low_prices(plant, now) if automatic else None
+                runs = price_stop_costs.runs_at_low_prices(plant, now) if automatic else None
                 response.data["price_stops"] = ListedPriceStopsOutput(
                     {"automatic": automatic, "runs": runs}
                 ).data
