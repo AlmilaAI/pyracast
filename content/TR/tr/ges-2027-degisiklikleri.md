@@ -75,7 +75,7 @@ next:
 
 1 Ocak 2027'de yeni bir yükümlülük başladı: arıza ve bakımı EPİAŞ'ın Dâhilî Bilgi Platformunda (DBP) [en geç {rule:dbp.reportWindow@2027-01-01} içinde](#ariza-bildirimi) açıklarsınız. Eşik tesiste {rule:dbp.plantThreshold@2027-01-01}, portföyde {rule:dbp.portfolioThreshold@2027-01-01} güç değişimidir.
 
-TEİAŞ şebekesine bağlı lisanslı santralin [iletim bedeli](#iletim-bedeli) {rule:licensed.transmissionExport@2026-12-31} yerine {rule:licensed.transmissionExport@2027-01-01} oldu. Fiyat tavanı gün öncesinde 7.500, dengelemede 6.000 TL oldu; [önceden girilen teklifler silindi](#fiyat-tavani). Dengeden sorumlu grupta sınır {rule:imbalance.groupLimit@2026-12-31} yerine {rule:imbalance.groupLimit@2027-01-01} oldu. Dengesizlikte uç fiyatlı saatlerin 2027 tutarı [henüz kesinleşmedi](#dengesizlik-formulu).
+TEİAŞ şebekesine bağlı lisanslı santralin [iletim bedeli](#iletim-bedeli) {rule:licensed.transmissionExport@2026-12-31} yerine {rule:licensed.transmissionExport@2027-01-01} oldu. Fiyat tavanı gün öncesinde 7.500, dengelemede 6.000 TL oldu; [önceden girilen teklifler silindi](#fiyat-tavani). Dengeden sorumlu grupta sınır {rule:imbalance.groupLimit@2026-12-31} yerine {rule:imbalance.groupLimit@2027-01-01} oldu.
 
 | Konu | 31 Aralık 2026'ya kadar | 1 Ocak 2027'den itibaren |
 | --- | --- | --- |
@@ -84,8 +84,8 @@ TEİAŞ şebekesine bağlı lisanslı santralin [iletim bedeli](#iletim-bedeli) 
 | Şirkete suistimal cezası | Yeni yönetmelik hükümleri henüz yürürlükte değildi | {rule:dbp.fine.abuseCompany@2027-01-01} tutarına kadar |
 | İletime bağlı lisanslı santralin iletim bedeli | {rule:licensed.transmissionExport@2026-12-31} | {rule:licensed.transmissionExport@2027-01-01} |
 | Fiyat tavanı | Gün öncesi ve dengeleme güç piyasasında {rule:market.priceCeiling@2026-12-31} | Gün öncesinde 7.500 TL, dengeleme güç piyasasında 6.000 TL |
-| Dengesizlikte {rule:imbalance.lowPriceThreshold@2026-12-31} taban | Var | Kesinleşmedi |
-| Tavan fiyatta {rule:imbalance.ceilingStep@2026-12-31} ek | Var | Kesinleşmedi |
+| Dengesizlikte {rule:imbalance.lowPriceThreshold@2026-12-31} taban | Var | Var |
+| Tavan fiyatta {rule:imbalance.ceilingStep@2026-12-31} ek | Var | Var |
 | Grup sınırı | {rule:imbalance.groupLimit@2026-12-31} | {rule:imbalance.groupLimit@2027-01-01} |
 | Depolamasız lisanslı GES toleransı | {rule:kupst.tolerance.licensed} | {rule:kupst.tolerance.licensed} |
 | Dengeleme güç piyasasında {rule:balancing.quarterHour@2028-01-01}lık uzlaştırma | Yok | {from:balancing.quarterHour} tarihine ertelendi |
@@ -144,7 +144,7 @@ Tavan 2026 sonunda iki piyasada da {rule:market.priceCeiling@2026-12-31} idi. EP
 - Sistem enerji açığında, PTF 3.000 TL, SMF 6.000 TL: **6.720 TL**. Aralık 2026'da SMF 4.500 TL tavandayken 4.017 TL.
 - Sistem enerji fazlasında, PTF 7.500 TL, SMF 6.000 TL: **1.222,50 TL**. Gün öncesi tavanına {rule:imbalance.ceilingStep@2027-01-01} eklenir.
 
-İki örnekte de 2027 tutarı [henüz kesinleşmedi](#dengesizlik-formulu). 15201 sayılı karar iki tavan koyuyor ama {rule:imbalance.ceilingStep@2027-01-01} ekin hangisine bağlı olduğunu söylemiyor; biz gün öncesi tavanını kullandık.
+15201 sayılı karar iki tavan koyuyor ama {rule:imbalance.ceilingStep@2027-01-01} ekin hangisine bağlı olduğunu söylemiyor; örneklerde gün öncesi tavanını kullandık.
 
 Bu saatlerde plandan sapma toleransı aşarsa KÜPST de PTF ile SMF'nin yükseğinden hesaplanır.
 
@@ -156,9 +156,9 @@ Bu saatlerde plandan sapma toleransı aşarsa KÜPST de PTF ile SMF'nin yükseğ
 
 ## Dengesizlik 2027'de nasıl hesaplanır? {% #dengesizlik-formulu %}
 
-2027'de dengesizlik bedelini 2026'nın formülüyle hesaplıyoruz; EPDK'nın [güncel yönetmelik metni](https://www.epdk.gov.tr/Detay/DownloadDocument?id=LJSDjh5r4hM%3D) de bu formülü içeriyor. Ocak 2025 tarihli bir değişiklik 1 Ocak 2027 için daha sade bir formül öngörmüştü ve açıkça kaldırılmadı. Bugünkü katsayılarla ikisi yalnız {rule:imbalance.lowPriceThreshold@2027-01-01}'in altında ve tavan fiyatta ayrışıyor; bu saatleri “kesinleşmedi” diye gösteriyoruz.
+2027'de dengesizlik bedelini 2026'nın formülüyle hesaplıyoruz; EPDK'nın [güncel yönetmelik metni](https://www.epdk.gov.tr/Detay/DownloadDocument?id=LJSDjh5r4hM%3D) de bu formülü içeriyor. Ocak 2025 tarihli bir değişiklik 1 Ocak 2027 için daha sade bir formül öngörmüştü ve açıkça kaldırılmadı. Bugünkü katsayılarla ikisi yalnız {rule:imbalance.lowPriceThreshold@2027-01-01}'in altında ve tavan fiyatta ayrışıyor.
 
-Örnek bir öğle saati: sistemde fazla var, PTF ve SMF sıfır. 15 MWh sattınız, 17 MWh ürettiniz. 2 MWh fazla için para almazsınız, üstüne **212 TL** eksi tutar yazılır (kesinleşmedi). Ayrıntılı hesap ve hesaplayıcı [enerji dengesizliği rehberinde](/tr/rehber/enerji-dengesizligi/#nasil-hesaplanir).
+Örnek bir öğle saati: sistemde fazla var, PTF ve SMF sıfır. 15 MWh sattınız, 17 MWh ürettiniz. 2 MWh fazla için para almazsınız, üstüne **212 TL** eksi tutar yazılır. Ayrıntılı hesap ve hesaplayıcı [enerji dengesizliği rehberinde](/tr/rehber/enerji-dengesizligi/#nasil-hesaplanir).
 
 Yenilenebilir Enerji Kaynakları Destekleme Mekanizması (YEKDEM) yönetmeliğinin 23/6 maddesi de bu {rule:imbalance.lowPriceThreshold@2027-01-01} değerine dayanıyor. Ucuz ve enerji fazlası olan saatlerde beklenen üretimi aşan kısmın YEKDEM desteği o maddeyle kesilebiliyor. Dengesizlik katsayılarını ({rule:imbalance.k.deficit} ve {rule:imbalance.k.surplus}) değiştiren bir karar yayımlanmadı.
 
