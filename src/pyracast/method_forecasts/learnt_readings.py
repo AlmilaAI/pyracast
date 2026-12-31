@@ -54,7 +54,7 @@ class MeterAtPlant:
     site: Site
     # Hours of the stops that no forecast learns from, by the clock of the meter that shows them.
     standing: frozenset[datetime]
-    # Hours of the recorded outages and of the stops at low prices.
+    # Hours of the recorded outages and of the stops at low prices, also where these are learnt.
     outages: frozenset[datetime]
     # Sunrise and sunset by day, kept for the other days of the job.
     sun: Sun

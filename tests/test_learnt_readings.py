@@ -1,9 +1,11 @@
 from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
+from decimal import Decimal
 from typing import cast
 
 import numpy as np
 import pytest
+from django.db import transaction
 from django.utils import timezone
 
 from pyracast.accounts.authorization import Member
@@ -12,7 +14,8 @@ from pyracast.forecast_method.contract import FloatArray, MeterHour, PlantFacts,
 from pyracast.hosted_weather.models import SatelliteLightDay
 from pyracast.hosted_weather.points import coordinate_decimal
 from pyracast.incidents.models import StopDecision, StopVerdict
-from pyracast.incidents.operations import save_incident
+from pyracast.incidents.operations import save_incident, settle_price_calls
+from pyracast.incidents.price_calls import PriceCall
 from pyracast.local_time import local_day_bounds
 from pyracast.method_forecasts import yesterday
 from pyracast.method_forecasts.clock_evidence import effect
@@ -59,10 +62,11 @@ class Meter:
         *,
         broken_days: int = 0,
         stood: slice | None = None,
+        stood_days: int = 1,
         scale: float = 1,
         scale_back_on: date | None = None,
     ) -> None:
-        """`stood` are hours of the day before the last without output."""
+        """`stood` are hours without output on the days before the last."""
         system, plant = neutral_plant(monkeypatch)
         self.member = Member(system.member)
         configuration = plant.current_configuration
@@ -87,7 +91,7 @@ class Meter:
         clouds = random.uniform(0.8, 1, (len(self.days), 24))
         self.truth: FloatArray = np.round(PROFILE * weather * clouds, 3)
         if stood:
-            self.truth[-2, stood] = 0
+            self.truth[-1 - stood_days : -1, stood] = 0
         live = np.roll(self.truth.ravel(), LATE).reshape(self.truth.shape)
         for row, day in enumerate(self.days):
             if scale_back_on is None or day < scale_back_on:
@@ -251,6 +255,35 @@ def test_a_stop_leaves_out_the_hours_it_stood_and_no_others(
         del produced[noon + (n - LATE) * HOUR]
     assert learnt == pytest.approx(produced, abs=1e-4)
     assert _replayed(meter, chosen).meter == chosen.meter
+
+
+def test_stops_at_low_prices_that_are_learnt_speak_against_no_day(
+    monkeypatch: pytest.MonkeyPatch, switched_on: None
+) -> None:
+    meter = Meter(monkeypatch, 30, stood=slice(12, 17), stood_days=5)
+    monkeypatch.setattr(timezone, "now", lambda: SLOT - HOUR)
+
+    def treated(*, learns: bool | None = None) -> tuple[Prepared, set[str]]:
+        prepared = prepare(meter.site, SLOT, {}, learns_price_stops=learns)
+        return prepared, set(cast(dict[str, str], _pin(prepared)["days"]).values())
+
+    _, unknown = treated()
+    assert unknown != {"settled_terms"}
+    plant = meter.configuration.plant
+    for n in range(1, 6):
+        start = local_day_bounds(LAST - n * DAY, TIMEZONE.key)[0] + 12 * HOUR
+        prices = tuple((start + hour * HOUR, Decimal(0)) for hour in range(5))
+        call = PriceCall("rule", Decimal(10), {"scheme": "market"}, prices)
+        with transaction.atomic():
+            assert settle_price_calls(plant, (start, start + 5 * HOUR), call)
+    learning, treatments = treated(learns=True)
+    assert treatments == {"settled_terms"}
+    assert dict(_of(learning, meter.first)) == pytest.approx(
+        {hour.start: hour.energy_mwh for hour in meter.hours(meter.first)}, abs=1e-4
+    )
+    leaving_out, treatments = treated(learns=False)
+    assert treatments == {"settled_terms"}
+    assert len(learning.meter) - len(leaving_out.meter) == 5 * 5
 
 
 def test_too_short_a_proof_leaves_the_readings_as_they_are(

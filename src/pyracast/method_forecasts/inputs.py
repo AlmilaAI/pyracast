@@ -1043,6 +1043,7 @@ def _learning(
     window: MeterWindow,
     rows: Sequence[Measurement],
     evidence: MeterEvidence,
+    stops_learnt: frozenset[datetime],
     days: tuple[date, ...],
     recorded: LeftOut | None,
     pinned_clock: ClockMask | None,
@@ -1062,7 +1063,7 @@ def _learning(
             capacity_rows(site.capacity),
             site.plant.site,
             hours_touched(left.spans),
-            frozenset(evidence.outage_hours),
+            stops_learnt | evidence.outage_hours,
             work.sun,
         )
         by_end: dict[date, ClockMask | None] = {}
@@ -1090,6 +1091,7 @@ def _meter_history(
     window: MeterWindow,
     outages: tuple[IncidentEvidence, ...],
     *,
+    stops_learnt: frozenset[datetime],
     snapshot_ids: list[int] | None,
     meter_evidence_id_cutoff: int | None,
     meter_withdrawal_ids: list[int] | None,
@@ -1139,6 +1141,7 @@ def _meter_history(
         window,
         rows,
         evidence,
+        stops_learnt,
         days,
         recorded_left_out,
         pinned_clock,
@@ -1341,6 +1344,9 @@ def _prepare_base(
         work,
         window,
         hidden,
+        stops_learnt=hours_touched(
+            (row.starts_at, row.ends_at or window.end) for row in {*meter_outages_rows} - {*hidden}
+        ),
         snapshot_ids=options.get("snapshot_ids"),
         meter_evidence_id_cutoff=options.get("meter_evidence_id_cutoff"),
         meter_withdrawal_ids=options.get("meter_withdrawal_ids"),
