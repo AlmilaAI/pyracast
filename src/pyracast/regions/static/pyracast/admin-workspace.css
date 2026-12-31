@@ -1172,6 +1172,19 @@ a.stat:hover {
 .disclosure > .disclosure + .disclosure {
     margin-top: 12px;
 }
+.row-main > .disclosure {
+    border: 0;
+    background: none;
+}
+.row-main > .disclosure > summary {
+    padding: 0;
+    color: var(--muted);
+    font-size: 14px;
+    font-weight: 400;
+}
+.row-main > .disclosure > :not(summary) {
+    margin-inline: 0;
+}
 
 @media (max-width: 960px) {
     html {

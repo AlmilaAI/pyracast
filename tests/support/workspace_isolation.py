@@ -2196,7 +2196,12 @@ NOT_REFERENCES: Mapping[tuple[str, str, str], str] = {
         "api/email-refusals/",
         "POST",
         "body:/address",
-    ): "matches only recipients of the token's own mail and answers alike whether it stood there",
+    ): "refuses what its reader types; the answer is the same whether it stood on the mail",
+    (
+        "api/email-refusals/",
+        "POST",
+        "body:/choice",
+    ): "The place of an address among the visible recipients of the token's own mail.",
     ("api/email-refusals/preview/", "POST", "body:/token"): REFUSAL_CAPABILITY,
     **_noted(
         "api/proof-requests/",

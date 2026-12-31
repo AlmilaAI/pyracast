@@ -1,18 +1,26 @@
 "use client";
-import { useTranslations } from "next-intl";
-import { useEffect, useState } from "react";
+import { useLocale, useTranslations } from "next-intl";
+import { useEffect, useRef, useState } from "react";
 import { api } from "@/lib/api/client";
 import { ApiError } from "@/lib/api/errors";
+import { formatDay } from "@/lib/format/time";
 import { useLinkToken } from "@/lib/link-token";
+import type { components } from "@/lib/schema";
 import { Brand } from "@/ui/brand";
 import { ActionForm, AsyncButton, Field, useErrorMessage } from "@/ui/form";
 import { usePageTitle } from "@/ui/page-title";
+import { RadioGroup } from "@/ui/radio-group";
 import { Notice, ReadFailed } from "@/ui/ui";
 
+type Shown = components["schemas"]["ShownAddressOutput"];
 type State =
-    | { status: "single"; address: string; refused: boolean }
-    | { status: "shared" }
-    | { status: "received"; address: string }
+    | { status: "asking"; addresses: Shown[] }
+    | {
+          status: "stopped";
+          address: string;
+          day: string | null;
+          pressed: boolean;
+      }
     | { status: "unavailable" }
     | { status: "failed"; error: unknown };
 
@@ -24,9 +32,12 @@ export function EmailRefusal() {
 function Question({ token }: { token: string }) {
     const t = useTranslations("EmailRefusal");
     const bootstrap = useTranslations("Bootstrap");
+    const locale = useLocale();
     const errorMessage = useErrorMessage();
+    const headingRef = useRef<HTMLHeadingElement>(null);
     const [attempt, setAttempt] = useState(0);
-    const [address, setAddress] = useState("");
+    const [choice, setChoice] = useState("");
+    const [typed, setTyped] = useState("");
     const [state, setState] = useState<State | undefined>(
         token ? undefined : { status: "unavailable" },
     );
@@ -34,16 +45,13 @@ function Question({ token }: { token: string }) {
         if (!token) return;
         let active = true;
         api.post("/api/email-refusals/preview/", { body: { token } }).then(
-            (preview) => {
+            ({ addresses, refused_on: day }) => {
                 if (!active) return;
+                const address = addresses[0]?.address;
                 setState(
-                    preview.address
-                        ? {
-                              status: "single",
-                              address: preview.address,
-                              refused: preview.refused,
-                          }
-                        : { status: "shared" },
+                    address && day
+                        ? { status: "stopped", address, day, pressed: false }
+                        : { status: "asking", addresses },
                 );
             },
             (error: unknown) => {
@@ -61,31 +69,27 @@ function Question({ token }: { token: string }) {
             active = false;
         };
     }, [token, attempt]);
-    const refuseSingle = async () => {
-        const result = await api.post("/api/email-refusals/", {
-            body: { token },
+    const pressed = state?.status === "stopped" && state.pressed;
+    useEffect(() => {
+        if (pressed) headingRef.current?.focus();
+    }, [pressed]);
+    const refuse = async (whom: { choice: number } | { address: string }) => {
+        const answer = await api.post("/api/email-refusals/", {
+            body: { token, ...whom },
         });
-        if (result.address) {
-            setState({
-                status: "single",
-                address: result.address,
-                refused: result.refused,
-            });
-        }
-    };
-    const refuseTyped = async () => {
-        const cleaned = address.trim();
-        await api.post("/api/email-refusals/", {
-            body: { token, address: cleaned },
+        setState({
+            status: "stopped",
+            address: answer.addresses[0]?.address ?? typed.trim(),
+            day: answer.refused_on,
+            pressed: true,
         });
-        setState({ status: "received", address: cleaned });
     };
     const typedForm = (
         <ActionForm
             permitted
             submit={t("confirm")}
             success={null}
-            onSubmit={refuseTyped}
+            onSubmit={() => refuse({ address: typed.trim() })}
         >
             <Field
                 label={t("addressLabel")}
@@ -94,24 +98,33 @@ function Question({ token }: { token: string }) {
                 autoComplete="email"
                 autoCapitalize="none"
                 autoCorrect="off"
-                value={address}
-                onChange={(event) => setAddress(event.currentTarget.value)}
+                value={typed}
+                onChange={(event) => setTyped(event.currentTarget.value)}
                 required
             />
         </ActionForm>
     );
-    const heading =
-        state?.status === "single" && state.refused
-            ? t("stopped")
-            : state?.status === "received"
-              ? t("receivedTitle")
-              : t("question");
-    usePageTitle(heading);
+    const otherAddress = (
+        <details>
+            <summary>{t("otherAddress")}</summary>
+            {typedForm}
+        </details>
+    );
+    usePageTitle(t("question"));
     return (
         <main className="auth-page">
             <section className="auth-card">
                 <Brand surface="light" />
-                <h1>{heading}</h1>
+                {state?.status === "stopped" ? (
+                    <h1 ref={headingRef} tabIndex={-1} className="auth-answer">
+                        {t.rich("stopped", {
+                            address: state.address,
+                            whole: (address) => <span>{address}</span>,
+                        })}
+                    </h1>
+                ) : (
+                    <h1>{t("question")}</h1>
+                )}
                 {state === undefined && (
                     <p role="status">{bootstrap("loading")}</p>
                 )}
@@ -129,39 +142,93 @@ function Question({ token }: { token: string }) {
                         }}
                     />
                 )}
-                {state?.status === "single" && (
+                {state?.status === "asking" && (
+                    <Asking
+                        addresses={state.addresses}
+                        choice={choice}
+                        onChoose={setChoice}
+                        refuse={refuse}
+                        typedForm={typedForm}
+                        otherAddress={otherAddress}
+                    />
+                )}
+                {state?.status === "stopped" && (
                     <>
-                        <p role={state.refused ? "status" : undefined}>
-                            {t("noMoreTo", { address: state.address })}
-                        </p>
                         <p>{t("forecastGoesOn")}</p>
-                        {!state.refused && (
-                            <AsyncButton permitted onClick={refuseSingle}>
-                                {t("confirm")}
-                            </AsyncButton>
+                        {state.day && (
+                            <p>
+                                {t("asked", {
+                                    day: formatDay(locale, state.day, "long"),
+                                })}
+                            </p>
                         )}
-                        <details>
-                            <summary>{t("otherAddress")}</summary>
-                            {typedForm}
-                        </details>
-                    </>
-                )}
-                {state?.status === "shared" && (
-                    <>
-                        <p>{t("enterOwnAddress")}</p>
-                        <p>{t("forecastGoesOn")}</p>
-                        {typedForm}
-                    </>
-                )}
-                {state?.status === "received" && (
-                    <>
-                        <p role="status">
-                            {t("receivedNote", { address: state.address })}
-                        </p>
-                        <p>{t("forecastGoesOn")}</p>
+                        {!state.pressed && otherAddress}
                     </>
                 )}
             </section>
         </main>
+    );
+}
+
+function Asking({
+    addresses,
+    choice,
+    onChoose,
+    refuse,
+    typedForm,
+    otherAddress,
+}: {
+    addresses: Shown[];
+    choice: string;
+    onChoose: (choice: string) => void;
+    refuse: (whom: { choice: number }) => Promise<void>;
+    typedForm: React.ReactNode;
+    otherAddress: React.ReactNode;
+}) {
+    const t = useTranslations("EmailRefusal");
+    const [only, another] = addresses;
+    if (!only)
+        return (
+            <>
+                <p>{t("noMoreToTyped")}</p>
+                {typedForm}
+            </>
+        );
+    if (!another)
+        return (
+            <>
+                <p>{t("noMoreTo", { address: only.address })}</p>
+                <AsyncButton
+                    permitted
+                    onClick={() => refuse({ choice: only.choice })}
+                >
+                    {t("confirm")}
+                </AsyncButton>
+                {otherAddress}
+            </>
+        );
+    return (
+        <>
+            <p>{t("noMoreToChosen")}</p>
+            <ActionForm
+                permitted
+                submit={t("confirm")}
+                success={null}
+                onSubmit={() => refuse({ choice: Number(choice) })}
+            >
+                <RadioGroup
+                    name="choice"
+                    legend={t("addressLabel")}
+                    value={choice}
+                    options={addresses.map(
+                        (shown) =>
+                            [String(shown.choice), shown.address] as const,
+                    )}
+                    required
+                    onChange={onChoose}
+                />
+            </ActionForm>
+            {otherAddress}
+        </>
     );
 }

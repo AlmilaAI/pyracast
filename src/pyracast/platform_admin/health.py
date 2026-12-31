@@ -101,6 +101,13 @@ PRESENTATION: Mapping[str, Presentation] = {
         "action",
         "warning",
     ),
+    "register_refusal_late": Presentation(
+        gettext_lazy("Refusals not entered in İYS in time"),
+        gettext_lazy("Three working days have passed. Enter them in İYS now."),
+        gettext_lazy("Open the refusals"),
+        "action",
+        "warning",
+    ),
     waiting.CHECK_KEY: Presentation(
         gettext_lazy("Steps waiting for you"),
         gettext_lazy("Customers see an incomplete or paused result until you act."),
@@ -610,6 +617,8 @@ def action_url(key: str) -> str:
         return f"{reverse('admin:notifications_outboundmail_changelist')}?status__exact=uncertain"
     if scope == "outreach":
         return reverse("admin:workspace_email_sender")
+    if scope == "outreach_refusals":
+        return reverse("admin:workspace_email_refusals")
     if scope == "mail":
         return reverse("admin:notifications_outboundmail_changelist")
     return f"{reverse('admin:workspace_operations')}?issue={key}#{scope}-title"
