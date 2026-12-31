@@ -1,6 +1,6 @@
 # Turkish solar market deadlines and error costs
 
-Reviewed 31 December 2026. D = delivery day, H = hour start, Turkish time.
+Reviewed 1 January 2027. D = delivery day, H = hour start, Turkish time.
 [PLANTS.md](PLANTS.md) covers earnings, users and terminology.
 
 ## Responsibilities
@@ -30,7 +30,7 @@ Confirm unpublished aggregator deadlines before promising delivery.
 | Next month, 11th / 15th | Preliminary / final settlement (15th shifts on weekends/holidays) | [DUY] 132/A |
 
 Printed 11:30, 16:00, two-hour deadlines: superseded.
-From 2027, late TEİAŞ reserves (past 10:30) may move offers to 14:15, final prices to 15:45 (interim about 15:15, inferred); KGÜP stays 15:30 [DUY] 50(2).
+Late TEİAŞ reserves (past 10:30) may move offers to 14:15, final prices to 15:45 (interim about 15:15, inferred); KGÜP stays 15:30 [DUY] 50(2).
 
 Trade and settlement are hourly; only balancing turns 15-minute, not before 1 Jan 2028 [DEC5].
 
@@ -51,10 +51,9 @@ instructions even during faults; filers still assess disclosure, changes and can
    supplier (no statutory deadline or channel identified; OSB-owned unlicensed sites excluded from
    aggregation [AGG] 2(2), 9(1), [LÜY] add. 2). Transmission sites report forced losses to TEİAŞ
    [GRID] 56; balancing units contact MYTM, then PYS [GRID] 51, 56(2)–(3), [DUY] 71/A(2).
-2. Until 1 Jan 2027, generation licensees ≥10 MW installed report faults instantaneously ([10711]
-   row 24; channel unstated). From then file on DBP
+2. File on DBP
    ([live](https://www.epias.com.tr/tum-duyurular/dahili-bilgi-platformunun-canli-ortama-alinmasi-hk/),
-   EKYS sign-in) **within one hour** (nights/holidays) of the fault, or of confirming planned
+   EKYS sign-in) **within one hour** (nights/holidays) of a fault, or of confirming planned
    maintenance: MW, start, expected end, cause, changes. Thresholds: ≥30 MW plant, ≥50 MW
    portfolio, smaller inside info, or YEK-G faults/unplanned maintenance (no MW threshold)
    ([DBP] §§3–4, 6, annex 1, 17; [LIST] §§2–3; [TR] 7, 8;
@@ -106,15 +105,15 @@ Hourly. A = injection less offtake since 1 Nov 2026 (before, and always for unli
 
 Distribution pooling and exemptions began 1 Nov 2026, others 1 Jan. Groups give no discount. Enter rates, start and article in [Piyasa oranları](flows/publishing.md#market-rates).
 
-**Imbalance** [IMB], output against what was **sold**; same for 2027:
+**Imbalance** [IMB], output against what was **sold**:
 - Short pays max(V, PTF, SMF) × (1+k); at the day-ahead cap, cap × 1.05 × (1+k).
 - Surplus earns min(PTF, SMF) × (1−l); below V it pays B₀ × (1+l).
 
 Plain [IMB27] is unused. Cite [EPDK's 5 December 2026 text](https://www.epdk.gov.tr/Detay/DownloadDocument?id=LJSDjh5r4hM%3D), not mevzuat.gov.tr. Mark “kesinleşmedi”: short with PTF and SMF below V, PTF at its cap, or SMF at its cap and PTF not higher; surplus with either below V. Unnamed step cap: day-ahead 60% likely, higher price's market 35%. Recheck 1 January (intraday cap 7,725?), 11 and 15 February.
 
-V = 100 (150 until 31 October 2026), B₀ = 100 TL/MWh. Short k/l 0.06/0.03, long 0.03/0.06, balanced 0.03/0.03. Offer limits by delivery day, TL/MWh [CAP]. Floor 0. Ceiling from 2024-07-01: 3,000; 2025-04-05: 3,400; 2026-04-04: 4,500. From 2027-01-01 [15201] sets PTF 7,500, balancing offers 6,000. Balanced SMF equals final PTF [DUY] 109(1)(c), even above 6,000.
+V = 100 (150 until 31 October 2026), B₀ = 100 TL/MWh. Short k/l 0.06/0.03, long 0.03/0.06, balanced 0.03/0.03. Offer limits by delivery day, TL/MWh [CAP]. Floor 0. Ceiling: PTF 7,500, balancing offers 6,000 since 2027-01-01 [15201] (earlier: 4,500 from 2026-04-04; 3,400 from 2025-04-05; 3,000 from 2024-07-01). Balanced SMF equals final PTF [DUY] 109(1)(c), even above 6,000.
 
-Balance groups net opposite hourly errors up to 5% of each member’s volume (4.9% from 2027 [GRP]; max of output/sales excluding purchases/withdrawals); parties settle remainders individually [DUY] 111(3)-(5). Aggregators excluded.
+Balance groups net opposite hourly errors up to 4.9% of each member’s volume [GRP] (5% through 2026; max of output/sales excluding purchases/withdrawals); parties settle remainders individually [DUY] 111(3)-(5). Aggregators excluded.
 
 **YEKDEM and YEKA** since 19 Oct 2026 [YEK] 23(6)-(7). Output above reported KGÜP (zero if none), adjusted for instructions/reserves, loses support when both hold:
 - PTF < YEK price + domestic-part price.
@@ -126,7 +125,7 @@ Open: does a correction up to H−30 [DUY] 69(1) protect support? Verify each si
 ## Sources
 RG = resmigazete.gov.tr/eskiler/; M = mevzuat.gov.tr consolidated text, by number.
 - [DUY] M 12985, to 5 Dec 2026. [DUY26] RG 2026/10/20261019-2.pdf#page=2. [LÜY] M 31502. [LIC] M 18985. [YEK] M 18907, to 19 Oct 2026. [GRID] M 19722, to 29 Dec 2025
-- [AGG] RG 2024/12/20241217-27.htm. [TR] RG 2026/02/20260214-5.htm; start date RG 2026/05/20260523-1.htm. [DBP] RG 2026/10/20261020-11.pdf. [LIST] RG 2026/10/20261020-12.pdf. [10711] [EPDK 10711 data list](https://www.epias.com.tr/wp-content/uploads/2023/05/seffaflik-platformunda-yayimlanacak-veri-listesi.pdf#page=4)
+- [AGG] RG 2024/12/20241217-27.htm. [TR] RG 2026/02/20260214-5.htm; start date RG 2026/05/20260523-1.htm. [DBP] RG 2026/10/20261020-11.pdf. [LIST] RG 2026/10/20261020-12.pdf
 - [DEV] RG 2026/10/20261019-9.pdf, also V; until 31 October 2026: 2025/12/20251229-18.pdf. [IMB] RG 2025/12/20251229-1.htm; k, l 20251229-19.pdf. [IMB27] RG 2025/01/20250121-3.htm, also the slip
 - [CAP] RG 2024/06/20240629-6.pdf p.26, [13423](https://www.epdk.gov.tr/Detay/Icerik/4-15982/gun-oncesi-piyasasinda-ve-dengeleme-guc-piyasasin), RG 2026/04/20260403-12.pdf. [15201] RG 2026/12/20261231-25.pdf p.1. [GRP] RG 2026/12/20261205-12.pdf. [DEC5] RG 2026/12/20261205-10.htm. [NET] RG 2026/05/20260505-6.pdf
 - [EP] epias.com.tr, gun-oncesi-piyasasi/surecler, gun-ici-piyasasi/surecler, uzlastirma/ikili-anlasmalar. [2016] its notice of 30 Oct 2016, under [DUY] prov. 36. [2018] its 60-minute notice from 1 Oct 2018, under [DUY] 66/A(1)(f)
