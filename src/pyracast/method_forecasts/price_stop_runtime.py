@@ -2,10 +2,11 @@ import logging
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import date, datetime, timedelta
+from decimal import Decimal
 from functools import partial
 
 from django.db import transaction
-from django.db.models import Exists, Max, OuterRef, QuerySet, Subquery
+from django.db.models import Exists, Max, Min, OuterRef, QuerySet, Subquery
 from django.utils import timezone
 
 from pyracast.background.claims import claim_unless_contended
@@ -14,6 +15,7 @@ from pyracast.epias import TIMEZONE
 from pyracast.incidents.models import IncidentRevision, PlantIncident, PriceStopSetting
 from pyracast.incidents.operations import hide_price_calls, settle_price_calls
 from pyracast.incidents.price_calls import PriceCall, enters_price_stops
+from pyracast.market_rules.register import revision
 from pyracast.metering.market_price_models import MarketPrice, PriceSeries
 from pyracast.plants.models import (
     Plant,
@@ -29,7 +31,15 @@ from pyracast.plants.regime import (
 )
 from pyracast.regions.delivery import delivery_on_at
 
-from .price_stop_inputs import DAY, StaleSiteError, is_market_paid, midnight, prices
+from .price_stop_inputs import (
+    DAY,
+    Register,
+    StaleSiteError,
+    is_market_paid,
+    learning_cap,
+    midnight,
+    prices,
+)
 from .price_stop_rule import HIGHEST_LIMIT, RULE_VERSION
 from .price_stops import Call, price_stop_calls
 from .runtime import lock_plant_for_forecast
@@ -46,6 +56,7 @@ class _Facts:
 
     day: date
     prices: int
+    market_rules: int
     region_revision: int
     configuration: int
     capacity: int | None
@@ -202,23 +213,39 @@ def _newest_price(day: date) -> int | None:
         starts_at__gte=midnight(day),
         starts_at__lt=midnight(day + DAY),
     )
-    newest: int | None = rows.aggregate(newest=Max("pk"))["newest"]
+    found = rows.aggregate(newest=Max("pk"), lowest=Min("price"))
+    newest: int | None = found["newest"]
     if newest is None:
         return None
-    if rows.filter(price__lte=HIGHEST_LIMIT).exists() or _standing(day).exists():
+    if (
+        found["lowest"] <= HIGHEST_LIMIT
+        or _standing(day).exists()
+        or found["lowest"] <= _highest_call(day)
+    ):
         return newest
     return None
 
 
-def _facts(day: date, newest_price: int, plant_id: int | None = None) -> dict[int, _Facts]:
-    """Of the plants that may be called and of those that hold a stop: the others have nothing to
-    decide."""
-    plants: QuerySet[Plant] = Plant.objects.filter(
+def _highest_call(day: date) -> Decimal:
+    """The price in TL/MWh above which the system calls no plant on a day."""
+    fees = Register(timezone.now()).fees(day)
+    return max([learning_cap(fees), *fees.values()])
+
+
+def plants_to_decide(day: date) -> QuerySet[Plant]:
+    """The plants that the evening before a day looks at, whatever they are paid."""
+    return Plant.objects.filter(
         eligible_update_plant(),
         delivery_on_at(midnight(day), "region__"),
         current_configuration__timezone=str(TIMEZONE),
         current_configuration__production_start__lte=day,
     )
+
+
+def _facts(day: date, newest_price: int, plant_id: int | None = None) -> dict[int, _Facts]:
+    """Of the plants that may be called and of those that hold a stop: the others have nothing to
+    decide."""
+    plants = plants_to_decide(day)
     if plant_id is not None:
         plants = plants.filter(pk=plant_id)
     own = OuterRef("pk")
@@ -236,6 +263,7 @@ def _facts(day: date, newest_price: int, plant_id: int | None = None) -> dict[in
         holds_stop=Exists(_standing(day).filter(plant=own)),
     )
     facts = {}
+    rules = revision()
     for plant in rows:
         regime = plant_regime(plant)
         called_for = (
@@ -248,6 +276,7 @@ def _facts(day: date, newest_price: int, plant_id: int | None = None) -> dict[in
         facts[plant.pk] = _Facts(
             day,
             newest_price,
+            rules,
             plant.region.revision,
             plant.current_configuration_id or 0,
             vars(plant)["capacity_id"],

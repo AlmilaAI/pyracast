@@ -226,15 +226,17 @@ def test_fresh_build_on_secondary_alias_matches_catalog_and_seeds_without_touchi
         ]
         assert heads[0].updated_at == heads[1].updated_at
 
-        register = json.loads(Path("src/pyracast/market_rules/migrations/TR.json").read_text())
+        seeds = Path("src/pyracast/market_rules/migrations")
         assert [
             public_decision(
                 Entry(row, {v.code: v.choice or v.number for v in row.rates.order_by("pk")})
             )
             for row in MarketDecision.objects.using(alias).order_by("pk")
-        ] == register["decisions"] + json.loads(
-            Path("src/pyracast/market_rules/migrations/price_limits.json").read_text()
-        )
+        ] == [
+            *json.loads((seeds / "TR.json").read_text())["decisions"],
+            *json.loads((seeds / "price_limits.json").read_text()),
+            *json.loads((seeds / "grid_fees.json").read_text()),
+        ]
 
         with db.cursor() as cursor:
             for table in db.introspection.table_names():

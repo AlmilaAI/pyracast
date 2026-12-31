@@ -13,10 +13,11 @@
 
 ## Conventions
 
-- Pure and deterministic: no clock or Pyracast imports in `src/pyracast/forecast_method/`. Past issues keep their version and fit.
+- Pure and deterministic: no clock or Pyracast imports in `src/pyracast/forecast_method/`.
 - Dated layouts (`pyracast.forecast_method.contract.DatedLayout`) support fixed, horizontal single-axis and dual-axis arrays. Other mounts [refuse issuance](flows/forecast-issuance.md).
-- Days follow plant local time (23- and 25-hour DST days). Readings keep 15/30/60-min intervals; calculation is hourly.
-- Historical DC reflects in-service equipment (`pyracast.incidents.capacity_in_service`). Forecast whole plant [then apply losses](#a-part-of-the-plant-out). On net export, exclude hours overlapping a grid limit (even with positive production) while keeping readings for age. Exclude full stops (planned ones only when production is zero).
+- Days follow plant local time (23/25-hour DST days). Readings keep 15/30/60-min intervals; calculation is hourly.
+- Historical DC reflects in-service equipment (`pyracast.incidents.capacity_in_service`). Forecast whole plant [then apply losses](#a-part-of-the-plant-out). On net export, exclude hours overlapping a grid limit (even with positive production) while keeping readings for age. Exclude full stops (planned ones only at zero production).
+- Zeros [at low prices](flows/low-price-stops.md) stay even if the error grows: the firm's money is the aim, the error the means.
 - After resumption, exclude unrecorded [proven stops](flows/full-stops.md) and adjacent dim hours unless storage/another source feeds the meter (`src/pyracast/method_forecasts/standing_hours.py`). Confirmed false zeros exclude immediately and trigger recomputation; positive revisions count.
 - Verified solar-only net exports exclude provisional hours 1–2 h early when settlement confirms it, or learn them [in settled terms](flows/settled-terms.md) (exclusions age readings; replays keep both).
 - `pyracast.plants.layout.method_cap_mw` caps all arrays per day (net export: lesser known export or inverter limit; AC generation: inverter capacity). Changing undated `measurement_basis` recaps history. Per-inverter clipping is unmodelled.
@@ -36,7 +37,7 @@ For whole-plant forecast `W` and uncapped base steps `u`, let `B = mean(min(u, c
 
 - Equipment leaves `P = min(R, W × mean(min(f × u, R)) / B)` (`src/pyracast/shared_correction/part_out.py`), or `min(R, f × W)` without clipping or when `B < 1%` of cap.
 - On net export, split equipment forecast into quarters before grid limits; leave hours/quarters unchanged when no limit overlaps daylight.
-- In affected quarters, spread equipment energy over lit seconds, clip to equipment capacity and lowest active grid maximum per span, take min(original, delivered) and sum four quarters for the hour.
+- In affected quarters, spread equipment energy over lit seconds, clip to equipment capacity and lowest active grid maximum per span, take min(original, delivered) and sum the hour.
 - Issue keeps whole-plant hours (`stages["whole_plant"]`) for [the other figure](flows/forecast-and-comparison.md#which-issue-a-day-shows).
 
 ## Versions
@@ -44,7 +45,7 @@ For whole-plant forecast `W` and uncapped base steps `u`, let `B = mean(min(u, c
 From counted day 7, `open-blend-v7` serves eligible layouts. On failure or withholding, `pyracast.method_forecasts.issue.SERVED` falls back to `open-blend-v6`, then uncorrected base. Withheld past days keep base; retry budgets: `src/pyracast/background/retry_policy.py`.
 
 - Only v7 day+2 corrects without ECMWF ensemble or Met Office (`src/pyracast/shared_correction/centre_base.py`).
-- Issues freeze fits (with `K` and old-reading share) or base for replay; unanswerable updates fall through `SERVED`. Diagnostics mark base fallbacks (`correction_withheld`) and live days an earlier version stood in for (`reserve_for`).
+- Issues freeze fits (with `K` and old-reading share) or base for replay. Diagnostics mark base fallbacks (`correction_withheld`) and live days an earlier version stood in for (`reserve_for`).
 - Roll back a version via `PRESENT_VERSION`, a fit by a new line with its former files, never by an older release, which cannot remake later issues. Later versions/fits update on power change or [past renewal](flows/retrospective-values.md).
 - Base = mean of full-record and recent (`pyracast.shared_correction.repaired_base.RECENT_DAYS`) single-step runs (levels included), else full record alone (day counts with >=3 usable daylight hours across >=2 models; first level applies before its day). Analog uses 1/8 of record (30–300 neighbours); below `pyracast.shared_correction.repaired_base.MIN_SIMILAR_HOURS` the levelled blend issues; only days lacking two models or two levels refuse.
 - Sound plants reach level ~1.13. Mean level above `pyracast.method_forecasts.power_level.WARNED_LEVEL` warns; from `pyracast.shared_correction.version.MAX_MEAN_LEVEL` up halts the day (bad power/direction/unit/meter point).

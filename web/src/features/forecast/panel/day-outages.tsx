@@ -76,11 +76,13 @@ export function formatDayOutageLines(
                 ? t("dayYesterdayWord")
                 : formatShortDay(locale, day, today, "long");
 
+    const lowPriceStop =
+        date < today ? "dayOutageLowPrice" : "dayOutageLowPriceAhead";
     const lines = new Set<string>();
     for (const item of outages) {
         const subject =
             item.effect === "plant_stopped"
-                ? t(item.low_price ? "dayOutageLowPrice" : "dayOutageFull")
+                ? t(item.low_price ? lowPriceStop : "dayOutageFull")
                 : item.effect === "stations_out"
                   ? t("dayOutageStations", {
                         count: item.stations_out.length,

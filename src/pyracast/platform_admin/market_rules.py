@@ -84,6 +84,10 @@ def _list(entries: list[Entry], today: date) -> dict[str, Any]:
                 and entry is versions[-1]
             ):
                 alerts.append((_(rule.title), day, group_of(code), code, "end"))
+        if group_of(code) == "grid" and all(
+            entry.decision.first_day.year < today.year for entry in versions
+        ):
+            alerts.append((_(rule.title), today.replace(month=1, day=1), "grid", code, "renew"))
     return {
         "sections": [(g, GROUPS[g], rows) for g, rows in groups.items()],
         "alerts": alerts,
@@ -163,6 +167,7 @@ def _check(entries: list[Entry], proposal: Entry, today: date) -> dict[str, Any]
     codes = proposal.values or next(e.values for e in entries if e.decision.pk == target)
     days = _affected_days(proposal)
     source_only = bool(target and proposal.values and len(days) == 1)
+    group = group_of(next(iter(codes)))
 
     def changes(day: date) -> Iterator[dict[str, Any]]:
         before, after = on_day(old, day), on_day(new, day)
@@ -179,16 +184,16 @@ def _check(entries: list[Entry], proposal: Entry, today: date) -> dict[str, Any]
 
     return {
         "decision": proposal.decision,
+        "group": group,
         "source_only": source_only,
         "moved": bool(target and proposal.values and len(days) > 1),
         "days": [(day, list(changes(day))) for day in days],
         "past": days[0] < today,
         "unpriced": first_unpriced_day(entries, proposal),
+        # A grid fee enters no error cost.
         "effect": None
-        if source_only
-        else preview(
-            on_day(old, days[0]), on_day(new, days[0]), group_of(next(iter(codes))), today
-        ),
+        if source_only or group == "grid"
+        else preview(on_day(old, days[0]), on_day(new, days[0]), group, today),
     }
 
 

@@ -157,6 +157,7 @@ settings.configure(
         "pyracast.regions",
         "pyracast.plants",
         "pyracast.incidents",
+        "pyracast.market_rules",
         "pyracast.metering",
         "pyracast.weather_centres",
         "pyracast.method_forecasts",

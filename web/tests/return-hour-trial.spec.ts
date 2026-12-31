@@ -1068,6 +1068,37 @@ browserTest(
     },
 );
 
+test("a low-price stop is expected until its day is over", () => {
+    const line = (date: string) =>
+        formatDayOutageLines(
+            [
+                {
+                    effect: "plant_stopped",
+                    starts_at: `${date}T09:00:00+03:00`,
+                    ends_at: `${date}T12:00:00+03:00`,
+                    stations_out: [],
+                    available_dc_mw: null,
+                    low_price: true,
+                },
+            ],
+            ((key: string) => key) as never,
+            {
+                date,
+                timezone: "Europe/Istanbul",
+                today: TODAY,
+                planOpen: false,
+                units: ws.licensed100MwUnits,
+                locale: "en",
+                format: {} as never,
+            },
+        );
+    expect([YESTERDAY, TODAY, DAY].map(line)).toEqual([
+        ["dayOutageLowPrice: dayYesterdayWord 09:00–12:00"],
+        ["dayOutageLowPriceAhead: dayTodayWord 09:00–12:00"],
+        ["dayOutageLowPriceAhead: dayTomorrowWord 09:00–12:00"],
+    ]);
+});
+
 test("formatDayOutageLines keeps empty input empty", () => {
     expect(
         formatDayOutageLines([], ((k: string) => k) as never, {
