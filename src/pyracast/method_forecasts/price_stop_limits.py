@@ -14,6 +14,7 @@ from .price_stop_inputs import (
     Prices,
     StaleSiteError,
     inputs,
+    is_market_paid,
     prices,
     reading_groups,
 )
@@ -38,11 +39,6 @@ def term_on(data: Inputs, day: date) -> Payment | None:
     return next(
         (p for p in data.terms if p.effective <= day and (not p.until or day < p.until)), None
     )
-
-
-def is_market_paid(term: Payment) -> bool:
-    """By the plant's own record; the public support register can only speak against it."""
-    return term.firm == Pay.MARKET and term.pay in (Pay.MARKET, Pay.UNKNOWN)
 
 
 def decision_on(

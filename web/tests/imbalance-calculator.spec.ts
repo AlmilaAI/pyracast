@@ -337,7 +337,9 @@ test("the plant and its plan change the KÜPST and a plant that cannot sell sees
     await kind.selectOption("licensed");
     await form(page).getByLabel("Tarih").fill("2026-10-31");
     // The day arrives with its prices; figures typed before that are replaced.
-    await expect(cost(page)).toHaveText("—");
+    await expect(field(page, "Gün öncesi fiyatı (PTF, TL/MWh)")).toHaveValue(
+        "",
+    );
     await field(page, "Gün öncesi fiyatı (PTF, TL/MWh)").fill("2450");
     await field(page, "Sistem fiyatı (SMF, TL/MWh)").fill("3200");
     await expect(cost(page)).not.toHaveText("—");
@@ -555,10 +557,11 @@ test("a shared hour opens as it was sent and a broken link opens the example", a
     await button(page, "Özeti kopyala").click();
     await expect.poll(read).not.toContain("Dengesizlik");
 
-    // The shared direction remains independent of the price spread.
+    // Unequal prices decide the direction, whatever the link says.
     await page.goto(example.replace("direction=surplus", "direction=balanced"));
     await page.reload();
-    await expect(loss(page)).toHaveText(lira("2.815,50"));
+    await expect(made(page)).toHaveValue("11,5");
+    await expect(loss(page)).toHaveText(lira("2.856"));
 
     for (const broken of [
         example.replace("hour=12", "hour=25"),
@@ -692,6 +695,8 @@ test.describe("a phone", () => {
             await touch("touchStart", 0);
             for (let step = 1; step <= 8; step++)
                 await touch("touchMove", step * 25);
+            // Chromium flings on lift unless the finger has rested for 80 ms, and scrollIntoView does not stop a fling.
+            await page.waitForTimeout(100);
             await cdp.send("Input.dispatchTouchEvent", {
                 type: "touchEnd",
                 touchPoints: [],
@@ -1070,6 +1075,8 @@ test("each figure says it is not final only where the outcome is open", async ({
     await expect(price(page)).toContainText("Kesinleşmedi");
 
     await ptfField(page).fill("7500");
+    // SMF at its ceiling under PTF does not tell the direction either.
+    await form(page).getByLabel("Sistem yönü").selectOption("surplus");
     await expect(compare(page).locator("..")).toContainText(
         "Kesinleşmedi: Bildirimde",
     );
@@ -1081,7 +1088,7 @@ test("equal prices give an unlicensed plant its KÜPST without a direction promp
     await page.goto(guide.path);
     await settings(page);
     await field(page, "Sistem fiyatı (SMF, TL/MWh)").fill("2450");
-    const prompt = form(page).getByText(/sistem yönünü seçin/);
+    const prompt = form(page).getByText(/sistem yönü anlaşılmaz/);
     await expect(prompt).toBeVisible();
     await expect(prompt).toContainText("“Değiştir”");
     await form(page)
@@ -1275,7 +1282,7 @@ test("imbalance desktop bill reserves visible space on both sides of the plus in
     ).toBeGreaterThanOrEqual(28);
 });
 
-test("January prices step at the day-ahead limit and settle a balanced hour", async ({
+test("January prices step at the day-ahead limit and cap a balanced hour", async ({
     page,
 }) => {
     await page.goto(guide.path);
@@ -1289,6 +1296,8 @@ test("January prices step at the day-ahead limit and settle a balanced hour", as
     ).toHaveAttribute("href", /epias\.com\.tr/);
     await ptf.fill("7500");
     await smf.fill("6000");
+    const direction = form(page).getByLabel("Sistem yönü");
+    await direction.selectOption("surplus");
     await expect(loss(page)).toHaveText(lira("1.222,50"));
     await expect(form(page).locator("#tutar")).toContainText("kesinleşmedi");
     await expect(form(page).getByRole("status", { name: "KÜPST" })).toHaveText(
@@ -1307,6 +1316,7 @@ test("January prices step at the day-ahead limit and settle a balanced hour", as
     await slider.press("End");
     await expect(smf).toHaveValue("6000");
     await ptf.fill("6500");
+    await direction.selectOption("surplus");
     await expect(loss(page)).toHaveText(lira("390"));
     await smf.fill("6000,01");
     await expect(smf).toHaveAccessibleDescription(/SMF için 0 ile 6\.000/);
@@ -1314,10 +1324,58 @@ test("January prices step at the day-ahead limit and settle a balanced hour", as
     await ptf.fill("7000");
     await smf.fill("7000");
     await expect(loss(page)).toHaveText("—");
-    await form(page).getByLabel("Sistem yönü").selectOption("balanced");
-    await expect(loss(page)).toHaveText(lira("420"));
-    await expect(price(page)).toContainText("Dengede SMF = PTF");
-    await form(page).getByLabel("Sistem yönü").selectOption("deficit");
-    await expect(loss(page)).toHaveText("—");
     await expect(total(page)).toHaveCount(0);
+});
+
+test("SMF at its ceiling under PTF asks for the direction", async ({
+    page,
+}) => {
+    await page.goto(guide.path);
+    await settings(page);
+    const ptf = field(page, "Gün öncesi fiyatı (PTF, TL/MWh)");
+    const smf = field(page, "Sistem fiyatı (SMF, TL/MWh)");
+    const direction = form(page).getByLabel("Sistem yönü");
+    await form(page).getByLabel("Tarih").fill("2027-01-02");
+    await expect(ptf).toHaveValue("");
+    await ptf.fill("7000");
+    await smf.fill("6000");
+    await expect(direction).toHaveValue("");
+    await expect(loss(page)).toHaveText("—");
+    await expect(form(page)).toContainText("sistem yönü anlaşılmaz");
+    for (const [value, amount, long] of [
+        ["deficit", "840", "1\\.180"],
+        ["balanced", "420", "1\\.180"],
+        ["surplus", "420", "1\\.360"],
+    ] as const) {
+        await direction.selectOption(value);
+        await expect(loss(page)).toHaveText(lira(amount));
+        await expect(form(page)).toContainText(
+            new RegExp(`1\\sMWh fazla ${long}\\sTL`),
+        );
+    }
+    await smf.fill("5900");
+    await expect(direction).toHaveCount(0);
+    // Surplus: 2 MWh short at 7.000 x 1,03, less the day-ahead 7.000.
+    await expect(loss(page)).toHaveText(lira("420"));
+});
+
+test("a chosen direction counts only in the rule years whose prices do not decide it", async ({
+    page,
+}) => {
+    await openAt(page, "2026-12-30T12:00:00+03:00");
+    await settings(page);
+    await form(page).getByLabel("Tarih").fill("2026-12-10");
+    await ptfField(page).fill("7000");
+    await smfField(page).fill("4500");
+    const direction = form(page).getByLabel("Sistem yönü");
+    await direction.selectOption("deficit");
+    await expect(year(page, "2027")).toContainText("840 TL");
+
+    await year(page, "2027").click();
+    await expect(direction).toHaveCount(0);
+    await expect(loss(page)).toHaveText(lira("420"));
+    await expect(total(page)).toHaveText(lira("840"));
+
+    await year(page, "2026").click();
+    await expect(direction).toHaveValue("deficit");
 });

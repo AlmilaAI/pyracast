@@ -1,6 +1,6 @@
 import logging
-from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass
+from collections.abc import Callable, Iterable, Mapping, Sequence
+from dataclasses import dataclass, replace
 from datetime import date, datetime, timedelta
 from functools import partial
 
@@ -29,8 +29,7 @@ from pyracast.plants.regime import (
 )
 from pyracast.regions.delivery import delivery_on_at
 
-from .price_stop_inputs import DAY, StaleSiteError, midnight, prices
-from .price_stop_limits import is_market_paid
+from .price_stop_inputs import DAY, StaleSiteError, is_market_paid, midnight, prices
 from .price_stop_rule import HIGHEST_LIMIT, RULE_VERSION
 from .price_stops import Call, price_stop_calls
 from .runtime import lock_plant_for_forecast
@@ -58,14 +57,15 @@ class _Facts:
 
 
 @dataclass(frozen=True, slots=True)
-class _Settled:
-    facts: _Facts
+class _Try:
     at: datetime
+    # What was decided on; None where the plant was locked or failed.
+    facts: _Facts | None
 
 
 # Lost with the process: after a restart every plant is looked at again and nothing is written
 # twice.
-_settled: dict[int, _Settled] = {}
+_tried: dict[int, _Try] = {}
 _failed = Deferrals(BACK_OFF)
 
 
@@ -79,32 +79,46 @@ def enter_price_stops(now: datetime) -> None:
 
 
 def _hide_past(now: datetime) -> None:
-    _each(_wrongly_hidden_or_read(now.astimezone(TIMEZONE).date() + DAY), now, _hide)
+    due = _ready(_wrongly_hidden_or_read(now.astimezone(TIMEZONE).date() + DAY), now)
+    _each(due[:PLANTS_PER_CYCLE], now, _hide)
 
 
 def _enter(now: datetime) -> None:
     day = now.astimezone(TIMEZONE).date() + DAY
     newest_price = _newest_price(day)
     if newest_price is None:
-        _settled.clear()
+        _tried.clear()
         return
     facts = _facts(day, newest_price)
-    due = [
-        pk
-        for pk, current in facts.items()
-        if (held := _settled.get(pk)) is None
-        or held.facts != current
-        or (current.called_for and held.at <= now - LOOK_AGAIN)
-    ]
-    # Plants without a decision come first, then the oldest one.
-    due.sort(key=lambda pk: (_settled[pk].at.timestamp() if pk in _settled else 0, pk))
-    _each(due, now, lambda pk: _settle(pk, facts[pk]))
+
+    def is_due(pk: int) -> bool:
+        last = _tried.get(pk)
+        return last is None or last.facts != facts[pk] or last.at <= now - LOOK_AGAIN
+
+    def attempt(pk: int) -> None:
+        _tried[pk] = _Try(now, None)
+        if settled := _settle(pk, facts[pk]):
+            _tried[pk] = _Try(now, settled)
+        else:
+            # What moved meanwhile is decided on before all others in the next cycle.
+            _tried.pop(pk, None)
+
+    ready = _ready(facts, now)
+    # Stops that lost their reason all go at once: that reads no meter.
+    ended = [pk for pk in ready if not facts[pk].called_for]
+    due = [pk for pk in ready if facts[pk].called_for and is_due(pk)]
+    due.sort(key=lambda pk: (_tried[pk].at.timestamp() if pk in _tried else 0, pk))
+    _each([*ended, *due[:PLANTS_PER_CYCLE]], now, attempt)
 
 
-def _each(due: Sequence[int], now: datetime, work: Callable[[int], None]) -> None:
+def _ready(plants: Iterable[int], now: datetime) -> list[int]:
     failed = _failed.active(now)
+    return [pk for pk in plants if pk not in failed]
+
+
+def _each(plants: Sequence[int], now: datetime, work: Callable[[int], None]) -> None:
     isolate(
-        [pk for pk in due if pk not in failed][:PLANTS_PER_CYCLE],
+        plants,
         lambda pk: claim_unless_contended("price_stops", pk, lambda: work(pk)),
         logger=logger,
         event="price_stops_failed",
@@ -158,11 +172,10 @@ def _hide(plant_id: int) -> None:
 
 
 def price_awaited(plant_id: int, day: date, now: datetime) -> bool:
-    """Whether the final prices of tomorrow, once out, may still zero hours of the forecast: the
-    plant stood for the price before."""
+    """Whether the final prices of tomorrow, by which the system enters the stops of a plant paid
+    by the market, are still to come."""
     if (
         day != now.astimezone(TIMEZONE).date() + DAY
-        or not PlantIncident.objects.filter(plant=plant_id, automatic=True).exists()
         or not enters_price_stops(plant_id)
         or prices(day, {day}, now)[day].hours
     ):
@@ -171,27 +184,35 @@ def price_awaited(plant_id: int, day: date, now: datetime) -> bool:
     return regime is not None and paid_market_price(regime_rows(regime), day) is True
 
 
+def _standing(day: date) -> QuerySet[PlantIncident]:
+    """The system's stops of a day."""
+    return PlantIncident.objects.filter(
+        automatic=True,
+        cancelled_at__isnull=True,
+        starts_at__gte=midnight(day),
+        starts_at__lt=midnight(day + DAY),
+    )
+
+
 def _newest_price(day: date) -> int | None:
     """The newest price row of a day on which a plant might stand for the price or was expected to;
     None while nothing is to be done."""
-    start, end = midnight(day), midnight(day + DAY)
     rows = MarketPrice.objects.filter(
-        series=PriceSeries.DAY_AHEAD, starts_at__gte=start, starts_at__lt=end
+        series=PriceSeries.DAY_AHEAD,
+        starts_at__gte=midnight(day),
+        starts_at__lt=midnight(day + DAY),
     )
     newest: int | None = rows.aggregate(newest=Max("pk"))["newest"]
     if newest is None:
         return None
-    if (
-        rows.filter(price__lte=HIGHEST_LIMIT).exists()
-        or PlantIncident.objects.filter(
-            automatic=True, cancelled_at__isnull=True, starts_at__gte=start, starts_at__lt=end
-        ).exists()
-    ):
+    if rows.filter(price__lte=HIGHEST_LIMIT).exists() or _standing(day).exists():
         return newest
     return None
 
 
 def _facts(day: date, newest_price: int, plant_id: int | None = None) -> dict[int, _Facts]:
+    """Of the plants that may be called and of those that hold a stop: the others have nothing to
+    decide."""
     plants: QuerySet[Plant] = Plant.objects.filter(
         eligible_update_plant(),
         delivery_on_at(midnight(day), "region__"),
@@ -212,10 +233,18 @@ def _facts(day: date, newest_price: int, plant_id: int | None = None) -> dict[in
         switched_off=Subquery(
             PriceStopSetting.objects.filter(plant=own, automatic=False).values("pk")
         ),
+        holds_stop=Exists(_standing(day).filter(plant=own)),
     )
     facts = {}
     for plant in rows:
         regime = plant_regime(plant)
+        called_for = (
+            vars(plant)["switched_off"] is None
+            and regime is not None
+            and paid_market_price(regime[1], day) is True
+        )
+        if not called_for and not vars(plant)["holds_stop"]:
+            continue
         facts[plant.pk] = _Facts(
             day,
             newest_price,
@@ -225,14 +254,13 @@ def _facts(day: date, newest_price: int, plant_id: int | None = None) -> dict[in
             regime[0] if regime else None,
             vars(plant)["record_id"],
             vars(plant)["switched_at"],
-            called_for=vars(plant)["switched_off"] is None
-            and regime is not None
-            and paid_market_price(regime[1], day) is True,
+            called_for=called_for,
         )
     return facts
 
 
-def _settle(plant_id: int, facts: _Facts) -> None:
+def _settle(plant_id: int, facts: _Facts) -> _Facts | None:
+    """The facts under which the plant is settled now, None where others came in meanwhile."""
     now = timezone.now()
     call = _decide(plant_id, facts, now) if facts.called_for else None
     with transaction.atomic():
@@ -240,14 +268,16 @@ def _settle(plant_id: int, facts: _Facts) -> None:
         plant = lock_plant_for_forecast(
             read.region.tenant_id, read.region_id, plant_id, nowait=True
         )
-        # What changed while the readings were compared is decided on in the next cycle.
         if plant is None or _facts_now(plant_id) != facts:
-            return
+            return None
         period = midnight(facts.day), midnight(facts.day + DAY)
         if not isinstance(call, StaleSiteError):
             settle_price_calls(plant, period, call)
-        settled = _facts_now(plant_id) or facts
-    _settled[plant_id] = _Settled(settled, now)
+        written = _facts_now(plant_id)
+    # Only the records may be new by now, which are its own.
+    if written is None or replace(written, records=facts.records) != facts:
+        return None
+    return written
 
 
 def _facts_now(plant_id: int) -> _Facts | None:

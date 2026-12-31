@@ -21,11 +21,12 @@ from .price_stop_inputs import (
     Price,
     Prices,
     inputs,
+    is_market_paid,
     prices,
     prices_before_filing,
     reading_groups,
 )
-from .price_stop_limits import DEFAULT, decision_on, is_market_paid, learned_before, term_on
+from .price_stop_limits import DEFAULT, decision_on, learned_before, term_on
 from .price_stop_rule import (
     LAG,
     Bounds,

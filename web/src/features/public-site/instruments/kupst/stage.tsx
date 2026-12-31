@@ -1,5 +1,4 @@
 "use client";
-import { readNumber } from "@/features/public-site/number-input";
 import { PriceSources } from "@/features/public-site/price-sources";
 import { priceMessage } from "@/lib/content/price-message";
 
@@ -275,22 +274,6 @@ function Ask(props: StageProps) {
     );
 }
 
-function canSelectDirection(view: View) {
-    if (!view.typedPrices) return false;
-    if (view.canOpenImbalance) return true;
-    if (view.show !== "own") return false;
-    const ptf = readNumber(view.text.dayAheadPrice);
-    const smf = readNumber(view.text.systemMarginalPrice);
-    const { priceCeiling, balancingPriceCeiling } = view.rules.limits;
-    return (
-        "value" in ptf &&
-        "value" in smf &&
-        ptf.value === smf.value &&
-        ptf.value > balancingPriceCeiling.value &&
-        ptf.value <= priceCeiling.value
-    );
-}
-
 function PriceNote({ view, period }: { view: View; period: string }) {
     const { examplePriceDay } = view;
     if (view.requestedDay !== undefined || view.typedPrices) return null;
@@ -412,7 +395,7 @@ function Settings({ days: ranges, directions, source, period }: StageProps) {
                         {...useField("systemMarginalPrice")}
                     />
                 </div>
-                {canSelectDirection(view) && (
+                {view.typedPrices && view.canOpenImbalance && (
                     <Labelled label="Sistem yönü">
                         {(control) => (
                             <select

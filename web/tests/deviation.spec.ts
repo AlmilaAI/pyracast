@@ -657,8 +657,8 @@ test("distinct 2027 ceilings enforce separate limits, and a month holding an ope
         rows: Array<PriceRow>(744).fill(["4000", "4000", "deficit"]),
     };
     m.rows[0] = ["7500", "6000", "deficit"]; // steps at the day-ahead limit: open
-    m.rows[1] = ["6500", "6500", "balanced"]; // DUY 109(1)(c): balanced SMF=PTF above 6000 allowed
-    m.rows[2] = ["6500", "6500", "deficit"]; // non-balanced SMF > 6000 out of range
+    m.rows[1] = ["6500", "6000", "balanced"]; // DUY 109(1)(c): the balanced SMF stops at 6000
+    m.rows[2] = ["6500", "6500", "deficit"]; // SMF > 6000 out of range
     m.rows[3] = ["6500", "6500", null]; // missing direction stays a gap + SMF out of range
     m.rows[4] = ["7501", "5000", "deficit"]; // PTF > 7500 out of range
     const values = new Map<number, Energy>([

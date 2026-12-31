@@ -66,6 +66,12 @@ def test_expiry_is_inclusive_and_rollover_does_not_reset_unchanged_pay() -> None
     )
     assert terms[-1].start == first
     fixed = replace(base, scheme="yeka", scheme_ends_on=date(2026, 12, 31))
+    later = replace(base, entry=2, first_day=date(2027, 2, 1))
+    assert payments([fixed, later], (), first)[-1].start == date(2027, 1, 1)
+    # Before 2027 the history began anew with each scheme, and the past stops rest on that.
+    early = replace(fixed, scheme_ends_on=date(2026, 6, 30))
+    later = replace(later, first_day=date(2026, 8, 1))
+    assert payments([early, later], (), first)[-1].start == date(2026, 8, 1)
     periods = payments([fixed], (), first)
     assert [(p.start, p.pay) for p in periods] == [
         (first, Pay.PROTECTED),

@@ -63,7 +63,7 @@ def clock(monkeypatch: pytest.MonkeyPatch) -> Clock:
 @pytest.fixture(autouse=True)
 def fresh_process(monkeypatch: pytest.MonkeyPatch) -> Callable[[], None]:
     def restart() -> None:
-        monkeypatch.setattr(price_stop_runtime, "_settled", {})
+        monkeypatch.setattr(price_stop_runtime, "_tried", {})
         monkeypatch.setattr(price_stop_runtime, "_failed", Deferrals(BACK_OFF))
 
     restart()
@@ -481,7 +481,8 @@ def test_prices_are_awaited_where_they_may_still_zero_hours(clock: Clock) -> Non
     system, plant = habit(clock)
     past_prices()
     day = TOMORROW.date()
-    assert not price_awaited(plant.pk, day, PRICED)
+    # Its limit is learned, though nobody has called it yet.
+    assert price_awaited(plant.pk, day, PRICED)
     prices(6, PRICED, 1, **day_prices(h12="0"))
     step(clock, PRICED)
 
