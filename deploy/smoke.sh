@@ -641,7 +641,8 @@ PY
 [[ -z $(docker volume ls --quiet --filter label=pyracast.rehearsal) ]]
 "${compose[@]}" exec -T dispatcher pyracast dispatch
 "${compose[@]}" stop -t 30 dispatcher
-"${compose[@]}" stop -t 30 worker background notifications
+# A live weather run under way is read to its end, at most seven minutes; a release waits for it too.
+"${compose[@]}" stop -t 450 worker background notifications
 # Each drained and exited by itself; a container stopped by SIGKILL exits with 137.
 for service in dispatcher worker background notifications; do
   code=$(docker inspect --format '{{.State.ExitCode}}' "$("${compose[@]}" ps -aq "$service")")
