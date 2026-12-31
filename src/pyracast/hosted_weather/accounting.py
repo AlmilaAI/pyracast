@@ -6,7 +6,7 @@ from uuid import UUID, uuid4
 from django.db import transaction
 
 from pyracast.background.deadlines import PROVIDER_REQUEST
-from pyracast.openmeteo.access import Mode
+from pyracast.openmeteo.access import OPEN_FILES, Mode
 from pyracast.openmeteo.client import ExchangeOutcome, ExchangeSpec
 
 from .capacity import ZERO, Admission, lock_service
@@ -81,6 +81,15 @@ def _post(
         period.save()
 
 
+def _is_part(receipt: WeatherReceipt) -> bool:
+    """Of a request that another receipt counts and pays for."""
+    return (
+        receipt.attempt_id is not None
+        and not receipt.estimated_weight
+        and receipt.service.mode not in OPEN_FILES
+    )
+
+
 def reserve_receipt(
     service: WeatherService,
     decision: Admission,
@@ -118,7 +127,7 @@ def reserve_receipt(
         receipt.point_mode = attempt.item.mode
         receipt.debit_month = attempt.debit_month
         receipt.charge_bucket = bucket
-    _post(receipt, calls=1, billed=decision.weight)
+    _post(receipt, calls=int(not _is_part(receipt)), billed=decision.weight)
     receipt.save()
     return receipt
 
@@ -182,7 +191,7 @@ def refund_unsent(receipt: WeatherReceipt, now: datetime, status: AttemptStatus)
     elif point:
         point.calls -= 1
         point.save(update_fields=["calls"])
-    _post(receipt, calls=-1, billed=-receipt.billed_weight)
+    _post(receipt, calls=-int(not _is_part(receipt)), billed=-receipt.billed_weight)
     receipt.charge_refunded = True
     receipt.refunded_at = now
     receipt.billed_weight = ZERO
@@ -211,7 +220,7 @@ def arm_receipt(receipt: WeatherReceipt, now: datetime) -> None:
 
 
 def expire_armed(receipt: WeatherReceipt, now: datetime) -> None:
-    _post(receipt, ambiguous=1)
+    _post(receipt, ambiguous=int(not _is_part(receipt)))
     receipt.outcome = AttemptStatus.EXPIRED_IN_FLIGHT
     _close(receipt, now, AttemptStatus.EXPIRED_IN_FLIGHT)
 
@@ -225,7 +234,8 @@ def settle_receipt(
 ) -> None:
     if receipt.status not in (AttemptStatus.ARMED, AttemptStatus.EXPIRED_IN_FLIGHT):
         return
-    reported = result.reported_cost
+    part = _is_part(receipt)
+    reported = None if part else result.reported_cost
     delta = ZERO
     if reported is not None:
         receipt.reported_weight = reported
@@ -240,7 +250,7 @@ def settle_receipt(
         receipt.reported_cost_status = "invalid_header"
     late = receipt.status == AttemptStatus.EXPIRED_IN_FLIGHT
     if late or reported is not None:
-        _post(receipt, billed=delta, reported=reported or ZERO, ambiguous=-int(late))
+        _post(receipt, billed=delta, reported=reported or ZERO, ambiguous=-int(late and not part))
     if delta > 0 and receipt.site_scoped and receipt.service.mode == Mode.FREE:
         _record_free_satellite_charge(receipt.service, receipt.armed_at or now, delta, now)
     receipt.http_status = result.status_code

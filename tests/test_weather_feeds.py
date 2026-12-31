@@ -26,6 +26,7 @@ from pyracast.hosted_weather.models import (
     WeatherPurchaseAttempt,
 )
 from pyracast.hosted_weather.settlement import settle_acquisition_attempt
+from pyracast.method_forecasts import renewal_inputs
 from pyracast.method_forecasts import weather_history_delivery as delivery
 from pyracast.method_forecasts import weather_history_reconcile as planner
 from pyracast.method_forecasts.background_admission import Resource
@@ -675,6 +676,66 @@ def test_forward_waits_without_dispatch_until_the_next_eligible_opportunity(
     assert history_calls() == 2
     assert charged(feed) == 0
     assert not has_background_candidates()
+
+
+def _past_days_may_begin(weather: WeatherScenario, *, centres_in: bool = True) -> bool:
+    weather.monkeypatch.setattr(
+        renewal_inputs,
+        "missing_history_points",
+        lambda _, points: set() if centres_in else points,
+    )
+    (ready,) = renewal_inputs.weather_points(weather.clock.now).values()
+    return ready
+
+
+@pytest.mark.parametrize("late", [timedelta(), 2 * DAY], ids=["in_time", "two_days_late"])
+def test_past_days_begin_without_the_runs_that_wait_for_the_checks_of_this_morning(
+    weather: WeatherScenario, late: timedelta
+) -> None:
+    """The evening's runs are out, but no day before today reads them. Tomorrow today does."""
+    morning = weather.clock.now = midnight(TODAY) + timedelta(hours=6, minutes=15)
+    evening = {
+        WeatherKey(model, midnight(TODAY) - 6 * HOUR)
+        for model in (Model.ECMWF_IFS025, Model.ECMWF_AIFS025_SINGLE)
+    }
+    midnights = {key for key in complete_horizon(ENTRY_START) if key.first_hour == midnight(TODAY)}
+    shorten_history(weather)
+    plant = weather.plant()
+    held = complete_horizon(ENTRY_START) - evening - midnights - {MISSING}
+    seed_held(plant, held, fetched_at=morning)
+    weather.reconcile()
+    assert not _past_days_may_begin(weather)
+
+    feed = weather.feeds(plant).get()
+    weather.slice(feed.pk)
+    assert [request_key(request) for _, request in weather.requests] == [MISSING]
+    feed.refresh_from_db()
+    checked = FORWARD_AT - DAY
+    assert (feed.entry_complete_at, feed.next_work_at) == (None, checked)
+    assert _past_days_may_begin(weather)
+    assert not _past_days_may_begin(weather, centres_in=False)
+    weather.clock.now = checked - SECOND
+    assert _past_days_may_begin(weather)
+
+    if late:
+        weather.answer = lambda request: weather_answer(
+            request, empty=request_key(request) in evening
+        )
+        weather.clock.now = checked
+        weather.slice(feed.pk)
+        feed.refresh_from_db()
+        assert (feed.entry_complete_at, feed.entry_remaining_items) == (None, 2)
+        for later in (checked, midnight(TOMORROW), FORWARD_AT - SECOND):
+            weather.clock.now = later
+            assert not _past_days_may_begin(weather)
+
+    weather.answer = weather_answer
+    weather.clock.now = checked + late
+    weather.reconcile()
+    weather.slice(feed.pk)
+    feed.refresh_from_db()
+    assert feed.entry_complete_at == weather.clock.now
+    assert _past_days_may_begin(weather)
 
 
 CYCLE = timedelta(seconds=DISPATCH_POLL_SECONDS)

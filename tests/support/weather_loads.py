@@ -146,7 +146,7 @@ def weather_answer(request: httpx.Request, *, empty: bool = False) -> httpx.Resp
         hours = int(params["forecast_hours"])
     else:
         first = datetime.fromisoformat(params["start_hour"])
-        hours = 24
+        hours = (datetime.fromisoformat(params["end_hour"]) - first) // HOUR + 1
     names = params["hourly"].split(",")
     return httpx.Response(
         200,
