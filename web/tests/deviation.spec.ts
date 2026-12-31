@@ -104,11 +104,20 @@ test("isolated register, month integrity, dates, freshness and rule-only updates
         expect(get().status).toBe(503);
         const rates = join(temp, "TR.json");
         writeFileSync(rates, JSON.stringify(seed));
-        // Only the running month may have no file yet.
-        expect(get().status).toBe(503);
-        expect(monthResponse("2025-05", now).status).toBe(404);
+        // A month may have no file in its first hour only, and only that month.
+        const midnight = Date.parse("2025-04-30T21:00:00Z");
+        const after = (minutes: number) =>
+            new Date(midnight + minutes * 60_000);
+        for (const minutes of [0, 59]) {
+            const begun = monthResponse("2025-05", after(minutes));
+            expect(begun.status).toBe(404);
+            expect(await begun.json()).toEqual({ awaited: "2025-05" });
+            expect(monthResponse(month, after(minutes)).status).toBe(503);
+        }
+        for (const minutes of [60, 20_160])
+            expect(monthResponse("2025-05", after(minutes)).status).toBe(503);
         writeFileSync(join(temp, "month-2025-05.json"), "{}");
-        expect(monthResponse("2025-05", now).status).toBe(503);
+        expect(monthResponse("2025-05", after(5)).status).toBe(503);
         const rows = market(month).rows;
         rows[719] = ["0", null, null];
         const data = { version: 1, month, rows, settled: false };

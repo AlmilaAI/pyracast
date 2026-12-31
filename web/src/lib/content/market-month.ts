@@ -143,10 +143,13 @@ export function monthResponse(month: string, now = new Date()) {
         return new Response(null, { status: 404, headers });
     const data = readMarketMonth(month, now);
     if (!data) {
-        // A month that has just begun has no file until the next refresh.
-        const awaited =
-            month === runningMonth(now) && marketFile() && !hasFile(month);
-        return new Response(null, { status: awaited ? 404 : 503, headers });
+        const hourAgo = new Date(now.getTime() - 3_600_000);
+        // The first refresh of a month writes its file within minutes.
+        const begun =
+            month === runningMonth(now) && month !== runningMonth(hourAgo);
+        return begun && marketFile() && !hasFile(month)
+            ? Response.json({ awaited: month }, { status: 404, headers })
+            : new Response(null, { status: 503, headers });
     }
     return Response.json(data, { headers });
 }

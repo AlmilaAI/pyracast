@@ -108,7 +108,7 @@ function change(state: State, month: string, part: Partial<MonthState>): State {
 function open(state: State, month: string): State {
     const asked =
         month !== state.month &&
-        monthOf(state, month).prices.status === "failed"
+        ["failed", "awaited"].includes(monthOf(state, month).prices.status)
             ? change(state, month, { prices: loading })
             : state;
     return { ...asked, month, movedByFile: false, reading: null };
@@ -230,7 +230,11 @@ async function readPrices(
         cache: "no-store",
         signal,
     });
-    if (response.status === 404) throw new Awaited();
+    if (response.status === 404) {
+        // Any other 404 is not this site's word on the month.
+        const { awaited } = await response.json();
+        if (awaited === month) throw new Awaited();
+    }
     if (!response.ok) throw new Error("Prices unavailable");
     const data: ServedMarketMonth = await response.json();
     const expiresAt = expiry(data, requested);

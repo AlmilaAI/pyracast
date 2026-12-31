@@ -17,7 +17,7 @@ Pricing a visitor's own month of sale, plan and output in the browser at
    retries a failure after one. Each file carries its checksum and check time; a matching
    `.check` renews its freshness.
 2. The web server reads only files and refuses corrupt ones and checks older than 15 minutes.
-   A running month without its file answers 404, which the page shows as no prices yet.
+   In a month's first hour a missing file answers 404 with `awaited`, shown as no prices yet.
 3. The page keeps verified prices with their date until newer ones arrive. Each answer's
    `servedAt` also moves the running month and the month list on, never the device's clock.
 
