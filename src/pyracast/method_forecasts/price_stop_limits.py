@@ -19,6 +19,7 @@ from .price_stop_inputs import (
 )
 from .price_stop_rule import (
     LAG,
+    STARTS_ON,
     Auto,
     Bounds,
     Decision,
@@ -47,7 +48,8 @@ def is_market_paid(term: Payment) -> bool:
 def decision_on(
     day: date, data: Inputs, term: Payment, evidence: Evidence, mode: Mode, bounds: Bounds | None
 ) -> Decision:
-    decision = decide(evidence, term.pay, mode, bounds)
+    starts = day >= STARTS_ON and is_market_paid(term)
+    decision = decide(evidence, term.pay, mode, bounds, starts=starts)
     ac = data.ac(day)
     if decision.limit is not None and (not ac or not isfinite(ac) or ac <= 0):
         return Decision(None, "no panel-only capacity")

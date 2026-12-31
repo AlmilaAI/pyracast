@@ -1,5 +1,6 @@
 from datetime import date, timedelta
 from decimal import Decimal
+from typing import Any
 
 import pytest
 
@@ -153,8 +154,6 @@ def test_last_day_veto_with_ninety_percent_and_tied_fit() -> None:
 
 
 def test_reject_unknown_mode() -> None:
-    from typing import Any
-
     mode: Any = "auto"
     fit = History([read(-2, 1, 1)]).through(MONDAY, date.min)
     with pytest.raises(ValueError, match="Unknown price mode"):
@@ -177,3 +176,67 @@ def test_cannot_restart_inside_consumed_history() -> None:
     history.through(MONDAY, date.min)
     with pytest.raises(ValueError, match="delivery order"):
         history.through(MONDAY + DAY, MONDAY)
+
+
+def started(rows: list[Reading], offset: int = 40, since: date = date.min) -> tuple[Any, str]:
+    evidence = History(rows).through(MONDAY + offset * DAY, since)
+    decision = decide(evidence, Pay.MARKET, Auto(), BOUNDS, starts=True)
+    return decision.limit, decision.reason
+
+
+STARTING = (100, "starting limit")
+RAN = (None, "ran on last cheap date")
+
+
+@pytest.mark.parametrize(
+    ("rows", "decision"),
+    [
+        ([], STARTING),
+        ([read(0, 101, 5)], STARTING),
+        # The first day counts, before any habit does.
+        ([read(0, 100, 5)], RAN),
+        ([read(0, 0, 5), read(0, 0, 0, 13)], STARTING),
+        ([read(0, 0, 5), read(0, 0, 5, 13), read(0, 0, 0, 14)], RAN),
+        ([read(0, 0, 5), read(1, 0)], STARTING),
+        ([read(0, 0), read(1, 0, 5)], RAN),
+        # Two stop dates, yet it stood in only four of its last seven cheap hours.
+        (
+            [
+                read(-2, 300, 5),
+                *(read(0, 0, 5, h) for h in (10, 11, 12)),
+                *(read(d, 0) for d in (1, 2, 3, 4)),
+            ],
+            STARTING,
+        ),
+        # Learned up to 150, where it ran on the last day: no word against a stop at 100.
+        (
+            [
+                read(-2, 300, 5),
+                read(0, 0),
+                read(1, 0),
+                read(2, 150),
+                read(2, 150, 0, 13),
+                read(3, 150, 5),
+            ],
+            STARTING,
+        ),
+        ([read(-2, 300, 5), read(0, 0), read(1, 20)], (20, "learned limit")),
+    ],
+)
+def test_the_starting_limit_holds_until_own_hours_decide(
+    rows: list[Reading], decision: tuple[Any, str]
+) -> None:
+    assert started(rows) == decision
+
+
+def test_the_starting_limit_belongs_to_the_spell_and_to_the_systems_own_mode() -> None:
+    ran = [read(0, 0, 5)]
+    assert started(ran, since=MONDAY + DAY) == STARTING
+    history = History(ran)
+    assert history.through(MONDAY, date.min).start_count == 1
+    empty = history.through(MONDAY + DAY, MONDAY + DAY)
+    assert empty.start_count == 0
+    assert decide(empty, Pay.UNKNOWN, Auto(), BOUNDS, starts=True).limit == 100
+    assert decide(empty, Pay.MARKET, Auto(), BOUNDS).limit is None
+    assert decide(empty, Pay.MARKET, Off(), BOUNDS, starts=True).reason == "off"
+    assert decide(empty, Pay.MARKET, Limit(Decimal(0)), BOUNDS, starts=True).limit is None
