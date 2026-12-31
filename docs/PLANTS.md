@@ -3,11 +3,9 @@
 Read before designing screens, records or mails. Hours, duties and the cost of an error: [MARKET.md](MARKET.md). Read 1 January 2027. (?) = common practice, not surveyed.
 
 ## What one more MWh earns
-Stopping incentives need meter evidence.
-
 | Way of selling | One more MWh earns | Incentive to stop |
 |---|---|---|
-| Market, also after support ends | PTF if sold, imbalance price otherwise, less variable grid fee | Below the fee even if sold, after checking buyback and KÜPST |
+| Market, also after support ends | PTF if sold, imbalance price otherwise, less variable grid fee | Below the fee, even if sold |
 | YEKDEM, chosen by 30 November for a whole year; check participation in the [final list for that year](https://epdk.gov.tr/Detay/Icerik/4-16511/2027-yili-nihai-yek-listesi-yayinlanmistir) | The fixed YEK price + 2 % of PTF: it sells at PTF, pays 0.98 × PTF back and gets the YEK price, except above the plan in some hours: [MARKET.md](MARKET.md) [YEK] 4, 5, 18, 23, [7667] | No |
 | YEKA tender | GES-4: PTF without a floor in a chosen market window, then the bid price, indexed quarterly, for 23 GWh per MW; since 2024 PTF with a floor for 60 months, then the bid price for 20 years [YEKA] | Only in a GES-4 window, as Market |
 | Private contract | By contract; hourly amounts are notified | If tied to PTF |
@@ -15,11 +13,11 @@ Stopping incentives need meter evidence.
 | Unlicensed, first ten years | Saved purchase, then a set price for the surplus, up to a yearly limit; a zero-export site earns nothing for exports [LÜY] 5, 23, 26 | No |
 | Unlicensed, after ten years | Own use saves purchases. Since 13 June 2026 eligible exports after hourly netting earn min(PTF, 90% YEK rounded to two decimals) less applicable fee [11415] art. 2, [14681]. Behind a separate meter EPDK sets the saleable share yearly: all of it in 2026 and 2027 [15199] | Exports below fee |
 
-- Transmission costs a licensed plant 273.62 TL per MWh injected in 2027 [15223], 170.39 in 2026 [14204]: market-paid plants stop at higher prices. An unlicensed one on TEİAŞ's grid pays only the use part, 176.13, on its surplus if behind one meter with consumption.
+- Transmission costs a licensed plant 273.62 TL per MWh injected in 2027 [15223], 170.39 in 2026 [14204]. Below it a market-paid plant loses on every MWh: plan zero and stand, even if it usually runs. A zero plan while running costs most. An unlicensed one on TEİAŞ's grid pays only the use part, 176.13, on its surplus if behind one meter with consumption.
 - Unlicensed plants above 50 kW pay the network operator and the incumbent supplier a yearly fee, by the last working day of July and December [LÜY] 36(2). 2027, together [15217]: 20,649 TL up to 250 kW, 41,297 TL up to 5 MW, 82,589 TL above.
-- When a fixed-price plant stands at zero price, look for an instruction or a fault first: stopping for the price would cost it money. Where support is on no public record, ask the office: "Piyasa fiyatı sıfırken santrali durdurursanız gelir kaybeder misiniz?"
+- When a fixed-price plant stands at zero price, look for an instruction or a fault: stopping costs it money. Where support is on no public record, ask the office: "Piyasa fiyatı sıfırken santrali durdurursanız gelir kaybeder misiniz?"
 - A blank support end is unknown and counts as supported. EPİAŞ's hourly supported solar total (service 5.245) shows a plant's first month, for GES-4 often months before the tender estimate.
-- Show the cost of an error as the plant's own only where the plant carries it. Promise an unlicensed owner neither market savings nor that an error is free.
+- Show an error's cost as the plant's own only where it carries it. Promise an unlicensed owner neither market savings nor free errors.
 - For unlicensed netting ask which consumption sites are grouped. Standalone consumption can count alongside 5(1)(ç) and (h) (RG 2026/12/20261223-12.pdf, 15129).
 
 ## Who uses the forecast, by when (?)
