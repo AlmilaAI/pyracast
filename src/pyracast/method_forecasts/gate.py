@@ -1,8 +1,10 @@
-from dataclasses import dataclass
+from collections.abc import Mapping
+from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, time, timedelta
+from typing import Any
 from zoneinfo import ZoneInfo
 
-from pyracast.forecast_method.availability import PUBLICATION_LAG
+from pyracast.forecast_method.availability import PRESENT_LAGS, PUBLICATION_LAG, published_at
 from pyracast.forecast_method.contract import Member
 from pyracast.update_clock import QUIET_BEFORE, is_morning, is_refresh_slot, morning_reference
 
@@ -29,6 +31,46 @@ class TargetRuns:
     @property
     def ordered(self) -> tuple[datetime, ...]:
         return self.gate, *self.fallbacks
+
+
+@dataclass(frozen=True)
+class Closing:
+    """The market decision that a past day is calculated for: of its weather, only what the
+    sources had published before `until`."""
+
+    until: datetime
+    # When a hosted run was published, where that was recorded; the others follow their lag.
+    published: Mapping[tuple[Member, datetime], datetime] = field(default_factory=dict)
+    lags: int = PRESENT_LAGS
+
+    def admits(self, member: Member, run: datetime) -> bool:
+        at = self.published.get((member, run)) or published_at(member, run, self.lags)
+        return at < self.until
+
+    def record(self) -> dict[str, object]:
+        runs: dict[str, dict[str, str]] = {}
+        for (member, run), at in sorted(self.published.items()):
+            runs.setdefault(member.value, {})[run.isoformat()] = at.isoformat()
+        return {
+            "weather_until": self.until.isoformat(),
+            "weather_published": {"lags": self.lags, "runs": runs},
+        }
+
+    @classmethod
+    def recorded(cls, inputs: Mapping[str, Any]) -> Closing | None:
+        """As a forecast recorded it, so that later knowledge of a run changes nothing."""
+        if "weather_until" not in inputs:
+            return None
+        known = inputs["weather_published"]
+        return cls(
+            datetime.fromisoformat(inputs["weather_until"]),
+            {
+                (Member(member), datetime.fromisoformat(run)): datetime.fromisoformat(at)
+                for member, runs in known["runs"].items()
+                for run, at in runs.items()
+            },
+            known["lags"],
+        )
 
 
 def slot_day(slot: datetime, zone: str) -> date:
@@ -74,26 +116,45 @@ def previous_run(member: Member, slot: datetime) -> datetime | None:
     return None if cycle is None else cycle_at(gate_run(member, slot).date() - DAY, cycle)
 
 
-def _refresh_cycles(member: Member, slot: datetime, target: date) -> tuple[datetime, ...]:
-    """Newer hosted cycles allowed on a renewal slot: 18 UTC before dawn, 00 UTC by day."""
-    day = morning_reference(slot).date()
+def _refresh_cycles(
+    member: Member, day: date, until: datetime, target: date
+) -> tuple[datetime, ...]:
+    """Newer hosted cycles than those of the day's morning: 18 UTC before dawn, 00 UTC by day."""
     runs: list[datetime] = []
     if target == day + DAY and member in (Member.IFS025, Member.AIFS025, Member.GFS):
         evening = cycle_at(day, 18)
-        if evening <= slot:
+        if evening <= until:
             runs.append(evening)
     if target in (day, day + DAY) and member in (Member.IFS025, Member.AIFS025):
         runs.append(cycle_at(day, 0))
     return tuple(runs)
 
 
+def _with_newer_cycles(
+    member: Member, morning: datetime, until: datetime, target: date
+) -> TargetRuns:
+    base = target_candidates(member, morning, target)
+    cycles = _refresh_cycles(member, morning.astimezone(UTC).date(), until, target)
+    extra = tuple(run for run in cycles if run > base.gate)
+    if not extra:
+        return base
+    return TargetRuns(extra[0], (*extra[1:], *base.ordered))
+
+
+def runs_for_target(
+    member: Member, slot: datetime, target: date, closing: Closing | None = None
+) -> tuple[datetime, ...]:
+    """The runs that may forecast the day, the preferred one first. With a closing, they are those
+    of a live round until then, without one that was published at it or later."""
+    if closing is None:
+        return target_candidates(member, slot, target).ordered
+    ordered = _with_newer_cycles(member, morning_reference(slot), closing.until, target).ordered
+    return tuple(run for run in ordered if closing.admits(member, run))
+
+
 def target_candidates(member: Member, slot: datetime, target: date) -> TargetRuns:
     if is_refresh_slot(slot):
-        base = target_candidates(member, morning_reference(slot), target)
-        extra = tuple(run for run in _refresh_cycles(member, slot, target) if run > base.gate)
-        if not extra:
-            return base
-        return TargetRuns(extra[0], (*extra[1:], *base.ordered))
+        return _with_newer_cycles(member, morning_reference(slot), slot, target)
     gate = gate_run(member, slot)
     floor = cycle_at(target - 2 * DAY, 0)
     if gate <= floor:

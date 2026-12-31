@@ -8,7 +8,7 @@ from pyracast.forecast_method.weather_selection import daylight_starts, hours_on
 from pyracast.hosted_weather.models import HostedRun
 from pyracast.hosted_weather.points import coordinate_decimal
 from pyracast.hosted_weather.selection import admissible_runs, summaries, summary
-from pyracast.method_forecasts.gate import target_candidates
+from pyracast.method_forecasts.gate import Closing, runs_for_target
 from pyracast.method_forecasts.inputs import pinned_ids
 from pyracast.openmeteo.access import Mode
 from pyracast.plants.issued_forecasts import plan_replay_issues
@@ -60,8 +60,13 @@ class _RetrospectiveEvidence:
         return True
 
 
+def _refuse_later_centre_runs(closing: Closing, target: dict[str, dict[str, str]]) -> None:
+    if any(datetime.fromisoformat(run["published_at"]) >= closing.until for run in target.values()):
+        raise ValueError("The archived weather was published after the closing.")
+
+
 def _retrospective_weather(
-    issue: MethodIssue, model: str, source: dict[str, Any]
+    issue: MethodIssue, model: str, source: dict[str, Any], closing: Closing | None
 ) -> _RetrospectiveWeather:
     run_id = source["id"]
     digest = source["sha256"]
@@ -72,7 +77,7 @@ def _retrospective_weather(
         or run_id <= 0
         or not isinstance(digest, str)
         or source["kind"] != "single_run"
-        or run_time not in target_candidates(member, issue.reference_at, issue.target_date).ordered
+        or run_time not in runs_for_target(member, issue.reference_at, issue.target_date, closing)
     ):
         raise ValueError("The archived weather must identify an eligible named model run.")
     return _RetrospectiveWeather(member, run_id, digest, run_time)
@@ -94,8 +99,11 @@ def _retrospective_evidence(issue: MethodIssue) -> _RetrospectiveEvidence | None
                 or len(target_runs) < 2
             ):
                 raise ValueError("The replay lacks configuration or target weather provenance.")
+            closing = Closing.recorded(issue.inputs)
+            if closing is not None and "centre_runs" in issue.inputs:
+                _refuse_later_centre_runs(closing, issue.inputs["centre_runs"]["target"])
             weather = tuple(
-                _retrospective_weather(issue, model, source)
+                _retrospective_weather(issue, model, source, closing)
                 for model, source in target_runs.items()
             )
             return _RetrospectiveEvidence(

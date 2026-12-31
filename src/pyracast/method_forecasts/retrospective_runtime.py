@@ -50,7 +50,7 @@ from .background_admission import (
     may_start,
 )
 from .gate import horizons
-from .inputs import SharedWork, WeatherSite, prepare, valid_site_facts_queryset
+from .inputs import SharedWork, WeatherSite, closing_at, prepare, valid_site_facts_queryset
 from .models import (
     RequestOrigin,
     RequestStatus,
@@ -157,7 +157,10 @@ def compute_retrospective(
     known_by: datetime,
     elapsed: Callable[[], float],
     shared: SharedWork | None = None,
+    *,
+    weather_until: datetime | None = None,
 ) -> RetrospectiveResult:
+    """`weather_until` is the market closing that the day is calculated for, itself too late."""
     chosen = past_configuration(plant, facts, capacity, slot_at, known_by)
     if isinstance(chosen, MethodIssueStatus):
         return RetrospectiveResult([], None, chosen)
@@ -172,7 +175,13 @@ def compute_retrospective(
     day = horizons(slot_at, plant.region.timezone)[0]
     try:
         prepared = prepare(
-            site, known_by, {}, meter_known_by=known_by, target_days=(day,), shared=shared
+            site,
+            known_by,
+            {},
+            meter_known_by=known_by,
+            target_days=(day,),
+            closing=None if weather_until is None else closing_at(weather_until, day),
+            shared=shared,
         )
     except ValueError as error:
         log_failure(logger, "method_inputs_failed", error, plant_id=plant.pk)

@@ -84,7 +84,8 @@ from pyracast.shared_correction.centre_version import DayPast
 from pyracast.shared_correction.part_out import PartInService
 from pyracast.shared_correction.repaired_base import SharedBase
 from pyracast.update_clock import is_morning, is_refresh_slot, morning_reference
-from pyracast.weather_centres.runs import Source
+from pyracast.weather_centres.reads import recorded_publications
+from pyracast.weather_centres.runs import HOSTED_MODELS, Source
 
 from . import assemble
 from .assemble import (
@@ -116,13 +117,17 @@ from .centre_weather import (
     sources_of,
 )
 from .clock_evidence import ClockMask, Sun
-from .gate import HOUR, cycle_at, history_candidates, horizons, slot_day
+from .gate import DAY, HOUR, Closing, cycle_at, history_candidates, horizons, slot_day
 from .learnt_readings import LiveReadings, MeterAtPlant, learning_mask
 from .models import RetrospectiveRequest
 from .part_out import LossesOnDays
 from .price_stop_limits import days_with_limit
 from .standing_hours import LeftOut, hours_touched, stood_hours
 
+_HOSTED_MEMBERS = {
+    Source.ICON: Member.ICON_GLOBAL,
+    **{source: Member(model) for source, model in HOSTED_MODELS.items()},
+}
 # Recorded together; an issue made before them holds neither and reads outages by receipt time.
 _READ_PINS = ("incident_revision_ids", "facts_sha256")
 
@@ -159,6 +164,7 @@ class _Prepared:
     capacity_periods: tuple[CapacityPeriod, ...] = ()
     # The weather centres' runs that an issue recorded; else those that had come are read.
     centre_runs: RecordedRuns | None = None
+    closing: Closing | None = None
     recorded: Calculation | None = None
     # Whose readings came but teach the forecast nothing: those of an outage or a proven stop.
     unlearnt_hours: frozenset[datetime] = frozenset()
@@ -264,7 +270,11 @@ class _Prepared:
 
     def centre_pins(self, day: date, version: str) -> dict[str, object]:
         """The runs that it reads, known without their values."""
-        return pins_of((self._source(source, day) for source in sources_of(version)), day)
+        return pins_of(
+            (self._source(source, day) for source in sources_of(version)),
+            day,
+            with_publication=self.closing is not None,
+        )
 
     def _source(self, source: Source, day: date) -> SourceReading:
         if (day, source) not in self._sources:
@@ -283,6 +293,7 @@ class _Prepared:
                 missing=self.missing_points,
                 include_bid=not is_morning(self.slot_at) or day == today,
                 include_today=day == today,
+                published_before=None if self.closing is None else self.closing.until,
             )
             # The values of the runs that two days share are a hundred megabytes.
             self._sources[day, source] = next(
@@ -567,6 +578,12 @@ def read_weather(row: HostedRun) -> StoredWeather:
         row.elevation_m,
         row.version,
     )
+
+
+def closing_at(until: datetime, day: date) -> Closing:
+    """A closing for the forecast of `day`, with what is recorded now of the runs before it."""
+    known = recorded_publications(cycle_at(day - 2 * DAY, 0), until).items()
+    return Closing(until, {(_HOSTED_MEMBERS[source], run): at for (source, run), at in known})
 
 
 def oldest_visible_run(site: WeatherSite) -> datetime:
@@ -1246,6 +1263,7 @@ class _PrepareOptions(TypedDict, total=False):
     stops_known_at: datetime | None
     capacity_until: date | None
     centre_runs: RecordedRuns | None
+    closing: Closing | None
     recorded: Calculation | None
     shared: SharedWork | None
 
@@ -1368,6 +1386,7 @@ def _prepare_base(
     snapshot, shared_weather = work.shared_weather(
         site, as_of=as_of, weather_ids=options.get("weather_ids")
     )
+    closing = options.get("closing")
     selection = select_weather(
         plant,
         slot,
@@ -1376,6 +1395,7 @@ def _prepare_base(
         as_of=as_of,
         target_days=target_days,
         shared_weather=shared_weather,
+        closing=closing,
     )
     meter_sha256 = work.meter_digest(meter)
     manifest = _manifest(service, readings, meter_sha256, snapshot, revision_ids, as_of, errors)
@@ -1385,6 +1405,8 @@ def _prepare_base(
         manifest["meter_known_by"] = meter_known_by.isoformat()
     if learns_price_stops:
         manifest["learns_price_stops"] = True
+    if closing is not None:
+        manifest |= closing.record()
     return _PreparedBase(work, plant, slot, first, service, readings, meter, selection, manifest)
 
 
@@ -1397,6 +1419,7 @@ def _shared_fields(
         "clock_by_day": base.readings.clock_by_day,
         "capacity_periods": base.service.periods,
         "centre_runs": options.get("centre_runs"),
+        "closing": options.get("closing"),
         "recorded": options.get("recorded"),
         "unlearnt_hours": base.readings.unlearnt,
         "read_through": options.get("read_through"),
@@ -1463,6 +1486,7 @@ def load_weather_history(evidence: PreparedEvidence) -> Prepared:
         clock_by_day=evidence.clock_by_day,
         capacity_periods=evidence.capacity_periods,
         centre_runs=evidence.centre_runs,
+        closing=evidence.closing,
         recorded=evidence.recorded,
         unlearnt_hours=evidence.unlearnt_hours,
         read_through=evidence.read_through,
@@ -1592,6 +1616,7 @@ class RecordedCall:
     centre_runs: RecordedRuns | None = None
     calculation: Calculation | None = None
     learns_price_stops: bool = False
+    closing: Closing | None = None
 
     @property
     def read_through(self) -> date | None:
@@ -1649,6 +1674,7 @@ class RecordedCall:
             "stops_known_at": stops_known_at,
             "capacity_until": self.capacity_until,
             "centre_runs": self.centre_runs,
+            "closing": self.closing,
             "recorded": self.calculation,
             "shared": options.get("shared"),
         }
@@ -1757,6 +1783,7 @@ def recorded_call(
         _recorded_runs(row.version, source.get("centre_runs")),
         recorded_calculation(row.version, source),
         source.get("learns_price_stops", False),
+        Closing.recorded(source),
     )
 
 
@@ -1770,6 +1797,7 @@ def prepared_together(rows: Iterable[MethodIssue]) -> list[list[MethodIssue]]:
             row.inputs.get(name)
             for name in (
                 "target_days",
+                "weather_until",
                 "centre_runs",
                 "calculation",
                 "provisional_clock",

@@ -962,6 +962,7 @@ def test_resolved_run_and_warm_target_refresh_branches() -> None:
         place=POINT_WEST,
         include_bid=False,
         include_today=False,
+        published_before=None,
         missing=None,
     )
     qs_same: MagicMock = MagicMock(spec=QuerySet)
@@ -983,6 +984,7 @@ def test_resolved_run_and_warm_target_refresh_branches() -> None:
         place=POINT_WEST,
         include_bid=False,
         include_today=False,
+        published_before=None,
         missing=None,
     )
     qs_gone: MagicMock = MagicMock(spec=QuerySet)

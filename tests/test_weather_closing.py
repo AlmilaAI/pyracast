@@ -1,0 +1,329 @@
+"""PostgreSQL tests: what a forecast for a market closing may read of the weather."""
+
+import json
+from collections.abc import Iterator
+from datetime import UTC, datetime, time, timedelta
+from hashlib import sha256
+
+import pytest
+from django.conf import LazySettings
+from django.utils import timezone
+
+from pyracast.forecast_method.contract import Member
+from pyracast.hosted_weather.points import coordinate_decimal
+from pyracast.method_forecasts import kept_light
+from pyracast.method_forecasts.centre_weather import SourceReading, pins_of, read_source
+from pyracast.method_forecasts.gate import Closing, runs_for_target
+from pyracast.method_forecasts.inputs import (
+    closing_at,
+    prepared_together,
+    recorded_call,
+    recorded_inputs_match,
+)
+from pyracast.method_forecasts.pass_work import PassWork
+from pyracast.method_forecasts.plan_replay import verified_plan_replays
+from pyracast.method_forecasts.retrospective import day_ahead_slot
+from pyracast.method_forecasts.retrospective_runtime import compute_retrospective
+from pyracast.plants.models import MethodIssue, MethodIssueStatus, Plant, PlantMethodFacts
+from pyracast.plants.plan_source import MarketGate, gate_window
+from pyracast.weather_centres import reads
+from pyracast.weather_centres.models import CentreRun, CentreRunState
+from pyracast.weather_centres.runs import (
+    Run,
+    Source,
+    bid_run,
+    ensemble_run,
+    evening_run,
+    last_look,
+    later_runs,
+    morning_run,
+    weathernext_runs,
+)
+from tests.support import morning_history
+from tests.support.centre_weather import keep, stored_run, weather_hour
+from tests.support.clouded_morning import SITE, clouded_plant
+from tests.support.country_weather import keep_country_run
+from tests.support.hosted_weather import seed_hosted_run
+from tests.support.invariants import stored_again
+from tests.support.method_issues import capacity_of
+from tests.support.morning_history import DAY, HOUR, REFERENCE, TODAY
+
+pytestmark = pytest.mark.django_db(transaction=True)
+
+TICK = timedelta(microseconds=1)
+MORNING = day_ahead_slot(TODAY).slot_at
+SALE = gate_window(MarketGate.SALE, TODAY).deadline
+PLAN = gate_window(MarketGate.PLAN, TODAY).deadline
+MIDNIGHT = datetime.combine(TODAY - DAY, time(), UTC)
+EVENING = MIDNIGHT - 6 * HOUR
+
+
+@pytest.fixture(autouse=True)
+def _nothing_is_kept() -> Iterator[None]:
+    reads._clear_point_cache()
+    kept_light._runs.clear()
+    kept_light._bytes = 0
+    yield
+    reads._clear_point_cache()
+
+
+def _keep_for_today(run: Run, *, published_at: datetime, share: float = 0.7) -> CentreRun:
+    """A daytime run, which is stored for the next day too although it belongs to the day after."""
+    row = stored_run(SITE, run, share)
+    row.day, row.published_at = TODAY, published_at
+    row.save(force_insert=True)
+    return row
+
+
+def _read(source: Source, closes: datetime = SALE, known_at: datetime = REFERENCE) -> SourceReading:
+    return read_source(source, SITE, TODAY, TODAY, known_at=known_at, published_before=closes)
+
+
+def _starts(reading: SourceReading) -> list[datetime]:
+    return [run.starts_at for run in reading.runs]
+
+
+def test_a_run_published_at_the_closing_is_not_read_for_it() -> None:
+    night = bid_run(TODAY)
+    _, bid = keep(SITE, weathernext_runs(TODAY)[0], night)
+    after = _keep_for_today(later_runs(TODAY)[1], published_at=SALE)
+
+    assert _starts(_read(Source.WEATHERNEXT)) == [night.starts_at]
+    assert _starts(_read(Source.WEATHERNEXT, SALE + TICK)) == [after.starts_at]
+
+    # The point is known by now, and the chosen row changes before it is unpacked: the target is
+    # chosen again.
+    again = _read(Source.WEATHERNEXT)
+    CentreRun.objects.filter(pk=bid.pk).update(seconds=1)
+    assert TODAY in again.by_day
+    assert _starts(again) == [night.starts_at]
+
+
+def test_a_run_that_we_kept_late_is_read_once_we_hold_it() -> None:
+    dawn, bid = keep(SITE, weathernext_runs(TODAY)[0], bid_run(TODAY))
+    CentreRun.objects.filter(pk=bid.pk).update(read_at=REFERENCE)
+
+    assert _starts(_read(Source.WEATHERNEXT)) == [bid.starts_at]
+    assert _starts(_read(Source.WEATHERNEXT, known_at=REFERENCE - TICK)) == [dawn.starts_at]
+
+
+def test_a_late_run_leaves_its_place_to_the_one_before_or_a_gap() -> None:
+    evening, morning = keep(SITE, evening_run(TODAY), morning_run(TODAY))
+    CentreRun.objects.filter(pk=morning.pk).update(published_at=SALE)
+    assert _starts(_read(Source.MET_OFFICE)) == [evening.starts_at]
+
+    # What was in time for the morning is not read for a closing before it.
+    (ensemble,) = keep(SITE, ensemble_run(TODAY))
+    assert ensemble.published_at is not None
+    assert ensemble.published_at < last_look(TODAY)
+    assert _read(Source.ENSEMBLE, ensemble.published_at).runs == []
+
+
+@pytest.mark.parametrize("closes", [SALE, PLAN])
+def test_the_hosted_runs_of_a_closing_are_those_of_a_live_round(closes: datetime) -> None:
+    def runs(member: Member, closing: Closing | None = None) -> tuple[datetime, ...]:
+        return runs_for_target(member, MORNING, TODAY, closing)
+
+    closing = Closing(closes)
+    for member in (Member.IFS025, Member.AIFS025):
+        assert runs(member)[0] == EVENING
+        assert runs(member, closing) == (MIDNIGHT, *runs(member))
+    for member in (Member.ICON_GLOBAL, Member.GFS):
+        assert runs(member, closing) == runs(member)
+        assert runs(member)[0] == MIDNIGHT
+
+    late = Closing(closes, {(Member.IFS025, MIDNIGHT): closes, (Member.GFS, MIDNIGHT): closes})
+    assert runs(Member.IFS025, late) == runs(Member.IFS025)
+    assert runs(Member.GFS, late) == runs(Member.GFS)[1:]
+    # The usual lag of IFS is eight hours.
+    assert MIDNIGHT not in runs(Member.IFS025, Closing(MIDNIGHT + 8 * HOUR))
+    assert MIDNIGHT in runs(Member.IFS025, Closing(MIDNIGHT + 8 * HOUR + TICK))
+
+
+def test_a_closing_knows_each_recorded_publication_from_its_earliest_record() -> None:
+    def seen(source: Source, starts_at: datetime, after: timedelta) -> None:
+        CentreRunState.objects.create(
+            source=source, starts_at=starts_at, first_seen_at=starts_at + after
+        )
+
+    keep_country_run(Run(Source.IFS, MIDNIGHT))
+    seen(Source.IFS, MIDNIGHT, 10 * HOUR)
+    seen(Source.AIFS, MIDNIGHT, 9 * HOUR)
+    # Written again, or first asked for, days later: when it came is not known.
+    seen(Source.AIFS, EVENING, 2 * DAY)
+    keep_country_run(Run(Source.IFS, EVENING))
+    CentreRun.objects.create(
+        source=Source.ICON,
+        starts_at=MIDNIGHT,
+        day=TODAY,
+        road="dwd",
+        published_at=MIDNIGHT + 6 * HOUR,
+        first_seen_at=MIDNIGHT + 7 * HOUR,
+        read_at=MIDNIGHT + 7 * HOUR,
+        sha256="0" * 64,
+        content=b"",
+    )
+    seen(Source.IFS, SALE, HOUR)
+
+    closing = closing_at(SALE, TODAY)
+
+    assert closing.published == {
+        (Member.IFS025, MIDNIGHT): MIDNIGHT + 7 * HOUR,
+        (Member.AIFS025, MIDNIGHT): MIDNIGHT + 9 * HOUR,
+        (Member.IFS025, EVENING): EVENING + 7 * HOUR,
+        (Member.ICON_GLOBAL, MIDNIGHT): MIDNIGHT + 6 * HOUR,
+    }
+    stored = json.loads(json.dumps(closing.record()))
+    assert Closing.recorded(stored) == closing
+    assert Closing.recorded({}) is None
+
+
+def _hosted_run(member: Member, starts_at: datetime) -> None:
+    """The newer a run, the darker it is."""
+    factor = morning_history.MODEL_FACTORS[member.value] * (1 if starts_at == EVENING else 0.8)
+    samples = [weather_hour(SITE, starts_at + hour * HOUR, factor) for hour in range(72)]
+    ghi, dni, dhi, temperature, wind = (list(column) for column in zip(*samples, strict=True))
+    seed_hosted_run(
+        model=member,
+        kind="single_run",
+        first_hour=starts_at,
+        run_time=starts_at,
+        hour_count=72,
+        latitude=coordinate_decimal(SITE.latitude),
+        longitude=coordinate_decimal(SITE.longitude),
+        mode="paid",
+        cell_latitude=SITE.latitude,
+        cell_longitude=SITE.longitude,
+        elevation_m=SITE.altitude_m,
+        ghi=ghi,
+        dni=dni,
+        dhi=dhi,
+        temperature_2m=temperature,
+        wind_speed_10m=wind,
+        request={},
+        sha256=sha256(f"{member.value}{starts_at}".encode()).hexdigest(),
+        fetched_at=REFERENCE - HOUR,
+    )
+
+
+@pytest.fixture
+def plant(monkeypatch: pytest.MonkeyPatch, settings: LazySettings) -> Plant:
+    _, plant = clouded_plant(monkeypatch, settings, 181)
+    monkeypatch.setattr(timezone, "now", lambda: REFERENCE)
+    keep(SITE, evening_run(TODAY), *weathernext_runs(TODAY))
+    for member in Member:
+        _hosted_run(member, MIDNIGHT)
+    for member in (Member.IFS025, Member.AIFS025):
+        _hosted_run(member, EVENING)
+    return plant
+
+
+def _calculated(
+    plant: Plant, closes: datetime | None, shared: PassWork | None = None
+) -> MethodIssue:
+    facts = PlantMethodFacts.objects.get(plant=plant)
+    result = compute_retrospective(
+        plant,
+        facts,
+        capacity_of(plant),
+        MORNING,
+        REFERENCE,
+        lambda: 0,
+        shared,
+        weather_until=closes,
+    )
+    (row,) = result.rows
+    assert row.status == MethodIssueStatus.ISSUED
+    return row
+
+
+def _hosted(row: MethodIssue) -> dict[Member, datetime]:
+    runs = row.inputs["target_runs"].items()
+    return {Member(name): datetime.fromisoformat(run["initialised_at"]) for name, run in runs}
+
+
+def test_each_closing_of_a_past_day_has_its_own_weather_and_is_replayed_with_it(
+    plant: Plant,
+) -> None:
+    bid = _keep_for_today(bid_run(TODAY), published_at=SALE + HOUR, share=0.3)
+    CentreRunState.objects.create(source=Source.IFS, starts_at=MIDNIGHT, first_seen_at=SALE + HOUR)
+
+    work = PassWork(plant.pk)
+    morning = _calculated(plant, None, work)
+    sale, plan = (_calculated(plant, closes, work) for closes in (SALE, PLAN))
+
+    dawn = weathernext_runs(TODAY)[0].starts_at
+    weathernext = [
+        row.inputs["centre_runs"]["target"]["weathernext"]["starts_at"]
+        for row in (morning, sale, plan)
+    ]
+    assert weathernext == [at.isoformat() for at in (dawn, dawn, bid.starts_at)]
+    assert _hosted(morning) == {
+        Member.ICON_GLOBAL: MIDNIGHT,
+        Member.GFS: MIDNIGHT,
+        Member.IFS025: EVENING,
+        Member.AIFS025: EVENING,
+    }
+    assert _hosted(sale) == _hosted(morning) | {Member.AIFS025: MIDNIGHT}
+    assert _hosted(plan) == dict.fromkeys(Member, MIDNIGHT)
+    assert len({json.dumps(row.steps) for row in (morning, sale, plan)}) == 3
+    # The corrections learn from the same mornings.
+    assert len({row.inputs["history_sha256"] for row in (morning, sale, plan)}) == 1
+    assert not {"weather_until", "weather_published"} & morning.inputs.keys()
+    assert morning.inputs["centre_runs"]["target"]["weathernext"].keys() == {
+        "id",
+        "starts_at",
+        "road",
+        "sha256",
+    }
+
+    # What is learnt of a run later changes neither the replay nor its check.
+    CentreRunState.objects.update(first_seen_at=MIDNIGHT + HOUR)
+    CentreRun.objects.filter(pk=bid.pk).update(read_at=MIDNIGHT)
+    assert _hosted(_calculated(plant, SALE)) == dict.fromkeys(Member, MIDNIGHT)
+    for row in (morning, sale, plan):
+        stored_again(row)
+        row.refresh_from_db()
+        assert recorded_inputs_match(row, recorded_call(row).prepare())
+        assert row.pk in verified_plan_replays(plant.pk, {row.pk})
+        MethodIssue.objects.filter(pk=row.pk).delete()
+    assert [len(group) for group in prepared_together([sale, plan, sale])] == [2, 1]
+
+
+def test_the_check_refuses_weather_from_after_the_closing(plant: Plant) -> None:
+    row = _calculated(plant, SALE)
+    weathernext = row.inputs["centre_runs"]["target"]["weathernext"]
+    assert datetime.fromisoformat(weathernext["published_at"]) < SALE
+
+    def accepted(**changed: object) -> bool:
+        kept = row.inputs
+        row.inputs = kept | changed
+        stored_again(row)
+        verified = verified_plan_replays(plant.pk, {row.pk})
+        MethodIssue.objects.filter(pk=row.pk).delete()
+        row.inputs = kept
+        return bool(verified)
+
+    assert accepted()
+    late = {"weathernext": weathernext | {"published_at": SALE.isoformat()}}
+    assert not accepted(centre_runs=row.inputs["centre_runs"] | {"target": late})
+    known = {"lags": 1, "runs": {Member.GFS: {MIDNIGHT.isoformat(): SALE.isoformat()}}}
+    assert not accepted(weather_published=known)
+
+
+def test_an_archived_run_counts_from_its_usual_arrival_and_says_so() -> None:
+    (dawn,) = keep(SITE, weathernext_runs(TODAY)[0])
+    written_at = datetime(2026, 8, 26, tzinfo=UTC).isoformat()
+    CentreRun.objects.filter(pk=dawn.pk).update(layout=dawn.layout | {"written_at": written_at})
+    pins = pins_of([_read(Source.WEATHERNEXT)], TODAY, with_publication=True)
+    target = pins["target"]
+    assert isinstance(target, dict)
+    assert dawn.published_at is not None
+    assert target["weathernext"] == {
+        "id": dawn.pk,
+        "starts_at": dawn.starts_at.isoformat(),
+        "road": "google",
+        "sha256": dawn.sha256,
+        "published_at": dawn.published_at.isoformat(),
+        "written_at": written_at,
+    }

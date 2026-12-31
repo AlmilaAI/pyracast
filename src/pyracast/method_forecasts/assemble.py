@@ -35,9 +35,10 @@ from pyracast.forecast_method.weather_selection import (
 from pyracast.method_forecasts.gate import (
     DAY,
     HOUR,
+    Closing,
     cycle_at,
     history_candidates,
-    target_candidates,
+    runs_for_target,
 )
 from pyracast.method_forecasts.gate import horizons as _horizons
 
@@ -275,12 +276,13 @@ def _select_targets(
     days: tuple[date, ...],
     slot: datetime,
     daylight: Mapping[date, frozenset[datetime]],
+    closing: Closing | None,
 ) -> tuple[SelectedTargetRun, ...]:
     targets: list[SelectedTargetRun] = []
     for day in days:
         for member in Member:
             selected = next(
-                index.complete(member, target_candidates(member, slot, day).ordered, daylight[day]),
+                index.complete(member, runs_for_target(member, slot, day, closing), daylight[day]),
                 None,
             )
             if selected is not None:
@@ -367,7 +369,12 @@ class SharedWeather:
             self._history_by_day[day] = cached
         return cached
 
-    def select(self, first: date, target_days: tuple[date, ...] | None = None) -> WeatherSelection:
+    def select(
+        self,
+        first: date,
+        target_days: tuple[date, ...] | None = None,
+        closing: Closing | None = None,
+    ) -> WeatherSelection:
         days = self.live_days if target_days is None else target_days
         history_days = self.index.history_days(first, min(days[0], self.live_days[0]), self.zone)
         missing_history = [day for day in history_days if day not in self._history_by_day]
@@ -379,7 +386,7 @@ class SharedWeather:
         )
         for day in missing_history:
             self.select_history_day(day, daylight[day])
-        targets = _select_targets(self.index, days, self.slot, daylight)
+        targets = _select_targets(self.index, days, self.slot, daylight, closing)
         history = tuple(entry for day in history_days for entry in self._history_by_day[day])
         return WeatherSelection(days, targets, history)
 
@@ -407,9 +414,10 @@ def select_weather(
     as_of: datetime,
     target_days: tuple[date, ...] | None = None,
     shared_weather: SharedWeather | None = None,
+    closing: Closing | None = None,
 ) -> WeatherSelection:
     weather = _resolve_shared_weather(shared_weather, plant.site, plant.timezone, slot, rows, as_of)
-    return weather.select(first, target_days)
+    return weather.select(first, target_days, closing)
 
 
 def materialize_targets(
