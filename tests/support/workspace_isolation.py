@@ -4245,6 +4245,11 @@ class Comparison:
             ):
                 if key in manifest:
                     manifest[key] = [self.rank(target, pk) for pk in manifest[key]]
+            if clock := manifest.get("provisional_clock"):
+                clock["connection"] = self.rank(EpiasConnection, clock["connection"])
+                for key in ("suspect", "applied", "readings"):
+                    for span in clock.get(key, ()):
+                        span[2] = self.rank(EpiasSnapshot, span[2])
             for payload in (row["payloads"] or {}).values():
                 configuration = payload["configuration"]
                 configuration["id"] = self.rank(PlantConfiguration, configuration["id"])
