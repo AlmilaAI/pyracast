@@ -2,6 +2,7 @@ import io
 import json
 from collections.abc import Mapping
 from dataclasses import dataclass
+from datetime import date
 from hashlib import sha256
 from importlib.resources import files
 from typing import Any
@@ -58,6 +59,8 @@ class SharedCorrection:
     inputs: tuple[CorrectionInput, ...]
     models: Mapping[str, CorrectionModel]
     trees: Trees
+    # The last day whose readings taught them; files from before it was kept name none.
+    learnt_until: date | None = None
 
     def share(self, model: str, inputs: Mapping[str, FloatArray]) -> FloatArray:
         """Learnt miss per hour as a share of AC; NaN where a needed input is missing or any
@@ -139,6 +142,7 @@ def _parsed(content: bytes) -> SharedCorrection:
         ),
         {m["name"]: CorrectionModel(m["first_tree"], m["trees"]) for m in meta["models"]},
         trees,
+        date.fromisoformat(until) if (until := meta.get("learnt_until")) else None,
     )
 
 

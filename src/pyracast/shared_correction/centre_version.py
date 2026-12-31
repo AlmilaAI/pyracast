@@ -26,12 +26,17 @@ from pyracast.forecast_method.levels import METER_LAG_DAYS
 from .base_record import BaseRecord, InverterAcInService, PanelDcInService
 from .centre_base import CentreBase
 from .centre_light import DAY_HOURS, CentreWeather
-from .correction_file import SharedCorrection, packaged_correction
+from .correction_file import (
+    DamagedCorrectionFileError,
+    SharedCorrection,
+    packaged_correction,
+)
 from .day_net import DayNet, packaged_net
 from .hourly_inputs import WEATHER_MODELS
 from .last_days import LastDays
 from .old_readings import OldReadings
 from .repaired_base import BasePast, RepairedBase, YearBase
+from .second_learner import SECOND_SHARE, OwnWeeks, second_forecast
 from .version import BaseDiagnostics, day_inputs, forecast_from_base, own_misses, with_misses
 
 type Hours = npt.NDArray[np.intp]
@@ -40,6 +45,7 @@ OPEN_BLEND_V6 = "open-blend-v6"
 OPEN_BLEND_V7 = "open-blend-v7"
 CENTRE_MODEL = "centres"
 LAST_DAYS_MODEL = "centres_and_last_days"
+SECOND_MODEL = "centres_last_days_and_second"
 CLOUD_LAYERS = ("low", "mid", "high")
 
 
@@ -49,18 +55,25 @@ class Fit:
     trees_sha256: str
     net: str
     net_sha256: str
+    # The last day whose readings taught it: it may answer for no day until then.
+    learnt_until: date
     # Of the target days it answers for, until the next fit's.
     first_day: date = date.min
+    # Trees that learn from the weather models' own misses. Issues from before them name no such
+    # file and are made again without it.
+    second: str | None = None
+    second_sha256: str | None = None
 
     @property
     def digests(self) -> dict[str, str]:
-        return {"trees": self.trees_sha256, "net": self.net_sha256}
+        digests = {"trees": self.trees_sha256, "net": self.net_sha256}
+        return digests if self.second_sha256 is None else digests | {"second": self.second_sha256}
 
 
 @dataclass(frozen=True)
 class CentreVersion:
-    # From the oldest first day on. A new fit is one more line whose first day is still to come, so
-    # that no earlier day changes; the files of the others stay for good.
+    # The last one whose first day has come answers. A new fit is one more line whose first day is
+    # still to come, so that no earlier day changes; the files of the others stay for good.
     fits: tuple[Fit, ...]
     # Reads WeatherNext 3 too and, in trees of their own, what the base missed over the last days.
     reads_last_days: bool
@@ -73,6 +86,21 @@ class CentreVersion:
         return next((fit for fit in self.fits if fit.digests == digests), None)
 
 
+_V7_2025 = Fit(
+    "open_blend_v7_trees_2025.npz",
+    "894ae33bc89e1e250631e3f0d565dae28ace960d4142ec01ea9e3e165dc6bfd4",
+    "open_blend_v7_net_2025.npz",
+    "d564121a90d9c3c54a2f23eda4cb11c203244ce52e66c9c8950be4d9529d5518",
+    learnt_until=date(2025, 12, 30),
+)
+_V7_2026 = Fit(
+    "open_blend_v7_trees.npz",
+    "28a01ed93241edb726b014ad02287c5e1ae1674969534749792ec35e7590d9f7",
+    "open_blend_v7_net.npz",
+    "140a634ac9cb366a6ec04db2d10f77af166c5baba85fe6655aeb9c02f10de548",
+    learnt_until=date(2026, 12, 19),
+    first_day=date(2026, 12, 22),
+)
 CENTRE_VERSIONS: Mapping[str, CentreVersion] = MappingProxyType(
     {
         OPEN_BLEND_V6: CentreVersion(
@@ -82,26 +110,24 @@ CENTRE_VERSIONS: Mapping[str, CentreVersion] = MappingProxyType(
                     "5f5e08a65be54edd65a91efba2f58e0378b22d29a2881dd05872f278ca954d86",
                     "open_blend_v6_net.npz",
                     "f2593e3558495f7b24bd98a6e156c44223d4a1cbae9bcf162204ced1906571a5",
+                    learnt_until=date(2025, 12, 30),
                 ),
             ),
             reads_last_days=False,
         ),
         OPEN_BLEND_V7: CentreVersion(
             (
-                # Learnt from readings until 30 December 2025.
-                Fit(
-                    "open_blend_v7_trees_2025.npz",
-                    "894ae33bc89e1e250631e3f0d565dae28ace960d4142ec01ea9e3e165dc6bfd4",
-                    "open_blend_v7_net_2025.npz",
-                    "d564121a90d9c3c54a2f23eda4cb11c203244ce52e66c9c8950be4d9529d5518",
+                _V7_2025,
+                _V7_2026,
+                replace(
+                    _V7_2025,
+                    second="open_blend_v7_second_2025.npz",
+                    second_sha256="c3c7029e50f9eb65e44c64c67477cb66bb987c1af975494044b36a76e3ec9ee8",
                 ),
-                # Learnt from readings until 19 December 2026.
-                Fit(
-                    "open_blend_v7_trees.npz",
-                    "28a01ed93241edb726b014ad02287c5e1ae1674969534749792ec35e7590d9f7",
-                    "open_blend_v7_net.npz",
-                    "140a634ac9cb366a6ec04db2d10f77af166c5baba85fe6655aeb9c02f10de548",
-                    first_day=date(2026, 12, 22),
+                replace(
+                    _V7_2026,
+                    second="open_blend_v7_second.npz",
+                    second_sha256="50a6a5f230a2ed473f6c6cc7ff100d88c3c2f135d2867dd1fae3dd2b515c5367",
                 ),
             ),
             reads_last_days=True,
@@ -132,24 +158,32 @@ def centre_net(fit: Fit) -> DayNet:
     return packaged_net(fit.net, fit.net_sha256)
 
 
+@cache
+def centre_second(fit: Fit) -> SharedCorrection | None:
+    if fit.second is None or fit.second_sha256 is None:
+        return None
+    trees = packaged_correction(fit.second, fit.second_sha256)
+    if trees.learnt_until != fit.learnt_until:
+        raise DamagedCorrectionFileError("another end of teaching")
+    return trees
+
+
 def _net_only_inputs(
     record: BaseRecord, levels: Mapping[Member, float], centre: CentreWeather, day: int
 ) -> dict[str, FloatArray]:
     """Power and light of each weather model and the clouds, at the hours of the day."""
     world = record.world
     target = world.day_index == day
-    count, cap_mw = int(target.sum()), world.cap_mw[target]
+    count = int(target.sum())
     out: dict[str, FloatArray] = {}
     for name, member in WEATHER_MODELS.items():
         run, level = record.weather.get(member), levels.get(member)
         absent = np.full(count, np.nan)
         out[f"{name}_dni"] = absent if run is None else run.dni[target]
         out[f"{name}_dhi"] = absent if run is None else run.dhi[target]
-        if run is None or level is None:
-            out[f"{name}_power"] = absent
-        else:
-            power = record.chains[member].power_mw[target] * level
-            out[f"{name}_power"] = np.minimum(power, cap_mw[:, None]).mean(axis=1) / cap_mw
+        out[f"{name}_power"] = (
+            absent if run is None or level is None else record.power_share(member, day, level)
+        )
     clouds = centre.clouds.get(world.days[day], np.full((len(CLOUD_LAYERS), DAY_HOURS), np.nan))
     hours = record.utc_hours(day)
     return out | {
@@ -195,6 +229,12 @@ def _misses(
     return misses
 
 
+def _with_second(misses: FloatArray, second: FloatArray) -> FloatArray:
+    """Both as shares of the cap; where only the second speaks, the base stands for the others."""
+    mixed = (1 - SECOND_SHARE) * np.nan_to_num(misses) + SECOND_SHARE * second
+    return np.where(np.isfinite(second), mixed, misses)
+
+
 @dataclass(frozen=True)
 class DayMembers:
     ordinary: tuple[Member, ...]
@@ -210,6 +250,7 @@ class DayAtIssue:
     runs: tuple[MemberRun, ...]
     centre: CentreWeather
     old_readings: OldReadings | None
+    # Not the day after tomorrow, for which the second trees were not tried either.
     needs_a_run: bool = True
 
 
@@ -256,7 +297,9 @@ class _AskedDay:
         *,
         day_levels: Mapping[Member, float] | None = None,
         lag: int = METER_LAG_DAYS,
+        asks_second: bool = True,
     ) -> None:
+        self._asks_second = asks_second
         self._version = version
         self._fit = fit
         self._record = record
@@ -371,11 +414,31 @@ class _AskedDay:
             shares = _WITHOUT_LAST_DAYS
             if past.last_days.fresh:
                 model, shares = LAST_DAYS_MODEL, _WITH_LAST_DAYS
-        misses = _misses(self._fit, base_mw / cap_mw, inputs, hours, light, shares)
+        misses = _misses(self._fit, inputs["base"], inputs, hours, light, shares)
+        second = self._second(past.last_days, inputs, hours, light, cap_mw)
+        if second is not None and np.isfinite(second).any():
+            model, misses = SECOND_MODEL, _with_second(misses, second - inputs["base"])
         named = replace(
             base, diagnostics=replace(cast(BaseDiagnostics, base.diagnostics), model=model)
         )
         return with_misses(named, misses * cap_mw, record)
+
+    def _second(
+        self,
+        last_days: LastDays | None,
+        inputs: Mapping[str, FloatArray],
+        hours: Hours,
+        light: BoolArray,
+        cap_mw: FloatArray,
+    ) -> FloatArray | None:
+        """None where the second trees are not asked at all."""
+        trees = centre_second(self._fit) if self._asks_second else None
+        if trees is None or last_days is None or not last_days.fresh:
+            return None
+        weeks = OwnWeeks.of(last_days)
+        if weeks is None:
+            return None
+        return second_forecast(trees, weeks, inputs, hours, light, cap_mw)
 
 
 def leaning(day: DayForecast, to: DayForecast, share: float) -> DayForecast:
@@ -441,6 +504,7 @@ def apply_day(
         at_issue.centre,
         past.day,
         day_levels=past.latest.of_the_light,
+        asks_second=at_issue.needs_a_run,
     )
     if asked.members != past.members:
         raise WithheldError("different_weather_models")
@@ -472,7 +536,9 @@ def centre_forecast(
     the year, unless that one is withheld. It knows the readings until `lag` days before the day;
     `accept` may withhold it for what they say."""
     known = CENTRE_VERSIONS[version]
-    asked = _AskedDay(known, fit or known.fit_on(day), record, centre, day, lag=lag)
+    asked = _AskedDay(
+        known, fit or known.fit_on(day), record, centre, day, lag=lag, asks_second=needs_a_run
+    )
     if needs_a_run:
         asked.require_run()
     past = asked.prepare(asked.members, old_readings.last_read if old_readings else None)

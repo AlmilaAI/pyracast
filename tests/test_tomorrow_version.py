@@ -85,7 +85,7 @@ NEW, BEFORE = (
     "open-blend-v7",
     "open-blend-v6",
 )
-DECEMBER_FIT, SERVED_FIT = CENTRE_VERSIONS[NEW].fits
+*_, DECEMBER_FIT, SERVED_FIT = CENTRE_VERSIONS[NEW].fits
 OWN_BASE = Calculation(NEW, corrected=False)
 RECORD_DAYS = 181
 MINUTE = timedelta(minutes=1)
@@ -213,8 +213,12 @@ def test_every_live_day_has_the_version_of_tomorrow_with_the_runs_that_reach_it(
     assert _target(_row(plant, TODAY))["met_office"]["starts_at"] == "2026-12-09T00:00:00+00:00"
     assert _target(_row(plant, AFTER)) == {}
     for issued in MethodIssue.objects.all():
-        assert issued.diagnostics["method"]["model"] == "centres_and_last_days"
+        # The second learner was not tried for the day after tomorrow.
+        second = issued.target_date != AFTER
+        model = "centres_last_days_and_second" if second else "centres_and_last_days"
+        assert issued.diagnostics["method"]["model"] == model
         assert issued.inputs["calculation"] == {"corrected": True, "fit": DECEMBER_FIT.digests}
+        assert "second" in issued.inputs["calculation"]["fit"]
         assert not {"correction", "reserve_for", "failed_versions"} & issued.diagnostics.keys()
 
     client = Client()
@@ -1086,10 +1090,22 @@ def test_a_day_keeps_the_fit_that_made_it(plant: Plant, monkeypatch: pytest.Monk
     assert _figures(unnamed, NEW) == row.steps
     assert updated([unnamed], row.capacity)[row.pk].values["steps"] == row.steps
 
-    _hold_fits(monkeypatch, {NEW: (DECEMBER_FIT, replace(SERVED_FIT, first_day=TOMORROW))})
+    later = replace(
+        DECEMBER_FIT, net=SERVED_FIT.net, net_sha256=SERVED_FIT.net_sha256, first_day=TOMORROW
+    )
+    _hold_fits(monkeypatch, {NEW: (DECEMBER_FIT, later)})
 
     assert _figures(row, NEW) == row.steps
     assert _figures(unnamed, NEW) != row.steps
+
+
+def test_a_fit_answers_for_no_day_that_taught_it() -> None:
+    """Whatever an issue recorded: the reading of that day would answer for itself."""
+    recorded = Calculation(NEW, fit=SERVED_FIT.digests)
+
+    assert recorded.fit_on(SERVED_FIT.learnt_until + DAY) == SERVED_FIT
+    with pytest.raises(WithheldError, match="learnt_that_day"):
+        recorded.fit_on(SERVED_FIT.learnt_until)
 
 
 def _refused(*_: object, **__: object) -> DayForecast:

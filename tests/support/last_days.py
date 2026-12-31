@@ -11,9 +11,12 @@ from pyracast.shared_correction.centre_light import CentreWeather
 from tests.support.centre_weather import centre_weather, cloud_of, weathernext_light
 from tests.support.shared_correction import (
     DAY,
+    HOUR,
     TARGETS,
     BaseCase,
     invented_plant,
+    midnight,
+    with_meter,
     with_stations_out,
     without_meter_days,
 )
@@ -108,6 +111,21 @@ def _old_readings() -> CentreCase:
     )
 
 
+def _readings_late() -> CentreCase:
+    """Five days before is the newest that was read; the plant stood on it and in the afternoon of
+    the day before it."""
+    inputs = without_readings_since(invented_plant((TOMORROW,), 75), TOMORROW - 4 * DAY)
+    noon = midnight(inputs, TOMORROW - 6 * DAY) + 12 * HOUR
+    return _with_centres(
+        BaseCase(
+            with_meter(
+                inputs,
+                lambda h: 0.0 if h.start >= noon else h.energy_mwh,
+            )
+        )
+    )
+
+
 CENTRE_CASES: Mapping[str, Callable[[], CentreCase]] = {
     "tracker": _tracker,
     "fixed": _fixed,
@@ -117,6 +135,13 @@ CENTRE_CASES: Mapping[str, Callable[[], CentreCase]] = {
     "weathernext_alone": _weathernext_alone_on_some_days,
     "short_record": _short_record,
     "old_readings": _old_readings,
+}
+
+
+# Also computed by the laboratory with the second learner, which is silent on old readings.
+SECOND_CASES: Mapping[str, Callable[[], CentreCase]] = {
+    **{name: case for name, case in CENTRE_CASES.items() if name != "old_readings"},
+    "readings_late": _readings_late,
 }
 
 

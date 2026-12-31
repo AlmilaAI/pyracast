@@ -1611,7 +1611,7 @@ def test_replay_scores_the_correction_and_refuses_a_damaged_fit(replay: ReplayPl
     (day,) = document["days"]
     assert day["a"]["status"] == day["b"]["status"] == "issued"
     assert day["a"]["uncorrected_hours"] is None
-    assert 0 < day["b"]["uncorrected_hours"] < 12
+    assert day["b"]["uncorrected_hours"] == 0
     assert (
         day["b"]["score"]["variants"]["settlement_all_hours"]["forecast_mwh"]
         != day["a"]["score"]["variants"]["settlement_all_hours"]["forecast_mwh"]

@@ -11,7 +11,7 @@ from pyracast.forecast_method.levels import METER_LAG_DAYS
 
 from .base_record import BaseRecord
 from .centre_light import DAY_HOURS
-from .hourly_inputs import mean_of_known
+from .hourly_inputs import WEATHER_MODELS, mean_of_known
 
 DAYS = 28
 # Trees told of an older newest miss, or of none, did worse than those that never read the days.
@@ -28,11 +28,12 @@ _LEAST_CLEAR = 0.05
 @dataclass(frozen=True)
 class LastDays:
     """Shares of the cap by day, from the newest that may have readings back, and by UTC hour. At
-    night each is zero; NaN is a gap, as are the days before the record."""
+    night each but `models` is zero; NaN is a gap, as are the days before the record."""
 
     read: FloatArray
     expected: FloatArray
     clear: FloatArray  # power under a clear sky
+    models: FloatArray  # mean of the weather models, each at the level of its day; NaN at night
     missed_by_day: BoolArray  # whether a miss is known at any daylight hour
     lag: int  # days from the newest until the day of the forecast
 
@@ -42,7 +43,7 @@ class LastDays:
     ) -> LastDays:
         """`past_mw` is what the base gave for those days."""
         world = record.world
-        read, expected, clear = np.full((3, DAYS, DAY_HOURS), np.nan)
+        read, expected, clear, models = np.full((4, DAYS, DAY_HOURS), np.nan)
         missed = np.zeros(DAYS, np.bool_)
         newest = day - lag
         for back in range(min(DAYS, newest + 1)):
@@ -56,8 +57,9 @@ class LastDays:
             known = len(record.base.levelled(held)) >= MIN_MEMBERS
             clear_there = record.base.clear_mw(held) / cap_mw if known else np.nan
             clear[back, hours] = np.where(light, clear_there, 0)
+            models[back, hours] = np.where(light, _models_share(record, held), np.nan)
             missed[back] = (light & np.isfinite(read_there - expected_there)).any()
-        return cls(read, expected, clear, missed, lag)
+        return cls(read, expected, clear, models, missed, lag)
 
     @property
     def fresh(self) -> bool:
@@ -107,3 +109,11 @@ class LastDays:
                 # Drawn towards zero as if half a day more had been exact.
                 out[f"faded{name}_{half_life}"] = usual * seen / (seen + 0.5)
         return out
+
+
+def _models_share(record: BaseRecord, day: int) -> FloatArray:
+    levels = record.base.levels_for(day, tuple(WEATHER_MODELS.values()))
+    if not levels:
+        return np.full(int((record.world.day_index == day).sum()), np.nan)
+    given = [record.power_share(member, day, level) for member, level in levels.items()]
+    return mean_of_known(np.stack(given))

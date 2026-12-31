@@ -1,5 +1,6 @@
 import os
 from collections.abc import Callable
+from dataclasses import replace
 from pathlib import Path
 from runpy import run_path
 from typing import Any
@@ -7,10 +8,12 @@ from unittest import mock
 
 import pytest
 import yaml
-from django.core.checks import WARNING, run_checks
+from django.core.checks import WARNING, Tags, run_checks
 from django.test import override_settings
 
 from pyracast import settings as project_settings
+from pyracast.method_forecasts import checks
+from pyracast.shared_correction.centre_version import CENTRE_VERSIONS, OPEN_BLEND_V7
 from tests.support.runtime_environment import RUNTIME_ENV
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -126,3 +129,21 @@ def test_the_weather_check_allows_an_empty_key_and_refuses_a_malformed_one(
 ) -> None:
     assert deployed({"PYRACAST_OPENMETEO_API_KEY": None}) == []
     assert deployed({"PYRACAST_OPENMETEO_API_KEY": "bad key"}) == [("hosted_weather.E001", 40)]
+
+
+@pytest.mark.parametrize("damaged", ["trees_sha256", "net_sha256", "second_sha256"])
+def test_a_release_whose_learnt_file_cannot_be_read_is_refused(
+    damaged: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    known = CENTRE_VERSIONS[OPEN_BLEND_V7]
+    *others, last = known.fits
+    changed: dict[str, Any] = {damaged: "0" * 64}
+    fits = (*others, replace(last, **changed))
+    monkeypatch.setattr(checks, "CENTRE_VERSIONS", {OPEN_BLEND_V7: replace(known, fits=fits)})
+
+    def found(*, deploy: bool) -> list[str]:
+        messages = run_checks(tags=[Tags.files], include_deployment_checks=deploy)
+        return [str(message.id) for message in messages if message.level >= WARNING]
+
+    assert found(deploy=False) == []
+    assert found(deploy=True) == ["method_forecasts.E001"]

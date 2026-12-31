@@ -43,8 +43,9 @@ from tests.support.shared_correction import (
 
 REFERENCE = LABORATORY.with_name("last_days.npz")
 DECEMBER_REFERENCE = LABORATORY.with_name("december_fit.npz")
-DECEMBER_FIT, SERVED_FIT = CENTRE_VERSIONS[OPEN_BLEND_V7].fits
+DECEMBER_FIT, SERVED_FIT, *_ = CENTRE_VERSIONS[OPEN_BLEND_V7].fits
 WITH_LAST_DAYS, WITHOUT_LAST_DAYS = "centres_and_last_days", "centres"
+WITH_SECOND = "centres_last_days_and_second"
 WEATHERNEXT = "google_weathernext3"
 
 
@@ -130,7 +131,7 @@ def _read_until(inputs: MethodInput, last: date) -> MethodInput:
 
 @pytest.mark.parametrize(
     ("days_before", "expected"),
-    [(15, WITH_LAST_DAYS), (16, WITH_LAST_DAYS), (17, WITHOUT_LAST_DAYS)],
+    [(15, WITH_SECOND), (16, WITH_SECOND), (17, WITHOUT_LAST_DAYS)],
 )
 def test_the_last_days_speak_while_the_newest_known_miss_is_young(
     days_before: int, expected: str
