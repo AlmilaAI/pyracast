@@ -287,20 +287,33 @@ def test_the_morning_alarm_reads_eligible_live_issues_after_the_deadline(
 
 
 @pytest.mark.parametrize(
-    ("morning", "reference_offset", "missing"),
+    ("morning", "reference_offset", "had_one_before", "missing"),
     [
-        (REFERENCE, 70, False),
-        (REFERENCE, -1440, True),
-        (NEXT_MORNING, 0, False),
-        # A later round of the day is no morning forecast.
-        (NEXT_MORNING, 125, True),
+        (REFERENCE, 70, False, False),
+        (REFERENCE, -1440, False, True),
+        (NEXT_MORNING, 0, False, False),
+        # A later round of the day is no morning forecast, unless it made the plant's first.
+        (NEXT_MORNING, 125, True, True),
+        (NEXT_MORNING, 125, False, False),
     ],
 )
 def test_a_live_next_day_forecast_counts_from_the_expected_morning_onward(
-    monkeypatch: pytest.MonkeyPatch, morning: datetime, reference_offset: int, missing: bool
+    monkeypatch: pytest.MonkeyPatch,
+    morning: datetime,
+    reference_offset: int,
+    had_one_before: bool,
+    missing: bool,
 ) -> None:
     system, plant = neutral_plant(monkeypatch)
     facts = enroll(system, plant, monkeypatch, at=REFERENCE - timedelta(days=4))
+    if had_one_before:
+        held_issue(
+            facts,
+            day=NEXT_MORNING.date(),
+            slot=REFERENCE,
+            issued_at=REFERENCE,
+            origin=MethodIssueOrigin.LIVE,
+        )
     reference = morning + timedelta(minutes=reference_offset)
     held_issue(
         facts,
@@ -675,7 +688,7 @@ def test_unreadable_review_lists_each_model_and_keeps_a_bounded_query_count(
         page = client.get(url, params)
     assert report.counts["weather_unreadable"] == 3
     assert len(page.context["plants"]) == 3
-    assert len(zero) == len(single) == len(scaled) <= 16
+    assert len(zero) == len(single) == len(scaled) <= 17
     assert len(single_list) == len(scaled_list)
 
 

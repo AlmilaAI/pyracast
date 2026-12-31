@@ -80,14 +80,7 @@ export function readPasteDay(
             : fallback.uniform;
         if (price) {
             const field =
-                fallback.limits &&
-                invalidPrice(
-                    price,
-                    fallback.limits,
-                    full &&
-                        "direction" in price &&
-                        price.direction === "balanced",
-                );
+                fallback.limits && invalidPrice(price, fallback.limits);
             if (field)
                 return { problem: "priceOutOfRange", field, row: hour + 1 };
             row.dayAheadPrice = price.dayAheadPrice;

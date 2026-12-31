@@ -197,10 +197,16 @@ await test("a shortage steps at the day-ahead limit and says where it is open", 
         imbalanceOfHour(equal, stepped).pricingCase,
         "price_out_of_range",
     );
+    const balanced = imbalanceRules(book, "balanced", day)!;
+    assert.equal(
+        imbalanceOfHour({ ...equal, direction: "balanced" }, balanced)
+            .pricingCase,
+        "price_out_of_range",
+    );
     assert.equal(
         imbalanceOfHour(
-            { ...equal, direction: "balanced" },
-            imbalanceRules(book, "balanced", day)!,
+            { ...equal, systemMarginalPrice: 6000, direction: "balanced" },
+            balanced,
         ).netLoss,
         210,
     );

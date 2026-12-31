@@ -42,7 +42,6 @@ export function readHour(
     text: HourText,
     kind: PlantKind,
     limits?: PriceLimits,
-    balanced = false,
 ): { hour: Hour } | { problems: Partial<Record<HourField, InputProblem>> } {
     const problems: Partial<Record<HourField, InputProblem>> = {};
     const hour = {} as Hour;
@@ -52,7 +51,7 @@ export function readHour(
         else hour[field] = read.value;
     }
     if (limits) {
-        for (const field of invalidPrices(hour, limits, balanced))
+        for (const field of invalidPrices(hour, limits))
             problems[field] ??= "priceOutOfRange";
     } else {
         for (const field of ["dayAheadPrice", "systemMarginalPrice"] as const)

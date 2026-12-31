@@ -35,6 +35,7 @@ from pyracast.regions.review import set_review_status
 from pyracast.shared_correction.centre_light import MetOfficeLight
 from pyracast.stored_data import DamagedStoredDataError
 from pyracast.weather_centres import reads
+from pyracast.weather_centres.damaged_runs import empty_damaged_run
 from pyracast.weather_centres.models import CentreRun
 from pyracast.weather_centres.runs import (
     ROADS,
@@ -45,7 +46,7 @@ from pyracast.weather_centres.runs import (
     morning_run,
     weathernext_runs,
 )
-from pyracast.weather_centres.values import digest, packed, unpacked
+from pyracast.weather_centres.values import ValuesError, digest, packed, unpacked
 from tests.support.centre_weather import stored_run
 from tests.support.concurrency import committed_elsewhere, paused_in
 from tests.support.domain import make_system
@@ -499,7 +500,7 @@ def test_six_threads_decode_outside_lock_and_converge_consistently(
         fetch_barrier.wait()
         return _fetched_tuple(shared_row)
 
-    def gated_unpack(_content: bytes, _shape: Any, _scale: int) -> FloatArray:
+    def gated_unpack(_content: bytes, _shape: Any, _scale: int, *, said: str) -> FloatArray:
         unpack_barrier.wait()
         return raw
 
@@ -1067,8 +1068,12 @@ def test_same_at_every_shared_point_covers_errors_and_module_branches(
     same_sha_copy = _versioned_point_run(
         pk=192, sha256=fresh_a.sha256, values=np.full((1, 24), 7.0), deferred=False
     )
+    twice = [[POINT_WEST.latitude, POINT_WEST.longitude]] * 2
     diff_sha_equal_vals = _versioned_point_run(
-        pk=193, sha256="different-digest", values=np.full((1, 24), 7.0), deferred=False
+        pk=193, points=twice, values=np.full((2, 24), 7.0), deferred=False
+    )
+    other_numbers = _versioned_point_run(
+        pk=198, sha256="different-digest", values=np.full((1, 24), 7.0), deferred=False
     )
     disjoint_point = _versioned_point_run(
         pk=194,
@@ -1079,6 +1084,8 @@ def test_same_at_every_shared_point_covers_errors_and_module_branches(
     assert reads.same_at_every_shared_point(fresh_a, same_sha_copy) is True
     assert reads.same_at_every_shared_point(fresh_a, diff_sha_equal_vals) is True
     assert reads.same_at_every_shared_point(fresh_a, disjoint_point) is False
+    with pytest.raises(ValuesError, match="not those that were read"):
+        reads.same_at_every_shared_point(fresh_a, other_numbers)
 
     # 2. `covers` returns `False` on out-of-box `ValueError` and malformed-layout errors.
     grid = stored_run(WEST, ensemble_run(DAY), 0.5)
@@ -1231,6 +1238,7 @@ def test_same_at_every_shared_point_covers_errors_and_module_branches(
         per_unit=1,
     )
     ens_loaded.content = packed(np.full((2, 4, 3, 3), 14.0), 1)
+    ens_loaded.sha256 = digest(ens_loaded.content)
     ens_val = _at_the_plant(reads.RunValues(ens_loaded), reads.place_in_run(ens_loaded, POINT_WEST))
     assert isinstance(ens_val, np.ndarray)
     np.testing.assert_array_equal(ens_val, 14.0)
@@ -1245,6 +1253,7 @@ def test_same_at_every_shared_point_covers_errors_and_module_branches(
         per_unit=1,
     )
     met_loaded.content = packed(np.full((2, 15, 9, 9), 18.0), 1)
+    met_loaded.sha256 = digest(met_loaded.content)
     met_val = _at_the_plant(reads.RunValues(met_loaded), reads.place_in_run(met_loaded, POINT_WEST))
     assert isinstance(met_val, MetOfficeLight)
 
@@ -1279,7 +1288,7 @@ def test_same_at_every_shared_point_covers_errors_and_module_branches(
         ("bad", 35.0),
     ]
     qs_chosen: MagicMock = MagicMock(spec=QuerySet)
-    qs_chosen.filter.return_value.iterator.return_value = [chosen_two]
+    qs_chosen.filter.return_value.iterator.return_value = [already_warm, chosen_two]
     with (
         patch.object(Region.objects, "active", return_value=fake_regions),
         patch.object(centre_weather, "versioned_runs", return_value=qs_chosen),
@@ -1388,9 +1397,11 @@ def test_pg_same_pk_same_sha_content_and_layout_mutations_invalidate_cache() -> 
         read_source(Source.WEATHERNEXT, NORTH, DAY, DAY, known_at=NOW).by_day[DAY], 80.0
     )
 
-    # 1. Same-PK, same-SHA `content` mutation updates values and invalidates corrupt replacement.
+    # 1. Same-PK, same-SHA `content` mutation is damage; with its own SHA it updates the values.
     replaced = packed(np.vstack([np.full((1, 24), 55.0), np.full((1, 24), 95.0)]), 1)
     CentreRun.objects.filter(pk=row.pk).update(content=replaced)
+    assert not read_source(Source.WEATHERNEXT, WEST, DAY, DAY, known_at=NOW).runs
+    CentreRun.objects.filter(pk=row.pk).update(sha256=digest(replaced))
     np.testing.assert_array_equal(
         read_source(Source.WEATHERNEXT, WEST, DAY, DAY, known_at=NOW).by_day[DAY], 55.0
     )
@@ -1508,7 +1519,7 @@ def test_pg_atomic_rollback_never_leaks_uncommitted_runs_into_process_caches() -
 
     with transaction.atomic():
         uncommitted = packed(np.full((1, 24), 99.0), 1)
-        CentreRun.objects.filter(pk=row.pk).update(content=uncommitted)
+        CentreRun.objects.filter(pk=row.pk).update(content=uncommitted, sha256=digest(uncommitted))
         reading = read_source(Source.WEATHERNEXT, WEST, DAY, DAY, known_at=NOW)
         np.testing.assert_array_equal(reading.by_day[DAY], 99.0)
         assert len(reads._point_cache) == 0
@@ -1586,6 +1597,24 @@ def test_pg_cross_tenant_coordinates_and_grid_boundary_plants_share_only_map_dat
     np.testing.assert_array_equal(w_west_two.weathernext[DAY], 35.0)
     np.testing.assert_array_equal(w_east.weathernext[DAY], 35.0)
     np.testing.assert_array_equal(w_north.weathernext[DAY], 55.0)
+
+
+@pytest.mark.django_db
+def test_pg_an_emptied_target_run_counts_as_one_that_never_came() -> None:
+    dawn_spec, evening_spec = weathernext_runs(DAY)
+    evening = _store_db_run(stored_run(WEST, evening_spec, 0.5), np.full((1, 24), 28.0))
+    dawn = _store_db_run(stored_run(WEST, dawn_spec, 0.5), np.full((1, 24), 64.0))
+    CentreRun.objects.filter(pk=dawn.pk).update(content=b"damaged")
+    empty_damaged_run(dawn.pk)
+    missing: set[date] = set()
+
+    chosen = reads.runs_by_day(
+        Source.WEATHERNEXT, DAY, DAY, NOW, place=POINT_WEST, missing=missing
+    )[DAY]
+    again = reads.refresh_point_target(Source.WEATHERNEXT, DAY, NOW, POINT_WEST, missing=missing)
+
+    assert chosen == again == evening
+    assert missing == set()
 
 
 @pytest.mark.django_db(transaction=True)
@@ -1928,7 +1957,7 @@ def test_pg_refresh_from_db_adding_state_and_manual_autocommit_isolation() -> No
         assert not connection.in_atomic_block
         assert not connection.get_autocommit()
         uncommitted = packed(np.full((1, 24), 99.0), 1)
-        CentreRun.objects.filter(pk=row.pk).update(content=uncommitted)
+        CentreRun.objects.filter(pk=row.pk).update(content=uncommitted, sha256=digest(uncommitted))
         own_light = read_source(Source.WEATHERNEXT, WEST, DAY, DAY, known_at=NOW).by_day[DAY]
         np.testing.assert_array_equal(own_light, 99.0)
         assert len(reads._point_cache) == 0
@@ -1999,7 +2028,9 @@ def test_pg_six_concurrent_readers_two_aliases_and_150_versions_respect_bounds(
     monkeypatch.setattr(reads, "_POINT_CACHE_MAX_RUNS", 4)
     for step in range(1, 151):
         updated_bytes = packed(np.full((1, 24), float(step)), 1)
-        CentreRun.objects.filter(pk=single.pk).update(content=updated_bytes)
+        CentreRun.objects.filter(pk=single.pk).update(
+            content=updated_bytes, sha256=digest(updated_bytes)
+        )
         light = read_source(Source.WEATHERNEXT, WEST, YESTERDAY, YESTERDAY, known_at=NOW).by_day[
             YESTERDAY
         ]

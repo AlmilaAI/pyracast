@@ -2202,6 +2202,8 @@ def _with_existing_feed(baseline: dict[str, Any], *, first_pending: int = 0) -> 
     return baseline | {"reviews": reviews}
 
 
+# Up to 300 s on a busy runner, close to the usual limit of 360 s.
+@pytest.mark.timeout(720)
 @pytest.mark.parametrize(
     "histories",
     [("connected", "owner"), ("earlier", "later"), ("north-first", "south-first")],

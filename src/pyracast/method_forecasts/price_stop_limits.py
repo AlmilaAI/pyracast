@@ -14,11 +14,13 @@ from .price_stop_inputs import (
     Prices,
     StaleSiteError,
     inputs,
+    is_market_paid,
     prices,
     reading_groups,
 )
 from .price_stop_rule import (
     LAG,
+    STARTS_ON,
     Auto,
     Bounds,
     Decision,
@@ -39,15 +41,11 @@ def term_on(data: Inputs, day: date) -> Payment | None:
     )
 
 
-def is_market_paid(term: Payment) -> bool:
-    """By the plant's own record; the public support register can only speak against it."""
-    return term.firm == Pay.MARKET and term.pay in (Pay.MARKET, Pay.UNKNOWN)
-
-
 def decision_on(
     day: date, data: Inputs, term: Payment, evidence: Evidence, mode: Mode, bounds: Bounds | None
 ) -> Decision:
-    decision = decide(evidence, term.pay, mode, bounds)
+    starts = day >= STARTS_ON and is_market_paid(term)
+    decision = decide(evidence, term.pay, mode, bounds, starts=starts)
     ac = data.ac(day)
     if decision.limit is not None and (not ac or not isfinite(ac) or ac <= 0):
         return Decision(None, "no panel-only capacity")

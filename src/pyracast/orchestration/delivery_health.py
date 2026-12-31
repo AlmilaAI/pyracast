@@ -87,6 +87,7 @@ from pyracast.method_forecasts.kept_past import (
     difference_alarm,
 )
 from pyracast.method_forecasts.models import MethodSlotJob, SlotStatus
+from pyracast.method_forecasts.overdue_first_forecasts import regions_without_their_first_forecast
 from pyracast.method_forecasts.readiness import (
     ForecastReason,
     above_power_by_region,
@@ -155,6 +156,7 @@ from pyracast.update_clock import (
     in_update_window,
     morning_of,
 )
+from pyracast.weather_centres.country_runs import OLDER_WEATHER_UNREAD, unread_for_days
 from pyracast.weather_centres.reads import (
     newest_arrived_runs,
     silent_condition,
@@ -175,6 +177,7 @@ type Scope = Literal[
     "grid",
     "weather",
     "weather_centres",
+    "older_weather",
     "plants",
     "sites",
     "deliveries",
@@ -233,6 +236,10 @@ class Window:
     def above_power(self) -> Mapping[int, ForecastReason]:
         return above_power_by_region(self.now)
 
+    @cached_property
+    def without_first_forecast(self) -> Collection[int]:
+        return regions_without_their_first_forecast(self.now)
+
 
 class Told(StrEnum):
     """What the operator's mail tells of a fault; every fault stands in the console."""
@@ -263,6 +270,7 @@ TABLES: Mapping[Scope, Callable[[], QuerySet[Any]]] = {
     "weather": current_point_feeds,
     # The forecast can do without any one of them, so nothing else says that one fell silent.
     "weather_centres": lambda: newest_arrived_runs(watched_sources(sources_of(PRESENT_VERSION))),
+    "older_weather": ServiceCursor.objects.all,
     "plants": lambda: Region.objects.active().filter(status=RegionStatus.APPROVED),
     # Steps also wait at plants not approved yet; the other plant checks read approved ones.
     "sites": Region.objects.active,
@@ -531,6 +539,13 @@ CHECKS: tuple[Check, ...] = (
         told=Told.BOTH_ENDS,
     ),
     Check(
+        "first_forecast_missing",
+        "plants",
+        lambda window: _regions(window.without_first_forecast),
+        customers_only=True,
+        told=Told.BOTH_ENDS,
+    ),
+    Check(
         PAST_DIFFERENCE,
         "forecast_past",
         lambda window: difference_alarm(window.now),
@@ -620,6 +635,12 @@ CHECKS: tuple[Check, ...] = (
         "weather_centre_silent",
         "weather_centres",
         lambda window: silent_condition(window.now, watched_sources(sources_of(PRESENT_VERSION))),
+        told=Told.BOTH_ENDS,
+    ),
+    Check(
+        OLDER_WEATHER_UNREAD,
+        "older_weather",
+        lambda window: unread_for_days(window.now),
         told=Told.BOTH_ENDS,
     ),
     Check(
@@ -917,6 +938,7 @@ _PLATFORM_SCOPES: frozenset[Scope] = frozenset(
         "outreach_refusals",
         "weather",
         "weather_centres",
+        "older_weather",
         "grid",
         "official_schedules",
         "market_incidents",

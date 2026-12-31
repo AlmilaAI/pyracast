@@ -875,6 +875,13 @@ def meter_window_end(slot: datetime, zone: str, *, has_meter_cutoff: bool) -> da
     return start if has_meter_cutoff else end
 
 
+def ended_since_the_morning(slot: datetime, zone: str, day: date) -> date | None:
+    """Of the days that teach a forecast of `day`, the last one, where it ended after the morning
+    of the round and the ordinary window therefore leaves it out."""
+    last = last_meter_day(slot, zone, day)
+    return last if last >= slot_day(morning_reference(slot), zone) else None
+
+
 def meter_window(
     site: WeatherSite,
     meter_known_by: datetime | None,
@@ -1212,7 +1219,9 @@ def _meter_history(
             *local_day_bounds(read_through, site.plant.timezone),
             meter_policy,
         )
-        if read_through is not None and snapshot_ids is None
+        if read_through is not None
+        and snapshot_ids is None
+        and days == (read_through + timedelta(days=1),)
         else None,
     )
 
@@ -1335,8 +1344,10 @@ def _prepare_base(
         window = replace(window, end=min(window.end, max_meter_end))
     target_days = options.get("target_days")
     days = horizons(slot, site.plant.timezone) if target_days is None else target_days
-    if read_through is not None and days != (read_through + timedelta(days=1),):
-        raise ValueError("Yesterday's readings teach the forecast of one day alone.")
+    if read_through is not None and (
+        len(days) != 1 or not 1 <= (days[0] - read_through).days <= METER_LAG_DAYS
+    ):
+        raise ValueError("The newest day that is read is chosen for one target day alone.")
     incident_revision_ids = options.get("incident_revision_ids")
     outages = (
         _outages_read(site, window, days)

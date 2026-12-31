@@ -6,7 +6,7 @@ from unittest.mock import MagicMock
 import numpy as np
 import psycopg
 import pytest
-from django.db import IntegrityError, connection, transaction
+from django.db import IntegrityError, OperationalError, connection, transaction
 from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 from django.utils import timezone
@@ -20,6 +20,7 @@ from pyracast.openmeteo.client import OpenMeteoError
 from pyracast.openmeteo.public_store.child import NOT_READY
 from pyracast.openmeteo.series import Point
 from pyracast.weather_centres import collection, point_history, reads
+from pyracast.weather_centres.damaged_runs import empty_damaged_run
 from pyracast.weather_centres.models import CentreRun
 from pyracast.weather_centres.reading import content
 from pyracast.weather_centres.reading.child import MOST_ICON_SECONDS, MOST_SECONDS, ReadRun
@@ -527,6 +528,146 @@ def test_gap_is_kept_only_when_no_road_will_have_the_run(
     assert [row.gap for row in CentreRun.objects.all()] == ([] if gap is None else [gap])
 
 
+@pytest.fixture
+def gap(
+    at: Callable[[datetime], None],
+    roads: Callable[..., Roads],
+    monkeypatch: pytest.MonkeyPatch,
+) -> CentreRun:
+    """Of the evening run, two days after its start."""
+    run = ensemble_run(DAY)
+    live_point_feed(38.81, 29.94, "Europe/Istanbul", MORNING)
+    monkeypatch.setattr(collection, "_wanted", lambda *_: iter([run]))
+    monkeypatch.setattr(collection, "past_work", lambda *_, **__: iter(()))
+    monkeypatch.setattr(collection, "HISTORY_DAYS", 40)
+    at(run.starts_at + GAP_AFTER)
+    roads(**dict.fromkeys(("azure", "google", "aws"), "invalid_provider_schema"))
+    deliver(run)
+    return CentreRun.objects.get(gap="unreadable")
+
+
+@pytest.mark.parametrize("error", [NOT_READY, "provider_request_failed"])
+def test_a_gap_is_asked_about_again_whenever_the_run_has_twice_its_age(
+    at: Callable[[datetime], None],
+    roads: Callable[..., Roads],
+    monkeypatch: pytest.MonkeyPatch,
+    gap: CentreRun,
+    error: str,
+) -> None:
+    run = ensemble_run(DAY)
+    roads(azure=error, google=error, aws=error)
+    days = []
+    for age in range(2, 40):
+        now = run.starts_at + timedelta(days=age)
+        at(now)
+        if collection.next_run(now) == run:
+            days.append(age)
+        deliver(run)
+        assert collection.next_run(now + timedelta(hours=2)) is None
+
+    assert days == [4, 8, 16, 32]
+    assert list(CentreRun.objects.values_list("pk", "read_at")) == [(gap.pk, gap.read_at)]
+    now = run.starts_at + timedelta(days=64)
+    live = ensemble_run(now.date() + timedelta(days=1))
+    monkeypatch.setattr(collection, "_wanted", lambda *_: iter([run, live]))
+    monkeypatch.setattr(collection, "HISTORY_DAYS", 70)
+    assert runs_from(now) == [live, run]
+
+
+@pytest.mark.parametrize("late", [False, True])
+def test_a_gap_is_filled_by_a_file_that_was_there_in_time(
+    at: Callable[[datetime], None], roads: Callable[..., Roads], gap: CentreRun, late: bool
+) -> None:
+    run = ensemble_run(DAY)
+    now = run.starts_at + timedelta(days=4)
+    at(now)
+    found = answer(run, before_look=(-1 if late else 1) * MINUTE)
+    roads(azure=NOT_READY, google=found)
+
+    deliver(run)
+
+    assert collection.next_run(now + timedelta(hours=2)) is None
+    row = CentreRun.objects.get()
+    if late:
+        assert row == gap
+        return
+    assert (row.gap, row.part, row.road, row.read_at) == ("", 0, "google", now)
+    assert row.content == found.content
+    assert collection.next_run(run.starts_at + timedelta(days=8)) is None
+
+
+@pytest.mark.parametrize("missing", [False, True])
+@pytest.mark.parametrize("light", [(100, 200), (100, 300)], ids=["same", "other"])
+def test_a_damaged_run_is_filled_with_the_same_numbers_only(
+    at: Callable[[datetime], None],
+    roads: Callable[..., Roads],
+    monkeypatch: pytest.MonkeyPatch,
+    pyracast_logs: pytest.LogCaptureFixture,
+    light: tuple[int, int],
+    missing: bool,
+) -> None:
+    run = ensemble_run(DAY)
+    live_point_feed(38.81, 29.94, "Europe/Istanbul", MORNING)
+    monkeypatch.setattr(collection, "_wanted", lambda *_: iter([run]))
+    monkeypatch.setattr(collection, "past_work", lambda *_, **__: iter(()))
+    now = run.starts_at + GAP_AFTER
+    at(now)
+    roads(azure=answer(run))
+    deliver(run)
+    row = CentreRun.objects.get()
+    assert collection.next_run(now) is None
+    CentreRun.objects.filter(pk=row.pk).update(content=packed(np.array([1.0, 2.0]), 16))
+
+    empty_damaged_run(row.pk)
+    empty_damaged_run(row.pk)
+
+    assert pyracast_logs.text.count("centre_run_damaged") == 1
+    assert collection.next_run(now) == run
+    if missing:
+        roads(**dict.fromkeys(("azure", "google", "aws"), "invalid_provider_schema"))
+        deliver(run)
+        assert collection.next_run(now) is None
+        assert CentreRun.objects.get(gap="unreadable").part == 0
+        now = run.starts_at + 2 * GAP_AFTER
+        at(now)
+    again = answer(run, light)
+    roads(google=again, azure=NOT_READY)
+    deliver(run)
+
+    assert collection.next_run(now) is None
+    named, *beside = CentreRun.objects.order_by("pk")
+    assert (named.pk, named.sha256, named.road) == (row.pk, row.sha256, row.road)
+    if light == (100, 200):
+        assert (named.content, named.part, named.read_at) == (row.content, 0, row.read_at)
+        assert not beside
+    else:
+        assert named.content == b""
+        assert [(new.content, new.part, new.gap) for new in beside] == [(again.content, 0, "")]
+
+
+def test_a_full_disk_leaves_the_gap_and_the_run_is_asked_for_again(
+    at: Callable[[datetime], None],
+    roads: Callable[..., Roads],
+    monkeypatch: pytest.MonkeyPatch,
+    gap: CentreRun,
+) -> None:
+    run = ensemble_run(DAY)
+    roads(azure=answer(run))
+    at(run.starts_at + timedelta(days=4))
+    full = MagicMock(side_effect=OperationalError("No space left on device"))
+    with monkeypatch.context() as disk:
+        disk.setattr(CentreRun.objects, "bulk_create", full)
+        with pytest.raises(OperationalError):
+            deliver(run)
+    assert CentreRun.objects.get() == gap
+
+    later = run.starts_at + timedelta(days=8)
+    at(later)
+    assert collection.next_run(later) == run
+    deliver(run)
+    assert CentreRun.objects.get().gap == ""
+
+
 @pytest.mark.parametrize("days", [0, 200])
 @pytest.mark.usefixtures("feed")
 def test_run_that_came_after_the_last_look_is_kept_with_its_true_time(
@@ -580,6 +721,23 @@ def test_message_that_waited_into_the_quiet_minutes_reads_nothing(
     deliver(run)
 
     assert asked.asked == []
+
+
+@pytest.mark.parametrize("damaged", [False, True])
+@pytest.mark.usefixtures("feed")
+def test_last_minutes_go_to_other_runs_only_while_the_run_of_the_morning_is_whole(
+    at: Callable[[datetime], None], roads: Callable[..., Roads], damaged: bool
+) -> None:
+    keep(morning_run(DAY))
+    if damaged:
+        CentreRun.objects.update(content=b"damaged")
+        empty_damaged_run(CentreRun.objects.get().pk)
+    asked = roads(azure=answer(ensemble_run(DAY)))
+    at(MORNING)
+
+    deliver(ensemble_run(DAY))
+
+    assert bool(asked.asked) is not damaged
 
 
 @pytest.mark.usefixtures("feed")

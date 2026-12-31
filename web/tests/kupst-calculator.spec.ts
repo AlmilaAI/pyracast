@@ -845,6 +845,8 @@ test.describe("a phone", () => {
             await send("touchStart");
             for (let step = 1; step <= 8; step++)
                 await send("touchMove", step / 4, -25 * step);
+            // Chromium flings on lift unless the finger has rested for 80 ms, and scrollIntoView does not stop a fling.
+            await page.waitForTimeout(100);
             await send("touchEnd");
         }
         await expect
@@ -1559,9 +1561,7 @@ test("January price fields, ruler and pasted rows use the two delivery limits", 
     }
 });
 
-test("unlicensed plants can revise the balanced direction independently of energy", async ({
-    page,
-}) => {
+test("an unlicensed plant's SMF stops at its own ceiling", async ({ page }) => {
     await page.goto(guide.path);
     await fold(page, settings);
     const form = instrument(page);
@@ -1576,20 +1576,11 @@ test("unlicensed plants can revise the balanced direction independently of energ
     await plan.fill("");
     await ptf.fill("7000");
     await smf.fill("7000,00");
-    const direction = form.getByLabel("Sistem yönü");
-    await expect(direction).toBeVisible();
-    await direction.selectOption("balanced");
-    await expect(assumptions(page)).not.toContainText("fiyat eksik");
-    await expect(caption(page)).not.toContainText("Fiyat eksik");
-    await plan.fill("8");
-    await expect(form).not.toContainText("PTF ve SMF'yi girin");
-    await expect(direction).toHaveValue("balanced");
-    await expect(result(page)).not.toHaveText("—");
-    await direction.selectOption("surplus");
-    await expect(result(page)).toHaveText("—");
     await expect(smf).toHaveAccessibleDescription(/SMF için 0 ile 6\.000/);
-    await ptf.fill("7001");
-    await expect(direction).toHaveCount(0);
+    await expect(form.getByLabel("Sistem yönü")).toHaveCount(0);
+    await smf.fill("6000");
+    await plan.fill("8");
+    await expect(result(page)).not.toHaveText("—");
 });
 
 test("a rejected price does not hide the published day or the other price error", async ({

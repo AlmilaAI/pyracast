@@ -46,7 +46,7 @@ from pyracast.regions.models import LocationChangeStatus, RegionLocationChangeRe
 from pyracast.solar import sun_degrees
 
 from .clock_evidence import ClockMask, Sun, clock_mask
-from .price_stop_rule import HIGHEST_LIMIT, Bounds, Pay, Reading
+from .price_stop_rule import HIGHEST_LIMIT, STARTS_ON, Bounds, Pay, Reading
 from .price_support import Support, match_support
 
 DAY = timedelta(days=1)
@@ -143,6 +143,24 @@ class Payment:
     public: Support | None
 
 
+def is_market_paid(term: Payment) -> bool:
+    """By the plant's own record; the public support register can only speak against it."""
+    return term.firm == Pay.MARKET and term.pay in (Pay.MARKET, Pay.UNKNOWN)
+
+
+def _starts_over(before: Payment, after: Payment) -> bool:
+    """Whether what the plant did under the pay before says nothing under the next one."""
+    # Past stops rest on histories that began anew with every scheme.
+    if after.effective >= STARTS_ON and is_market_paid(before) and is_market_paid(after):
+        return False
+    return (before.pay, before.firm, before.scheme, before.public and before.public.pay) != (
+        after.pay,
+        after.firm,
+        after.scheme,
+        after.public and after.public.pay,
+    )
+
+
 def _payment(rows: Sequence[RegimeRow], spells: tuple[Support, ...] | None, day: date) -> Payment:
     row = in_force(rows, day)
     market = paid_market_price(rows, day)
@@ -177,21 +195,11 @@ def payments(
         r.scheme_ends_on + DAY for r in rows if r.scheme_ends_on and r.scheme_ends_on < date.max
     )
     boundaries.update(d for s in spells or () for d in (s.start, s.until))
-    result = []
-    previous = None
-    since = first
+    result: list[Payment] = []
     dates = sorted({first, *(d for d in boundaries if d > first)})
     for i, day in enumerate(dates):
         point = _payment(rows, spells, day)
-        public = point.public
-        key = (
-            point.pay,
-            point.firm,
-            point.scheme,
-            public.pay if public else None,
-        )
-        if key != previous:
-            since, previous = day, key
+        since = day if not result or _starts_over(result[-1], point) else result[-1].start
         until = dates[i + 1] if i + 1 < len(dates) else None
         result.append(replace(point, start=since, until=until))
     return tuple(result)

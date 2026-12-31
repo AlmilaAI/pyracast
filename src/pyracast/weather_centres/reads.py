@@ -42,6 +42,7 @@ from pyracast.openmeteo.client import OpenMeteoError
 from pyracast.openmeteo.public_store.child import NOT_READY
 from pyracast.openmeteo.series import HOUR, Model, Point, Variable, stamp
 
+from .damaged_runs import EMPTIED
 from .models import CentreRun, CentreRunState, CountryRun
 from .runs import (
     CENTRE_SOURCES,
@@ -166,6 +167,7 @@ def runs_by_day(
     )
     history = Q(day__lt=last) & CAME_IN_TIME & ~_AFTER_MORNING
     held = versioned_runs().filter(
+        ~EMPTIED,
         target | history,
         source=source,
         day__range=(first, last),
@@ -1063,6 +1065,7 @@ def _values(run: CentreRun) -> Values:
             bytes(resolved.content or b""),
             resolved.layout["shape"],
             resolved.layout["per_unit"],
+            said=resolved.sha256,
         )
 
 
@@ -1128,7 +1131,7 @@ def _decode_loaded_point(
     first_index, shape, scale = prepared
     try:
         with np.errstate(divide="ignore", invalid="ignore", over="ignore"):
-            values = unpacked(bytes(content or b""), shape, scale)
+            values = unpacked(bytes(content or b""), shape, scale, said=run.sha256)
     except LookupError, TypeError, ValueError, ArithmeticError:
         logger.warning("invalid_centre_values run=%s", run.pk)
         return _PointOutcome.UNREADABLE
@@ -1222,6 +1225,7 @@ def refresh_point_target(
     candidates = (
         versioned_runs()
         .filter(
+            ~EMPTIED,
             target,
             source=source,
             day=last,

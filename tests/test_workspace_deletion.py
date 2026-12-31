@@ -36,6 +36,7 @@ from pyracast.accounts.trial_roles import TrialRolesChange, change_workspace_tri
 from pyracast.background.failures import ItemsFailedError
 from pyracast.deletion_record import Counted, Deleted, deletion_of, deletion_records
 from pyracast.errors import ConflictError, DomainError, ErrorCode, ForbiddenError
+from pyracast.method_forecasts.runtime import lock_plant_for_forecast
 from pyracast.outreach.call_records import CallRecordChange, change_workspace_call_record
 from pyracast.outreach.models import Offer, OfferState, WorkspaceCallRecord
 from pyracast.outreach.offer_operations import OfferAnswer
@@ -526,6 +527,20 @@ def test_an_empty_workspace_goes_the_same_way(monkeypatch: pytest.MonkeyPatch) -
     assert not Tenant.objects.filter(pk=empty.pk).exists()
     (entry,) = deletion_records()
     assert deletion_of(entry).asked_by == "The owner"
+
+
+def test_a_workspace_gone_for_good_has_no_plant_left_to_lock(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    system, plant = make_plant(monkeypatch)
+    clock = Clock(monkeypatch)
+    ids = system.tenant.pk, plant.region_id, plant.pk
+    delete_workspace(operator_of(system), system.tenant.pk)
+    clock.at = NOW + RETENTION
+    purge_all(clock.at)
+
+    with transaction.atomic():
+        assert lock_plant_for_forecast(*ids) is None
 
 
 def test_a_purge_that_breaks_goes_on_with_one_record(monkeypatch: pytest.MonkeyPatch) -> None:

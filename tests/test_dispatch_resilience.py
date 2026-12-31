@@ -12,6 +12,7 @@ from dramatiq.brokers.stub import StubBroker
 from pyracast.background.failures import ItemsFailedError, PhaseOutcome
 from pyracast.metering import scheduler as meter_scheduler
 from pyracast.metering.models import EpiasSourceKind, MeterCollection
+from pyracast.method_forecasts import past_schedule
 from pyracast.orchestration import dispatcher as command
 from pyracast.orchestration.kinds import register_actors
 from pyracast.retention import Retention
@@ -235,6 +236,50 @@ def test_phase_records_duration_and_published_count(
     assert finished[-2]["duration_ms"] >= 0
     assert finished[-2]["published"] == 1
     assert finished[-2]["error"] == ""
+
+
+@pytest.mark.parametrize(
+    ("failing", "part"),
+    [
+        ("dispatch_forward_forecast_updates", "forward_updates"),
+        ("wake", "kept_pasts"),
+        ("dispatch_background", "work"),
+    ],
+)
+def test_a_lasting_fault_of_other_background_work_does_not_stop_the_weather(
+    monkeypatch: pytest.MonkeyPatch,
+    isolated_monitoring: MagicMock,
+    pyracast_logs: pytest.LogCaptureFixture,
+    failing: str,
+    part: str,
+) -> None:
+    mock_runtime(monkeypatch)
+    for name in ("dispatch_notifications", "dispatch_epias"):
+        monkeypatch.setattr(command, name, MagicMock(return_value=0))
+    monkeypatch.setattr(command, "RETENTION", ())
+    monkeypatch.setattr(command, "purge_bin", MagicMock())
+    monkeypatch.setattr(command, "warn_before_purge", MagicMock())
+    work = {
+        "dispatch_forward_forecast_updates": MagicMock(return_value=1),
+        "dispatch_background": MagicMock(return_value=2),
+        "dispatch_centre_run": MagicMock(return_value=0),
+        "dispatch_country_run": MagicMock(return_value=4),
+    }
+    for name, step in work.items():
+        monkeypatch.setattr(command, name, step)
+    work["wake"] = MagicMock()
+    monkeypatch.setattr(past_schedule, "wake", work["wake"])
+    work[failing].side_effect = RuntimeError("private detail")
+    published = 7 - (work[failing].return_value if failing != "wake" else 0)
+
+    with pytest.raises(CommandError, match="background"):
+        call_command("dispatch")
+
+    assert {name for name, step in work.items() if step.call_count != 1} == set()
+    assert recorded_phases(isolated_monitoring)["background"][:2] == ("RuntimeError", published)
+    told = [record.msg for record in pyracast_logs.records if isinstance(record.msg, dict)]
+    assert [line["part"] for line in told if line["event"] == "background_part_failed"] == [part]
+    assert "private detail" not in pyracast_logs.text
 
 
 def test_a_retention_sweep_runs_beside_retention_steps_whose_items_failed(

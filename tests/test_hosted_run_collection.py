@@ -1366,7 +1366,7 @@ def test_public_store_dispatch_and_availability_without_history(
     assert held_named_runs([(model, run.starts_at)], [point], now) == {
         (model, run.starts_at): {point: row.pk}
     }
-    assert collection.next_run(now, past_only=True) is None
+    assert all(due.live for due in collection._due_runs_with_mode(now))
     assert list(WeatherFeed.objects.values_list("status", flat=True)) == (
         ["stopped"] if stopped else []
     )

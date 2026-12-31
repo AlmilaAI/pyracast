@@ -143,7 +143,7 @@ def test_a_plant_scheduling_failure_keeps_ready_jobs_publishable(
     def unavailable(*args: object) -> None:
         raise RuntimeError("Scheduling was interrupted")
 
-    monkeypatch.setattr(slots, "update_start", unavailable)
+    monkeypatch.setattr(slots, "began_at", unavailable)
     monkeypatch.setitem(connections["default"].settings_dict, "CONN_MAX_AGE", 0)
     connections["default"].close()
     broker, dispatch = method_phase()

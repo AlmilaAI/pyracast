@@ -1329,6 +1329,7 @@ def test_delivery_health_counts_match_listed_across_all_checks_and_boundaries(
     platform_scopes = {
         "weather",
         "weather_centres",
+        "older_weather",
         "grid",
         "official_schedules",
         "market_incidents",

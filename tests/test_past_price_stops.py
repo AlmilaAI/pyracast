@@ -62,7 +62,7 @@ def clock(monkeypatch: pytest.MonkeyPatch, settings: LazySettings) -> Clock:
     settings.PYRACAST_PRICE_STOP_PAST = "all"
     monkeypatch.setattr(price_stop_past, "_settled", {})
     monkeypatch.setattr(price_stop_past, "_failed", Deferrals(BACK_OFF))
-    monkeypatch.setattr(price_stop_runtime, "_settled", {})
+    monkeypatch.setattr(price_stop_runtime, "_tried", {})
     return lambda moment: monkeypatch.setattr(timezone, "now", lambda: moment)
 
 

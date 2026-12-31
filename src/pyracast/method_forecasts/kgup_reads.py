@@ -300,6 +300,8 @@ def kgup_forecast_days(
         if day not in standing:
             days[day] = KgupDay(day, "recalculated" if recalc else "missing", recalc)
             continue
+        # Business rule: this figure is compared with the plan, so it holds only what was known when
+        # the plan was due. Prices, outages and stops that came later never change it.
         limit = min(now, plan_submission_deadline(day) - datetime.resolution)
         days[day] = _issued_day(
             plant,

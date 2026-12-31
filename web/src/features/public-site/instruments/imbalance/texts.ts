@@ -36,7 +36,7 @@ export function noticesOf(view: View) {
         hiddenProblem && "“Değiştir” bölümündeki hatalı değeri düzeltin.",
         seller &&
             needsDirection &&
-            "PTF ve SMF eşit. “Değiştir” bölümünde sistem yönünü seçin.",
+            "Bu fiyatlardan sistem yönü anlaşılmaz. “Değiştir” bölümünde seçin.",
         !priced &&
             !hiddenProblem &&
             !needsDirection &&
