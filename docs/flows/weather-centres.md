@@ -8,7 +8,7 @@ open-store IFS/AIFS/GFS runs used by [FORECAST_METHOD.md](../FORECAST_METHOD.md#
 - `src/pyracast/weather_centres/collection.py`, `reads.py`, `runs.py` (`LAST_LOOK_UTC`),
   `state.py`, `schedule.py` — collection, persistent retries/refusals and arrival cadence.
 - `src/pyracast/weather_centres/reading/`, `src/pyracast/weather_centres/reading/roads.py` —
-  isolated, resource-limited decoders and road routing.
+  decoders and road routing.
 - `src/pyracast/weather_centres/point_history.py` — new-point cloud/WeatherNext history.
 - `src/pyracast/method_forecasts/centre_weather.py` — forecast selection and replay pinning.
 
@@ -20,16 +20,15 @@ open-store IFS/AIFS/GFS runs used by [FORECAST_METHOD.md](../FORECAST_METHOD.md#
    even on the free route.
 2. **Collection and decoding:** lost messages leave runs eligible; `state.py` persists retries,
    road waits and per-point refusals. `schedule.py` learns cadence from recent arrivals per
-   source and cycle; during the morning email window only runs needed by the daily mail start,
-   reserving time for missing midnight Met Office runs. Live runs precede history. Each decoder
-   runs in an isolated lowest-priority subprocess with time and memory limits.
+   source and cycle; during the morning email window only runs needed by the daily mail start. Live runs precede history. Each decoder
+   runs in a lowest-priority subprocess with time and memory limits.
 3. **Storage and pinning:** runs belong to the day after `LAST_LOOK_UTC`. Cloud layers and
    WeatherNext append immutable parts for new points; `centre_weather.py` selects the newest
    eligible run and pins the lowest-numbered usable part for replay. Live open-store IFS/AIFS
    and GFS runs store into [hosted weather](hosted-weather.md).
 4. **New locations (`point_history.py`):** a new location's retrospective past waits until
-   cloud/WeatherNext history has values or recorded gaps and hosted history completes (with a
-   bounded grace fallback so stalled archives never block pasts forever).
+   cloud/WeatherNext history has values or recorded gaps and hosted history completes (a stalled
+   archive blocks no past for ever).
 
 ## Must hold
 
@@ -48,6 +47,8 @@ open-store IFS/AIFS/GFS runs used by [FORECAST_METHOD.md](../FORECAST_METHOD.md#
   before tomorrow; 00 UTC reads tomorrow first and renews today only at points supplied by
   public files; 12 UTC reads day+2 first for correction history. Re-checking refused points
   downloads only changed strong object tags; repeated refusals settle a gap across restarts.
+- **Gaps:** a whole ensemble, Met Office or WeatherNext run without values is asked for again
+  each time its age doubles; only values published in time replace the gap.
 - **Silence monitoring (`weather_centre_silent`):** watches from `WATCH_FROM`, alerting once
   per source at the earlier of decision deadline or learned delay bound
   ([fault-mails.md](fault-mails.md)). Only DWD establishes ICON timing (hosted ICON may clear

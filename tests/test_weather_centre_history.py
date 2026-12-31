@@ -234,6 +234,39 @@ def test_a_late_run_is_a_gap_and_uses_the_evening_box_while_other_sources_finish
     assert row.starts_at == EVENING.starts_at
 
 
+def test_an_unreadable_run_fills_its_gap_once_it_can_be_read(
+    store: Store, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(point_history, "HISTORY_DAYS", 5)
+    approve(A)
+    store.gaps[DAWN] = "invalid_provider_schema"
+    deliver(DAWN)
+    gap = CentreRun.objects.get()
+    assert gap.gap == "unreadable"
+    store.gaps.clear()
+    twice = DAWN.starts_at + 2 * (NOW - DAWN.starts_at)
+    now = twice + HOUR
+    assert DAWN not in _due(twice - 2 * HOUR)
+    assert DAWN in _due(now)
+    # A new plant does not wait for it.
+    assert not {DAWN} & {
+        run for run, _ in point_history.past_work(now, {A, B}, point_history.point_coverage(now))
+    }
+
+    monkeypatch.setattr(timezone, "now", lambda: now)
+    deliver(DAWN)
+
+    assert store.asked[DAWN] == 2
+    assert not CentreRun.objects.filter(pk=gap.pk).exists()
+    row = CentreRun.objects.get(starts_at=DAWN.starts_at)
+    assert (row.gap, row.part, row.layout["points"]) == ("", 0, [list(A)])
+    assert DAWN not in _due(now + 90 * ONE_DAY)
+    approve(B)
+    deliver(DAWN)
+    reading = read_source(Source.WEATHERNEXT, Site(*B, 0), DAY, DAY, known_at=now)
+    assert reading.by_day[DAY].tolist() == [239] * 24
+
+
 def _archive_of_two_days(monkeypatch: pytest.MonkeyPatch) -> tuple[Run, datetime]:
     """The last run before the live ones; the archive is that and the one before."""
     day, now = date(2026, 8, 28), datetime(2026, 8, 28, 12, tzinfo=UTC)
