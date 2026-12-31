@@ -20,7 +20,7 @@ from pyracast.accounts.authorization import Member as WorkspaceMember
 from pyracast.forecast_method.contract import DayForecast
 from pyracast.incidents.operations import save_incident
 from pyracast.local_time import local_day_bounds
-from pyracast.method_forecasts import issue, kept_past, past_schedule
+from pyracast.method_forecasts import calculation, issue, kept_past, past_schedule
 from pyracast.method_forecasts.forecast_update_reconcile import reconcile_forecast_updates
 from pyracast.method_forecasts.forecast_update_runtime import deliver_forecast_update
 from pyracast.method_forecasts.forecast_update_scope import recorded_meter_window_end
@@ -43,6 +43,7 @@ from pyracast.plants.models import (
     wake_forecast_updates,
 )
 from pyracast.shared_correction.centre_light import CentreWeather
+from pyracast.shared_correction.centre_version import CENTRE_VERSIONS, OPEN_BLEND_V7
 from pyracast.weather_centres.models import CentreRun
 from pyracast.weather_centres.runs import (
     Run,
@@ -686,6 +687,32 @@ def test_the_comparison_says_what_an_ordinary_round_would_have_said_with_yesterd
         (files[0].available_at, 12),
         (files[2].available_at, 24),
     ]
+
+
+@pytest.mark.parametrize("knew", [False, True])
+def test_the_comparison_keeps_to_the_fit_of_the_round(
+    plant: Plant, monkeypatch: pytest.MonkeyPatch, *, knew: bool
+) -> None:
+    """Else what a later fit changes would count as learnt from yesterday."""
+    monkeypatch.setattr(timezone, "now", lambda: REFERENCE - HOUR)
+    _file(plant, share=0.6)
+    version = CENTRE_VERSIONS[OPEN_BLEND_V7]
+    earlier = tuple(fit for fit in version.fits if fit.second is None)
+    with monkeypatch.context() as before:
+        held = {**CENTRE_VERSIONS, OPEN_BLEND_V7: replace(version, fits=earlier)}
+        before.setattr(calculation, "CENTRE_VERSIONS", held)
+        knowing = _first_round(plant, monkeypatch)
+        ordinary = _without_the_switch(plant, monkeypatch)
+        if knew:
+            _again(plant, monkeypatch)
+    assert ordinary.inputs["calculation"]["fit"] != version.fit_on(TODAY).digests
+    monkeypatch.setattr(timezone, "now", lambda: FIRST_ROUND + DAY)
+
+    (line,), _, well = _compared()
+
+    assert (line["knew_yesterday"], well) == (knew, True)
+    assert [hour["ordinary_mw"] for hour in line["hours"]] == _powers(ordinary)
+    assert [hour["knowing_mw"] for hour in line["hours"]] == _powers(knowing)
 
 
 def test_the_comparison_fails_without_the_ordinary_forecast(

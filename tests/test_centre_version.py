@@ -1,6 +1,6 @@
 import io
 import json
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from dataclasses import replace
 from datetime import date
 from hashlib import sha256
@@ -647,6 +647,30 @@ def test_optional_centre_without_a_level_issues_the_original_blend_with_stages(
     assert partial.hours == result.hours
     assert partial.stages is None
     assert partial.stages_error is error
+
+
+def test_no_road_asks_a_fit_about_a_day_that_taught_it() -> None:
+    """Whatever an issue recorded: the reading of that day would answer for itself."""
+    inputs = invented_plant((TOMORROW,), 20)
+    empty = CentreWeather({}, {}, {})
+    members = DayMembers(tuple(Member), tuple(Member))
+    record = BaseRecord(replace(inputs, runs=()))
+    at_issue = DayAtIssue(inputs.slot_at, inputs.runs, empty, None, needs_a_run=False)
+
+    def answers(learnt_until: date) -> Iterator[Callable[[], object]]:
+        fit = replace(CENTRE_VERSIONS[OPEN_BLEND_V7].fits[0], learnt_until=learnt_until)
+        past = prepare_day_past(OPEN_BLEND_V7, record, empty, TOMORROW, members)
+        yield lambda: centre_forecast(
+            OPEN_BLEND_V7, BaseRecord(inputs), empty, TOMORROW, fit=fit, needs_a_run=False
+        )
+        yield lambda: prepare_day_past(OPEN_BLEND_V7, record, empty, TOMORROW, members, fit=fit)
+        yield lambda: apply_day(replace(past, fit=fit), at_issue, inputs.plant)
+
+    for answer in answers(TOMORROW - DAY):
+        answer()
+    for answer in answers(TOMORROW):
+        with pytest.raises(WithheldError, match="learnt_that_day"):
+            answer()
 
 
 def test_only_the_full_record_can_supply_missing_levels() -> None:

@@ -36,7 +36,7 @@ from .hourly_inputs import WEATHER_MODELS
 from .last_days import LastDays
 from .old_readings import OldReadings
 from .repaired_base import BasePast, RepairedBase, YearBase
-from .second_learner import SECOND_SHARE, OwnWeeks, second_forecast
+from .second_learner import SECOND, SECOND_SHARE, OwnWeeks, second_forecast
 from .version import BaseDiagnostics, day_inputs, forecast_from_base, own_misses, with_misses
 
 type Hours = npt.NDArray[np.intp]
@@ -160,9 +160,13 @@ def centre_net(fit: Fit) -> DayNet:
 
 @cache
 def centre_second(fit: Fit) -> SharedCorrection | None:
-    if fit.second is None or fit.second_sha256 is None:
+    if fit.second is None and fit.second_sha256 is None:
         return None
+    if fit.second is None or fit.second_sha256 is None:
+        raise DamagedCorrectionFileError("a name or a digest alone")
     trees = packaged_correction(fit.second, fit.second_sha256)
+    if SECOND not in trees.models:
+        raise DamagedCorrectionFileError("no second learner")
     if trees.learnt_until != fit.learnt_until:
         raise DamagedCorrectionFileError("another end of teaching")
     return trees
@@ -299,6 +303,8 @@ class _AskedDay:
         lag: int = METER_LAG_DAYS,
         asks_second: bool = True,
     ) -> None:
+        if day <= fit.learnt_until:
+            raise WithheldError("learnt_that_day")
         self._asks_second = asks_second
         self._version = version
         self._fit = fit

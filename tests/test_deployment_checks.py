@@ -17,6 +17,7 @@ from pyracast.shared_correction.centre_version import CENTRE_VERSIONS, OPEN_BLEN
 from tests.support.runtime_environment import RUNTIME_ENV
 
 ROOT = Path(__file__).resolve().parents[1]
+SERVED = CENTRE_VERSIONS[OPEN_BLEND_V7].fits[-1]
 DOMAIN = "pyracast.example"
 # The installer runs `check --deploy` in a container of the shipped image; these are the settings
 # it builds from the Compose environment and the runtime secret. The test keeps its own database,
@@ -131,13 +132,23 @@ def test_the_weather_check_allows_an_empty_key_and_refuses_a_malformed_one(
     assert deployed({"PYRACAST_OPENMETEO_API_KEY": "bad key"}) == [("hosted_weather.E001", 40)]
 
 
-@pytest.mark.parametrize("damaged", ["trees_sha256", "net_sha256", "second_sha256"])
-def test_a_release_whose_learnt_file_cannot_be_read_is_refused(
-    damaged: str, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize(
+    "changed",
+    [
+        {"trees_sha256": "0" * 64},
+        {"net_sha256": "0" * 64},
+        {"second_sha256": "0" * 64},
+        {"second": None},
+        {"second_sha256": None},
+        {"first_day": SERVED.learnt_until},
+    ],
+    ids=["trees", "net", "second", "digest alone", "file alone", "serves a day that taught it"],
+)
+def test_a_release_with_a_learnt_file_that_cannot_answer_is_refused(
+    changed: dict[str, Any], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     known = CENTRE_VERSIONS[OPEN_BLEND_V7]
     *others, last = known.fits
-    changed: dict[str, Any] = {damaged: "0" * 64}
     fits = (*others, replace(last, **changed))
     monkeypatch.setattr(checks, "CENTRE_VERSIONS", {OPEN_BLEND_V7: replace(known, fits=fits)})
 

@@ -41,11 +41,11 @@ For whole-plant forecast `W` and uncapped base steps `u`, let `B = mean(min(u, c
 
 ## Versions
 
-From counted day 7, `open-blend-v7` serves eligible layouts. For shared fits, on failure or withholding, `pyracast.method_forecasts.issue.SERVED` falls back to `open-blend-v6`, then uncorrected base. Withheld past days keep base; retry budgets: `src/pyracast/background/retry_policy.py`.
+From counted day 7, `open-blend-v7` serves eligible layouts. On failure or withholding, `pyracast.method_forecasts.issue.SERVED` falls back to `open-blend-v6`, then uncorrected base. Withheld past days keep base; retry budgets: `src/pyracast/background/retry_policy.py`.
 
 - Only v7 day+2 corrects without ECMWF ensemble or Met Office (`src/pyracast/shared_correction/centre_base.py`).
 - Issues freeze fits (with `K` and old-reading share) or base for replay; unanswerable updates fall through `SERVED`. Diagnostics mark base fallbacks (`correction_withheld`) and live days an earlier version stood in for (`reserve_for`).
-- Roll back via `PRESENT_VERSION`, which heads `SERVED`. Later versions/fits update on power change or admin [past renewal](flows/retrospective-values.md).
+- Roll back a version via `PRESENT_VERSION`, a fit by a new line with its former files, never by an older release, which cannot remake later issues. Later versions/fits update on power change or [past renewal](flows/retrospective-values.md).
 - Base = mean of full-record and recent (`pyracast.shared_correction.repaired_base.RECENT_DAYS`) single-step runs (levels included), else full record alone (day counts with >=3 usable daylight hours across >=2 models; first level applies before its day). Analog uses 1/8 of record (30–300 neighbours); below `pyracast.shared_correction.repaired_base.MIN_SIMILAR_HOURS` the levelled blend issues; only days lacking two models or two levels refuse.
 - Sound plants reach level ~1.13. Mean level above `pyracast.method_forecasts.power_level.WARNED_LEVEL` warns; from `pyracast.shared_correction.version.MAX_MEAN_LEVEL` up halts the day (bad power/direction/unit/meter point).
 - Past hours with stations out cap at recorded in-service inverter AC (`pyracast.incidents.capacity_timeline.CapacityInService.inverter_ac_mw`).
@@ -54,17 +54,17 @@ From counted day 7, `open-blend-v7` serves eligible layouts. For shared fits, on
 - `open-blend-v7` adds WeatherNext 3. 0.7 of it: 0.5 trees reading last 28 days' hourly base misses, 0.25 trees without, 0.25 net (without a known miss in prior 16 days, last two split 0.5 / 0.5). 0.3, except on day+2: trees correcting the mean of ICON, GFS, IFS and AIFS by its own misses at the plant (`src/pyracast/shared_correction/second_learner.py`).
 - These trees count days from the newest read producing and need 5 such days, the newest at most 16 days old.
 - From 180 counted days, output leans by `1 - 2^(-K/30)` toward its own forecast at the median level of the year preceding the last reading (including outage-excluded ones) `K` days older than newest knowable (`src/pyracast/shared_correction/old_readings.py`).
-- Fits key by first served day and refuse days that taught them (`src/pyracast/shared_correction/centre_version.py`); old files stay immutable.
+- Fits key by first served day and refuse days that taught them (`src/pyracast/shared_correction/centre_version.py`).
 - A refit may move 90 days' forecasts by at most 0.5% of AC on average, 2.8% in 99 of 100 hours and 0.4% one way, against a fit of nine months or more.
 
 ## Weather-to-power chain
 
-- GHI, DNI and DHI are hourly means (W/m²); temperature and wind are end-of-hour instants held across the hour. Missing wind defaults to 1 m/s; any other missing input blanks the hour.
-- Sun position evaluates at six 10-minute midpoints/hour; clear-sky profile shapes GHI/DNI, beam cuts below true horizon and diffuse closes the sum.
+- GHI, DNI and DHI are hourly means (W/m²); temperature and wind end-of-hour instants held across it. Missing wind counts as 1 m/s; other missing input blanks the hour.
+- Sun position evaluates at six 10-minute midpoints/hour; the clear sky shapes GHI/DNI, beam ends at the true horizon, diffuse closes the sum.
 - Sum array DC powers at each midpoint before levels and cap.
-- Fixed planes hold orientation at night; trackers lie flat and backtrack only when declared; fixed-row self-shading is unmodelled. Rotation/transposition use apparent zenith; power floors at zero.
-- Cell heating uses effective irradiance after optical losses; negative wind is refused when heat loss depends on wind.
-- `src/pyracast/forecast_method/quarters.py` splits hours by uncapped 5-minute clear-sky share, redistributing excess above in-service limits for exact quarter conservation.
+- Trackers lie flat at night and backtrack only when declared; fixed-row self-shading is unmodelled. Rotation/transposition use apparent zenith; power floors at zero.
+- Cell heating uses effective irradiance after optical losses; negative wind is refused where wind cools.
+- `src/pyracast/forecast_method/quarters.py` splits hours by uncapped 5-minute clear-sky share, conserving energy when limits cut.
 - Derived from pvlib (`src/pyracast/forecast_method/LICENSE-pvlib.txt`); `scripts/check_scientific.py` and `tests/fixtures/forecast_method/` pin parity.
 
 ### Dual-axis tracking

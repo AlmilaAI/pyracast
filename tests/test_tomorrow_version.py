@@ -1099,15 +1099,6 @@ def test_a_day_keeps_the_fit_that_made_it(plant: Plant, monkeypatch: pytest.Monk
     assert _figures(unnamed, NEW) != row.steps
 
 
-def test_a_fit_answers_for_no_day_that_taught_it() -> None:
-    """Whatever an issue recorded: the reading of that day would answer for itself."""
-    recorded = Calculation(NEW, fit=SERVED_FIT.digests)
-
-    assert recorded.fit_on(SERVED_FIT.learnt_until + DAY) == SERVED_FIT
-    with pytest.raises(WithheldError, match="learnt_that_day"):
-        recorded.fit_on(SERVED_FIT.learnt_until)
-
-
 def _refused(*_: object, **__: object) -> DayForecast:
     raise ArithmeticError("no figures")
 

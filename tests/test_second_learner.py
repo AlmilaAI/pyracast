@@ -1,5 +1,6 @@
 from collections.abc import Callable
 from dataclasses import replace
+from datetime import date
 
 import numpy as np
 import pytest
@@ -50,7 +51,13 @@ def tracker(
 
 
 @pytest.mark.parametrize("name", [name for name in SECOND_CASES if name != "short_record"])
-def test_three_tenths_of_the_forecast_are_what_the_laboratory_gives(name: str) -> None:
+def test_three_tenths_of_the_forecast_are_what_the_laboratory_gives(
+    name: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # An invented plant taught no fit, whichever day the laboratory asked about.
+    earlier, served = (replace(fit, learnt_until=date.min) for fit in (BEFORE, SERVED))
+    files = {earlier: None, served: centre_second(SERVED)}
+    monkeypatch.setattr(centre_version, "centre_second", files.__getitem__)
     case = SECOND_CASES[name]()
     record = BaseRecord(case.plant.inputs, case.plant.inverter_ac)
     with np.load(REFERENCE, allow_pickle=False) as laboratory:
@@ -59,8 +66,8 @@ def test_three_tenths_of_the_forecast_are_what_the_laboratory_gives(name: str) -
     light, cap_mw = record.world.daylight[target], record.world.cap_mw[target]
     np.testing.assert_array_equal(np.isfinite(second), light)
 
-    before = centre_forecast(OPEN_BLEND_V7, record, case.centre, case.day, fit=BEFORE)
-    day = centre_forecast(OPEN_BLEND_V7, record, case.centre, case.day, fit=SERVED)
+    before = centre_forecast(OPEN_BLEND_V7, record, case.centre, case.day, fit=earlier)
+    day = centre_forecast(OPEN_BLEND_V7, record, case.centre, case.day, fit=served)
 
     expected = np.where(light, 0.7 * powers(before) + 0.3 * second * cap_mw, 0)
     np.testing.assert_allclose(powers(day), expected, rtol=0, atol=1e-9)
@@ -194,3 +201,13 @@ def test_its_days_are_counted_from_the_newest_on_which_the_plant_was_read_produc
 def test_a_file_taught_until_another_day_than_its_fit_says_is_refused() -> None:
     with pytest.raises(DamagedCorrectionFileError, match="another end of teaching"):
         centre_second(replace(SERVED, learnt_until=SERVED.learnt_until + DAY))
+
+
+def test_a_file_that_holds_no_second_learner_is_refused(monkeypatch: pytest.MonkeyPatch) -> None:
+    trees = centre_second(SERVED)
+    assert trees is not None
+    renamed = replace(trees, models={"third": trees.models["second"]})
+    monkeypatch.setattr(centre_version, "packaged_correction", lambda *_: renamed)
+
+    with pytest.raises(DamagedCorrectionFileError, match="no second learner"):
+        centre_second.__wrapped__(SERVED)

@@ -53,8 +53,6 @@ class Calculation:
         fit = known.fit_on(day) if self.fit is None else known.fit_with(self.fit)
         if fit is None:
             raise WithheldError("unknown_fit")
-        if day <= fit.learnt_until:
-            raise WithheldError("learnt_that_day")
         return fit
 
     def lag_on(self, day: date) -> int:

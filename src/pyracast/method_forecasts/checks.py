@@ -1,3 +1,5 @@
+from datetime import date
+
 from django.core.checks import CheckMessage, Error
 
 from pyracast.shared_correction.centre_version import (
@@ -21,4 +23,7 @@ def check_learnt_files(**_kwargs: object) -> list[CheckMessage]:
                 except DamagedCorrectionFileError as error:
                     fault = f"A learnt file of {version} from {fit.first_day} is damaged: {error}."
                     problems.append(Error(fault, id="method_forecasts.E001"))
+            if date.min < fit.first_day <= fit.learnt_until:
+                fault = f"The fit of {version} from {fit.first_day} learnt until a later day."
+                problems.append(Error(fault, id="method_forecasts.E001"))
     return problems
