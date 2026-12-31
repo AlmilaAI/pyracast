@@ -13,7 +13,6 @@ from pyracast.hosted_weather.points import coordinate_decimal
 from pyracast.hosted_weather.selection import current_point_feeds as current_point_feeds
 from pyracast.openmeteo.access import Mode
 from pyracast.plants.models import Plant
-from pyracast.plants.past_start import back_to_learning
 from pyracast.regions.models import Region
 from pyracast.update_clock import qualified_zone
 
@@ -54,7 +53,8 @@ def new_feed(point: PointFields, zone: str, now: datetime) -> WeatherFeed:
         contract_sha256=feed_contract_sha256(Mode.PAID),
         timezone=zone,
         opened_at=now,
-        entry_first_day=back_to_learning(today - ANNUAL_WINDOW),
+        # The first forecast waits for it: the weather of earlier past days comes afterwards.
+        entry_first_day=today - ANNUAL_WINDOW,
         entry_until_day=today,
         forward_cursor=now,
         next_work_at=now,

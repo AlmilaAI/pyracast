@@ -6,9 +6,15 @@ from decimal import Decimal
 
 from django.db.models import Exists, OuterRef, Q
 
-from pyracast.hosted_weather.models import WeatherExtensionSpan, WeatherPointSpend
-from pyracast.hosted_weather.points import coordinate_decimal
-from pyracast.plants.models import MethodIssue, MethodIssueOrigin, MethodIssueStatus
+from pyracast.hosted_weather.models import WeatherPointSpend
+from pyracast.hosted_weather.points import coordinate_decimal, coordinate_decimal_sql
+from pyracast.openmeteo.access import Mode
+from pyracast.plants.models import (
+    MethodIssue,
+    MethodIssueOrigin,
+    MethodIssueStatus,
+    PlantMethodFacts,
+)
 from pyracast.plants.present_version import of_the_morning
 from pyracast.regions.models import Region
 from pyracast.weather_centres.point_history import missing_history_points
@@ -20,37 +26,39 @@ type Point = tuple[Decimal, Decimal]
 DAY = timedelta(days=1)
 
 
-def _earlier_days_arrive(now: datetime) -> Exists:
-    """For a feed: whether earlier weather asked for less than a day ago is being fetched. What is
-    due later than that day, as after a stop or for another try, is not waited for."""
-    point = {field: OuterRef(field) for field in ("latitude", "longitude", "mode")}
+def waiting_for_earlier_weather(plant_ids: Collection[int], now: datetime) -> set[int]:
+    """The plants whose earlier weather is being fetched, for a day at most from the facts that
+    first reached back to it. What is due later than that day is not waited for."""
+    asked_before = PlantMethodFacts.objects.filter(
+        plant=OuterRef("plant"),
+        history_from__lte=OuterRef("history_from"),
+        recorded_at__lte=now - DAY,
+    )
     fetched = WeatherPointSpend.objects.filter(
-        **point,
+        latitude=OuterRef("cell_latitude"),
+        longitude=OuterRef("cell_longitude"),
+        mode=Mode.PAID,
         extension_complete_at=None,
-        extension_next_work_at__lt=OuterRef("admitted_at") + DAY,
+        extension_next_work_at__lt=OuterRef("recorded_at") + DAY,
     )
-    return Exists(
-        WeatherExtensionSpan.objects.filter(Exists(fetched), **point, admitted_at__gt=now - DAY)
+    facts = PlantMethodFacts.objects.alias(
+        cell_latitude=coordinate_decimal_sql("latitude"),
+        cell_longitude=coordinate_decimal_sql("longitude"),
+    ).filter(
+        ~Exists(asked_before),
+        Exists(fetched),
+        plant__in=plant_ids,
+        recorded_at__gt=now - DAY,
     )
-
-
-def earlier_days_arrive(region: Region, now: datetime) -> bool:
-    latitude, longitude = region_point(region)
-    feeds = active_feeds().filter(latitude=latitude, longitude=longitude)
-    return feeds.filter(_earlier_days_arrive(now)).exists()
+    return set(facts.values_list("plant_id", flat=True))
 
 
 def weather_points(now: datetime, *, point: Point | None = None) -> dict[Point, bool]:
     feeds = active_feeds()
     if point is not None:
         feeds = feeds.filter(latitude=point[0], longitude=point[1])
-    rows = list(
-        feeds.annotate(extended=_earlier_days_arrive(now)).values_list(
-            "latitude", "longitude", "entry_complete_at", "extended"
-        )
-    )
-    entered = {(latitude, longitude): complete for latitude, longitude, complete, _ in rows}
-    extended = {(latitude, longitude) for latitude, longitude, _, arrives in rows if arrives}
+    rows = feeds.values_list("latitude", "longitude", "entry_complete_at")
+    entered = {(latitude, longitude): complete for latitude, longitude, complete in rows}
     # Judged at each call: tomorrow a past day may read the run that is missing now.
     early = {
         (feed.latitude, feed.longitude)
@@ -66,7 +74,6 @@ def weather_points(now: datetime, *, point: Point | None = None) -> dict[Point, 
     missing = missing_history_points(now, waiting)
     return {
         (latitude, longitude): (complete is not None or (latitude, longitude) in early)
-        and (latitude, longitude) not in extended
         and (float(latitude), float(longitude)) not in missing
         for (latitude, longitude), complete in entered.items()
     }

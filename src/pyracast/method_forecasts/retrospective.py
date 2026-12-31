@@ -1,26 +1,25 @@
 from collections import defaultdict
 from collections.abc import Collection, Sequence
 from dataclasses import dataclass, replace
-from datetime import date, datetime, timedelta
+from datetime import date, datetime
 from hashlib import sha256
-from typing import TYPE_CHECKING, TypedDict
+from typing import TYPE_CHECKING, NamedTuple, TypedDict
 from zoneinfo import ZoneInfo
 
 from django.contrib.auth.models import User
 from django.db import IntegrityError, transaction
-from django.db.models import Case, Count, Exists, F, Min, OuterRef, Q, QuerySet, When
-from django.db.models.functions import ExtractHour, ExtractMinute
+from django.db.models import Case, Count, Exists, F, Max, Min, OuterRef, Q, QuerySet, Value, When
+from django.db.models.functions import Coalesce, ExtractHour, ExtractMinute
 
 from pyracast.accounts.authorization import require_platform_admin
 from pyracast.background.lease import claimable
 from pyracast.db import violated_constraint
 from pyracast.errors import ConflictError, DomainError, ErrorCode
 from pyracast.forecast_method.levels import METER_LAG_DAYS, MIN_METER_DAYS
-from pyracast.hosted_weather.selection import admissible_runs
+from pyracast.incidents.models import IncidentRevision
 from pyracast.local_time import local_day_bounds
 from pyracast.metering.models import EpiasConnection
 from pyracast.metering.subscriptions import expected_meter_delivery_days
-from pyracast.openmeteo.access import Mode
 from pyracast.plants import past_start
 from pyracast.plants.capacity import capacity_rows, history_start, latest_capacity
 from pyracast.plants.layout import forecast_rows, method_serves_rows
@@ -38,7 +37,6 @@ from pyracast.plants.models import (
     PlantCapacity,
     PlantMethodFacts,
     ProductionImportJob,
-    ProductionObservation,
     WithdrawalIssueImpact,
     active_plant,
 )
@@ -80,9 +78,9 @@ if TYPE_CHECKING:
 
 MAX_UNITS = 1000
 RESULT_PAGE = 50
-SHORT_RECORD = (MethodIssueStatus.SHORT_METER_HISTORY, MethodIssueStatus.SHORT_ANALOG_HISTORY)
-SHORT_WEATHER = (MethodIssueStatus.TOO_FEW_MEMBERS,)
-RECORDS_REST = timedelta(hours=1)
+# Days from the first refusal of a past day to the next try, from the second and so on; the last
+# one stays. Time alone decides: no date tells reliably that what a day lacked has come since.
+TRIED_AGAIN_AFTER = (1, 2, 4, 8, 16, 30)
 FAULTS = (MethodIssueStatus.METHOD_ERROR, MethodIssueStatus.ATTEMPTS_EXHAUSTED)
 # A fault, or records that moved on, says nothing about the day: what it shows stays.
 KEEPS_THE_DAY = frozenset(
@@ -526,51 +524,53 @@ class RetrospectivePage:
         return self.selection.capacity.pk if self.selection is not None else None
 
 
-def refused_units(plant: Plant, now: datetime) -> QuerySet[RetrospectiveUnit]:
-    """The refusals that still hold: a day that had too little is tried once more when records came
-    since, or weather. That has to rest, or a long fetch would be followed run by run."""
-    changed_since = ProductionObservation.objects.filter(
-        plant=plant,
-        is_current=True,
-        starts_at__lt=OuterRef("slot_at"),
-        # A calculation reads what was stored when it was asked for, not when it ended.
+class Refusal(NamedTuple):
+    target_date: date
+    slot_at: datetime
+    replacement_key: str
+    replaces_issue_id: int | None
+
+
+def refusals(plant: Plant, now: datetime, *which: Q) -> dict[Refusal, datetime]:
+    """From when on each refused day is tried again. An outage before it that was entered or
+    changed since starts the count anew, as other facts or another replacement key do."""
+    outage_changed = IncidentRevision.objects.filter(
+        incident__plant=plant,
+        incident__starts_at__lt=OuterRef("slot_at"),
         created_at__gt=OuterRef("request__created_at"),
     )
-    latitude, longitude = region_point(plant.region)
-    weather_since = admissible_runs(Mode.PAID, now - RECORDS_REST).filter(
-        latitude=latitude,
-        longitude=longitude,
-        first_hour__lte=OuterRef("slot_at"),
-        availability__available_at__gt=OuterRef("request__created_at"),
-    )
-    return (
-        RetrospectiveUnit.objects.filter(request__plant=plant, outcome=UnitOutcome.NOT_COMPUTED)
-        .exclude(reason__in=(RetrospectiveRefusalReason.SUPERSEDED_INPUTS, *DELETIONS))
-        .exclude(Q(reason__in=SHORT_RECORD), Exists(changed_since))
-        .exclude(Q(reason__in=(*SHORT_RECORD, *SHORT_WEATHER)), Exists(weather_since))
-    )
-
-
-def _refused_keys(
-    selection: Selection, missing: list[SlotAssessment], *, faults: bool = True
-) -> set[Slot]:
-    rows = refused_units(selection.plant, selection.as_of).filter(
-        Q(
-            request__facts=selection.facts,
-            request__capacity=selection.capacity,
-            slot_at__in=[a.slot.slot_at for a in missing if not a.replacement_key],
+    rows = (
+        RetrospectiveUnit.objects.filter(
+            *which, ~Exists(outage_changed), request__plant=plant, outcome=UnitOutcome.NOT_COMPUTED
         )
-        | Q(replacement_key__in=[a.replacement_key for a in missing if a.replacement_key])
+        .exclude(reason__in=(RetrospectiveRefusalReason.SUPERSEDED_INPUTS, *DELETIONS))
+        .values_list(*Refusal._fields)
+        .annotate(times=Count("pk"), last=Max(Coalesce("request__finished_at", Value(now))))
     )
-    if not faults:
-        rows = rows.exclude(reason__in=FAULTS)
-    # A refused calculation does not keep a day's leftovers; a clearing that failed does.
-    to_clear = {item.slot for item in missing if item.only_to_clear}
     return {
-        slot
-        for day, at, reason in rows.values_list("target_date", "slot_at", "reason").distinct()
-        if (slot := Slot(day, at)) not in to_clear or reason in FAULTS
+        Refusal(*refusal): last + TRIED_AGAIN_AFTER[min(times, len(TRIED_AGAIN_AFTER)) - 1] * DAY
+        for *refusal, times, last in rows
     }
+
+
+def _refused(
+    selection: Selection, missing: list[SlotAssessment], *, faults: bool = True
+) -> dict[Slot, datetime]:
+    asked = Q(
+        request__facts=selection.facts,
+        request__capacity=selection.capacity,
+        slot_at__in=[a.slot.slot_at for a in missing if not a.replacement_key],
+    ) | Q(replacement_key__in=[a.replacement_key for a in missing if a.replacement_key])
+    fault = Q(reason__in=FAULTS)
+    # A refused calculation does not keep a day's leftovers; a clearing that failed does.
+    counts = fault | ~Q(slot_at__in=[a.slot.slot_at for a in missing if a.only_to_clear])
+    found = refusals(selection.plant, selection.as_of, asked, counts if faults else counts & ~fault)
+    refused: dict[Slot, datetime] = {}
+    # A renewal that was refused can have taken the day's forecast away.
+    for row, again in found.items():
+        slot = Slot(row.target_date, row.slot_at)
+        refused[slot] = max(again, refused.get(slot, again))
+    return refused
 
 
 def _work(selection: Selection, slots: tuple[Slot, ...]) -> list[SlotAssessment]:
@@ -709,13 +709,13 @@ def _days_to_calculate(
             or (item.slot.target_date >= first and item.slot.target_date not in estimated)
         )
     ]
-    refused = _refused_keys(selection, days, faults=not after_a_fault) if days else set()
-    return [item for item in days if item.slot not in refused]
+    refused = _refused(selection, days, faults=not after_a_fault) if days else {}
+    return [item for item in days if refused.get(item.slot, selection.as_of) <= selection.as_of]
 
 
 def missing_days(selection: Selection) -> frozenset[date]:
     """The days without a forecast that a person can have calculated: all but those that the same
-    records refused. A fault is tried again."""
+    records refused a short while ago. A fault is tried again."""
     if selection.period is None:
         return frozenset()
     return frozenset(
@@ -846,7 +846,7 @@ def selection_preview(selection: Selection, first: date, last: date) -> Selectio
     )
     work = [item for item in assessments if not item.settled]
     saved = sum(item.settled and item.stands for item in assessments)
-    refused = _refused_keys(selection, work) if work else set()
+    refused = _refused(selection, work) if work else {}
     deleted = deleted_days([selection.plant.pk])[selection.plant.pk]
     return SelectionPreview(
         len(work),

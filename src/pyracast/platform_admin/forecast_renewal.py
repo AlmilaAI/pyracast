@@ -1,7 +1,7 @@
 """What is left of earlier forecast methods, and its renewal for all plants or for one."""
 
 from collections import Counter, defaultdict
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 from itertools import groupby
@@ -36,6 +36,7 @@ from pyracast.method_forecasts.renewal_inputs import (
     days_with_a_forecast,
     earlier_weather_is_in,
     region_point,
+    waiting_for_earlier_weather,
     weather_points,
 )
 from pyracast.method_forecasts.retrospective import (
@@ -220,12 +221,14 @@ def _empty_days(
     }
 
 
-def _block(selection: Selection | None, weather: Mapping[Point, bool]) -> str:
+def _block(
+    selection: Selection | None, weather: Mapping[Point, bool], waiting: Collection[int]
+) -> str:
     if selection is None or selection.period is None:
         return "not_now"
     if (complete := earlier_weather_is_in(selection.plant.region, weather)) is None:
         return "no_weather"
-    return "" if complete else "weather_arriving"
+    return "" if complete and selection.plant.pk not in waiting else "weather_arriving"
 
 
 def _out_of_reach(
@@ -246,12 +249,13 @@ def all_plants(now: datetime) -> list[PlantDays]:
     runs, busy = _latest_runs(left)
     empty = _empty_days(runs, left)
     weather = weather_points(now)
+    waiting = waiting_for_earlier_weather(ids, now)
     rows = []
     for plant in plants:
         if not left[plant.pk] and plant.pk not in runs:
             continue
         selection = read_selection(plant, now) if left[plant.pk] else None
-        block = _block(selection, weather)
+        block = _block(selection, weather, waiting)
         rows.append(
             PlantDays(
                 plant,
@@ -273,6 +277,7 @@ def one_plant(plant: Plant, selection: Selection | None) -> PlantDays:
     block = _block(
         selection,
         weather_points(selection.as_of, point=region_point(plant.region)) if selection else {},
+        waiting_for_earlier_weather((plant.pk,), selection.as_of) if selection else (),
     )
     days = left[plant.pk]
     return PlantDays(

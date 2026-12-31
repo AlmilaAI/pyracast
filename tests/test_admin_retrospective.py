@@ -828,6 +828,7 @@ def test_selection_reads_the_latest_facts_and_period_once(
         query["sql"]
         for query in queries.captured_queries
         if 'FROM "plants_plantmethodfacts"' in query["sql"]
+        and "hosted_weather_weatherpointspend" not in query["sql"]
     ]
     assert len(facts_reads) == 1
 

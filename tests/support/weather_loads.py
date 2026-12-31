@@ -500,7 +500,7 @@ def shorten_history(weather: WeatherScenario, first: date = ENTRY_START) -> None
         shorten_meter_history(weather.monkeypatch, days=window.days)
     weather.monkeypatch.setattr(readiness, "earliest_learning_start", lambda: first)
     weather.monkeypatch.setattr(operator, "learning_start", lambda: first)
-    for module in (weather_feeds, weather_history_eligibility, operator):
+    for module in (weather_history_eligibility, operator):
         weather.monkeypatch.setattr(module, "back_to_learning", lambda day: day)
     for module in (weather_feeds, weather_history_eligibility, readiness, operator):
         weather.monkeypatch.setattr(module, "ANNUAL_WINDOW", window)

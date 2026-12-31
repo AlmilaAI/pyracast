@@ -1,7 +1,7 @@
 import logging
 from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta
 from itertools import chain
 from zoneinfo import ZoneInfo
 
@@ -41,7 +41,7 @@ from .models import (
     UnitOutcome,
     UnitStatus,
 )
-from .renewal_inputs import earlier_days_arrive
+from .renewal_inputs import waiting_for_earlier_weather
 from .retrospective_freshness import (
     Slot,
     SlotAssessment,
@@ -53,6 +53,7 @@ from .runtime import lock_plant_for_forecast
 
 logger = logging.getLogger(__name__)
 WAITING = (UnitStatus.PENDING, UnitStatus.RETRY)
+RECORDS_REST = timedelta(hours=1)
 
 
 @dataclass(frozen=True, slots=True)
@@ -206,14 +207,12 @@ def failed_replacements(plant: Plant, now: datetime, issue_ids: set[int]) -> set
     active = RetrospectiveUnit.objects.filter(
         request__plant=plant, replacement_key=OuterRef("replacement_key")
     ).exclude(status=UnitStatus.DONE)
-    rows = (
-        retrospective.refused_units(plant, now)
-        .exclude(Exists(active))
-        .filter(replaces_issue_id__in=issue_ids)
-        .exclude(replacement_key="")
-        .values_list("replacement_key", "replaces_issue_id")
-    )
-    refused = {key: pk for key, pk in rows if pk is not None}
+    found = retrospective.refusals(plant, now, Q(~Exists(active), replaces_issue_id__in=issue_ids))
+    refused = {
+        row.replacement_key: row.replaces_issue_id
+        for row, again in found.items()
+        if now < again and row.replaces_issue_id is not None
+    }
     if not refused or (inputs := retrospective.latest_inputs(plant, now, automatic=True)) is None:
         return set()
     default, capacity = inputs
@@ -234,18 +233,15 @@ def _replacement_work(
         for a in classify_slots(plant, facts, capacity, slots, now)
         if a.state in (SlotState.STALE, SlotState.INVALID_EVIDENCE)
     ]
-    refused = set(
-        retrospective.refused_units(plant, now)
-        .filter(replacement_key__in=[a.replacement_key for a in candidates])
-        .exclude(replacement_key="")
-        .values_list("replacement_key", flat=True)
-    )
+    keys = Q(replacement_key__in=[a.replacement_key for a in candidates])
+    found = retrospective.refusals(plant, now, keys)
+    refused = {row.replacement_key for row, again in found.items() if now < again}
     return tuple(a for a in candidates if a.replacement_key not in refused)
 
 
 def _records_have_rested(estimates: Iterable[SlotAssessment], now: datetime) -> bool:
     corrections = [item.corrected_at for item in estimates if item.corrected_at is not None]
-    return all(now - at >= retrospective.RECORDS_REST for at in corrections)
+    return all(now - at >= RECORDS_REST for at in corrections)
 
 
 def _next_work(
@@ -289,7 +285,7 @@ def _plan(plant: Plant, now: datetime, is_quiet: QuietCheck) -> None:
         return
     planned = _next_work(plant, default_facts, capacity, now)
     # Nothing renews a forecast again for weather that came after it.
-    if planned is None or earlier_days_arrive(plant.region, now):
+    if planned is None or waiting_for_earlier_weather((plant.pk,), now):
         return
     if not is_quiet(max(now, timezone.now())):
         return
