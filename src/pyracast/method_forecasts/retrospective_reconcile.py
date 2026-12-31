@@ -1,7 +1,7 @@
 import logging
 from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import datetime
 from itertools import chain
 from zoneinfo import ZoneInfo
 
@@ -53,7 +53,6 @@ from .runtime import lock_plant_for_forecast
 
 logger = logging.getLogger(__name__)
 WAITING = (UnitStatus.PENDING, UnitStatus.RETRY)
-RECORDS_REST = timedelta(hours=1)
 
 
 @dataclass(frozen=True, slots=True)
@@ -208,7 +207,7 @@ def failed_replacements(plant: Plant, now: datetime, issue_ids: set[int]) -> set
         request__plant=plant, replacement_key=OuterRef("replacement_key")
     ).exclude(status=UnitStatus.DONE)
     rows = (
-        retrospective.refused_units(plant)
+        retrospective.refused_units(plant, now)
         .exclude(Exists(active))
         .filter(replaces_issue_id__in=issue_ids)
         .exclude(replacement_key="")
@@ -236,7 +235,7 @@ def _replacement_work(
         if a.state in (SlotState.STALE, SlotState.INVALID_EVIDENCE)
     ]
     refused = set(
-        retrospective.refused_units(plant)
+        retrospective.refused_units(plant, now)
         .filter(replacement_key__in=[a.replacement_key for a in candidates])
         .exclude(replacement_key="")
         .values_list("replacement_key", flat=True)
@@ -246,7 +245,7 @@ def _replacement_work(
 
 def _records_have_rested(estimates: Iterable[SlotAssessment], now: datetime) -> bool:
     corrections = [item.corrected_at for item in estimates if item.corrected_at is not None]
-    return now - max(corrections, default=now - RECORDS_REST) >= RECORDS_REST
+    return all(now - at >= retrospective.RECORDS_REST for at in corrections)
 
 
 def _next_work(

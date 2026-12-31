@@ -262,7 +262,8 @@ def begun_later(first: date) -> QuerySet[MeterSubscription]:
 def read_from(first: date, collection_id: int, now: datetime) -> None:
     feed = MeterCollection.objects.select_for_update().get(pk=collection_id)
     if begun_later(first).filter(collection=feed).update(entry_floor_day=first):
-        seed_collection(feed, now)
+        # The setting may have moved since the sweep read it.
+        seed_collection(feed, now, first=first)
 
 
 def _missing_deliveries(

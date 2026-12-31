@@ -24,11 +24,13 @@ Estimating past days without a live forecast, and renewing older versions, from 
    stale-edit renewals once [weather history](weather-centres.md) completes, no production file
    is saving, no market reading older than the meter lag is owed (`covered_by_settlement`
    exempts settled months), and enough usable production precedes the day (`missing_work`). All
-   wait while earlier weather arrives (`earlier_days_arrive`). A plant holds one open request.
+   wait for the first fetch of earlier weather, a day at most (`earlier_days_arrive`). A plant
+   holds one open request.
 3. **Staleness triggers:** production edits/uploads/withdrawals or meter-point changes mark
    dependent estimates stale (debounced); outage or capacity edits affecting training history or
-   the target day start immediately. Market readings, settled ones too, and weather withdrawals
-   alone never queue renewal. With `PYRACAST_FITS_PAST=renew`, estimates whose fit is not their day's renew too.
+   the target day start immediately. Market readings and weather withdrawals alone
+   never queue renewal. With `PYRACAST_FITS_PAST=renew`, estimates whose fit is not their day's
+   renew too.
 4. **Atomic swap:** each calculation uses the present meter point,
    records stored by request time, weather published by the original D−1 slot and
    [tomorrow's version](../FORECAST_METHOD.md#versions) — never calling providers. For a market
@@ -41,8 +43,8 @@ Estimating past days without a live forecast, and renewing older versions, from 
    (`only_to_clear`).
 5. **First day** (`src/pyracast/plants/past_start.py`): one dated console setting, no day
    before `FIRST_DAY_WITH_WEATHER`. Moved earlier, settled meters ask for the months before it,
-   then plant facts and their weather begin earlier and their estimates renew. Moved later,
-   waiting days are dropped when claimed; calculated ones stay and are renewed.
+   then plant facts and weather begin earlier and estimates renew. Moved later, waiting days
+   are dropped when claimed; calculated ones stay and renew.
 
 ## Must hold
 
@@ -51,8 +53,8 @@ Estimating past days without a live forecast, and renewing older versions, from 
 - **Scope:** estimates of versions [turned back from](../FORECAST_METHOD.md#versions), internal
   workspaces and plants resting on withdrawn weather wait for platform administrators.
 - **Failure and concurrency safety:** if renewing a present-version estimate fails, the old
-  result stays; after a final refusal, automatic work waits for changed records or weather
-  (admins may retry). Record changes mid-run replan the day.
+  result stays; after a refusal, automatic work waits for changed records, or weather an hour
+  old (`refused_units`; admins may retry). Record changes mid-run replan the day.
 - **Customer visibility:** a past day with any live round is judged by
   [that round's clock](forecast-and-comparison.md), otherwise by its committed estimate
-  (present morning slot, else newest calculated). Estimates never trigger email.
+  (present morning slot, else newest calculated).

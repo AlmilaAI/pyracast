@@ -1,7 +1,7 @@
 from collections import defaultdict
 from collections.abc import Collection, Sequence
 from dataclasses import dataclass, replace
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from hashlib import sha256
 from typing import TYPE_CHECKING, TypedDict
 from zoneinfo import ZoneInfo
@@ -82,6 +82,7 @@ MAX_UNITS = 1000
 RESULT_PAGE = 50
 SHORT_RECORD = (MethodIssueStatus.SHORT_METER_HISTORY, MethodIssueStatus.SHORT_ANALOG_HISTORY)
 SHORT_WEATHER = (MethodIssueStatus.TOO_FEW_MEMBERS,)
+RECORDS_REST = timedelta(hours=1)
 FAULTS = (MethodIssueStatus.METHOD_ERROR, MethodIssueStatus.ATTEMPTS_EXHAUSTED)
 # A fault, or records that moved on, says nothing about the day: what it shows stays.
 KEEPS_THE_DAY = frozenset(
@@ -525,41 +526,41 @@ class RetrospectivePage:
         return self.selection.capacity.pk if self.selection is not None else None
 
 
-def refused_units(plant: Plant) -> QuerySet[RetrospectiveUnit]:
-    return RetrospectiveUnit.objects.filter(
-        request__plant=plant, outcome=UnitOutcome.NOT_COMPUTED
-    ).exclude(reason__in=(RetrospectiveRefusalReason.SUPERSEDED_INPUTS, *DELETIONS))
-
-
-def _refused_keys(
-    selection: Selection, missing: list[SlotAssessment], *, faults: bool = True
-) -> set[Slot]:
+def refused_units(plant: Plant, now: datetime) -> QuerySet[RetrospectiveUnit]:
+    """The refusals that still hold: a day that had too little is tried once more when records came
+    since, or weather. That has to rest, or a long fetch would be followed run by run."""
     changed_since = ProductionObservation.objects.filter(
-        plant=selection.plant,
+        plant=plant,
         is_current=True,
         starts_at__lt=OuterRef("slot_at"),
         # A calculation reads what was stored when it was asked for, not when it ended.
         created_at__gt=OuterRef("request__created_at"),
     )
-    latitude, longitude = region_point(selection.plant.region)
-    weather_since = admissible_runs(Mode.PAID, selection.as_of).filter(
+    latitude, longitude = region_point(plant.region)
+    weather_since = admissible_runs(Mode.PAID, now - RECORDS_REST).filter(
         latitude=latitude,
         longitude=longitude,
         first_hour__lte=OuterRef("slot_at"),
         availability__available_at__gt=OuterRef("request__created_at"),
     )
-    rows = (
-        refused_units(selection.plant)
-        .filter(
-            Q(
-                request__facts=selection.facts,
-                request__capacity=selection.capacity,
-                slot_at__in=[a.slot.slot_at for a in missing if not a.replacement_key],
-            )
-            | Q(replacement_key__in=[a.replacement_key for a in missing if a.replacement_key])
+    return (
+        RetrospectiveUnit.objects.filter(request__plant=plant, outcome=UnitOutcome.NOT_COMPUTED)
+        .exclude(reason__in=(RetrospectiveRefusalReason.SUPERSEDED_INPUTS, *DELETIONS))
+        .exclude(Q(reason__in=SHORT_RECORD), Exists(changed_since))
+        .exclude(Q(reason__in=(*SHORT_RECORD, *SHORT_WEATHER)), Exists(weather_since))
+    )
+
+
+def _refused_keys(
+    selection: Selection, missing: list[SlotAssessment], *, faults: bool = True
+) -> set[Slot]:
+    rows = refused_units(selection.plant, selection.as_of).filter(
+        Q(
+            request__facts=selection.facts,
+            request__capacity=selection.capacity,
+            slot_at__in=[a.slot.slot_at for a in missing if not a.replacement_key],
         )
-        .exclude(Exists(changed_since), reason__in=SHORT_RECORD)
-        .exclude(Exists(weather_since), reason__in=(*SHORT_RECORD, *SHORT_WEATHER))
+        | Q(replacement_key__in=[a.replacement_key for a in missing if a.replacement_key])
     )
     if not faults:
         rows = rows.exclude(reason__in=FAULTS)

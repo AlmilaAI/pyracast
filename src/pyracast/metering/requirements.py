@@ -230,9 +230,10 @@ def publication_check(
     )
 
 
-def _periods(feed: MeterCollection, today: date) -> list[MeterPeriod]:
+def _periods(feed: MeterCollection, today: date, first: date | None = None) -> list[MeterPeriod]:
     settlement = feed.source_kind == EpiasSourceKind.SETTLEMENT_INJECTION
-    slots = horizon(today, settlement=settlement, first=back_to_learning(settled_year(today)))
+    first = first or back_to_learning(settled_year(today))
+    slots = horizon(today, settlement=settlement, first=first)
     rows = MeterPeriod.objects.filter(
         collection=feed, period_start__range=(slots[-1][0], slots[0][0])
     )
@@ -328,11 +329,13 @@ def _hydrate_held_publications(feed: MeterCollection, now: datetime) -> None:
 
 
 @transaction.atomic
-def seed_collection(feed: MeterCollection, now: datetime, *, reopen: bool = False) -> None:
+def seed_collection(
+    feed: MeterCollection, now: datetime, *, first: date | None = None, reopen: bool = False
+) -> None:
     if not reopen:
         _hydrate_held_publications(feed, now)
     today = now.astimezone(TIMEZONE).date()
-    periods = _periods(feed, today)
+    periods = _periods(feed, today, first)
     window = istanbul_nightly_window(now)
     asked = MeterRequirement.objects.filter(period__in=periods)
     if reopen:

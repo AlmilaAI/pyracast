@@ -6,7 +6,7 @@ from decimal import Decimal
 
 from django.db.models import Exists, OuterRef, Q
 
-from pyracast.hosted_weather.models import WeatherPointSpend
+from pyracast.hosted_weather.models import WeatherExtensionSpan, WeatherPointSpend
 from pyracast.hosted_weather.points import coordinate_decimal
 from pyracast.plants.models import MethodIssue, MethodIssueOrigin, MethodIssueStatus
 from pyracast.plants.present_version import of_the_morning
@@ -17,19 +17,20 @@ from .weather_feed_planning import past_days_may_begin
 from .weather_history_state import active_feeds
 
 type Point = tuple[Decimal, Decimal]
+DAY = timedelta(days=1)
 
 
 def _earlier_days_arrive(now: datetime) -> Exists:
-    """For a feed: work that is not due within a day, as after a stop or a spent month, is given up
-    for now."""
+    """For a feed: whether earlier weather asked for less than a day ago is being fetched. What is
+    due later than that day, as after a stop or for another try, is not waited for."""
+    point = {field: OuterRef(field) for field in ("latitude", "longitude", "mode")}
+    fetched = WeatherPointSpend.objects.filter(
+        **point,
+        extension_complete_at=None,
+        extension_next_work_at__lt=OuterRef("admitted_at") + DAY,
+    )
     return Exists(
-        WeatherPointSpend.objects.filter(
-            latitude=OuterRef("latitude"),
-            longitude=OuterRef("longitude"),
-            mode=OuterRef("mode"),
-            extension_complete_at=None,
-            extension_next_work_at__lt=now + timedelta(days=1),
-        )
+        WeatherExtensionSpan.objects.filter(Exists(fetched), **point, admitted_at__gt=now - DAY)
     )
 
 
