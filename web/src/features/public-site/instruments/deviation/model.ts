@@ -218,7 +218,7 @@ function priceHour(
         (dayAheadPrice === null ||
             systemMarginalPrice === null ||
             direction === null);
-    // Business rule: plan and sale are two figures. KÜPST follows the filed plan, imbalance the
+    // Business rule: plan and sale are two figures. KÜPST follows the final plan, imbalance the
     // energy sold; one in place of the other gives a wrong bill.
     const hourlyKupst =
         deviation &&

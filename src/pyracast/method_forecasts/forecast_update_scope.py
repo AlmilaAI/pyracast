@@ -194,8 +194,8 @@ def eligible_live_issues(plant: Plant, *, today: date) -> QuerySet[MethodIssue]:
         .order_by("-reference_at", "-slot_at", "-issued_at", "-pk")
         .values("pk")[:1]
     )
-    # Business rule: past days stay open to updates, so that an outage entered later still counts in
-    # the forecast of its day.
+    # Business rule: live forecasts of past days stay open to updates, so that an outage entered
+    # later still counts on its day.
     return cast(
         QuerySet[MethodIssue],
         rows.filter(
