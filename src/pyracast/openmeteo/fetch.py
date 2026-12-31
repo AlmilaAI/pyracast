@@ -1,4 +1,4 @@
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from datetime import datetime
 
 import httpx
@@ -12,12 +12,18 @@ from .client import (
     ExchangeKind,
     ExchangeMeter,
     ExchangeSpec,
+    KeptConnections,
     OpenMeteoError,
     RequestRecord,
     get_json,
     open_client,
 )
-from .public_store.child import CHILD_SECONDS, read_run_apart
+from .public_store.child import (
+    CHILD_SECONDS,
+    point_answer,
+    read_many_runs_apart,
+    read_run_apart,
+)
 from .series import (
     HOUR,
     VARIABLES,
@@ -49,10 +55,11 @@ def fetch_by_lead(
     transport: httpx.BaseTransport | None = None,
     meter: ExchangeMeter | None = None,
     before_send: Callable[[], None] | None = None,
+    kept: KeptConnections | None = None,
 ) -> ModelSeries:
     if type(lead_days) is not int or not 1 <= lead_days <= 7:
         raise ValueError("The forecast lead must be between 1 and 7 days.")
-    with open_client(transport, before_send=before_send, meter=meter) as client:
+    with open_client(transport, before_send=before_send, meter=meter, kept=kept) as client:
         weather, record = _weather(
             client,
             access,
@@ -79,6 +86,7 @@ def fetch_run(
     meter: ExchangeMeter | None = None,
     before_send: Callable[[], None] | None = None,
     store_seconds: float = CHILD_SECONDS,
+    kept: KeptConnections | None = None,
 ) -> ModelSeries:
     if access.road == Road.STORE:
         return fetch_from_files(
@@ -94,7 +102,7 @@ def fetch_run(
             before_send=before_send,
         )
     _validate_run(run, window)
-    with open_client(transport, before_send=before_send, meter=meter) as client:
+    with open_client(transport, before_send=before_send, meter=meter, kept=kept) as client:
         weather, record = _weather(
             client, access, Endpoint.SINGLE_RUNS, model, point, window, now, meter=meter, run=run
         )
@@ -121,12 +129,68 @@ def fetch_from_files(
 ) -> ModelSeries:
     """A run that ``read`` takes from public files, in the form of the service's answer."""
     _validate_run(run, window)
-    host = HOSTS[access.road, Endpoint.SINGLE_RUNS]
-    first_stamp, params = weather_parameters(model, point, window, suffix="", run=run)
     if before_send:
         before_send()
     fetched_at = now()
-    payload = read(model, point, run, (window.end - run) // HOUR + 1)
+    payload = read(model, point, run, _run_hours(run, window))
+    return _series_from_files(payload, access, model, point, run, window, fetched_at, now())
+
+
+def fetch_runs_from_store(
+    access: Access,
+    point: Point,
+    runs: Sequence[tuple[Model, HourWindow]],
+    *,
+    now: Callable[[], datetime],
+) -> list[ModelSeries | OpenMeteoError]:
+    """Runs that start with their windows, all of one length, by one reader. Each has its own
+    answer; all were asked for before the first and had arrived after the last of them."""
+    (hours,) = {_run_hours(window.start, window) for _, window in runs}
+    for _, window in runs:
+        _validate_run(window.start, window)
+    fetched_at = now()
+    try:
+        payloads = read_many_runs_apart(
+            point, [(model, window.start) for model, window in runs], hours, CHILD_SECONDS
+        )
+    except OpenMeteoError as error:
+        return [error] * len(runs)
+    received_at = now()
+    answers: list[ModelSeries | OpenMeteoError] = []
+    for (model, window), payload in zip(runs, payloads, strict=True):
+        try:
+            answers.append(
+                _series_from_files(
+                    point_answer(payload),
+                    access,
+                    model,
+                    point,
+                    window.start,
+                    window,
+                    fetched_at,
+                    received_at,
+                )
+            )
+        except OpenMeteoError as error:
+            answers.append(error)
+    return answers
+
+
+def _run_hours(run: datetime, window: HourWindow) -> int:
+    return (window.end - run) // HOUR + 1
+
+
+def _series_from_files(
+    payload: Mapping[str, object],
+    access: Access,
+    model: Model,
+    point: Point,
+    run: datetime,
+    window: HourWindow,
+    fetched_at: datetime,
+    received_at: datetime,
+) -> ModelSeries:
+    first_stamp, params = weather_parameters(model, point, window, suffix="", run=run)
     try:
         weather = decode_forecast(payload, window, first_stamp, "")
     except OpenMeteoError as error:
@@ -135,11 +199,11 @@ def fetch_from_files(
     record = RequestRecord(
         access.mode,
         Endpoint.SINGLE_RUNS,
-        host,
+        HOSTS[access.road, Endpoint.SINGLE_RUNS],
         FORECAST_PATH,
         params,
         fetched_at,
-        max(now(), fetched_at),
+        max(received_at, fetched_at),
         0.0,
     )
     return _series(access, model, window, weather, (record,), run=run)

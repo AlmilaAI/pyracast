@@ -193,18 +193,34 @@ def _detach_redirect_target(response: httpx.Response) -> None:
         response.extensions[_REDIRECT_TARGET] = response.headers.pop("Location")
 
 
+class KeptConnections(httpx.BaseTransport):
+    """Connections that the requests of one job share; `release` closes them, no client does."""
+
+    def __init__(self, count: int) -> None:
+        self._held = httpx.HTTPTransport(
+            limits=httpx.Limits(max_connections=count, max_keepalive_connections=count)
+        )
+
+    def handle_request(self, request: httpx.Request) -> httpx.Response:
+        return self._held.handle_request(request)
+
+    def release(self) -> None:
+        self._held.close()
+
+
 def open_client(
     transport: httpx.BaseTransport | None,
     *,
     before_send: Callable[[], None] | None = None,
     meter: ExchangeMeter | None = None,
+    kept: KeptConnections | None = None,
 ) -> httpx.Client:
     if transport is None and before_send is None and meter is None:
         raise OpenMeteoError("admission_required", retryable=False)
     return httpx.Client(
         timeout=TIMEOUT,
         follow_redirects=False,
-        transport=transport,
+        transport=transport or kept,
         headers={"Accept-Encoding": "identity"},
         event_hooks={
             "request": [lambda _: before_send()] if before_send else [],

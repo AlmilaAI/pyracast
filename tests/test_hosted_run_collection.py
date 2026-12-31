@@ -89,6 +89,7 @@ from tests.support.weather_loads import (
     midnight,
     missing_keys,
     new_load,
+    read_by_one_reader,
     weather_answer,
     weather_feed,
 )
@@ -1145,7 +1146,6 @@ def test_store_503_scopes_wait_to_store_and_allows_free_history_fallback(
     """Finding 5: a store HTTP 503 with Retry-After pauses Road.STORE without setting
     item.retry_after_until, so history falls back to Road.FREE immediately."""
     from pyracast.hosted_weather.models import HostedRunRecheck
-    from pyracast.openmeteo import fetch as om_fetch
     from pyracast.openmeteo.client import OpenMeteoError
 
     run_at = midnight(ENTRY_START)
@@ -1163,7 +1163,7 @@ def test_store_503_scopes_wait_to_store_and_allows_free_history_fallback(
             retry_after_seconds=600,
         )
 
-    monkeypatch.setattr(om_fetch, "read_run_apart", _fail_503)
+    read_by_one_reader(monkeypatch, _fail_503)
     scenario.answer = weather_answer
     scenario.slice(load.pk)
     load.refresh_from_db()

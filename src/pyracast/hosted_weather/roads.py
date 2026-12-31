@@ -5,7 +5,13 @@ from pyracast.openmeteo.access import ROADS, Access, Mode, Road, configured_acce
 from pyracast.openmeteo.client import HOSTS, Endpoint, OpenMeteoError
 from pyracast.openmeteo.series import Model
 
-from .capacity import ACCESS_CODES, CREDENTIAL_ERRORS, account_refusal, refused_satellites
+from .capacity import (
+    ACCESS_CODES,
+    CREDENTIAL_ERRORS,
+    MINUTE_FULL,
+    account_refusal,
+    refused_satellites,
+)
 from .models import WeatherService
 from .plan import HistoryItem
 
@@ -16,6 +22,7 @@ ROAD_CLOSED = (
     *CREDENTIAL_ERRORS,
     "road_not_in_use",
     "rate_limited",
+    MINUTE_FULL,
     "provider_refused",
     "request_refused",
 )

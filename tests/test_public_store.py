@@ -580,6 +580,57 @@ def test_part_that_stalls_once_costs_no_point_of_a_batch_its_answer() -> None:
     assert answers == [answer["payload"] for answer in recorded]
 
 
+def test_one_reader_gives_each_of_many_runs_its_own_answer(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    store = recorded_store()
+    recorded = [
+        answer
+        for answer in RECORDED["answers"]
+        if (answer["latitude"], answer["longitude"]) == (POINT.latitude, POINT.longitude)
+    ]
+    runs = [(Model(answer["model"]), recorded_run(answer)) for answer in recorded]
+    absent = (Model.ICON_GLOBAL, ICON_RUN + timedelta(days=1))
+    assert len({model for model, _ in runs}) > 1
+
+    with served(store) as address:
+        monkeypatch.setattr(child, "PROGRAM", reader_of(address))
+        answers = child.read_many_runs_apart(
+            POINT, [*runs[:1], absent, *runs[1:]], 73, child.CHILD_SECONDS
+        )
+
+    payloads = [answer["payload"] for answer in recorded]
+    assert answers == [payloads[0], {"failure": child.NOT_READY}, *payloads[1:]]
+    terrain = [
+        request.headers["Range"]
+        for request in store.requests
+        if request.url.path == "/data/copernicus_dem90/static/lat_39.om"
+    ]
+    assert len(terrain) == len(set(terrain))
+
+
+def test_sixteen_runs_share_a_small_pool() -> None:
+    store, release = recorded_store(), Event()
+    before, most = threading.active_count(), 0
+
+    def hold(request: httpx.Request) -> httpx.Response:
+        nonlocal most
+        if not request.url.path.endswith("/meta.json"):
+            most = max(most, threading.active_count() - before)
+            if most >= child.RUNS_SIDE_BY_SIDE + named_run.MANY_RUNS_STREAMS:
+                release.set()
+            release.wait(2)
+        return store(request)
+
+    order = named_run.RunOrder(Model.ICON_GLOBAL, (POINT,), ICON_RUN, 73)
+    with _client(hold) as client:
+        answers = named_run.read_orders(client, [order] * child.RUNS_SIDE_BY_SIDE)
+
+    recorded = next(row for row in RECORDED["answers"] if row["model"] == Model.ICON_GLOBAL)
+    assert answers == [[recorded["payload"]]] * child.RUNS_SIDE_BY_SIDE
+    assert most == child.RUNS_SIDE_BY_SIDE + named_run.MANY_RUNS_STREAMS == 40
+
+
 def test_damaged_file_ends_only_the_process_that_reads_it(
     reader: Callable[..., dict[str, object]], pyracast_logs: pytest.LogCaptureFixture
 ) -> None:
@@ -655,13 +706,13 @@ def test_reader_limits_itself_before_the_first_byte(
 
     with served(answer) as address:
         monkeypatch.setattr(objects, "STORE_ADDRESS", address)
-        order = {
+        run = {
             "model": "icon_global",
             "points": [[39, 35]],
             "run": ICON_RUN.isoformat(),
             "hours": 73,
         }
-        monkeypatch.setattr(sys, "stdin", StringIO(json.dumps(order)))
+        monkeypatch.setattr(sys, "stdin", StringIO(json.dumps({"runs": [run]})))
         runpy.run_module(child.__package__, run_name="__main__")
 
     result = json.loads(capsys.readouterr().out)
@@ -674,7 +725,7 @@ def test_reader_limits_itself_before_the_first_byte(
             "retry_after_seconds": 120,
         },
     }[case]
-    assert result == expected
+    assert result == {"runs": [expected]}
     assert limits[resource.RLIMIT_AS][0] <= 512 * 1024 * 1024
     assert limits[resource.RLIMIT_CORE] == (0, 0)
     assert stacks == [512 * 1024]

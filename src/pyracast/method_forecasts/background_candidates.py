@@ -346,6 +346,14 @@ def ranked_background_candidates(
         )
 
 
+def release_background_candidate(candidate: Candidate) -> None:
+    """A point whose message was lost would keep the only place until its reservation ends."""
+    if candidate.kind == BackgroundKind.WEATHER:
+        WeatherFeed.objects.filter(pk=candidate.job_id, status=WeatherFeedStatus.ACTIVE).update(
+            dispatched_at=None
+        )
+
+
 def reserve_background_candidate(
     candidate: Candidate,
     now: datetime,
