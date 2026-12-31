@@ -141,7 +141,7 @@ from .state import (
     save_road_wait,
     store_is_open,
 )
-from .values import digest
+from .values import ValuesError, digest
 
 logger = logging.getLogger(__name__)
 # From 05:46 until the last look, reserved for Met Office 00 UTC unless already held.
@@ -2008,7 +2008,13 @@ def _extract_box_rows(
     if work.past and arrival > datetime.combine(run.day, time(), UTC):
         return [_gap(run, Gap.MISSING)], [], set()
     points = work.points
-    cut = cut_box(box, [point for point in points if point not in work.refused])
+    try:
+        cut = cut_box(box, [point for point in points if point not in work.refused])
+    except ValuesError:
+        # Without points nothing is bought: the next turn downloads the box again.
+        logger.error("weathernext_box_damaged run=%s", run.starts_at.isoformat())
+        box.delete()
+        return [], [], set()
     kept = set(point_pairs(cut.layout["points"])) if cut else set()
     refused = points_in_box(points) - kept
     remaining = sorted((set(points) - kept) & work.history)

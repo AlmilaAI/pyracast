@@ -363,6 +363,24 @@ def test_a_cell_that_an_archived_box_lacks_stays_missing_and_nothing_is_download
     assert point_history.missing_history_points(now, {A}) == set()
 
 
+def test_a_damaged_box_is_downloaded_again_and_buys_nothing(
+    store: Store, pyracast_logs: pytest.LogCaptureFixture
+) -> None:
+    approve(A)
+    _kept_box(DAWN, last_look(DAY) - 2 * HOUR, b"damaged")
+
+    deliver(DAWN)
+
+    assert "weathernext_box_damaged" in pyracast_logs.text
+    assert not store.asked
+    assert not CentreRun.objects.exists()
+    assert DAWN in _due(NOW + HOUR)
+    deliver(DAWN)
+    assert store.asked == {DAWN: 1}
+    assert read_source(Source.WEATHERNEXT, Site(*A, 0), DAY, DAY, known_at=NOW).runs
+    assert not WeatherReceipt.objects.exists()
+
+
 def test_a_weather_point_halfway_between_cells_uses_the_float32_grid(store: Store) -> None:
     point = (39.0, 33.05)
     approve(point)
