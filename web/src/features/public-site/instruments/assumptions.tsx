@@ -12,6 +12,7 @@ type AssumptionsProps = {
     systemMarginalPrice?: number;
     missingPrices?: boolean;
     assumedPrices?: boolean;
+    examplePriceDay?: string;
     hourlyPrices?: string;
     plantName: string;
     faults?: string;
@@ -26,6 +27,7 @@ export function Assumptions({
     systemMarginalPrice,
     missingPrices,
     assumedPrices,
+    examplePriceDay,
     hourlyPrices,
     plantName,
     faults,
@@ -33,14 +35,17 @@ export function Assumptions({
     saleEqualsPlan,
     children,
 }: AssumptionsProps) {
+    const example =
+        examplePriceDay &&
+        `Örnek fiyatlar (${formatDay("tr", examplePriceDay)})`;
     const parts = [
         formatDay("tr", day),
         ...(hourlyPrices
-            ? [hourlyPrices]
+            ? [...(example ? [example] : []), hourlyPrices]
             : dayAheadPrice !== undefined && systemMarginalPrice !== undefined
               ? [
-                    `Gün öncesi fiyatı (PTF)\u00a0${decimal(dayAheadPrice)}`,
-                    `Sistem fiyatı (SMF)\u00a0${energyPrice(systemMarginalPrice)}`,
+                    `${example ? example + ": PTF" : "Gün öncesi fiyatı (PTF)"}\u00a0${decimal(dayAheadPrice)}`,
+                    `${example ? "SMF" : "Sistem fiyatı (SMF)"}\u00a0${energyPrice(systemMarginalPrice)}`,
                     ...(assumedPrices ? ["fiyat varsayımı"] : []),
                 ]
               : missingPrices

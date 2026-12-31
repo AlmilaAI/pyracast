@@ -291,6 +291,21 @@ function canSelectDirection(view: View) {
     );
 }
 
+function PriceNote({ view, period }: { view: View; period: string }) {
+    const { examplePriceDay } = view;
+    if (view.requestedDay !== undefined || view.typedPrices) return null;
+    if (view.dayPrices?.length && !examplePriceDay)
+        return <>{period} fiyatları tarihle gelir. </>;
+    return (
+        <strong>
+            Bu günün fiyatı burada yok
+            {examplePriceDay &&
+                `, ${formatDay("tr", examplePriceDay)} fiyatları örnektir`}
+            . PTF ve SMF&apos;yi girin.{" "}
+        </strong>
+    );
+}
+
 function Settings({ days: ranges, directions, source, period }: StageProps) {
     const { book, view, act } = useCase();
     const { kind, faults } = view.plant;
@@ -336,6 +351,7 @@ function Settings({ days: ranges, directions, source, period }: StageProps) {
             }
             missingPrices={missingPrices}
             assumedPrices={hasPrices && view.typedPrices}
+            examplePriceDay={view.examplePriceDay}
             hourlyPrices={
                 hasPrices &&
                 view.show === "sheet" &&
@@ -425,15 +441,7 @@ function Settings({ days: ranges, directions, source, period }: StageProps) {
                     </Labelled>
                 )}
                 <p>
-                    {view.requestedDay !== undefined ||
-                    view.typedPrices ? null : view.dayPrices?.length ? (
-                        <>{period} fiyatları tarihle gelir. </>
-                    ) : (
-                        <strong>
-                            Bu günün fiyatı burada yok. PTF ve SMF&apos;yi
-                            girin.{" "}
-                        </strong>
-                    )}
+                    <PriceNote view={view} period={period} />
                     <a href={source.url}>{source.title}</a>
                 </p>
                 {view.requestedDay === undefined && (
@@ -611,9 +619,10 @@ function DayFields({
             )}
             {view.sheetPriceSource === "day" && view.priced && (
                 <p className={styles.priceSourceNote} role="status">
-                    PTF ve SMF, {formatDay("tr", view.day)} gününün 08:00–17:00
-                    kayıtlarından alındı. Kendi fiyatlarınızı kullanmak için 3.
-                    ve 4. sütuna PTF ve SMF ekleyin.
+                    PTF ve SMF, {view.examplePriceDay && "örnek olarak "}
+                    {formatDay("tr", view.examplePriceDay ?? view.day)} gününün
+                    08:00–17:00 kayıtlarından alındı. Kendi fiyatlarınızı
+                    kullanmak için 3. ve 4. sütuna PTF ve SMF ekleyin.
                 </p>
             )}
             {view.sheetPriceSource === "uniform" && view.priced && (

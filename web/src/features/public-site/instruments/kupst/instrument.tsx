@@ -26,6 +26,7 @@ const kgupPath = guidePath(instrumentSlugs["kgup-instrument"]);
 
 export function KupstFrame({
     ruleData: { rules },
+    day: today,
     sampleDay,
     children,
 }: InstrumentProps & { children: ReactNode }) {
@@ -34,6 +35,7 @@ export function KupstFrame({
             book={selectRules(rules, kupstCalculatorRuleIds)}
             day={sampleDay}
             prices={marketHours(sampleDay)}
+            today={today}
         >
             {children}
         </CaseProvider>

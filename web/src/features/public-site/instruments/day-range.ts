@@ -1,6 +1,6 @@
 import type { PlantKind } from "@/lib/kupst";
 import { formatDay, shiftDay } from "@/lib/format/time";
-import type { MarketRuleBook } from "@/lib/market-rules";
+import { ruleOn, type MarketRuleBook } from "@/lib/market-rules";
 
 export const sampleDay = "2026-12-10";
 export const noon = 12;
@@ -31,6 +31,29 @@ export function kupstDays(rules: MarketRuleBook, kind: PlantKind) {
         "market.priceFloor",
         "market.priceCeiling",
     ]);
+}
+
+// A page opens on today's rules, or on the last ones that priced a whole hour.
+export function openingDay(
+    book: MarketRuleBook,
+    today: string,
+    canPrice: (day: string) => boolean,
+) {
+    const quarter = ruleOn(book, "balancing.quarterHour", today)?.validFrom;
+    return [today, quarter && shiftDay(quarter, -1)].find(
+        (day): day is string => !!day && canPrice(day),
+    );
+}
+
+export const yearOf = (day: string) => Number(day.slice(0, 4));
+
+// The hour's own year keeps the hour's day. Another year is stood for by today,
+// or by its day nearest today.
+export function dayFor(year: number, today: string, hourDay: string) {
+    if (year === yearOf(hourDay)) return hourDay;
+    const now = yearOf(today);
+    if (year === now) return today;
+    return `${year}-${year > now ? "01-01" : "12-31"}`;
 }
 
 export function dayProblem(

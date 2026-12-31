@@ -6,14 +6,12 @@ import {
     useMemo,
     useReducer,
     useState,
-    useSyncExternalStore,
     type Dispatch,
     type ReactNode,
 } from "react";
-import { plantDay } from "@/lib/format/time";
 import type { MarketRule, MarketRuleBook } from "@/lib/market-rules";
 import { expandPrices, type PriceRow } from "../load-prices";
-import { useCaseFragment } from "../case-actions";
+import { useCaseFragment, useToday } from "../case-actions";
 import {
     openLink,
     reduce,
@@ -33,9 +31,6 @@ type Case = {
 };
 const CaseContext = createContext<Case | null>(null);
 export const useCase = () => use(CaseContext)!;
-
-const noChanges = () => () => {};
-const clockDay = () => plantDay("Europe/Istanbul");
 
 export type Decision = [
     validFrom: string,
@@ -113,8 +108,7 @@ export function CaseProvider({
                 servedDay,
             ),
     );
-    // A page kept open or cached follows the reader's clock, not the server's.
-    const today = useSyncExternalStore(noChanges, clockDay, () => servedDay);
+    const today = useToday(servedDay);
     if (today !== state.today) act({ type: "today", day: today });
     const params = useCaseFragment();
     const [link, setLink] = useState({ params, opened: 0 });
