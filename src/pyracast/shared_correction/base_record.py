@@ -270,6 +270,14 @@ class BaseRecord:
             self.world, self.chains, whole_cap_mw=self._whole_world.cap_mw, shared=self._shared
         )
 
+    def power_share(self, member: Member, day: int, level: float) -> FloatArray:
+        """What a weather model gives at `level`, hour by hour as a share of the cap."""
+        here = self.world.day_index == day
+        cap_mw = self.world.cap_mw[here]
+        power = self.chains[member].power_mw[here] * level
+        share: FloatArray = np.minimum(power, cap_mw[:, None]).mean(axis=1) / cap_mw
+        return share
+
     def meter_days(self, day: int, lag: int = METER_LAG_DAYS) -> int:
         world = self.world
         read = np.isfinite(world.meter_mwh) & (world.day_index <= day - lag)

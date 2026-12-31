@@ -1,6 +1,6 @@
 import io
 import json
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from dataclasses import replace
 from datetime import date
 from hashlib import sha256
@@ -593,7 +593,7 @@ def test_a_file_that_is_not_the_fits_own_is_refused() -> None:
 def test_a_fit_answers_for_the_same_days_for_good() -> None:
     """A new fit may only add a line: another one here changes days that were issued."""
     listed = [
-        (version, fit.first_day, fit.trees_sha256[:8], fit.net_sha256[:8])
+        (version, fit.first_day, *(digest[:8] for digest in fit.digests.values()))
         for version, known in CENTRE_VERSIONS.items()
         for fit in known.fits
     ]
@@ -602,23 +602,31 @@ def test_a_fit_answers_for_the_same_days_for_good() -> None:
         (OPEN_BLEND_V6, date.min, "5f5e08a6", "f2593e35"),
         (OPEN_BLEND_V7, date.min, "894ae33b", "d564121a"),
         (OPEN_BLEND_V7, date(2026, 12, 22), "28a01ed9", "140a634a"),
+        (OPEN_BLEND_V7, date.min, "894ae33b", "d564121a", "c3c7029e"),
+        (OPEN_BLEND_V7, date(2026, 12, 22), "28a01ed9", "140a634a", "50a6a5f2"),
     ]
 
 
 @pytest.mark.parametrize(
     ("day", "position"),
     [
-        (date(2026, 4, 4), 0),
-        (date(2026, 12, 21), 0),
-        (date(2026, 12, 22), 1),
-        (date(2027, 6, 1), 1),
+        (date(2026, 4, 4), 2),
+        (date(2026, 12, 21), 2),
+        (date(2026, 12, 22), 3),
+        (date(2027, 6, 1), 3),
     ],
 )
 def test_the_forecast_day_chooses_a_fit_that_never_saw_it(day: date, position: int) -> None:
     known = CENTRE_VERSIONS[OPEN_BLEND_V7]
 
-    assert known.fit_on(day) == known.fits[position]
-    assert known.fit_with(known.fits[position].digests) == known.fits[position]
+    fit = known.fit_on(day)
+    assert fit == known.fits[position]
+    assert fit.learnt_until < day
+    # An issue from before the second learner names two files and finds them again.
+    before = known.fits[position - 2]
+    assert (before.second, before.learnt_until) == (None, fit.learnt_until)
+    assert known.fit_with(before.digests) == before
+    assert known.fit_with(fit.digests) == fit
 
 
 def test_optional_centre_without_a_level_issues_the_original_blend_with_stages(
@@ -639,6 +647,30 @@ def test_optional_centre_without_a_level_issues_the_original_blend_with_stages(
     assert partial.hours == result.hours
     assert partial.stages is None
     assert partial.stages_error is error
+
+
+def test_no_road_asks_a_fit_about_a_day_that_taught_it() -> None:
+    """Whatever an issue recorded: the reading of that day would answer for itself."""
+    inputs = invented_plant((TOMORROW,), 20)
+    empty = CentreWeather({}, {}, {})
+    members = DayMembers(tuple(Member), tuple(Member))
+    record = BaseRecord(replace(inputs, runs=()))
+    at_issue = DayAtIssue(inputs.slot_at, inputs.runs, empty, None, needs_a_run=False)
+
+    def answers(learnt_until: date) -> Iterator[Callable[[], object]]:
+        fit = replace(CENTRE_VERSIONS[OPEN_BLEND_V7].fits[0], learnt_until=learnt_until)
+        past = prepare_day_past(OPEN_BLEND_V7, record, empty, TOMORROW, members)
+        yield lambda: centre_forecast(
+            OPEN_BLEND_V7, BaseRecord(inputs), empty, TOMORROW, fit=fit, needs_a_run=False
+        )
+        yield lambda: prepare_day_past(OPEN_BLEND_V7, record, empty, TOMORROW, members, fit=fit)
+        yield lambda: apply_day(replace(past, fit=fit), at_issue, inputs.plant)
+
+    for answer in answers(TOMORROW - DAY):
+        answer()
+    for answer in answers(TOMORROW):
+        with pytest.raises(WithheldError, match="learnt_that_day"):
+            answer()
 
 
 def test_only_the_full_record_can_supply_missing_levels() -> None:

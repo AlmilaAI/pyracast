@@ -205,7 +205,9 @@ def test_a_weather_model_begun_since_the_last_reading_has_no_level_of_the_year()
     assert of_the_year.levelled(index) == tuple(m for m in Member if m is not Member.IFS025)
 
 
-@pytest.mark.parametrize(("days_unread", "model"), [(14, "centres_and_last_days"), (15, "centres")])
+@pytest.mark.parametrize(
+    ("days_unread", "model"), [(14, "centres_last_days_and_second"), (15, "centres")]
+)
 def test_the_forecast_lies_between_that_of_the_newest_level_and_that_of_the_year(
     days_unread: int, model: str
 ) -> None:

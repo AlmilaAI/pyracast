@@ -28,11 +28,12 @@ stored weather and production records without calling external providers.
    is saving, no market reading older than the meter lag is owed (`covered_by_settlement`
    exempts settled months), and sufficient usable production history precedes the day
    (`missing_work`). A plant holds at most one open request.
-3. **Staleness triggers (`retrospective_freshness.py`, `retrospective_reconcile.py`):** human
-   production edits/uploads/withdrawals or meter-point changes mark dependent estimates stale
-   (debounced so consecutive uploads cost one pass); outage or capacity edits affecting
+3. **Staleness triggers (`retrospective_freshness.py`, `retrospective_reconcile.py`):** production
+   edits/uploads/withdrawals or meter-point changes mark dependent estimates stale
+   (debounced); outage or capacity edits affecting
    training history or the target day start immediately. Market readings (including settlement
-   finalization) and weather withdrawals alone never queue automatic renewal.
+   finalization) and weather withdrawals alone never queue automatic renewal. With
+   `PYRACAST_FITS_PAST=renew`, estimates whose fit is not their day's renew too.
 4. **Atomic swap (`retrospective_swap.py`):** each calculation uses the present meter point,
    records stored by request time, weather published by the original D−1 slot and
    [tomorrow's version](../FORECAST_METHOD.md#versions) — never calling providers. Per day, one

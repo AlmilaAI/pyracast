@@ -39,6 +39,10 @@ if PYRACAST_PRICE_STOP_PAST not in {"", "measured", "all"}:
 PYRACAST_WEATHERNEXT_PAST = os.environ.get("PYRACAST_WEATHERNEXT_PAST", "")
 if PYRACAST_WEATHERNEXT_PAST not in {"", "read"}:
     raise ImproperlyConfigured("PYRACAST_WEATHERNEXT_PAST must be empty or read.")
+# Whether past days are calculated again once their day has another fit: "" or "renew".
+PYRACAST_FITS_PAST = os.environ.get("PYRACAST_FITS_PAST", "")
+if PYRACAST_FITS_PAST not in {"", "renew"}:
+    raise ImproperlyConfigured("PYRACAST_FITS_PAST must be empty or renew.")
 PYRACAST_RABBITMQ_URL = os.environ.get("PYRACAST_RABBITMQ_URL", "")
 
 SECRET_KEY = os.environ.get("PYRACAST_SECRET_KEY", "")

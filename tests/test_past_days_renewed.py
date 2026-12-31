@@ -1,9 +1,13 @@
+from dataclasses import replace
 from datetime import UTC, date, datetime, time, timedelta
 from functools import partial
+from runpy import run_path
 from typing import Any, Literal
 from zoneinfo import ZoneInfo
 
 import pytest
+from django.conf import LazySettings
+from django.core.exceptions import ImproperlyConfigured
 from django.db.models import ProtectedError, QuerySet
 from django.urls import reverse
 
@@ -68,7 +72,7 @@ from tests.support.past_days import (
     weather_arrives,
 )
 from tests.support.past_days import site as site
-from tests.support.retrospective import TIMES, held_issue
+from tests.support.retrospective import TIMES, held_inputs, held_issue
 from tests.support.series_reads import SeriesReads, local_day
 from tests.support.series_reads import series_reads_fixture as series_reads_fixture
 
@@ -674,6 +678,60 @@ def test_older_days_wait_for_the_press_and_later_ones_renew_themselves(ready: Mo
     assert forecasts(ready, QUALIFYING[1]) == [(VERSION, "live")]
     assert forecasts(ready, QUALIFYING[2]) == [(OPEN_BLEND_V6, "retrospective")]
     plans_nothing(ready)
+
+
+def recorded(site: Morning, day: date, calculation: dict[str, object]) -> MethodIssue:
+    return held_issue(
+        site.facts,
+        day=day,
+        slot=day_ahead_slot(day).slot_at,
+        issued_at=site.now,
+        inputs=held_inputs(site.now) | {"calculation": calculation},
+    )
+
+
+def test_only_the_switch_renews_the_days_that_another_fit_corrected(
+    ready: Morning, settings: LazySettings
+) -> None:
+    known = centre_version.CENTRE_VERSIONS[VERSION]
+    last, middle, first = QUALIFYING
+    present = known.fit_on(last)
+    before = replace(present, second=None, second_sha256=None)
+    recorded(ready, last, {"corrected": True, "fit": before.digests})
+    recorded(ready, middle, {"corrected": True, "fit": present.digests})
+    recorded(ready, first, {"corrected": False})
+    plans_nothing(ready)
+
+    settings.PYRACAST_FITS_PAST = "renew"
+
+    assert planned_days(ready) == [last]
+    assert deliver(ready) == [(last, "replaced", "")]
+    plans_nothing(ready)
+
+
+def test_a_day_that_its_present_fit_cannot_make_keeps_what_it_had(
+    ready: Morning, settings: LazySettings
+) -> None:
+    settings.PYRACAST_FITS_PAST = "renew"
+    present = centre_version.CENTRE_VERSIONS[VERSION].fit_on(LAST)
+    before = replace(present, second=None, second_sha256=None)
+    row = recorded(ready, LAST, {"corrected": True, "fit": before.digests})
+    for day in QUALIFYING[1:]:
+        recorded(ready, day, {"corrected": False})
+    fake_version(ready.monkeypatch, status="missing_hours")
+
+    assert planned_days(ready) == [LAST]
+    assert deliver(ready) == [(LAST, "not_computed", "missing_hours")]
+    plans_nothing(ready)
+    assert list(MethodIssue.objects.filter(target_date=LAST)) == [row]
+
+
+def test_an_unknown_answer_for_the_past_days_of_a_fit_stops_the_start(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("PYRACAST_FITS_PAST", "some")
+    with pytest.raises(ImproperlyConfigured, match="PYRACAST_FITS_PAST"):
+        run_path("src/pyracast/settings.py")
 
 
 def test_a_new_present_version_renews_the_one_it_follows(ready: Morning) -> None:

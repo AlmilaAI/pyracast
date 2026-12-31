@@ -1,5 +1,6 @@
 import os
 from collections.abc import Callable
+from dataclasses import replace
 from pathlib import Path
 from runpy import run_path
 from typing import Any
@@ -7,13 +8,16 @@ from unittest import mock
 
 import pytest
 import yaml
-from django.core.checks import WARNING, run_checks
+from django.core.checks import WARNING, Tags, run_checks
 from django.test import override_settings
 
 from pyracast import settings as project_settings
+from pyracast.method_forecasts import checks
+from pyracast.shared_correction.centre_version import CENTRE_VERSIONS, OPEN_BLEND_V7
 from tests.support.runtime_environment import RUNTIME_ENV
 
 ROOT = Path(__file__).resolve().parents[1]
+SERVED = CENTRE_VERSIONS[OPEN_BLEND_V7].fits[-1]
 DOMAIN = "pyracast.example"
 # The installer runs `check --deploy` in a container of the shipped image; these are the settings
 # it builds from the Compose environment and the runtime secret. The test keeps its own database,
@@ -126,3 +130,31 @@ def test_the_weather_check_allows_an_empty_key_and_refuses_a_malformed_one(
 ) -> None:
     assert deployed({"PYRACAST_OPENMETEO_API_KEY": None}) == []
     assert deployed({"PYRACAST_OPENMETEO_API_KEY": "bad key"}) == [("hosted_weather.E001", 40)]
+
+
+@pytest.mark.parametrize(
+    "changed",
+    [
+        {"trees_sha256": "0" * 64},
+        {"net_sha256": "0" * 64},
+        {"second_sha256": "0" * 64},
+        {"second": None},
+        {"second_sha256": None},
+        {"first_day": SERVED.learnt_until},
+    ],
+    ids=["trees", "net", "second", "digest alone", "file alone", "serves a day that taught it"],
+)
+def test_a_release_with_a_learnt_file_that_cannot_answer_is_refused(
+    changed: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    known = CENTRE_VERSIONS[OPEN_BLEND_V7]
+    *others, last = known.fits
+    fits = (*others, replace(last, **changed))
+    monkeypatch.setattr(checks, "CENTRE_VERSIONS", {OPEN_BLEND_V7: replace(known, fits=fits)})
+
+    def found(*, deploy: bool) -> list[str]:
+        messages = run_checks(tags=[Tags.files], include_deployment_checks=deploy)
+        return [str(message.id) for message in messages if message.level >= WARNING]
+
+    assert found(deploy=False) == []
+    assert found(deploy=True) == ["method_forecasts.E001"]

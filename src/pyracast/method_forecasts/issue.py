@@ -409,10 +409,18 @@ class _Issuance:
     origin: MethodIssueOrigin
     failed: dict[date, dict[str, str]] = field(default_factory=dict)
     unanswered: dict[date, _Unanswered] = field(default_factory=dict)
+    # Of a stored round made again: its version keeps to the fit that the round records.
+    recorded: Calculation | None = None
 
     @property
     def of_a_past_day(self) -> bool:
         return self.origin == MethodIssueOrigin.RETROSPECTIVE
+
+    def asked(self, calculation: Calculation, day: date) -> Calculation:
+        recorded = self.recorded
+        if recorded is not None and recorded.version == calculation.version:
+            calculation = replace(calculation, fit=recorded.fit)
+        return at_the_age_of_the_readings(calculation, self.prepared, day)
 
     def rows(self, calculation: Calculation, days: tuple[date, ...]) -> list[MethodIssue]:
         site, prepared, version = self.site, self.prepared, calculation.version
@@ -594,8 +602,7 @@ class _Issuance:
         ):
             return None
         try:
-            asked = at_the_age_of_the_readings(calculation, self.prepared, day)
-            (row,) = self.rows(asked, (day,))
+            (row,) = self.rows(self.asked(calculation, day), (day,))
         except OperationalError:
             raise
         except WithheldError as reason:
@@ -659,11 +666,18 @@ def compute_rows(
     retry_database_errors: bool = False,
     label: datetime | None = None,
     origin: MethodIssueOrigin = MethodIssueOrigin.LIVE,
+    recorded: Calculation | None = None,
 ) -> list[MethodIssue]:
     """A database error fails every day of the call, whichever version met it, so that the whole
     call is tried again; only the runs of the weather centres may stay unread before a mail."""
     issuance = _Issuance(
-        site, configuration, prepared, elapsed, site.slot if label is None else label, origin
+        site,
+        configuration,
+        prepared,
+        elapsed,
+        site.slot if label is None else label,
+        origin,
+        recorded=recorded,
     )
     try:
         rows = issuance.rows_in_turn(prepared.target_days)
@@ -683,17 +697,20 @@ def row_that_knows_yesterday(
     elapsed: Callable[[], float],
     *,
     label: datetime,
+    recorded: Calculation | None = None,
 ) -> MethodIssue | Refusal:
     """The present correction alone answers. Without a row the forecast that knows no reading of
     yesterday stands, by whichever calculation gives it; a fault here must not cost it."""
-    issuance = _Issuance(site, configuration, prepared, elapsed, label, MethodIssueOrigin.LIVE)
+    issuance = _Issuance(
+        site, configuration, prepared, elapsed, label, MethodIssueOrigin.LIVE, recorded=recorded
+    )
     present, (day,) = SERVED[0], prepared.target_days
     if issuance.counted_days(present, (day,)).get(day, 0) < MIN_METER_DAYS:
         return Refusal.NO_FORECAST
     if not issuance.centres_read(present, day):
         return Refusal.FAILED
     try:
-        (row,) = issuance.rows(at_the_age_of_the_readings(present, prepared, day), (day,))
+        (row,) = issuance.rows(issuance.asked(present, day), (day,))
     except OperationalError:
         raise
     except YesterdayRefusedError as refused:
