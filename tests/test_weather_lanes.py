@@ -384,7 +384,11 @@ def test_after_a_wrong_answer_for_days_each_of_them_is_asked_alone_at_once(
     wrong: Callable[[httpx.Request], httpx.Response],
 ) -> None:
     load = free_road({key for key in _following_days() if key.model == Model.ICON_GLOBAL})
-    weather.answer = lambda request: (wrong if _asks_for_days(request) else weather_answer)(request)
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        return wrong(request) if _asks_for_days(request) else weather_answer(request)
+
+    weather.answer = answer
 
     weather.slice(load.pk)
 
