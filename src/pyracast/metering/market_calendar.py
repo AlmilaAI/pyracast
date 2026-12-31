@@ -84,15 +84,19 @@ def newest_due_meter_day(now: datetime) -> date:
     return prior_day(today, 1 if istanbul_nightly_window(now) is None else 2)
 
 
-def horizon(today: date, *, settlement: bool) -> tuple[tuple[date, date], ...]:
+def horizon(today: date, *, settlement: bool, first: date) -> tuple[tuple[date, date], ...]:
+    """The newest first. The settled months reach back a year, or to that of the `first` day."""
     if settlement:
-        return completed_months(today, INITIAL_SETTLEMENT_MONTHS)
+        since = 12 * (today.year - first.year) + today.month - first.month
+        return completed_months(today, max(INITIAL_SETTLEMENT_MONTHS, since))
     return tuple((day, day) for day in recent_days(today, HORIZON_DAYS))
 
 
-def entry_floor(today: date, *, settlement: bool) -> date:
+def settled_year(today: date) -> date:
+    return _completed_month(today, INITIAL_SETTLEMENT_MONTHS)[0]
+
+
+def entry_floor(today: date, *, settlement: bool, first: date) -> date:
     if settlement:
-        return max(
-            _completed_month(today, INITIAL_SETTLEMENT_MONTHS)[0], prior_day(today, HISTORY_DAYS)
-        )
+        return min(max(settled_year(today), prior_day(today, HISTORY_DAYS)), first)
     return prior_day(today, HORIZON_DAYS)

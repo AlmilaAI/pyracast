@@ -11,7 +11,6 @@ from pyracast.local_time import local_day_bounds
 from pyracast.method_forecasts import retrospective_freshness
 from pyracast.method_forecasts.models import RetrospectiveRequest, RetrospectiveUnit
 from pyracast.method_forecasts.retrospective import (
-    PRODUCTION_DAYS_NEEDED,
     read_selection,
     retrospective_page,
     selection_preview,
@@ -25,6 +24,7 @@ from pyracast.plants.models import (
     MethodIssue,
     ProductionObservation,
 )
+from pyracast.plants.past_start import PRODUCTION_DAYS_NEEDED
 from pyracast.weather_centres.models import CentreRun
 from pyracast.weather_centres.runs import Source, weathernext_runs
 from tests.support.centre_weather import stored_run

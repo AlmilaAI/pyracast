@@ -25,6 +25,7 @@ from pyracast.plants.capacity import Values
 from pyracast.plants.models import Plant, PlantConfiguration
 from pyracast.plants.operations import create_plant
 from pyracast.plants.parameters import PlantParameters
+from pyracast.plants.past_start import learning_start
 from pyracast.regions.models import RegionStatus
 from pyracast.regions.operations import submit_region
 from pyracast.regions.review import set_review_status
@@ -439,7 +440,9 @@ def job_for(
                 "collection": feed,
                 "entered_at": at,
                 "entry_market_day": market_day,
-                "entry_floor_day": entry_floor(market_day, settlement=settlement),
+                "entry_floor_day": entry_floor(
+                    market_day, settlement=settlement, first=learning_start()
+                ),
             },
         )
         period, _ = MeterPeriod.objects.get_or_create(

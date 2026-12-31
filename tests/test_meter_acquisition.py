@@ -144,8 +144,10 @@ def test_settlement_rolling_window_includes_third_month_on_monday_only() -> None
     assert monday.astimezone(TIMEZONE).weekday() == 0
     assert len(schedule_night(feed.pk, monday)) == 3
     assert len(schedule_night(feed.pk, monday + DAY)) == 2
-    assert entry_floor(date(2025, 3, 1), settlement=True) == date(2024, 3, 1)
-    assert entry_floor(date(2024, 2, 29), settlement=True) == date(2023, 2, 28)
+    late = date(2026, 1, 1)
+    assert entry_floor(date(2025, 3, 1), settlement=True, first=late) == date(2024, 3, 1)
+    assert entry_floor(date(2024, 2, 29), settlement=True, first=late) == date(2023, 2, 28)
+    assert entry_floor(date(2027, 3, 1), settlement=True, first=late) == late
 
 
 def items(day: date, hours: int) -> list[dict[str, object]]:

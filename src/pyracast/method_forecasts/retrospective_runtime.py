@@ -36,6 +36,7 @@ from pyracast.plants.models import (
     PlantConfiguration,
     PlantMethodFacts,
 )
+from pyracast.plants.past_start import first_past_day
 from pyracast.provider_retry import next_retry_at
 from pyracast.regions.models import RegionStatus
 from pyracast.stored_data import DamagedStoredDataError
@@ -341,6 +342,9 @@ def _stop_before_lease(unit: RetrospectiveUnit, now: datetime, forget_mails: For
     if unit.replaces_issue_id is None:
         assessment = present = _present(unit)
         stop = _day_was_filled(present)
+        if stop is None and unit.target_date < first_past_day():
+            # The first day moved later. No refusal is kept, so the day counts again if it returns.
+            stop = UnitOutcome.NOT_COMPUTED, RetrospectiveRefusalReason.SUPERSEDED_INPUTS
     else:
         assessment = _replacement(unit, now)
         stop = replacement_stop(unit, assessment)

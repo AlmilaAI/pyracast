@@ -16,10 +16,10 @@ from pyracast.background.lease import claimable
 from pyracast.db import violated_constraint
 from pyracast.errors import ConflictError, DomainError, ErrorCode
 from pyracast.forecast_method.levels import METER_LAG_DAYS, MIN_METER_DAYS
-from pyracast.hosted_weather.plan import SINGLE_RUNS_FROM
 from pyracast.local_time import local_day_bounds
 from pyracast.metering.models import EpiasConnection
 from pyracast.metering.subscriptions import expected_meter_delivery_days
+from pyracast.plants import past_start
 from pyracast.plants.capacity import capacity_rows, history_start, latest_capacity
 from pyracast.plants.layout import forecast_rows, method_serves_rows
 from pyracast.plants.measurements import (
@@ -41,6 +41,7 @@ from pyracast.plants.models import (
     active_plant,
 )
 from pyracast.plants.morning_work import morning_phase
+from pyracast.plants.past_start import PRODUCTION_DAYS_NEEDED, first_past_day
 from pyracast.plants.present_version import (
     at_the_morning,
     holding,
@@ -76,9 +77,7 @@ if TYPE_CHECKING:
     from django_stubs_ext import WithAnnotations
 
 MAX_UNITS = 1000
-PRODUCTION_DAYS_NEEDED = 60
 RESULT_PAGE = 50
-FIRST_DAY_WITH_WEATHER = SINGLE_RUNS_FROM.date() + 2 * DAY
 SHORT_RECORD = (MethodIssueStatus.SHORT_METER_HISTORY, MethodIssueStatus.SHORT_ANALOG_HISTORY)
 FAULTS = (MethodIssueStatus.METHOD_ERROR, MethodIssueStatus.ATTEMPTS_EXHAUSTED)
 # A fault, or records that moved on, says nothing about the day: what it shows stays.
@@ -143,8 +142,12 @@ def first_day_with_history(
     return history_start(facts.history_from, capacity) + needed * DAY
 
 
+def _first_reachable_day(facts: PlantMethodFacts, capacity: PlantCapacity) -> date:
+    return max(past_start.FIRST_DAY_WITH_WEATHER, first_day_with_history(facts, capacity))
+
+
 def _first_calculable_day(facts: PlantMethodFacts, capacity: PlantCapacity) -> date:
-    return max(FIRST_DAY_WITH_WEATHER, first_day_with_history(facts, capacity))
+    return max(first_past_day(), _first_reachable_day(facts, capacity))
 
 
 def too_early(
@@ -153,7 +156,9 @@ def too_early(
     """Why nothing can be calculated for a day so early, whatever is stored of it."""
     if day < first_day_with_history(facts, capacity, renewing=renewing):
         return MethodIssueStatus.SHORT_METER_HISTORY
-    return MethodIssueStatus.TOO_FEW_MEMBERS if day < FIRST_DAY_WITH_WEATHER else None
+    if day < past_start.FIRST_DAY_WITH_WEATHER:
+        return MethodIssueStatus.TOO_FEW_MEMBERS
+    return None
 
 
 def _first_day_to_renew(plant: Plant, today: date) -> date:
@@ -165,6 +170,24 @@ def _first_day_to_renew(plant: Plant, today: date) -> date:
         .first()
     )
     return today if first is None else first
+
+
+def _first_kept_day(plant: Plant, reachable: date, first: date) -> date:
+    """Days calculated while the setting was earlier stay, and are renewed like the others."""
+    kept: date | None = (
+        MethodIssue.objects.filter(
+            plant=plant,
+            origin=MethodIssueOrigin.RETROSPECTIVE,
+            target_date__gte=reachable,
+            target_date__lt=first,
+        )
+        .order_by("target_date")
+        .values_list("target_date", flat=True)
+        .first()
+        if reachable < first
+        else None
+    )
+    return first if kept is None else kept
 
 
 def _period(
@@ -182,8 +205,10 @@ def _period(
         return None
 
     last = today - DAY
+    reachable = _first_reachable_day(facts, capacity)
+    first = _first_kept_day(plant, reachable, max(first_past_day(), reachable))
     # A day that is too early to calculate can still show a forecast of another version.
-    first = min(_first_calculable_day(facts, capacity), _first_day_to_renew(plant, today))
+    first = min(first, _first_day_to_renew(plant, today))
     if last < first:
         return None
     return Period(first, last, (morning_clock(today, region.timezone),))
@@ -561,10 +586,12 @@ def _estimated_days(selection: Selection, period: Period) -> set[date]:
 
 def _default_days(selection: Selection, period: Period) -> tuple[date, date] | None:
     estimated = _estimated_days(selection, period)
+    first = first_past_day()
     missing = [
         item.slot.target_date
         for item in _work(selection, _period_slots(period))
-        if item.state != SlotState.ABSENT or item.slot.target_date not in estimated
+        if item.state != SlotState.ABSENT
+        or (item.slot.target_date >= first and item.slot.target_date not in estimated)
     ]
     if not missing:
         return None

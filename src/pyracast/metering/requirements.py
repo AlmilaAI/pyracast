@@ -36,12 +36,14 @@ from pyracast.metering.market_calendar import (
     ROLLING_MONTHS,
     horizon,
     istanbul_nightly_window,
+    settled_year,
 )
 from pyracast.metering.models import (
     MeterReceipt,
     MeterReceiptOutcome,
     MeterWithdrawal,
 )
+from pyracast.plants.past_start import back_to_learning
 
 
 def open_meter_incidents() -> QuerySet[MeterIncident]:
@@ -229,7 +231,8 @@ def publication_check(
 
 
 def _periods(feed: MeterCollection, today: date) -> list[MeterPeriod]:
-    slots = horizon(today, settlement=feed.source_kind == EpiasSourceKind.SETTLEMENT_INJECTION)
+    settlement = feed.source_kind == EpiasSourceKind.SETTLEMENT_INJECTION
+    slots = horizon(today, settlement=settlement, first=back_to_learning(settled_year(today)))
     rows = MeterPeriod.objects.filter(
         collection=feed, period_start__range=(slots[-1][0], slots[0][0])
     )
@@ -585,8 +588,9 @@ def planned_nights(
     if not window or not feed_ids:
         return lambda feed: []
     today = now.astimezone(TIMEZONE).date()
+    first = back_to_learning(settled_year(today))
     slots: dict[str, tuple[tuple[date, date], ...]] = {
-        kind: horizon(today, settlement=kind == EpiasSourceKind.SETTLEMENT_INJECTION)
+        kind: horizon(today, settlement=kind == EpiasSourceKind.SETTLEMENT_INJECTION, first=first)
         for kind in EpiasSourceKind
     }
     bounds = Q()

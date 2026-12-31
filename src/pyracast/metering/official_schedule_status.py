@@ -23,14 +23,13 @@ from pyracast.metering.official_schedule_knowledge import (
     latest_receipts,
     standing_basis_confirmations,
 )
+from pyracast.metering.official_schedule_policy import first_plan_day
 from pyracast.metering.official_schedule_precedence import (
     preferred_schedule_days,
     preferred_schedule_mappings,
     preferred_schedule_receipts,
 )
 from pyracast.metering.official_schedule_scheduler import (
-    DAY,
-    HISTORY_DAYS,
     eligible_collection_mappings,
     eligible_mappings,
     expected_unit_absence,
@@ -129,7 +128,7 @@ def needs_mapping_review(collection: OfficialScheduleCollection, *, held_day_mis
 
 def schedule_steps(plant_ids: Collection[int], now: datetime) -> dict[int, ScheduleSteps]:
     today = now.astimezone(TIMEZONE).date()
-    first = _first_collection_day(today)
+    first = first_plan_day(today)
     mappings = _collection_mappings(plant_ids, today)
     collections = _collections(mappings, today, current_discoveries(plant_ids, now=now))
     days_by_plant = {
@@ -335,7 +334,7 @@ def basis_periods(
 
 
 def schedule_collection_facts(plant: Plant, today: date) -> ScheduleCollectionFacts:
-    first = _first_collection_day(today)
+    first = first_plan_day(today)
     mappings = _collection_mappings((plant.pk,), today)[plant.pk]
     days = preferred_schedule_days(mappings, first, today)
     settled, absent = _settled_days(days.values(), first, today)
@@ -357,10 +356,6 @@ def schedule_collection_facts(plant: Plant, today: date) -> ScheduleCollectionFa
         _missed_days(days, settled),
         held_day_missing=_held_day_missing(days, received, absent),
     )
-
-
-def _first_collection_day(today: date) -> date:
-    return today - (HISTORY_DAYS - 1) * DAY
 
 
 def _settled_days(

@@ -24,17 +24,21 @@ from pyracast.metering.models import (
 from pyracast.metering.official_schedule_knowledge import record_knowledge
 from pyracast.metering.requirements import planned_nights, schedule_night
 from pyracast.metering.subscriptions import (
+    begun_later,
     ensure_subscriptions,
     feeds_missing_projections,
+    read_from,
     reconcile_projections,
 )
 from pyracast.plants.operations import configuration_is_current
+from pyracast.plants.past_start import earliest_learning_start, learning_start
 
 __all__ = [
     "enqueue_due_epias_jobs",
     "enqueue_initial_backfill",
     "enqueue_settlement_backfill",
     "ensure_region_metering",
+    "follow_the_first_past_day",
     "provider_plant",
     "record_knowledge",
 ]
@@ -102,6 +106,33 @@ def enqueue_initial_backfill(connection: EpiasConnection, now: datetime) -> list
         )
         .order_by("pk")
         .values_list("pk", flat=True)
+    )
+
+
+def follow_the_first_past_day(now: datetime) -> None:
+    """Asks for the months that an earlier first past day adds to the meters already read."""
+    if not begun_later(earliest_learning_start()).exists():
+        return
+    first = learning_start()
+    feeds = (
+        begun_later(first)
+        .exclude(collection__in=_deferrals.active(now))
+        .order_by("collection_id")
+        .values_list("collection_id", flat=True)
+        .distinct()
+    )
+
+    def extend(feed_id: int) -> None:
+        read_from(first, feed_id, now)
+        reconcile_projections(feed_id, now)
+
+    isolate(
+        list(feeds),
+        extend,
+        logger=logger,
+        event="metering_collection_failed",
+        name=lambda feed_id: f"collection:{feed_id}",
+        back_off=lambda feed_id: _deferrals.defer(feed_id, now),
     )
 
 

@@ -71,6 +71,7 @@ from pyracast.orchestration.delivery_health import DISPATCH_LAG, Window, deliver
 from pyracast.orchestration.fault_observation import observation
 from pyracast.orchestration.standing_faults import State
 from pyracast.plants.models import Plant
+from pyracast.plants.past_start import record_first_day
 from pyracast.platform_admin.official_schedule_catalog import ScheduleCatalogForm
 from pyracast.platform_admin.operations_page import operations_context
 from tests.support.concurrency import (
@@ -1356,6 +1357,8 @@ def test_operator_repair_after_a_terminal_shared_failure(
     provider.error = refused("plan", 404)
     monkeypatch.setattr(provider, "first_kgup", JobProvider.first_kgup.__get__(provider))
     at = NOW + 365 * DAY + 7 * HOUR + timedelta(minutes=30)
+    # The day leaves the collected year, and no past day needs its plan.
+    assert record_first_day(system.admin, at.date(), expected=0)
     assert not run_official_schedule_job(job.pk, now=at)
     job.refresh_from_db()
     assert (job.status, job.automatic_returns) == ("failed", 0)

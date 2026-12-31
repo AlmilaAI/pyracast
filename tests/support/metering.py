@@ -58,7 +58,7 @@ NEXT_NIGHT = NOW + timedelta(hours=11)
 def shorten_meter_history(patch: pytest.MonkeyPatch, *, days: int = 12, months: int = 3) -> None:
     """A connected plant asks for its last days and months instead of a quarter and a year."""
 
-    def horizon(today: date, *, settlement: bool) -> tuple[tuple[date, date], ...]:
+    def horizon(today: date, *, settlement: bool, first: date) -> tuple[tuple[date, date], ...]:
         if settlement:
             return market_calendar.completed_months(today, months)
         return tuple((day, day) for day in market_calendar.recent_days(today, days))

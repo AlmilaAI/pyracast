@@ -12,6 +12,7 @@ from pyracast.metering.acquisition import Claim, claim_requirement
 from pyracast.metering.jobs import run_epias_job as project
 from pyracast.metering.models import EpiasCollectionJob, MeterRequirement
 from pyracast.metering.period_store import Receipt
+from pyracast.plants.past_start import learning_start
 
 type Fetcher = Callable[[EpiasPlant, date], EpiasDay]
 type ProductionAdmission = Callable[[int, datetime], bool]
@@ -151,7 +152,9 @@ def bind_projection(
             "collection": feed,
             "entered_at": at,
             "entry_market_day": day,
-            "entry_floor_day": entry_floor(day, settlement=kind == "settlement_injection"),
+            "entry_floor_day": entry_floor(
+                day, settlement=kind == "settlement_injection", first=learning_start()
+            ),
         },
     )
     assert sub.collection_id == feed.pk
