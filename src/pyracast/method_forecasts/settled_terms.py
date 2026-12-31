@@ -2,7 +2,7 @@
 
 Rows are consecutive local days of 24 hours, columns the hours that begin at 0 to 23. Energies are
 MWh of the hour, NaN where there is no reading. Every limit was frozen before it was measured on
-days it had not seen; `docs/FORECAST_METHOD.md` says what it brought.
+days it had not seen (`docs/flows/settled-terms.md`).
 """
 
 from collections.abc import Callable
