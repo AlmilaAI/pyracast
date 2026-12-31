@@ -26,6 +26,7 @@ from pyracast.metering.official_schedule_discovery import (
     enqueue_discovery,
     run_official_schedule_discovery,
 )
+from pyracast.metering.official_schedule_scheduler import enqueue_official_schedule_jobs
 from pyracast.metering.official_schedules import (
     OfficialScheduleUnitInput,
     collect_official_schedule,
@@ -40,6 +41,7 @@ from tests.support.domain import NOW, System
 from tests.support.epias import PASSWORD, TICKET, USERNAME
 from tests.support.meter_periods import seed_activation, seed_revision
 from tests.support.official_schedule import permit_without_job_lease
+from tests.support.past_start import moved_to
 from tests.support.plant_operations import make_plant
 from tests.support.trash_operations import sibling_plant
 
@@ -54,6 +56,7 @@ OWN_NEED_UNIT: dict[str, object] = {
 }
 TODAY = NOW.date()
 YESTERDAY = TODAY - timedelta(days=1)
+LATE = datetime(2027, 12, 8, 10, tzinfo=UTC)
 
 
 class CatalogServer:
@@ -389,6 +392,48 @@ def test_saved_manual_scope_and_disabled_or_revoked_sources_skip_discovery(
             is None
         )
         assert server.calls == []
+
+
+def test_a_plan_found_late_follows_a_first_past_day_that_moves_earlier(
+    trusted: tuple[System, Plant, EpiasConnectionRevision],
+) -> None:
+    _, _, revision = trusted
+    october, may = date(2026, 10, 1), date(2026, 5, 1)
+    moved_to(october)
+    with httpx.Client(transport=httpx.MockTransport(CatalogServer().respond)) as http:
+        provider = EpiasClient(http, username=USERNAME, password=PASSWORD)
+        mapping = discover_official_schedule_mapping(
+            revision.connection_id, revision.revision, now=LATE, client=provider
+        )
+    assert mapping is not None
+    jobs = mapping.collection_jobs.order_by("target_date")
+    enqueue_official_schedule_jobs(LATE)
+    assert jobs.values_list("target_date", flat=True)[0] == october
+    moved_to(may)
+    enqueue_official_schedule_jobs(LATE)
+    assert jobs.values_list("target_date", flat=True)[0] == may
+
+
+def test_a_plan_found_late_begins_when_its_units_left_another_plant(
+    trusted: tuple[System, Plant, EpiasConnectionRevision],
+) -> None:
+    system, _, revision = trusted
+    left_on = date(2026, 6, 1)
+    with httpx.Client(transport=httpx.MockTransport(CatalogServer().respond)) as http:
+        provider = EpiasClient(http, username=USERNAME, password=PASSWORD)
+        configure_official_schedule(
+            sibling_plant(system).pk,
+            actor=system.admin,
+            starts_on=date(2026, 2, 1),
+            ends_before=left_on,
+            units=(OfficialScheduleUnitInput(502, 841, UNIT_EIC),),
+            client=provider,
+        )
+        mapping = discover_official_schedule_mapping(
+            revision.connection_id, revision.revision, now=LATE, client=provider
+        )
+    assert mapping is not None
+    assert mapping.starts_on == left_on
 
 
 def test_discovery_keeps_automatic_scope_between_and_beyond_manual_periods(

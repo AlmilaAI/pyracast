@@ -1,4 +1,4 @@
-from collections.abc import Callable, Sequence, Set
+from collections.abc import Callable, Collection, Sequence, Set
 from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime, timedelta
 from time import monotonic
@@ -112,7 +112,7 @@ from pyracast.plants.models import (
     PlantConfiguration,
     PlantEventAction,
 )
-from pyracast.plants.past_start import back_to_past_days
+from pyracast.plants.past_start import oldest_first_day
 from pyracast.plants.plan_source import OfficialPlanHour
 from pyracast.regions.customer_order import region_ids, silent_by
 from pyracast.regions.models import Region
@@ -240,19 +240,26 @@ def _verify_units(
     return confirmed
 
 
+def _units_of_other_plants(
+    plant: Plant, units: Collection[OfficialScheduleUnitInput]
+) -> QuerySet[OfficialScheduleUnit]:
+    return OfficialScheduleUnit.objects.filter(
+        Q(uevcb_id__in=[unit.uevcb_id for unit in units])
+        | Q(uevcb_eic__in=[unit.uevcb_eic for unit in units]),
+        mapping__plant__region__tenant_id=plant.region.tenant_id,
+        mapping__revoked_at__isnull=True,
+    ).exclude(mapping__plant=plant)
+
+
 def _reject_shared_units(
     plant: Plant,
     units: Sequence[OfficialScheduleUnitInput],
     starts_on: date,
     ends_before: date | None,
 ) -> None:
-    other_plant_units = OfficialScheduleUnit.objects.filter(
-        Q(mapping__ends_before__isnull=True) | Q(mapping__ends_before__gt=starts_on),
-        Q(uevcb_id__in=[unit.uevcb_id for unit in units])
-        | Q(uevcb_eic__in=[unit.uevcb_eic for unit in units]),
-        mapping__plant__region__tenant_id=plant.region.tenant_id,
-        mapping__revoked_at__isnull=True,
-    ).exclude(mapping__plant=plant)
+    other_plant_units = _units_of_other_plants(plant, units).filter(
+        Q(mapping__ends_before__isnull=True) | Q(mapping__ends_before__gt=starts_on)
+    )
     if ends_before is not None:
         other_plant_units = other_plant_units.filter(mapping__starts_on__lt=ends_before)
     if other_plant_units.exists():
@@ -568,17 +575,17 @@ def _lock_plan_scope(plant: Plant) -> None:
 
 
 def _automatic_period(
-    automatic: QuerySet[OfficialScheduleMapping], day: date
+    automatic: QuerySet[OfficialScheduleMapping],
+    of_other_plants: QuerySet[OfficialScheduleUnit],
+    day: date,
 ) -> tuple[date, date | None]:
-    first = back_to_past_days(day - timedelta(days=AUTO_HISTORY_DAYS))
-    previous_end = (
-        automatic.filter(ends_before__lte=day)
-        .order_by("-ends_before")
-        .values_list("ends_before", flat=True)
-        .first()
+    # A mapping never changes its first day, so it covers what any first past day may ask for.
+    first = min(day - timedelta(days=AUTO_HISTORY_DAYS), oldest_first_day())
+    ends = (
+        *automatic.values_list("ends_before", flat=True),
+        *of_other_plants.values_list("mapping__ends_before", flat=True),
     )
-    if previous_end is not None:
-        first = max(first, previous_end)
+    first = max([first, *(end for end in ends if end is not None and end <= day)])
     last = (
         automatic.filter(starts_on__gt=day)
         .order_by("starts_on")
@@ -632,7 +639,11 @@ def _publish_discovery(
         raise EpiasError("epias_schedule_plan_link_revoked", retryable=False)
     if current is not None:
         _close_mapping(current, day)
-    first, last = _automatic_period(mappings.filter(source=OfficialScheduleSource.EPIAS_PMS), day)
+    first, last = _automatic_period(
+        mappings.filter(source=OfficialScheduleSource.EPIAS_PMS),
+        _units_of_other_plants(plant, units),
+        day,
+    )
     _reject_shared_units(plant, tuple(units), first, last)
     mapping = OfficialScheduleMapping.objects.create(
         plant=plant,
