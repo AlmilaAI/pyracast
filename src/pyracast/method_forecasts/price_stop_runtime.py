@@ -282,5 +282,6 @@ def price_call(call: Call) -> PriceCall | None:
         limit,
         pay,
         tuple((price.start, price.value) for price in call.hours),
+        call.decision.reason,
         None if call.until is None else midnight(call.until),
     )

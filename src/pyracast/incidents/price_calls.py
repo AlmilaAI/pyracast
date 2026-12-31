@@ -36,6 +36,9 @@ class PriceCall:
     limit: Decimal
     pay: Mapping[str, Any]
     prices: tuple[tuple[datetime, Decimal], ...]
+    # Whether the limit was learned or is the starting one; None from the first rule, which only
+    # learned.
+    basis: str | None = None
     # The first day from which such stops are not expected any more, by the plant's pay.
     until: datetime | None = None
 
@@ -65,6 +68,7 @@ class PriceCall:
             "limit": str(self.limit),
             "pay": dict(self.pay),
             "prices": [[start.isoformat(), str(price)] for start, price in self.prices],
+            **({"basis": self.basis} if self.basis is not None else {}),
             **({"until": self.until.isoformat()} if self.until is not None else {}),
         }
 
@@ -75,6 +79,7 @@ class PriceCall:
             Decimal(data["limit"]),
             data["pay"],
             tuple((decode_instant(start), Decimal(price)) for start, price in data["prices"]),
+            data.get("basis"),
             decode_moment(data.get("until")),
         )
 

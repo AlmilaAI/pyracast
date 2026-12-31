@@ -7,10 +7,22 @@ from enum import StrEnum
 from math import isfinite
 
 # Kept with every stop the rule expects; any change of the rule changes this name.
-RULE_VERSION = "price-stops-1"
+RULE_VERSION = "price-stops-2"
 LAG = timedelta(days=2)
+# TL/MWh. Up to it a plant paid by the market is expected to stand before its own hours tell.
+STARTING_LIMIT = Decimal(100)
+# Days before it keep the stops that the learned limit alone gave them.
+STARTS_ON = date(2027, 1, 1)
 # TL/MWh. No limit is learned from dearer hours, so none is ever above it.
 HIGHEST_LIMIT = 300
+RAN = "ran on last cheap date"
+
+
+class Basis(StrEnum):
+    """What a limit rests on, as each stop keeps it."""
+
+    LEARNED = "learned limit"
+    STARTING = "starting limit"
 
 
 class Pay(StrEnum):
@@ -77,6 +89,9 @@ class Evidence:
     last_day: date | None
     last_count: int
     last_stops: int
+    # Hours of the last day of the spell with a price up to the starting limit.
+    start_count: int
+    start_stops: int
 
 
 def _winner(rows: list[Sample]) -> Decimal | None:
@@ -107,6 +122,7 @@ class History:
         self._cheap: deque[Sample] = deque(maxlen=30)
         # A fitted price occurs within the 200, but its last date may straddle that edge.
         self._recent: deque[Sample] = deque(maxlen=200 + 23)
+        self._last_cheap: list[Sample] = []
         self._through = self._since = date.min
 
     def _observe(self, row: Reading) -> None:
@@ -115,15 +131,16 @@ class History:
         if self._first is None and row.mwh > 0:
             self._first = row.day
         self._latest = row.day
-        if (
-            self._first is None
-            or row.day < self._first + LAG
-            or not row.sun > 10
-            or row.price is None
-            or not 0 <= row.price <= HIGHEST_LIMIT
-        ):
+        if not row.sun > 10 or row.price is None or not 0 <= row.price <= HIGHEST_LIMIT:
             return
         sample = Sample(row.day, row.price, row.stood)
+        # An hour that ran speaks against the starting limit from the first day on.
+        if row.price <= STARTING_LIMIT:
+            if self._last_cheap and self._last_cheap[-1].day != row.day:
+                self._last_cheap.clear()
+            self._last_cheap.append(sample)
+        if self._first is None or row.day < self._first + LAG:
+            return
         self._recent.append(sample)
         if row.price <= 50:
             self._cheap.append(sample)
@@ -139,6 +156,7 @@ class History:
             self._first = self._latest = None
             self._recent.clear()
             self._cheap.clear()
+            self._last_cheap.clear()
         self._through, self._since = day, since
         while (row := self._next) is not None and row.day <= day:
             if row.day >= since:
@@ -167,6 +185,8 @@ class History:
             last_day,
             len(latest),
             sum(s.stopped for s in latest),
+            len(self._last_cheap),
+            sum(s.stopped for s in self._last_cheap),
         )
 
 
@@ -176,7 +196,20 @@ class Decision:
     reason: str
 
 
-def decide(evidence: Evidence, pay: Pay, mode: Mode, bounds: Bounds | None) -> Decision:
+def decide(
+    evidence: Evidence, pay: Pay, mode: Mode, bounds: Bounds | None, *, starts: bool = False
+) -> Decision:
+    """The learned limit; without one, for a plant that `starts`, the starting limit unless it ran
+    on its last day with such a price."""
+    learned = _learned(evidence, pay, mode, bounds)
+    if not starts or not isinstance(mode, Auto) or learned.limit is not None:
+        return learned
+    if 2 * evidence.start_stops < evidence.start_count:
+        return Decision(None, RAN)
+    return Decision(STARTING_LIMIT, Basis.STARTING)
+
+
+def _learned(evidence: Evidence, pay: Pay, mode: Mode, bounds: Bounds | None) -> Decision:
     if isinstance(mode, Off):
         return Decision(None, "off")
     if pay not in (Pay.MARKET, Pay.UNKNOWN):
@@ -207,8 +240,8 @@ def decide(evidence: Evidence, pay: Pay, mode: Mode, bounds: Bounds | None) -> D
     if evidence.winner is None:
         return Decision(None, "no improvement over running")
     if 2 * evidence.last_stops < evidence.last_count:
-        return Decision(None, "ran on last cheap date")
-    return Decision(evidence.winner, "learned limit")
+        return Decision(None, RAN)
+    return Decision(evidence.winner, Basis.LEARNED)
 
 
 def is_called(
