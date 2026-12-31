@@ -781,18 +781,16 @@ class _SideBySideTurn:
         waiting = self._waiting[Road.FREE]
         days = [waiting.popleft()]
         if days[0].run_time is None and not self._lease.feed.failures:
+            # The newest wait first, so the days before are what follows.
             for item in tuple(waiting):
                 if len(days) == DAYS_A_REQUEST:
                     break
-                if item != replace(days[0], window=item.window):
-                    continue
-                if item.window.start == days[-1].window.end:
-                    days.append(item)
-                elif item.window.end == days[0].window.start:
+                if (
+                    item == replace(days[0], window=item.window)
+                    and item.window.end == days[0].window.start
+                ):
                     days.insert(0, item)
-                else:
-                    continue
-                waiting.remove(item)
+                    waiting.remove(item)
         return tuple(days)
 
     def _let_leave(self, departures: list[Departure], within: Callable[[], bool]) -> None:
