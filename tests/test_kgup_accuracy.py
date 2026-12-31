@@ -40,8 +40,19 @@ def slot_of(day: str, at: str = "15:05") -> str:
 
 
 def stop(day: str, at: str = "14:00") -> dict[str, Any]:
-    """A stop called on a day, and when on the day before its final prices were out."""
-    return {"id": 8, "hours": [12], "prices_known_at": slot_of(day, at)}
+    """A stop called on a day, and when on the day before we received its final prices."""
+    return {
+        "id": 8,
+        "hours": [12],
+        "prices_known_from": "receipt",
+        "prices_known_at": slot_of(day, at),
+    }
+
+
+def timetable_stop(**changes: object) -> dict[str, Any]:
+    """A stop whose prices we read only later: that they were out in time is the market's rule."""
+    timetable = {"prices_known_from": "timetable", "prices_known_at": None}
+    return {"id": 8, "hours": [12], **timetable, **changes}
 
 
 def row(
@@ -213,6 +224,14 @@ def test_a_stop_may_be_laid_on_a_forecast_with_older_weather(inputs: Inputs, kno
     assert published["after_prices"] is False
 
 
+def test_a_stop_may_rest_on_the_timetable_of_the_market(inputs: Inputs) -> None:
+    in_2026(inputs)
+    inputs.rows[0]["stops"] = [timetable_stop(), stop("2026-05-31", "14:03")]
+    assert inputs.run()["low_price_stops"] is True
+    forecasts = json.loads(inputs.evidence.read_text())["forecasts"]
+    assert forecasts["stop_prices_known_from"] == {"receipt": 1, "timetable": 1}
+
+
 def test_gaps_are_counted_in_the_private_evidence_only(inputs: Inputs) -> None:
     published = inputs.run()
     evidence = json.loads(inputs.evidence.read_text())
@@ -328,6 +347,15 @@ def listed_twice(inputs: Inputs) -> None:
     inputs.listed.append(inputs.listed[0])
 
 
+def in_2026(inputs: Inputs) -> None:
+    inputs.rows = json.loads(json.dumps(inputs.rows).replace("2099-", "2026-"))
+    inputs.first_day = {
+        number: day.replace("2099", "2026") for number, day in inputs.first_day.items()
+    }
+    inputs.title = inputs.title.replace("2099", "2026")
+    inputs.exported_at = inputs.exported_at.replace("2099", "2026")
+
+
 def other_year(inputs: Inputs) -> None:
     inputs.title = "2098 NİHAİ YEK LİSTESİ"
 
@@ -359,6 +387,22 @@ REFUSED: dict[str, tuple[Change, str]] = {
     "stop after the plan was due": (fact("stops", [stop(MAY, "15:30")]), "prices of a stop"),
     "stop from another day's prices": (fact("stops", [stop(JUNE[0])]), "prices of a stop"),
     "stop without the time of its prices": (fact("stops", [{"id": 8}]), "cannot be read"),
+    "stop without the source of its prices": (
+        fact("stops", [timetable_stop(prices_known_from=None)]),
+        "how the prices of its day were known",
+    ),
+    "receipt without a time": (
+        fact("stops", [timetable_stop(prices_known_from="receipt")]),
+        "how the prices of its day were known",
+    ),
+    "timetable given as a receipt time": (
+        fact("stops", [timetable_stop(prices_known_at=slot_of(MAY, "14:00"))]),
+        "how the prices of its day were known",
+    ),
+    "timetable of 2027 or later": (
+        fact("stops", [timetable_stop()]),
+        "timetable does not prove the prices of a stop on 2099-05-31",
+    ),
     "no word on weather": (fact("weather_proven", None), "what its forecast knew"),
     "weather fact missing": (no_fact("weather_proven"), "cannot be read"),
     "23 hours": (fact("model", [0] * 23), "24 hours"),

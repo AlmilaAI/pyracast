@@ -43,6 +43,7 @@
   learning until code removal).
 - **Contended locks:** claim-stage lock contention in `metering/jobs.py` uses
   [background-processing.md](background-processing.md).
+- **Own-need units:** automatic links omit an "İç ihtiyaç" unit no organization lists.
 - **Plan overrides:** dated manual links validate against dated catalogues and mask
   contradicted days until revoked; reconnects require fresh verification even with overrides.
 

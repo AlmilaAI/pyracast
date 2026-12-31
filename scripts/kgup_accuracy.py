@@ -31,6 +31,8 @@ TOTAL = "total"
 FEWEST_PLANTS = 5
 # The market's first prices come at 13:30 and may still change; these are final (docs/MARKET.md).
 FINAL_PRICES_OUT = time(14)
+# From 2027 final prices may come after plans are due (docs/MARKET.md): then only a receipt counts.
+TIMETABLE_HOLDS_UNTIL = date(2026, 12, 31)
 WH_PER_KWH = 1000
 # Local days have no other length: Türkiye keeps one offset all year.
 HOURS = 24
@@ -77,8 +79,9 @@ class Day:
     issue: int
     issued_at: datetime
     knew_outage: bool
-    # For each low-price stop laid on the forecast, when the final prices of the day were out.
-    stop_prices_known_at: tuple[datetime, ...]
+    # For each low-price stop laid on the forecast, when we received the final prices of the day.
+    # None: we read them only later, and that they were out in time is the market's timetable.
+    stop_price_receipts: tuple[datetime | None, ...]
     learned_settled: bool
     weather_proven: bool
     meter: str | None
@@ -103,7 +106,7 @@ class Forecasts:
     first_issued_at: datetime
     last_issued_at: datetime
     recorded_outages: bool
-    low_price_stops: bool
+    stop_prices_known_from: Counter[str]
     learned_from_settled_output: bool
     weather_arrival_proven: bool
 
@@ -184,6 +187,15 @@ def _instant(text: Any) -> datetime:
     return instant
 
 
+def _price_receipt(stop: Mapping[str, Any]) -> datetime | None:
+    match stop["prices_known_from"], stop["prices_known_at"]:
+        case "receipt", str(received_at):
+            return _instant(received_at)
+        case "timetable", None:
+            return None
+    raise RefusedInputError("a stop does not say how the prices of its day were known")
+
+
 def _day(row: Mapping[str, Any]) -> Day:
     lists = row["outages"], row["stops"]
     truths = row["learned_settled"], row["weather_proven"]
@@ -200,7 +212,7 @@ def _day(row: Mapping[str, Any]) -> Day:
         issue=row["issue"],
         issued_at=_instant(row["issued_at"]),
         knew_outage=bool(row["outages"]),
-        stop_prices_known_at=tuple(_instant(stop["prices_known_at"]) for stop in row["stops"]),
+        stop_price_receipts=tuple(_price_receipt(stop) for stop in row["stops"]),
         learned_settled=row["learned_settled"],
         weather_proven=row["weather_proven"],
         meter=row["meter"],
@@ -270,11 +282,16 @@ def forecasts(plants: PlantDays) -> Forecasts:
     if not all(_on_the_day_before(day, record.slot, time.min) for day, record in records):
         raise RefusedInputError("a forecast is not from before the plan of its day was due")
     # Apart from the round: a stop may be laid on a forecast made with the weather of the morning.
-    stops = [(day, known_at) for day, record in records for known_at in record.stop_prices_known_at]
-    for day, known_at in stops:
-        if not _on_the_day_before(day, known_at, FINAL_PRICES_OUT):
+    stops = [(day, receipt) for day, record in records for receipt in record.stop_price_receipts]
+    for day, receipt in stops:
+        if receipt is None:
+            if day > TIMETABLE_HOLDS_UNTIL:
+                raise RefusedInputError(
+                    f"the timetable does not prove the prices of a stop on {day}"
+                )
+        elif not _on_the_day_before(day, receipt, FINAL_PRICES_OUT):
             raise RefusedInputError(
-                f"the final prices of a stop on {day} were not known in time: {known_at}"
+                f"the final prices of a stop on {day} were not known in time: {receipt}"
             )
     if len({record.issue for _, record in records}) != len(records):
         raise RefusedInputError("one forecast stands for two days")
@@ -284,7 +301,9 @@ def forecasts(plants: PlantDays) -> Forecasts:
         first_issued_at=min(record.issued_at for _, record in records),
         last_issued_at=max(record.issued_at for _, record in records),
         recorded_outages=any(record.knew_outage for _, record in records),
-        low_price_stops=bool(stops),
+        stop_prices_known_from=Counter(
+            "timetable" if receipt is None else "receipt" for _, receipt in stops
+        ),
         learned_from_settled_output=any(record.learned_settled for _, record in records),
         weather_arrival_proven=all(record.weather_proven for _, record in records),
     )
@@ -455,6 +474,7 @@ def main(arguments: Sequence[str] | None = None) -> None:
                 "round": f"{common.round:%H:%M} of the day before",
                 "first_issued_at": common.first_issued_at.astimezone(UTC).isoformat(),
                 "last_issued_at": common.last_issued_at.astimezone(UTC).isoformat(),
+                "stop_prices_known_from": dict(sorted(common.stop_prices_known_from.items())),
             },
             "sha256": {
                 name: _digest(path)
@@ -481,7 +501,7 @@ def main(arguments: Sequence[str] | None = None) -> None:
             "calculated_on": exported_on.isoformat(),
             "method": common.method,
             "after_prices": common.round >= PRICES_FINAL,
-            "low_price_stops": common.low_price_stops,
+            "low_price_stops": bool(common.stop_prices_known_from),
             "learned_from_settled_output": common.learned_from_settled_output,
             "recorded_outages": common.recorded_outages,
             "weather_arrival_proven": common.weather_arrival_proven,
