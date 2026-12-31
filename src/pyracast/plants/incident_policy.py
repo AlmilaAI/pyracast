@@ -18,6 +18,9 @@ def for_meter[T: _WithGridLimit](records: Iterable[T], basis: str | None) -> tup
 
 
 def excludes_meter_hours(row: IncidentEvidence) -> bool:
+    # Business rule: hours in which the plant was held back do not teach, or its stops would lower
+    # the forecast of the days it runs. `read_by_learning` marks stops that must teach, because the
+    # system calls no zero for such hours to come.
     # A positive export can still be limited. Equipment losses scale the plant instead.
     return (
         (row.stops_plant or row.grid_limit_mw is not None)

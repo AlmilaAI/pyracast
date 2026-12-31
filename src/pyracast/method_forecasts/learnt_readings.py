@@ -249,6 +249,8 @@ def learning_mask(
         return None
     is_on = present_version.SETTLED_TERMS or asked != LiveReadings.BY_RULE
     mask = None
+    # Business rule: live readings teach only as the settled meter would have read them. At some
+    # plants they run hours early or at another scale and would bend every forecast.
     if is_on and asked != LiveReadings.AS_READ:
         mask = _settled_terms_mask(meter, identity, through, cutoff, asked=asked)
     if mask is None:

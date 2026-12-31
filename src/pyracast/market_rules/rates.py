@@ -138,6 +138,8 @@ def resolve_deviation_terms(rates: Mapping[str, Entry]) -> DeviationTerms:
 
 
 def day_rates(lines: dict[str, list[Entry]], day: date) -> DayRates:
+    # Business rule: rates, fees and ceilings are those of the delivery day. A past day keeps the
+    # values of its time when new ones begin.
     rates = on_day(lines, day)
     if "balancing.quarterHour" in rates:
         return DayRates(

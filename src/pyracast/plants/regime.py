@@ -198,6 +198,9 @@ class RegimeConflictError(ConflictError):
 
 def paid_market_price(rows: Sequence[RegimeRow], day: date) -> bool | None:
     """Whether the plant earns the market price; None if it is licensed but its pay is not known."""
+    # Business rule: support ends by itself after its date. Without a date it counts as running, and
+    # unknown pay stays None: a supported plant loses income by standing at a low price, so no stop
+    # is called on a guess.
     row = in_force(rows, day)
     if row is None or row.licence_kind != LicenceKind.LICENSED:
         return False
