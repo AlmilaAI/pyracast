@@ -6,7 +6,7 @@ description: "Toplayıcıyla çalışan GES'te dengesizlik, toplu KÜPST, {rule:
 market: TR
 language: tr
 published: "2026-12-29"
-updated: "2026-12-30"
+updated: "2026-12-31"
 checked: "2026-12-29"
 sources:
     - aggregationRegulation
@@ -216,7 +216,7 @@ Kural, TEİAŞ yük atma (YAT) talimatı verince devreye girer. Sistem enerji fa
 
 Dar bir istisna var. Santraliniz dengeleme birimi topluluğundaysa ve topluluk kendisine verilen talimatı yerine getirmezse bu fıkra o topluluğa uygulanmaz. Talimat topluluktaki bir santrale ayrıca verilirse kesinti kuralı o santral için yine geçerlidir. Talimatsız ucuz öğle saatlerinde veya topluluk dışındaki santrallerde risk sürer.
 
-Toplayıcı ilk KGÜP'ü teslimden bir gün önce (G−1) {rule:plan.firstNotice}'a kadar bildirir. Bu ilk planı ve güncellemeleri siz de görmelisiniz. Yukarıdaki şartlar oluşursa düşük tutulan plan destek gelirinizi azaltabilir. Maddenin dayandığı eşik değerin 2027'deki durumunu [2027 değişiklikleri rehberinden](/tr/rehber/ges-2027-degisiklikleri/#dengesizlik-formulu) izleyin.
+Toplayıcı ilk KGÜP'ü teslimden bir gün önce (G−1) {rule:plan.firstNotice}'a kadar bildirir. Bu ilk planı ve güncellemeleri siz de görmelisiniz. Yukarıdaki şartlar oluşursa düşük tutulan plan destek gelirinizi azaltabilir. Maddenin dayandığı eşik [2027'de de](/tr/rehber/ges-2027-degisiklikleri/#dengesizlik-formulu) {rule:imbalance.lowPriceThreshold@2027-01-01}.
 
 {% source doc="yekdemRegulation" article="madde 23/1, 23/3, 23/6 ve 23/7" /%}
 {% source doc="consolidatedDuy" article="madde 73/7" /%}

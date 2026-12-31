@@ -12,7 +12,7 @@ sources:
     - consolidatedDuy
     - amendmentDecember2025
     - amendment2024
-    - amendment2025
+    - amendmentYearEnd2026
     - amendmentOctober2026
     - imbalanceCoefficientsDecision
     - imbalanceThresholdDecision
@@ -68,15 +68,14 @@ Enerji dengesizliği, bir saatteki net üretiminiz ile net satışınız arasın
 
 **Eksik üretimi** piyasa takas fiyatı (PTF) ile sistem marjinal fiyatının (SMF) yüksek olanından geri alırsınız. Üstüne sistem yönüne göre ek bedel ödersiniz. **Fazla üretimde** plana göre değil, net satışa göre oluşan fazla sayılır. EPİAŞ bu fazlaya iki fiyattan düşük olanını kesintiyle öder. Hesap, satışı PTF'den yaptığınızı varsayar.
 
-Uç fiyatlı saatlerde üç kural daha var, [2027'de de](#ne-degisiyor) uyguluyoruz:
+Uç fiyatlı saatlerde üç kural daha var:
 
 - İki fiyat da {rule:imbalance.lowPriceThreshold@2027-01-01}'in altındaysa eksiğin hesabı bu eşikten başlar.
-- Yüksek fiyat [gün öncesi tavanına](#ne-degisiyor) ulaşırsa önce {rule:imbalance.ceilingStep@2027-01-01} artar, ek bedel sonra eklenir. 15201 sayılı karar iki tavan koyuyor ama hangisinin sayılacağını söylemiyor; biz gün öncesi tavanını kullanıyoruz.
+- PTF [gün öncesi tavanına](#ne-degisiyor) eşitse fiyat önce {rule:imbalance.ceilingStep@2027-01-01} artar, ek bedel sonra eklenir. Yalnız SMF'nin 6.000 TL olması yetmez.
 - Fiyatlardan biri bile eşiğin altındaysa fazlaya borç yazılır: {rule:imbalance.lowPriceBase@2027-01-01} artı kesinti oranı. Bu borç ve diğer saatlerdeki alacaklarınız ayrı hesaplanır.
 
 {% source doc="consolidatedDuy" article="madde 109, 110/1–2 ve 111/1–2" /%}
-{% source doc="amendmentDecember2025" article="madde 17" /%}
-{% source doc="amendmentOctober2026" article="madde 22 (Yönetmelik 110/1)" /%}
+{% source doc="amendmentYearEnd2026" article="madde 5 (Yönetmelik 110/1–2)" /%}
 {% source rule="imbalance.k.deficit" /%}
 {% source doc="imbalanceThresholdDecision" article="karar metni" /%}
 {% source doc="priceLimitsDecision" article="madde 1 (geçici madde 1/5)" /%}
@@ -124,14 +123,14 @@ Düşük fiyatlı saatlerde KÜPST {rule:kupst.priceFloor} tabanından hesapland
 | Dengeleme tavanı | {rule:market.priceCeiling@2026-12-31} | 6.000 TL |
 | Eksik üretim tabanı | {rule:imbalance.lowPriceThreshold@2026-12-31} | {rule:imbalance.lowPriceThreshold@2027-01-01} |
 | Ucuz saatte fazlaya | Borç | Borç |
-| Tavanda ek artış | {rule:imbalance.ceilingStep@2026-12-31} | {rule:imbalance.ceilingStep@2027-01-01} |
+| Tavanda ek artış | {rule:imbalance.ceilingStep@2026-12-31}, PTF veya SMF tavandaysa | {rule:imbalance.ceilingStep@2027-01-01}, yalnız PTF tavandaysa |
 
-2027'de dengesizlik bedelini 2026'nın formülüyle hesaplıyoruz; EPDK'nın [güncel yönetmelik metni](https://www.epdk.gov.tr/Detay/DownloadDocument?id=LJSDjh5r4hM%3D) de bu formülü içeriyor. Ocak 2025 tarihli bir değişiklik 1 Ocak 2027 için daha sade bir formül öngörmüştü ve açıkça kaldırılmadı. Bugünkü katsayılarla ikisi yalnız {rule:imbalance.lowPriceThreshold@2027-01-01}'in altında ve tavan fiyatta ayrışıyor. [Diğer 2027 değişiklikleri](/tr/rehber/ges-2027-degisiklikleri/#dengesizlik-formulu)
+1 Ocak 2027'den itibaren geçerli formül [31 Aralık 2026 tarihli Resmî Gazete'de](https://www.resmigazete.gov.tr/eskiler/2026/12/20261231M5-5.pdf). [Diğer 2027 değişiklikleri](/tr/rehber/ges-2027-degisiklikleri/#dengesizlik-formulu)
 
 {% source doc="groupLimit2026Decision" article="13869 sayılı karar" /%}
 {% source doc="groupLimit2027Decision" article="15046 sayılı karar" /%}
 {% source doc="priceLimits2027Decision" article="15201 sayılı karar" /%}
 {% source doc="consolidatedDuy" article="madde 110/1–2 ve 132/A" /%}
-{% source doc="amendment2025" article="madde 13 ve 20/b (Yönetmelik 110/1–2)" /%}
+{% source doc="amendmentYearEnd2026" article="madde 5 (Yönetmelik 110/1–2)" /%}
 {% source doc="amendmentDecember2025" article="madde 17" /%}
 {% source doc="imbalanceThresholdDecision" article="14911 sayılı karar" /%}
