@@ -127,6 +127,12 @@ def morning_run(day: date) -> Run:
     return _run(Source.MET_OFFICE, day, 24)
 
 
+def younger_runs(day: date) -> tuple[Run, Run, Run]:
+    """Met Office's runs after the one of the day's own morning, 00, 18 and 06 UTC, newest first:
+    the first two also bring the day after, the last reaches no further than the day."""
+    return morning_run(day + DAY), evening_run(day + DAY), _run(Source.MET_OFFICE, day, 18)
+
+
 def cloud_run(day: date) -> Run:
     return _run(Source.CLOUD_LAYERS, day, 36)
 

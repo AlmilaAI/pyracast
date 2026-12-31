@@ -10,6 +10,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, time, timedelta
 from functools import lru_cache, partial
+from itertools import takewhile
 from time import monotonic
 from typing import Any, Protocol
 
@@ -58,7 +59,7 @@ from pyracast.openmeteo.public_store.child import (
 from pyracast.openmeteo.series import HOUR, HourWindow, Model, Point
 from pyracast.plants.layout import forecast_day_sql, layout_filters, with_latest_capacity_id
 from pyracast.plants.models import Plant, PlantCapacityRow
-from pyracast.plants.morning_work import issuable_plant
+from pyracast.plants.morning_work import customers_await_morning, issuable_plant
 from pyracast.stored_data import DamagedStoredDataError, decoding
 from pyracast.update_clock import in_morning_protection, morning_of
 
@@ -110,6 +111,7 @@ from .runs import (
     morning_run,
     weathernext_arrival,
     weathernext_runs,
+    younger_runs,
 )
 from .schedule import (
     FAST_STEP,
@@ -329,17 +331,24 @@ def _in_morning_protection(now: datetime, seconds: float) -> bool:
     return in_morning_protection(now, timedelta(seconds=seconds))
 
 
-def _seconds_for(run: Run, now: datetime, *, morning_held: bool = False) -> float:
-    """How long a reading may take that starts now; 0 when it may not start."""
+def _seconds_for(
+    run: Run, now: datetime, *, morning_held: bool = False, younger: bool = False
+) -> float:
+    """How long a reading may take that starts now; 0 when it may not start. A `younger` one is
+    of the day before the run's own, which no mail of tomorrow's forecast needs."""
     if now < first_ask_at(run):
         return 0
     most = most_seconds(run.source)
-    if _waited_for(run, now):
+    if not younger and _waited_for(run, now):
         left = min((last_look(run.day) - now).total_seconds(), most)
         return left if left >= LEAST_SECONDS else 0
     if _in_morning_protection(now, most):
-        if not _for_the_mail(run, now, morning_held=morning_held):
-            return 0
+        if younger or not _for_the_mail(run, now, morning_held=morning_held):
+            superseded = morning_held and not younger and run == evening_run(run.day)
+            mail_has_its_runs = morning_held or now >= last_look(now.astimezone(UTC).date() + DAY)
+            if superseded or _past(run, now) or not mail_has_its_runs:
+                return 0
+            return 0 if customers_await_morning(now) else most
         cutoff = last_use(run)
         if run.source not in HOSTED_SOURCES and run != morning_run(run.day) and not morning_held:
             cutoff -= MORNING_WAIT
@@ -353,7 +362,7 @@ def _none_may_start(now: datetime) -> bool:
     if not _in_morning_protection(now, MOST_SECONDS):
         return False
     tomorrow = now.astimezone(UTC).date() + DAY
-    return (last_look(tomorrow) - now).total_seconds() < LEAST_SECONDS
+    return timedelta() < last_look(tomorrow) - now < timedelta(seconds=LEAST_SECONDS)
 
 
 def _asked_again(run: Run, read_at: datetime, asked_at: datetime | None, now: datetime) -> bool:
@@ -461,6 +470,19 @@ def _renewal_points(
         yield from missing
 
 
+def _younger_light(now: datetime, points: set[WeatherPoint], held: Collection[Run]) -> list[Run]:
+    """Met Office's runs that are newer than what is held for a day whose forecast still renews:
+    today until its last plan gate, and tomorrow by the 06 UTC run. What they bring for their own
+    day is another read with its own tries (`_Due.job`)."""
+    today = now.astimezone(TIMEZONE).date()
+    wanted: list[Run] = []
+    if any(now < _last_plan_gate(point, today) for point in points):
+        wanted += takewhile(lambda run: run not in held, younger_runs(today))
+    if points and (last := younger_runs(today + DAY)[-1]) not in held:
+        wanted.append(last)
+    return wanted
+
+
 @lru_cache(maxsize=4)
 def _centre_statement(
     today_start: date, first: date, tomorrow: date, first_weathernext: date
@@ -537,7 +559,10 @@ def _load_centre_runs(
             if _asked_again(run, read_at, state.last_asked_at if state else None, now):
                 continue
         if source not in POINT_SOURCES:
-            on_record[run] = on_record.get(run, False) or bool(in_time)
+            if target == run.day:
+                on_record[run] = on_record.get(run, False) or bool(in_time)
+            else:
+                earlier[run] = Coverage()
             continue
         pts = parsed_points.get(raw_points)
         if pts is None:
@@ -589,6 +614,12 @@ class _Due:
     local: bool
     live: bool
 
+    @property
+    def job(self) -> int:
+        """The number of the message: below zero for the light of the day before the run's own."""
+        younger = self.renewal and self.run.source == Source.MET_OFFICE
+        return -self.run.job if younger else self.run.job
+
 
 def _due_targets(
     run: Run,
@@ -603,7 +634,11 @@ def _due_targets(
         return None
     primary = work.primary is not None and _state_due(state, now)
     if run.source != Source.WEATHERNEXT:
-        return _Due(run, primary, False, False, work.live) if primary else None
+        asks_at = state.renewal_next_ask_at if state else None
+        renewal = bool(work.renewal) and (asks_at is None or asks_at <= now)
+        if not (primary or renewal):
+            return None
+        return _Due(run, primary, renewal, False, work.live or renewal)
     missing = work.primary or set()
     box = run.starts_at in boxes
     local = box and bool(points_in_box(missing).difference(state.box_refused if state else ()))
@@ -843,11 +878,16 @@ def _due_runs_with_mode(
         habit = reserve_habits.get((run.source, run.starts_at.hour), habit_of(run.source, ()))
         return now >= reserve_from(run, habit)
 
+    younger = _Candidate(renewal=active_points)
+    reads = [
+        *candidates.items(),
+        *((run, younger) for run in _younger_light(now, active_points, earlier)),
+    ]
     absent: list[_Due] = []
-    for run, work in candidates.items():
+    for run, work in reads:
         if run.job in without:
             continue
-        if not _seconds_for(run, now, morning_held=morning_held):
+        if not _seconds_for(run, now, morning_held=morning_held, younger=work is younger):
             continue
         if due := _due_targets(run, work, boxes, states.get(run), now, demand, reserve_open):
             absent.append(due)
@@ -856,9 +896,10 @@ def _due_runs_with_mode(
         run = item.run
         past = not item.live
         touch = _failed_touch(states.get(run)) if past else None
+        own_day = item.primary or item.local
         return (
             past,
-            0 if _for_the_mail(run, now, morning_held=morning_held) else 1,
+            0 if own_day and _for_the_mail(run, now, morning_held=morning_held) else 1,
             _MAX_TIME if past or _past(run, now) else last_use(run),
             touch is not None,
             touch or _EPOCH,
@@ -921,14 +962,14 @@ def dispatch_centre_run(actor: Actor[[int], None], *, now: datetime) -> int:
 def _dispatch(actor: Actor[[int], None], now: datetime) -> int:
     if _none_may_start(now):
         return 0
-    chosen: Run | None = None
+    chosen: _Due | None = None
     with transaction.atomic(durable=True):
         demand = _points(now, dispatch=True)
         for due in _due_runs_with_mode(now, demand=demand):
             if claim_dispatch(
                 due.run, now, primary=due.primary, renewal=due.renewal, local=due.local
             ):
-                chosen = due.run
+                chosen = due
                 break
     if chosen is None or queue_full(actor, logger):
         return 0
@@ -937,12 +978,15 @@ def _dispatch(actor: Actor[[int], None], now: datetime) -> int:
 
 
 def deliver_centre_run(job: int, *, paid_meter: PaidMeter, batch: bool = True) -> None:
-    run = Run.of_job(job)
+    run = Run.of_job(abs(job))
     until = monotonic() + HISTORY_TURN_SECONDS
     with only_reading() as free:
         if not free:
             # The turn that is under way sees that the run is due.
             clear_dispatch(run)
+            return
+        if job < 0:
+            _run_younger(run)
             return
         now = timezone.now()
         if not batch or not _batchable(run, now, live=True):
@@ -1272,6 +1316,35 @@ def _run_live_or_single(
     progressed, roads = _deliver(run, work, paid_meter, attempt, now=now, seconds=seconds)
     _finish_attempt(run, attempt, timezone.now(), eligible_roads=roads)
     return progressed
+
+
+def _run_younger(run: Run) -> None:
+    """The light of the day before the run's own, which its source writes with the same files. Only
+    a whole one is stored: without it the day keeps the older run."""
+    now = timezone.now()
+    held = {
+        Run(run.source, starts_at)
+        for starts_at in CentreRun.objects.filter(
+            ~EMPTIED, FOR_TODAY, source=run.source, day__gte=now.astimezone(TIMEZONE).date()
+        ).values_list("starts_at", flat=True)
+    }
+    if run not in _younger_light(now, _points(now).live, held):
+        return
+    morning_held = _in_morning_protection(now, MOST_SECONDS) and _morning_held(now)
+    seconds = _seconds_for(run, now, morning_held=morning_held, younger=True)
+    claimed = claim_try(run, now, renewal=True) if seconds else None
+    if claimed is None:
+        return
+    attempt = _Attempt(
+        claimed.broken_answers, claimed.road_waits, claimed.point_refusals, renewal=True
+    )
+    started = monotonic()
+    row = _read(run, [], now, seconds, attempt, day=run.day - DAY)
+    if row is None:
+        attempt.remaining = True
+    elif _keep(run, [row], 0, started, asked=0):
+        attempt.stored_rows.append(row)
+    _finish_attempt(run, attempt, timezone.now(), eligible_roads=ROADS[run.source])
 
 
 def _deliver(
@@ -1839,13 +1912,20 @@ def _read_hosted(
 
 
 def _read(
-    run: Run, points: Points, now: datetime, seconds: float, attempt: _Attempt
+    run: Run,
+    points: Points,
+    now: datetime,
+    seconds: float,
+    attempt: _Attempt,
+    *,
+    day: date | None = None,
 ) -> CentreRun | None:
-    """The run over the first road that has it, or its gap once no road will have it."""
+    """The run over the first road that has it, or its gap once no road will have it. For an
+    earlier `day` than its own it never has one."""
     if run.source == Source.ICON and now >= last_look(run.day):
         # Nothing reads it any more, so its files are left alone.
         return _gap(run, Gap.MISSING)
-    waiting = _waited_for(run, now)
+    waiting = day is None and _waited_for(run, now)
     roads = tuple(
         road for road in _roads(run, waiting=waiting) if attempt.road_waits.get(road, now) <= now
     )
@@ -1861,14 +1941,15 @@ def _read(
                 points,
                 seconds=(until - monotonic()) / left,
                 wait=waiting,
+                day=day,
             )
         except OpenMeteoError as error:
             _record_road_error(attempt, run, road, error, timezone.now())
             if error.code in _FAILURES:
                 gaps.append(_FAILURES[error.code])
             continue
-        return _row(run, road, answer)
-    if len(gaps) < len(ROADS[run.source]) or now < run.starts_at + GAP_AFTER:
+        return _row(run, road, answer, day=day)
+    if day or len(gaps) < len(ROADS[run.source]) or now < run.starts_at + GAP_AFTER:
         return None
     return _gap(run, next(gap for gap in Gap if gap in gaps))
 

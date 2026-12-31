@@ -41,7 +41,11 @@ from pyracast.plants.models import (
     PlantMethodFacts,
     active_plant,
 )
-from pyracast.plants.morning_work import at_a_refresh_slot, morning_phase
+from pyracast.plants.morning_work import (
+    at_a_refresh_slot,
+    customers_await_morning,
+    morning_phase,
+)
 from pyracast.plants.present_version import at_the_morning, of_the_morning
 from pyracast.regions.customer_order import (
     plant_rank,
@@ -121,7 +125,7 @@ def _schedule_refreshes(now: datetime) -> None:
         MethodSlotJob.objects.filter(morning_phase(), at_a_refresh_slot(), slot_at__lt=morning),
         now,
     )
-    if not is_refresh_slot(now) or refresh_paused(now):
+    if not is_refresh_slot(now) or refresh_paused(now) or customers_await_morning(now):
         return
     due = due_refreshes(morning, now, exclude_plant_ids=DEFERRED.active(now))
     if not due:

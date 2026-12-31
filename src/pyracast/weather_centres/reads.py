@@ -57,13 +57,12 @@ from .runs import (
     bid_run,
     cloud_run,
     ensemble_run,
-    evening_run,
     gfs_evening_run,
     icon_run,
     ifs_runs,
     later_runs,
-    morning_run,
     weathernext_runs,
+    younger_runs,
 )
 from .schedule import (
     FIRST_DELAY,
@@ -84,17 +83,18 @@ MET_OFFICE_RING = 2
 _QUERY_LIMIT = timedelta(seconds=2)
 # By the last look for the run's day.
 CAME_IN_TIME = Q(published_at__lte=F("day") - LAST_LOOK_BEFORE_DAY)
-# WeatherNext runs initialised on or after the day before their valid day never enter history.
-_AFTER_MORNING = Q(source=Source.WEATHERNEXT, starts_at__gte=F("day") - DAY)
-# The earlier of two days supplied by the same initialisation has separate point coverage.
-FOR_TODAY = Q(source=Source.WEATHERNEXT, starts_at__gt=F("day") - DAY)
-# Primary arrivals exclude WeatherNext's earlier-day renewals except 06 UTC, whose only day is that,
-# and its archived runs, whose arrivals are assumed.
+_RENEWING = Q(source__in=(Source.MET_OFFICE, Source.WEATHERNEXT))
+# What a run brings for the day before its own, which only renews that day's forecast.
+FOR_TODAY = _RENEWING & Q(starts_at__gt=F("day") - DAY)
+# Never enters history. WeatherNext's 00 UTC run comes after the morning, Met Office's before.
+_AFTER_MORNING = FOR_TODAY | Q(source=Source.WEATHERNEXT, starts_at=F("day") - DAY)
+# Primary arrivals exclude the earlier-day renewals except 06 UTC, whose only day is that, and
+# WeatherNext's archived runs, whose arrivals are assumed.
 PRIMARY_ARRIVAL = ~(FOR_TODAY & ~Q(Exact(ExtractHour("starts_at", tzinfo=UTC), 6))) & ~Q(
     source=Source.WEATHERNEXT, day__lt=FIRST_WEATHERNEXT_DAY
 )
 # The 06 and 12 UTC runs can already renew tomorrow. The 18 UTC run waits for its own day.
-SAME_DAY_ONLY = Q(source=Source.WEATHERNEXT, starts_at__gte=F("day") - timedelta(hours=6))
+SAME_DAY_ONLY = _RENEWING & Q(starts_at__gte=F("day") - timedelta(hours=6))
 
 
 # A repair can replace a map without changing the source's identifier or declared digest.
@@ -351,7 +351,7 @@ def _expected_runs(source: Source, now: datetime) -> list[Run]:
     if source == Source.ENSEMBLE:
         return [ensemble_run(day) for day in days]
     if source == Source.MET_OFFICE:
-        return [run for day in days for run in (evening_run(day), morning_run(day))]
+        return [run for day in days for run in younger_runs(day)]
     if source == Source.CLOUD_LAYERS:
         return [cloud_run(day) for day in days]
     if source == Source.ICON:

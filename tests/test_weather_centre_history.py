@@ -96,8 +96,10 @@ def clock(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @pytest.fixture(autouse=True)
-def silent_weather_centres() -> None:
-    """Override conftest's no-op dispatcher so this module exercises real dispatch."""
+def silent_weather_centres(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Override conftest's no-op dispatcher so this module exercises real dispatch; what Met Office
+    says of the day before a run's own is asked in `test_weather_centre_collection.py`."""
+    monkeypatch.setattr(collection, "_younger_light", lambda *_: [])
 
 
 def approve(point: tuple[float, float]) -> None:
