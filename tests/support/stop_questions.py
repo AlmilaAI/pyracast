@@ -156,9 +156,6 @@ class StandingPlant:
     def judge(self) -> None:
         stop_judgement_runtime.deliver_stop_judgement(self.plant.pk)
 
-    def judge_late(self) -> None:
-        stop_judgement_runtime.deliver_late_stops(self.plant.pk)
-
     def record(
         self, starts_at: datetime, ends_at: datetime | None, effect: str = "plant_stopped"
     ) -> PlantIncident:

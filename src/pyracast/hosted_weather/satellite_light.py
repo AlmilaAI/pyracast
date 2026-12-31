@@ -10,7 +10,6 @@ from .models import SatelliteLightDay
 from .points import coordinate_decimal
 
 HOURS_A_DAY = 24
-_REFUSED_AT = "refused_at"
 
 type LightHours = Mapping[datetime, tuple[float | None, ...]]
 
@@ -47,25 +46,19 @@ def every_satellite_answered(row: SatelliteLightDay) -> bool:
 
 
 def store_light(point: Point, light: SatelliteLight, wanted: Collection[date]) -> None:
-    """Keep the wanted UTC days of the answer; an hour that it is silent about keeps what an
-    earlier answer said."""
+    """Keep the wanted UTC days of the answer; a later answer replaces the day's earlier one."""
     record = light.record
     days = len(next(iter(light.ghi_wm2.values()))) // HOURS_A_DAY
-    held = light_days(point, wanted)
-
-    def hours(model: str, index: int) -> list[float | None]:
-        row = held.get((light.start + timedelta(days=index)).date())
-        before = (row and row.ghi_wm2.get(model)) or [None] * HOURS_A_DAY
-        said = light.ghi_wm2[model][index * HOURS_A_DAY : (index + 1) * HOURS_A_DAY]
-        return [old if new is None else new for new, old in zip(said, before, strict=True)]
-
     SatelliteLightDay.objects.bulk_create(
         [
             SatelliteLightDay(
                 latitude=coordinate_decimal(point.latitude),
                 longitude=coordinate_decimal(point.longitude),
                 utc_date=(light.start + timedelta(days=index)).date(),
-                ghi_wm2={model: hours(model, index) for model in light.ghi_wm2},
+                ghi_wm2={
+                    model: values[index * HOURS_A_DAY : (index + 1) * HOURS_A_DAY]
+                    for model, values in light.ghi_wm2.items()
+                },
                 cell_latitude=light.latitude,
                 cell_longitude=light.longitude,
                 request={
@@ -83,14 +76,3 @@ def store_light(point: Point, light: SatelliteLight, wanted: Collection[date]) -
         unique_fields=("latitude", "longitude", "utc_date"),
         update_fields=("ghi_wm2", "cell_latitude", "cell_longitude", "request", "fetched_at"),
     )
-
-
-def note_refusal(row: SatelliteLightDay, at: datetime) -> None:
-    """The row keeps the light and the time of its last answer."""
-    row.request[_REFUSED_AT] = at.isoformat()
-    row.save(update_fields=("request",))
-
-
-def last_asked(row: SatelliteLightDay) -> datetime:
-    refused = row.request.get(_REFUSED_AT)
-    return datetime.fromisoformat(refused) if refused else row.fetched_at

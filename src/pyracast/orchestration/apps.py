@@ -19,12 +19,6 @@ def _publish_next_weather(**_signal: object) -> None:
     publish_next_weather()
 
 
-def _publish_late_stops(*, plant_id: int, **_signal: object) -> None:
-    from .background import publish_late_stops
-
-    publish_late_stops(plant_id)
-
-
 class OrchestrationConfig(AppConfig):
     name = "pyracast.orchestration"
 
@@ -35,7 +29,6 @@ class OrchestrationConfig(AppConfig):
             forecast_update_due,
             forward_forecast_update_ready,
         )
-        from pyracast.plants.stop_checks import late_stops_due
 
         slow_statements.install()
         forecast_update_due.connect(
@@ -49,4 +42,3 @@ class OrchestrationConfig(AppConfig):
         weather_place_freed.connect(
             _publish_next_weather, dispatch_uid="pyracast.publish_next_weather"
         )
-        late_stops_due.connect(_publish_late_stops, dispatch_uid="pyracast.publish_late_stops")

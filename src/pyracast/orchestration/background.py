@@ -33,7 +33,7 @@ from pyracast.method_forecasts.background_candidates import (
 )
 from pyracast.method_forecasts.forecast_update_reconcile import reconcile_forward_plant
 from pyracast.method_forecasts.retrospective_throttle import customer_work_held
-from pyracast.orchestration.kinds import FORECAST_UPDATE_FORWARD, LATE_STOPS, WEATHER_FEED
+from pyracast.orchestration.kinds import FORECAST_UPDATE_FORWARD, WEATHER_FEED
 from pyracast.plants.models import (
     ForecastUpdateLane,
     ForecastUpdateState,
@@ -138,21 +138,6 @@ def wake_forward_forecast_updates(plant_id: int) -> None:
         log_failure(logger, "forward_forecast_update_wake_failed", error, plant_id=plant_id)
         return
     publish_forward_forecast_updates()
-
-
-def publish_late_stops(plant_id: int) -> None:
-    """Lost here, it is sent again after the plant's next judgement."""
-    try:
-        broker = make_broker(
-            socket_timeout=WAKE_BROKER_SOCKET_SECONDS,
-            call_timeout=WAKE_BROKER_CALL_SECONDS,
-        )
-        try:
-            LATE_STOPS.make_actor(broker).send(plant_id)
-        finally:
-            broker.close()
-    except Exception as error:
-        log_failure(logger, "late_stops_publish_failed", error, plant_id=plant_id)
 
 
 def dispatch_background(
