@@ -103,7 +103,7 @@ B gününe 14 gece saatini katarsanız 22 saatlik MAE 0,55 MWh/saat ({example:cl
 
 Yeni hava verisi, sayaç okuması veya duruş kaydı geldikçe tahmin yenilenir. Böylece aynı gün için birçok tahmin oluşur. Geçmiş günlerde hangisini gösterdiğimizi adıyla yazarız:
 
-- **KGÜP tahmini:** Bir gün önce saat {rule:plan.firstNotice}'dan önceki son tahminimizdir. Santralin ilk üretim planı (KGÜP) en geç o saatte bildirilir. Gerçek üretim o anda bilinmez.
+- **KGÜP tahmini:** Santralin ilk üretim planı (KGÜP) bir gün önce en geç {rule:plan.firstNotice}'da bildirilir. O saatten önceki son tahminimizi alırız. Gerçek üretim o anda bilinmez.
 - **GÖP tahmini:** Gün öncesi piyasasında (GÖP) teklifler kapanmadan, bir gün önce {rule:market.dayAheadOfferClose}'dan önceki son tahminimizdir.
 - **GİP tahmini:** Gün içi piyasası (GİP) her saat için ayrı kapanır. Bu, o saatin başlamasına {rule:plan.intradayGateBeforeDelivery} kalana kadarki son tahminimizdir.
 - **Model tahmini:** Modelimiz o gün çalışsaydı ne tahmin ederdi? Bunu bir gün önceki hava tahminleriyle hesaplarız. Santrali yeni bağladığınızda eski günler bu adı taşır. Hesap için o günden önce 60 kullanılabilir üretim günü gerekir.
@@ -139,7 +139,7 @@ Santralin durduğu saati hava hatası saymak hem değerlendirmeyi hem öğrenmey
 
 Plansız inverter veya kesici açması, son dakika TEİAŞ kısıt talimatı ve kayda girmeyen panel yıkaması önceden bilinemez. Dar alanlı sis ve panelde uzun kalan kar da hava modellerince zor yakalanır.
 
-Arıza veya bakım bilgisi dâhilî bilgiyse kamuya açıklanmadan işlem yapmayın. Açıklamadan sonra GİP hâlâ açıksa satışınızı teslime {rule:plan.intradayGateBeforeDelivery} kalana kadar düzeltebilirsiniz. TEİAŞ talimatı gelmediyse ve kısıt listesinde değilseniz KGÜP'ü teslime {rule:plan.frozenBeforeDelivery} kalana kadar güncelleyebilirsiniz. İkisinin ayrı hesabı: [dengesizlik ve KÜPST farkı](/tr/rehber/enerji-dengesizligi/#kupst-farki).
+Arıza veya bakım bilgisi dâhilî bilgiyse kamuya açıklanmadan işlem yapmayın. Açıklamadan sonra satışı GİP'te teslime {rule:plan.intradayGateBeforeDelivery} kalana kadar düzeltebilirsiniz. TEİAŞ talimatı veya kısıtı yoksa KGÜP'ü teslime {rule:plan.frozenBeforeDelivery} kalana kadar güncelleyebilirsiniz. Ayrıntı: [dengesizlik ve KÜPST farkı](/tr/rehber/enerji-dengesizligi/#kupst-farki).
 
 {% source rule="plan.intradayGateBeforeDelivery" /%}
 {% source rule="plan.frozenBeforeDelivery" /%}

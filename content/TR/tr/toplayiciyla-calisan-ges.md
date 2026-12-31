@@ -199,7 +199,7 @@ Tablodaki dengesizlik maliyeti net kayıptır. Açık için EPİAŞ'a ödediğin
 
 KÜPST için {example:pool.solarMw} güneş ile {example:pool.windMw} rüzgârın aynı toplulukta olduğunu düşünün. Tolerans {example:pool.weightedTolerance} olur. Rüzgâr o saat 2 MWh fazla verirse {example:pool.plan}'lik toplam planda sapma {example:pool.dev}'e iner. Bu sapma {example:pool.toleranceMwh} toleransın altında kalır, topluluğun KÜPST'si **0 TL** çıkar. Yine de 2 MWh net portföy açığı sürer. Rüzgâr da açık verirse portföy maliyeti tek santralin üstüne çıkabilir.
 
-Bu tutarlar karşılaştırma içindir, faturanıza yansıyanı sözleşmeniz belirler. Ocak 2027'nin uç fiyatlı saatlerinde [dengesizlik formülünün](/tr/rehber/ges-2027-degisiklikleri/#dengesizlik-formulu) nasıl uygulanacağı konusunda tereddüt var. Şubat dökümünü bu yüzden ayrıca inceleyin.
+Bu tutarlar karşılaştırma içindir, faturanıza yansıyanı sözleşmeniz belirler. Uç fiyatlı saatlerin 2027 tutarı [henüz kesinleşmedi](/tr/rehber/ges-2027-degisiklikleri/#dengesizlik-formulu). Şubatta gelecek ocak dökümünde bu saatleri ayrıca inceleyin.
 
 {% source rule="imbalance.k.deficit" /%}
 {% source rule="imbalance.groupLimit" /%}
@@ -246,7 +246,7 @@ EPDK idari para cezasını toplayıcıya kesse bile sözleşmede rücu maddesi, 
 
 Toplayıcılık hizmeti anlaşması özel hukuka tabidir, EPDK onayına gitmez. İmzadan önce ve aylık dökümü denetlerken şu beş başlığı yazılı olarak netleştirin:
 
-1. **Dengesizlik paylaşımı:** Portföy içi mahsuplaşmanın indirimi faturanıza nasıl yansıyor? Size bireysel dengesizlik fiyatı mı yazılıyor, yoksa portföyün gerçekleşen oranı mı bölüştürülüyor? 2027 uç fiyat formülünün farkı kime yazılacak?
+1. **Dengesizlik paylaşımı:** Portföy içi mahsuplaşmanın indirimi faturanıza nasıl yansıyor? Size bireysel dengesizlik fiyatı mı yazılıyor, yoksa portföyün gerçekleşen oranı mı bölüştürülüyor? 2027'de uç fiyatlı saatlerin tutarı sonradan değişirse farkı kim üstlenecek?
 2. **KÜPST topluluğu ve dağıtımı:** Santraliniz dengeleme birimi topluluğunda mı, tek başına mı kayıtlı? Topluluğa KÜPST çıkarsa santrallere hangi saatlik formülle paylaştırılıyor?
 3. **DBP arıza bildirimi:** Sahada arıza çıkınca kime haber verilecek? Hangi yazılı ve saat damgalı kanaldan, en geç kaçıncı dakikada? Gece ve tatilde kim nöbetçi? Geç bildirimde ceza rücusunun sınırı ne?
 4. **Saatlik plan ve uzlaştırma dökümü:** G−1 {rule:plan.firstNotice} KGÜP değerini ve sonraki değişiklikleri görebiliyor musunuz? Gün içi piyasası (GİP) teslimden {rule:plan.intradayGateBeforeDelivery} önce kapanır, plan {rule:plan.updateAfterIntradayGate} daha güncellenir. Bunlardan önce veriye erişiminiz var mı? Ertesi ay yayımlanan ön ve nihai EPİAŞ uzlaştırma dökümlerini saat saat isteme hakkınız yazılı mı?
@@ -260,4 +260,4 @@ Toplayıcılık hizmeti anlaşması özel hukuka tabidir, EPDK onayına gitmez. 
 
 Son mevzuat kontrol tarihi: 29 Aralık 2026. Resmî yükümlülük ve sözleşme uyuşmazlıklarında güncel mevzuat metinlerini esas alın.
 
-[Pyracast, güneş santralleri için saatlik üretim tahmini hazırlar ve gün öncesi tekliflerinden önce ekibinizle paylaşır.](/tr/)
+[Pyracast, güneş santralleri için saatlik üretim tahmini hazırlar ve seçtiğiniz saatte e-postayla gönderir.](/tr/)

@@ -66,11 +66,13 @@ Enerji dengesizliği, bir saatteki net üretiminiz ile net satışınız arasın
 
 ## Eksik ve fazla üretim hangi fiyattan uzlaşır? {% #nasil-hesaplanir %}
 
-**Eksik üretimi** piyasa takas fiyatı (PTF) ile sistem marjinal fiyatının (SMF) yüksek olanından geri alırsınız. Üstüne sistem yönüne göre ek bedel ödersiniz. **Fazla üretimde** plana göre değil, net satışa göre oluşan fazla sayılır. Normal fiyatlarda EPİAŞ iki fiyattan düşük olanını kesintiyle öder. Çok düşük fiyatlı saatlerde fazlanın borç doğurup doğurmayacağı 2027 için henüz kesinleşmedi. Hesap, satışı PTF'den yaptığınızı varsayar.
+**Eksik üretimi** piyasa takas fiyatı (PTF) ile sistem marjinal fiyatının (SMF) yüksek olanından geri alırsınız. Üstüne sistem yönüne göre ek bedel ödersiniz. **Fazla üretimde** plana göre değil, net satışa göre oluşan fazla sayılır. EPİAŞ bu fazlaya iki fiyattan düşük olanını kesintiyle öder. Hesap, satışı PTF'den yaptığınızı varsayar.
 
-2027'de de aynı formülle hesaplıyoruz; uç fiyatlı saatlerin tutarı [kesinleşmedi](#ne-degisiyor).
+Uç fiyatlı saatlerde üç kural daha var. 2027'de de uygulanacakları [henüz kesinleşmedi](#ne-degisiyor):
 
-Kasım–Aralık 2026'da iki fiyat da {rule:imbalance.lowPriceThreshold@2026-12-31} altındaysa eksiğin hesabı bu eşikten başlıyordu. Yüksek fiyat {rule:market.priceCeiling@2026-12-31} tavanına ulaşınca önce {rule:imbalance.ceilingStep@2026-12-31} artıyor, ek bedel sonra ekleniyordu. Fiyatlardan biri bile eşiğin altındaysa fazlaya borç yazılıyordu: {rule:imbalance.lowPriceBase@2026-12-31} ve kesinti oranı. Bu borç ve diğer saatlerdeki alacaklarınız ayrı hesaplanıyordu.
+- İki fiyat da {rule:imbalance.lowPriceThreshold@2027-01-01}'in altındaysa eksiğin hesabı bu eşikten başlar.
+- Yüksek fiyat [gün öncesi tavanına](#ne-degisiyor) ulaşırsa önce {rule:imbalance.ceilingStep@2027-01-01} artar, ek bedel sonra eklenir.
+- Fiyatlardan biri bile eşiğin altındaysa fazlaya borç yazılır: {rule:imbalance.lowPriceBase@2027-01-01} ve kesinti oranı. Bu borç ve diğer saatlerdeki alacaklarınız ayrı hesaplanır.
 
 {% source doc="consolidatedDuy" article="madde 109, 110/1–2 ve 111/1–2" /%}
 {% source doc="amendmentDecember2025" article="madde 17" /%}
@@ -78,6 +80,7 @@ Kasım–Aralık 2026'da iki fiyat da {rule:imbalance.lowPriceThreshold@2026-12-
 {% source rule="imbalance.k.deficit" /%}
 {% source doc="imbalanceThresholdDecision" article="karar metni" /%}
 {% source doc="priceLimitsDecision" article="madde 1 (geçici madde 1/5)" /%}
+{% source doc="priceLimits2027Decision" article="madde 1–2 (geçici madde 1/5)" /%}
 
 ## Eksik mi pahalı, fazla mı? {% #eksik-fazla %}
 
@@ -114,16 +117,16 @@ Düşük fiyatlı saatlerde KÜPST {rule:kupst.priceFloor} tabanından hesapland
 
 ## 2026 ve 2027 kuralları {% #ne-degisiyor %}
 
-| Kural               | Kasım–Aralık 2026                             | 2027                                   |
-| ------------------- | --------------------------------------------- | -------------------------------------- |
-| Genel DSG sınırı    | {rule:imbalance.groupLimit@2026-12-31}        | {rule:imbalance.groupLimit@2027-01-01} |
-| Gün öncesi tavanı   | {rule:market.priceCeiling@2026-12-31}         | 7.500 TL                               |
-| Dengeleme tavanı    | {rule:market.priceCeiling@2026-12-31}         | 6.000 TL                               |
-| Eksik üretim tabanı | {rule:imbalance.lowPriceThreshold@2026-12-31} | {rule:imbalance.lowPriceThreshold@2027-01-01} |
-| Ucuz saatte fazlaya | Borç                                          | Borç                                   |
-| Tavanda ek artış    | {rule:imbalance.ceilingStep@2026-12-31}       | {rule:imbalance.ceilingStep@2027-01-01} |
+| Kural | Kasım–Aralık 2026 | 2027 |
+| --- | --- | --- |
+| Genel DSG sınırı | {rule:imbalance.groupLimit@2026-12-31} | {rule:imbalance.groupLimit@2027-01-01} |
+| Gün öncesi tavanı | {rule:market.priceCeiling@2026-12-31} | 7.500 TL |
+| Dengeleme tavanı | {rule:market.priceCeiling@2026-12-31} | 6.000 TL |
+| Eksik üretim tabanı | {rule:imbalance.lowPriceThreshold@2026-12-31} | {rule:imbalance.lowPriceThreshold@2027-01-01} (kesinleşmedi) |
+| Ucuz saatte fazlaya | Borç | Borç (kesinleşmedi) |
+| Tavanda ek artış | {rule:imbalance.ceilingStep@2026-12-31} | {rule:imbalance.ceilingStep@2027-01-01} (kesinleşmedi) |
 
-2027'de dengesizlik bedelini 2026'nın formülüyle hesaplıyoruz; EPDK'nın [güncel yönetmelik metni](https://www.epdk.gov.tr/Detay/DownloadDocument?id=LJSDjh5r4hM%3D) de bu formülü içeriyor. Ocak 2025 tarihli bir değişiklik 1 Ocak 2027 için daha sade bir formül öngörmüştü ve açıkça kaldırılmadı. İkisi yalnız fiyat {rule:imbalance.lowPriceThreshold@2027-01-01} altına indiğinde veya tavana değdiğinde ayrışıyor; bu saatleri “kesinleşmedi” diye gösteriyoruz. [Diğer 2027 değişiklikleri](/tr/rehber/ges-2027-degisiklikleri/#dengesizlik-formulu)
+2027'de dengesizlik bedelini 2026'nın formülüyle hesaplıyoruz; EPDK'nın [güncel yönetmelik metni](https://www.epdk.gov.tr/Detay/DownloadDocument?id=LJSDjh5r4hM%3D) de bu formülü içeriyor. Ocak 2025 tarihli bir değişiklik 1 Ocak 2027 için daha sade bir formül öngörmüştü ve açıkça kaldırılmadı. İkisi yalnız fiyat {rule:imbalance.lowPriceThreshold@2027-01-01}'in altına indiğinde veya tavana değdiğinde ayrışıyor; bu saatleri “kesinleşmedi” diye gösteriyoruz. [Diğer 2027 değişiklikleri](/tr/rehber/ges-2027-degisiklikleri/#dengesizlik-formulu)
 
 {% source doc="groupLimit2026Decision" article="13869 sayılı karar" /%}
 {% source doc="groupLimit2027Decision" article="15046 sayılı karar" /%}
