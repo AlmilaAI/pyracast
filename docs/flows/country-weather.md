@@ -23,13 +23,11 @@ its first live one.
 2. **Reading:** the store lane of [new history](hosted-weather.md) takes these runs like those of
    the public store, which still gives ground and grid heights. They cost no call and go on while
    the free host is closed or failing. A run that the copy lacks is asked from the free host.
-3. **WeatherNext's archive:** its runs go before ECMWF's, into `WeatherNextBox`, but never
-   between 08:20 and 15:30 Istanbul time, nor while a past day is due or calculated or a live run
-   is on its way. ECMWF's runs use that time as far as point 1 lets them. The worker asks this
-   again before it reads; a run put off has not failed. No forecast reads them until `PYRACAST_WEATHERNEXT_PAST` is `read` and all are held
-   (`archive.py`). Then their points are cut from the boxes, live forecasts learn from them, and
-   once a plant has them all, its estimates of days until 28 August 2026 made before the last one
-   came are calculated again.
+3. **WeatherNext's archive:** its runs go first, into `WeatherNextBox`, but never between 08:20
+   and 15:30 Istanbul time, nor while a past day is due or calculated or a live run is on its
+   way; ECMWF's use that time. No forecast reads them until `PYRACAST_WEATHERNEXT_PAST` is `read`
+   and all are held. Then their points are cut from the boxes, live forecasts learn from them,
+   and a plant that has them all gets its earlier estimates of days until 28 August 2026 anew.
 
 ## Must hold
 
@@ -39,17 +37,14 @@ its first live one.
   refuses the whole run. ECMWF's sums are packed coarsely: a fall or a bright dawn within
   one packing step is rounding, and so is a dark step in a storm. It is kept as it is, since the
   hours beside it are interpolated from it.
-- Clouds are not in ECMWF's open files: these runs have none.
+- ECMWF's open files have no clouds.
 - Values equal those of the public store: same cells, same formulas, same rounding.
-- WeatherNext's archive was written in one go in August 2026. A box keeps that time; the rows cut
-  from it carry the run's usual arrival, and the true time as `written_at` in their layout.
-- For days before the first live run nothing is downloaded but by this filler. A cell that a box
-  lacks stays missing. A box is kept only if its values unpack.
-- Arrivals assumed for the archive teach no arrival habit (`PRIMARY_ARRIVAL`).
-- Emptying the switch stops new cuts and renewals only: forecasts go on reading the rows already
-  cut, and renewed estimates stay.
+- The archive was written in one go in August 2026. A box keeps that time; its rows carry the
+  run's usual arrival, which teaches no arrival habit, and the true time as `written_at`.
+- Only this filler downloads for days before the first live run. A cell that a box lacks stays
+  missing. A box is kept only if its values unpack.
+- Emptying the switch stops new cuts and renewals only: rows already cut are still read.
 
 ## Check
 
-- Settings, Weather sources: runs kept of those wanted; for the archive also its past
-  days once the switch is set.
+- Settings, Weather sources: runs kept of those wanted, and the archive's past days.
