@@ -285,7 +285,8 @@ def test_nobody_is_asked_to_write_to_a_person_who_refused(operator: User, firm: 
     record_recipient_refusals(
         list(offer.mail.recipients.all()), RefusalSource.TOLD, NOON, recorded_by=operator.pk
     )
-    assert texts("2027-01-05") == texts("2027-01-29") == []
+    entry = ["Enter 1 refusal in İYS by 29 December 2026"]
+    assert texts("2027-01-05") == texts("2027-01-29") == entry
 
 
 def paid_year(operator: User, firm: Firm) -> Offer:
