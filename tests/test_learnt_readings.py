@@ -9,6 +9,8 @@ from django.utils import timezone
 from pyracast.accounts.authorization import Member
 from pyracast.epias import TIMEZONE
 from pyracast.forecast_method.contract import FloatArray, MeterHour, PlantFacts, Site
+from pyracast.hosted_weather.models import SatelliteLightDay
+from pyracast.hosted_weather.points import coordinate_decimal
 from pyracast.incidents.models import StopDecision, StopVerdict
 from pyracast.incidents.operations import save_incident
 from pyracast.local_time import local_day_bounds
@@ -23,8 +25,11 @@ from pyracast.method_forecasts.inputs import (
     recorded_call,
     recorded_inputs_match,
 )
+from pyracast.method_forecasts.learnt_readings import LiveReadings
 from pyracast.method_forecasts.models import SettledTermsMonth
+from pyracast.method_forecasts.stored_light import stored_light_of_days
 from pyracast.openmeteo.access import Mode
+from pyracast.openmeteo.satellite import LIGHT_MODELS
 from pyracast.plants import present_version
 from pyracast.plants.models import MethodIssueOrigin, PlantConfiguration, ProductionObservation
 from tests.support.method_issues import SLOT, capacity_of, enroll, neutral_plant
@@ -41,6 +46,7 @@ OPEN_DAYS = 7
 LAST_SETTLED = LAST - OPEN_DAYS * DAY
 PROFILE = np.array([0] * 8 + [2, 6, 7, 9, 10, 9, 7, 5, 1] + [0] * 7, dtype=np.float64)
 LATE = 3
+STOOD = 5
 
 
 class Meter:
@@ -53,6 +59,8 @@ class Meter:
         *,
         broken_days: int = 0,
         stood: slice | None = None,
+        scale: float = 1,
+        scale_back_on: date | None = None,
     ) -> None:
         """`stood` are hours of the day before the last without output."""
         system, plant = neutral_plant(monkeypatch)
@@ -81,6 +89,9 @@ class Meter:
         if stood:
             self.truth[-2, stood] = 0
         live = np.roll(self.truth.ravel(), LATE).reshape(self.truth.shape)
+        for row, day in enumerate(self.days):
+            if scale_back_on is None or day < scale_back_on:
+                live[row] = np.round(live[row] * scale, 3)
         if broken_days:
             live[-broken_days:] = np.roll(self.truth, -LATE, axis=1)[-broken_days:]
         for row, day in enumerate(self.days):
@@ -201,7 +212,8 @@ def _replayed(meter: Meter, chosen: Prepared) -> Prepared:
 def test_a_stop_leaves_out_the_hours_it_stood_and_no_others(
     monkeypatch: pytest.MonkeyPatch, switched_on: None, recorded: bool
 ) -> None:
-    meter = Meter(monkeypatch, 30, stood=slice(9, 12))
+    # Longer than the live clock is late: two of its hours are left out by both clocks.
+    meter = Meter(monkeypatch, 30, stood=slice(9, 9 + STOOD))
     noon = local_day_bounds(LAST - DAY, TIMEZONE.key)[0] + 12 * HOUR
     monkeypatch.setattr(timezone, "now", lambda: SLOT - HOUR)
     if recorded:
@@ -216,7 +228,7 @@ def test_a_stop_leaves_out_the_hours_it_stood_and_no_others(
             title="Grid stopped",
             notes="",
             starts_at=noon - 3 * HOUR,
-            ends_at=noon,
+            ends_at=noon + (STOOD - 3) * HOUR,
             effect="plant_stopped",
             stations_out=[],
             available_dc_mw=None,
@@ -225,18 +237,18 @@ def test_a_stop_leaves_out_the_hours_it_stood_and_no_others(
         StopDecision.objects.create(
             plant_id=meter.configuration.plant_id,
             starts_at=noon,
-            ends_at=noon + 3 * HOUR,
+            ends_at=noon + STOOD * HOUR,
             still_standing=False,
             verdict=StopVerdict.OLDER,
             engine_version="stops-1",
-            evidence={"proven": [(noon + n * HOUR).isoformat() for n in range(3)]},
+            evidence={"proven": [(noon + n * HOUR).isoformat() for n in range(STOOD)]},
             decided_at=SLOT - 2 * HOUR,
         )
     chosen = prepare(meter.site, SLOT, {})
     learnt = dict(_of(chosen, meter.first))
     produced = {hour.start: hour.energy_mwh for hour in meter.hours(meter.first)}
-    for n in range(3):
-        del produced[noon - (n + 1) * HOUR]
+    for n in range(STOOD):
+        del produced[noon + (n - LATE) * HOUR]
     assert learnt == pytest.approx(produced, abs=1e-4)
     assert _replayed(meter, chosen).meter == chosen.meter
 
@@ -247,7 +259,67 @@ def test_too_short_a_proof_leaves_the_readings_as_they_are(
     meter = Meter(monkeypatch, 24)
     on = prepare(meter.site, SLOT, {})
     monkeypatch.setattr(present_version, "SETTLED_TERMS", False)
-    assert on.manifest == prepare(meter.site, SLOT, {}).manifest
+    before = prepare(meter.site, SLOT, {})
+    assert on.manifest == before.manifest
+    # Nor is there a mapping to compare a month by.
+    asked = prepare(meter.site, SLOT, {}, live_readings=LiveReadings.SETTLED_TERMS)
+    assert asked.meter == before.meter
+
+
+def _shine(meter: Meter) -> None:
+    """The satellites saw as much light on each day as its settled output needs."""
+    latitude, longitude = (coordinate_decimal(x) for x in (39.0, 35.0))
+    by_day: dict[date, list[float]] = {}
+    for hour in meter.hours(meter.first):
+        start = hour.start.astimezone(UTC)
+        by_day.setdefault(start.date(), [0.0] * 24)[start.hour] = hour.energy_mwh * 80
+    SatelliteLightDay.objects.bulk_create(
+        SatelliteLightDay(
+            latitude=latitude,
+            longitude=longitude,
+            utc_date=day,
+            ghi_wm2=dict.fromkeys(LIGHT_MODELS, seen),
+            cell_latitude=39,
+            cell_longitude=35,
+            request={},
+            fetched_at=SLOT + 30 * DAY,
+        )
+        for day, seen in by_day.items()
+    )
+
+
+def test_the_light_shows_that_a_wrong_scale_was_put_right(
+    monkeypatch: pytest.MonkeyPatch, switched_on: None
+) -> None:
+    meter = Meter(monkeypatch, 30, scale=4, scale_back_on=LAST_SETTLED + DAY)
+    # Nothing but the light can tell a repaired meter from four dark days.
+    assert set(cast(dict[str, str], _pin(prepare(meter.site, SLOT, {}))["days"]).values()) == {
+        "settled_terms"
+    }
+    _shine(meter)
+    prepared = prepare(meter.site, SLOT, {})
+    pin = _pin(prepared)
+    assert set(cast(dict[str, str], pin["days"]).values()) == {"clock_only"}
+    assert dict(_of(prepared, LAST_SETTLED + 2 * DAY)) == pytest.approx(
+        {hour.start: hour.energy_mwh for hour in meter.hours(LAST_SETTLED + 2 * DAY)}, abs=1e-2
+    )
+
+
+def test_light_counts_from_when_a_live_forecast_could_have_had_it(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    meter = Meter(monkeypatch, 2)
+    _shine(meter)
+    noon = local_day_bounds(LAST, TIMEZONE.key)[0] + 12 * HOUR
+    row = SatelliteLightDay.objects.get(utc_date=LAST)
+    seen = row.ghi_wm2[LIGHT_MODELS[0]]
+    # One satellite is silent and another one sees double: the middle one counts.
+    row.ghi_wm2 = dict(zip(LIGHT_MODELS, ([None] * 24, seen, seen), strict=True))
+    row.save()
+    # Fetched a month later, as every row is; the hour from eleven came two hours after its end.
+    for known_at, hours in ((noon + 2 * HOUR, 12), (noon + 2 * HOUR - HOUR / 60, 11)):
+        found = stored_light_of_days(39, 35, TIMEZONE.key, LAST, LAST, known_at)
+        assert found[LAST] == pytest.approx(80 * meter.truth[-1][:hours].sum())
 
 
 def test_a_past_day_that_learns_from_settled_days_alone_stays_as_it_is(
@@ -261,6 +333,17 @@ def test_a_past_day_that_learns_from_settled_days_alone_stays_as_it_is(
     # Two days that read the meter to other days have each a record of their own.
     until = [_pin(for_target(today, day))["through"] for day in today.target_days]
     assert until == [(LAST - DAY).isoformat(), LAST.isoformat()]
+
+
+def test_a_past_day_before_the_first_settled_one_stays_as_it_is(
+    monkeypatch: pytest.MonkeyPatch, switched_on: None
+) -> None:
+    meter = Meter(monkeypatch, 30)
+    day = meter.first + DAY
+    past = replace(meter.site, slot=datetime.combine(day, SLOT.time(), UTC))
+    on = prepare(past, SLOT, {}, meter_known_by=SLOT, target_days=(day, day + DAY))
+    assert on.meter
+    assert "provisional_clock" not in on.manifest
 
 
 def test_days_settled_in_the_dark_are_not_learnt(

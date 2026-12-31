@@ -82,6 +82,26 @@ def test_a_column_that_the_others_nearly_say_takes_no_part() -> None:
     assert weights[2] == pytest.approx(1)
 
 
+def test_a_first_choice_gives_way_to_the_columns_it_was_made_of() -> None:
+    random = np.random.default_rng(0)
+    parts = random.uniform(0, 1, (40, 2))
+    noise = random.normal(0, 0.1, 40)
+    columns = np.column_stack([parts.sum(axis=1) + noise, parts])
+    wanted = parts.sum(axis=1) - noise
+    found = non_negative_fit(columns, wanted)
+    assert found[0] == 0
+    assert found == pytest.approx(nearest_by_every_subset(columns, wanted), abs=1e-8)
+
+
+def test_a_column_beneath_all_precision_takes_no_part() -> None:
+    random = np.random.default_rng(0)
+    columns = random.uniform(0, 1, (40, 3))
+    wanted = columns[:, 0] + columns[:, 1] / 2 + random.normal(0, 0.3, 40)
+    without = non_negative_fit(columns[:, :2], wanted)
+    columns[:, 2] *= 1e-14
+    assert non_negative_fit(columns, wanted).tolist() == [*without, 0]
+
+
 def test_nothing_fits_a_wish_that_no_column_shares() -> None:
     assert not non_negative_fit(np.ones((5, 2)), -np.ones(5)).any()
 
@@ -285,6 +305,23 @@ def test_a_day_with_missing_hours_says_nothing_about_the_scale() -> None:
     values, treatments = translate(shown, mapping, lambda: received)
     assert treatments == (Treatment.SETTLED_TERMS,) * OPEN
     assert np.isnan(values[:, slice(8, 13)]).all()
+
+
+def test_too_few_hours_with_both_readings_teach_no_mapping() -> None:
+    settled = truth()
+    live = late(settled, 1)
+    # Only the hours from ten to one stand with all their neighbours.
+    live[:, [6, 16]] = np.nan
+    settled[: LEARNT - 14] = np.nan
+    assert learn(days(live, settled)) is None
+    settled = truth()
+    assert learn(days(live, settled)) is not None
+
+
+def test_a_live_meter_that_shares_no_hour_teaches_no_mapping() -> None:
+    settled = np.where(np.arange(24) == 8, truth(), 0)
+    live = np.where(np.arange(24) == 15, truth(), 0)
+    assert learn(days(live, settled)) is None
 
 
 def test_too_few_settled_days_teach_no_mapping() -> None:

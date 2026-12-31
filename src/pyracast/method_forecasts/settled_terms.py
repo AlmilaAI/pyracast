@@ -38,6 +38,7 @@ _CLOCK_OFF_HOURS = 0.4
 _SCALE_OFF = log(1.25)
 _CHANGES_SCALE = log(1.15)
 _LIGHT_ENOUGH = 500.0  # W m-2 h
+_TINY = np.finfo(np.float64).tiny
 _HOURS = np.arange(24)
 _MIDDLES = _HOURS + 0.5
 
@@ -174,42 +175,44 @@ def fault(days: Days) -> Fault:
 def non_negative_fit(columns: FloatArray, wanted: FloatArray) -> FloatArray:
     """The weights, none below zero, that bring `columns` nearest to `wanted` in least squares.
 
-    Lawson and Hanson, Solving Least Squares Problems (1974), chapter 23.
+    Lawson and Hanson, Solving Least Squares Problems (1974), chapter 23. A column that brings the
+    whole no nearer, because the others nearly say the same, waits until another one has.
     """
-    count = columns.shape[1]
-    weights, free, refused = np.zeros(count), np.zeros(count, bool), np.zeros(count, bool)
     # Of each slope below, what rounding alone may leave.
     size = np.abs(columns).sum(axis=0) * np.abs(wanted).max(initial=0.0)
     rounding = 10 * np.finfo(float).eps * max(columns.shape) * size
 
-    def best_of_free() -> FloatArray:
-        best = np.zeros(count)
+    def missed(weights: FloatArray) -> FloatArray:
+        return np.asarray(wanted - columns @ weights)
+
+    def best_of(free: Mask) -> FloatArray:
+        best = np.zeros(free.size)
         best[free] = np.linalg.lstsq(columns[:, free], wanted, rcond=None)[0]
         return best
 
-    for _ in range(3 * count * count):
-        slope = columns.T @ (wanted - columns @ weights)
-        slope[free | refused | (slope <= rounding)] = 0.0
-        entering = int(slope.argmax())
-        if not slope[entering]:
-            break
+    weights = np.zeros(columns.shape[1])
+    refused = np.zeros(weights.size, bool)
+    while True:
+        slope = columns.T @ missed(weights)
+        slope[(weights > 0) | refused | (slope <= rounding)] = 0.0
+        if not slope.any():
+            return weights
+        entering = slope.argmax()
+        free = weights > 0
         free[entering] = True
-        best = best_of_free()
-        if best[entering] <= 0:
-            # The free columns say nearly the same already.
-            free[entering], refused[entering] = False, True
-            continue
-        refused[:] = False
+        reached, best = weights, best_of(free)
         while (below := free & (best <= 0)).any():
-            steps = np.full(count, np.inf)
-            steps[below] = weights[below] / (weights[below] - best[below])
-            weights = weights + steps.min() * (best - weights)
-            weights[steps.argmin()] = 0.0
-            free &= weights > 0
-            weights[~free] = 0.0
-            best = best_of_free()
-        weights = best
-    return weights
+            # As far towards the best as every weight stays above zero.
+            steps = np.full(weights.size, np.inf)
+            steps[below] = reached[below] / np.maximum(reached[below] - best[below], _TINY)
+            reached = np.where(free, reached + steps.min() * (best - reached), 0.0)
+            reached[steps.argmin()] = 0.0
+            free &= reached > 0
+            best = best_of(free)
+        if np.square(missed(best)).sum() < np.square(missed(weights)).sum():
+            weights, refused = best, np.zeros_like(refused)
+        else:
+            refused[entering] = True
 
 
 def learn(days: Days) -> Mapping | None:

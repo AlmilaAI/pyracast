@@ -171,6 +171,15 @@ def test_a_day_is_judged_by_the_two_forecasts_its_morning_could_have_made(
     assert added < 0
 
 
+def test_a_day_that_learnt_from_settled_days_alone_is_no_different(plant: Plant) -> None:
+    _settle(plant, LAST_SETTLED + DAY, TODAY - DAY)
+    _settle(plant, TOMORROW, TOMORROW)
+    found = compare_day(_issue(plant), LATER, PassWork(plant.pk))
+    assert found is not None
+    assert (found.differs, found.added_miss_mwh) == (False, 0)
+    assert found.energy_mwh == pytest.approx(_energies(TOMORROW).sum())
+
+
 def _december_settled(plant: Plant, monkeypatch: pytest.MonkeyPatch) -> None:
     _settle(plant, DECEMBER, date(2026, 12, 31))
     monkeypatch.setattr(timezone, "now", lambda: LATER)
@@ -214,7 +223,7 @@ def _record(monkeypatch: pytest.MonkeyPatch, then: Callable[[date], None]) -> li
 
 
 def test_a_month_is_added_up_once_when_its_every_hour_is_settled(
-    plant: Plant, monkeypatch: pytest.MonkeyPatch
+    plant: Plant, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
     days = _three_days(plant)
     middle = date(2026, 12, 15)
@@ -237,8 +246,14 @@ def test_a_month_is_added_up_once_when_its_every_hour_is_settled(
     assert (empty.energy_mwh, empty.finished_at) == (0, LATER)
     assert (month.month, month.through, month.finished_at) == (DECEMBER, days[-1], LATER)
     assert (month.different_days, month.energy_mwh, month.added_miss_mwh) == (3, 300, 6)
-    # One month alone is no verdict.
+    # One month alone is no verdict; the next one that is as bad is told once.
     assert not switched_off(plant.pk, LATER)
+    assert "settled_terms_switched" not in caplog.text
+    SettledTermsMonth.objects.filter(month=DECEMBER).update(finished_at=None)
+    SettledTermsMonth.objects.exclude(month=DECEMBER).update(energy_mwh=100, added_miss_mwh=2)
+    _compare()
+    assert switched_off(plant.pk, LATER)
+    assert f"settled_terms_switched plant={plant.pk} month=2026-12-01 off=True" in caplog.text
 
 
 def test_a_release_or_waiting_work_stops_it_before_the_next_day(

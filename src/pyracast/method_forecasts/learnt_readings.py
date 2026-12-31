@@ -83,13 +83,9 @@ class MeterAtPlant:
         return energies
 
     def stopped(self, days: Sequence[date]) -> settled_terms.Mask:
-        stopped = np.zeros((len(days), 24), bool)
-        for start in self.standing | self.outages:
-            local = start.astimezone(TIMEZONE)
-            row = (local.date() - days[0]).days
-            if 0 <= row < len(days):
-                stopped[row, local.hour] = True
-        return stopped
+        starts = (start.astimezone(TIMEZONE) for start in self.standing | self.outages)
+        hours = {(start.date(), start.hour) for start in starts}
+        return np.array([[(day, hour) in hours for hour in range(24)] for day in days], bool)
 
     def installed(self, days: Sequence[date]) -> FloatArray:
         rows = [in_force(self.installations, day) for day in days]
