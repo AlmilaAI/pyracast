@@ -34,7 +34,7 @@ questions:
     type: "Erime günü riski"
     anchor: "erime-gunu-tuzagi"
 next:
-  question: "Güneş üretim tahminini dürüstçe nasıl ölçeriz?"
+  question: "Güneş üretim tahminini nasıl ölçüyoruz?"
   href: "/tr/rehber/gecmis-gunleri-nasil-hesapliyoruz/"
 examples:
   blindCutShare:

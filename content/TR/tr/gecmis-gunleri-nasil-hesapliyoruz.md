@@ -1,13 +1,13 @@
 ---
-title: "Güneş üretim tahminini dürüstçe nasıl ölçeriz?"
-heading: "Geçmiş günleri"
-headingAccent: "nasıl hesaplıyoruz?"
-description: "Güneş tahmininde {example:vendorClaim} doğruluk iddiası neden yanıltır? Gün ışığı hatası, kesim saati, duruşlar ve kör deneme kuralları."
+title: "Güneş üretim tahminini nasıl ölçüyoruz?"
+heading: "Tahmin doğruluğunu"
+headingAccent: "nasıl ölçüyoruz?"
+description: "Güneş tahmininin hatasını nasıl ölçüyoruz? KGÜP tahmini, model tahmini, gündüz saatleri, duruşlar ve kör deneme."
 market: TR
 language: tr
 published: "2026-12-29"
-updated: "2026-12-29"
-checked: "2026-12-29"
+updated: "2026-12-31"
+checked: "2026-12-30"
 sources:
   - epiasDayAheadProcess
   - consolidatedDuy
@@ -16,14 +16,14 @@ sources:
   - ieaWindTask36Part2
 cover:
   url: "/guides/tahmin-dogruluk-kapak-1344.jpg"
-  alt: "Güneş üretim tahminini dürüstçe ölçme: bulut gölgesi, gün ışığı hatası ve kesim saati."
+  alt: "Güneş üretim tahminini ölçme: bulut gölgesi, gün ışığı hatası ve kesim saati."
 topic:
   id: "tahmin-dogrulugu"
   title: "Tahmin doğruluğu ve yöntem"
 questions:
   - question: "Güneş üretim tahmininde {example:vendorClaim} doğruluk iddiası neden yanıltır?"
     type: "Doğruluk rehberi"
-  - question: "Pyracast geçmiş günleri ve duruş saatlerini nasıl hesaplar?"
+  - question: "Pyracast hangi tahmini ölçer, KGÜP tahmini ve model tahmini nedir?"
     type: "Yöntem"
     anchor: "gecmis-gunler"
   - question: "Tahmin sağlayıcılarını canlı kör denemede nasıl kıyaslarsınız?"
@@ -62,25 +62,23 @@ examples:
     unit: ratio
 ---
 
-Güneş tahminini yalnız gündüz saatlerinde ölçün. Geceyi de katarsanız hata olduğundan küçük görünür.
+Güneş tahminini yalnız gündüz saatlerinde ölçeriz. Geceyi de katarsanız hata olduğundan küçük görünür. Tahminimiz gece gündüz yenilenir. Bu yüzden hangi anın tahminini ölçtüğümüzü adıyla yazarız. KGÜP tahmini, bir gün önce {rule:plan.firstNotice}'dan önceki son tahminimizdir.
 
-Örnek bir 10 MW (AC) santral günde 10 saat üretsin, 14 saat sıfır versin. Tahmin o gün toplam 12 MWh şaşsın. Gündüz saatlerine bölerseniz hata saatte 1,2 MWh eder. Aynı sapmayı 24 saate bölüp 10 MW güce oranlarsanız {example:dilutedNmae} görünür.
-
-Piyasada sık görülen {example:vendorClaim} doğruluk iddiaları böyle kolayca şişirilebilir. Sonradan gelen hava verisi ve hesaptan çıkarılan zor günler de aynı işi görür. Dürüst ölçüm, teklif kapısından önce kilitlenen tahmini kullanır ve kötü günleri saklamaz.
+Örnek bir 10 MW (AC) santral günde 10 saat üretsin, 14 saat sıfır versin. Saatlik mutlak hataların toplamı 12 MWh olsun. Yalnız 10 gündüz saatinde hata saatte 1,2 MWh eder. Aynı sapmayı 24 saate bölüp 10 MW güce oranlarsanız {example:dilutedNmae} görünür.
 
 ## {example:vendorClaim} doğruluk iddiası neden yanıltır? {% #neden-yaniltir %}
 
-Size tek bir yüzde gösterirlerse önce neyin neye bölündüğünü sorun. Hatayı küçük gösteren üç alışkanlık var.
+Tek bir yüzde gördüğünüzde önce neyin neye bölündüğünü sorun. Hatayı küçük gösteren üç alışkanlık vardır:
 
-- **Geceyi hesaba katmak:** Karanlıkta tahmin de sıfırdır, üretim de. Yukarıdaki 12 MWh sapma, 24 saate yayılınca kurulu güce göre {example:dilutedNmae} görünür. Yalnız 10 gün ışığı saatinde bu oran {example:daylightCapNmae} olur. Santral o gün 50 MWh ürettiyse üretime göre hata {example:daylightProdShare} çıkar.
+- **Geceyi hesaba katmak:** Karanlıkta tahmin de üretim de sıfırdır. Yukarıdaki 12 MWh sapma, 24 saate yayılınca kurulu güce göre {example:dilutedNmae} görünür. Yalnız 10 gün ışığı saatinde bu oran {example:daylightCapNmae} olur. Santral o gün 50 MWh ürettiyse üretime göre hata {example:daylightProdShare} çıkar.
 - **Sonradan gelen havayı kullanmak:** Test, bir gün önceki tahmin yerine teslim gününün güncel havasıyla yapılmış olabilir. Teklif verirken o veri elinizde yoktu.
-- **Zor günleri sessizce atmak:** Ani bulut, sis ve kar günleri çıkarılınca ortalama güzelleşir. Oysa dengesizlik ve [KÜPST](/tr/hesapla/kupst/) riski tam da o saatlerde büyür.
+- **Zor günleri atmak:** Ani bulut, sis ve kar günleri çıkarılınca ortalama iyileşir. Oysa dengesizlik ve [KÜPST](/tr/hesapla/kupst/) riski o saatlerde büyür.
 
 {% note text="Tek bir yüzdeye bakarak sağlayıcı seçmeyin. Paydada kaç saat olduğunu, kesim saatini ve çıkarılan gün sayısını yazılı isteyin." /%}
 
 ## Hangi ölçü neyi gösterir? {% #hangi-olcu %}
 
-Üç ölçüyü yan yana okuyun. Hepsi saatlik mutlak sapmadan (|tahmin − gerçekleşen|) çıkar, ama her biri başka bir soruyu yanıtlar. MAE ortalama mutlak hatadır; nMAE onun kapasiteye bölünmüş hâlidir.
+Üç ölçüyü yan yana okuyun. Hepsi saatlik mutlak sapmadan (|tahmin − gerçekleşen|) çıkar. MAE ortalama mutlak hatadır; nMAE onun kapasiteye bölünmüş hâlidir.
 
 | Ölçü | Hesap | Ne zaman yarar? |
 | --- | --- | --- |
@@ -88,13 +86,7 @@ Size tek bir yüzde gösterirlerse önce neyin neye bölündüğünü sorun. Hat
 | **Kurulu güce göre gün ışığı nMAE** | Gün ışığı MAE / kapasite (MW, AC veya bağlantı sınırı) | Farklı büyüklükteki santralleri aynı ölçekte kıyaslarsınız. |
 | **Üretime göre hata payı** | ∑ \|tahmin − gerçekleşen\| / ∑ gerçekleşen | Sapmanın toplam üretime oranını görürsünüz. |
 
-Üretim azken aynı MWh sapma, üretime göre daha büyük bir yüzde verir. Kapasiteye göre verilen yüzdede de paydayı sorun: AC inverter gücü mü, bağlantı sınırı mı, DC panel gücü mü?
-
-Bağlı bir KGÜP planı yoksa Pyracast ortalama hatayı (MAE) ve üretime göre hata payını birlikte gösterir. Uygun 15 dakikalık santrallerde ortalama hatayı çeyrek saat başına da hesaplar. Puanlanan üretim sıfırsa hata payı göstermez.
-
-[EnergyBench yöntemi](https://energybench.live/methodology.html) de Avrupa elektrik piyasalarında modelleri aynı teslim günü ve ortak kesim saatiyle kıyaslar. Kullandığı ölçülerden biri yine MAE'dir.
-
-{% source doc="energyBenchMethodology" article="1 The task ve 3 Scores" /%}
+Üretim azken aynı MWh sapma, üretime göre daha büyük yüzde verir. Bu yüzden puanlanan üretim sıfırsa veya çok düşükse Pyracast hata payını göstermez. Kapasiteye göre verilen yüzdede de paydayı sorun: AC inverter gücü mü, bağlantı sınırı mı, DC panel gücü mü?
 
 ## Örnek iki gün: açık gün ve ani bulut günü {% #ornek-gun %}
 
@@ -102,58 +94,50 @@ Aşağıda sentetik bir 10 MW (AC) santralin iki günü var: biri açık, biri a
 
 {% image src="ornek-gun-tahmin-anatomisi.svg" alt="Sentetik 10 MW AC güneş santralinde açık gün ve ani bulut günü karşılaştırması. Açık günde 10 puanlanan saatte MAE 0,24 MWh/saat ve hata payı {example:clearDayShare}; ani bulutlu günde 8 puanlanan saatte MAE 1,50 MWh/saat ve hata payı {example:cloudyProdShare}, 14:00-16:00 kısıt işaretli duruş aralığı puandan ayrı." caption="Sentetik 10 MW (AC) santral. Gece saatleri puana girmez; 14:00–16:00 kısıt işaretli saatler puandan ayrıdır." /%}
 
-**Açık günde (A)** santral 10 puanlanan saatte 60 MWh üretir. Mutlak sapma toplam 2,4 MWh'tir. Gün ışığı MAE 0,24 MWh/saat olur. Bu, kurulu güce göre {example:clearDayCapNmae}, üretime göre {example:clearDayShare} eder.
+- **Açık günde (A)** 10 puanlanan saatte üretim 60 MWh, mutlak sapma 2,4 MWh'tir. Gün ışığı MAE 0,24 MWh/saat olur: kurulu güce göre {example:clearDayCapNmae}, üretime göre {example:clearDayShare}.
+- **Ani bulutlu günde (B)** 8 puanlanan saatte üretim 40 MWh, sapma 12 MWh olur. MAE 1,50 MWh/saat çıkar: kurulu güce göre {example:cloudyCapNmae}, üretime göre {example:cloudyProdShare}. Sayaç 14:00–16:00 arasını kısıtlı işaretlediği için o iki saat puana girmez.
 
-**Ani bulutlu günde (B)** 8 puanlanan saatte üretim 40 MWh'e iner, sapma 12 MWh'e çıkar. MAE 1,50 MWh/saat olur: kurulu güce göre {example:cloudyCapNmae}, üretime göre {example:cloudyProdShare}. Sayaç 14:00–16:00 arasını kısıtlı işaretlediği için o iki saat puana girmez.
+B gününe 14 gece saatini katarsanız 22 saatlik MAE 0,55 MWh/saat ({example:cloudyNightDiluted}) görünür. İki kısıtlı saat çıkarılmasaydı 10 saatlik MAE 2,24 MWh/saat olurdu. Gün aynı gün; sonucu hangi saatleri saydığınız belirler.
 
-Şimdi B gününe 14 gece saatini de katın. 22 saatlik MAE 0,55 MWh/saat ({example:cloudyNightDiluted}) görünür. İki kısıtlı saat çıkarılmasaydı 10 saatlik MAE 2,24 MWh/saat olurdu. Gün aynı gün; sonucu hangi saatleri saydığınız değiştirir.
+## Hangi tahmini ölçüyoruz? {% #gecmis-gunler %}
 
-## Pyracast geçmiş günleri nasıl hesaplıyor? {% #gecmis-gunler %}
+Yeni hava verisi, sayaç okuması veya duruş kaydı geldikçe tahmin yenilenir. Böylece aynı gün için birçok tahmin oluşur. Geçmiş günlerde hangisini gösterdiğimizi adıyla yazarız:
 
-Geçmiş bir günü, o tarihte yayımlanmış hava tahminleriyle hesaplarız.
+- **KGÜP tahmini:** Bir gün önce saat {rule:plan.firstNotice}'dan önceki son tahminimizdir. Santralin ilk üretim planı (KGÜP) en geç o saatte bildirilir. Gerçek üretim o anda bilinmez.
+- **GÖP tahmini:** Gün öncesi piyasasında (GÖP) teklifler kapanmadan, bir gün önce {rule:market.dayAheadOfferClose}'dan önceki son tahminimizdir.
+- **GİP tahmini:** Gün içi piyasası (GİP) her saat için ayrı kapanır. Bu, o saatin başlamasına {rule:plan.intradayGateBeforeDelivery} kalana kadarki son tahminimizdir.
+- **Model tahmini:** Modelimiz o gün çalışsaydı ne tahmin ederdi? Bunu bir gün önceki hava tahminleriyle hesaplarız. Santrali yeni bağladığınızda eski günler bu adı taşır. Hesap için o günden önce 60 kullanılabilir üretim günü gerekir.
 
-Günün canlı tahmini üç şartı sağlıyorsa özgün kaydını koruruz. Güncel yöntemle üretilmiş olmalı, bir önceki sabah ilk ışıktan önce çıkmış olmalı ve geçici yedek olmamalı.
+Yayımladığımız puanda KGÜP tahminiyle model tahminini birleştirmeyiz. Karşılaştırma ekranında seçtiğiniz dönem ikisini birden içerebilir. Hangi günlerin model tahmini olduğunu orada görürsünüz.
 
-Böyle bir tahmin yoksa günü sonradan hesaplarız. Santrali yeni bağladığınızda eski günler böyledir. Bu hesaba yalnız bir önceki sabahın tahmin saatine kadar yayımlanmış hava tahminleri girer. Ekranda günün sonradan hesaplandığını görürsünüz.
+KGÜP'ü EPİAŞ'ta yayımlanan santralde bu ekran KGÜP tahminiyle açılır, varsa GÖP ve GİP tahminini de seçebilirsiniz. Tahmini ve ilk KGÜP'ü aynı gün ışığı saatlerinin üretimiyle karşılaştırırız. {rule:plan.firstNotice} ve sonrasında yenilenen tahmini KGÜP ile kıyaslamayız. Bu yüzden GİP tahmininin yanında KGÜP değil, KGÜP tahminimiz durur. KGÜP'ü olmayan santralde tahmini yalnız üretimle karşılaştırırız.
 
-Aynı gün için birden fazla tahmin varsa seçim şöyle yapılır:
+Duruş, kurulu güç veya sayaç kaydı sonradan düzeltilirse geçmiş günlerin değerleri değişebilir. Teklif anındaki tahmini birebir sınamak için o saatte indirdiğiniz dosyayı saklayın.
 
-- **Canlı sabah tahminleri:** Otomatik görünüm, uygun olanlar arasından puanlanan saatlerde toplam mutlak hatası en düşük olanı gösterir. Yani bu seçim üretim belli olduktan sonra yapılır. Belirli bir saatte elinizde hangi tahminin olduğunu görmek için o saati seçin.
-- **Sonradan hesaplanan günler:** Üretime en yakın kaydı hiçbir zaman seçmeyiz. Güncel sabah saatinin kaydını, o yoksa en son hesaplananı gösteririz.
-
-Sayaç, kapasite veya duruş kaydı sonradan düzeltilirse ekrandaki geçmiş değerler değişebilir. Canlı tahmini korunan günlerde de özgün kayıt durur, görünen sayı güncellenebilir. Teklif anındaki tahmini birebir sınamak istiyorsanız kapı saatinde kendi sakladığınız dosyayı kullanın.
+{% source rule="plan.firstNotice" /%}
+{% source rule="market.dayAheadOfferClose" /%}
+{% source rule="plan.intradayGateBeforeDelivery" /%}
 
 ## Hesaba hangi saatler ve veriler girer? {% #saatler-ve-veriler %}
 
-Yalnız gün ışığı saatlerini puanlarız. Gün doğumunu ve batımını santralin koordinatlarından astronomik olarak buluruz. Gün ışığına kısmen denk gelen sınır saatleri de sayılır, gece saatleri sayılmaz. Sayaç verisi eksikse yerine sıfır yazmayız, o saati puandan düşeriz.
+Yalnız gün ışığı saatlerini puanlarız. Gün doğumunu ve batımını santralin koordinatlarından hesaplarız. Gün ışığına kısmen denk gelen saatler de sayılır. Eksik sayaç verisinin yerine sıfır yazmaz, o saati puandan düşeriz.
 
-Tahmin, santralinizi iki gün geriden gelen sayaç verisiyle öğrenir. Örneğin 20 Aralık tahmini en son 18 Aralık verisini kullanır. 19 ve 20 Aralık üretimi eğitime girmez.
+Model sayaç verisinden öğrenir. Örneğin 20 Aralık'ın tahmini bir gün önce en son 18 Aralık verisini kullanır. 20 Aralık'ta gün içinde yenilenirken, eksiksiz ve güvenilir geldiyse 19 Aralık üretiminden de öğrenebilir. Yeni santralde iki eşik vardır:
 
-Yeni santralde üç eşik vardır:
-
-- İlk canlı tahmin için, her birinde en az üç uygun saat olan 7 gün gerekir. Toplamda 40 gün ışığı saati de birikmiş olmalı.
-- Geçmiş 14 günden azsa tahmini geçici diye işaretleriz.
-- Eksik geçmiş günlerin otomatik hesabı, 60 kullanılabilir üretim gününden sonra başlar.
-
-Türkiye'de gün öncesi piyasası (GÖP) olağan olarak bir gün önce {rule:market.dayAheadOfferClose}'da kapanır. TEİAŞ kaynaklı ertelemede PYS'de duyurulan saat geçerlidir. İlk KGÜP {rule:plan.firstNotice}'a kadar bildirilir. Piyasa Yönetim Sistemi (PYS) erişimi olmayan katılımcı, planını Bölgesel Yük Tevzi Merkezine (BYTM) {rule:plan.firstNoticeWithoutAccess}'a kadar verir.
-
-Resmî KGÜP bağlantılı lisanslı santrallerde Karşılaştırma, {rule:plan.firstNotice}'dan önce çıkan tahmini ilk KGÜP ile eşler. Yalnız ortak gün ışığı saatlerine bakar. {rule:plan.firstNotice} ve sonrasında çıkan yeni tahminler KGÜP ile kıyaslanmaz. Önceki canlı tahmine sonradan girilen duruş düzeltmeleri ise karşılaştırmaya yansıyabilir.
-
-{% source rule="market.dayAheadOfferClose" /%}
-{% source rule="plan.firstNotice" /%}
-{% source rule="plan.firstNoticeWithoutAccess" /%}
+- İlk tahmin için, her birinde en az üç uygun saat olan 7 gün gerekir. Toplamda 40 gün ışığı saati de birikmiş olmalıdır.
+- Geçmiş 14 günden azsa tahmin geçici olarak işaretlenir.
 
 ## Duruşlar, şebeke kısıtı ve tahminin sınırları {% #duruslar-ve-sinirlar %}
 
-Santralin durduğu saati hava hatası sayarsanız tahmin yanlış öğrenir, siz de yanlış sonuca varırsınız. Bu yüzden her durumun ayrı kuralı var.
+Santralin durduğu saati hava hatası saymak hem değerlendirmeyi hem öğrenmeyi bozar:
 
-- **Kısıtlı sayaç okuması:** Tek bir çeyrek bile kısıtlı işaretliyse o saatin tamamını karşılaştırmadan ve eğitimden çıkarırız. Böylece 15 dakikalık ve saatlik kıyaslar aynı saatleri dışarıda bırakır.
-- **Kayıtlı şebeke sınırı:** Girdiğiniz sınır, şebekeye verebileceğiniz üretimin tahminini düşürür. Saat yalnız bu yüzden puan dışı kalmaz. Net veriş hesabında sınıra denk gelen saatlerden öğrenmeyiz.
-- **Kayıtlı tam duruş:** Kapsadığı saatlerde tahmin sıfıra iner ve duruş olarak işaretlenir. Geçerli sayaç okuması varsa bu saatler puanlanabilir. Planlı duruşta sayaç geçerli üretim gösteriyorsa üretimi esas alırız.
-- **Kayda girmemiş tam duruş:** Gündüz üretimin durduğunu sayaç ve uydu verisiyle kanıtlarsak nedenini size sorabiliriz. Soru en erken ertesi gün, yalnız son yedi günün yanıtlanmamış duruşları için gelir. Sayaç yalnız güneş üretimini ölçüyorsa kanıtlı duruş saatlerini, üretim yeniden başlayınca eğitimden çıkarırız.
-- **Yanlış sıfırlar:** Sayaç arızası sıfır yazdırmışsa *"santral çalışıyordu"* yanıtını verin. O sıfırları eksik veri sayarız. Kayıtlı duruş veya kısıt yoksa bu saatler hem eğitimden hem hata hesabından çıkar.
+- **Kısıtlı sayaç okuması:** Tek bir çeyrek bile kısıtlı işaretliyse o saatin tamamı karşılaştırmadan ve eğitimden çıkar.
+- **Kayıtlı şebeke sınırı:** Girilen sınır beklenen şebeke verişini düşürür. Saat sırf bu yüzden puan dışı kalmaz; ancak net veriş hesabında sınıra denk gelen saatlerden öğrenmeyiz.
+- **Kayıtlı tam duruş:** Kapsadığı saatlerde tahmin sıfıra iner ve duruş olarak işaretlenir. Geçerli sayaç okuması varsa bu saatler puanlanabilir. Planlı duruşta geçerli üretim varsa üretimi esas alırız.
+- **Kayda girmemiş tam duruş:** Gündüz duruşu sayaç ve uydu verisiyle kanıtlanırsa nedenini sorabiliriz. Soru en erken ertesi gün, yalnız son yedi günün yanıtlanmamış duruşları için gelir. Sayaç yalnız güneş üretimini ölçüyorsa kanıtlı duruş saatleri üretim başlayınca eğitimden çıkar.
+- **Yanlış sıfırlar:** Sayaç arızası sıfır yazdırmışsa *"santral çalışıyordu"* yanıtını verin. O saatler eksik veri sayılır. Kayıtlı duruş veya kısıt yoksa eğitimden ve hata hesabından çıkar.
 
-Bazı şeyler önceden bilinemez: plansız inverter veya kesici açması, son dakika TEİAŞ kısıt talimatı, kayda girmeyen panel yıkaması. Dar alana çöken sisi ve panelde uzun kalan karı da hava modelleri zor yakalar.
+Plansız inverter veya kesici açması, son dakika TEİAŞ kısıt talimatı ve kayda girmeyen panel yıkaması önceden bilinemez. Dar alanlı sis ve panelde uzun kalan kar da hava modellerince zor yakalanır.
 
 Arıza veya bakım bilgisi dâhilî bilgiyse kamuya açıklanmadan işlem yapmayın. Açıklamadan sonra GİP hâlâ açıksa satışınızı teslime {rule:plan.intradayGateBeforeDelivery} kalana kadar düzeltebilirsiniz. TEİAŞ talimatı gelmediyse ve kısıt listesinde değilseniz KGÜP'ü teslime {rule:plan.frozenBeforeDelivery} kalana kadar güncelleyebilirsiniz. İkisinin ayrı hesabı: [dengesizlik ve KÜPST farkı](/tr/rehber/enerji-dengesizligi/#kupst-farki).
 
@@ -181,9 +165,10 @@ Aşağıdaki kurallarda [EnergyBench](https://energybench.live/methodology.html)
 
 Bu saatte 5 MWh net veriş tahminini 8 MWh'lik inverter kaydıyla kıyaslarsanız yapay bir **3 MWh** hata çıkar. Sağlayıcıları aynı sayaç noktasına göre ölçün.
 
+{% source rule="market.dayAheadOfferClose" /%}
 {% source doc="energyBenchMethodology" article="1 The task — Why gate-aligned?" /%}
 {% source doc="ieaWindTask36Part2" article="Section 2.4, Section 3.1.1 ve Chapter 5 (Best Practices, s. 25–27)" /%}
 
 ---
 
-Yarının tahminini kendi planınızla yan yana görmek isterseniz [ana sayfadan](/tr/) ücretsiz deneme başlatın veya [bize ulaşın](/tr/contact/).
+Yarının tahminini kendi planınızla yan yana görmek için [ana sayfadan](/tr/) hesap açın veya [bize ulaşın](/tr/contact/).
