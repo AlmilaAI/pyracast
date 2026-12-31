@@ -121,7 +121,9 @@ _CONTENTION_RETRY_DELAY = timedelta(seconds=5)
 def lock_plant_for_forecast(
     tenant_id: int, region_id: int, plant_id: int, *, nowait: bool = False
 ) -> Plant | None:
-    tenant = Tenant.objects.select_for_update(nowait=nowait).get(pk=tenant_id)
+    tenant = Tenant.objects.select_for_update(nowait=nowait).filter(pk=tenant_id).first()
+    if tenant is None:
+        return None
     region = (
         Region.objects.active()
         .select_for_update(nowait=nowait)
