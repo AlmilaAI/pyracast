@@ -23,8 +23,38 @@ HOUR = timedelta(hours=1)
 MONDAY = datetime(2026, 12, 14, tzinfo=TIMEZONE)
 
 
+def grid_fee(
+    first_day: date,
+    recorded_at: datetime,
+    *,
+    transmission: str | None = None,
+    distribution: str | None = None,
+    is_final: bool = True,
+    undoes: MarketDecision | None = None,
+) -> MarketDecision:
+    """An entry of grid fees in TL/MWh as the console records it; without a fee it takes back the
+    entry that it `undoes`."""
+    decision = MarketDecision(
+        first_day=first_day,
+        is_final=is_final,
+        read_on=first_day,
+        recorded_at=recorded_at,
+        title="Grid fee",
+        undoes=undoes,
+    )
+    fees = {"transmission": transmission, "distribution": distribution}
+    values: dict[str, Decimal | str | None] = {
+        f"grid.fee.{level}": Decimal(fee) for level, fee in fees.items() if fee is not None
+    }
+    assert record(Entry(decision, values), revision())
+    return decision
+
+
 @pytest.fixture(name="market")
 def market_fixture(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Price limits alone: the register's own grid fees were recorded when the test ran."""
+    for seeded in MarketDecision.objects.filter(rates__code__startswith="grid.fee."):
+        grid_fee(seeded.first_day, MONDAY - 20 * DAY, undoes=seeded)
     monkeypatch.setattr(timezone, "now", lambda: MONDAY - 10 * DAY)
     decision = MarketDecision(
         first_day=date(2026, 1, 1),

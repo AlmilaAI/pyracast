@@ -632,6 +632,10 @@
         "title": "Düşük fiyatta duruş{hours, plural, =0 {} other { · # saat}}",
         "stop": "Düşük fiyatta duruş",
         "price": "PTF {prices} TL/MWh",
+        "learnedLimit": "Sınır {limit} TL/MWh, santralin önceki duruşlarından",
+        "belowFee": "Güneşli saatlerde fiyat şebeke bedelinin ({fee} TL/MWh) altındaysa santralin durması beklenir.",
+        "loss": "Son 12 ayda böyle {hours} saatte çalıştı: {energy}, {loss} TL kayıp.",
+        "alwaysRan": "Düşük fiyatlı son 10 günde hiç durmadı. Elektriğini gerçekten piyasa fiyatından mı satıyor?",
         "nextDay": "Ertesi günün duruşları",
         "automatic": "Otomatik",
         "off": "Kapalı"

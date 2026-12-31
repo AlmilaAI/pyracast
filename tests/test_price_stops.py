@@ -24,7 +24,7 @@ from pyracast.plants.operations import create_plant
 from pyracast.plants.parameters import PlantParameters
 from pyracast.plants.regime import InitialRegime
 from tests.support.domain import System, make_system
-from tests.support.price_stops import DAY, HOUR, MONDAY, meter, prices, site
+from tests.support.price_stops import DAY, HOUR, MONDAY, grid_fee, meter, prices, site
 from tests.support.price_stops import market_fixture as market_fixture
 from tests.support.production_history import upload
 
@@ -585,9 +585,11 @@ def test_partial_grid_output_closes_refused_zeros(
     assert alone.hours
 
 
-def test_reading_day_cap_rises_in_2027_and_firm_limit_above_cap_calls(
+def test_the_cap_of_a_reading_day_follows_the_fee_and_a_firms_own_limit_may_exceed_it(
     market: None, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    grid_fee(date(2026, 1, 1), MONDAY - DAY, transmission="170.39")
+    grid_fee(date(2027, 1, 1), MONDAY - DAY, transmission="273.62")
     owner, plant = site("cap")
     now = MONDAY + 25 * DAY
     monkeypatch.setattr(timezone, "now", lambda: now)
@@ -608,22 +610,22 @@ def test_reading_day_cap_rises_in_2027_and_firm_limit_above_cap_calls(
     for offset, price in ((14, "0"), (15, "0"), (17, "350"), (18, "350")):
         prices(offset, now, 1, **{str(h): price if h == 12 else "500" for h in range(24)})
     # Delivery days: 19=Jan 2 (reads <= Dec 31), 20=Jan 3, 21=Jan 4, 22=Jan 5, 23=Jan 6.
-    prices(19, now, 1, **{str(h): {12: "400", 13: "350"}.get(h, "500") for h in range(24)})
+    prices(19, now, 1, **{str(h): {12: "410.43", 13: "350"}.get(h, "500") for h in range(24)})
     prices(
         20,
         now,
         1,
-        **{str(h): {12: "350", 13: "350.01", 14: "400.01"}.get(h, "500") for h in range(24)},
+        **{str(h): {12: "350", 13: "350.01", 14: "410.44"}.get(h, "500") for h in range(24)},
     )
-    prices(21, now, 1, **{str(h): {12: "400", 13: "400.01"}.get(h, "500") for h in range(24)})
-    prices(22, now, 1, **{str(h): "400.01" if h == 12 else "500" for h in range(24)})
+    prices(21, now, 1, **{str(h): {12: "410.43", 13: "410.44"}.get(h, "500") for h in range(24)})
+    prices(22, now, 1, **{str(h): "410.44" if h == 12 else "500" for h in range(24)})
     prices(23, now, 1, **{str(h): "420" for h in range(24)})
 
     jan2, jan3, jan4, jan5 = calls(plant, [on(19), on(20), on(21), on(22)], as_of=now)
-    assert (jan2.decision.limit, hours(jan2)) == (Decimal(0), ())
+    assert (jan2.decision.limit, hours(jan2)) == (Decimal("273.62"), ())
     assert (jan3.decision.limit, hours(jan3)) == (Decimal(350), (12,))
-    assert (jan4.decision.limit, hours(jan4)) == (Decimal(400), (12,))
-    assert (jan5.decision.limit, hours(jan5)) == (Decimal(400), ())
+    assert (jan4.decision.limit, hours(jan4)) == (Decimal("410.43"), (12,))
+    assert (jan5.decision.limit, hours(jan5)) == (Decimal("410.43"), ())
 
     (firm,) = calls(plant, [on(23)], as_of=now, mode=Limit(Decimal(450)))
     assert (firm.decision.limit, firm.decision.reason) == (Decimal(450), "firm limit")

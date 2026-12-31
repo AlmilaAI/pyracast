@@ -20,6 +20,7 @@ from pyracast.incidents.operations import create_incidents, finish_incident
 from pyracast.method_forecasts import inputs, price_stop_past, price_stop_runtime
 from pyracast.method_forecasts.forecast_update_scope import assess_plant_calls
 from pyracast.method_forecasts.inputs import Prepared, prepare, recorded_call
+from pyracast.method_forecasts.price_stop_limits import days_with_limit
 from pyracast.method_forecasts.price_stop_past import enter_past_price_stops
 from pyracast.method_forecasts.price_stop_runtime import enter_price_stops
 from pyracast.method_forecasts.price_stops import past_price_stops
@@ -43,7 +44,7 @@ from pyracast.trash import plant_records
 from tests.support.domain import System
 from tests.support.meter_periods import Meter, attach
 from tests.support.method_issues import capacity_of
-from tests.support.price_stops import DAY, HOUR, MONDAY, meter, prices, site
+from tests.support.price_stops import DAY, HOUR, MONDAY, grid_fee, meter, prices, site
 from tests.support.price_stops import market_fixture as market_fixture
 from tests.support.production_history import upload
 from tests.support.retrospective import held_issue
@@ -399,6 +400,33 @@ def test_stops_teach_the_forecast_that_no_limit_protects(
     issue = live(facts, 7, prepared)
     monkeypatch.setattr(inputs, "days_with_limit", MagicMock(side_effect=AssertionError))
     assert standing(recorded_call(issue).prepare()) == learnt
+
+
+def test_the_stops_are_hidden_on_exactly_the_days_with_a_limit(clock: Clock) -> None:
+    # That it ran on the fourth day ends the learned limit two days later.
+    system, plant = week(clock, fourth=("5", "5", "5"))
+    week_prices()
+    facts = history_of_the_week(system, plant)
+    days = range(3, 7)
+
+    def hidden(at: datetime) -> list[bool]:
+        night(clock, at)
+        entered = {day for day, _ in stops(plant)}
+        found = []
+        for day in days:
+            learnt = {stood for stood, _ in standing(read_for(facts, day, past=True))}
+            read = {stood for stood in entered if stood < min(day - 1, 3)}
+            assert learnt & read in (set(), read)
+            found.append(not read <= learnt)
+        dates = [(MONDAY + day * DAY).date() for day in days]
+        limits = days_with_limit(plant, dates, as_of=at)
+        assert found == [day in limits for day in dates]
+        return found
+
+    assert hidden(NIGHT + DAY) == [True, True, False, False]
+    # With a fee no day is left on which nothing is called and the stops teach nothing.
+    grid_fee(date(2026, 1, 1), NIGHT + DAY, transmission="170.39")
+    assert hidden(NIGHT + 2 * DAY) == [True] * 4
 
 
 @pytest.mark.parametrize(("scope", "entered"), [("", 0), ("measured", 0), ("all", 3)])

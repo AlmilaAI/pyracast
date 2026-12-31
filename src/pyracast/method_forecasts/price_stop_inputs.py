@@ -1,8 +1,9 @@
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Collection, Iterator, Mapping, Sequence
 from copy import copy
 from dataclasses import dataclass, replace
 from datetime import date, datetime, time, timedelta
 from decimal import Decimal
+from functools import cached_property
 from itertools import groupby
 
 from django.db.models import F, Min
@@ -11,6 +12,8 @@ from django.db.models.functions import TruncDate
 from pyracast.epias import TIMEZONE
 from pyracast.incidents.evidence import every_false_zeros, select_incidents
 from pyracast.incidents.models import IncidentKind
+from pyracast.market_rules.grid_fees import GridFees, grid_fees
+from pyracast.market_rules.register import Entry, history
 from pyracast.metering.market_price_models import MarketPrice, PriceSeries
 from pyracast.metering.meter_periods import MeterIdentity, meter_identity_at
 from pyracast.metering.models import EpiasConnectionRevision
@@ -33,6 +36,10 @@ from pyracast.plants.measurements import (
     select_configuration_provider_hours,
 )
 from pyracast.plants.models import (
+    GridLevel,
+    MethodIssue,
+    MethodIssueOrigin,
+    MethodIssueStatus,
     Plant,
     PlantCapacity,
     PlantConfiguration,
@@ -102,6 +109,35 @@ def prices(first: date, deliveries: set[date], as_of: datetime) -> dict[date, Pr
     return result
 
 
+def learning_cap(fees: GridFees) -> Decimal:
+    return highest_limit(fees.get(GridLevel.TRANSMISSION))
+
+
+class Register:
+    """The market rules on record at a moment, read once and only when they are asked for."""
+
+    def __init__(self, as_of: datetime, untold: Collection[date] = ()) -> None:
+        self._as_of = as_of
+        self._untold = untold
+        self._fees: dict[date, GridFees] = {}
+
+    @cached_property
+    def entries(self) -> list[Entry]:
+        return [entry for entry in history() if entry.decision.recorded_at <= self._as_of]
+
+    def fees(self, day: date) -> GridFees:
+        """As they stood when the day began: a later entry moves no limit of a day that has begun.
+        Before `STARTS_ON` none was on record: the `untold` days take the one in force, the others
+        keep limits that knew no fee."""
+        if day < STARTS_ON and day not in self._untold:
+            return {}
+        if day not in self._fees:
+            known_by = self._as_of if day < STARTS_ON else midnight(day)
+            known = [entry for entry in self.entries if entry.decision.recorded_at <= known_by]
+            self._fees[day] = grid_fees(known, day)
+        return self._fees[day]
+
+
 def prices_before_filing(ptf: Mapping[date, Prices]) -> dict[date, Prices]:
     """The prices of each day as they stood when its plan could still be filed.
 
@@ -141,6 +177,7 @@ class Payment:
     scheme: str | None
     scheme_ends_on: date | None
     public: Support | None
+    grid_level: str | None
 
 
 def is_market_paid(term: Payment) -> bool:
@@ -184,6 +221,7 @@ def _payment(rows: Sequence[RegimeRow], spells: tuple[Support, ...] | None, day:
         row.scheme if row else None,
         row.scheme_ends_on if row else None,
         public,
+        row.grid_level if row else None,
     )
 
 
@@ -225,6 +263,7 @@ class Inputs:
     capacity: PlantCapacity | None
     rows: tuple[Row, ...]
     terms: tuple[Payment, ...]
+    register: Register
 
     def ac(self, day: date) -> float | None:
         row = in_force(self.rows, day)
@@ -233,6 +272,24 @@ class Inputs:
     def sun(self, start: datetime) -> float:
         site = self.configurations[-1]
         return sun_degrees(site.latitude, site.longitude, start + HOUR / 2)
+
+
+def with_past_fees(plant: Plant, data: Inputs, days: Collection[date], as_of: datetime) -> Inputs:
+    """Of the days that had passed, those without a live forecast take the fee of their time."""
+    past = {day for day in days if day < STARTS_ON and midnight(day + DAY) <= as_of}
+    if not past:
+        return data
+    # No day of `days_with_live_rounds` is missing here. The calculation must not reach its module:
+    # each change of what that one imports would discard every kept past (`past_build.py`).
+    live = MethodIssue.objects.filter(
+        plant=plant,
+        origin=MethodIssueOrigin.LIVE,
+        status=MethodIssueStatus.ISSUED,
+        configuration__measurement_basis=data.meter.basis,
+        issued_at__lte=as_of,
+        target_date__in=past,
+    ).values_list("target_date", flat=True)
+    return replace(data, register=Register(as_of, past.difference(live)))
 
 
 def _same_meter(a: PlantConfiguration, b: PlantConfiguration) -> bool:
@@ -328,6 +385,7 @@ def inputs(plant: Plant, as_of: datetime) -> Inputs:
         capacity,
         capacity_rows(capacity) if capacity else (),
         payments(regime_rows(regime) if regime else (), spells, since.astimezone(TIMEZONE).date()),
+        Register(as_of),
     )
 
 
@@ -449,5 +507,6 @@ def readings(
         if ac is None:
             continue
         price = ptf[day].hours[local.hour].value if day in ptf and ptf[day].hours else None
-        sun = data.sun(local) if price is not None and price <= highest_limit(day) else 0.0
-        yield Reading(day, local.hour, price, row.energy_mwh, ac, sun)
+        cap = learning_cap(data.register.fees(day))
+        sun = data.sun(local) if price is not None and price <= cap else 0.0
+        yield Reading(day, local.hour, price, row.energy_mwh, ac, sun, cap)

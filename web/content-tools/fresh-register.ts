@@ -20,6 +20,7 @@ export function freshRegister(webDir: string) {
     const decisions: unknown[] = [
         ...seed.decisions,
         ...read("price_limits.json"),
+        ...read("grid_fees.json"),
     ];
     const checksum = createHash("sha256")
         .update(JSON.stringify(decisions))

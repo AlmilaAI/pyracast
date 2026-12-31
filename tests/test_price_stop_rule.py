@@ -5,6 +5,7 @@ from typing import Any
 import pytest
 
 from pyracast.method_forecasts.price_stop_rule import (
+    HIGHEST_LIMIT,
     Auto,
     History,
     Limit,
@@ -12,6 +13,7 @@ from pyracast.method_forecasts.price_stop_rule import (
     Pay,
     Reading,
     decide,
+    highest_limit,
 )
 
 MONDAY = date(2026, 12, 14)
@@ -242,16 +244,28 @@ def test_the_starting_limit_belongs_to_the_spell_and_to_the_systems_own_mode() -
     assert decide(empty, Pay.MARKET, Limit(Decimal(0)), BOUNDS, starts=True).limit is None
 
 
-def test_learning_cap_rises_from_300_to_400_on_new_year_2027() -> None:
+@pytest.mark.parametrize(
+    ("fee", "cap"), [(None, "300"), ("170.39", "300"), ("200", "300"), ("273.62", "410.43")]
+)
+def test_the_cap_for_learning_is_one_and_a_half_times_the_fee_and_at_least_300(
+    fee: str | None, cap: str
+) -> None:
+    assert highest_limit(None if fee is None else Decimal(fee)) == Decimal(cap)
+
+
+def test_only_hours_up_to_the_cap_of_their_day_teach() -> None:
+    risen = Decimal(400)
+
     def on(day: date, price: str, value: float = 0.2, hour: int = 12) -> Reading:
-        return Reading(day, hour, Decimal(price), value, 10, 11)
+        cap = risen if day.year == 2027 else HIGHEST_LIMIT
+        return Reading(day, hour, Decimal(price), value, 10, 11, cap)
 
     rows = [
         on(date(2026, 12, 26), "400.01", 1),
         on(date(2026, 12, 28), "0"),
         on(date(2026, 12, 29), "0"),
         on(date(2026, 12, 30), "300"),
-        # In December 2026 readings above 300 are ignored, whether standing or running.
+        # Under a cap of 300 dearer hours count for nothing, whether the plant stood or ran.
         on(date(2026, 12, 31), "300.01", hour=11),
         on(date(2026, 12, 31), "350", hour=12),
         on(date(2026, 12, 31), "350", 1, hour=13),
@@ -263,9 +277,12 @@ def test_learning_cap_rises_from_300_to_400_on_new_year_2027() -> None:
 
     def fit(day: date) -> tuple[int, Decimal | None]:
         evidence = history.through(day, date.min)
-        return evidence.count, decide(evidence, Pay.MARKET, Auto(), BOUNDS).limit
+        return evidence.count, decide(evidence, Pay.MARKET, Auto(), BOUNDS, cap=risen).limit
 
     assert fit(date(2026, 12, 31)) == (3, Decimal(300))
     assert fit(date(2027, 1, 1)) == (4, Decimal(350))
     assert fit(date(2027, 1, 2)) == (5, Decimal(400))
     assert fit(date(2027, 1, 3)) == (5, Decimal(400))
+    # A fee that was taken back leaves no limit above the cap of the day.
+    last = history.through(date(2027, 1, 3), date.min)
+    assert decide(last, Pay.MARKET, Auto(), BOUNDS).limit == HIGHEST_LIMIT

@@ -632,6 +632,10 @@
         "title": "Stops at low prices{hours, plural, =0 {} one { · # hour} other { · # hours}}",
         "stop": "Stop at low prices",
         "price": "PTF {prices} TL/MWh",
+        "learnedLimit": "Limit {limit} TL/MWh, from the plant's earlier stops",
+        "belowFee": "In sunny hours priced below the grid fee ({fee} TL/MWh), the plant is expected to stand.",
+        "loss": "In the last 12 months it ran in {hours} such {hours, plural, one {hour} other {hours}}: {energy}, a loss of {loss} TL.",
+        "alwaysRan": "It never stood on the last 10 days with low prices. Does it really sell at the market price?",
         "nextDay": "Stops for the next day",
         "automatic": "Automatic",
         "off": "Off"

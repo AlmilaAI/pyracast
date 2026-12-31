@@ -26,6 +26,9 @@ RULES = {
     "market.priceFloor": Rule(_("Minimum offer price"), "TL/MWh", 0, 10000),
     "market.priceCeiling": Rule(_("Day-ahead price ceiling (PTF)"), "TL/MWh", 1, 100000),
     "market.balancingPriceCeiling": Rule(_("Balancing offer ceiling (SMF)"), "TL/MWh", 1, 100000),
+    # A slipped digit would call the plants in every hour of a day.
+    "grid.fee.transmission": Rule(_("Grid fee · transmission"), "TL/MWh", 1, 2000),
+    "grid.fee.distribution": Rule(_("Grid fee · distribution"), "TL/MWh", 1, 2000),
     "yekdem.solarJ": Rule(_("YEKDEM · solar (j)")),
     "balancing.quarterHour": Rule(_("Quarter-hour balancing"), "minutes", 15, 15),
     "kupst.priceFloor": Rule(_("Minimum price"), "TL/MWh", 0, 10000),

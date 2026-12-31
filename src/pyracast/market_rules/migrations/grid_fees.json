@@ -1,0 +1,70 @@
+[
+  {
+    "firstDay": "2025-01-01",
+    "sourceId": "gridFees13151",
+    "source": {
+      "title": "13151 sayılı Kurul Kararı (26.12.2024)",
+      "url": "https://www.resmigazete.gov.tr/eskiler/2024/12/20241228-31.pdf#page=112",
+      "readOn": "2026-12-31"
+    },
+    "article": "İletim tarifesi, üretici: 82,90 + 45,38",
+    "isFinal": true,
+    "values": {
+      "grid.fee.transmission": [
+        "128.28",
+        "TL/MWh"
+      ]
+    }
+  },
+  {
+    "firstDay": "2026-01-01",
+    "sourceId": "gridFees14204",
+    "source": {
+      "title": "14204 sayılı Kurul Kararı (30.12.2025)",
+      "url": "https://www.resmigazete.gov.tr/eskiler/2025/12/20251231M6-13.pdf#page=16",
+      "readOn": "2026-12-31"
+    },
+    "article": "İletim tarifesi, üretici: 109,68 + 60,71",
+    "isFinal": true,
+    "values": {
+      "grid.fee.transmission": [
+        "170.39",
+        "TL/MWh"
+      ]
+    }
+  },
+  {
+    "firstDay": "2026-04-04",
+    "sourceId": "gridFees14461",
+    "source": {
+      "title": "14461 sayılı Kurul Kararı (02.04.2026)",
+      "url": "https://www.resmigazete.gov.tr/eskiler/2026/04/20260404-4.pdf#page=47",
+      "readOn": "2026-12-31"
+    },
+    "article": "Dağıtım tarifesi, çift terimli üretici: 22,3428 kr/kWh",
+    "isFinal": true,
+    "values": {
+      "grid.fee.distribution": [
+        "223.43",
+        "TL/MWh"
+      ]
+    }
+  },
+  {
+    "firstDay": "2027-01-01",
+    "sourceId": "gridFees15223",
+    "source": {
+      "title": "15223 sayılı Kurul Kararı (30.12.2026)",
+      "url": "https://www.resmigazete.gov.tr/eskiler/2026/12/20261231-25.pdf#page=24",
+      "readOn": "2026-12-31"
+    },
+    "article": "İletim tarifesi, üretici: 176,13 + 97,49",
+    "isFinal": true,
+    "values": {
+      "grid.fee.transmission": [
+        "273.62",
+        "TL/MWh"
+      ]
+    }
+  }
+]

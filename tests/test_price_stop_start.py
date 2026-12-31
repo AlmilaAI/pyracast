@@ -36,7 +36,7 @@ from pyracast.plants.regime import RegimeRow, record_regime
 from tests.support.domain import System
 from tests.support.meter_periods import Meter, attach, detach
 from tests.support.plant_operations import replace_capacity_rows
-from tests.support.price_stops import DAY, HOUR, MONDAY, meter, prices, site
+from tests.support.price_stops import DAY, HOUR, MONDAY, grid_fee, meter, prices, site
 from tests.support.price_stops import market_fixture as market_fixture
 from tests.support.production_history import upload
 
@@ -533,7 +533,7 @@ def test_a_stop_of_the_first_rule_stands_under_the_next_one(
     assert (newest["rule"], newest["basis"]) == ("price-stops-3", "learned limit")
 
 
-def test_days_before_2027_keep_their_stops_and_forecasts_row_for_row(
+def test_a_fee_moves_no_day_of_2026_that_a_live_forecast_told(
     clock: Clock, settings: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     from pyracast.method_forecasts.forecast_update_scope import assess_plant_calls
@@ -617,26 +617,29 @@ def test_days_before_2027_keep_their_stops_and_forecasts_row_for_row(
     assert classify_slots(plant, facts, capacity, (slot28,), new_year_morning)[0].state == (
         SlotState.CURRENT
     )
-    incidents_before = list(PlantIncident.objects.order_by("pk").values())
-    revisions_before = list(IncidentRevision.objects.order_by("pk").values())
-    issues_before = list(MethodIssue.objects.order_by("pk").values())
-    assert incidents_before
-    assert revisions_before
-    assert issues_before
+    live_day = PlantIncident.objects.filter(starts_at__date=dec29).order_by("pk")
+    told = IncidentRevision.objects.filter(incident__starts_at__date=dec29).order_by("pk")
+    issues = MethodIssue.objects.order_by("pk")
+    before = [list(rows.values()) for rows in (live_day, told, issues)]
+    assert all(before)
+    assert stops(plant, -7) == []
 
-    # Re-running past stops under the new rule rewrites nothing and stales no pre-2027 forecast.
+    for first_day, fee in ((date(2026, 1, 1), "170.39"), (NEW_YEAR.date(), "273.62")):
+        grid_fee(first_day, NEW_YEAR - HOUR, transmission=fee, distribution="223.43")
     recheck = new_year_morning + HOUR
     clock(recheck)
     price_stop_past._settled.clear()
     enter_past_price_stops(recheck)
     assert plant.pk in price_stop_past._settled
-    assert list(PlantIncident.objects.order_by("pk").values()) == incidents_before
-    assert list(IncidentRevision.objects.order_by("pk").values()) == revisions_before
-    assert list(MethodIssue.objects.order_by("pk").values()) == issues_before
-    assert classify_slots(plant, facts, capacity, (slot28,), recheck)[0].state == SlotState.CURRENT
+    assert [list(rows.all().values()) for rows in (live_day, told, issues)] == before
     assert not assess_plant_calls(plant, recheck).due
+    # The other days take the fee of their time, and the estimates that read them are made anew.
+    assert stops(plant, -7) == [(10, 14)]
+    assert classify_slots(plant, facts, capacity, (slot28,), recheck)[0].state == SlotState.STALE
 
-    # Advancing into 2027 learns 350 TL from Jan 1 while keeping every pre-2027 row untouched.
+    # What the plant does in 2027 teaches a limit of 350 TL and moves no day of 2026.
+    of_2026 = IncidentRevision.objects.filter(incident__starts_at__lt=NEW_YEAR).order_by("pk")
+    entered = list(of_2026.values())
     jan4 = NEW_YEAR + 3 * DAY + 4 * HOUR
     clock(jan4)
     for day in (0, 1, 2):
@@ -644,20 +647,8 @@ def test_days_before_2027_keep_their_stops_and_forecasts_row_for_row(
     upload(system, plant, [meter(FIRST, "0", hour) for hour in (*CHEAP, 14)])
     price_stop_past._settled.clear()
     enter_past_price_stops(jan4)
-    assert (
-        list(PlantIncident.objects.filter(starts_at__lt=NEW_YEAR).order_by("pk").values())
-        == incidents_before
-    )
-    assert (
-        list(
-            IncidentRevision.objects.filter(incident__starts_at__lt=NEW_YEAR)
-            .order_by("pk")
-            .values()
-        )
-        == revisions_before
-    )
-    assert list(MethodIssue.objects.order_by("pk").values()) == issues_before
-    assert classify_slots(plant, facts, capacity, (slot28,), jan4)[0].state == SlotState.CURRENT
+    assert list(of_2026.all().values()) == entered
+    assert list(issues.all().values()) == before[2]
     assert stops(plant, 2) == [(10, 15)]
     jan3_rev = IncidentRevision.objects.filter(
         incident__plant=plant, incident__starts_at__gte=NEW_YEAR + 2 * DAY

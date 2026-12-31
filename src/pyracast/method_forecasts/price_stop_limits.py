@@ -1,11 +1,8 @@
-"""On which days a plant would be called at a low price, whatever the prices of those days are.
-
-The forecasts ask for it, so nothing here may need the register of market rules."""
-
 from collections.abc import Collection, Mapping
 from datetime import date, datetime
 from math import isfinite
 
+from pyracast.market_rules.grid_fees import fee_at
 from pyracast.plants.models import Plant
 
 from .price_stop_inputs import (
@@ -15,8 +12,10 @@ from .price_stop_inputs import (
     StaleSiteError,
     inputs,
     is_market_paid,
+    learning_cap,
     prices,
     reading_groups,
+    with_past_fees,
 )
 from .price_stop_rule import (
     LAG,
@@ -44,8 +43,17 @@ def term_on(data: Inputs, day: date) -> Payment | None:
 def decision_on(
     day: date, data: Inputs, term: Payment, evidence: Evidence, mode: Mode, bounds: Bounds | None
 ) -> Decision:
-    starts = day >= STARTS_ON and is_market_paid(term)
-    decision = decide(evidence, term.pay, mode, bounds, starts=starts)
+    fees = data.register.fees(day)
+    starts = (day >= STARTS_ON or bool(fees)) and is_market_paid(term)
+    decision = decide(
+        evidence,
+        term.pay,
+        mode,
+        bounds,
+        starts=starts,
+        fee=fee_at(fees, term.grid_level),
+        cap=learning_cap(fees),
+    )
     ac = data.ac(day)
     if decision.limit is not None and (not ac or not isfinite(ac) or ac <= 0):
         return Decision(None, "no panel-only capacity")
@@ -85,6 +93,7 @@ def days_with_limit(plant: Plant, days: Collection[date], *, as_of: datetime) ->
     terms = {day: term for day in days if (term := term_on(data, day)) and is_market_paid(term)}
     if not terms:
         return frozenset()
+    data = with_past_fees(plant, data, terms, as_of)
     _, learned = learned_before(data, terms, as_of, DEFAULT)
     return frozenset(
         day

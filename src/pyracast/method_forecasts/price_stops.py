@@ -8,7 +8,7 @@ from django.db import connection
 
 from pyracast.db import read_snapshot
 from pyracast.epias import TIMEZONE
-from pyracast.market_rules.register import Entry, history, on_day, timeline
+from pyracast.market_rules.register import Entry, on_day, timeline
 from pyracast.plants.models import Plant
 from pyracast.solar import daylight_window
 
@@ -25,6 +25,7 @@ from .price_stop_inputs import (
     prices,
     prices_before_filing,
     reading_groups,
+    with_past_fees,
 )
 from .price_stop_limits import DEFAULT, decision_on, learned_before, term_on
 from .price_stop_rule import (
@@ -78,9 +79,9 @@ def _bounds(lines: dict[str, list[Entry]], day: date) -> Bounds | None:
     return (a, b) if isinstance(a, Decimal) and isinstance(b, Decimal) and a < b else None
 
 
-def _lawful(ptf: Mapping[date, Prices], as_of: datetime) -> dict[date, Prices]:
+def _lawful(ptf: Mapping[date, Prices], entries: list[Entry]) -> dict[date, Prices]:
     """No price of a day on which one lies outside what the market rules allow."""
-    lines = timeline([entry for entry in history() if entry.decision.recorded_at <= as_of])
+    lines = timeline(entries)
     found = {}
     for day, known in ptf.items():
         bounds = _bounds(lines, day)
@@ -140,7 +141,7 @@ def _calls(
     data: Inputs, terms: Mapping[date, Payment], as_of: datetime, mode: Mode
 ) -> dict[date, Call]:
     known, learned = learned_before(data, terms, as_of, mode)
-    ptf = _lawful({day: known[day] for day in terms}, as_of)
+    ptf = _lawful({day: known[day] for day in terms}, data.register.entries)
     return {
         day: _call(data, terms[day], evidence, day, ptf[day], as_of, mode)
         for day, evidence in learned.items()
@@ -166,7 +167,7 @@ def _snapshot() -> Iterator[None]:
 def price_stop_calls(
     plant: Plant, days: Collection[date], *, as_of: datetime, mode: Mode = DEFAULT
 ) -> dict[date, Call]:
-    """The learned limit and the called hours of each day, as the records of `as_of` tell them.
+    """The limit and the called hours of each day, as the records of `as_of` tell them.
 
     What the plant did counts through two days before each day. A day before the present meter,
     basis and location has no answer.
@@ -198,10 +199,12 @@ def past_price_stops(plant: Plant, last: date, *, as_of: datetime) -> PastStops:
         seen: dict[date, Call] = {}
         if not terms:
             return PastStops(told, seen, data.terms)
+        data = with_past_fees(plant, data, terms, as_of)
         begun = min(term.start for term in terms.values())
         ptf = prices(begun, set(terms), as_of)
-        final = _lawful({day: ptf[day] for day in terms}, as_of)
-        in_time = _lawful(prices_before_filing({day: ptf[day] for day in terms}), as_of)
+        entries = data.register.entries
+        final = _lawful({day: ptf[day] for day in terms}, entries)
+        in_time = _lawful(prices_before_filing({day: ptf[day] for day in terms}), entries)
         dates = {date for day in terms for date in (day - LAG, day)}
         for group, readings in reading_groups(data, ptf, begun, dates, as_of):
             rows = list(readings)

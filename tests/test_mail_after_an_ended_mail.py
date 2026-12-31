@@ -123,20 +123,25 @@ def test_the_systems_stop_at_low_prices_follows_the_regular_email_in_one_update(
     publish_forecast(m, SLOT - HOUR)
     assert day(m, "09:00", "14:00") == ["09:00"]
     assert "550.00 MWh" in str(mail.outbox[-1].body)
-    assert "low prices" not in str(mail.outbox[-1].body)
+    assert "expected to stand" not in str(mail.outbox[-1].body)
     call_stop(m, "14:05", (9, 12), (13, 18))
 
     assert day(m, "14:05", "15:29") == ["14:20"]
 
     body = str(mail.outbox[-1].body)
     assert "150.00 MWh" in body
-    assert "Includes the stop at low prices.\nWithout an outage: 550.00 MWh" in body
+    assert (
+        "The plant is expected to stand in the low-price hours; the forecast is zero then.\n"
+        "Without an outage: 550.00 MWh"
+    ) in body
     assert "planned full outage" not in body
     notes = [row[0].value for row in attached_sheet(mail.outbox[-1]).iter_rows()]
-    assert "The Forecast column includes the stop at low prices." in notes
+    assert any(
+        str(note).startswith("The Forecast column is zero in the low-price hours") for note in notes
+    )
     call_stop(m, "14:30")
     assert day(m, "14:30", "15:29") == ["14:45"]
-    assert "low prices" not in str(mail.outbox[-1].body)
+    assert "expected to stand" not in str(mail.outbox[-1].body)
 
 
 def test_a_stop_after_a_small_update_reaches_the_plant_before_the_same_gate(

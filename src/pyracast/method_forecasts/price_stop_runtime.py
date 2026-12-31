@@ -2,10 +2,11 @@ import logging
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import date, datetime, timedelta
+from decimal import Decimal
 from functools import partial
 
 from django.db import transaction
-from django.db.models import Exists, Max, OuterRef, QuerySet, Subquery
+from django.db.models import Exists, Max, Min, OuterRef, QuerySet, Subquery
 from django.utils import timezone
 
 from pyracast.background.claims import claim_unless_contended
@@ -29,8 +30,16 @@ from pyracast.plants.regime import (
 )
 from pyracast.regions.delivery import delivery_on_at
 
-from .price_stop_inputs import DAY, StaleSiteError, is_market_paid, midnight, prices
-from .price_stop_rule import RULE_VERSION, highest_limit
+from .price_stop_inputs import (
+    DAY,
+    Register,
+    StaleSiteError,
+    is_market_paid,
+    learning_cap,
+    midnight,
+    prices,
+)
+from .price_stop_rule import HIGHEST_LIMIT, RULE_VERSION
 from .price_stops import Call, price_stop_calls
 from .runtime import lock_plant_for_forecast
 
@@ -202,13 +211,23 @@ def _newest_price(day: date) -> int | None:
         starts_at__gte=midnight(day),
         starts_at__lt=midnight(day + DAY),
     )
-    newest: int | None = rows.aggregate(newest=Max("pk"))["newest"]
+    found = rows.aggregate(newest=Max("pk"), lowest=Min("price"))
+    newest: int | None = found["newest"]
     if newest is None:
         return None
-    # Valid only while every automatic call is bounded by `highest_limit(day)`.
-    if rows.filter(price__lte=highest_limit(day)).exists() or _standing(day).exists():
+    if (
+        found["lowest"] <= HIGHEST_LIMIT
+        or _standing(day).exists()
+        or found["lowest"] <= _highest_call(day)
+    ):
         return newest
     return None
+
+
+def _highest_call(day: date) -> Decimal:
+    """The price in TL/MWh above which the system calls no plant on a day."""
+    fees = Register(timezone.now()).fees(day)
+    return max([learning_cap(fees), *fees.values()])
 
 
 def _facts(day: date, newest_price: int, plant_id: int | None = None) -> dict[int, _Facts]:

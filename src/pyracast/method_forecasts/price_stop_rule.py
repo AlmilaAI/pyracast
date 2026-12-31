@@ -1,3 +1,9 @@
+"""When a plant paid by the market should stand. The zeros are a business decision, not a guess at
+output: below its grid fee every MWh fed in loses money, so the firm earns most by standing. From
+2027 on no run ends the call below a fee on record, and a smaller forecast error is no reason to
+drop it; running ends only a limit above the fee, or one of a day without a fee on record.
+Plants under fixed pay are never called."""
+
 from collections import Counter, deque
 from collections.abc import Iterable
 from dataclasses import dataclass
@@ -9,21 +15,19 @@ from math import isfinite
 # Kept with every stop the rule expects; any change of the rule changes this name.
 RULE_VERSION = "price-stops-3"
 LAG = timedelta(days=2)
-# TL/MWh. Up to it a plant paid by the market is expected to stand before its own hours tell.
+# TL/MWh. Up to it a plant paid by the market is expected to stand before its own hours tell,
+# where no grid fee is known.
 STARTING_LIMIT = Decimal(100)
-# Days before it keep the stops that the learned limit alone gave them.
+# Live forecasts of the days before it knew the learned limit alone.
 STARTS_ON = date(2027, 1, 1)
-# TL/MWh. Readings above this cap are ignored, so no learned limit exceeds it
-# (grid fees rise to 273.62 TL/MWh on 1 January 2027).
-_PRIOR_HIGHEST_LIMIT = Decimal(300)
-_HIGHEST_LIMIT_FROM = date(2027, 1, 1)
-_HIGHEST_LIMIT = Decimal(400)
+# TL/MWh. The lowest cap for learning.
+HIGHEST_LIMIT = Decimal(300)
 RAN = "ran on last cheap date"
 
 
-def highest_limit(day: date) -> Decimal:
-    """The highest price, in TL/MWh, from which a limit is learned on readings of `day`."""
-    return _HIGHEST_LIMIT if day >= _HIGHEST_LIMIT_FROM else _PRIOR_HIGHEST_LIMIT
+def highest_limit(transmission_fee: Decimal | None) -> Decimal:
+    """The highest price, in TL/MWh, of the hours that teach a limit, by the fee known then."""
+    return max(HIGHEST_LIMIT, Decimal("1.5") * (transmission_fee or 0))
 
 
 class Basis(StrEnum):
@@ -31,6 +35,7 @@ class Basis(StrEnum):
 
     LEARNED = "learned limit"
     STARTING = "starting limit"
+    FEE = "grid fee"
 
 
 class Pay(StrEnum):
@@ -68,6 +73,8 @@ class Reading:
     mwh: float
     ac_mw: float
     sun: float
+    # The highest price that teaches on this day.
+    cap: Decimal = HIGHEST_LIMIT
 
     @property
     def stood(self) -> bool:
@@ -139,7 +146,7 @@ class History:
         if self._first is None and row.mwh > 0:
             self._first = row.day
         self._latest = row.day
-        if not row.sun > 10 or row.price is None or not 0 <= row.price <= highest_limit(row.day):
+        if not row.sun > 10 or row.price is None or not 0 <= row.price <= row.cap:
             return
         sample = Sample(row.day, row.price, row.stood)
         # An hour that ran speaks against the starting limit from the first day on.
@@ -205,19 +212,33 @@ class Decision:
 
 
 def decide(
-    evidence: Evidence, pay: Pay, mode: Mode, bounds: Bounds | None, *, starts: bool = False
+    evidence: Evidence,
+    pay: Pay,
+    mode: Mode,
+    bounds: Bounds | None,
+    *,
+    starts: bool = False,
+    fee: Decimal | None = None,
+    cap: Decimal = HIGHEST_LIMIT,
 ) -> Decision:
-    """The learned limit; without one, for a plant that `starts`, the starting limit unless it ran
+    """The learned limit, at most the day's `cap`. For a plant that `starts` at least the grid fee,
+    whatever it did; where none is known and nothing is learned, the starting limit unless it ran
     on its last day with such a price."""
-    learned = _learned(evidence, pay, mode, bounds)
-    if not starts or not isinstance(mode, Auto) or learned.limit is not None:
+    learned = _learned(evidence, pay, mode, bounds, cap)
+    if not starts or not isinstance(mode, Auto):
+        return learned
+    if fee is not None and (learned.limit is None or learned.limit < fee):
+        return Decision(fee, Basis.FEE)
+    if learned.limit is not None:
         return learned
     if 2 * evidence.start_stops < evidence.start_count:
         return Decision(None, RAN)
     return Decision(STARTING_LIMIT, Basis.STARTING)
 
 
-def _learned(evidence: Evidence, pay: Pay, mode: Mode, bounds: Bounds | None) -> Decision:
+def _learned(
+    evidence: Evidence, pay: Pay, mode: Mode, bounds: Bounds | None, cap: Decimal
+) -> Decision:
     if isinstance(mode, Off):
         return Decision(None, "off")
     if pay not in (Pay.MARKET, Pay.UNKNOWN):
@@ -249,7 +270,7 @@ def _learned(evidence: Evidence, pay: Pay, mode: Mode, bounds: Bounds | None) ->
         return Decision(None, "no improvement over running")
     if 2 * evidence.last_stops < evidence.last_count:
         return Decision(None, RAN)
-    return Decision(evidence.winner, Basis.LEARNED)
+    return Decision(min(evidence.winner, cap), Basis.LEARNED)
 
 
 def is_called(
@@ -257,5 +278,8 @@ def is_called(
 ) -> bool:
     """Whether the plant is expected to stand in an hour with this price and mid-hour sun."""
     if decision.limit is None or price > decision.limit:
+        return False
+    # At the fee itself running costs nothing.
+    if price == decision.limit and decision.reason == Basis.FEE:
         return False
     return daylight if isinstance(mode, Limit) else sun > 10

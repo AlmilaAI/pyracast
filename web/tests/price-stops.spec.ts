@@ -1,3 +1,4 @@
+import type { components } from "../src/lib/schema";
 import { accessibilityViolations } from "./support/accessibility";
 import { publishedForecast } from "./support/forecast-series";
 import {
@@ -20,6 +21,7 @@ const stop = (
     day: string,
     [first, last]: [number, number],
     [lowest_price, highest_price]: [number, number],
+    learned_limit: number | null = null,
 ): Outage => ({
     ...activeOutage,
     id,
@@ -30,16 +32,30 @@ const stop = (
     starts_at: `${day}T${String(first).padStart(2, "0")}:00:00+03:00`,
     ends_at: `${day}T${String(last).padStart(2, "0")}:00:00+03:00`,
     acknowledgement_status: "pending",
-    price_call: { lowest_price, highest_price },
+    price_call: { lowest_price, highest_price, learned_limit },
 });
 
 const stops = [
-    stop(72, "2026-11-11", [13, 18], [0, 139.99]),
+    stop(72, "2026-11-11", [13, 18], [0, 139.99], 350),
     stop(71, "2026-11-11", [9, 12], [0, 0]),
     stop(70, "2026-11-08", [11, 12], [20, 20]),
 ];
 
-async function serve(page: Page, results: Outage[], automatic?: boolean) {
+type PriceStops = NonNullable<
+    components["schemas"]["IncidentPage"]["price_stops"]
+>;
+const idle: PriceStops["runs"] = {
+    grid_fee: 223.43,
+    loss: null,
+    always_ran: false,
+};
+
+async function serve(
+    page: Page,
+    results: Outage[],
+    automatic?: boolean,
+    runs = idle,
+) {
     const data = { results, automatic, writes: [] as unknown[] };
     await page.route("**/plants/21/outages/**", (route) => {
         const request = route.request();
@@ -52,7 +68,12 @@ async function serve(page: Page, results: Outage[], automatic?: boolean) {
                     proposal_unavailable_reason: "admin_edits_directly",
                     ...(data.automatic === undefined
                         ? {}
-                        : { price_stops: { automatic: data.automatic } }),
+                        : {
+                              price_stops: {
+                                  automatic: data.automatic,
+                                  runs: data.automatic ? runs : null,
+                              },
+                          }),
                 }),
             });
         const body = request.postDataJSON() as { automatic?: boolean };
@@ -82,13 +103,17 @@ const texts = {
         section: "Outages",
         group: "Stops at low prices · 9 hours",
         later: "11 Nov 2026, 13:00–18:00",
-        prices: "PTF 0–139.99 TL/MWh · Automatic",
+        prices: "PTF 0–139.99 TL/MWh · Automatic · Limit 350 TL/MWh, from the plant's earlier stops",
         free: "PTF 0 TL/MWh · Automatic",
         cancel: "Cancel planned outage",
         cancelled: "1 cancelled",
         name: "Stop at low prices",
-        line: "Stop at low prices: tomorrow 09:00–12:00",
+        line: "Plant expected to stand at low prices: tomorrow 09:00–12:00",
         awaited: "PTF pending",
+        fee: "In sunny hours priced below the grid fee (223.43 TL/MWh), the plant is expected to stand.",
+        loss: "In the last 12 months it ran in 12 such hours: 34.50 MWh, a loss of 4,310 TL.",
+        doubt: "It never stood on the last 10 days with low prices. Does it really sell at the market price?",
+        sales: "Licence and sales",
         nextDay: "Stops for the next day",
         off: "Off",
         save: "Save",
@@ -97,13 +122,17 @@ const texts = {
         section: "Kesintiler",
         group: "Düşük fiyatta duruş · 9 saat",
         later: "11 Kas 2026 13:00–18:00",
-        prices: "PTF 0–139,99 TL/MWh · Otomatik",
+        prices: "PTF 0–139,99 TL/MWh · Otomatik · Sınır 350 TL/MWh, santralin önceki duruşlarından",
         free: "PTF 0 TL/MWh · Otomatik",
         cancel: "Planlı kesintiyi iptal et",
         cancelled: "1 iptal edilen kayıt",
         name: "Düşük fiyatta duruş",
-        line: "Düşük fiyatta duruş: yarın 09:00–12:00",
+        line: "Düşük fiyatta santralin durması bekleniyor: yarın 09:00–12:00",
         awaited: "PTF bekleniyor",
+        fee: "Güneşli saatlerde fiyat şebeke bedelinin (223,43 TL/MWh) altındaysa santralin durması beklenir.",
+        loss: "Son 12 ayda böyle 12 saatte çalıştı: 34,50 MWh, 4.310 TL kayıp.",
+        doubt: "Düşük fiyatlı son 10 günde hiç durmadı. Elektriğini gerçekten piyasa fiyatından mı satıyor?",
+        sales: "Lisans ve satış",
         nextDay: "Ertesi günün duruşları",
         off: "Kapalı",
         save: "Kaydet",
@@ -185,6 +214,26 @@ for (const language of ["en", "tr"] as const) {
         );
     });
 
+    test(`a plant that runs below the grid fee reads what it cost and is asked about its pay (${language})`, async ({
+        page,
+    }) => {
+        await page.setViewportSize({ width: 390, height: 844 });
+        await signIn(page, { language, role: "viewer" });
+        await serve(page, stops, true, {
+            grid_fee: 223.43,
+            loss: { hours: 12, mwh: 34.5, tl: 4310 },
+            always_ran: true,
+        });
+        await openPlant(page, text.section);
+        await page.getByText(text.group, { exact: true }).click();
+        for (const line of [text.fee, text.loss])
+            await expect(page.getByText(line, { exact: true })).toBeVisible();
+        const question = page.getByText(text.doubt);
+        expect(await accessibilityViolations(page)).toEqual([]);
+        await question.getByRole("link", { name: text.sales }).click();
+        await expect(page).toHaveURL(/\/settings\/\?view=sales$/);
+    });
+
     test(`one switch ends the stops of a plant (${language})`, async ({
         page,
     }) => {
@@ -194,12 +243,17 @@ for (const language of ["en", "tr"] as const) {
         await page.getByText(text.group, { exact: true }).click();
         const choice = page.getByLabel(text.nextDay, { exact: true });
         await expect(choice).toHaveValue("automatic");
+        await expect(page.getByText(text.fee, { exact: true })).toBeVisible();
+        await expect(page.getByText(text.sales, { exact: true })).toHaveCount(
+            0,
+        );
         await choice.selectOption({ label: text.off });
         await page
             .getByRole("button", { name: text.save, exact: true })
             .click();
         await expect(page.getByRole("article")).toHaveCount(1);
         await expect(choice).toHaveValue("off");
+        await expect(page.getByText(text.fee, { exact: true })).toHaveCount(0);
         expect(data.writes).toEqual([
             {
                 method: "PUT",
