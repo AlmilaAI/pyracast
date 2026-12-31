@@ -278,7 +278,8 @@ def held_items(point: Point, items: Collection[HistoryItem]) -> frozenset[Histor
 def held_steps(
     point: Point, items: Collection[HistoryItem]
 ) -> dict[tuple[Model, datetime], HeldSteps]:
-    """The steps around the point of each run that is held. A damaged copy counts as none."""
+    """The steps around the point of each run that is held. A damaged copy counts as none and is
+    read again."""
     named = _named(point, items)
     rows = CountryRun.objects.filter(
         content__isnull=False, starts_at__in={run.starts_at for run in named}
@@ -290,13 +291,19 @@ def held_steps(
             continue
         content = bytes(row.content or b"")
         try:
-            intact = digest(content) == row.sha256
-        except zlib.error:
-            intact = False
-        if not intact:
+            if digest(content) != row.sha256:
+                raise ValuesError("Stored values are not those that were read.")
+            steps[named[run].model, run.starts_at] = steps_around(
+                run.source, Road(row.road), content, point.latitude, point.longitude
+            )
+        except zlib.error, ValuesError:
             logger.error("country_run_damaged id=%s", row.pk)
-            continue
-        steps[named[run].model, run.starts_at] = steps_around(
-            run.source, Road(row.road), content, point.latitude, point.longitude
-        )
+            _give_up(row)
     return steps
+
+
+def _give_up(damaged: CountryRun) -> None:
+    # Unless another reader did so and the run was read again meanwhile.
+    CountryRun.objects.filter(pk=damaged.pk, read_at=damaged.read_at, content__isnull=False).update(
+        content=None, sha256="", road="", failures=0, next_ask_at=timezone.now()
+    )

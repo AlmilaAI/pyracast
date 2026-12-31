@@ -41,6 +41,7 @@ from pyracast.weather_centres.country_runs import (
     dispatch_country_run,
     held_items,
     held_steps,
+    older_runs,
     wanted_runs,
 )
 from pyracast.weather_centres.models import CentreRun, CentreRunState, CountryRun, WeatherNextBox
@@ -682,17 +683,54 @@ def test_runs_of_the_copy_serve_the_points_of_the_country() -> None:
     assert not held_steps(PLACE, other[2:])
 
 
-@pytest.mark.django_db
+@pytest.mark.django_db(transaction=True)
 @pytest.mark.parametrize(
-    "damage", [b"no zlib", country_numbers(IFS, 1)], ids=["unreadable", "other"]
+    ("damage", "said"),
+    [(b"no zlib", None), (country_numbers(IFS, 1), None), (packed(np.zeros((2, 2)), 1),) * 2],
+    ids=["unreadable", "other", "shape"],
 )
-def test_a_damaged_copy_counts_as_none(
-    damage: bytes, pyracast_logs: pytest.LogCaptureFixture
+def test_a_damaged_copy_counts_as_none_and_is_read_again(
+    damage: bytes,
+    said: bytes | None,
+    centre: Centre,
+    at: Callable[[datetime], None],
+    pyracast_logs: pytest.LogCaptureFixture,
+) -> None:
+    run = wanted_runs(NOW)[0]
+    item = _item(Model.ECMWF_IFS025, run.starts_at)
+    row = keep_country_run(run, light=200)
+    declared = digest(said) if said else row.sha256
+    CountryRun.objects.filter(pk=row.pk).update(content=damage, sha256=declared)
+    counted = older_runs(NOW).held
+
+    assert held_steps(PLACE, [item]) == {}
+
+    assert f"country_run_damaged id={row.pk}" in pyracast_logs.text
+    assert not held_items(PLACE, [item])
+    assert older_runs(NOW).held == counted - 1
+    assert _sent() == [run]
+    centre.answers = {Road.GOOGLE: _answer(run, light=300)}
+    _deliver(run.job)
+    (steps,) = held_steps(PLACE, [item]).values()
+    assert steps.steps["shortwave_radiation"][0][0][1] == 300
+
+
+@pytest.mark.django_db(transaction=True)
+def test_a_copy_that_was_read_again_meanwhile_is_not_given_up(
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     row = keep_country_run(IFS)
-    CountryRun.objects.filter(pk=row.pk).update(content=damage)
-    assert held_steps(PLACE, [_item(Model.ECMWF_IFS025, JUNE)]) == {}
-    assert f"country_run_damaged id={row.pk}" in pyracast_logs.text
+    whole = bytes(row.content or b"")
+    CountryRun.objects.filter(pk=row.pk).update(content=b"no zlib")
+
+    def healed_elsewhere(_: bytes) -> str:
+        CountryRun.objects.filter(pk=row.pk).update(content=whole, read_at=NOW)
+        return ""
+
+    monkeypatch.setattr(country_runs, "digest", healed_elsewhere)
+    item = _item(Model.ECMWF_IFS025, JUNE)
+    assert held_steps(PLACE, [item]) == {}
+    assert held_items(PLACE, [item]) == {item}
 
 
 def test_weather_may_name_the_hosts_of_the_centres_files() -> None:

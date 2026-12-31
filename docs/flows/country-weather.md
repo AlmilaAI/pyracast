@@ -36,11 +36,11 @@ its first live one.
 
 ## Must hold
 
-- A held run is never replaced. A row's digest is checked at each reading; a damaged row counts
-  as missing and is logged as `country_run_damaged`.
+- A held run is never replaced. A row's digest is checked at each reading; a damaged row is
+  logged as `country_run_damaged`, counts as missing and is read again.
 - Light outside the bounds of [weather-centres](weather-centres.md) anywhere in the country
   refuses the whole run. What lies within one packing step of ECMWF's coarse sums is rounding
-  and is kept as it is.
+  and is kept.
 - ECMWF's open files have no clouds.
 - Values equal those of the public store: same cells, same formulas, same rounding.
 - The archive was written in one go in August 2026: its rows carry the run's usual arrival, which
