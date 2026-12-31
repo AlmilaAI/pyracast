@@ -55,12 +55,14 @@ from pyracast.weather_centres.reading.weathernext_files import BOX_SHAPE, WRITTE
 from pyracast.weather_centres.reads import (
     held_since,
     newest_arrived_runs,
+    runs_by_day,
     watched_source_states,
 )
 from pyracast.weather_centres.runs import (
     Road,
     Run,
     Source,
+    bid_run,
     cloud_run,
     ensemble_run,
     icon_run,
@@ -441,6 +443,48 @@ def test_a_cell_that_an_archived_box_lacks_stays_missing_and_nothing_is_download
     deliver(cloud_run(dawn.day))
     deliver(cloud_run(before.day))
     assert point_history.missing_history_points(now, {A}) == set()
+
+
+def test_the_rest_of_the_archive_is_cut_once_it_is_whole_and_has_its_own_switch(
+    store: Store, monkeypatch: pytest.MonkeyPatch, settings: LazySettings
+) -> None:
+    approve(A)
+    dawn, now = _archive_of_two_days(monkeypatch)
+    before, earlier = dawn.day - ONE_DAY, dawn.day - 2 * ONE_DAY
+    for module in (point_history, collection):
+        monkeypatch.setattr(module, "HISTORY_DAYS", 3)
+    first = weathernext_runs(earlier)[0]
+    monkeypatch.setattr(archive, "FIRST_WEATHERNEXT_FILE", first.starts_at)
+    rest = {first, *(bid_run(day) for day in (earlier, before, dawn.day))}
+    assert set(archive.rest_of_the_archive(now)) == rest
+    written, last = datetime(2026, 8, 27, 20, tzinfo=UTC), bid_run(earlier)
+    for run in {dawn, weathernext_runs(before)[0], *rest} - {last}:
+        _kept_box(run, written)
+
+    settings.PYRACAST_WEATHERNEXT_PAST = "all"
+    assert not _due(now) & rest
+    _kept_box(last, written)
+    settings.PYRACAST_WEATHERNEXT_PAST = "read"
+    assert not _due(now) & rest
+    settings.PYRACAST_WEATHERNEXT_PAST = "all"
+    assert _due(now) & rest == rest
+    for run in _due(now):
+        if run.source in (Source.WEATHERNEXT, Source.CLOUD_LAYERS) and run.day <= dawn.day:
+            deliver(run)
+    assert not {run for run in store.asked if run.source == Source.WEATHERNEXT}
+    assert not _due(now) & rest
+    assert point_history.missing_history_points(now, {A}) == set()
+
+    # A market decision of the day before reads it, and what is learnt the run of the morning.
+    closing = datetime(2026, 8, 27, 9, 30, tzinfo=UTC)
+    chosen = runs_by_day(
+        Source.WEATHERNEXT, earlier, dawn.day, now, published_before=closing, place=Point(*A)
+    )
+    assert {day: run.starts_at for day, run in chosen.items()} == {
+        dawn.day: bid_run(dawn.day).starts_at,
+        before: weathernext_runs(before)[0].starts_at,
+        earlier: first.starts_at,
+    }
 
 
 def test_a_damaged_box_is_downloaded_again_and_buys_nothing(

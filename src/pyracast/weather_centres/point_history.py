@@ -12,7 +12,7 @@ from django.db.models.fields.json import KeyTextTransform
 
 from pyracast.update_clock import morning_of
 
-from .archive import days_beyond_a_year, first_weathernext_day
+from .archive import days_beyond_a_year, first_weathernext_day, rest_to_cut
 from .damaged_runs import EMPTIED
 from .models import CentreRun
 from .reading.weathernext_files import box_cell
@@ -145,9 +145,16 @@ def past_work(
         )
     if not points:
         return
+    rest = rest_to_cut(now)
     for back in range(HISTORY_DAYS + days_beyond_a_year(now)):
         yield from work_on_day(
-            today - back * DAY, points, inside, held, boxes=boxes, first_weathernext=first
+            today - back * DAY,
+            points,
+            inside,
+            held,
+            boxes=boxes,
+            first_weathernext=first,
+            rest=rest,
         )
 
 
@@ -162,6 +169,7 @@ def work_on_day(
     clouds: bool = True,
     live: Collection[WeatherPoint] = (),
     refused: Mapping[datetime, frozenset[WeatherPoint]] | None = None,
+    rest: Collection[Run] = (),
 ) -> Iterator[tuple[Run, set[WeatherPoint]]]:
     empty = Coverage()
     if clouds:
@@ -170,13 +178,19 @@ def work_on_day(
         if not cover.archive_gap and (missing := points - cover.points - cover.gaps):
             yield run, missing
 
+    # The archive is only cut from its boxes. A cell that one lacks stays missing.
+    for run in (bid_run(day), weathernext_runs(day)[0]):
+        cover = held.get(run, empty)
+        uncovered = inside - cover.points - cover.gaps
+        if run in rest and uncovered and not cover.archive_gap:
+            yield run, uncovered
+
     archive = boxes if inside else None
     if day < first_weathernext or not (inside or live):
         return
     dawn, evening = weathernext_runs(day)
     early, reserve = held.get(dawn, empty), held.get(evening, empty)
     if day < FIRST_WEATHERNEXT_DAY:
-        # The archive is only cut from its boxes. A cell that one lacks stays missing.
         if not early.archive_gap and (uncovered := inside - early.points - early.gaps):
             yield dawn, uncovered
         return

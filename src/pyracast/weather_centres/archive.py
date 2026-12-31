@@ -11,10 +11,13 @@ from .models import WeatherNextBox
 from .runs import (
     DAY,
     FIRST_ARCHIVED_DAY,
+    FIRST_BID_DAY,
     FIRST_WEATHERNEXT_DAY,
+    FIRST_WEATHERNEXT_FILE,
     HISTORY_DAYS,
     WEATHERNEXT_LIVE_FROM,
     Run,
+    bid_run,
     weathernext_runs,
 )
 
@@ -34,8 +37,11 @@ def archived_runs(now: datetime) -> list[Run]:
 
 
 def missing_archived_runs(now: datetime, *, boxes: Collection[datetime] | None = None) -> list[Run]:
-    """Those without a box; `boxes` are the starts of the ones that are held, where known."""
-    runs = archived_runs(now)
+    return _without_a_box(archived_runs(now), boxes)
+
+
+def _without_a_box(runs: list[Run], boxes: Collection[datetime] | None = None) -> list[Run]:
+    """`boxes` are the starts of the ones that are held, where known."""
     if boxes is None:
         boxes = set(
             WeatherNextBox.objects.filter(
@@ -43,6 +49,30 @@ def missing_archived_runs(now: datetime, *, boxes: Collection[datetime] | None =
             ).values_list("starts_at", flat=True)
         )
     return [run for run in runs if run.starts_at not in boxes]
+
+
+def rest_of_the_archive(now: datetime) -> list[Run]:
+    """What the first past days need beside it, newest first: the runs of 00 UTC for the decisions
+    of the market, and the dawn runs of the months before it, from which they learn."""
+    last = min(FIRST_BID_DAY - DAY, now.astimezone(UTC).date())
+    days = (last - back * DAY for back in range((last - FIRST_WEATHERNEXT_FILE.date()).days))
+    return [
+        run
+        for day in days
+        for run in (bid_run(day), *([weathernext_runs(day)[0]] if day < FIRST_ARCHIVED_DAY else ()))
+        if run.starts_at >= FIRST_WEATHERNEXT_FILE
+    ]
+
+
+def missing_from_the_rest(now: datetime) -> list[Run]:
+    return _without_a_box(rest_of_the_archive(now))
+
+
+def rest_to_cut(now: datetime) -> frozenset[Run]:
+    """The rest, once its own value of the switch is set and it is whole."""
+    if settings.PYRACAST_WEATHERNEXT_PAST != "all" or missing_from_the_rest(now):
+        return frozenset()
+    return frozenset(rest_of_the_archive(now))
 
 
 def first_weathernext_day(now: datetime, *, boxes: Collection[datetime] | None = None) -> date:

@@ -41,7 +41,7 @@ HOSTILE_ENVIRONMENT = {
     "PYRACAST_CUTOFF_LOCAL": "03:00",
     "PYRACAST_FITS_PAST": "renew",
     "PYRACAST_PRICE_STOP_PAST": "all",
-    "PYRACAST_WEATHERNEXT_PAST": "read",
+    "PYRACAST_WEATHERNEXT_PAST": "all",
     "PYRACAST_TRUST_PROXY": "1",
     "PYRACAST_HOSTS": "example.org",
     "PYRACAST_CSRF_ORIGINS": "https://example.org",

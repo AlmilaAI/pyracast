@@ -40,7 +40,7 @@ from pyracast.shared_correction.centre_version import CENTRE_VERSIONS
 from pyracast.stored_data import DamagedStoredDataError, log_fault
 from pyracast.weather_centres.point_history import missing_history_points
 from pyracast.weather_centres.reads import held_since
-from pyracast.weather_centres.runs import WEATHERNEXT_LIVE_FROM, Source
+from pyracast.weather_centres.runs import FIRST_ARCHIVED_DAY, WEATHERNEXT_LIVE_FROM, Source
 
 from .assemble import canonical_json
 from .gate import horizons, slot_day
@@ -383,7 +383,12 @@ def _archived_run_came(
     came = {
         slot: at
         for slot, made_at in made.items()
-        if (at := max((at for day, at in held.items() if day <= slot.target_date), default=made_at))
+        if (
+            at := max(
+                (at for day, at in held.items() if FIRST_ARCHIVED_DAY <= day <= slot.target_date),
+                default=made_at,
+            )
+        )
         > made_at
     }
     # No day is renewed before the last run is in, or it would be more than once.

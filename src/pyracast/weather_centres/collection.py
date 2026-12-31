@@ -63,7 +63,7 @@ from pyracast.stored_data import DamagedStoredDataError, decoding
 from pyracast.update_clock import in_morning_protection, morning_of
 
 from . import point_history
-from .archive import days_beyond_a_year, first_weathernext_day
+from .archive import days_beyond_a_year, first_weathernext_day, rest_to_cut
 from .boxes import cut_box, cut_renewal
 from .damaged_runs import EMPTIED, filled_again
 from .models import CentreRun, CentreRunState, Gap, WeatherNextBox, WeatherNextRenewal
@@ -399,7 +399,9 @@ def _past(run: Run, now: datetime) -> bool:
             return now >= datetime.combine(run.day, time(), UTC)
         return now >= last_use(run)
     if run.source == Source.WEATHERNEXT:
-        return run != bid_run(run.day) and now >= last_use(run)
+        if run == bid_run(run.day):
+            return now >= datetime.combine(run.day, time(), UTC)
+        return now >= last_use(run)
     return run.day <= now.astimezone(UTC).date()
 
 
@@ -803,8 +805,9 @@ def _due_runs_with_mode(
         first = today - (days - 1) * DAY
     since = datetime.combine(first - 2 * DAY, time(), UTC)
     boxes, states = load_boxes_and_states(since, now, now.astimezone(TIMEZONE).date())
+    first_weathernext = first if rest_to_cut(now) else first_weathernext_day(now, boxes=boxes)
     on_record, point_rows, earlier = _load_centre_runs(
-        now, first, tomorrow, first_weathernext_day(now, boxes=boxes), states
+        now, first, tomorrow, first_weathernext, states
     )
     morning_held = on_record.get(morning_run(tomorrow), False)
     hosted_pairs = _hosted_query_pairs(
@@ -1170,9 +1173,12 @@ def _prepare_primary_work(
         points = sorted(demand.live) if run.source == Source.ICON else []
         return _PrimaryWork(points=points, part=0, past=past, box=None, gap=gap)
     first_weathernext = FIRST_WEATHERNEXT_DAY
+    rest: Collection[Run] = ()
+    if run.source == Source.WEATHERNEXT and past:
+        rest = rest_to_cut(now)
     if run.source == Source.WEATHERNEXT and run.day < FIRST_WEATHERNEXT_DAY:
         first_weathernext = first_weathernext_day(now)
-        if run.day < first_weathernext:
+        if run.day < first_weathernext and run not in rest:
             return None
     tomorrow = now.astimezone(UTC).date() + DAY
     live = demand.live if run.day == tomorrow else set()
@@ -1180,7 +1186,7 @@ def _prepare_primary_work(
         return None
     boxes = (
         WeatherNextBox.objects.defer("content").in_bulk(
-            [wanted.starts_at for wanted in weathernext_runs(run.day)] if past else [run.starts_at]
+            {run.starts_at, *(wanted.starts_at for wanted in weathernext_runs(run.day) if past)}
         )
         if run.source == Source.WEATHERNEXT
         else {}
@@ -1206,6 +1212,7 @@ def _prepare_primary_work(
                 live=live,
                 refused=refusals,
                 first_weathernext=first_weathernext,
+                rest=rest,
             )
         )
         if run not in work:

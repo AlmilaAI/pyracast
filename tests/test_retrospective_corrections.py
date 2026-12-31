@@ -74,20 +74,37 @@ def filled(site: Morning) -> None:
     site.now += HOUR
 
 
+def archived_run_arrives(site: Morning, day: date) -> None:
+    CentreRun.objects.filter(source=Source.WEATHERNEXT, day=day).delete()
+    place = Site(site.plant.region.latitude, site.plant.region.longitude, 0)
+    run = stored_run(place, weathernext_runs(day)[0], 0.5)
+    run.read_at = site.now
+    run.save()
+
+
+def test_a_run_from_before_the_archive_renews_no_day(
+    site: Morning, monkeypatch: pytest.MonkeyPatch, settings: LazySettings
+) -> None:
+    filled(site)
+    settings.PYRACAST_WEATHERNEXT_PAST = "all"
+    monkeypatch.setattr(
+        retrospective_freshness, "WEATHERNEXT_LIVE_FROM", datetime.combine(LAST, time(), UTC)
+    )
+    first = LAST - 10 * STEP
+    monkeypatch.setattr(retrospective_freshness, "FIRST_ARCHIVED_DAY", first)
+    archived_run_arrives(site, first - STEP)
+    plans_nothing(site)
+    archived_run_arrives(site, first)
+    assert planned_days(site) == QUALIFYING
+
+
 def test_an_archived_weathernext_run_renews_its_day_once_all_are_in(
     site: Morning, monkeypatch: pytest.MonkeyPatch, settings: LazySettings
 ) -> None:
     filled(site)
-    day, region = LAST - STEP, site.plant.region
+    day = LAST - STEP
     runs = CentreRun.objects.filter(source=Source.WEATHERNEXT)
-
-    def arrives(day: date) -> None:
-        runs.filter(day=day).delete()
-        run = stored_run(Site(region.latitude, region.longitude, 0), weathernext_runs(day)[0], 0.5)
-        run.read_at = site.now
-        run.save()
-
-    arrives(day)
+    archived_run_arrives(site, day)
     # A run of the live days changes no estimate, nor does the archive before the switch.
     settings.PYRACAST_WEATHERNEXT_PAST = "read"
     plans_nothing(site)
@@ -109,7 +126,7 @@ def test_an_archived_weathernext_run_renews_its_day_once_all_are_in(
     plans_nothing(site)
 
     # So does every day after a run that comes later, though it reads its own already.
-    arrives(day - 2 * STEP)
+    archived_run_arrives(site, day - 2 * STEP)
     renewed = [LAST, day, day - STEP]
     assert planned_days(site) == renewed
     assert deliver(site) == [(late, "replaced", "") for late in renewed]
