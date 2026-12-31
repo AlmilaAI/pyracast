@@ -1,14 +1,15 @@
 import logging
 import time
+from collections import deque
 from collections.abc import Callable, Iterator
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from functools import partial
 from typing import Literal
 from uuid import UUID
 
-from django.db import IntegrityError, OperationalError, transaction
+from django.db import DatabaseError, IntegrityError, OperationalError, transaction
 from django.utils import timezone
 from psycopg.errors import LockNotAvailable
 
@@ -65,10 +66,13 @@ from .weather_history_attempts import (
     weather_attempt_at,
 )
 from .weather_history_reservations import (
+    ArmedCall,
+    ArmedCalls,
     BusyItem,
     ReservationDecision,
     ReservedCall,
     arm_history,
+    arm_weather_calls,
     reserve_weather_call,
 )
 from .weather_history_spending import (
@@ -78,14 +82,16 @@ from .weather_history_spending import (
     BackgroundAllowance,
     background_allowance,
 )
+from .weather_history_state import weather_place_freed
+from .weather_lanes import Answer, Departure, WeatherLanes
 
 logger = logging.getLogger(__name__)
 
-# Both places are filled again only between two dispatcher cycles, so a turn outlasts a cycle.
+# Of a turn that asks one request after the other.
 SLICE_CALLS = 100
-# The free hosts count by the minute. The paid one has no such limit: it works on two requests at
-# once and lets others wait (open-meteo/open-meteo, docs/api-rate-limiting.md).
-PACE_SECONDS = 1.0
+# How soon a road without a place is asked again within a turn. The free service counts by the
+# minute, of which our share is about six requests a second.
+PLACE_WAIT_SECONDS = 1.0
 # A turn that sent nothing lets another point go first; the point that lacks least would otherwise
 # be chosen again at once.
 UNSENT_REST = timedelta(seconds=10)
@@ -317,6 +323,8 @@ def _finish_feed(
     if not owns(feed, lease.token, WeatherFeedStatus.COLLECTING, now()):
         transaction.set_rollback(True)
         return
+    if answered:
+        transaction.on_commit(partial(weather_place_freed.send, WeatherFeed))
     if lease.extension:
         _release_extension(feed)
         return
@@ -334,12 +342,17 @@ def _apply_response(
     item: HistoryItem,
     attempt: WeatherPurchaseAttempt,
     previous: DeliveryOutcome,
+    beside: ArmedCall | None = None,
 ) -> DeliveryOutcome | None:
+    """`beside` is a call that ran beside others, which the feed does not know as pending."""
     with _leased_feed(lease, now) as locked:
         if locked is None:
             return None
         feed, _ = locked
         sampled = now()
+        if beside:
+            feed.pending_attempt_token = beside.token
+            feed.pending_attempt_recheck = beside.recheck
         if feed.pending_attempt_token != attempt.token:
             return None
         trial = feed.pending_attempt_trial
@@ -501,20 +514,34 @@ def _read_from_store(
     return "fallback"
 
 
+def _unnamed_backoff(
+    lease: DeliveryLease,
+    error: OpenMeteoError,
+    outcome: DeliveryOutcome,
+    now: Callable[[], datetime],
+) -> datetime | None:
+    """How long a refusal for too many requests counts that does not say so itself."""
+    if error.status_code != 429 or error.retry_after_seconds is not None:
+        return None
+    failure = failed_attempt(
+        lease.extension_failures if lease.extension else lease.feed.failures,
+        reset=outcome is DeliveryOutcome.NEW_VERSION_STORED,
+    )
+    return failure.retry_at(now(), jitter_seconds=provider_retry.draw_jitter_seconds())
+
+
 def _run_slice(  # noqa: C901
     lease: DeliveryLease,
     access: Access,
     items: tuple[HistoryItem, ...],
     now: Callable[[], datetime],
     monotonic: Callable[[], float],
-    sleep: Callable[[float], None],
     deadline: float,
     *,
     open_endpoints: frozenset[Endpoint],
 ) -> None:
     point = Point(float(lease.feed.latitude), float(lease.feed.longitude))
     calls = 0
-    next_start = monotonic()
     outcome = DeliveryOutcome.NEUTRAL
     remaining: set[HistoryItem] | None = None
     busy = False
@@ -538,8 +565,6 @@ def _run_slice(  # noqa: C901
             if item_spec(item.kind).endpoint not in open_endpoints:
                 store_missed = True
                 continue
-        if (delay := next_start - monotonic()) > 0:
-            sleep(delay)
         reservation = reserve_weather_call(
             lease.feed.pk,
             lease.token,
@@ -581,16 +606,8 @@ def _run_slice(  # noqa: C901
             break
         except OpenMeteoError as error:
             response = error
-            if error.status_code == 429 and error.retry_after_seconds is None:
-                failure = failed_attempt(
-                    lease.extension_failures if lease.extension else lease.feed.failures,
-                    reset=outcome is DeliveryOutcome.NEW_VERSION_STORED,
-                )
-                backoff = failure.retry_at(
-                    now(), jitter_seconds=provider_retry.draw_jitter_seconds()
-                )
+            backoff = _unnamed_backoff(lease, error, outcome, now)
         calls += 1
-        next_start = monotonic() + (0 if access.road == Road.PAID else PACE_SECONDS)
         attempt = settle_acquisition_attempt(
             reservation.token, response, clock=now, backoff=backoff
         )
@@ -619,6 +636,273 @@ def _run_slice(  # noqa: C901
             _delivery_failed(lease, now, WeatherHistoryStop.PROCESSING_FAILED)
             return
     _finish_slice(lease, now, answered=calls > 0)
+
+
+def _runs_beside(lease: DeliveryLease, access: Access) -> bool:
+    """An earlier layer's days and a trial ask one request after the other, each recorded on the
+    feed before it is sent; so does the paid road, whose places are shared by several points."""
+    feed = lease.feed
+    return (
+        access.road == Road.FREE
+        and not lease.extension
+        and feed.next_trial_at is None
+        and feed.pending_attempt_token is None
+    )
+
+
+# Each of these gives the point back, with a stop or a next attempt; after any other it asks on.
+_ENDING = (
+    *UNANSWERED,
+    AttemptOutcome.UNSUPPORTED_REQUEST,
+    AttemptOutcome.ACCESS_REFUSED,
+    AttemptOutcome.AUTHENTICATION_FAILED,
+    AttemptOutcome.QUOTA_EXCEEDED,
+    AttemptOutcome.UNKNOWN_DENIAL,
+)
+
+
+def _lasts(attempt: WeatherPurchaseAttempt) -> int:
+    """A refused request stops its point and a refused access its road. Both outrank a failure
+    that passes, after which the refused request would be made again, also by the paid road."""
+    if attempt.outcome == AttemptOutcome.UNSUPPORTED_REQUEST:
+        return 2
+    return int(attempt.outcome not in UNANSWERED)
+
+
+class _SideBySideTurn:
+    """One point's turn on two lanes: runs of the public store, many by one reader, and beside them
+    calls of the free service within its published minute."""
+
+    def __init__(
+        self,
+        lease: DeliveryLease,
+        items: tuple[HistoryItem, ...],
+        access: Access,
+        now: Callable[[], datetime],
+        open_endpoints: frozenset[Endpoint],
+    ) -> None:
+        self._lease = lease
+        self._items = items
+        self._access = access
+        self._now = now
+        self._open = open_endpoints
+        self._point = Point(float(lease.feed.latitude), float(lease.feed.longitude))
+        stored = {item for item in items if _may_read_store(lease, access, item, now())}
+        self._waiting = {
+            Road.STORE: deque(item for item in items if item in stored),
+            Road.FREE: deque(item for item in items if item not in stored),
+        }
+        self._outcome = DeliveryOutcome.NEUTRAL
+        self._failed: tuple[ArmedCall, WeatherPurchaseAttempt] | None = None
+        # Whether the feed may hold a count of answers without weather, which weather clears.
+        self._misses = lease.feed.no_data_count > 0
+        self._arrived: deque[Answer] = deque()
+        # Requests at the wire that found no place on their road.
+        self._ready: list[Departure] = []
+        self._calls = 0
+        self._busy = self._store_missed = self._held_back = False
+        self._over = self._lost = False
+
+    def run(
+        self,
+        monotonic: Callable[[], float],
+        sleep: Callable[[float], None],
+        deadline: float,
+    ) -> None:
+        with WeatherLanes(self._access, self._point, self._now) as lanes:
+            try:
+                self._ask(lanes, lambda: monotonic() < deadline, sleep)
+            except Exception:
+                # What was asked for is still kept: it would be asked for again.
+                lanes.close()
+                while lanes.under_way:
+                    lanes.wait()
+                    self._arrived.extend(lanes.answers())
+                for answer in self._arrived:
+                    with suppress(DatabaseError):
+                        self._settle(answer)
+                if self._failed and _lasts(self._failed[1]):
+                    with suppress(DatabaseError):
+                        self._finish()
+                raise
+        self._finish()
+
+    def _ask(
+        self, lanes: WeatherLanes, within: Callable[[], bool], sleep: Callable[[float], None]
+    ) -> None:
+        while True:
+            for road, waiting in self._waiting.items():
+                # Runs of one reader keep the places of the next until all of them are stored.
+                if self._over or (road == Road.STORE and self._arrived):
+                    continue
+                places = min(lanes.places(road), len(waiting))
+                if items := tuple(waiting.popleft() for _ in range(places)):
+                    lanes.start(road, items)
+            waited = not self._arrived
+            if waited:
+                if not lanes.under_way:
+                    return
+                if len(self._ready) == lanes.under_way:
+                    sleep(PLACE_WAIT_SECONDS)
+                else:
+                    lanes.wait(PLACE_WAIT_SECONDS if self._ready else None)
+                # Those of the free service first: one may be a refusal, which stops the next call.
+                self._arrived.extend(
+                    sorted(lanes.answers(), key=lambda answer: answer.road == Road.STORE)
+                )
+            if self._arrived:
+                self._take(self._arrived[0])
+                self._arrived.popleft()
+            ready = lanes.departures()
+            if waited:
+                ready, self._ready = self._ready + ready, []
+            self._let_leave(ready, within)
+
+    def _let_leave(self, departures: list[Departure], within: Callable[[], bool]) -> None:
+        """Books the requests that stand at the wire. Those without a place stay there, and those
+        that get no call for another reason do not leave."""
+        calls: dict[HistoryItem, ArmedCall] = {}
+        full: set[HistoryItem] = set()
+        try:
+            for road in self._waiting:
+                items = [item for ready in departures if ready.road == road for item in ready.items]
+                if items:
+                    armed = self._book(road, items, within)
+                    calls |= {call.item: call for call in armed.calls}
+                    if armed.end == ReservationDecision.WAIT:
+                        full.update(items[armed.seen :])
+        finally:
+            for ready in departures:
+                if full.issuperset(ready.items):
+                    self._ready.append(ready)
+                    continue
+                self._waiting[ready.road].extendleft(
+                    item for item in reversed(ready.items) if item in full
+                )
+                ready.calls.set_result(tuple(calls[item] for item in ready.items if item in calls))
+
+    def _book(self, road: Road, items: list[HistoryItem], within: Callable[[], bool]) -> ArmedCalls:
+        if self._over or (road == Road.FREE and self._failed):
+            self._held_back = True
+            return ArmedCalls()
+        armed = arm_weather_calls(
+            self._lease.feed.pk,
+            self._lease.token,
+            items,
+            now=self._now,
+            road=road,
+            within_actor_time=within,
+        )
+        self._busy |= armed.busy
+        match armed.end:
+            case None | ReservationDecision.WAIT:
+                pass
+            case ReservationDecision.LOST:
+                self._over = self._lost = True
+            case ReservationDecision.CLOSED:
+                self._waiting[road].extendleft(reversed(items[armed.seen :]))
+                self._close(road)
+            case ReservationDecision.ENTRY_LIMIT:
+                self._lease.feed.entry_limit_reached = self._held_back = True
+                left = set(delivery_items(self._lease.feed, self._now()))
+                # The store charges no right of the point.
+                self._waiting[Road.FREE] = deque(
+                    item
+                    for item in (*items[armed.seen :], *self._waiting[Road.FREE])
+                    if item in left
+                )
+            case _:
+                self._over = self._held_back = True
+        return armed
+
+    def _close(self, road: Road) -> None:
+        closed = self._waiting[road]
+        self._waiting[road] = deque()
+        if road == Road.FREE:
+            self._open = frozenset()
+            self._held_back = True
+            return
+        for item in reversed(closed):
+            self._fall_back(item)
+
+    def _fall_back(self, item: HistoryItem) -> None:
+        if item_spec(item.kind).endpoint in self._open:
+            self._waiting[Road.FREE].appendleft(item)
+        else:
+            self._store_missed = True
+
+    def _settle(self, answer: Answer) -> WeatherPurchaseAttempt:
+        item, response = answer.call.item, answer.response
+        whole = (
+            item.run_time is not None
+            and isinstance(response, ModelSeries)
+            and complete_store_response(self._point, item, response)
+        )
+        backoff = None
+        if isinstance(response, OpenMeteoError):
+            if answer.road != Road.STORE:
+                backoff = _unnamed_backoff(self._lease, response, self._outcome, self._now)
+        elif answer.road == Road.STORE and not whole:
+            response = OpenMeteoError(NOT_READY, retryable=True)
+        attempt = settle_acquisition_attempt(
+            answer.call.token, response, clock=self._now, backoff=backoff
+        )
+        if whole and item.run_time and attempt.stored_run_id is not None:
+            record_hosted_arrival(item.model, item.run_time, self._now())
+        # One failure for the turn, counted when the other calls are back and the store is read.
+        if (
+            answer.road != Road.STORE
+            and attempt.outcome in _ENDING
+            and (self._failed is None or _lasts(attempt) > _lasts(self._failed[1]))
+        ):
+            self._failed = answer.call, attempt
+        return attempt
+
+    def _take(self, answer: Answer) -> None:
+        call, attempt = answer.call, self._settle(answer)
+        if answer.road == Road.STORE and attempt.stored_run_id is None:
+            self._fall_back(call.item)
+            return
+        self._calls += 1
+        if attempt.outcome in _ENDING:
+            self._close(Road.FREE)
+        elif not self._lost:
+            self._apply(call, attempt)
+
+    def _apply(self, call: ArmedCall, attempt: WeatherPurchaseAttempt) -> None:
+        if (
+            attempt.outcome == AttemptOutcome.STORED_USABLE
+            and not self._misses
+            and not call.recheck
+        ):
+            self._outcome = DeliveryOutcome.NEW_VERSION_STORED
+            return
+        accepted = _apply_response(
+            self._lease, self._now, call.item, attempt, self._outcome, beside=call
+        )
+        if accepted is None:
+            self._over = self._lost = True
+            return
+        self._misses = accepted is DeliveryOutcome.NEUTRAL
+        if self._outcome is not DeliveryOutcome.NEW_VERSION_STORED:
+            self._outcome = accepted
+
+    def _finish(self) -> None:
+        lease, now = self._lease, self._now
+        if self._lost:
+            return
+        if self._failed:
+            call, attempt = self._failed
+            _apply_response(lease, now, call.item, attempt, self._outcome, beside=call)
+            return
+        if not (self._calls or self._busy or self._held_back):
+            if self._store_missed:
+                _defer_store_only(lease, now)
+                return
+            if set(self._items).intersection(_items(lease, now())):
+                _delivery_failed(lease, now, WeatherHistoryStop.PROCESSING_FAILED)
+                return
+        _finish_slice(lease, now, answered=self._calls > 0)
 
 
 def _items(lease: DeliveryLease, now: datetime) -> tuple[HistoryItem, ...]:
@@ -671,13 +955,17 @@ def deliver_weather_feed(
         if access.mode != lease.feed.mode:
             _refuse_access(lease, now)
             return
+        by_road = access.by(road)
+        if _runs_beside(lease, by_road):
+            turn = _SideBySideTurn(lease, items, by_road, now, allowance.endpoints)
+            turn.run(monotonic, sleep, deadline)
+            return
         _run_slice(
             lease,
-            access.by(road),
+            by_road,
             items,
             now,
             monotonic,
-            sleep,
             deadline,
             open_endpoints=allowance.endpoints,
         )

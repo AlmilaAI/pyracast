@@ -934,13 +934,28 @@ def _live_is_shown(plant_id: int, known_by: datetime) -> Q:
 
 def days_shown_live(plant_id: int, days: Collection[date], known_by: datetime) -> frozenset[date]:
     """The past days for which nothing has to be calculated: what is shown of them is a live
-    forecast from the morning before."""
-    shown = _paid_issues(plant_id, known_by).filter(
-        _live_is_shown(plant_id, known_by),
-        origin=MethodIssueOrigin.LIVE,
-        target_date__in=days,
+    forecast from the morning before, or the later one that stood at the plan deadline."""
+    live = _paid_issues(plant_id, known_by).filter(
+        origin=MethodIssueOrigin.LIVE, target_date__in=days
     )
-    return frozenset(issued_the_morning_before(shown).values_list("target_date", flat=True))
+    of_the_morning_before = issued_the_morning_before(
+        live.filter(_live_is_shown(plant_id, known_by))
+    )
+    present = live.filter(~of_another_version(), ~reserve())
+    return frozenset(of_the_morning_before.values_list("target_date", flat=True)) | {
+        row.target_date
+        for row in present.only("target_date", "issued_at", "reference_at")
+        if any(rounds_before((row,), plan_submission_deadline(row.target_date)))
+    }
+
+
+def days_with_live_rounds(
+    plant_id: int, days: Collection[date], known_by: datetime
+) -> frozenset[date]:
+    """The past days of which readers see a live forecast, were it only for some of the hours."""
+    rounds = _eligible_issues(plant_id, known_by).filter(~reserve(), target_date__in=days)
+    shown = frozenset(rounds.values_list("target_date", flat=True))
+    return shown | days_shown_live(plant_id, days, known_by)
 
 
 def _retrospective_issues(

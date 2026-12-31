@@ -66,10 +66,17 @@ class IncidentEvidence:
     # Entered by the system for the price: a forecast of a stop, which stays when the plant ran.
     called: bool = False
     read_by_learning: bool = False
+    # A forecast of this moment or later learns from the hours of the system's stop again.
+    learnt_from: datetime | None = None
 
     @property
     def stops_plant(self) -> bool:
         return self.effect == OutageEffect.PLANT_STOPPED
+
+    @property
+    def only_for_learning(self) -> bool:
+        """A stop for the price that the system saw afterwards and had not told."""
+        return self.called and not self.planned
 
     @property
     def effect_unknown(self) -> bool:
@@ -214,6 +221,7 @@ def _decode_evidence(
         # A revision holds the facts of the call, the scenario of a forecast only the mark.
         called=PRICE_CALL in data or _flag(data.get("called", False)),
         read_by_learning=_flag(data.get("read_by_learning", False)),
+        learnt_from=decode_moment(data.get(PRICE_CALL, {}).get("until")),
     )
 
 
@@ -345,6 +353,8 @@ def select_incidents_from_revisions(
     start: datetime,
     end: datetime,
     known_at: datetime,
+    *,
+    learning: bool = False,
 ) -> tuple[IncidentEvidence, ...]:
     """Same contract as `select_incidents`, evaluated over preloaded plant revisions."""
     _require_aware_range(start, end, known_at)
@@ -358,7 +368,7 @@ def select_incidents_from_revisions(
             continue
         if _active_within(latest, start, end):
             selected.append(_evidence(latest))
-    return tuple(selected)
+    return tuple(row for row in selected if learning or not row.only_for_learning)
 
 
 def select_pinned_incidents_from_revisions(
@@ -378,16 +388,22 @@ def select_pinned_incidents_from_revisions(
 
 
 def select_incidents(
-    plant_id: int, start: datetime, end: datetime, known_at: datetime
+    plant_id: int,
+    start: datetime,
+    end: datetime,
+    known_at: datetime,
+    *,
+    learning: bool = False,
 ) -> tuple[IncidentEvidence, ...]:
     """The newest revision of each outage recorded by `known_at` that overlaps [start, end);
-    cancelled outages are dropped."""
+    cancelled outages are dropped, and without `learning` those that only the learning skips."""
     _require_aware_range(start, end, known_at)
-    return tuple(
+    selected = (
         _evidence(revision)
         for revision in relevant_revisions(plant_id, start, known_at)
         if _active_within(revision, start, end)
     )
+    return tuple(row for row in selected if learning or not row.only_for_learning)
 
 
 def relevant_revisions(

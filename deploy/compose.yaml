@@ -208,7 +208,8 @@ services:
     stop_grace_period: 660s
     mem_limit: 1024m
     cpus: 1.0
-    pids_limit: 100
+    # The readers of live and of past weather with their threads: test_operations_contracts.py.
+    pids_limit: 300
     healthcheck: *busy-thread-check
     depends_on:
       postgres: {condition: service_healthy}

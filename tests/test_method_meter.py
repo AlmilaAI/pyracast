@@ -42,7 +42,7 @@ from tests.support.forecast_replay import prepare_recorded_issue
 from tests.support.metering import FixtureClient, connect
 from tests.support.method_issues import SLOT, capacity_of, enrol_capacity, enroll, neutral_plant
 from tests.support.production_changes import provider
-from tests.support.provisional_measurements import DAY, acquisition
+from tests.support.provisional_measurements import DAY, acquisition, solar_only
 from tests.support.retrospective import held_issue
 
 pytestmark = pytest.mark.django_db(transaction=True)
@@ -1066,21 +1066,6 @@ def _shifted_week(
     return early, settled
 
 
-def _solar_only(site: WeatherSite) -> WeatherSite:
-    from tests.support.plant_operations import replace_capacity_rows
-
-    solar = tuple(
-        replace(
-            row,
-            storage=replace(row.storage, present=False),
-            other_generation=replace(row.other_generation, present=False),
-        )
-        for row in capacity_rows(site.capacity)
-    )
-    replace_capacity_rows(site.facts.plant, solar)
-    return replace(site, capacity=capacity_of(site.facts.plant))
-
-
 def test_first_shifted_day_only_affects_a_target_that_can_read_it(
     method_meter: tuple[System, PlantConfiguration, WeatherSite],
 ) -> None:
@@ -1093,7 +1078,7 @@ def test_first_shifted_day_only_affects_a_target_that_can_read_it(
     today = SLOT.date()
     tomorrow = today + timedelta(days=1)
     acquisition(source, day=today - timedelta(days=1), values=early)
-    site = _solar_only(site)
+    site = solar_only(site)
     mixed = prepare(site, SLOT, {}, target_days=(today, tomorrow))
     clean = for_target(mixed, today)
     assert "provisional_clock" not in clean.manifest
@@ -1177,7 +1162,7 @@ def test_provisional_clock_only_removes_surviving_rt_and_replays_the_winning_his
 ) -> None:
     from unittest.mock import patch
 
-    from pyracast.method_forecasts import inputs
+    from pyracast.method_forecasts import inputs, learnt_readings
     from pyracast.method_forecasts.assemble import ZERO_HISTORY_THRESHOLDS
     from pyracast.method_forecasts.clock_evidence import clock_mask
     from pyracast.method_forecasts.inputs import (
@@ -1213,14 +1198,14 @@ def test_provisional_clock_only_removes_surviving_rt_and_replays_the_winning_his
     assert revised.unlearnt_hours == original.unlearnt_hours == frozenset()
     assert "age_hours_sha256" not in original.manifest
     assert "age_hours_sha256" not in revised.manifest
-    site = _solar_only(site)
+    site = solar_only(site)
     yesterday = DAY - timedelta(days=1)
     supplied = hourly_readings(early, yesterday)
     acquisition(source, day=yesterday, minute=1, readings=[*supplied, supplied[8]])
     assert prepare(site, SLOT, {}).meter == original.meter
     acquisition(source, day=yesterday, minute=2, values=early)
     shared = inputs.SharedWork()
-    with patch.object(inputs, "clock_mask", wraps=clock_mask) as detect:
+    with patch.object(learnt_readings, "clock_mask", wraps=clock_mask) as detect:
         assert (
             inputs.history_refusal(
                 site, original.target_days, ZERO_HISTORY_THRESHOLDS, as_of=SLOT, shared=shared
@@ -1323,7 +1308,7 @@ def test_each_tier_uses_ordinary_readings_only_if_the_mask_costs_the_issue(
     system, configuration, site = method_meter
     source = configuration, provider(system, configuration.plant)
     _shifted_week(source)
-    site = _solar_only(site)
+    site = solar_only(site)
     if dual:
         arrays = (assumed_array_for_mounting("dual_axis"),)
         rows = tuple(replace(row, arrays=arrays) for row in capacity_rows(site.capacity))
@@ -1477,7 +1462,7 @@ def test_older_meter_revision_changes_clock_state_and_new_evidence_cannot_leak(
     acquisition(source, day=DAY)
     assert state() == ineligible
     monkeypatch.setattr(timezone, "now", lambda: SLOT - HOUR)
-    site = _solar_only(site)
+    site = solar_only(site)
     before = state()
     other, neighbour = neutral_plant(monkeypatch, label="another-clock")
     assert neighbour.current_configuration is not None

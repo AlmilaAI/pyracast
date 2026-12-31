@@ -1,10 +1,13 @@
 import logging
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 from datetime import date, datetime
 from decimal import Decimal
+from functools import reduce
+from operator import or_
 from uuid import UUID, uuid4
 
 from django.db import close_old_connections, transaction
+from django.db.models import Q
 from django.utils import timezone
 
 from pyracast.background.failures import log_failure
@@ -36,22 +39,52 @@ from .points import coordinate_decimal
 
 logger = logging.getLogger(__name__)
 
+_ITEM_KEY = (
+    "latitude",
+    "longitude",
+    "model",
+    "mode",
+    "kind",
+    "first_hour",
+    "contract_sha256",
+)
+
 type Clock = Callable[[], datetime]
 type PointKey = tuple[Decimal, Decimal, str]
 
 
+def lock_items(
+    point: Point, mode: str, items: Collection[HistoryItem]
+) -> dict[HistoryItem, HostedRunRecheck]:
+    rows = {
+        item: HostedRunRecheck(
+            latitude=coordinate_decimal(point.latitude),
+            longitude=coordinate_decimal(point.longitude),
+            model=item.model,
+            mode=mode,
+            kind=item.kind,
+            first_hour=item.window.start,
+            contract_sha256=contract_sha256(mode, item.model, item.kind),
+        )
+        for item in items
+    }
+    if not rows:
+        return {}
+    HostedRunRecheck.objects.bulk_create(rows.values(), ignore_conflicts=True)
+    wanted = [Q(**{name: getattr(row, name) for name in _ITEM_KEY}) for row in rows.values()]
+    locked = {
+        tuple(getattr(row, name) for name in _ITEM_KEY): row
+        for row in HostedRunRecheck.objects.filter(reduce(or_, wanted))
+        .select_for_update()
+        .order_by("pk")
+    }
+    return {
+        item: locked[tuple(getattr(row, name) for name in _ITEM_KEY)] for item, row in rows.items()
+    }
+
+
 def lock_item(point: Point, mode: str, item: HistoryItem) -> HostedRunRecheck:
-    key = dict(
-        latitude=coordinate_decimal(point.latitude),
-        longitude=coordinate_decimal(point.longitude),
-        model=item.model,
-        mode=mode,
-        kind=item.kind,
-        first_hour=item.window.start,
-        contract_sha256=contract_sha256(mode, item.model, item.kind),
-    )
-    HostedRunRecheck.objects.bulk_create([HostedRunRecheck(**key)], ignore_conflicts=True)
-    return HostedRunRecheck.objects.select_for_update().get(**key)
+    return lock_items(point, mode, (item,))[item]
 
 
 def reserve_attempt(

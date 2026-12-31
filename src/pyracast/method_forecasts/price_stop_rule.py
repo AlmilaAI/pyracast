@@ -1,10 +1,10 @@
 from collections import Counter, deque
 from collections.abc import Iterable
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from datetime import date, timedelta
 from decimal import Decimal
 from enum import StrEnum
-from math import fsum, isfinite
+from math import isfinite
 
 # Kept with every stop the rule expects; any change of the rule changes this name.
 RULE_VERSION = "price-stops-1"
@@ -48,6 +48,10 @@ class Reading:
     mwh: float
     ac_mw: float
     sun: float
+
+    @property
+    def stood(self) -> bool:
+        return Decimal(str(self.mwh)) <= _fraction(self.ac_mw)
 
 
 @dataclass(frozen=True, slots=True)
@@ -119,7 +123,7 @@ class History:
             or not 0 <= row.price <= HIGHEST_LIMIT
         ):
             return
-        sample = Sample(row.day, row.price, Decimal(str(row.mwh)) <= _fraction(row.ac_mw))
+        sample = Sample(row.day, row.price, row.stood)
         self._recent.append(sample)
         if row.price <= 50:
             self._cheap.append(sample)
@@ -207,30 +211,6 @@ def decide(evidence: Evidence, pay: Pay, mode: Mode, bounds: Bounds | None) -> D
     return Decision(evidence.winner, "learned limit")
 
 
-@dataclass(frozen=True, slots=True)
-class Interval:
-    mwh: float | None
-    complete: bool = True
-    flags: tuple[str, ...] = ()
-
-
-@dataclass(frozen=True, slots=True)
-class Change:
-    hour: int
-    price: Decimal
-    before_mwh: float
-    after_mwh: float = 0.0
-
-
-type Figure = tuple[Interval, ...]
-
-
-def total(rows: Figure) -> float | None:
-    if any(not row.complete or row.mwh is None for row in rows):
-        return None
-    return fsum(row.mwh for row in rows if row.mwh is not None)
-
-
 def is_called(
     price: Decimal, sun: float, mode: Mode, decision: Decision, *, daylight: bool = False
 ) -> bool:
@@ -238,19 +218,3 @@ def is_called(
     if decision.limit is None or price > decision.limit:
         return False
     return daylight if isinstance(mode, Limit) else sun > 10
-
-
-def adjust(
-    rows: Figure, hour: int, price: Decimal, ac_mw: float, mode: Mode
-) -> tuple[Figure, Change | None]:
-    """A called hour of a forecast, set to zero where the forecast had output."""
-    if any("unknown_outage_impact" in r.flags or "outage_update_pending" in r.flags for r in rows):
-        return rows, None
-    energy = total(rows)
-    if (
-        energy is None
-        or energy <= 0
-        or (isinstance(mode, Auto) and Decimal(str(energy)) <= _fraction(ac_mw))
-    ):
-        return rows, None
-    return tuple(replace(r, mwh=0.0) if r.mwh else r for r in rows), Change(hour, price, energy)

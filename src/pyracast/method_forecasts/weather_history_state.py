@@ -2,6 +2,7 @@ from decimal import Decimal
 from typing import TypedDict
 
 from django.db.models import QuerySet
+from django.dispatch import Signal
 
 from pyracast.accounts.models import Tenant
 from pyracast.hosted_weather.contracts import feed_contract_sha256
@@ -12,6 +13,9 @@ from pyracast.hosted_weather.models import (
 from pyracast.openmeteo.access import Mode
 from pyracast.plants.models import Plant
 from pyracast.regions.models import Region
+
+# Sent when a point's turn has ended that brought weather, so that the next one starts at once.
+weather_place_freed = Signal()
 
 
 class PointFields(TypedDict):

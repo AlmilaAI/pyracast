@@ -10,7 +10,7 @@ from django.db.models import F, Q, QuerySet, Sum
 from django.views.decorators.debug import sensitive_variables
 
 from pyracast.encryption import derived_keys
-from pyracast.openmeteo.access import OPEN_FILES, Access, Mode, configured_access
+from pyracast.openmeteo.access import OPEN_FILES, Access, Mode, Road, configured_access
 from pyracast.openmeteo.client import (
     FORECAST_PATH,
     Endpoint,
@@ -18,6 +18,7 @@ from pyracast.openmeteo.client import (
     ExchangeSpec,
     OpenMeteoError,
 )
+from pyracast.openmeteo.public_store.child import RUNS_SIDE_BY_SIDE
 from pyracast.openmeteo.series import VARIABLES
 
 from .models import (
@@ -51,6 +52,14 @@ CREDENTIAL_ERRORS = (
 )
 # The service without a key counts by network address, which other programs may share.
 FREE_ROAD_SHARE = Decimal("0.8")
+# The free service works on one request of an address at a time and lets a few wait; one more is
+# refused (open-meteo/open-meteo, docs/api-rate-limiting.md). Requests for the past use its queue,
+# so that no time passes between two of them, and leave these places of it to live work.
+FREE_HISTORY_AT_ONCE = 3
+LIVE_QUEUE_PLACES = 2
+# Why a request for the past may be made a moment later by the same road.
+MINUTE_FULL = "minute_full"
+PROCESSING_BUSY = "processing_busy"
 logger = logging.getLogger(__name__)
 
 
@@ -331,13 +340,25 @@ def free_window_usage(
     return tuple(windows)
 
 
-def _free_room(
+def _full_window(
     service: WeatherService, terms: WeatherTerms, now: datetime, delta: Decimal, share: Decimal
-) -> bool:
-    for _name, used, limit in free_window_usage(service, terms, now):
-        if limit is None or used + delta > limit * share:
-            return False
-    return True
+) -> str:
+    """The longest window that has no room for `delta`; empty when all have."""
+    full = [
+        name
+        for name, used, limit in free_window_usage(service, terms, now)
+        if limit is None or used + delta > limit * share
+    ]
+    return full[-1] if full else ""
+
+
+def _at_once(service: WeatherService, terms: WeatherTerms, usage: str) -> int:
+    slots = terms.max_processing_slots
+    if usage in HISTORY and service.mode == Mode.FREE:
+        return max(slots, min(FREE_HISTORY_AT_ONCE, terms.max_pending_queue - LIVE_QUEUE_PLACES))
+    if usage in HISTORY and service.mode == Road.STORE:
+        return max(slots, RUNS_SIDE_BY_SIDE)
+    return slots
 
 
 @dataclass(frozen=True)
@@ -380,19 +401,25 @@ def admission(  # noqa: C901
     refusals = WeatherIncident.objects.filter(service=service, status="open")
     if blocked and refusals.filter(blocked).exclude(pk__in=passing).exists():
         return "request_refused"
-    pending = WeatherReceipt.objects.filter(
-        service=service, status__in=ACTIVE_CLAIMS, processing_released=False
-    )
-    if pending.count() + int(own is None) > terms.max_pending_queue or (
-        not ops and pending.filter(status="armed").count() >= terms.max_processing_slots
+    others = [
+        status
+        for pk, status in WeatherReceipt.objects.filter(
+            service=service, status__in=ACTIVE_CLAIMS, processing_released=False
+        ).values_list("pk", "status")
+        if own is None or pk != own.pk
+    ]
+    # Without an account a group is reserved before any of it is armed, so all of it counts.
+    at_work = others.count("armed") if service.mode == Mode.PAID else len(others)
+    if len(others) >= terms.max_pending_queue or (
+        not ops and at_work >= _at_once(service, terms, usage)
     ):
-        return "processing_busy"
+        return PROCESSING_BUSY
     amount = ZERO if service.mode in OPEN_FILES else estimated_weight(terms, spec)
     delta = ZERO if own else amount
     period = None
     if service.mode == Mode.FREE:
-        if not _free_room(service, terms, now, delta, _free_share(access, terms, usage)):
-            return "rate_limited"
+        if full := _full_window(service, terms, now, delta, _free_share(access, terms, usage)):
+            return MINUTE_FULL if full == "minute" and usage in HISTORY else "rate_limited"
         if usage in HISTORY and access.mode == Mode.PAID:
             room = capacity(service, terms, now)
             if (

@@ -2,7 +2,7 @@ import hashlib
 import json
 from bisect import bisect_left, bisect_right
 from collections import defaultdict
-from collections.abc import Callable, Collection, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime, timedelta
 from enum import StrEnum
@@ -871,7 +871,7 @@ def select_configuration_meter(
             policy=policy,
         )
     incidents = (
-        select_incidents(plant_id, start, end, cutoff)
+        select_incidents(plant_id, start, end, cutoff, learning=True)
         if incident_revision_ids is None
         else pinned_incidents(plant_id, incident_revision_ids)
     )
@@ -895,12 +895,12 @@ def select_configuration_meter(
 
 
 def filed_hours(
-    evidence: MeterEvidence, start: datetime, end: datetime, meter_policy: MeterHourPolicy
+    rows: Iterable[Measurement], start: datetime, end: datetime, meter_policy: MeterHourPolicy
 ) -> dict[datetime, float]:
     """MWh of each whole hour, whatever our own records say about it."""
     filed = [
         replace(row, quality="valid") if row.quality == "outage" else row
-        for row in evidence.filed
+        for row in rows
         if row.starts_at >= start and row.ends_at <= end
     ]
     hours, _, _ = _configuration_hours(filed, meter_policy)

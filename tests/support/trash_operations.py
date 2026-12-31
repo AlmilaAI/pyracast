@@ -55,6 +55,7 @@ PURGED = frozenset(
         "method_forecasts.MethodSlotJob",
         "method_forecasts.RetrospectiveRequest",
         "method_forecasts.RetrospectiveUnit",
+        "method_forecasts.SettledTermsMonth",
         "notifications.DeliveryRecipient",
         "notifications.NotificationDelivery",
         "notifications.ReminderMemberRole",

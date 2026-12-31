@@ -1,3 +1,4 @@
+from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
 from typing import Any
 from uuid import uuid4
@@ -15,8 +16,11 @@ from pyracast.metering.models import (
     MeterReceiptOutcome,
     MeterRequest,
 )
+from pyracast.method_forecasts.inputs import WeatherSite
+from pyracast.plants.capacity import capacity_rows
 from pyracast.plants.models import PlantConfiguration
-from tests.support.plant_operations import make_plant
+from tests.support.method_issues import capacity_of
+from tests.support.plant_operations import make_plant, replace_capacity_rows
 
 DAY = date(2026, 11, 1)
 SAMPLE_EIC = "40X000000000001R"
@@ -167,3 +171,16 @@ def hourly_readings(values: list[str | None], day: date = DAY) -> list[dict[str,
         }
         for hour, value in enumerate(values)
     ]
+
+
+def solar_only(site: WeatherSite) -> WeatherSite:
+    rows = tuple(
+        replace(
+            row,
+            storage=replace(row.storage, present=False),
+            other_generation=replace(row.other_generation, present=False),
+        )
+        for row in capacity_rows(site.capacity)
+    )
+    replace_capacity_rows(site.facts.plant, rows)
+    return replace(site, capacity=capacity_of(site.facts.plant))
