@@ -104,6 +104,11 @@ test("isolated register, month integrity, dates, freshness and rule-only updates
         expect(get().status).toBe(503);
         const rates = join(temp, "TR.json");
         writeFileSync(rates, JSON.stringify(seed));
+        // Only the running month may have no file yet.
+        expect(get().status).toBe(503);
+        expect(monthResponse("2025-05", now).status).toBe(404);
+        writeFileSync(join(temp, "month-2025-05.json"), "{}");
+        expect(monthResponse("2025-05", now).status).toBe(503);
         const rows = market(month).rows;
         rows[719] = ["0", null, null];
         const data = { version: 1, month, rows, settled: false };

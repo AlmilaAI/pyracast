@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { readFileSync, statSync } from "node:fs";
+import { existsSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
 import { z } from "zod";
 import { marketFile } from "./market-file";
@@ -46,6 +46,14 @@ function lastCheck(file: string) {
     }
 }
 
+const basePath = (month: string) =>
+    path.join(
+        process.env.PYRACAST_MARKET_RULES_DIR ?? "/market-rules",
+        `month-${month}`,
+    );
+
+const hasFile = (month: string) => existsSync(basePath(month) + ".json");
+
 export function readMarketMonth(
     month: string,
     now = new Date(),
@@ -59,10 +67,7 @@ export function readMarketMonth(
     try {
         const register = marketFile();
         if (!register) return null;
-        const base = path.join(
-            process.env.PYRACAST_MARKET_RULES_DIR ?? "/market-rules",
-            `month-${month}`,
-        );
+        const base = basePath(month);
         const check = lastCheck(base + ".check");
         const file = base + ".json";
         const stat = statSync(file, { bigint: true });
@@ -137,6 +142,11 @@ export function monthResponse(month: string, now = new Date()) {
     )
         return new Response(null, { status: 404, headers });
     const data = readMarketMonth(month, now);
-    if (!data) return new Response(null, { status: 503, headers });
+    if (!data) {
+        // A month that has just begun has no file until the next refresh.
+        const awaited =
+            month === runningMonth(now) && marketFile() && !hasFile(month);
+        return new Response(null, { status: awaited ? 404 : 503, headers });
+    }
     return Response.json(data, { headers });
 }
