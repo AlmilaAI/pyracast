@@ -11,7 +11,12 @@ from pyracast.accounts.forms import (
     WORKSPACE_NAME_REQUIRED,
     workspace_name,
 )
-from pyracast.accounts.models import Membership, WorkspaceAdminChange, WorkspaceRole
+from pyracast.accounts.models import (
+    Membership,
+    WorkspaceAdminChange,
+    WorkspaceRole,
+    active_workspace,
+)
 from pyracast.accounts.operations import create_workspace
 from pyracast.accounts.processes import lock_account
 from pyracast.errors import CONTACT_EMAIL, ConflictError, DomainError, ErrorCode, ForbiddenError
@@ -41,7 +46,9 @@ def unapproved_administered_workspace_count(user_id: int) -> int:
         administrator_id=user_id,
     )
     return (
-        Membership.objects.filter(user_id=user_id, role=WorkspaceRole.ADMIN)
+        Membership.objects.filter(
+            active_workspace("tenant__"), user_id=user_id, role=WorkspaceRole.ADMIN
+        )
         .exclude(Exists(approved_locations))
         .exclude(Exists(assigned_administration))
         .count()

@@ -23,7 +23,12 @@ from pyracast.accounts.models import Membership, WorkspaceRole
 from pyracast.accounts.security import CONSOLE_PROOF
 from pyracast.local_time import local_slot
 from pyracast.method_forecasts import retrospective as retrospective_reads
-from pyracast.method_forecasts.models import REFUSALS, RetrospectiveRequest, RetrospectiveUnit
+from pyracast.method_forecasts.models import (
+    DELETIONS,
+    REFUSALS,
+    RetrospectiveRequest,
+    RetrospectiveUnit,
+)
 from pyracast.method_forecasts.retrospective import start_retrospective
 from pyracast.method_forecasts.retrospective_throttle import live_priority
 from pyracast.method_forecasts.status import retrospective_lines
@@ -92,6 +97,8 @@ REASONS = {
     ),
     "method_error": ("Calculation error", "Hesaplama hatas\u0131"),
     "attempts_exhausted": ("Failed after 3 tries", "3 denemede hesaplanamad\u0131"),
+    "deleted": ("Model forecasts deleted", "Model tahminleri silindi"),
+    "live_deleted": ("Live forecasts deleted", "Canl\u0131 tahminler silindi"),
 }
 
 
@@ -311,7 +318,7 @@ def test_the_form_is_available_until_every_day_is_saved(
     inputs = Controls(html).inputs
     if case == "all_held":
         assert "No days left to calculate." in html
-        assert "first_day" not in inputs
+        assert "expected_facts" not in inputs
         assert "Start calculation" not in html
         response = client.post(url, body(FIRST, FIRST, facts=facts))
         assert response.status_code == 302
@@ -737,16 +744,17 @@ def test_each_calculation_reason_has_a_label_and_missing_data_shows_no_value(
     url = page_url(system.region.pk)
     fragment = progress_url(system.region.pk)
     assert set(REASONS) == {reason for reason, _ in REFUSALS}
-    request = start(system, facts, DAY - timedelta(days=len(REFUSALS) - 1), DAY)
-    for unit, (reason, _) in zip(request.units.order_by("slot_at"), REFUSALS, strict=True):
+    calculated = [reason for reason in REASONS if reason not in DELETIONS]
+    request = start(system, facts, DAY - timedelta(days=len(calculated) - 1), DAY)
+    for unit, reason in zip(request.units.order_by("slot_at"), calculated, strict=True):
         request.units.filter(pk=unit.pk).update(
             status="done", outcome="not_computed", reason=reason, finished_at=NOW
         )
     client, _ = verified_admin()
     for endpoint in (url, fragment):
         html = client.get(endpoint, HTTP_ACCEPT_LANGUAGE=language).content.decode()
-        for reason, labels in REASONS.items():
-            assert labels[language == "tr"] in html
+        for reason in calculated:
+            assert REASONS[reason][language == "tr"] in html
             assert reason not in html
 
 
@@ -883,7 +891,10 @@ def test_page_fragment_and_preview_do_not_add_queries_for_large_calculations(
                 if 'FROM "method_forecasts_retrospectiveunit"' in query["sql"]
             ]
             assert all(
-                any(marker in sql for marker in ("LIMIT ", "EXTRACT(", "not_computed"))
+                any(
+                    marker in sql
+                    for marker in ("LIMIT ", "EXTRACT(", "not_computed", "live_deleted")
+                )
                 for sql in unit_queries
             )
     assert counts[:3] == counts[3:]

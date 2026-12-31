@@ -4390,24 +4390,27 @@ def retained_market_rows() -> str:
     from django.contrib.admin.models import LogEntry
     from django.core.serializers.json import DjangoJSONEncoder
 
+    from pyracast.deletion_record import deletion_records
     from pyracast.metering.models import (
         MeterIncident,
         MeterPeriod,
         MeterTransmission,
     )
 
+    rows = {
+        model._meta.label: list(model.objects.order_by("pk").values())
+        for model in (
+            MeterCollection,
+            MeterPeriod,
+            MeterRequirement,
+            MeterTransmission,
+            MeterIncident,
+        )
+    }
+    # A purge leaves its own record here and nothing else.
+    log = LogEntry.objects.exclude(pk__in=deletion_records().order_by().values("pk"))
     return json.dumps(
-        {
-            model._meta.label: list(model.objects.order_by("pk").values())
-            for model in (
-                MeterCollection,
-                MeterPeriod,
-                MeterRequirement,
-                MeterTransmission,
-                MeterIncident,
-                LogEntry,
-            )
-        },
+        rows | {LogEntry._meta.label: list(log.order_by("pk").values())},
         cls=DjangoJSONEncoder,
         sort_keys=True,
     )

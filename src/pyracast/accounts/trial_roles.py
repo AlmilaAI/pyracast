@@ -26,6 +26,7 @@ from pyracast.accounts.models import (
     Tenant,
     WorkspaceRole,
     WorkspaceTrialRoles,
+    active_workspace,
 )
 from pyracast.accounts.operations import log_workspace
 from pyracast.accounts.support import has_live_support_visit
@@ -147,7 +148,7 @@ def _from_row(row: WorkspaceTrialRoles | None) -> TrialRoles:
 
 def _require_ordinary_tenant(tenant_id: int, *, locked: bool) -> Tenant:
     queryset = Tenant.objects.select_for_update() if locked else Tenant.objects.all()
-    tenant = queryset.filter(pk=tenant_id, is_internal=False).first()
+    tenant = queryset.filter(active_workspace(), pk=tenant_id, is_internal=False).first()
     if tenant is None:
         raise DomainError(ErrorCode.NOT_FOUND, status=404)
     return tenant

@@ -110,6 +110,8 @@ class HeldBack(models.TextChoices):
     RESTORED = "restored"
     OFFER_EXPIRED = "offer_expired"
     OFFER_ANSWERED = "offer_answered"
+    # Forecasts under its comparison were deleted.
+    DAYS_DELETED = "days_deleted"
 
 
 class OutreachOutcome(models.TextChoices):
@@ -333,6 +335,8 @@ class OfferState(models.TextChoices):
     # The firm asked for other terms in writing.
     NEW_TERMS = "new_terms"
     UNDELIVERED = "undelivered"
+    # Its plant or its workspace was deleted for good before the firm said yes.
+    CLOSED = "closed"
 
 
 # An offer that expired keeps its state; its date says that it binds no longer.

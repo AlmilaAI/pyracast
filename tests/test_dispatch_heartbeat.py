@@ -33,7 +33,7 @@ def test_dispatcher_touches_its_heartbeat_before_every_cycle_even_after_a_failed
     stub_actors(monkeypatch)
     monkeypatch.setattr(command, "RETENTION", ())
     for name in (
-        "purge_expired",
+        "purge_bin",
         "warn_before_purge",
         "publish_outbound_mail",
         "dispatch_notifications",
@@ -75,7 +75,7 @@ def test_the_heartbeat_is_renewed_only_after_the_broker_answers(
     monkeypatch.setattr(command, "record_dispatch_phase", MagicMock())
     monkeypatch.setattr(command, "RETENTION", ())
     for name in (
-        "purge_expired",
+        "purge_bin",
         "warn_before_purge",
         "publish_outbound_mail",
         "dispatch_notifications",

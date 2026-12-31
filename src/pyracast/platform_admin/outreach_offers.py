@@ -314,7 +314,8 @@ def offer_response(
             "refused": next(
                 (sent for sent in (note, invoice) if sent is not None and sent.errors), None
             ),
-            "answered": form.initial["answer"] != OfferAnswer.NONE,
+            "answered": form.initial["answer"] != OfferAnswer.NONE
+            or offer.state == OfferState.CLOSED,
             "file": mail.files.values_list("name", flat=True).first(),
             "letter": _letter(offer),
             "ending_plants": ending_plants_to_choose_from(offer),

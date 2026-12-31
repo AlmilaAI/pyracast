@@ -1,12 +1,16 @@
 import logging
 import sys
+from collections.abc import Collection, Iterable
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from functools import partial
 from itertools import takewhile
 from typing import Any, cast
 
 import structlog
+from django.contrib.admin.models import CHANGE, LogEntry
+from django.contrib.auth.models import User
+from django.contrib.contenttypes.models import ContentType
 from django.core.exceptions import ValidationError
 from django.db import transaction
 from django.db.models import (
@@ -22,11 +26,25 @@ from django.db.models.lookups import GreaterThan, LessThan, LessThanOrEqual
 from django.utils import timezone
 from django.utils.translation import gettext as _
 
-from pyracast.accounts.authorization import ActedBy, WorkspaceAccess, authorize_change
+from pyracast.accounts.acting import ActingRole
+from pyracast.accounts.authorization import (
+    ActedBy,
+    Platform,
+    WorkspaceAccess,
+    authorize_change,
+    lock_platform_operator,
+)
 from pyracast.accounts.event_mail import REVIEW_MAIL
-from pyracast.accounts.models import OutboundMail, OutboundMailKind, WorkspaceRole
+from pyracast.accounts.models import OutboundMail, OutboundMailKind, Tenant, WorkspaceRole
 from pyracast.background.failures import BACK_OFF, Deferrals, isolate
-from pyracast.errors import ConflictError, DomainError, ErrorCode
+from pyracast.deletion_record import (
+    Counted,
+    Deleted,
+    Deletion,
+    LiveScore,
+    record_deletion,
+)
+from pyracast.errors import ConflictError, DomainError, ErrorCode, ForbiddenError
 from pyracast.incidents.models import (
     IncidentAcknowledgement,
     IncidentRevision,
@@ -73,6 +91,7 @@ from pyracast.metering.plant_codes import (
     recheck_carried_acceptance,
     recheck_local_consent_root,
 )
+from pyracast.method_forecasts.as_issued_reads import live_score
 from pyracast.method_forecasts.models import (
     KeptPast,
     MethodCheck,
@@ -95,12 +114,21 @@ from pyracast.notifications.outbox import cancel_plant_notices, notice_cancellat
 from pyracast.notifications.transmitting import try_lock_delivery_sender
 from pyracast.orchestration.models import HealthFault
 from pyracast.outreach.models import Comparison, LastMailDay, Offer, ProofRequest
+from pyracast.outreach.offers import (
+    accepted_offers_from,
+    close_offers_of,
+    ends_at,
+    istanbul_day,
+    running_offer_text,
+    wait_for_answers,
+)
 from pyracast.plants.events import DisconnectCause
 from pyracast.plants.models import (
     FiledPlanConfirmation,
     FiledPlanConfirmationHour,
     ForecastUpdateState,
     MethodIssue,
+    MethodIssueOrigin,
     MethodIssueRefusal,
     MethodIssueVersion,
     Plant,
@@ -147,6 +175,7 @@ from pyracast.regions.models import (
     purge_due_of as purge_due_of,
 )
 
+IN_BIN = "Deleted. "
 PURGE_BATCH_SIZE = 100
 PURGE_CHUNK_SIZE = 500
 PURGE_STATEMENT_BUDGET = 200
@@ -181,11 +210,13 @@ def with_restore_facts(regions: QuerySet[Region]) -> QuerySet[Region]:
 
 def postpone_purges(now: datetime) -> list[int]:
     """After a restore hold is lifted, keeps each trashed region due before the end of a fresh
-    warning period until then and warns again: a warning sent after the dump may be lost."""
+    warning period until then and warns again: a warning sent after the dump may be lost. A
+    deleted workspace stays with its plants. Returns the regions."""
     kept_until = now + PURGE_WARNING_LEAD
     near = Q(purge_started_at__isnull=True, deleted_at__isnull=False) & Q(
         LessThan(purge_due(), kept_until)
     )
+    Tenant.objects.filter(near).update(purge_not_before=kept_until)
     ids = list(
         Region.objects.select_for_update().filter(near).order_by("pk").values_list("pk", flat=True)
     )
@@ -205,41 +236,73 @@ def restore_blocker(region: Region, now: datetime) -> ErrorCode | None:
     return None
 
 
-def trash_region(access: WorkspaceAccess, tenant_id: int, region_id: int) -> Region:
+def trash_region(
+    access: WorkspaceAccess, tenant_id: int, region_id: int, *, asked_by: str = ""
+) -> Region:
     with transaction.atomic():
         actor = authorize_change(access, tenant_id, role=WorkspaceRole.ADMIN).user
         region: Region = Region.objects.select_for_update().get(pk=region_id, tenant_id=tenant_id)
         if region.deleted_at is not None:
             return region
-        plants = list(Plant.objects.select_for_update().filter(region=region).order_by("pk"))
-        now = timezone.now()
-        region.deleted_at = now
-        region.save(update_fields=("deleted_at",))
-        interrupted: int | None = None
-        source: int | None = None
-        if plants:
-            OfficialSubscription.objects.filter(mapping__plant=plants[0], active=True).update(
-                active=False, deactivated_at=now
-            )
-            interrupted, source = _disable_plant_meter(plants[0], ActedBy.of(access))
-        cancel_region_imports(region_id, now)
-        cancel_plant_notices(
-            OutboundMail.objects.filter(audit_event__region=region, kind__in=REVIEW_MAIL.values()),
-            now,
-        )
-        cancel_open_deliveries(
-            NotificationDelivery.objects.filter(schedule__region=region),
-            NotificationDeliveryError.DEFINITION_TRASHED,
-            now,
-        )
-        record_audit(
-            actor=actor,
-            region=region,
-            action=AuditAction.REGION_TRASHED,
-            revision=region.revision,
-            details={"interrupted_proposal_id": interrupted, "acceptance_source_id": source},
-        )
+        if isinstance(access, Platform):
+            refuse_running_offer(running_offer(region))
+        put_in_bin(region, actor, ActedBy.of(access), timezone.now(), asked_by=asked_by)
         return region
+
+
+def put_in_bin(
+    region: Region, actor: User, by: ActedBy, now: datetime, *, asked_by: str = ""
+) -> None:
+    """Call it under the locks of the workspace and the location."""
+    plants = list(Plant.objects.select_for_update().filter(region=region).order_by("pk"))
+    region.deleted_at = now
+    region.save(update_fields=("deleted_at",))
+    interrupted: int | None = None
+    source: int | None = None
+    if plants:
+        OfficialSubscription.objects.filter(mapping__plant=plants[0], active=True).update(
+            active=False, deactivated_at=now
+        )
+        interrupted, source = _disable_plant_meter(plants[0], by)
+    cancel_region_imports(region.pk, now)
+    cancel_plant_notices(
+        OutboundMail.objects.filter(audit_event__region=region, kind__in=REVIEW_MAIL.values()), now
+    )
+    cancel_open_deliveries(
+        NotificationDelivery.objects.filter(schedule__region=region),
+        NotificationDeliveryError.DEFINITION_TRASHED,
+        now,
+    )
+    record_audit(
+        actor=actor,
+        region=region,
+        action=AuditAction.REGION_TRASHED,
+        revision=region.revision,
+        details={"interrupted_proposal_id": interrupted, "acceptance_source_id": source},
+    )
+    if by.role is ActingRole.PLATFORM:
+        # Who asked is ours to know: no page of the workspace reads the console's own history.
+        for plant in plants:
+            LogEntry.objects.create(
+                user=actor,
+                content_type=ContentType.objects.get_for_model(Plant),
+                object_id=str(plant.pk),
+                object_repr=plant.name,
+                action_flag=CHANGE,
+                change_message=IN_BIN + asked_by,
+            )
+
+
+def running_offer(region: Region) -> Offer | None:
+    """The accepted offer that covers today or a later day; of several the one that ends last."""
+    offers = accepted_offers_from(region, istanbul_day(timezone.now()))
+    return max(offers, key=lambda offer: offer.covered_until, default=None)
+
+
+def refuse_running_offer(offer: Offer | None) -> None:
+    """Only for ourselves: we owe the firm these forecasts, while the firm may leave its own."""
+    if offer is not None:
+        raise ConflictError(ErrorCode.CONFLICT, running_offer_text(offer))
 
 
 def restore_region(access: WorkspaceAccess, tenant_id: int, region_id: int) -> Region:
@@ -255,32 +318,36 @@ def restore_region(access: WorkspaceAccess, tenant_id: int, region_id: int) -> R
         now = timezone.now()
         if (blocker := restore_blocker(region, now)) is not None:
             raise DomainError(blocker)
-        region.deleted_at = region.purge_warning_sent_at = region.purge_not_before = None
-        region.save(update_fields=("deleted_at", "purge_warning_sent_at", "purge_not_before"))
-        by = ActedBy.of(access)
-        plants = (
-            Plant.objects.select_for_update(of=("self",))
-            .select_related("region", "current_configuration", "submission")
-            .filter(region=region)
-            .order_by("pk")
-        )
-        for plant in plants:
-            _restore_plant_code(plant, by)
-        wake_forecast_updates(region.pk, now)
-        reconcile_subscriptions(now, region_id=region.pk)
-        cancel_plant_notices(
-            OutboundMail.objects.filter(
-                audit_event__region=region, kind=OutboundMailKind.PURGE_WARNING
-            ),
-            now,
-        )
-        ReminderSchedule.objects.filter(region=region).update(
-            effective_from=now, revision=F("revision") + 1
-        )
-        record_audit(
-            actor=actor, region=region, action=AuditAction.REGION_RESTORED, revision=region.revision
-        )
+        take_from_bin(region, actor, ActedBy.of(access), now)
         return region
+
+
+def take_from_bin(region: Region, actor: User, by: ActedBy, now: datetime) -> None:
+    """Call it under the locks of the workspace and the location, once nothing blocks it."""
+    region.deleted_at = region.purge_warning_sent_at = region.purge_not_before = None
+    region.save(update_fields=("deleted_at", "purge_warning_sent_at", "purge_not_before"))
+    plants = (
+        Plant.objects.select_for_update(of=("self",))
+        .select_related("region", "current_configuration", "submission")
+        .filter(region=region)
+        .order_by("pk")
+    )
+    for plant in plants:
+        _restore_plant_code(plant, by)
+    wake_forecast_updates(region.pk, now)
+    reconcile_subscriptions(now, region_id=region.pk)
+    cancel_plant_notices(
+        OutboundMail.objects.filter(
+            audit_event__region=region, kind=OutboundMailKind.PURGE_WARNING
+        ),
+        now,
+    )
+    ReminderSchedule.objects.filter(region=region).update(
+        effective_from=now, revision=F("revision") + 1
+    )
+    record_audit(
+        actor=actor, region=region, action=AuditAction.REGION_RESTORED, revision=region.revision
+    )
 
 
 def _accepted(plant: Plant, code: str) -> QuerySet[PlantCodeProposal]:
@@ -637,23 +704,34 @@ def trashed_within_retention(now: datetime, remaining: timedelta) -> Q:
     return Q(LessThanOrEqual(purge_due(), now + remaining), GreaterThan(purge_due(), now))
 
 
-def _purgeable(now: datetime) -> Q:
+def purgeable(now: datetime) -> Q:
+    """Regions or workspaces whose time in the bin is over."""
     return Q(LessThanOrEqual(purge_due(), now)) | Q(purge_started_at__isnull=False)
 
 
+def _purgeable_region(now: datetime) -> Q:
+    # A plant that went with its workspace waits for the workspace's own purge to mark it.
+    with_workspace = Q(purge_started_at__isnull=True, tenant__deleted_at=F("deleted_at"))
+    return purgeable(now) & ~with_workspace
+
+
+def due_regions(now: datetime) -> QuerySet[Region]:
+    """One cycle's regions, `waiting` after those whose purge has begun."""
+    waiting = ExpressionWrapper(Q(purge_started_at__isnull=True), output_field=BooleanField())
+    due = Region.objects.filter(_purgeable_region(now)).exclude(pk__in=_deferrals.active(now))
+    return due.annotate(waiting=waiting).order_by("waiting", "pk")[:PURGE_BATCH_SIZE]
+
+
 def purge_expired(now: datetime | None = None) -> dict[str, int]:
-    """Purge expired regions within one statement budget; a region that exceeds it resumes
-    on the next call before any region that has not started."""
     moment = timezone.now() if now is None else now
     if moment.utcoffset() is None:
         raise ValidationError("An aware timestamp is required.")
-    waiting = ExpressionWrapper(Q(purge_started_at__isnull=True), output_field=BooleanField())
-    regions = list(
-        Region.objects.filter(_purgeable(moment))
-        .exclude(pk__in=_deferrals.active(moment))
-        .order_by(waiting, "pk")
-        .values_list("pk", flat=True)[:PURGE_BATCH_SIZE]
-    )
+    return purge_regions([region.pk for region in due_regions(moment).only("pk")], moment)
+
+
+def purge_regions(regions: Iterable[int], moment: datetime) -> dict[str, int]:
+    """Purge the `due_regions` within one statement budget; a region that exceeds it resumes
+    on the next call before any region that has not started."""
     budget = _Budget(PURGE_STATEMENT_BUDGET, moment)
     purged = isolate(
         takewhile(lambda _: budget.statements > 0, regions),
@@ -669,16 +747,20 @@ def purge_expired(now: datetime | None = None) -> dict[str, int]:
 
 def _purge_expired_region(region_id: int, moment: datetime, budget: _Budget) -> int | None:
     with transaction.atomic():
-        region = Region.objects.select_for_update().filter(_purgeable(moment), pk=region_id).first()
+        region = (
+            Region.objects.select_for_update(of=("self",))
+            .filter(_purgeable_region(moment), pk=region_id)
+            .first()
+        )
         if region is None:
             return None
-        plants = list(
-            Plant.objects.select_for_update().filter(region=region).order_by("pk").only("pk")
-        )
+        plants = _locked_plants(region)
         if region.purge_started_at is None:
-            region.purge_started_at = moment
-            region.purge_plant_ids = [plant.pk for plant in plants]
-            region.save(update_fields=("purge_started_at", "purge_plant_ids"))
+            wait_for_answers([region])
+            if (offer := keeping_offer(region)) is not None:
+                keep_for_offer(region, offer)
+                return None
+            _begin_expired(region, moment)
         record = _purge_record(region)
         try:
             _purge_region(region, plants, budget)
@@ -686,6 +768,154 @@ def _purge_expired_region(region_id: int, moment: datetime, budget: _Budget) -> 
             return None
         transaction.on_commit(lambda: structured_logger.info("trash_purged", **record))
         return len(cast(list[int], region.purge_plant_ids))
+
+
+def _locked_plants(region: Region) -> list[Plant]:
+    return list(
+        Plant.objects.select_for_update()
+        .filter(region=region)
+        .order_by("pk")
+        .only("pk", "name", "region")
+    )
+
+
+@dataclass(frozen=True)
+class ForecastDays:
+    live: frozenset[date]
+    estimates: frozenset[date]
+
+    @property
+    def first(self) -> date | None:
+        return min(self.live | self.estimates, default=None)
+
+    @property
+    def last(self) -> date | None:
+        return max(self.live | self.estimates, default=None)
+
+
+def forecast_days(plant: Plant) -> ForecastDays:
+    def days_of(origin: MethodIssueOrigin) -> frozenset[date]:
+        issues = MethodIssue.objects.filter(plant=plant, origin=origin)
+        return frozenset(issues.values_list("target_date", flat=True).distinct())
+
+    return ForecastDays(days_of(MethodIssueOrigin.LIVE), days_of(MethodIssueOrigin.RETROSPECTIVE))
+
+
+def _live_score(plant: Plant, days: Collection[date], now: datetime) -> LiveScore | None:
+    try:
+        with transaction.atomic():
+            return live_score(plant, days, now)
+    except Exception:
+        # The deletion does not wait for a score; its record then shows none.
+        logger.exception("deletion_score_failed plant_id=%s", plant.pk)
+        return None
+
+
+def begin_purge(region: Region, now: datetime, *, actor: User | None, asked_by: str) -> None:
+    """From here on the location cannot come back: each plant's record is written with the mark,
+    before anything of it is gone. Call it under the locks of `_purge_expired_region`; nothing
+    else waits for a plant in the bin, so its score is read under them."""
+    plants = _locked_plants(region)
+    # The bin stopped the meter, and a stopped meter has no readings to score against.
+    before_the_bin = cast(datetime, region.deleted_at) - timedelta(microseconds=1)
+    close_offers_of(region)
+    region.purge_started_at = now
+    region.purge_plant_ids = [plant.pk for plant in plants]
+    region.save(update_fields=("purge_started_at", "purge_plant_ids"))
+    if actor is None:
+        structured_logger.error("purge_without_a_recorded_deletion", region_id=region.pk)
+        return
+    for plant in plants:
+        plant.region = region
+        days, records = forecast_days(plant), plant_records(plant)
+        record_deletion(
+            actor,
+            Deletion(
+                kind=Deleted.PLANT,
+                tenant_id=region.tenant_id,
+                workspace=region.tenant.name,
+                object_id=plant.pk,
+                name=plant.name,
+                asked_by=asked_by,
+                counts={
+                    Counted.LIVE_DAYS: len(days.live),
+                    Counted.ESTIMATE_DAYS: len(days.estimates),
+                    Counted.PRODUCTION_VALUES: records.production_values,
+                    Counted.FILES: records.files,
+                    Counted.OUTAGES: records.outages,
+                    Counted.FORECAST_EMAILS: records.forecast_emails,
+                },
+                first_day=days.first,
+                last_day=days.last,
+                live_score=_live_score(plant, days.live, before_the_bin),
+            ),
+        )
+
+
+def _our_deletion(region: Region) -> LogEntry | None:
+    """The console's line of the deletion that put the plant in the bin; none when its firm did."""
+    plants = Plant.objects.filter(region=region).values_list("pk", flat=True)
+    return (
+        LogEntry.objects.filter(
+            content_type=ContentType.objects.get_for_model(Plant),
+            object_id__in=[str(plant_id) for plant_id in plants],
+            action_time__gte=cast(datetime, region.deleted_at),
+            change_message__startswith=IN_BIN,
+        )
+        .select_related("user")
+        .order_by("-pk")
+        .first()
+    )
+
+
+def keeping_offer(region: Region) -> Offer | None:
+    """The accepted offer that keeps a plant we deleted in the bin until it ends."""
+    return None if _our_deletion(region) is None else running_offer(region)
+
+
+def keep_for_offer(deleted: Region | Tenant, offer: Offer) -> None:
+    deleted.purge_not_before = ends_at(offer)
+    deleted.save(update_fields=("purge_not_before",))
+    if isinstance(deleted, Region):
+        # Its firm was told an earlier day.
+        deleted.purge_warning_sent_at = None
+        deleted.save(update_fields=("purge_warning_sent_at",))
+
+
+def _begin_expired(region: Region, now: datetime) -> None:
+    ours = _our_deletion(region)
+    if ours is not None:
+        asked_by = ours.change_message.removeprefix(IN_BIN)
+        begin_purge(region, now, actor=ours.user, asked_by=asked_by)
+        return
+    actor = User.objects.filter(
+        pk__in=AuditEvent.objects.filter(region=region, action=AuditAction.REGION_TRASHED)
+        .order_by("-pk")
+        .values("actor_id")[:1]
+    ).first()
+    begin_purge(region, now, actor=actor, asked_by="")
+
+
+def purge_now(access: Platform, region_id: int, *, asked_by: str, seen: datetime) -> bool:
+    """Begins the final deletion of a plant in the bin; the purge cycle does the rest. False when
+    it is no longer there as it was `seen`, by the moment it was deleted."""
+    with transaction.atomic():
+        operator = lock_platform_operator(access.user.pk)
+        if operator is None:
+            raise ForbiddenError(ErrorCode.PLATFORM_ADMIN_REQUIRED)
+        waiting = Region.objects.filter(pk=region_id, deleted_at=seen, purge_started_at=None)
+        tenant_id = waiting.values_list("tenant_id", flat=True).first()
+        if tenant_id is None:
+            return False
+        authorize_change(access, tenant_id)
+        region = waiting.select_related("tenant").select_for_update(of=("self",)).first()
+        if region is None:
+            return False
+        _locked_plants(region)
+        wait_for_answers([region])
+        refuse_running_offer(running_offer(region))
+        begin_purge(region, timezone.now(), actor=operator, asked_by=asked_by)
+        return True
 
 
 def _purge_record(region: Region) -> dict[str, object]:

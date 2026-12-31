@@ -43,6 +43,7 @@ def offer_state(offer: Offer, now: datetime) -> State:
         OfferState.DECLINED: State("not-configured", pgettext("offer", "Declined")),
         OfferState.NEW_TERMS: State("not-configured", _("Ended for new terms")),
         OfferState.UNDELIVERED: State("failed", _("Did not arrive")),
+        OfferState.CLOSED: State("not-configured", _("Closed: deleted for good")),
     }[OfferState(offer.state)]
 
 
