@@ -619,6 +619,12 @@ def plant_regime(plant: Plant) -> tuple[int, tuple[RegimeRow, ...]] | None:
     return regime.revision, regime_rows(regime)
 
 
+def market_pays(plant: Plant, day: date) -> bool | None:
+    """`paid_market_price` by the latest record; None also without one."""
+    regime = plant_regime(plant)
+    return None if regime is None else paid_market_price(regime[1], day)
+
+
 def regime_details(row: RegimeRow) -> dict[str, object]:
     return {
         "first_day": row.first_day.isoformat(),

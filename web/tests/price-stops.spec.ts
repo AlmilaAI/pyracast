@@ -50,13 +50,17 @@ const idle: PriceStops["runs"] = {
     always_ran: false,
 };
 
-async function serve(
-    page: Page,
-    results: Outage[],
-    automatic?: boolean,
-    runs = idle,
-) {
-    const data = { results, automatic, writes: [] as unknown[] };
+const automatic: PriceStops = {
+    automatic: true,
+    limit: null,
+    market_paid: true,
+    runs: idle,
+};
+const off: PriceStops = { ...automatic, automatic: false, runs: null };
+const fixedPay: PriceStops = { ...off, market_paid: false };
+
+async function serve(page: Page, results: Outage[], setting?: PriceStops) {
+    const data = { results, setting, writes: [] as unknown[] };
     await page.route("**/plants/21/outages/**", (route) => {
         const request = route.request();
         const path = new URL(request.url()).pathname;
@@ -66,24 +70,33 @@ async function serve(
                     ...paged(data.results),
                     can_propose: false,
                     proposal_unavailable_reason: "admin_edits_directly",
-                    ...(data.automatic === undefined
-                        ? {}
-                        : {
-                              price_stops: {
-                                  automatic: data.automatic,
-                                  runs: data.automatic ? runs : null,
-                              },
-                          }),
+                    ...(data.setting && { price_stops: data.setting }),
                 }),
             });
-        const body = request.postDataJSON() as { automatic?: boolean };
+        const body = request.postDataJSON() as {
+            automatic: boolean;
+            limit: number | null;
+        };
         data.writes.push({ method: request.method(), path, body });
         if (path.endsWith("/price-stops/")) {
-            data.automatic = body.automatic;
+            if ((body.limit ?? 0) > 4500)
+                return route.fulfill({
+                    status: 400,
+                    json: {
+                        code: "invalid",
+                        message: refusal,
+                        fields: { limit: refusal },
+                    },
+                });
+            data.setting = {
+                ...body,
+                market_paid: data.setting!.market_paid,
+                runs: body.automatic && body.limit === null ? idle : null,
+            };
             data.results = data.results.filter(
                 ({ status }) => status !== "planned",
             );
-            return route.fulfill({ json: { automatic: body.automatic } });
+            return route.fulfill({ json: body });
         }
         const id = Number(/outages\/(\d+)\//.exec(path)![1]);
         const saved: Outage = {
@@ -97,6 +110,8 @@ async function serve(
     });
     return data;
 }
+
+const refusal = "Enter a price above 0, at most 4,500 TL/MWh.";
 
 const texts = {
     en: {
@@ -115,6 +130,13 @@ const texts = {
         doubt: "It never stood on the last 10 days with low prices. Does it really sell at the market price?",
         sales: "Licence and sales",
         nextDay: "Stops for the next day",
+        automatic: "Automatic",
+        ownLimit: "Up to a set price",
+        highest: "Highest market price at which the plant stands (PTF, TL/MWh)",
+        number: "Enter the price as a number, such as 100.",
+        thousands: "Check the comma in 1,500: remove it for 1500 TL/MWh.",
+        read: "Stops for the next day: at a PTF of 1,250.5 TL/MWh or less",
+        closed: "Stops at low prices",
         off: "Off",
         save: "Save",
     },
@@ -134,6 +156,14 @@ const texts = {
         doubt: "Düşük fiyatlı son 10 günde hiç durmadı. Elektriğini gerçekten piyasa fiyatından mı satıyor?",
         sales: "Lisans ve satış",
         nextDay: "Ertesi günün duruşları",
+        automatic: "Otomatik",
+        ownLimit: "Belirlenen fiyata kadar",
+        highest: "Santralin durduğu en yüksek piyasa fiyatı (PTF, TL/MWh)",
+        number: "Fiyatı sayıyla girin. Örnek: 100.",
+        thousands:
+            "1,500 içindeki virgülü kontrol edin: 1500 TL/MWh için virgülü kaldırın.",
+        read: "Ertesi günün duruşları: PTF 1.250,5 TL/MWh ve altındayken",
+        closed: "Düşük fiyatta duruş",
         off: "Kapalı",
         save: "Kaydet",
     },
@@ -146,7 +176,7 @@ for (const language of ["en", "tr"] as const) {
     }) => {
         await page.setViewportSize({ width: 390, height: 844 });
         await signIn(page, { language });
-        const data = await serve(page, [activeOutage, ...stops], true);
+        const data = await serve(page, [activeOutage, ...stops], automatic);
         await openPlant(page, text.section);
         const group = page.getByText(text.group, { exact: true });
         await expect(group).toBeVisible();
@@ -219,10 +249,13 @@ for (const language of ["en", "tr"] as const) {
     }) => {
         await page.setViewportSize({ width: 390, height: 844 });
         await signIn(page, { language, role: "viewer" });
-        await serve(page, stops, true, {
-            grid_fee: 223.43,
-            loss: { hours: 12, mwh: 34.5, tl: 4310 },
-            always_ran: true,
+        await serve(page, stops, {
+            ...automatic,
+            runs: {
+                grid_fee: 223.43,
+                loss: { hours: 12, mwh: 34.5, tl: 4310 },
+                always_ran: true,
+            },
         });
         await openPlant(page, text.section);
         await page.getByText(text.group, { exact: true }).click();
@@ -238,7 +271,7 @@ for (const language of ["en", "tr"] as const) {
         page,
     }) => {
         await signIn(page, { language });
-        const data = await serve(page, stops, true);
+        const data = await serve(page, stops, automatic);
         await openPlant(page, text.section);
         await page.getByText(text.group, { exact: true }).click();
         const choice = page.getByLabel(text.nextDay, { exact: true });
@@ -258,9 +291,96 @@ for (const language of ["en", "tr"] as const) {
             {
                 method: "PUT",
                 path: "/api/tenants/1/regions/11/plants/21/outages/price-stops/",
-                body: { automatic: false },
+                body: { automatic: false, limit: null },
             },
         ]);
+    });
+
+    test(`a plant with fixed pay stands up to the price its firm enters (${language})`, async ({
+        page,
+    }) => {
+        await page.setViewportSize({ width: 390, height: 844 });
+        await signIn(page, { language });
+        const data = await serve(page, [], fixedPay);
+        await openPlant(page, text.section);
+        await page.getByText(text.closed, { exact: true }).click();
+        const choice = page.getByLabel(text.nextDay, { exact: true });
+        const price = page.getByLabel(text.highest, { exact: true });
+        const save = page.getByRole("button", { name: text.save, exact: true });
+        await expect(choice).toHaveValue("off");
+        await expect(choice.getByRole("option")).toHaveText([
+            text.ownLimit,
+            text.off,
+        ]);
+        await expect(price).toHaveCount(0);
+
+        await choice.selectOption({ label: text.ownLimit });
+        await expect(price).toHaveValue("");
+        for (const [typed, answer] of [
+            ["free", text.number],
+            ["1,500", text.thousands],
+            ["5000", refusal],
+        ] as const) {
+            await price.fill(typed);
+            await save.click();
+            await expect(price).toHaveAccessibleDescription(answer);
+        }
+        expect(await accessibilityViolations(page)).toEqual([]);
+        expect(
+            await page.evaluate(() => document.documentElement.scrollWidth),
+        ).toBeLessThanOrEqual(390);
+
+        await price.fill("1250,5");
+        await save.click();
+        await expect.poll(() => data.writes.length).toBe(2);
+        expect(data.writes[1]).toMatchObject({
+            body: { automatic: true, limit: 1250.5 },
+        });
+        await page.reload();
+        await page.getByText(text.closed, { exact: true }).click();
+        await expect(choice).toHaveValue("ownLimit");
+        await expect(price).toHaveValue(
+            language === "tr" ? "1250,5" : "1250.5",
+        );
+
+        await choice.selectOption({ label: text.off });
+        await expect(price).toHaveCount(0);
+        await save.click();
+        await expect.poll(() => data.writes.length).toBe(3);
+        expect(data.writes[2]).toMatchObject({
+            body: { automatic: false, limit: null },
+        });
+    });
+
+    test(`a plant that the market pays goes from its own price back to automatic (${language})`, async ({
+        page,
+    }) => {
+        await signIn(page, { language });
+        const own = { ...automatic, limit: 1250.5, runs: null };
+        const data = await serve(page, [], own);
+        await openPlant(page, text.section);
+        await page.getByText(text.closed, { exact: true }).click();
+        await expect(page.getByText(text.fee, { exact: true })).toHaveCount(0);
+        const choice = page.getByLabel(text.nextDay, { exact: true });
+        await expect(choice).toHaveValue("ownLimit");
+        await choice.selectOption({ label: text.automatic });
+        await page
+            .getByRole("button", { name: text.save, exact: true })
+            .click();
+        await expect(page.getByText(text.fee, { exact: true })).toBeVisible();
+        await expect(choice).toHaveValue("automatic");
+        expect(data.writes).toMatchObject([
+            { body: { automatic: true, limit: null } },
+        ]);
+    });
+
+    test(`a viewer reads the firm's price (${language})`, async ({ page }) => {
+        await signIn(page, { language, role: "viewer" });
+        await serve(page, [], { ...fixedPay, automatic: true, limit: 1250.5 });
+        await openPlant(page, text.section);
+        await page.getByText(text.closed, { exact: true }).click();
+        await expect(page.getByText(text.read, { exact: true })).toBeVisible();
+        await expect(page.getByLabel(text.nextDay)).toHaveCount(0);
     });
 }
 
@@ -268,7 +388,7 @@ test("a viewer reads the switch, and a plant without it and without stops has no
     page,
 }) => {
     await signIn(page, { role: "viewer" });
-    const data = await serve(page, [], false);
+    const data = await serve(page, [], off);
     await openPlant(page, "Outages");
     await page.getByText("Stops at low prices", { exact: true }).click();
     await expect(
@@ -276,7 +396,7 @@ test("a viewer reads the switch, and a plant without it and without stops has no
     ).toBeVisible();
     await expect(page.getByLabel(texts.en.nextDay)).toHaveCount(0);
 
-    data.automatic = undefined;
+    data.setting = undefined;
     await page.reload();
     await expect(page.getByText("No outages recorded.")).toBeVisible();
     await expect(page.getByText(/Stops at low prices/)).toHaveCount(0);

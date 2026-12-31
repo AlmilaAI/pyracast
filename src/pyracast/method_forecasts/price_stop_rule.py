@@ -1,6 +1,6 @@
 """When a plant paid by the market should stand: a business decision, not a guess at output. Below
 its grid fee every MWh fed in loses money, so neither that it ran in such hours nor a smaller
-forecast error is a reason to drop the zeros. Plants under fixed pay are never called."""
+forecast error is a reason to drop the zeros. Under fixed pay only the firm's own word calls."""
 
 from collections import Counter, deque
 from collections.abc import Iterable
@@ -11,7 +11,7 @@ from enum import StrEnum
 from math import isfinite
 
 # Kept with every stop the rule expects; any change of the rule changes this name.
-RULE_VERSION = "price-stops-3"
+RULE_VERSION = "price-stops-4"
 LAG = timedelta(days=2)
 # TL/MWh. Up to it a plant paid by the market is expected to stand before its own hours tell,
 # where no grid fee is known.
@@ -34,6 +34,7 @@ class Basis(StrEnum):
     LEARNED = "learned limit"
     STARTING = "starting limit"
     FEE = "grid fee"
+    FIRM = "firm limit"
 
 
 class Pay(StrEnum):
@@ -56,11 +57,12 @@ class Off:
 
 @dataclass(frozen=True, slots=True)
 class Limit:
+    """The highest price at which the firm says that its plant stands."""
+
     tl_per_mwh: Decimal
 
 
 type Mode = Auto | Off | Limit
-type Bounds = tuple[Decimal, Decimal]
 
 
 @dataclass(frozen=True, slots=True)
@@ -213,17 +215,24 @@ def decide(
     evidence: Evidence,
     pay: Pay,
     mode: Mode,
-    bounds: Bounds | None,
     *,
     starts: bool = False,
     fee: Decimal | None = None,
     cap: Decimal = HIGHEST_LIMIT,
 ) -> Decision:
-    """The learned limit, at most the day's `cap`. For a plant that `starts` at least the grid fee,
-    whatever it did; where none is known and nothing is learned, the starting limit unless it ran
-    on its last day with such a price."""
-    learned = _learned(evidence, pay, mode, bounds, cap)
-    if not starts or not isinstance(mode, Auto):
+    """The firm's own limit before all others. Else the learned one, at most the day's `cap`. For a
+    plant that `starts` at least the grid fee, whatever it did; where none is known and nothing is
+    learned, the starting limit unless it ran on its last day with such a price."""
+    if isinstance(mode, Off):
+        return Decision(None, "off")
+    # Business rule: only the firm can know this price, whatever its pay, so its word needs no
+    # proof by the meter and also counts below the grid fee.
+    if isinstance(mode, Limit):
+        return Decision(mode.tl_per_mwh, Basis.FIRM)
+    if not isinstance(mode, Auto):
+        raise ValueError("Unknown price mode")
+    learned = _learned(evidence, pay, cap)
+    if not starts:
         return learned
     if fee is not None and (learned.limit is None or learned.limit < fee):
         return Decision(fee, Basis.FEE)
@@ -234,36 +243,17 @@ def decide(
     return Decision(STARTING_LIMIT, Basis.STARTING)
 
 
-def _learned(
-    evidence: Evidence, pay: Pay, mode: Mode, bounds: Bounds | None, cap: Decimal
-) -> Decision:
-    if isinstance(mode, Off):
-        return Decision(None, "off")
+def _learned(evidence: Evidence, pay: Pay, cap: Decimal) -> Decision:
     if pay not in (Pay.MARKET, Pay.UNKNOWN):
         return Decision(None, pay.value)
-    if isinstance(mode, Limit):
-        value = mode.tl_per_mwh
-        if (
-            not isinstance(value, Decimal)
-            or not value.is_finite()
-            or bounds is None
-            or not bounds[0] <= value <= bounds[1]
-            or value != round(value, 2)
-        ):
-            return Decision(None, "invalid firm limit")
     if evidence.last_output is None:
         return Decision(None, "no own output in spell")
-    if pay == Pay.UNKNOWN or isinstance(mode, Auto):
-        if pay == Pay.UNKNOWN and evidence.cheap_count < 15:
-            return Decision(None, "fewer than 15 cheap hours")
-        if len(evidence.stop_dates) < 2:
-            return Decision(None, "fewer than two stop dates")
-        if 10 * evidence.cheap_stops < 9 * evidence.cheap_count:
-            return Decision(None, "below 90% stopped")
-    if isinstance(mode, Limit):
-        return Decision(mode.tl_per_mwh, "firm limit")
-    if not isinstance(mode, Auto):
-        raise ValueError("Unknown price mode")
+    if pay == Pay.UNKNOWN and evidence.cheap_count < 15:
+        return Decision(None, "fewer than 15 cheap hours")
+    if len(evidence.stop_dates) < 2:
+        return Decision(None, "fewer than two stop dates")
+    if 10 * evidence.cheap_stops < 9 * evidence.cheap_count:
+        return Decision(None, "below 90% stopped")
     if evidence.winner is None:
         return Decision(None, "no improvement over running")
     if 2 * evidence.last_stops < evidence.last_count:

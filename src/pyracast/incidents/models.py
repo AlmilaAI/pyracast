@@ -160,10 +160,20 @@ class PriceStopSetting(models.Model):
 
     plant = models.OneToOneField("plants.Plant", primary_key=True, on_delete=models.PROTECT)
     automatic = models.BooleanField()
+    # TL/MWh. The highest price at which the firm says that the plant stands.
+    own_limit = models.DecimalField(max_digits=8, decimal_places=2, null=True)
     changed_at = models.DateTimeField()
     changed_by = models.ForeignKey(
         settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="+"
     )
+
+    class Meta:
+        constraints = (
+            models.CheckConstraint(
+                condition=Q(own_limit__isnull=True) | Q(automatic=True, own_limit__gt=0),
+                name="%(class)s_own_limit_chk",
+            ),
+        )
 
 
 class IncidentRevision(models.Model):

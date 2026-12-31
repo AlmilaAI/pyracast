@@ -11,7 +11,7 @@ from django.db.models.functions import TruncDate
 
 from pyracast.epias import TIMEZONE
 from pyracast.incidents.evidence import every_false_zeros, select_incidents
-from pyracast.incidents.models import IncidentKind
+from pyracast.incidents.models import IncidentKind, PriceStopSetting
 from pyracast.market_rules.grid_fees import GridFees, grid_fees
 from pyracast.market_rules.register import Entry, history
 from pyracast.metering.market_price_models import MarketPrice, PriceSeries
@@ -53,7 +53,7 @@ from pyracast.regions.models import LocationChangeStatus, RegionLocationChangeRe
 from pyracast.solar import sun_degrees
 
 from .clock_evidence import ClockMask, Sun, clock_mask
-from .price_stop_rule import STARTS_ON, Bounds, Pay, Reading, highest_limit
+from .price_stop_rule import STARTS_ON, Pay, Reading, highest_limit
 from .price_support import Support, match_support
 
 DAY = timedelta(days=1)
@@ -81,8 +81,6 @@ class Prices:
     """Of one day: none unless all of its hours have one."""
 
     hours: tuple[Price, ...] = ()
-    # The lowest and highest price that the market rules allow, where somebody asked for them.
-    bounds: Bounds | None = None
 
 
 def prices(first: date, deliveries: set[date], as_of: datetime) -> dict[date, Prices]:
@@ -255,6 +253,22 @@ class Meter:
     regime_revision: int | None
 
 
+@dataclass(frozen=True, slots=True)
+class FirmLimit:
+    """The latest one that the firm stated; those before it are not on record."""
+
+    tl_per_mwh: Decimal
+    stated_on: date
+
+
+def _firm_limit(plant_id: int) -> FirmLimit | None:
+    # Whatever the cutoff of the readings: it is an order for the days to come.
+    setting = PriceStopSetting.objects.filter(plant_id=plant_id).first()
+    if setting is None or setting.own_limit is None:
+        return None
+    return FirmLimit(setting.own_limit, setting.changed_at.astimezone(TIMEZONE).date())
+
+
 @dataclass(frozen=True)
 class Inputs:
     meter: Meter
@@ -264,6 +278,7 @@ class Inputs:
     rows: tuple[Row, ...]
     terms: tuple[Payment, ...]
     register: Register
+    firm_limit: FirmLimit | None
 
     def ac(self, day: date) -> float | None:
         row = in_force(self.rows, day)
@@ -386,6 +401,7 @@ def inputs(plant: Plant, as_of: datetime) -> Inputs:
         capacity_rows(capacity) if capacity else (),
         payments(regime_rows(regime) if regime else (), spells, since.astimezone(TIMEZONE).date()),
         Register(as_of),
+        _firm_limit(plant.pk),
     )
 
 

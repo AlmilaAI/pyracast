@@ -69,7 +69,9 @@ def market_fixture(monkeypatch: pytest.MonkeyPatch) -> None:
     )
 
 
-def site(label: str, scheme: str = "market", basis: str = "net_export") -> tuple[System, Plant]:
+def site(
+    label: str, scheme: str | None = "market", basis: str = "net_export"
+) -> tuple[System, Plant]:
     system = make_system(approved=True, label=label)
     plant = create_plant(
         Member(system.member),

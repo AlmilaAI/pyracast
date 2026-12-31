@@ -6,7 +6,8 @@ from itertools import chain
 from typing import Literal
 
 from pyracast.error_cost import DeviationTerms, Direction, ImbalanceTerms, PriceLimits, PriceSteps
-from pyracast.market_rules.register import Entry, on_day, timeline
+from pyracast.market_rules.catalog import RULES
+from pyracast.market_rules.register import Entry, history, on_day, timeline
 
 _DIRECTION_CODE: dict[Direction, str] = {
     Direction.SHORT: "deficit",
@@ -78,6 +79,13 @@ def _resolve_formula_steps(
         used.extend(_STEPPED_CODES)
     formula_name: Literal["plain", "stepped"] = "stepped" if formula == "stepped" else "plain"
     return formula_name, steps, used
+
+
+def day_ahead_ceiling(day: date) -> Decimal:
+    """The highest day-ahead price in TL/MWh; with none on record the highest the console takes."""
+    code = "market.priceCeiling"
+    on_record = _optional_number(on_day(timeline(history()), day), code)
+    return Decimal(RULES[code].maximum) if on_record is None else on_record
 
 
 def price_limits(rates: Mapping[str, Entry]) -> PriceLimits:

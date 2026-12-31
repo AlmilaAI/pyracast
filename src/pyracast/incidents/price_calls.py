@@ -25,6 +25,7 @@ from pyracast.stored_data import decoding
 _HOUR = timedelta(hours=1)
 # The basis of every stop of the first rule, which did not name it.
 LEARNED_LIMIT = "learned limit"
+FIRM_LIMIT = "firm limit"
 
 
 @dataclass(frozen=True, slots=True)
@@ -38,7 +39,7 @@ class PriceCall:
     limit: Decimal
     pay: Mapping[str, Any]
     prices: tuple[tuple[datetime, Decimal], ...]
-    # Whether the limit was learned or is the starting one, in the words of the rule.
+    # What the limit rests on, in the words of the rule.
     basis: str = LEARNED_LIMIT
     # The first day from which such stops are not expected any more, by the plant's pay.
     until: datetime | None = None
@@ -97,9 +98,9 @@ def price_calls_of(rows: Iterable[PlantIncident]) -> dict[int, PriceCall]:
     return calls
 
 
-def enters_price_stops(plant_id: int) -> bool:
-    """A person has not switched off that the system enters the stops of the plant."""
-    return not PriceStopSetting.objects.filter(plant_id=plant_id, automatic=False).exists()
+def price_stop_setting(plant_id: int) -> PriceStopSetting | None:
+    """What a person of the firm chose."""
+    return PriceStopSetting.objects.filter(plant_id=plant_id).first()
 
 
 def hours_people_decided(

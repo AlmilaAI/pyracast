@@ -2,10 +2,13 @@ import logging
 from collections.abc import Callable, Mapping, Sequence
 from contextlib import AbstractContextManager
 from datetime import date, datetime, timedelta
+from decimal import Decimal
 from typing import Any, cast
 
 from django.db.models import Q, QuerySet
 from django.utils import timezone
+from django.utils.formats import number_format
+from django.utils.translation import gettext
 from drf_spectacular.utils import extend_schema, extend_schema_field
 from rest_framework import serializers
 from rest_framework.request import Request
@@ -50,9 +53,10 @@ from pyracast.incidents.open_losses import (
 from pyracast.incidents.price_calls import (
     LEARNED_LIMIT,
     PriceCall,
-    enters_price_stops,
     price_calls_of,
+    price_stop_setting,
 )
+from pyracast.market_rules.rates import day_ahead_ceiling
 from pyracast.method_forecasts import price_stop_costs
 from pyracast.method_forecasts.capacity_save import StatedStations, with_stated_stations
 from pyracast.method_forecasts.forecast_update_impact import (
@@ -64,13 +68,16 @@ from pyracast.method_forecasts.forecast_update_impact import (
     incidents_impact_for_write,
     tomorrow_forecast,
 )
+from pyracast.method_forecasts.price_stop_limits import chosen_mode, expects_stops
+from pyracast.method_forecasts.price_stop_rule import Limit
 from pyracast.notifications.change_follow_up import NextEmail, change_follow_up
 from pyracast.plants.api import ScopedView
 from pyracast.plants.capacity import Row, in_force, local_day, plant_capacity
 from pyracast.plants.models import MOST_INVERTER_STATIONS, Plant
 from pyracast.plants.production import plant_today
-from pyracast.plants.regime import paid_market_price, plant_regime
+from pyracast.plants.regime import market_pays
 from pyracast.plants.serializers import AwareDateTime
+from pyracast.regions.zones import ISTANBUL_ZONE
 
 # A day holds at most twelve separate spells of whole hours.
 MOST_FURTHER_PERIODS = 11
@@ -618,10 +625,29 @@ class IncidentListQuery(InputSerializer):
 
 class PriceStopsInput(InputSerializer):
     automatic = serializers.BooleanField()
+    # TL/MWh. The firm's own; without it the system finds the limit.
+    limit = serializers.DecimalField(
+        max_digits=8, decimal_places=2, allow_null=True, default=None, coerce_to_string=False
+    )
+
+    def validate(self, attrs: dict[str, Any]) -> dict[str, Any]:
+        limit: Decimal | None = attrs["limit"]
+        if limit is None:
+            return attrs
+        if not attrs["automatic"]:
+            raise serializers.ValidationError({"limit": UNEXPECTED})
+        ceiling = day_ahead_ceiling(local_day(timezone.now(), ISTANBUL_ZONE) + timedelta(days=1))
+        if not 0 < limit <= ceiling:
+            highest = number_format(ceiling.normalize(), force_grouping=True)
+            message = gettext("Enter a price above 0, at most %(highest)s TL/MWh.")
+            raise serializers.ValidationError({"limit": message % {"highest": highest}})
+        return attrs
 
 
 class PriceStopsOutput(serializers.Serializer[dict[str, Any]]):
+    # Whether the system enters stops for the price at all.
     automatic = serializers.BooleanField()
+    limit = serializers.FloatField(allow_null=True)
 
 
 class LowPriceLossOutput(serializers.Serializer[price_stop_costs.Loss]):
@@ -639,7 +665,10 @@ class RunsAtLowPricesOutput(serializers.Serializer[price_stop_costs.RunsAtLowPri
 
 
 class ListedPriceStopsOutput(PriceStopsOutput):
-    # None while the system would enter no stop.
+    # Else the system enters no stops without the firm's own limit.
+    market_paid = serializers.BooleanField()
+    # None while the system itself would enter no stop: below the firm's own limit its word stands
+    # alone, without advice from the grid fee.
     runs = RunsAtLowPricesOutput(allow_null=True)
 
 
@@ -653,15 +682,25 @@ class IncidentPage(serializers.Serializer[dict[str, Any]]):
     other_in_service_dc_mw = serializers.DictField(
         child=serializers.FloatField(allow_null=True), required=False
     )
-    # Only of a plant that the market pays.
     price_stops = ListedPriceStopsOutput(required=False)
     results = IncidentListOutput(many=True)
 
 
-def _is_paid_market_price_tomorrow(plant: Plant, now: datetime) -> bool:
-    regime = plant_regime(plant)
-    tomorrow = plant_today(plant, now) + timedelta(days=1)
-    return regime is not None and paid_market_price(regime[1], tomorrow) is True
+def _price_stops(plant: Plant, now: datetime) -> dict[str, Any]:
+    mode = chosen_mode(price_stop_setting(plant.pk))
+    market_paid = market_pays(plant, plant_today(plant, now) + timedelta(days=1)) is True
+    automatic = expects_stops(mode, market_paid)
+    limit = mode.tl_per_mwh if isinstance(mode, Limit) else None
+    return ListedPriceStopsOutput(
+        {
+            "automatic": automatic,
+            "limit": limit,
+            "market_paid": market_paid,
+            "runs": price_stop_costs.runs_at_low_prices(plant, now)
+            if automatic and limit is None
+            else None,
+        }
+    ).data
 
 
 class PriceStopsView(ScopedView[PlantIncident]):
@@ -670,8 +709,9 @@ class PriceStopsView(ScopedView[PlantIncident]):
         scope = self.scope()
         data = PriceStopsInput(data=request.data)
         data.is_valid(raise_exception=True)
-        operations.set_price_stops(*scope, automatic=data.validated_data["automatic"])
-        return Response({"automatic": data.validated_data["automatic"]})
+        chosen = data.validated_data
+        operations.set_price_stops(*scope, automatic=chosen["automatic"], own_limit=chosen["limit"])
+        return Response(PriceStopsOutput(chosen).data)
 
 
 class IncidentsView(ScopedView[PlantIncident]):
@@ -715,12 +755,7 @@ class IncidentsView(ScopedView[PlantIncident]):
             response.data["in_service_dc_mw"] = in_service_dc_mw
             if other_in_service:
                 response.data["other_in_service_dc_mw"] = other_in_service
-            if _is_paid_market_price_tomorrow(plant, now):
-                automatic = enters_price_stops(plant.pk)
-                runs = price_stop_costs.runs_at_low_prices(plant, now) if automatic else None
-                response.data["price_stops"] = ListedPriceStopsOutput(
-                    {"automatic": automatic, "runs": runs}
-                ).data
+            response.data["price_stops"] = _price_stops(plant, now)
         return response
 
     @extend_schema(
