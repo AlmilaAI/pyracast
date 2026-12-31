@@ -37,6 +37,8 @@ its first live one.
 - Values equal those of the public store: same cells, same formulas, same rounding.
 - WeatherNext's archive was written in one go in August 2026. A box keeps that time; the rows cut
   from it carry the run's usual arrival, and the true time as `written_at` in their layout.
+- Set the switch only once Settings shows all runs of the archive kept: before, the collection of
+  live runs reads the missing ones itself, without this pause.
 - Emptying the switch stops new cuts and renewals only: forecasts go on reading the rows already
   cut, and renewed estimates stay.
 
