@@ -266,12 +266,12 @@ def test_a_job_uses_whole_future_hours_and_begins_within_the_next_fourteen(
     )
 
 
-def test_a_job_that_may_have_run_over_is_asked_about_once_and_reopened(
+def test_a_job_that_may_have_run_over_is_asked_about_and_reopened(
     plant_day: SeriesReads, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     row = job(plant_day, TOMORROW, TOMORROW + DAY, 3, 4, 9)
     first_morning = ELEVEN + 3 * DAY
-    for at in (ELEVEN, ELEVEN + 2 * DAY, midnight(TODAY + 4 * DAY)):
+    for at in (ELEVEN, ELEVEN + 2 * DAY):
         assert asked(plant_day, monkeypatch, at) is None
     assert asked(plant_day, monkeypatch, first_morning) == "ran_over"
     assert stations_out(plant_day, TODAY + 3 * DAY) == set()

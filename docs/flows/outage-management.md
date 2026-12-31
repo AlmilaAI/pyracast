@@ -53,6 +53,9 @@ limits. See [full-stops.md](full-stops.md) for unrecorded full-stop detection.
   revision-pinned `ImpactInputs` under lock (one retry on concurrent change; stores `null` if
   inputs still changed on retry). New confirmations refuse stale `expected_revision` (409) and
   cancelled or ended outages (`INCIDENT_CLOSED`).
+- **A passed end:** stations or panels are asked about until a person answers, cancels or records
+  the loss again; by email when the end comes and every seventh day after. Other records: that day
+  and the next. "Still out" reopens only the stations asked about.
 - **Open-loss answers and partial returns:** reporting `stations_back` atomically splits an
   ended record for returned stations and leaves the rest open. Answering "Still so" appends
   an `OpenLossAnswer` resting prompts without changing forecasts; any `loss_state_key` change

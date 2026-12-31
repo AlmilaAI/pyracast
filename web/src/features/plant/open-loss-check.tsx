@@ -534,7 +534,9 @@ function ranOverQuestion(
     if (row.effect === "grid_limit") return t("gridEndQuestion", { time });
     if (row.effect === "reduced_capacity")
         return t("countedBackPanelsQuestion", { time });
-    return inline
+    // The card names the stations of the record; a later record may hold some of them.
+    return inline &&
+        row.open_loss_stations_back.length === row.stations_out.length
         ? t("countedBackQuestion", { time })
         : t("countedBackStationsQuestion", {
               numbers: row.open_loss_stations_back.join(", "),

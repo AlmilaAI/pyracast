@@ -943,28 +943,7 @@ def return_stations(
         if not set(stations_back) < set(row.stations_out):
             raise DomainError(ErrorCode.INVALID_REQUEST, UNEXPECTED, field="stations_back")
         _refuse_later_return(ends_at, now)
-        recorded = _recorded_values(row)
-        back = prepare_incident(
-            actor,
-            plant,
-            values={
-                **recorded,
-                "stations_out": stations_back,
-                "ends_at": ends_at,
-            },
-        )
-        rest = prepare_incident(
-            actor,
-            plant,
-            incident_id=incident_id,
-            expected_revision=expected_revision,
-            values={
-                **recorded,
-                "stations_out": [
-                    number for number in row.stations_out if number not in stations_back
-                ],
-            },
-        )
+        back, rest = _divide(actor, plant, row, stations_back, ends_at, rest_ends_at=row.ends_at)
         if check_impact is not None:
             check_impact(plant, (back, rest))
         # In this order no moment between the two revisions reads fewer stations out than were.
@@ -973,6 +952,36 @@ def return_stations(
         if rest.ends_at is None:
             _answer(plant, rest.revisions.get(revision=rest.revision), actor)
         return rest
+
+
+def _divide(
+    actor: User,
+    plant: Plant,
+    row: PlantIncident,
+    stations: Collection[int],
+    ends_at: datetime,
+    *,
+    rest_ends_at: datetime | None,
+) -> tuple[PlantIncident, PlantIncident]:
+    """A new record of the stations that came back, and the old one with the rest. Unwritten."""
+    recorded = _recorded_values(row)
+    back = prepare_incident(
+        actor,
+        plant,
+        values={**recorded, "stations_out": sorted(stations), "ends_at": ends_at},
+    )
+    rest = prepare_incident(
+        actor,
+        plant,
+        incident_id=row.pk,
+        expected_revision=row.revision,
+        values={
+            **recorded,
+            "stations_out": [number for number in row.stations_out if number not in stations],
+            "ends_at": rest_ends_at,
+        },
+    )
+    return back, rest
 
 
 def move_end_from_production(plant: Plant, row: PlantIncident, ends_at: datetime | None) -> None:
@@ -1000,16 +1009,26 @@ def _was_planned_until_reopened(row: PlantIncident) -> bool:
 
 
 def _reopen(
-    actor: User, plant: Plant, row: PlantIncident, check_impact: ImpactCheck | None
+    actor: User,
+    plant: Plant,
+    row: PlantIncident,
+    asked: Collection[int],
+    check_impact: ImpactCheck | None,
 ) -> PlantIncident:
-    """The job runs past its planned end; from now on its return ends it."""
-    reopened = prepare_incident(
-        actor,
-        plant,
-        incident_id=row.pk,
-        expected_revision=row.revision,
-        values={**_recorded_values(row), "ends_at": None},
-    )
+    """The loss outlasts its stated end; from now on its return ends it. Of its stations only
+    those `asked` about go on, since a later record tells about the others."""
+    told = set(row.stations_out).difference(asked)
+    if told and row.ends_at is not None:
+        ended, reopened = _divide(actor, plant, row, told, row.ends_at, rest_ends_at=None)
+        _write(plant, ended, actor, wake=False)
+    else:
+        reopened = prepare_incident(
+            actor,
+            plant,
+            incident_id=row.pk,
+            expected_revision=row.revision,
+            values={**_recorded_values(row), "ends_at": None},
+        )
     if check_impact is not None:
         check_impact(plant, reopened)
     return _write(plant, reopened, actor)
@@ -1050,7 +1069,7 @@ def record_open_loss_answer(
         if state.kind != question_kind or state.latest_answer_id != previous_answer_id:
             raise StaleIncidentError(row)
         if question_kind == OpenLossQuestionKind.RAN_OVER:
-            row = _reopen(actor, plant, row, check_impact)
+            row = _reopen(actor, plant, row, state.stations_back, check_impact)
             current_revision = row.revisions.get(revision=row.revision)
         today = plant_today(plant, now)
         if question_kind == OpenLossQuestionKind.METER_CONTRADICTION:

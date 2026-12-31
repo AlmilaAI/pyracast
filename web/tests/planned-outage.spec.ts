@@ -879,6 +879,7 @@ for (const [language, section, question, still, tell] of [
             starts_at: "2026-11-08T21:00:00Z",
             ends_at: "2026-11-09T21:00:00Z",
             open_loss_question: "ran_over",
+            open_loss_stations_back: stationJob.stations_out,
         } as const;
         const reopened = {
             ...ended,
@@ -935,6 +936,40 @@ for (const [language, section, question, still, tell] of [
             },
         ]);
     });
+
+test("a card asks only about the stations that no later record holds", async ({
+    page,
+}) => {
+    await signIn(page);
+    await countStations(page);
+    await page.route("**/plants/21/outages/**", (route) =>
+        route.fulfill({
+            json: answer("IncidentPage", {
+                ...paged([
+                    {
+                        ...stationJob,
+                        status: "resolved",
+                        starts_at: "2026-10-08T21:00:00Z",
+                        ends_at: "2026-10-09T21:00:00Z",
+                        open_loss_question: "ran_over",
+                        open_loss_stations_back: [3, 9],
+                    },
+                ]),
+                can_propose: false,
+                proposal_unavailable_reason: "admin_edits_directly",
+            }),
+        }),
+    );
+    await openPlant(page, "Outages");
+    await expect(
+        page
+            .getByRole("article")
+            .getByText(
+                "Inverter stations 3, 9 count as in service again since 10 Oct 2026, 00:00. Still out?",
+                { exact: true },
+            ),
+    ).toBeVisible();
+});
 
 for (const language of ["en", "tr"] as const) {
     for (const width of [390, 1280]) {
