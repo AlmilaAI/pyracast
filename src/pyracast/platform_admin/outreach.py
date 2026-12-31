@@ -12,6 +12,7 @@ from django.contrib import messages
 from django.contrib.auth.models import User
 from django.core.exceptions import ValidationError
 from django.core.paginator import Paginator
+from django.db.models import BooleanField, ExpressionWrapper
 from django.http import Http404, HttpRequest, HttpResponse
 from django.shortcuts import get_object_or_404, redirect
 from django.urls import reverse
@@ -33,7 +34,9 @@ from pyracast.outreach.comparisons import comparable_plants, last_month_of, uses
 from pyracast.outreach.composition import address_source
 from pyracast.outreach.models import (
     TRANSMITTED,
+    Contact,
     HeldBack,
+    MailRefusal,
     OfferState,
     OutreachKind,
     OutreachMail,
@@ -66,12 +69,12 @@ from pyracast.outreach.people import (
 from pyracast.outreach.plans import reads_plan
 from pyracast.outreach.proof_lifecycle import requests_needing_reply
 from pyracast.outreach.refusals import (
+    TO_ENTER,
     company_recipients,
+    last_day_to_enter,
     mail_outcome,
     refused_among,
-    refused_count,
 )
-from pyracast.outreach.register import Standing, rows_of
 from pyracast.outreach.wording import Hints, hints
 from pyracast.plants.models import Plant
 from pyracast.platform_admin.forms import form_data, form_page, submitted
@@ -83,9 +86,11 @@ from pyracast.platform_admin.outreach_comparison_forms import (
 )
 from pyracast.platform_admin.outreach_forms import (
     ContactForm,
+    EnteredForm,
     FirmForm,
     OutcomeForm,
-    RegistrationForm,
+    RefusalWithdrawalForm,
+    RegisterRefusalForm,
     SeenForm,
     SenderForm,
     SendForm,
@@ -106,6 +111,7 @@ SHOWN_ON_OVERVIEW = 8
 PAGE_SIZE = 50
 # More could not leave on one day.
 MOST_FIRMS = operations.DAILY_MAILS
+# The lowest fine of the year in TL, written to a general address without İYS.
 PREVIEW_POLICY = {
     "default-src": ["'none'"],
     "style-src": ["'unsafe-inline'"],
@@ -143,7 +149,6 @@ HELD_BACK: dict[str, StrPromise] = {
     HeldBack.DAYS_DELETED: gettext_lazy(
         "Not sent: the forecasts of days in this comparison were deleted."
     ),
-    HeldBack.NOT_IN_REGISTER: gettext_lazy("Not sent: check the address in İYS first."),
     HeldBack.RESTORED: gettext_lazy(
         "The database was restored. This email may have left already; check the mailbox's "
         "sent folder first."
@@ -226,10 +231,6 @@ class MailRow:
     @property
     def state(self) -> State:
         return state_of(self.mail, mail_outcome(self.mail, ours=self.ours, refusing=self.refused))
-
-    @property
-    def grounds(self) -> list[OutreachRecipient]:
-        return [row for row in self.recipients if row.grounds]
 
     @property
     def departure(self) -> str:
@@ -433,7 +434,7 @@ def index(request: HttpRequest, *, site: PlatformAdminSite) -> HttpResponse:
         "offers": binding_offers(),
         "sender": _sender(),
         "connected": mailbox.connected(),
-        "refusals": refused_count(),
+        "refusals": MailRefusal.objects.filter(withdrawn_at__isnull=True).count(),
     }
     return site.workspace_response(request, SECTION, _("Emails"), context)
 
@@ -530,13 +531,14 @@ def _group(
     by_plant: dict[str, list[PersonOption]] = {}
     for option in _options(everyone.forecast, selected, fixed_roles=fixed_roles):
         by_plant.setdefault(option.person.plant_name, []).append(option)
+    contacts = _options(everyone.contacts, selected, fixed_roles=fixed_roles)
     return PeopleOfFirm(
         index=index,
         firm=firm,
         token=firm_token(firm),
         team=_options(everyone.team, selected, fixed_roles=fixed_roles),
         forecast_groups=list(by_plant.items()),
-        contacts=_options(everyone.contacts, selected, fixed_roles=fixed_roles),
+        contacts=contacts,
         own=_options(everyone.own, selected, fixed_roles=fixed_roles),
         add_form=form,
         fixed_roles=fixed_roles is not None,
@@ -700,6 +702,7 @@ def people(request: HttpRequest, *, site: PlatformAdminSite) -> HttpResponse:
         _group(index, firm, roles, add_forms.get(index))
         for index, (firm, roles) in enumerate(asked_items)
     ]
+    timezone.localdate()
     return site.workspace_response(
         request,
         SECTION,
@@ -708,6 +711,7 @@ def people(request: HttpRequest, *, site: PlatformAdminSite) -> HttpResponse:
             "groups": groups,
             "somebody": any(group.has_company_people for group in groups),
             "selection_summary": _selection_summary(groups),
+            "same_choice": encode_firms(dict(asked_items), plants=plants) if asked_items else "",
             "plants": plants,
             "search": search,
             "matches": matches,
@@ -1130,7 +1134,6 @@ def look(request: HttpRequest, submission: uuid.UUID, *, site: PlatformAdminSite
         .first()
     )
     rows = _draft_rows(offered_batch)
-    in_register = rows_of(waiting, sender, now) if sender else []
     only_label = ""
     if len(waiting) == 1:
         sole = rows[0].recipients
@@ -1151,8 +1154,6 @@ def look(request: HttpRequest, submission: uuid.UUID, *, site: PlatformAdminSite
             "recipient_summary": recipient_summary,
             "texts_differ": operations.texts_differ(waiting),
             "unopened": len(offered_batch.unopened),
-            "in_register": in_register,
-            "unchecked": any(row.standing != Standing.OPEN for row in in_register),
             "left": left_out(request, submission),
             "subject": waiting[0].subject,
             "kind": waiting[0].kind,
@@ -1254,6 +1255,7 @@ def mail_page(request: HttpRequest, mail_id: int, *, site: PlatformAdminSite) ->
             OutreachOutcome(chosen_outcome) if chosen_outcome else None,
             form.cleaned_data["note"],
             refused_ids=form.refused_ids(),
+            refused_by=form.refusal_source(),
         )
         messages.success(request, _("Saved."))
         return redirect("admin:workspace_email", mail_id=mail.pk)
@@ -1333,6 +1335,19 @@ def firm_page(request: HttpRequest, *, site: PlatformAdminSite) -> HttpResponse:
     return firm_response(request, _chosen_firm(request), site=site)
 
 
+@require_POST
+def contact_deletion(request: HttpRequest, contact_id: int) -> HttpResponse:
+    contact = get_object_or_404(Contact.objects.select_related("tenant"), pk=contact_id)
+    tenant = contact.tenant
+    firm = Firm(tenant.name, tenant.pk) if tenant else Firm(contact.firm_name)
+    _done(
+        request,
+        partial(operations.delete_contact, _platform(request), contact.pk),
+        _("The person was deleted."),
+    )
+    return redirect(f"{reverse('admin:workspace_email_firm')}?{firm_query(firm)}")
+
+
 @require_http_methods(["GET", "POST"])
 def sender_page(request: HttpRequest, *, site: PlatformAdminSite) -> HttpResponse:
     sender = _sender()
@@ -1356,12 +1371,101 @@ def sender_page(request: HttpRequest, *, site: PlatformAdminSite) -> HttpRespons
             "sender": sender,
             "mailbox": mailbox.address(),
             "connected": mailbox.connected(),
-            "registration": RegistrationForm(
-                initial={"registered_on": sender.iys_registered_on if sender else None}
-            ),
         },
         section=SECTION,
     )
+
+
+def _refusals_response(
+    request: HttpRequest,
+    *,
+    site: PlatformAdminSite,
+    failed_id: int | None = None,
+    failed_form: RefusalWithdrawalForm | None = None,
+    add_form: RegisterRefusalForm | None = None,
+) -> HttpResponse:
+    waiting_first = ExpressionWrapper(TO_ENTER, BooleanField()).desc()
+    rows = MailRefusal.objects.select_related("recipient__mail").order_by(
+        waiting_first, "-refused_at", "-pk"
+    )
+    page = Paginator(rows, PAGE_SIZE).get_page(request.GET.get("page"))
+    shown = [
+        (
+            refusal,
+            last_day_to_enter(refusal.refused_at) if refusal.to_enter else None,
+            failed_form
+            if refusal.pk == failed_id
+            else RefusalWithdrawalForm(initial={"refused_at": refusal.refused_at.isoformat()}),
+            refusal.pk == failed_id,
+        )
+        for refusal in page
+    ]
+    return site.workspace_response(
+        request,
+        SECTION,
+        _("People who want no emails"),
+        {
+            "page_obj": page,
+            "refusals": shown,
+            "add_form": add_form
+            or RegisterRefusalForm(initial={"refused_on": departure.local(timezone.now()).date()}),
+        },
+        status=400 if failed_form or add_form else 200,
+        template="email_refusals",
+    )
+
+
+@require_http_methods(["GET", "POST"])
+def refusals(request: HttpRequest, *, site: PlatformAdminSite) -> HttpResponse:
+    """The list; a POST adds an address that refuses us in İYS."""
+    if request.method == "GET":
+        return _refusals_response(request, site=site)
+    form = RegisterRefusalForm(request.POST)
+
+    def add() -> HttpResponse:
+        operations.add_register_refusal(_platform(request), **form.cleaned_data)
+        messages.success(request, _("Saved."))
+        return redirect("admin:workspace_email_refusals")
+
+    return submitted(request, form, add) or _refusals_response(request, site=site, add_form=form)
+
+
+@require_POST
+def refusal_entered(request: HttpRequest, refusal_id: int) -> HttpResponse:
+    get_object_or_404(MailRefusal, pk=refusal_id)
+    form = EnteredForm(request.POST)
+    if not form.is_valid():
+        raise Http404
+    enter = partial(
+        operations.enter_refusal,
+        _platform(request),
+        refusal_id,
+        refused_at=form.cleaned_data["refused_at"],
+    )
+    _done(request, enter, _("Saved."))
+    return redirect("admin:workspace_email_refusals")
+
+
+@require_POST
+def withdraw_refusal(
+    request: HttpRequest, refusal_id: int, *, site: PlatformAdminSite
+) -> HttpResponse:
+    get_object_or_404(MailRefusal, pk=refusal_id)
+    form = RefusalWithdrawalForm(request.POST)
+
+    def withdraw() -> HttpResponse:
+        operations.withdraw_refusal(
+            _platform(request),
+            refusal_id,
+            form.cleaned_data["note"],
+            refused_at=form.cleaned_data["refused_at"],
+        )
+        messages.success(request, _("The refusal was withdrawn."))
+        return redirect("admin:workspace_email_refusals")
+
+    if response := submitted(request, form, withdraw):
+        return response
+    return _refusals_response(request, site=site, failed_id=refusal_id, failed_form=form)
 
 
 def _guarded(view: Callable[..., HttpResponse], site: PlatformAdminSite) -> Any:
@@ -1396,6 +1500,7 @@ def routes(site: PlatformAdminSite, *more: Pages) -> Pages:
 def _pages(site: PlatformAdminSite) -> Pages:
     draft = "emails/drafts/<uuid:submission>/"
     mail = "emails/<int:mail_id>/"
+    contact = "emails/contacts/<int:contact_id>/"
     return (
         ("emails/", partial(index, site=site), "workspace_emails"),
         ("emails/sent/", partial(sent, site=site), "workspace_emails_sent"),
@@ -1414,5 +1519,17 @@ def _pages(site: PlatformAdminSite) -> Pages:
         (mail, partial(mail_page, site=site), "workspace_email"),
         (f"{mail}preview/", mail_preview, "workspace_email_preview"),
         ("emails/company/", partial(firm_page, site=site), "workspace_email_firm"),
+        (f"{contact}deletion/", contact_deletion, "workspace_email_contact_deletion"),
         ("emails/sender/", partial(sender_page, site=site), "workspace_email_sender"),
+        ("emails/refusals/", partial(refusals, site=site), "workspace_email_refusals"),
+        (
+            "emails/refusals/<int:refusal_id>/entered/",
+            refusal_entered,
+            "workspace_email_refusal_entered",
+        ),
+        (
+            "emails/refusals/<int:refusal_id>/withdraw/",
+            partial(withdraw_refusal, site=site),
+            "workspace_email_refusal_withdraw",
+        ),
     )

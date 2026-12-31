@@ -133,7 +133,7 @@ from pyracast.orchestration.restore_hold import standing_hold
 from pyracast.orchestration.standing_faults import LASTING, standing_since
 from pyracast.orchestration.statement_share import heavy_sample
 from pyracast.outreach.models import MailRefusal, SenderDetails
-from pyracast.outreach.register import told_too_late
+from pyracast.outreach.refusals import entered_too_late
 from pyracast.plants import production_import_jobs as import_jobs
 from pyracast.plants.models import (
     ProductionImportJobStatus,
@@ -812,7 +812,7 @@ CHECKS: tuple[Check, ...] = (
     Check(
         "register_refusal_late",
         "outreach_refusals",
-        lambda window: told_too_late(window.now),
+        lambda window: entered_too_late(window.now),
         told=Told.BOTH_ENDS,
     ),
     Check("overdue_metering", "metering", _overdue_metering),

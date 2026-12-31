@@ -1,5 +1,5 @@
 {% extends "admin/workspace/base.html" %}
-{% load i18n %}
+{% load i18n l10n %}
 {% block title %}{{ title }}{% endblock %}
 {% block heading %}{{ title }}{% endblock %}
 {% block backlink %}<a class="back-link" href="{% url 'admin:workspace_emails' %}">{% translate "Emails" %}</a>{% endblock %}

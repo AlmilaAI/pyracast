@@ -1,6 +1,6 @@
 """What waits for us today. Every line follows from an offer, its invoice, a plant's last mail day,
-a restore or the calendar, and is gone once the missing fact is typed; nothing here stores that
-somebody saw it."""
+a refusal, a restore or the calendar, and is gone once the missing fact is typed; nothing here
+stores that somebody saw it."""
 
 import re
 from collections.abc import Callable, Iterator, Sequence
@@ -24,6 +24,7 @@ from pyracast.outreach.models import (
     Invoice,
     LastMailDay,
     LastMailDayEnd,
+    MailRefusal,
     Offer,
     OfferState,
     ProofRequestStatus,
@@ -43,8 +44,7 @@ from pyracast.outreach.people import (
     regions_mailing_their_firm,
 )
 from pyracast.outreach.proof_lifecycle import requests_needing_reply
-from pyracast.outreach.refusals import refused_among
-from pyracast.outreach.register import last_day_to_tell, refusals_to_tell
+from pyracast.outreach.refusals import TO_ENTER, last_day_to_enter, refused_among
 from pyracast.outreach.wording import name_key
 from pyracast.plants.capacity import local_day
 from pyracast.plants.models import Plant
@@ -72,8 +72,8 @@ class Task(StrEnum):
     DAY_PASSED = "passed"
     STOPPED = "stopped"
     AFTER_RESTORE = "restore"
-    PROOF = "proof"
     REGISTER = "register"
+    PROOF = "proof"
     HOLIDAYS = "holidays"
 
 
@@ -407,16 +407,20 @@ def _proof_line(today: date) -> WaitingLine | None:
 
 
 def _register_line() -> WaitingLine | None:
-    waiting_there = list(refusals_to_tell().values_list("pk", "refused_at"))
-    if not waiting_there:
+    refusals = list(
+        MailRefusal.objects.filter(TO_ENTER)
+        .order_by("refused_at", "pk")
+        .values_list("pk", "refused_at")
+    )
+    if not refusals:
         return None
-    oldest = waiting_there[0][1]
+    oldest = refusals[0][1]
     text = ngettext(
         "Enter %(count)d refusal in İYS by %(day)s",
         "Enter %(count)d refusals in İYS by %(day)s",
-        len(waiting_there),
-    ) % {"count": len(waiting_there), "day": _day(last_day_to_tell(oldest))}
-    keys = tuple(f"register:{pk}:{told_at.isoformat()}" for pk, told_at in waiting_there)
+        len(refusals),
+    ) % {"count": len(refusals), "day": _day(last_day_to_enter(oldest))}
+    keys = tuple(f"register:{pk}:{refused_at.isoformat()}" for pk, refused_at in refusals)
     return WaitingLine(Task.REGISTER, istanbul_day(oldest), text, request_keys=keys)
 
 

@@ -5,7 +5,7 @@ import hashlib
 import uuid
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, time, timedelta
 from typing import Literal
 
 from django.contrib.admin.models import ADDITION, CHANGE, DELETION, LogEntry
@@ -21,7 +21,7 @@ from pyracast.accounts.authorization import Platform, lock_platform_operator
 from pyracast.accounts.models import Tenant
 from pyracast.accounts.support import has_live_support_visit
 from pyracast.errors import ConflictError, DomainError, ErrorCode, ForbiddenError
-from pyracast.outreach import departure, mailbox, offers, register
+from pyracast.outreach import departure, mailbox, offers
 from pyracast.outreach.comparisons import committed_mails, lost_a_day
 from pyracast.outreach.composition import Composed
 from pyracast.outreach.last_mail_operations import follow_offer, lock_plants
@@ -40,8 +40,7 @@ from pyracast.outreach.models import (
     OutreachRecipient,
     OutreachStatus,
     RecipientRole,
-    RegisterEvent,
-    RegisterEventKind,
+    RefusalSource,
     SenderDetails,
 )
 from pyracast.outreach.offer_mail import compose_mail, seller_of
@@ -68,11 +67,9 @@ from pyracast.outreach.queue import (
     return_to_draft,
 )
 from pyracast.outreach.refusals import (
-    address_digest,
     lock_addresses,
-    newest_in_register,
+    record_register_refusal,
     record_told_refusals,
-    told_to_us,
 )
 from pyracast.outreach.shared_text import refuse_names_of_one
 from pyracast.outreach.wording import one_line
@@ -155,43 +152,6 @@ def add_contact(access: Platform, firm: Firm, entry: NewContact) -> Contact:
     )
     _log(operator, contact, ADDITION, "Added a contact.")
     return contact
-
-
-@dataclass(frozen=True)
-class ContactCard:
-    """What we know about a contact besides the address."""
-
-    name: str = ""
-    request: str = ""
-    requested_on: date | None = None
-    source: str = ""
-
-
-def _refuse_a_coming_day(day: date | None, field: str) -> None:
-    if day is not None and day > departure.local(timezone.now()).date():
-        raise DomainError(ErrorCode.INVALID_REQUEST, _("This day has not come yet."), field=field)
-
-
-@transaction.atomic
-def save_contact(access: Platform, contact_id: int, card: ContactCard) -> None:
-    """A request stands for İYS only with its words and its day."""
-    operator = _operator(access)
-    if card.request and card.requested_on is None:
-        raise DomainError(
-            ErrorCode.INVALID_REQUEST, _("Say when they asked."), field="requested_on"
-        )
-    if card.requested_on is not None and not card.request:
-        raise DomainError(ErrorCode.INVALID_REQUEST, _("Write what they asked."), field="request")
-    _refuse_a_coming_day(card.requested_on, "requested_on")
-    contact = Contact.objects.select_for_update().get(pk=contact_id)
-    if card.request:
-        contact.reason = ContactReason.ASKED
-    elif contact.reason == ContactReason.ASKED:
-        contact.reason = ""
-    contact.name, contact.source = card.name, card.source
-    contact.request, contact.requested_on = card.request, card.requested_on
-    contact.save(update_fields=["name", "reason", "request", "requested_on", "source"])
-    _log(operator, contact, CHANGE, "Changed a contact.")
 
 
 @transaction.atomic
@@ -630,25 +590,6 @@ def _plan(
     )
 
 
-def _refuse_recipients(mail: OutreachMail, sender: SenderDetails, planned_at: datetime) -> None:
-    if refusing := refused_recipients(mail):
-        raise DomainError(
-            ErrorCode.INVALID_REQUEST,
-            _("%(address)s does not want our emails.") % {"address": ", ".join(refusing)},
-        )
-    if bad := invalid_recipients(mail):
-        raise DomainError(
-            ErrorCode.INVALID_REQUEST,
-            _("%(address)s no longer belongs to the company's people.")
-            % {"address": ", ".join(bad)},
-        )
-    if unchecked := register.unchecked(mail, sender, planned_at):
-        raise DomainError(
-            ErrorCode.INVALID_REQUEST,
-            _("Check %(address)s in İYS first.") % {"address": ", ".join(unchecked)},
-        )
-
-
 @transaction.atomic
 def plan_mails(
     access: Platform, submission: uuid.UUID, seen: str, when: When
@@ -696,7 +637,17 @@ def plan_mails(
                 _("The forecasts of days in this comparison were deleted. Delete the draft."),
                 status=409,
             )
-        _refuse_recipients(mail, sender, planned_at)
+        if refusing := refused_recipients(mail):
+            raise DomainError(
+                ErrorCode.INVALID_REQUEST,
+                _("%(address)s does not want our emails.") % {"address": ", ".join(refusing)},
+            )
+        if bad := invalid_recipients(mail):
+            raise DomainError(
+                ErrorCode.INVALID_REQUEST,
+                _("%(address)s no longer belongs to the company's people.")
+                % {"address": ", ".join(bad)},
+            )
         if mail.kind == OutreachKind.REMINDER:
             offers.refuse_foreign_reminder_recipients(mail, recipients_of(mail))
     _refuse_repeated_figures(waiting)
@@ -712,16 +663,8 @@ def plan_mails(
         if mail.kind == OutreachKind.OFFER:
             follow_offer(operator, mail.offer, open_longer=True)
         _plan(mail, composed, sender, planned_at)
-        _keep_grounds(mail)
         _log(operator, mail, CHANGE, f"Planned for {planned_at.isoformat()}.")
     return waiting
-
-
-def _keep_grounds(mail: OutreachMail) -> None:
-    rows = [row for row in recipients_of(mail) if row.contact is not None]
-    for row in rows:
-        row.grounds = row.contact.grounds if row.contact else ""
-    OutreachRecipient.objects.bulk_update(rows, ["grounds"])
 
 
 def _reads_as(mail: OutreachMail, composed: Composed) -> bool:
@@ -838,13 +781,14 @@ def record_outcome(
     note: str,
     *,
     refused_ids: Collection[int] = (),
+    refused_by: RefusalSource = RefusalSource.TOLD,
 ) -> None:
     operator = _operator(access)
     mail = OutreachMail.objects.select_for_update().get(
         pk=mail_id, copy_of=None, status__in=TRANSMITTED
     )
     if outcome == OutreachOutcome.NO_MORE_MAIL:
-        record_told_refusals(mail, refused_ids, timezone.now(), operator.pk)
+        record_told_refusals(mail, refused_ids, timezone.now(), operator.pk, refused_by)
     else:
         mail.outcome = outcome or ""
     mail.note = note
@@ -863,6 +807,59 @@ def record_note(access: Platform, mail_id: int, note: str) -> None:
     _log(operator, mail, CHANGE, "Changed the note.")
 
 
+def _refusal_as_shown(refusal_id: int, refused_at: datetime) -> MailRefusal:
+    """Locked against a transmission and a new refusal of the same address."""
+    lock_addresses([MailRefusal.objects.select_related("recipient").get(pk=refusal_id).address])
+    refusal = (
+        MailRefusal.objects.select_for_update(of=("self",))
+        .select_related("recipient__mail")
+        .get(pk=refusal_id)
+    )
+    if refusal.refused_at != refused_at:
+        raise _refusal_changed()
+    return refusal
+
+
+def _refusal_changed() -> ConflictError:
+    return ConflictError(
+        ErrorCode.CONFLICT, _("The refusal changed after you opened this page. Open it again.")
+    )
+
+
+@transaction.atomic
+def enter_refusal(access: Platform, refusal_id: int, *, refused_at: datetime) -> None:
+    """The operator entered it in İYS."""
+    operator = _operator(access)
+    refusal = _refusal_as_shown(refusal_id, refused_at)
+    if refusal.entered_at is not None:
+        return  # Pressed twice.
+    if not refusal.to_enter:
+        raise _refusal_changed()
+    refusal.entered_at, refusal.entered_by = timezone.now(), operator
+    refusal.save(update_fields=["entered_at", "entered_by"])
+    _log(operator, refusal, CHANGE, "Entered the refusal in the consent register.")
+
+
+@transaction.atomic
+def add_register_refusal(access: Platform, address: str, refused_on: date, note: str) -> None:
+    """An address that refuses us in İYS gets no mail, from any firm."""
+    operator = _operator(access)
+    if refused_on > departure.local(timezone.now()).date():
+        raise DomainError(
+            ErrorCode.INVALID_REQUEST, _("This day has not come yet."), field="refused_on"
+        )
+    address = plain_address(address.strip().lower())
+    refused_at = datetime.combine(refused_on, time(), departure.ZONE)
+    refusal = record_register_refusal(address, refused_at, one_line(note)[:300], operator.pk)
+    if refusal is None:
+        raise DomainError(
+            ErrorCode.INVALID_REQUEST,
+            _("%(address)s is already on this list.") % {"address": address},
+            field="address",
+        )
+    _log(operator, refusal, ADDITION, "Recorded a refusal seen in the consent register.")
+
+
 @transaction.atomic
 def withdraw_refusal(
     access: Platform, refusal_id: int, note: str, *, refused_at: datetime
@@ -876,20 +873,7 @@ def withdraw_refusal(
             _("Write who asked us to write again and when."),
             field="note",
         )
-    address = (
-        MailRefusal.objects.select_related("recipient")
-        .values_list("recipient__address", flat=True)
-        .get(pk=refusal_id)
-    )
-    lock_addresses([address])
-    refusal = (
-        MailRefusal.objects.select_for_update().select_related("recipient__mail").get(pk=refusal_id)
-    )
-    if refusal.refused_at != refused_at:
-        raise ConflictError(
-            ErrorCode.CONFLICT,
-            _("The refusal changed after you opened this page. Open it again."),
-        )
+    refusal = _refusal_as_shown(refusal_id, refused_at)
     if refusal.withdrawn_at is None:
         refusal.withdrawn_at = timezone.now()
         refusal.withdrawn_by = operator
@@ -897,48 +881,6 @@ def withdraw_refusal(
         refusal.save(update_fields=["withdrawn_at", "withdrawn_by", "withdrawal_note"])
         _log(operator, refusal, CHANGE, f"Withdrew the refusal: {refusal.withdrawal_note}")
     return refusal
-
-
-@transaction.atomic
-def record_in_register(
-    access: Platform, address: str, event: RegisterEventKind, *, seen: int, note: str = ""
-) -> None:
-    """`seen` is the newest event the page showed for the address, or 0."""
-    operator = _operator(access)
-    address = plain_address(address.strip().lower())
-    # A mail to the address is transmitted before or after this, never during it.
-    lock_addresses([address])
-    newest = newest_in_register().filter(address=address).first()
-    if newest is not None and newest.pk > seen and newest.event == event:
-        return  # Pressed twice.
-    refuses = told_to_us().filter(address_digest=address_digest(address)).exists()
-    if refuses and event == RegisterEventKind.ENTERED:
-        raise DomainError(
-            ErrorCode.INVALID_REQUEST,
-            _("%(address)s does not want our emails.") % {"address": address},
-        )
-    shown = newest.pk if newest is not None else 0
-    if shown != seen or not register.may_follow(event, newest, refuses=refuses):
-        raise ConflictError(
-            ErrorCode.CONFLICT,
-            _("%(address)s changed after you opened this page. Open it again.")
-            % {"address": address},
-        )
-    note = one_line(note)[:300]
-    if newest is not None and newest.refused and not note:
-        raise DomainError(
-            ErrorCode.INVALID_REQUEST,
-            _("Write who asked us to write again and when."),
-            field="note",
-        )
-    recorded = RegisterEvent.objects.create(
-        address=address,
-        event=event,
-        happened_at=timezone.now(),
-        recorded_by=operator,
-        note=note,
-    )
-    _log(operator, recorded, ADDITION, "Recorded in the consent register.")
 
 
 @dataclass(frozen=True)
@@ -966,18 +908,3 @@ def save_sender(access: Platform, signature: Signature) -> None:
         },
     )
     _log(operator, sender, CHANGE, "Changed the sender's details.")
-
-
-@transaction.atomic
-def record_iys_registration(access: Platform, registered_on: date | None) -> None:
-    """Without the day no mail asks for İYS."""
-    operator = _operator(access)
-    _refuse_a_coming_day(registered_on, "registered_on")
-    sender = SenderDetails.objects.select_for_update().filter(pk=1).first()
-    if sender is None:
-        raise DomainError(
-            ErrorCode.INVALID_REQUEST, _("Complete the sender's details first."), status=409
-        )
-    sender.iys_registered_on = registered_on
-    sender.save(update_fields=["iys_registered_on"])
-    _log(operator, sender, CHANGE, f"Registered with the consent register: {registered_on}.")

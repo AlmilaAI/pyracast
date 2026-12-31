@@ -1,19 +1,19 @@
 import hashlib
 import secrets
 from collections.abc import Collection, Iterable, Sequence
-from datetime import datetime
+from datetime import date, datetime, time
 
 from django.db import connection, transaction
-from django.db.models import Exists, OuterRef, QuerySet
+from django.db.models import Q
 from django.utils.translation import gettext as _
 from django.views.decorators.debug import sensitive_variables
 
 from pyracast.accounts.addresses import plain_address
 from pyracast.accounts.invitations import invitation_digest
 from pyracast.errors import DomainError, ErrorCode
+from pyracast.outreach import departure
 from pyracast.outreach.mailbox import own_addresses
 from pyracast.outreach.models import (
-    REFUSED_IN_REGISTER,
     TRANSMITTED,
     MailRefusal,
     OutreachMail,
@@ -22,11 +22,13 @@ from pyracast.outreach.models import (
     OutreachStatus,
     RecipientRole,
     RefusalSource,
-    RegisterEvent,
 )
 
 # Two-key advisory lock ("PYOR", address): a refusal and a transmission to one address take turns.
 _REFUSAL_LOCK = 0x50594F52
+# İYS hears of a refusal within three working days (docs/flows/commercial-message-register.md).
+ENTER_WITHIN_WORKDAYS = 3
+TO_ENTER = Q(withdrawn_at__isnull=True, entered_at__isnull=True) & ~Q(source=RefusalSource.REGISTER)
 
 
 def address_digest(address: str) -> str:
@@ -43,43 +45,64 @@ def lock_addresses(addresses: Iterable[str]) -> None:
             )
 
 
-def told_to_us() -> QuerySet[MailRefusal]:
-    return MailRefusal.objects.filter(withdrawn_at__isnull=True)
-
-
-def newest_in_register() -> QuerySet[RegisterEvent]:
-    """How each address stands in İYS."""
-    later = RegisterEvent.objects.filter(address=OuterRef("address"), pk__gt=OuterRef("pk"))
-    return RegisterEvent.objects.filter(~Exists(later))
-
-
-def refused_in_register() -> QuerySet[RegisterEvent]:
-    return newest_in_register().filter(event__in=REFUSED_IN_REGISTER)
-
-
 def refused(address: str) -> bool:
-    return bool(refused_among([address]))
+    return MailRefusal.objects.filter(
+        address_digest=address_digest(address), withdrawn_at__isnull=True
+    ).exists()
 
 
 def refused_among(addresses: Collection[str]) -> set[str]:
-    """Those that refused our mails, here or in İYS."""
     digests = {address: address_digest(address) for address in addresses}
     refusals = set(
-        told_to_us()
-        .filter(address_digest__in=digests.values())
-        .values_list("address_digest", flat=True)
+        MailRefusal.objects.filter(
+            address_digest__in=digests.values(), withdrawn_at__isnull=True
+        ).values_list("address_digest", flat=True)
     )
-    there = refused_in_register().filter(
-        address__in={address.strip().lower() for address in addresses}
-    )
-    refusals |= {address_digest(address) for address in there.values_list("address", flat=True)}
     return {address for address, digest in digests.items() if digest in refusals}
 
 
-def refused_count() -> int:
-    there = refused_in_register().values_list("address", flat=True)
-    here = told_to_us().values_list("address_digest", flat=True)
-    return len({*here, *map(address_digest, there)})
+def last_day_to_enter(refused_at: datetime) -> date:
+    return departure.workday_after(departure.local(refused_at).date(), ENTER_WITHIN_WORKDAYS)
+
+
+def entered_too_late(now: datetime) -> Q:
+    """Those whose last day is over."""
+    in_time = departure.workday_before(departure.local(now).date(), ENTER_WITHIN_WORKDAYS)
+    return TO_ENTER & Q(refused_at__lt=datetime.combine(in_time, time(), departure.ZONE))
+
+
+def _refuse(
+    address: str,
+    source: RefusalSource,
+    refused_at: datetime,
+    recorded_by: int | None,
+    *,
+    recipient: OutreachRecipient | None = None,
+    note: str = "",
+) -> MailRefusal | None:
+    """The one row of the address, opened again after a withdrawal; None when it stands already."""
+    digest = address_digest(address)
+    row = MailRefusal.objects.select_for_update().filter(address_digest=digest).first()
+    if row is None:
+        row = MailRefusal(address_digest=digest)
+    elif row.withdrawn_at is None:
+        return None
+    row.source, row.refused_at, row.recorded_by_id = source, refused_at, recorded_by
+    row.recipient, row.register_address = recipient, "" if recipient else address
+    row.register_note = note
+    row.entered_at = row.entered_by = None
+    row.withdrawn_at = row.withdrawn_by = None
+    row.withdrawal_note = ""
+    row.save()
+    return row
+
+
+@transaction.atomic
+def record_register_refusal(
+    address: str, refused_at: datetime, note: str, recorded_by: int
+) -> MailRefusal | None:
+    lock_addresses([address])
+    return _refuse(address, RefusalSource.REGISTER, refused_at, recorded_by, note=note)
 
 
 @transaction.atomic
@@ -96,40 +119,8 @@ def record_recipient_refusals(
     if not eligible:
         return 0
     lock_addresses(row.address for row in eligible)
-    recorded_count = 0
-    for row in eligible:
-        digest = address_digest(row.address)
-        existing = MailRefusal.objects.select_for_update().filter(address_digest=digest).first()
-        if existing is None:
-            MailRefusal.objects.create(
-                address_digest=digest,
-                recipient=row,
-                source=source,
-                recorded_by_id=recorded_by,
-                refused_at=now,
-            )
-            recorded_count += 1
-        elif existing.withdrawn_at is not None:
-            existing.recipient = row
-            existing.source = source
-            existing.recorded_by_id = recorded_by
-            existing.refused_at = now
-            existing.withdrawn_at = None
-            existing.withdrawn_by = None
-            existing.withdrawal_note = ""
-            existing.save(
-                update_fields=[
-                    "recipient",
-                    "source",
-                    "recorded_by",
-                    "refused_at",
-                    "withdrawn_at",
-                    "withdrawn_by",
-                    "withdrawal_note",
-                ]
-            )
-            recorded_count += 1
-    return recorded_count
+    recorded = [_refuse(row.address, source, now, recorded_by, recipient=row) for row in eligible]
+    return sum(refusal is not None for refusal in recorded)
 
 
 def company_recipients(
@@ -147,7 +138,11 @@ def visible_company_recipients(mail: OutreachMail) -> list[OutreachRecipient]:
 
 
 def record_told_refusals(
-    mail: OutreachMail, refused_ids: Collection[int], now: datetime, recorded_by: int
+    mail: OutreachMail,
+    refused_ids: Collection[int],
+    now: datetime,
+    recorded_by: int,
+    source: RefusalSource = RefusalSource.TOLD,
 ) -> None:
     candidates = company_recipients(mail)
     targets = [row for row in candidates if row.pk in refused_ids] if refused_ids else candidates
@@ -157,7 +152,7 @@ def record_told_refusals(
             _("Choose who does not want our emails."),
             field="refused_recipients",
         )
-    record_recipient_refusals(targets, RefusalSource.TOLD, now, recorded_by=recorded_by)
+    record_recipient_refusals(targets, source, now, recorded_by=recorded_by)
     if all_company_recipients_refused(mail):
         mail.outcome = OutreachOutcome.NO_MORE_MAIL
 

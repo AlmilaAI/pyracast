@@ -30,7 +30,7 @@ from pyracast.mail.errors import (
 from pyracast.mail.send import send, sending_domain
 from pyracast.notifications.recipients import carries_exactly
 from pyracast.notifications.transmitting import sender_at_work
-from pyracast.outreach import departure, mailbox, offers, register
+from pyracast.outreach import departure, mailbox, offers
 from pyracast.outreach.comparisons import lost_a_day
 from pyracast.outreach.composition import from_address, with_refusal_token
 from pyracast.outreach.models import (
@@ -299,8 +299,6 @@ def _obstacle(
         return HeldBack.REFUSED, ", ".join(refusing)
     if bad := invalid_recipients(mail):
         return HeldBack.NOT_OF_THE_FIRM, ", ".join(bad)
-    if unchecked := register.unchecked(mail, sender, now):
-        return HeldBack.NOT_IN_REGISTER, ", ".join(unchecked)
     if (
         mail.copy_of_id is None
         and mail.comparison is not None

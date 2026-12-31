@@ -760,7 +760,12 @@ def test_console_no_more_mail_records_chosen_non_own_recipients(operator: User) 
     # Mark only CC as refusing -> only CC recorded, mail.outcome remains "".
     client.post(
         _url("email", planned.pk),
-        {"outcome": "no_more_mail", "refused_recipients": [str(cc_row.pk)], "note": ""},
+        {
+            "outcome": "no_more_mail",
+            "refused_recipients": [str(cc_row.pk)],
+            "refused_by": "reply",
+            "note": "",
+        },
     )
     planned.refresh_from_db()
     assert list(MailRefusal.objects.values_list("address_digest", flat=True)) == [
@@ -771,7 +776,12 @@ def test_console_no_more_mail_records_chosen_non_own_recipients(operator: User) 
     # Mark remaining To as refusing -> mail.outcome becomes NO_MORE_MAIL.
     client.post(
         _url("email", planned.pk),
-        {"outcome": "no_more_mail", "refused_recipients": [str(to_row.pk)], "note": ""},
+        {
+            "outcome": "no_more_mail",
+            "refused_recipients": [str(to_row.pk)],
+            "refused_by": "reply",
+            "note": "",
+        },
     )
     planned.refresh_from_db()
     assert planned.outcome == OutreachOutcome.NO_MORE_MAIL
@@ -1529,6 +1539,7 @@ def test_step1_multi_firm_search_add_and_validation_and_draft_people_edges(
     )
     assert missing_pick.status_code == 400
     assert "Choose who does not want our emails." in missing_pick.content.decode()
+    assert "Choose how they said so." in missing_pick.content.decode()
 
 
 @override_settings(**CONNECTED)
@@ -1562,6 +1573,7 @@ def test_safety_guards_offer_no_more_mail_form_and_carries_exactly(
     )
     assert resp.status_code == 400
     assert "Choose who does not want our emails." in resp.content.decode()
+    assert "Choose how they said so." in resp.content.decode()
 
     # Backfill blank contact name on duplicate add_contact, and check mixed address_source.
     blank_c = operations.add_contact(
@@ -1747,6 +1759,7 @@ def test_console_refusal_race_records_remaining_person_and_shows_partial_refusal
         {
             "outcome": OutreachOutcome.NO_MORE_MAIL,
             "refused_recipients": [str(ayse_row.pk), str(mehmet_row.pk)],
+            "refused_by": "phone",
             "note": "İkisi de istedi",
         },
     )

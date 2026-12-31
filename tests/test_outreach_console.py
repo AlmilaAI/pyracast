@@ -310,13 +310,13 @@ def test_an_answer_of_no_more_mail_joins_the_list(console: Client) -> None:
     press(console, submission)
     row = OutreachMail.objects.get()
     queue.send_outreach_mail(row.pk, LEAVES)
-    console.post(url("email", row.pk), {"outcome": "no_more_mail", "note": ""})
+    console.post(url("email", row.pk), {"outcome": "no_more_mail", "refused_by": "phone"})
     row.refresh_from_db()
     assert row.outcome == OutreachOutcome.NO_MORE_MAIL
     assert MailRefusal.objects.count() == 1
     page = text(console.get(url("email_refusals"), headers=TURKISH))
     assert user.email in page
-    assert "İYS" not in page
+    assert "İYS’ye son giriş günü: 29 Aralık 2026." in page  # noqa: RUF001 -- Turkish copy.
     refused = text(console.get(url("email_people"), {"firm": str(firm.tenant_id)}, headers=TURKISH))
     assert "Yazmamızı istemiyor" in refused  # noqa: RUF001 -- Turkish copy.
     assert "disabled" in refused
@@ -437,8 +437,6 @@ def test_a_press_during_a_support_visit_says_why_nothing_happened(
     row = OutreachMail.objects.get()
     stopped = console.post(url("emails_stop"), {"mail": row.pk}, follow=True)
     assert "End the active support visit" in text(stopped)
-    registered = console.post(url("email_register"), follow=True)
-    assert "End the active support visit" in text(registered)
     deleted = console.post(url("email_draft_deletion", submission), follow=True)
     assert "End the active support visit" in text(deleted)
     assert "The draft was deleted." not in text(deleted)
