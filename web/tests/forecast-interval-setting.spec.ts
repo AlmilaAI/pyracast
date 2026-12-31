@@ -706,6 +706,9 @@ test("an open historical forecast refreshes without polling when /sites/ reports
     const sitesReads: (15 | 60)[] = [];
     const forecastReads: { date: string | null; resolution: string | null }[] =
         [];
+    // The days beside it are read ahead; see neighbour-days.spec.ts.
+    const shownReads = () =>
+        forecastReads.filter((read) => read.date === "2026-10-01");
     await page.route("**/api/tenants/1/sites/", (route) => {
         sitesReads.push(currentInterval);
         return route.fulfill({
@@ -764,7 +767,7 @@ test("an open historical forecast refreshes without polling when /sites/ reports
     await expect(
         page.getByRole("img", { name: "Hourly production (MWh)" }),
     ).toBeVisible();
-    expect(forecastReads).toHaveLength(1);
+    expect(shownReads()).toHaveLength(1);
 
     // Server switches plant to 15 minutes; the next /sites/ poll triggers a fresh historical forecast read.
     const readsBefore = sitesReads.length;
@@ -780,7 +783,7 @@ test("an open historical forecast refreshes without polling when /sites/ reports
     expect(sitesReads.length).toBeGreaterThan(readsBefore);
     expect(sitesReads.at(-1)).toBe(15);
     await expectInterval(page, 15);
-    expect(forecastReads).toHaveLength(2);
+    expect(shownReads()).toHaveLength(2);
     expect(forecastReads.every((r) => r.resolution === null)).toBe(true);
 
     // Navigating to a pre-QI day whose issue lacks "15" still renders as a genuine hourly fallback.

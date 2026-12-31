@@ -4,6 +4,7 @@ import { plantDay } from "@/lib/format/time";
 import type { DisplayUnits } from "@/ui/plant-units";
 import {
     comparedQuarterHours,
+    saysOutage,
     type ComparisonDayData,
     type ComparisonInterval,
 } from "../comparison-figures";
@@ -78,6 +79,7 @@ export type DayHour = {
     quarters?: DayQuarter[];
     outage?: boolean;
     curtailed?: boolean;
+    zeroPrice?: boolean;
 };
 
 export type DayView = {
@@ -93,7 +95,8 @@ export type DayView = {
     hours: DayHour[];
     firstOpen: number | null;
     largest: { start: string; delta: number } | null;
-    stops: { from: number; to: number }[];
+    /** Each hour lies in one band at most. One at a price of zero says so, unless something else stopped the plant too. */
+    stops: { from: number; to: number; zeroPrice: boolean }[];
 };
 
 type OtherName = "trial" | (typeof OTHER_FIGURE)[keyof typeof OTHER_FIGURE];
@@ -209,15 +212,27 @@ function stopsOver(
     hours: readonly DayHour[],
     outages: Forecast["day_outages"],
 ): DayView["stops"] {
-    return (outages ?? []).flatMap((outage) => {
-        if (outage.effect !== "plant_stopped") return [];
-        const start = Date.parse(outage.starts_at);
-        const end = outage.ends_at ? Date.parse(outage.ends_at) : Infinity;
-        const covers = (hour: DayHour) =>
-            start < hour.endMs && end > hour.startMs;
-        const from = hours.findIndex(covers);
-        return from < 0 ? [] : [{ from, to: hours.findLastIndex(covers) + 1 }];
+    const full = (outages ?? [])
+        .filter((outage) => outage.effect === "plant_stopped")
+        .map((outage) => ({
+            start: Date.parse(outage.starts_at),
+            end: outage.ends_at ? Date.parse(outage.ends_at) : Infinity,
+            lowPrice: outage.low_price,
+        }));
+    const stops: DayView["stops"] = [];
+    hours.forEach((hour, index) => {
+        const over = full.filter(
+            ({ start, end }) => start < hour.endMs && end > hour.startMs,
+        );
+        if (!over.length) return;
+        const zeroPrice =
+            !!hour.zeroPrice && over.every(({ lowPrice }) => lowPrice);
+        const last = stops.at(-1);
+        if (last?.to === index && last.zeroPrice === zeroPrice)
+            last.to = index + 1;
+        else stops.push({ from: index, to: index + 1, zeroPrice });
     });
+    return stops;
 }
 
 /** A day whose output is known: the output is the bar, the KGÜP the line. */
@@ -309,8 +324,9 @@ function producedDay(
             ),
             closed: false,
             quarters,
-            outage: hour.outage,
+            outage: saysOutage(hour),
             curtailed: hour.curtailed,
+            zeroPrice: hour.zero_price,
         };
     });
     return {
@@ -453,6 +469,7 @@ function forecastDay(
         };
         if (energy == null ? isLit(row) : energy > 0) kept.add(start);
     }
+    const zeroPrices = new Set(forecast.zero_price_hours?.map(Date.parse));
     const { gates, now } = moment;
     const closedThrough = gates
         ? now + gates.revision_minutes * 60_000
@@ -498,6 +515,7 @@ function forecastDay(
                 closed,
                 gap,
                 quarters,
+                zeroPrice: zeroPrices.has(startMs),
             };
         },
     );

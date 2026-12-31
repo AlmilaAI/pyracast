@@ -503,7 +503,7 @@ def _day_rows(
 
 
 def _interval_columns(
-    units: DisplayUnits, *, forecast: str, beside: str | None
+    units: DisplayUnits, *, forecast: str, beside: str | None, priced: bool
 ) -> tuple[Column, ...]:
     def column(title: str) -> Column:
         return Column(title, ColumnKind.NUMBER, decimals=units.hourly_decimals)
@@ -522,6 +522,7 @@ def _interval_columns(
                 difference % {"name": name, "unit": units.energy},
             )
         ),
+        *((Column(_("PTF (TL/MWh)"), ColumnKind.NUMBER, decimals=2),) if priced else ()),
         Column(_("Status"), ColumnKind.TEXT),
         Column(_("Provisional"), ColumnKind.TEXT),
         Column(_("Forecast time"), ColumnKind.MOMENT),
@@ -559,6 +560,7 @@ def _interval_rows(
                 if hour.scored
                 else number(None),
                 *plan_cells,
+                *((number(data.price_of(hour), decimals=2),) if data.prices else ()),
                 text(_interval_status(hour)),
                 text(_("Yes") if hour.provisional_production else None),
                 _forecast_time(day_row, hour.forecast_slot_at, zone),
@@ -588,7 +590,9 @@ def comparison_workbook(data: ComparisonResult) -> bytes:
     )
     intervals_sheet = TableSheet(
         name=_("15 minutes") if is_quarter else _("Hours"),
-        columns=_interval_columns(units, forecast=forecast, beside=beside),
+        columns=_interval_columns(
+            units, forecast=forecast, beside=beside, priced=bool(data.prices)
+        ),
         rows=_interval_rows(data, zone, units, show_plan_columns=beside is not None),
         auto_filter=True,
     )

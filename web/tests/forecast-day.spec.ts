@@ -13,13 +13,14 @@ import {
     unlicensed800KwUnits,
 } from "./support/workspace";
 
-type Forecast = components["schemas"]["PlantForecastOutput"];
+type Schemas = components["schemas"];
+type Forecast = Schemas["PlantForecastOutput"];
 type Hours = readonly (number | null)[];
 type ComparedHour = {
     output: number | null;
     forecast: number;
     plan: number | null;
-};
+} & Partial<Schemas["PerformanceHour"]>;
 
 const TODAY = "2027-01-05";
 const TOMORROW = "2027-01-06";
@@ -183,14 +184,17 @@ async function producedDay(page: Page, date: string, hours: ComparedHour[]) {
                         date,
                         reason: null,
                         compared_intervals: hours.length,
-                        hours: hours.map(({ output, forecast, plan }, index) =>
-                            comparisonHour(
-                                date,
-                                FIRST_HOUR + index,
-                                forecast,
-                                output,
-                                { planned: plan },
-                            ),
+                        hours: hours.map(
+                            ({ output, forecast, plan, ...told }, index) => ({
+                                ...comparisonHour(
+                                    date,
+                                    FIRST_HOUR + index,
+                                    forecast,
+                                    output,
+                                    { planned: plan },
+                                ),
+                                ...told,
+                            }),
                         ),
                     },
                 ],
@@ -514,4 +518,116 @@ test("a licensed plant is told to check a grid limit before it changes its KGÜP
     await expect(
         page.getByText("KGÜP değişikliğinden önce TPYS’de"),
     ).toBeVisible();
+});
+
+const lowPriceStop = (date: string, from: number, to: number) => ({
+    effect: "plant_stopped" as const,
+    stations_out: [],
+    available_dc_mw: null,
+    starts_at: at(date, from),
+    ends_at: at(date, to),
+    low_price: true,
+});
+const chartStops = (page: Page) =>
+    page
+        .getByRole("img", { name: /Saatlik üretim|Hourly production/ })
+        .getByText(/^(Kesinti|Outage|(fiyat |price )?0 TL)$/);
+
+for (const { language, width, mark, outage } of [
+    { language: "tr", width: 390, mark: "fiyat 0 TL", outage: "Kesinti" },
+    { language: "en", width: 1440, mark: "price 0 TL", outage: "Outage" },
+] as const)
+    test(`an hour whose price is zero says so once, in a low-price stop too (${language}, ${width} px)`, async ({
+        page,
+    }) => {
+        await openDay(
+            page,
+            TOMORROW,
+            () =>
+                forecastDay(TOMORROW, AFTER_DEADLINE, [5, 6, 0, 0, 0, 2], {
+                    zero_price_hours: [10, 11, 12].map((hour) =>
+                        at(TOMORROW, hour),
+                    ),
+                    // The price of 13:00 is low without being zero.
+                    day_outages: [lowPriceStop(TOMORROW, 11, 14)],
+                }),
+            { language, width },
+        );
+        const header = width === 390 ? "rowheader" : "columnheader";
+        const hour = (clock: string) =>
+            page.getByRole(header, { name: clock, exact: true });
+        for (const clock of ["10:00", "11:00", "12:00"])
+            await expect(hour(`${clock} ${mark}`)).toBeVisible();
+        for (const clock of ["09:00", "13:00", "14:00"])
+            await expect(hour(clock)).toBeVisible();
+        await expect(chartStops(page)).toHaveText([mark, outage]);
+        await expect(
+            page.locator(".chart-column").filter({ hasText: "TL" }),
+        ).toHaveCount(0);
+        expect(
+            await page.evaluate(() => document.documentElement.scrollWidth),
+        ).toBeLessThanOrEqual(width);
+    });
+
+test("a fault over the hours of a low-price stop draws one band for each hour and keeps its word", async ({
+    page,
+}) => {
+    await openDay(page, TOMORROW, () =>
+        forecastDay(TOMORROW, AFTER_DEADLINE, [5, 0, 0, 0, 0, 2], {
+            zero_price_hours: [10, 11, 12].map((hour) => at(TOMORROW, hour)),
+            day_outages: [
+                lowPriceStop(TOMORROW, 10, 14),
+                { ...lowPriceStop(TOMORROW, 11, 13), low_price: false },
+            ],
+        }),
+    );
+    await expect(chartStops(page)).toHaveText(["fiyat 0 TL", "Kesinti"]);
+    const [free, stopped] = await Promise.all(
+        [0, 1].map((index) =>
+            chartStops(page)
+                .nth(index)
+                .locator("xpath=ancestor::div[1]")
+                .boundingBox(),
+        ),
+    );
+    expect(free!.x + free!.width).toBeLessThanOrEqual(stopped!.x);
+    // 11:00 to 14:00 beside 10:00 alone.
+    expect(stopped!.width).toBeGreaterThan(2.5 * free!.width);
+});
+
+test("a past day at a price of zero keeps the word of a fault and drops that of a low-price stop", async ({
+    page,
+}) => {
+    const produced = { output: 0, forecast: 0, plan: 0, zero_price: true };
+    await openDay(
+        page,
+        YESTERDAY,
+        () =>
+            forecastDay(YESTERDAY, AFTER_DEADLINE, [5, 0, 0, 0], {
+                plan_deadlines: null,
+            }),
+        {
+            width: 390,
+            compared: [
+                { output: 4, forecast: 5, plan: 6, zero_price: true },
+                { ...produced, outage: true, price_stop: true },
+                { ...produced, outage: true },
+                {
+                    ...produced,
+                    zero_price: undefined,
+                    outage: true,
+                    price_stop: true,
+                },
+            ],
+        },
+    );
+    for (const name of [
+        "09:00 fiyat 0 TL",
+        "10:00 fiyat 0 TL",
+        "11:00 Kesinti fiyat 0 TL",
+        "12:00 Kesinti",
+    ])
+        await expect(
+            page.getByRole("rowheader", { name, exact: true }),
+        ).toBeVisible();
 });

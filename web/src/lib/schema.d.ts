@@ -4078,6 +4078,10 @@ export interface components {
                 | null;
             provisional_production: boolean;
             outage: boolean;
+            /** @description Low prices are the only recorded outage of the hour. */
+            price_stop?: boolean;
+            /** @description The final day-ahead price that the plant is paid was zero or less. */
+            zero_price?: boolean;
             curtailed: boolean;
             scored: boolean;
         };
@@ -4391,6 +4395,8 @@ export interface components {
              * @default false
              */
             price_awaited?: boolean;
+            /** @description Starts of the daylight hours whose final day-ahead price, which the plant is paid, is zero or less. */
+            zero_price_hours?: string[];
             retrospective?:
                 components["schemas"]["RetrospectiveValueOutput"] | null;
             figure_stamp?: string | null;

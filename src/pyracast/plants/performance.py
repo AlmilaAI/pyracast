@@ -1,6 +1,6 @@
 from collections import Counter
 from collections.abc import Callable, Collection, Mapping, Sequence
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime, timedelta
 from decimal import ROUND_HALF_UP, Decimal
 from itertools import groupby
@@ -99,6 +99,9 @@ DEFAULT_WINDOW_DAYS = 7
 type ReducedStatesReader = Callable[
     [int, Mapping[int, int | None]], Mapping[int, Mapping[str, object]]
 ]
+# Final day-ahead prices in TL/MWh by the UTC start of the hour.
+type HourPrices = Mapping[datetime, Decimal]
+type HourPricesReader = Callable[[Plant, date, date], HourPrices]
 type LeftOutCause = Literal["curtailed", "missing"]
 type UpdateState = Literal["updating", "failed"]
 
@@ -109,6 +112,7 @@ class _Actual:
     provisional: bool
     settled: bool
     outage: bool
+    price_stop: bool
     curtailed: bool
 
     @property
@@ -131,6 +135,8 @@ class ComparedInterval:
     curtailed: bool
     scored: bool
     settled_production: bool = False
+    # Low prices are the only recorded outage of the hour.
+    price_stop: bool = False
     dispatch: bool = False
     forecast_slot_at: datetime | None = None
 
@@ -223,6 +229,10 @@ class ComparisonResult(PeriodScore):
     display_units: DisplayUnits
     days: tuple[ComparedDay, ...]
     months: tuple[PeriodScore, ...] = ()
+    prices: HourPrices = field(default_factory=dict)
+
+    def price_of(self, interval: ComparedInterval) -> Decimal | None:
+        return self.prices.get(interval.start)
 
     @property
     def copied_plan_days(self) -> int:
@@ -499,6 +509,8 @@ def comparison_payload(result: ComparisonResult) -> dict[str, Any]:
                         "lower_error": hour.lower_error,
                         "provisional_production": hour.provisional_production,
                         "outage": hour.outage,
+                        **({"price_stop": True} if hour.price_stop else {}),
+                        **({"zero_price": True} if _is_free(result.price_of(hour)) else {}),
                         "curtailed": hour.curtailed,
                         "scored": hour.scored,
                     }
@@ -508,6 +520,10 @@ def comparison_payload(result: ComparisonResult) -> dict[str, Any]:
             for day in result.days
         ],
     }
+
+
+def _is_free(price: Decimal | None) -> bool:
+    return price is not None and price <= 0
 
 
 def plant_production_comparison(
@@ -521,6 +537,7 @@ def plant_production_comparison(
     pending_calls: PendingCallsReader | None = None,
     failed_replacements: FailedReplacements | None = None,
     reduced_states: ReducedStatesReader | None = None,
+    prices: HourPricesReader | None = None,
     start_date: date | None = None,
     end_date: date | None = None,
     gate: MarketChoice = "plan",
@@ -543,6 +560,7 @@ def plant_production_comparison(
             failed_replacements=failed_replacements,
             replay=replay,
             reduced_states=reduced_states,
+            prices=prices,
             start_date=start_date,
             end_date=end_date,
             gate=gate,
@@ -561,6 +579,7 @@ def production_comparison(
     pending_calls: PendingCallsReader | None = None,
     failed_replacements: FailedReplacements | None = None,
     reduced_states: ReducedStatesReader | None = None,
+    prices: HourPricesReader | None = None,
     start_date: date | None = None,
     end_date: date | None = None,
     gate: MarketChoice = "plan",
@@ -751,6 +770,7 @@ def production_comparison(
         months=months,
         display_units=units,
         days=final_days,
+        prices=prices(plant, first, last) if prices is not None else {},
     )
 
 
@@ -957,11 +977,13 @@ def _build_compared_day(
             key = (cursor, next_step)
             daylight_keys.append(key)
             actual, provisional, settled = actual_interval_evidence(norm_slots, cursor, next_step)
+            stops = [stop.kind for stop in day.marks if stop.overlaps(cursor, next_step)]
             actual_map[key] = _Actual(
                 actual,
                 provisional,
                 settled,
-                outage=any(stop.overlaps(cursor, next_step) for stop in day.marks),
+                outage=bool(stops),
+                price_stop=set(stops) == {"price"},
                 curtailed=overlaps_any(curtailed_spans, cursor, next_step),
             )
         cursor = next_step
@@ -1073,6 +1095,7 @@ def _build_compared_day(
                     ),
                     provisional_production=measured.provisional,
                     outage=measured.outage,
+                    price_stop=measured.price_stop,
                     dispatch=any(record.overlaps(*key) for record in day.known.orders),
                     curtailed=measured.curtailed,
                     scored=scored,

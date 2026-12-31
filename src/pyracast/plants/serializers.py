@@ -937,6 +937,13 @@ class PerformanceHour(serializers.Serializer[dict[str, Any]]):
     lower_error = serializers.ChoiceField(choices=COMPARISON_SIDES, allow_null=True)
     provisional_production = serializers.BooleanField()
     outage = serializers.BooleanField()
+    price_stop = serializers.BooleanField(
+        required=False, help_text="Low prices are the only recorded outage of the hour."
+    )
+    zero_price = serializers.BooleanField(
+        required=False,
+        help_text="The final day-ahead price that the plant is paid was zero or less.",
+    )
     curtailed = serializers.BooleanField()
     scored = serializers.BooleanField()
 
@@ -1511,6 +1518,12 @@ class PlantForecastOutput(SelectedForecastEnvelope):
     price_awaited = serializers.BooleanField(
         default=False,
         help_text="Final prices may still zero hours in which the plant is known to stand.",
+    )
+    zero_price_hours = serializers.ListField(
+        child=serializers.DateTimeField(),
+        default=list,
+        help_text="Starts of the daylight hours whose final day-ahead price, which the plant is "
+        "paid, is zero or less.",
     )
     retrospective = RetrospectiveField(allow_null=True, default=None)
     figure_stamp = serializers.CharField(allow_null=True, default=None)

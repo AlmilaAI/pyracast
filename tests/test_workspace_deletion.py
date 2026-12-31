@@ -427,6 +427,23 @@ def test_a_restore_at_the_last_moment_wins_over_the_purge(
     assert not deletion_records().exists()
 
 
+def test_two_operators_restore_a_workspace_once(monkeypatch: pytest.MonkeyPatch) -> None:
+    system, plant = make_plant(monkeypatch)
+    _client, second = verified_admin()
+    delete_workspace(operator_of(system), system.tenant.pk)
+
+    outcome = behind_open_transaction(
+        lambda: restore_workspace(operator_of(system), system.tenant.pk),
+        lambda: restore_workspace(Platform(second), system.tenant.pk),
+        expect_waiter="blocks",
+    )
+
+    assert outcome == (True, False)
+    assert deleted_at(Region, plant.region_id) is None
+    restored = AuditEvent.objects.filter(region=plant.region_id, action="region_restored")
+    assert restored.count() == 1
+
+
 def test_plants_leave_only_with_their_workspace(monkeypatch: pytest.MonkeyPatch) -> None:
     system, plant = make_plant(monkeypatch)
     earlier = sibling_plant(system)

@@ -814,7 +814,7 @@ test("excel download, month and day navigation, metric switch, and day edge hour
     await page.goto(`${plantPath}/production/?view=error-cost&month=2026-11`);
     await expect(page.getByText("Same")).toBeVisible();
     await expect(page.locator(".error-cost-card")).toContainText(
-        "Model forecast on 1 day, live forecast on the rest.",
+        "Model forecast on 1 day, KGÜP forecast on the rest.",
     );
     await page.locator(".error-cost-how summary").click();
     await expect(page.locator(".error-cost-how")).toContainText(
