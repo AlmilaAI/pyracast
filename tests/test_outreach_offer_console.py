@@ -362,6 +362,27 @@ def test_the_next_offer_starts_from_the_last(console: Client, firm: Firm) -> Non
     assert again.context["form"].initial["legal_name"] == FORM["legal_name"]
 
 
+@pytest.mark.parametrize(
+    ("now", "starts_on", "ends_on"),
+    [
+        ("2026-12-31 23:55", date(2027, 1, 1), date(2027, 12, 31)),
+        ("2027-01-01 00:05", date(2027, 2, 1), date(2028, 1, 31)),
+    ],
+)
+def test_a_new_offer_does_not_propose_a_period_a_year_away(
+    console: Client,
+    firm: Firm,
+    monkeypatch: pytest.MonkeyPatch,
+    now: str,
+    starts_on: date,
+    ends_on: date,
+) -> None:
+    monkeypatch.setattr(timezone, "now", lambda: local(now))
+    query = {"firm": str(firm.tenant_id), "to": team(firm)[0].key}
+    initial = console.get(url("email_offer"), query).context["form"].initial
+    assert (initial["starts_on"], initial["ends_on"]) == (starts_on, ends_on)
+
+
 def test_the_plant_of_another_company_cannot_be_offered(console: Client, firm: Firm) -> None:
     other, _user = firm_with_team("Göl Örnek")
     response = write(console, firm, plant=plant_of(other).pk)

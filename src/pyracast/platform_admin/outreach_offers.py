@@ -61,15 +61,24 @@ FILE_POLICY = {
 }
 
 
+def _period_after(valid_until: date, next_year: int) -> tuple[date, date]:
+    """The next calendar year once it is near, else twelve months from the day after the offer."""
+    starts_on = valid_until + timedelta(days=1)
+    if starts_on >= date(next_year, 1, 1):
+        return date(next_year, 1, 1), date(next_year, 12, 31)
+    return starts_on, starts_on + YEAR
+
+
 def _initial(firm: Firm, today: date) -> dict[str, Any]:
     """Price and dates of the last offer to anyone, the names of the last one to this firm."""
     written = Offer.objects.select_related("mail").order_by("-pk")
-    year = today.year + 1
+    valid_until = today + VALID_FOR
+    starts_on, ends_on = _period_after(valid_until, today.year + 1)
     initial: dict[str, Any] = {
         "submission": uuid.uuid4(),
-        "starts_on": date(year, 1, 1),
-        "ends_on": date(year, 12, 31),
-        "valid_until": today + VALID_FOR,
+        "starts_on": starts_on,
+        "ends_on": ends_on,
+        "valid_until": valid_until,
     }
     if last := written.first():
         initial["price"] = lira(last.net_price).removesuffix(" TL")
