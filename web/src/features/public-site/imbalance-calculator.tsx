@@ -145,11 +145,7 @@ export function ImbalanceBlock({
     const activeDirection = enabled ? direction : initialHour.direction;
     const activeDay = enabled ? day : initialDay;
     const rules = imbalanceRules(ruleData.rules, activeDirection, activeDay);
-    const read = readImbalanceHour(
-        typed,
-        rules,
-        activeDirection === "balanced",
-    );
+    const read = readImbalanceHour(typed, rules);
     const problems = "problems" in read ? read.problems : {};
     const problemText = (name: ImbalanceField) => {
         const code = problems[name];

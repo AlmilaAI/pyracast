@@ -1,6 +1,7 @@
 import { decimal } from "@/lib/content/figures";
 import {
     canPriceImbalance,
+    directionFromPrices,
     imbalanceOfHour,
     imbalanceRules,
     systemDirections,
@@ -103,12 +104,16 @@ const sells = ({ kind }: Plant) => !kind.startsWith("unlicensed");
 const isPrice = (field: Field): field is keyof Prices =>
     field === "dayAheadPrice" || field === "systemMarginalPrice";
 
-function directionOf({
-    dayAheadPrice,
-    systemMarginalPrice,
-}: Record<keyof Prices, number>): SystemDirection | undefined {
-    if (systemMarginalPrice !== dayAheadPrice)
-        return systemMarginalPrice > dayAheadPrice ? "deficit" : "surplus";
+// A published hour has its direction; typed prices decide it where they can, and the
+// reader's choice counts only where they cannot.
+function directionUnder(
+    { known, direction }: Moment,
+    prices: Parameters<typeof directionFromPrices>[0],
+    rules: ImbalanceRules,
+) {
+    return known
+        ? direction
+        : (directionFromPrices(prices, rules) ?? direction);
 }
 
 function textsOf({ energies, corrected, moment, plant }: Entries) {
@@ -139,7 +144,6 @@ function readTexts(
             ? texts
             : { ...texts, dayAheadPrice: "0", systemMarginalPrice: "0" },
         rules,
-        moment.direction === "balanced",
     );
     const plan = readNumber(texts.planMwh);
     const problems: Problems = "problems" in input ? input.problems : {};
@@ -172,8 +176,7 @@ function readTexts(
             hour: {
                 ...values,
                 // The rulers still need a scale while the direction is undecided.
-                direction:
-                    moment.direction ?? directionOf(values) ?? "balanced",
+                direction: directionUnder(moment, values, rules) ?? "balanced",
                 inGroup: seller && plant.inGroup,
                 planMwh: plan.value,
             },
@@ -549,14 +552,13 @@ function ruleChoices(book: MarketRuleBook, state: State) {
         const stays = year === chosen || year === yearOf(moment.day);
         if (unpriceable && !stays) return [];
         const known = requestedDay === undefined && !!reading?.priced;
+        const told =
+            !!reading &&
+            !!directionUnder(moment, reading.hour, rulesAt(book, day)!);
         const bill =
             reading &&
             billAt(book, day, plant, reading.hour, {
-                loss:
-                    known &&
-                    (!!moment.direction ||
-                        reading.hour.dayAheadPrice !==
-                            reading.hour.systemMarginalPrice),
+                loss: known && told,
                 cost: known,
             });
         return [
@@ -581,9 +583,17 @@ export function viewOf(book: MarketRuleBook, state: State) {
     const reading = state.requestedDay === undefined ? valid : undefined;
     const ptf = readNumber(moment.prices.dayAheadPrice);
     const smf = readNumber(moment.prices.systemMarginalPrice);
-    const equal =
-        !known && "value" in ptf && "value" in smf && ptf.value === smf.value;
-    const needsDirection = equal && !moment.direction;
+    const typed =
+        "value" in ptf && "value" in smf
+            ? { dayAheadPrice: ptf.value, systemMarginalPrice: smf.value }
+            : undefined;
+    const rules = rulesAt(book, ruleDate)!;
+    const asksDirection =
+        !known && !!typed && !directionFromPrices(typed, rules);
+    const direction = typed
+        ? directionUnder(moment, typed, rules)
+        : moment.direction;
+    const needsDirection = asksDirection && !direction;
     const priced = !!reading?.priced && !needsDirection;
     const bill = billAt(book, ruleDate, plant, read.hour, {
         loss: priced,
@@ -595,9 +605,9 @@ export function viewOf(book: MarketRuleBook, state: State) {
     return {
         ...bill,
         example: isExample(state, texts),
-        equal,
+        asksDirection,
         needsDirection,
-        direction: moment.direction ?? read.hour.direction,
+        direction: direction ?? read.hour.direction,
         day,
         ruleDate,
         choices: ruleChoices(book, state),

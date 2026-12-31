@@ -171,7 +171,6 @@ function priceGaps(
                   ),
               },
               limits,
-              direction === "balanced",
           )
         : [];
     const gaps: Gap[] = [];

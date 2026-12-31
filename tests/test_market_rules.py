@@ -650,8 +650,10 @@ def test_split_limits_step_at_the_day_ahead_limit_only(monkeypatch: pytest.Monke
     for direction in Direction:
         hour = HourPrices(Decimal(7000), Decimal(7000), direction)
         assert imbalance_cost(Decimal(7), Decimal(8), hour, terms[direction]) == (
-            210 if direction == Direction.BALANCED else "price_out_of_range"
+            "price_out_of_range"
         )
+    capped = HourPrices(Decimal(7000), Decimal(6000), Direction.BALANCED)
+    assert imbalance_cost(Decimal(7), Decimal(8), capped, terms[Direction.BALANCED]) == 210
     rates = on_day(lines, day)
     peak = HourPrices(Decimal(7500), Decimal(6000), Direction.SURPLUS)
     old = day_rates(lines, date(2026, 12, 31)).imbalance_terms

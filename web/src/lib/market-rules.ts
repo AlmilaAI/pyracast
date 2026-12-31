@@ -239,17 +239,14 @@ export function invalidPrices(
         systemMarginalPrice: smf,
     }: { dayAheadPrice: number; systemMarginalPrice: number },
     limits: PriceLimits,
-    balanced = false,
 ) {
     const low = limits.priceFloor.value;
     const fields: ("dayAheadPrice" | "systemMarginalPrice")[] = [];
     if (!(ptf >= low && ptf <= limits.priceCeiling.value))
         fields.push("dayAheadPrice");
-    // DUY 109(1)(c) derives SMF from PTF only in a confirmed balanced system.
-    if (
-        !(smf >= low && smf <= limits.balancingPriceCeiling.value) &&
-        !(balanced && smf === ptf && !fields.length)
-    )
+    // DUY 109(1)(c) as changed by RG 31.12.2026-33477 (5. mükerrer):
+    // a balanced system takes the lower of PTF and this ceiling, so none exceeds it.
+    if (!(smf >= low && smf <= limits.balancingPriceCeiling.value))
         fields.push("systemMarginalPrice");
     return fields;
 }
