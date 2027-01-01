@@ -8,8 +8,12 @@ import type { PlantAddress } from "@/lib/routes";
 import { Notice } from "@/ui/ui";
 import { Resource } from "@/ui/resource";
 import { useShownDays } from "@/features/plant/shown-days";
-import { MissingCell } from "./comparison-scores";
-import { CostEstimate, DifferenceText, OpenTag } from "./error-cost-estimate";
+import {
+    CostEstimate,
+    DifferenceText,
+    OpenTag,
+    CostAmount,
+} from "./error-cost-estimate";
 import { ErrorCostDayView } from "./error-cost-day";
 import { ErrorCostExport } from "./error-cost-export";
 import {
@@ -17,7 +21,6 @@ import {
     formatDayShort,
     formatMonthTitle,
     formatWholeTl,
-    metricValue,
     shiftMonth,
     wholeTl,
     type CostMetric,
@@ -185,7 +188,7 @@ function DayList({
     if (visibleDays.length === 0) return null;
 
     function dayStatus(day: ErrorCostDay) {
-        if (day.no_forecast_hours > 0) {
+        if (day.compared_hours === 0 && day.no_forecast_hours > 0) {
             return t("group_no_forecast");
         }
         return t("group_not_calculated");
@@ -231,15 +234,13 @@ function DayList({
                     const forecastOpen =
                         metric === "imbalance" &&
                         day.compared_forecast_imbalance_open;
-                    const planStr = day.compared_plan
-                        ? metricValue(day.compared_plan, metric)
-                        : null;
-                    const fcStr = day.compared_forecast
-                        ? metricValue(day.compared_forecast, metric)
-                        : null;
-                    const diffStr = day.compared_difference
-                        ? metricValue(day.compared_difference, metric)
-                        : null;
+                    const amount = `${metric}_tl` as const;
+                    const hours = `${metric}_hours` as const;
+                    const planStr = day.compared_plan?.[amount] ?? null;
+                    const fcStr = day.compared_forecast?.[amount];
+                    const diffStr = day.compared_difference?.[amount];
+                    const excluded = day.no_forecast_plan;
+                    const excludedAmount = excluded?.[amount];
                     const hasComparison =
                         day.compared_hours > 0 && fcStr != null;
                     return (
@@ -269,14 +270,14 @@ function DayList({
                                             <span className="error-cost-mobile-label">
                                                 {t("plan_short")}
                                             </span>
-                                            {planStr != null ? (
-                                                formatWholeTl(
-                                                    wholeTl(planStr),
-                                                    locale,
-                                                )
-                                            ) : (
-                                                <MissingCell />
-                                            )}
+                                            <CostAmount
+                                                value={planStr}
+                                                lowerBound={
+                                                    metric === "kupst" &&
+                                                    day.compared_plan
+                                                        ?.kupst_lower_bound
+                                                }
+                                            />
                                             {planOpen && <OpenTag />}
                                         </span>
                                     )}
@@ -289,14 +290,10 @@ function DayList({
                                     </span>
                                     {showPlan && (
                                         <span className="error-cost-num error-cost-day-diff">
-                                            {planStr != null ? (
-                                                <DifferenceText
-                                                    difference={diffStr}
-                                                    locale={locale}
-                                                />
-                                            ) : (
-                                                <MissingCell />
-                                            )}
+                                            <DifferenceText
+                                                difference={diffStr}
+                                                locale={locale}
+                                            />
                                             {(planOpen || forecastOpen) && (
                                                 <OpenTag />
                                             )}
@@ -316,30 +313,32 @@ function DayList({
                             </span>
                             <span className="error-cost-day-coverage fine">
                                 {t("day_compared_count", {
-                                    count: day.compared_hours,
+                                    count:
+                                        day.compared_plan?.[hours] ??
+                                        day.compared_hours,
                                 })}
-                                {showPlan && day.no_forecast_plan && (
-                                    <>
-                                        {" "}
-                                        ·{" "}
-                                        {t("plan_only", {
-                                            count: day.no_forecast_hours,
-                                        })}{" "}
-                                        {formatWholeTl(
-                                            wholeTl(
-                                                metricValue(
-                                                    day.no_forecast_plan,
-                                                    metric,
-                                                ),
-                                            ),
-                                            locale,
-                                        )}
-                                        {metric === "imbalance" &&
-                                            day.no_forecast_imbalance_open && (
-                                                <OpenTag />
-                                            )}
-                                    </>
-                                )}
+                                {showPlan &&
+                                    excluded &&
+                                    excludedAmount != null && (
+                                        <>
+                                            {" "}
+                                            ·{" "}
+                                            {t("plan_only", {
+                                                count: excluded[hours],
+                                            })}{" "}
+                                            <CostAmount
+                                                value={excludedAmount}
+                                                lowerBound={
+                                                    metric === "kupst" &&
+                                                    excluded.kupst_lower_bound
+                                                }
+                                            />
+                                            {metric === "imbalance" &&
+                                                day.no_forecast_imbalance_open && (
+                                                    <OpenTag />
+                                                )}
+                                        </>
+                                    )}
                             </span>
                         </button>
                     );

@@ -3,34 +3,15 @@ import { useEffect, useRef } from "react";
 import { useFormat } from "@/lib/format/use-format";
 import { usePlantUnits } from "@/ui/plant-units";
 import { ScrollRegion } from "@/ui/scroll-region";
-import { CostEstimate } from "./error-cost-estimate";
+import { CostEstimate, CostAmount } from "./error-cost-estimate";
 import { MissingCell } from "./comparison-scores";
 import {
     formatDayWithYear,
     formatPriceTl,
-    formatWholeTl,
-    wholeTl,
     type ErrorCostDay,
     type ErrorCostData,
     type ErrorCostHour,
 } from "./error-cost-format";
-
-function MoneyCell({
-    value,
-    locale,
-}: {
-    value: string | null;
-    locale: string;
-}) {
-    if (value == null) return <MissingCell />;
-    return <>{formatWholeTl(wholeTl(value), locale)}</>;
-}
-
-function EnergyCell({ value }: { value: number | null }) {
-    const format = useFormat();
-    const units = usePlantUnits();
-    return value == null ? <MissingCell /> : <>{format.hourly(value, units)}</>;
-}
 
 function GroupNote({ hour }: { hour: ErrorCostHour }) {
     const t = useTranslations("ErrorCost");
@@ -52,143 +33,6 @@ function GroupNote({ hour }: { hour: ErrorCostHour }) {
                 <span className="error-cost-tag">{t("not_final_tag")}</span>
             )}
         </>
-    );
-}
-
-function HourCard({
-    hour,
-    clock,
-    locale,
-    showPlan,
-}: {
-    hour: ErrorCostHour;
-    clock: (instant: string) => string;
-    locale: string;
-    showPlan: boolean;
-}) {
-    const t = useTranslations("ErrorCost");
-    const units = usePlantUnits();
-    const ptf = formatPriceTl(hour.ptf, locale);
-    const smf = formatPriceTl(hour.smf, locale);
-    const dir = hour.direction ? t(`direction_${hour.direction}`) : null;
-    const isCalculated =
-        hour.group !== "not_calculated" ||
-        hour.plan_kupst_tl != null ||
-        hour.forecast_kupst_tl != null;
-
-    const hasForecastSum =
-        hour.forecast_imbalance_tl != null || hour.forecast_kupst_tl != null;
-
-    return (
-        <details className="error-cost-hour-card">
-            <summary className="error-cost-hour-summary">
-                <span className="error-cost-hour-top">
-                    <span className="error-cost-hour-title">
-                        <span className="error-cost-hour-clock">
-                            <time dateTime={hour.start}>
-                                {clock(hour.start)}
-                            </time>
-                            –<time dateTime={hour.end}>{clock(hour.end)}</time>
-                        </span>
-                        <GroupNote hour={hour} />
-                    </span>
-                    <span
-                        className="error-cost-chevron error-cost-hour-chevron"
-                        aria-hidden="true"
-                    >
-                        ›
-                    </span>
-                </span>
-                {isCalculated && (
-                    <span
-                        className={`error-cost-hour-sums${showPlan && hasForecastSum ? " is-pair" : ""}`}
-                    >
-                        <span
-                            className="error-cost-hour-sum-head fine"
-                            aria-hidden="true"
-                        >
-                            <span />
-                            {showPlan && <span>{t("plan_short")}</span>}
-                            {hasForecastSum && (
-                                <span>{t("forecast_short")}</span>
-                            )}
-                        </span>
-                        <span className="error-cost-hour-sum-row">
-                            <span className="fine">{t("imbalance_short")}</span>
-                            {showPlan && (
-                                <span className="error-cost-num">
-                                    <MoneyCell
-                                        value={hour.plan_imbalance_tl}
-                                        locale={locale}
-                                    />
-                                </span>
-                            )}
-                            {hasForecastSum && (
-                                <strong className="error-cost-num">
-                                    <MoneyCell
-                                        value={hour.forecast_imbalance_tl}
-                                        locale={locale}
-                                    />
-                                </strong>
-                            )}
-                        </span>
-                        <span className="error-cost-hour-sum-row">
-                            <span className="fine">{t("kupst_short")}</span>
-                            {showPlan && (
-                                <span className="error-cost-num">
-                                    <MoneyCell
-                                        value={hour.plan_kupst_tl}
-                                        locale={locale}
-                                    />
-                                </span>
-                            )}
-                            {hasForecastSum && (
-                                <strong className="error-cost-num">
-                                    <MoneyCell
-                                        value={hour.forecast_kupst_tl}
-                                        locale={locale}
-                                    />
-                                </strong>
-                            )}
-                        </span>
-                    </span>
-                )}
-            </summary>
-            <dl className="error-cost-hour-details">
-                <div>
-                    <dt>{t("actual", { unit: units.energy })}</dt>
-                    <dd>
-                        <EnergyCell value={hour.actual_energy_mwh} />
-                    </dd>
-                </div>
-                {showPlan && (
-                    <div>
-                        <dt>{t("plan", { unit: units.energy })}</dt>
-                        <dd>
-                            <EnergyCell value={hour.planned_energy_mwh} />
-                        </dd>
-                    </div>
-                )}
-                <div>
-                    <dt>{t("forecast", { unit: units.energy })}</dt>
-                    <dd>
-                        <EnergyCell value={hour.forecast_energy_mwh} />
-                    </dd>
-                </div>
-                <div>
-                    <dt>{t("ptf")}</dt>
-                    <dd>{ptf ?? <MissingCell />}</dd>
-                </div>
-                <div>
-                    <dt>{t("smf")}</dt>
-                    <dd>{smf ?? <MissingCell />}</dd>
-                </div>
-                <div>
-                    <dt>{t("system_direction")}</dt>
-                    <dd>{dir ?? <MissingCell />}</dd>
-                </div>
-            </dl>
-        </details>
     );
 }
 
@@ -221,10 +65,62 @@ export function ErrorCostDayView({
         headingRef.current?.focus({ preventScroll: true });
     }, [day.date]);
 
+    const last = showPlan && data.kupst_plan === "last";
+    const lowerBound = Boolean(
+        day.compared_plan?.kupst_lower_bound ||
+        day.no_forecast_plan?.kupst_lower_bound,
+    );
     const clock = format.intervals(
         timezone,
         day.hours.map((hour) => [hour.start, hour.end] as const),
     );
+
+    const unit = { unit: units.energy };
+    const headings = [
+        t("actual", unit),
+        ...(showPlan ? [t("plan", unit)] : []),
+        ...(last ? [t("last_plan", unit)] : []),
+        t("forecast", unit),
+        t("ptf"),
+        t("smf"),
+        t("system_direction"),
+    ];
+    const energy = (value?: number | null) =>
+        value == null ? null : format.hourly(value, units);
+    const rows = day.hours.map((hour) => ({
+        hour,
+        title: (
+            <>
+                <span className="error-cost-hour-clock">
+                    <time dateTime={hour.start}>{clock(hour.start)}</time>–
+                    <time dateTime={hour.end}>{clock(hour.end)}</time>
+                </span>
+                <GroupNote hour={hour} />
+            </>
+        ),
+        details: [
+            energy(hour.actual_energy_mwh),
+            ...(showPlan ? [energy(hour.planned_energy_mwh)] : []),
+            ...(last ? [energy(hour.final_plan_mwh)] : []),
+            energy(hour.forecast_energy_mwh),
+            formatPriceTl(hour.ptf, locale),
+            formatPriceTl(hour.smf, locale),
+            hour.direction ? t(`direction_${hour.direction}`) : null,
+        ],
+        costs: (["imbalance", "kupst"] as const).map((metric) => ({
+            metric,
+            plan: (
+                <CostAmount
+                    value={hour[`plan_${metric}_tl`]}
+                    lowerBound={metric === "kupst" && lowerBound}
+                />
+            ),
+            forecast: <CostAmount value={hour[`forecast_${metric}_tl`]} />,
+        })),
+        hasForecast:
+            hour.forecast_imbalance_tl != null ||
+            hour.forecast_kupst_tl != null,
+    }));
 
     return (
         <section
@@ -279,65 +175,115 @@ export function ErrorCostDayView({
             ) : (
                 <>
                     <div className="error-cost-mobile-hours">
-                        {day.hours.map((hour) => (
-                            <HourCard
-                                key={hour.start}
-                                hour={hour}
-                                clock={clock}
-                                locale={locale}
-                                showPlan={showPlan}
-                            />
-                        ))}
+                        {rows.map(
+                            ({ hour, title, details, costs, hasForecast }) => (
+                                <details
+                                    key={hour.start}
+                                    className="error-cost-hour-card"
+                                >
+                                    <summary className="error-cost-hour-summary">
+                                        <span className="error-cost-hour-top">
+                                            <span className="error-cost-hour-title">
+                                                {title}
+                                            </span>
+                                            <span
+                                                className="error-cost-chevron error-cost-hour-chevron"
+                                                aria-hidden="true"
+                                            >
+                                                ›
+                                            </span>
+                                        </span>
+                                        {(hour.group !== "not_calculated" ||
+                                            hour.plan_kupst_tl != null ||
+                                            hasForecast) && (
+                                            <span
+                                                className={`error-cost-hour-sums${showPlan && hasForecast ? " is-pair" : ""}`}
+                                            >
+                                                <span
+                                                    className="error-cost-hour-sum-head fine"
+                                                    aria-hidden="true"
+                                                >
+                                                    <span />
+                                                    {showPlan && (
+                                                        <span>
+                                                            {t("plan_short")}
+                                                        </span>
+                                                    )}
+                                                    {hasForecast && (
+                                                        <span>
+                                                            {t(
+                                                                "forecast_short",
+                                                            )}
+                                                        </span>
+                                                    )}
+                                                </span>
+                                                {costs.map(
+                                                    ({
+                                                        metric,
+                                                        plan,
+                                                        forecast,
+                                                    }) => (
+                                                        <span
+                                                            key={metric}
+                                                            className="error-cost-hour-sum-row"
+                                                        >
+                                                            <span className="fine">
+                                                                {t(
+                                                                    `${metric}_short`,
+                                                                )}
+                                                            </span>
+                                                            {showPlan && (
+                                                                <span className="error-cost-num">
+                                                                    {plan}
+                                                                </span>
+                                                            )}
+                                                            {hasForecast && (
+                                                                <strong className="error-cost-num">
+                                                                    {forecast}
+                                                                </strong>
+                                                            )}
+                                                        </span>
+                                                    ),
+                                                )}
+                                            </span>
+                                        )}
+                                    </summary>
+                                    <dl className="error-cost-hour-details">
+                                        {headings.map((heading, i) => (
+                                            <div key={heading}>
+                                                <dt>{heading}</dt>
+                                                <dd>
+                                                    {details[i] ?? (
+                                                        <MissingCell />
+                                                    )}
+                                                </dd>
+                                            </div>
+                                        ))}
+                                    </dl>
+                                </details>
+                            ),
+                        )}
                     </div>
-
                     <div className="error-cost-desktop-hours">
                         <ScrollRegion label={t("hours_table_label")}>
                             <table className="comparison-values error-cost-hours-table">
                                 <thead>
                                     <tr>
-                                        <th scope="col">{t("col_hour")}</th>
-                                        <th scope="col">
-                                            {t("actual", {
-                                                unit: units.energy,
-                                            })}
-                                        </th>
-                                        {showPlan && (
-                                            <th scope="col">
-                                                {t("plan", {
-                                                    unit: units.energy,
-                                                })}
+                                        {[
+                                            t("col_hour"),
+                                            ...headings,
+                                            t("col_imbalance"),
+                                            t("col_kupst"),
+                                        ].map((label) => (
+                                            <th key={label} scope="col">
+                                                {label}
                                             </th>
-                                        )}
-                                        <th scope="col">
-                                            {t("forecast", {
-                                                unit: units.energy,
-                                            })}
-                                        </th>
-                                        <th scope="col">{t("ptf")}</th>
-                                        <th scope="col">{t("smf")}</th>
-                                        <th scope="col">
-                                            {t("system_direction")}
-                                        </th>
-                                        <th scope="col">
-                                            {t("col_imbalance")}
-                                        </th>
-                                        <th scope="col">{t("col_kupst")}</th>
+                                        ))}
                                     </tr>
                                 </thead>
                                 <tbody>
-                                    {day.hours.map((hour) => {
-                                        const ptf = formatPriceTl(
-                                            hour.ptf,
-                                            locale,
-                                        );
-                                        const smf = formatPriceTl(
-                                            hour.smf,
-                                            locale,
-                                        );
-                                        const dir = hour.direction
-                                            ? t(`direction_${hour.direction}`)
-                                            : null;
-                                        return (
+                                    {rows.map(
+                                        ({ hour, title, details, costs }) => (
                                             <tr
                                                 key={hour.start}
                                                 className={
@@ -346,129 +292,52 @@ export function ErrorCostDayView({
                                                         : undefined
                                                 }
                                             >
-                                                <th scope="row">
-                                                    <span className="error-cost-hour-clock">
-                                                        <time
-                                                            dateTime={
-                                                                hour.start
-                                                            }
-                                                        >
-                                                            {clock(hour.start)}
-                                                        </time>
-                                                        –
-                                                        <time
-                                                            dateTime={hour.end}
-                                                        >
-                                                            {clock(hour.end)}
-                                                        </time>
-                                                    </span>
-                                                    <GroupNote hour={hour} />
-                                                </th>
-                                                <td>
-                                                    <EnergyCell
-                                                        value={
-                                                            hour.actual_energy_mwh
-                                                        }
-                                                    />
-                                                </td>
-                                                {showPlan && (
-                                                    <td>
-                                                        <EnergyCell
-                                                            value={
-                                                                hour.planned_energy_mwh
-                                                            }
-                                                        />
+                                                <th scope="row">{title}</th>
+                                                {headings.map((heading, i) => (
+                                                    <td key={heading}>
+                                                        {details[i] ?? (
+                                                            <MissingCell />
+                                                        )}
                                                     </td>
+                                                ))}
+                                                {costs.map(
+                                                    ({
+                                                        metric,
+                                                        plan,
+                                                        forecast,
+                                                    }) => (
+                                                        <td key={metric}>
+                                                            {showPlan && (
+                                                                <div className="error-cost-cell-pair">
+                                                                    <span className="fine">
+                                                                        {t(
+                                                                            "plan_short",
+                                                                        )}
+                                                                    </span>{" "}
+                                                                    {plan}
+                                                                </div>
+                                                            )}
+                                                            {(hour.group ===
+                                                                "compared" ||
+                                                                hour[
+                                                                    `forecast_${metric}_tl`
+                                                                ] != null ||
+                                                                !showPlan) && (
+                                                                <div className="error-cost-cell-pair">
+                                                                    <span className="fine">
+                                                                        {t(
+                                                                            "forecast_short",
+                                                                        )}
+                                                                    </span>{" "}
+                                                                    {forecast}
+                                                                </div>
+                                                            )}
+                                                        </td>
+                                                    ),
                                                 )}
-                                                <td>
-                                                    <EnergyCell
-                                                        value={
-                                                            hour.forecast_energy_mwh
-                                                        }
-                                                    />
-                                                </td>
-                                                <td>
-                                                    {ptf ?? <MissingCell />}
-                                                </td>
-                                                <td>
-                                                    {smf ?? <MissingCell />}
-                                                </td>
-                                                <td>
-                                                    {dir ?? <MissingCell />}
-                                                </td>
-                                                <td>
-                                                    {showPlan && (
-                                                        <div className="error-cost-cell-pair">
-                                                            <span className="fine">
-                                                                {t(
-                                                                    "plan_short",
-                                                                )}
-                                                            </span>{" "}
-                                                            <MoneyCell
-                                                                value={
-                                                                    hour.plan_imbalance_tl
-                                                                }
-                                                                locale={locale}
-                                                            />
-                                                        </div>
-                                                    )}
-                                                    {(hour.group ===
-                                                        "compared" ||
-                                                        !showPlan) && (
-                                                        <div className="error-cost-cell-pair">
-                                                            <span className="fine">
-                                                                {t(
-                                                                    "forecast_short",
-                                                                )}
-                                                            </span>{" "}
-                                                            <MoneyCell
-                                                                value={
-                                                                    hour.forecast_imbalance_tl
-                                                                }
-                                                                locale={locale}
-                                                            />
-                                                        </div>
-                                                    )}
-                                                </td>
-                                                <td>
-                                                    {showPlan && (
-                                                        <div className="error-cost-cell-pair">
-                                                            <span className="fine">
-                                                                {t(
-                                                                    "plan_short",
-                                                                )}
-                                                            </span>{" "}
-                                                            <MoneyCell
-                                                                value={
-                                                                    hour.plan_kupst_tl
-                                                                }
-                                                                locale={locale}
-                                                            />
-                                                        </div>
-                                                    )}
-                                                    {(hour.group ===
-                                                        "compared" ||
-                                                        hour.forecast_kupst_tl !=
-                                                            null ||
-                                                        !showPlan) && (
-                                                        <div className="error-cost-cell-pair">
-                                                            <span className="fine">
-                                                                {t(
-                                                                    "forecast_short",
-                                                                )}
-                                                            </span>{" "}
-                                                            <MoneyCell
-                                                                value={
-                                                                    hour.forecast_kupst_tl
-                                                                }
-                                                                locale={locale}
-                                                            />
-                                                        </div>
-                                                    )}
-                                                </td>
                                             </tr>
-                                        );
-                                    })}
+                                        ),
+                                    )}
                                 </tbody>
                             </table>
                         </ScrollRegion>
