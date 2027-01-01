@@ -301,6 +301,11 @@
             "url": "https://www.epias.com.tr/tum-duyurular/piyasa-duyurulari/elektrik/kayit-ve-uzlastirma/01-07-2021-tarihinden-31-12-2030-tarihine-kadar-isletmeye-girecek-yek-belgeli-yenilenebilir-enerji-kaynaklarina-dayali-elektrik-uretim-tesisleri-icin-uygulanacak-fiyatlar-hk-40/",
             "readOn": "2026-12-29"
         },
+        "epiasYekdemJanuary2027": {
+            "title": "EPİAŞ, 7189 sayılı Karar kapsamında Kasım 2026–Ocak 2027 YEKDEM fiyatları (01.01.2027)",
+            "url": "https://www.epias.com.tr/tum-duyurular/piyasa-duyurulari/elektrik/kayit-ve-uzlastirma/01-07-2021-tarihinden-31-12-2030-tarihine-kadar-isletmeye-girecek-yek-belgeli-yenilenebilir-enerji-kaynaklarina-dayali-elektrik-uretim-tesisleri-icin-uygulanacak-fiyatlar-hk-41/",
+            "readOn": "2027-01-01"
+        },
         "unitInvestmentCostDecision": {
             "title": "13134 sayılı Kurul Kararı, kaynak bazında toplam birim yatırım tutarları (Resmî Gazete 29.12.2024, 32767)",
             "url": "https://www.resmigazete.gov.tr/eskiler/2024/12/20241229-3.pdf",
@@ -917,6 +922,21 @@
                 "validUntil": "2026-12-31",
                 "source": "epiasYekdemDecember2026",
                 "article": "Aralık 2026 fiyat tablosu",
+                "also": [
+                    {
+                        "source": "yekdemDecree7189",
+                        "article": "madde 1 ve ek 1–2"
+                    }
+                ]
+            },
+            {
+                "value": 2992,
+                "unit": "TL/MWh",
+                "appliesTo": "7189 sayılı Karar kapsamında güneş enerjisine dayalı üretim tesisi güncel YEKDEM fiyatı (Ocak 2027, yerli aksam hariç)",
+                "validFrom": "2027-01-01",
+                "validUntil": "2027-01-31",
+                "source": "epiasYekdemJanuary2027",
+                "article": "Ocak 2027 fiyat tablosu",
                 "also": [
                     {
                         "source": "yekdemDecree7189",

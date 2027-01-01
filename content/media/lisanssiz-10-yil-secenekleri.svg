@@ -18,7 +18,7 @@
 
   <!-- Header -->
   <text x="28" y="40" class="t-h" font-size="22">Lisanssız GES: ilk 10 yıl ve 11. yılda önünüzdeki üç yol</text>
-  <text x="28" y="64" class="t-m" font-size="14">Dağıtıma bağlı tesis · Aralık 2026 YEKDEM ve 4 Nisan 2026 ulusal tarifesi, vergiler hariç</text>
+  <text x="28" y="64" class="t-m" font-size="14">Dağıtıma bağlı tesis · Ocak 2027 YEKDEM ve 4 Nisan 2026 ulusal tarifesi, vergiler hariç</text>
 
   <!-- Year 1-10 band -->
   <rect x="28" y="82" width="664" height="78" rx="10" fill="#EFEAE0" stroke="#D5CBB8" stroke-width="1.5"/>
@@ -58,7 +58,7 @@
   <rect x="508" y="446" width="168" height="26" rx="13" fill="#E6F4EE"/>
   <text x="592" y="463" class="t-g" font-size="13" text-anchor="middle">750 kW ve üzeri</text>
   <text x="50" y="490" class="t-b" font-size="14.5">PTF satışında tavan: min(%100 × YEKDEM, PTF) · Tek terimli dağıtım: 303,06 TL/MWh</text>
-  <text x="50" y="513" class="t-g" font-size="14.5">Eşit satışta yaklaşık +353–650 TL/MWh brüt fark · Düşük PTF'de planlı kısma imkânı</text>
+  <text x="50" y="513" class="t-g" font-size="14.5">Eşit satışta yaklaşık +353–652 TL/MWh brüt fark · Düşük PTF'de planlı kısma imkânı</text>
   <text x="50" y="534" class="t-m" font-size="13">Karşılığında: tek seferlik geçiş bedeli (≤%30 BYT, EPDK bekleniyor) + KGÜP, KÜPST, dengesizlik</text>
 
   <!-- Footer -->
