@@ -39,6 +39,7 @@ from pyracast.platform_admin.forms import (
     submitted,
 )
 from pyracast.platform_admin.member_labels import member_label
+from pyracast.platform_admin.member_page import member_context
 from pyracast.platform_admin.tenants import (
     InvitationForm,
     WorkspaceAdministratorForm,
@@ -278,6 +279,21 @@ def _report_removal(
     else:
         messages.info(request, _("%(member)s is not a member of the workspace.") % member)
     return _workspace_section(tenant_id, "members-title")
+
+
+@require_GET
+def workspace_member(
+    request: HttpRequest, tenant_id: int, user_id: int, *, site: PlatformAdminSite
+) -> HttpResponse:
+    membership = (
+        Membership.objects.select_related("tenant", "user", "user__useractivity")
+        .filter(active_workspace("tenant__"), tenant_id=tenant_id, user_id=user_id)
+        .first()
+    )
+    if membership is None:
+        raise Http404
+    context = member_context(membership)
+    return site.workspace_response(request, "tenant", context["label"], context, template="member")
 
 
 @require_http_methods(["GET", "POST"])

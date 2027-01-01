@@ -261,6 +261,7 @@ CONSOLE_ROUTES = sorted(
         "admin/workspaces/<int:tenant_id>/invitations/new/",
         "admin/workspaces/<int:tenant_id>/invitations/<int:invitation_id>/reissue/",
         "admin/workspaces/<int:tenant_id>/invitations/<int:invitation_id>/revocation/",
+        "admin/workspaces/<int:tenant_id>/members/<int:user_id>/",
         "admin/workspaces/<int:tenant_id>/members/<int:user_id>/removal/",
         "admin/workspaces/<int:tenant_id>/name/",
         "admin/workspaces/<int:tenant_id>/plants/<int:plant_id>/evidence-pack/",
