@@ -4,7 +4,7 @@ from datetime import datetime, timedelta
 from decimal import Decimal
 from typing import Any, Self
 
-from django.db.models import F, Q
+from django.db.models import F, Q, QuerySet
 
 from pyracast.incidents.evidence import (
     PRICE_CALL,
@@ -38,7 +38,7 @@ class PriceCall:
     limit: Decimal
     pay: Mapping[str, Any]
     prices: tuple[tuple[datetime, Decimal], ...]
-    # Whether the limit was learned or is the starting one, in the words of the rule.
+    # What the limit rests on, in the words of the rule.
     basis: str = LEARNED_LIMIT
     # The first day from which such stops are not expected any more, by the plant's pay.
     until: datetime | None = None
@@ -97,9 +97,14 @@ def price_calls_of(rows: Iterable[PlantIncident]) -> dict[int, PriceCall]:
     return calls
 
 
-def enters_price_stops(plant_id: int) -> bool:
-    """A person has not switched off that the system enters the stops of the plant."""
-    return not PriceStopSetting.objects.filter(plant_id=plant_id, automatic=False).exists()
+def price_stop_setting(plant_id: int) -> PriceStopSetting | None:
+    """What a person of the firm chose last."""
+    return PriceStopSetting.objects.filter(plant_id=plant_id).order_by("-pk").first()
+
+
+def latest_price_stop_settings() -> QuerySet[PriceStopSetting]:
+    """What was chosen last for each plant."""
+    return PriceStopSetting.objects.order_by("plant_id", "-pk").distinct("plant_id")
 
 
 def hours_people_decided(

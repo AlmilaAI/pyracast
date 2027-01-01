@@ -15356,6 +15356,14 @@
                     "automatic": {
                         "type": "boolean"
                     },
+                    "limit": {
+                        "type": "number",
+                        "format": "double",
+                        "nullable": true
+                    },
+                    "market_paid": {
+                        "type": "boolean"
+                    },
                     "runs": {
                         "allOf": [
                             {
@@ -15365,7 +15373,7 @@
                         "nullable": true
                     }
                 },
-                "required": ["automatic", "runs"]
+                "required": ["automatic", "limit", "market_paid", "runs"]
             },
             "LivePlantCodeConnectionOutput": {
                 "type": "object",
@@ -18399,6 +18407,15 @@
                 "properties": {
                     "automatic": {
                         "type": "boolean"
+                    },
+                    "limit": {
+                        "type": "number",
+                        "format": "double",
+                        "maximum": 1000000,
+                        "minimum": -1000000,
+                        "exclusiveMaximum": true,
+                        "exclusiveMinimum": true,
+                        "nullable": true
                     }
                 },
                 "required": ["automatic"]
@@ -18408,9 +18425,14 @@
                 "properties": {
                     "automatic": {
                         "type": "boolean"
+                    },
+                    "limit": {
+                        "type": "number",
+                        "format": "double",
+                        "nullable": true
                     }
                 },
-                "required": ["automatic"]
+                "required": ["automatic", "limit"]
             },
             "ProductionBasisEnum": {
                 "enum": ["settled", "provisional", "none"],
