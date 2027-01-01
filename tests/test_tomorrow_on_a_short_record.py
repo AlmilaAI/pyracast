@@ -214,7 +214,7 @@ def test_a_failure_leaves_tomorrow_to_the_base_and_is_named(
 
 
 @pytest.mark.parametrize(
-    ("panels_mw", "learnt"), [(95.0, True), (80.0, False)], ids=["learnt", "outside the learnt"]
+    ("panels_mw", "learnt"), [(84.8, True), (78.4, False)], ids=["learnt", "outside the learnt"]
 )
 def test_a_corrected_capacity_updates_tomorrow_also_outside_what_was_learnt(
     seeded: Seed, monkeypatch: pytest.MonkeyPatch, panels_mw: float, *, learnt: bool

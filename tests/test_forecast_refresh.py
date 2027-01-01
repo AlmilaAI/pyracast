@@ -104,7 +104,12 @@ from pyracast.weather_centres.runs import (
     weathernext_runs,
 )
 from tests.support.centre_weather import keep, light_for_today, stored_run
-from tests.support.clouded_morning import SITE, clouded_plant, share_of_light
+from tests.support.clouded_morning import (
+    SITE,
+    by_the_release_before,
+    clouded_plant,
+    share_of_light,
+)
 from tests.support.invariants import stored_again
 from tests.support.meter_acquisition import bind_projection
 from tests.support.meter_periods import job_for, meter_source, snapshot_of
@@ -272,7 +277,7 @@ def test_other_refusals_still_wait_for_and_take_the_bid_run(reason: str | None) 
 def test_dcac_base_does_not_wait_or_recalculate_for_a_late_centre(
     monkeypatch: pytest.MonkeyPatch, settings: LazySettings
 ) -> None:
-    _, plant = _setup_morning(monkeypatch, settings, with_met_office_morning=False, dc_mw=84.8)
+    _, plant = _setup_morning(monkeypatch, settings, with_met_office_morning=False, dc_mw=78.4)
     (morning,) = _day_issues(plant, TOMORROW)
     assert morning.diagnostics["correction_withheld"] == _DCAC
     assert morning.inputs["calculation"] == {"corrected": False}
@@ -284,6 +289,43 @@ def test_dcac_base_does_not_wait_or_recalculate_for_a_late_centre(
         assert _day_issues(plant, TOMORROW) == [morning]
         assert day_refresh_state(plant, TOMORROW, REFERENCE, now) == "none"
         assert bid_round_settled(plant, TOMORROW, REFERENCE, now)
+
+
+def test_the_first_round_after_the_release_corrects_a_base_that_it_need_not_keep(
+    monkeypatch: pytest.MonkeyPatch, settings: LazySettings
+) -> None:
+    with by_the_release_before():
+        _, plant = _setup_morning(monkeypatch, settings, dc_mw=84.8)
+        before = {day: _day_issues(plant, day)[0] for day in (TODAY, TOMORROW, AFTER)}
+        assert refresh_plans(REFERENCE, UPLOAD_1000, [plant.pk])[plant.pk].pending == {}
+        assert bid_round_settled(plant, TOMORROW, REFERENCE, UPLOAD_1000)
+    for morning in before.values():
+        assert morning.diagnostics["correction_withheld"] == _DCAC
+
+    # No weather came since: the runs that the morning left unused make their days due.
+    _dispatch_method(UPLOAD_1000, monkeypatch)
+    (job,) = _refresh_jobs(plant)
+    assert not bid_round_settled(plant, TOMORROW, REFERENCE, UPLOAD_1000)
+    assert deliver_method_issue(job.pk)
+
+    def assert_renewed(*days: date) -> None:
+        for day in days:
+            first, renewed = _day_issues(plant, day)
+            assert first == before[day]
+            assert renewed.inputs["calculation"]["corrected"]
+            assert renewed.inputs["centre_runs"]["target"]
+            assert "correction_withheld" not in renewed.diagnostics
+
+    assert_renewed(TODAY, TOMORROW)
+    assert _day_issues(plant, AFTER) == [before[AFTER]]
+    _dispatch_method(UPLOAD_1000 + 10 * MINUTE, monkeypatch)
+    assert _refresh_jobs(plant) == [job]
+    # The day after tomorrow waits, as at every plant, for the first run that reaches it.
+    _keep_at(cloud_run(AFTER), at=BID_TIME)
+    _dispatch_method(BID_TIME + 2 * MINUTE, monkeypatch)
+    (_, later) = _refresh_jobs(plant)
+    assert deliver_method_issue(later.pk)
+    assert_renewed(AFTER)
 
 
 def _change_dc(
@@ -316,7 +358,7 @@ def _change_dc(
 def test_restoring_capacity_reopens_centre_refresh_for_a_dcac_base(
     monkeypatch: pytest.MonkeyPatch, settings: LazySettings
 ) -> None:
-    owner, plant = _setup_morning(monkeypatch, settings, with_met_office_morning=False, dc_mw=84.8)
+    owner, plant = _setup_morning(monkeypatch, settings, with_met_office_morning=False, dc_mw=78.4)
     (morning,) = _day_issues(plant, TOMORROW)
     assert morning.diagnostics["correction_withheld"] == _DCAC
     capacity = capacity_of(plant)
@@ -342,7 +384,7 @@ def test_a_dated_dc_change_keeps_the_bid_idle_while_today_refreshes(
     owner, plant = _setup_morning(monkeypatch, settings, late_today=True)
     (morning,) = _day_issues(plant, TOMORROW)
     assert morning.inputs["calculation"]["corrected"]
-    _change_dc(owner, plant, monkeypatch, 84.8, first=TOMORROW)
+    _change_dc(owner, plant, monkeypatch, 78.4, first=TOMORROW)
     assert morning.versions.get().diagnostics["correction_withheld"] == _DCAC
     _keep_at(morning_run(TODAY), bid_run(TOMORROW), at=BID_TIME)
     now = BID_TIME + 2 * MINUTE
@@ -356,7 +398,7 @@ def test_a_dated_dc_change_keeps_the_bid_idle_while_today_refreshes(
     assert _day_issues(plant, TOMORROW) == [morning]
 
 
-@pytest.mark.parametrize(("dc_mw", "available"), [(84.8, 70.0), (148.0, 100.0), (84.8, None)])
+@pytest.mark.parametrize(("dc_mw", "available"), [(78.4, 70.0), (148.0, 100.0), (78.4, None)])
 def test_dcac_still_excludes_the_whole_plant_after_an_edit(
     monkeypatch: pytest.MonkeyPatch, settings: LazySettings, dc_mw: float, available: float | None
 ) -> None:
@@ -367,7 +409,7 @@ def test_dcac_still_excludes_the_whole_plant_after_an_edit(
         install_fake_rabbitmq(monkeypatch)
         _take_a_little_out(owner, plant, monkeypatch, available_dc_mw=available)
     else:
-        _change_dc(owner, plant, monkeypatch, 86.4)
+        _change_dc(owner, plant, monkeypatch, 79.2)
     version = morning.versions.get()
     assert version.diagnostics["correction_withheld"] == _DCAC
     assert version.steps != morning.steps
@@ -381,7 +423,7 @@ def test_a_dcac_base_renews_without_waiting_for_the_bid(
     monkeypatch: pytest.MonkeyPatch, settings: LazySettings, local_mail: None, *, meter: bool
 ) -> None:
     owner, plant = _setup_morning(
-        monkeypatch, settings, dc_mw=84.8, last_read=TODAY - 2 * DAY if meter else TODAY - DAY
+        monkeypatch, settings, dc_mw=78.4, last_read=TODAY - 2 * DAY if meter else TODAY - DAY
     )
     schedule = _regular_mail(owner, plant, monkeypatch, ForecastUpdates.PLAN)
     monkeypatch.setattr(timezone, "now", lambda: UPLOAD_1000)
