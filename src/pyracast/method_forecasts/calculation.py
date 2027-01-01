@@ -55,6 +55,9 @@ class Calculation:
             raise WithheldError("unknown_fit")
         return fit
 
+    def answers_for_dcac(self, day: date, dcac: float) -> bool:
+        return CENTRE_VERSIONS[self.version].answers_for_dcac(self.fit_on(day), dcac)
+
     def lag_on(self, day: date) -> int:
         if self.read_through is None:
             return METER_LAG_DAYS

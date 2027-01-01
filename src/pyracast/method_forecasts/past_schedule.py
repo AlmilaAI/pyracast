@@ -109,7 +109,8 @@ WHERE r.status='approved' AND r.approved_revision=r.revision AND r.deleted_at IS
   )
   AND (%(look)s OR p.id IN (SELECT plant_id FROM changes)
     OR EXISTS (SELECT FROM weather_centres_centrerun
-               WHERE day<=%(today)s AND (
+               -- Later runs only renew the forecast of their day and teach nothing.
+               WHERE day<=%(today)s AND starts_at<=(day-1)::timestamp AT TIME ZONE 'UTC' AND (
                   (read_at>%(since)s AND read_at<=%(now)s)
                   OR (published_at>%(since)s AND published_at<=%(now)s)))
     OR (round(r.latitude::text::numeric,2),round(r.longitude::text::numeric,2))

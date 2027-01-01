@@ -27,13 +27,26 @@ from pyracast.openmeteo.public_store.objects import unreadable
 from pyracast.openmeteo.series import Model, Point
 from pyracast.update_clock import QUIET_BEFORE, past_days_rest
 
-from .archive import archived_runs, missing_archived_runs
+from .archive import (
+    archived_runs,
+    days_beyond_a_year,
+    held_boxes,
+    rest_of_the_archive,
+)
 from .collection import only_reading
 from .country import COUNTRY_ROADS, COUNTRY_SOURCES, in_country, steps_around
 from .models import CountryRun, WeatherNextBox
 from .reading.child import MOST_SECONDS, ReadRun, read_apart
 from .reading.weathernext_files import BOX_SHAPE
-from .runs import DAY, HISTORY_DAYS, HOSTED_MODELS, Road, Run, Source
+from .runs import (
+    DAY,
+    FIRST_WEATHERNEXT_FILE,
+    HISTORY_DAYS,
+    HOSTED_MODELS,
+    Road,
+    Run,
+    Source,
+)
 from .values import ValuesError, digest, unpacked
 
 logger = logging.getLogger(__name__)
@@ -60,7 +73,9 @@ def wanted_runs(now: datetime) -> list[Run]:
     last = (now - COPY_AFTER).astimezone(UTC).date()
     first = max(
         SINGLE_RUNS_FROM.date(),
-        now.astimezone(UTC).date() - HISTORY_DAYS * DAY - NAMED_RUN_LOOKBACK,
+        now.astimezone(UTC).date()
+        - (HISTORY_DAYS + days_beyond_a_year(now)) * DAY
+        - NAMED_RUN_LOOKBACK,
     )
     return [
         Run(source, datetime.combine(last - back * DAY, time(cycle), UTC))
@@ -78,13 +93,16 @@ def _unread(source: Source) -> dict[str, str | int]:
 
 def unread_for_days(now: datetime) -> Q:
     """The marks that have stood for days, while the source still has a run to give."""
+    due = [
+        (source, Q(starts_at__gte=runs[-1].starts_at))
+        for runs in (wanted_runs(now), archived_runs(now))
+        for source in {run.source for run in runs}
+    ]
+    rest = [run.starts_at for run in rest_of_the_archive(now)]
     alarm = Q(pk__in=[])
-    for runs in (wanted_runs(now), archived_runs(now)):
-        for source in {run.source for run in runs}:
-            lacking = CountryRun.objects.filter(
-                source=source, content__isnull=True, starts_at__gte=runs[-1].starts_at
-            )
-            alarm |= Q(**_unread(source), updated_at__lte=now - _UNREAD_FOR) & Q(Exists(lacking))
+    for source, starts in (*due, (Source.WEATHERNEXT, Q(starts_at__in=rest))):
+        lacking = CountryRun.objects.filter(starts, source=source, content__isnull=True)
+        alarm |= Q(**_unread(source), updated_at__lte=now - _UNREAD_FOR) & Q(Exists(lacking))
     return alarm
 
 
@@ -105,17 +123,16 @@ def older_runs(now: datetime) -> OlderRuns:
 
 
 def archive_kept(now: datetime) -> OlderRuns:
-    wanted = len(archived_runs(now))
-    return OlderRuns(wanted - len(missing_archived_runs(now)), wanted)
+    wanted = {run.starts_at for run in archived_runs(now) + rest_of_the_archive(now)}
+    return OlderRuns(len(wanted & held_boxes()), len(wanted))
 
 
 def _next_run(now: datetime, pause: Pause) -> Run | None:
     """The run whose turn it is; none while one is on its way to a worker. WeatherNext's archive
     goes first, and ECMWF's runs use the time in which it may not be read."""
-    wanted = wanted_runs(now)
+    wanted, rest = wanted_runs(now), rest_of_the_archive(now)
     columns = "source", "starts_at", "next_ask_at", "read_at"
-    # ECMWF's oldest run is older than the archive's.
-    since = wanted[-1].starts_at
+    since = FIRST_WEATHERNEXT_FILE
     never = Value(None, DateTimeField())
     # A box counts as a run that is held.
     boxes = WeatherNextBox.objects.filter(starts_at__gte=since).annotate(
@@ -131,7 +148,7 @@ def _next_run(now: datetime, pause: Pause) -> Run | None:
     if any(due and due > now and read is None for due, read in asked.values()):
         return None
     last = max((read for _, read in asked.values() if read), default=None)
-    for runs in (archived_runs(now), wanted):
+    for runs in (archived_runs(now), rest, wanted):
         due_runs = (r for r in runs if r not in asked or ((due := asked[r][0]) and due <= now))
         if (run := next(due_runs, None)) and _has_its_turn(run, last, now, pause):
             return run

@@ -155,7 +155,7 @@ def read_run(
                 case Source.ENSEMBLE:
                     content = read_ensemble(objects, run)
                 case Source.MET_OFFICE:
-                    content = read_met_office(objects, run, MET_OFFICE_FOLDERS[road])
+                    content = read_met_office(objects, run, MET_OFFICE_FOLDERS[road], day=day)
                 case Source.ICON:
                     with store_client(ADDRESSES[Source.CLOUD_LAYERS, Road.AWS]) as store:
                         places = SharedObjects(store, _limits_for(run, road, seconds))

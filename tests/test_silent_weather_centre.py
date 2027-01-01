@@ -50,7 +50,7 @@ from pyracast.weather_centres.runs import (
 )
 from pyracast.weather_centres.state import claim_try, record_hosted_arrival
 from tests.support.api import verified_admin
-from tests.support.centre_weather import keep
+from tests.support.centre_weather import keep, light_for_today
 from tests.support.delivery_health import dispatched
 from tests.support.shared_correction import SITE
 
@@ -207,6 +207,32 @@ def test_unseen_midnight_cycles_still_ring_at_decision_deadlines() -> None:
     assert delivery_health(bid_deadline).alarms[KEY] == 1
     _keep_at_delay(bid_run(TOMORROW), timedelta(hours=9, minutes=15))
     assert KEY not in delivery_health(bid_deadline + 20 * MINUTE).alarms
+
+
+def test_the_run_that_only_renews_tomorrow_is_missed_too() -> None:
+    normal = timedelta(hours=5, minutes=46)
+    dawns = [
+        Run(Source.MET_OFFICE, datetime.combine(TOMORROW - back * DAY, time(6), UTC))
+        for back in range(1, 16)
+    ]
+    for run in dawns[1:]:
+        row = light_for_today(SITE, run, 0.5)
+        row.published_at, row.read_at = run.starts_at + normal, run.starts_at + normal + MINUTE
+        row.save()
+    for source in (Source.ENSEMBLE, Source.MET_OFFICE, Source.CLOUD_LAYERS, Source.WEATHERNEXT):
+        _keep_at_delay(_run(source, TOMORROW), normal)
+    _keep_at_delay(bid_run(TOMORROW), normal)
+
+    due = dawns[0].starts_at + normal + HOUR
+
+    def silent(at: datetime) -> set[Source]:
+        states = watched_source_states(at, (Source.MET_OFFICE,))
+        return {state.source for state in states if state.silent}
+
+    assert silent(due - MINUTE) == set()
+    assert silent(due) == {Source.MET_OFFICE}
+    light_for_today(SITE, dawns[0], 0.5).save()
+    assert silent(due) == set()
 
 
 def test_pre_bid_warning_is_immediate_and_two_silent_sources_are_independent() -> None:

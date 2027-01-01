@@ -31,6 +31,8 @@ const tr = {
         `Saatlik üretimi yayımlanan ${all} lisanslı güneş santralinin ${compared} tanesi, toplayıcıların bildirdiği KGÜP'ler dahil. Kalan ${all - compared} santralde gerekli bilgi eksikti, inşaat sürüyordu ya da ilk KGÜP yoktu.`,
     groupMeaning: (year: number) =>
         `YEKDEM: EPDK'nın ${year} nihai YEK listesindekiler. Diğer: listede olmayanlar.`,
+    outputInTheDark: (plants: number, days: number) =>
+        `${plants === 1 ? "Bir" : plants} santralde ${days} gün sayılmadı: yayımlanan üretim gece saatlerine kaymıştı.`,
     source: "Kaynak",
     sourceMeaning: (day: string) =>
         `Veri: EPİAŞ Şeffaflık Platformu. Hesap: Pyracast, ${day}.`,
@@ -75,6 +77,8 @@ const en: typeof tr = {
         `${compared} of the ${all} licensed solar plants with published hourly output, including plans filed by aggregators. The other ${all - compared} lacked necessary information, were under construction or had no first KGÜP.`,
     groupMeaning: (year) =>
         `YEKDEM: on EPDK's final ${year} list for the renewable support scheme. Other: not on it.`,
+    outputInTheDark: (plants, days) =>
+        `${days === 1 ? "1 day" : `${days} days`} at ${plants === 1 ? "one plant" : `${plants} plants`} ${days === 1 ? "was" : "were"} not counted: the published output had slipped into the night.`,
     source: "Source",
     sourceMeaning: (day) =>
         `Data: EPİAŞ Transparency Platform. Calculation: Pyracast, ${day}.`,

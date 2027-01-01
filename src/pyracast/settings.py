@@ -35,10 +35,11 @@ PYRACAST_MARKET_RULES_DIR = os.environ.get("PYRACAST_MARKET_RULES_DIR", "")
 PYRACAST_PRICE_STOP_PAST = os.environ.get("PYRACAST_PRICE_STOP_PAST", "")
 if PYRACAST_PRICE_STOP_PAST not in {"", "measured", "all"}:
     raise ImproperlyConfigured("PYRACAST_PRICE_STOP_PAST must be empty, measured or all.")
-# Whether forecasts read WeatherNext's runs from before its first live one: "" or "read".
+# Which of WeatherNext's runs from before its live ones forecasts read: "", "read" for the dawn
+# runs since April 2026, or "all" with the rest of that year (`weather_centres/archive.py`).
 PYRACAST_WEATHERNEXT_PAST = os.environ.get("PYRACAST_WEATHERNEXT_PAST", "")
-if PYRACAST_WEATHERNEXT_PAST not in {"", "read"}:
-    raise ImproperlyConfigured("PYRACAST_WEATHERNEXT_PAST must be empty or read.")
+if PYRACAST_WEATHERNEXT_PAST not in {"", "read", "all"}:
+    raise ImproperlyConfigured("PYRACAST_WEATHERNEXT_PAST must be empty, read or all.")
 # Whether past days are calculated again once their day has another fit: "" or "renew".
 PYRACAST_FITS_PAST = os.environ.get("PYRACAST_FITS_PAST", "")
 if PYRACAST_FITS_PAST not in {"", "renew"}:

@@ -55,12 +55,14 @@ from pyracast.weather_centres.reading.weathernext_files import BOX_SHAPE, WRITTE
 from pyracast.weather_centres.reads import (
     held_since,
     newest_arrived_runs,
+    runs_by_day,
     watched_source_states,
 )
 from pyracast.weather_centres.runs import (
     Road,
     Run,
     Source,
+    bid_run,
     cloud_run,
     ensemble_run,
     icon_run,
@@ -72,6 +74,7 @@ from pyracast.weather_centres.state import DISPATCH_COOL, claim_dispatch
 from pyracast.weather_centres.values import MISSING_LIGHT, packed
 from tests.support.centre_weather import keep, stored_run
 from tests.support.method_issues import open_point_feed
+from tests.support.past_start import moved_to
 from tests.support.plant_operations import make_plant, replace_capacity_rows
 from tests.support.retrospective import retrospective_plant
 from tests.support.weather_centres import deliver, live_plant
@@ -96,8 +99,10 @@ def clock(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @pytest.fixture(autouse=True)
-def silent_weather_centres() -> None:
-    """Override conftest's no-op dispatcher so this module exercises real dispatch."""
+def silent_weather_centres(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Override conftest's no-op dispatcher so this module exercises real dispatch; what Met Office
+    says of the day before a run's own is asked in `test_weather_centre_collection.py`."""
+    monkeypatch.setattr(collection, "_younger_light", lambda *_: [])
 
 
 def approve(point: tuple[float, float]) -> None:
@@ -440,6 +445,83 @@ def test_a_cell_that_an_archived_box_lacks_stays_missing_and_nothing_is_download
     deliver(cloud_run(dawn.day))
     deliver(cloud_run(before.day))
     assert point_history.missing_history_points(now, {A}) == set()
+
+
+def test_a_plant_that_comes_later_gets_the_runs_before_the_bid_that_are_kept(
+    store: Store, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    now = datetime(2026, 12, 30, 12, tzinfo=UTC)
+    monkeypatch.setattr(timezone, "now", lambda: now)
+    for module in (point_history, collection):
+        monkeypatch.setattr(module, "HISTORY_DAYS", 2)
+    approve(A)
+    today, before = now.date(), now.date() - ONE_DAY
+    # No run of 00 UTC was read for the day before.
+    for run in (weathernext_runs(today)[0], weathernext_runs(before)[0], bid_run(today)):
+        _kept_box(run, run.starts_at + 6 * HOUR)
+    for run in _due(now) - {bid_run(today)}:
+        if run.source in point_history.POINT_SOURCES and run.day <= today:
+            deliver(run)
+    assert point_history.missing_history_points(now, {A}) == {A}
+    assert bid_run(before) not in _due(now)
+
+    deliver(bid_run(today))
+    assert not {run for run in store.asked if run.source == Source.WEATHERNEXT}
+    assert point_history.missing_history_points(now, {A}) == set()
+    closing = datetime(2026, 12, 29, 9, 30, tzinfo=UTC)
+    chosen = runs_by_day(
+        Source.WEATHERNEXT, today, today, now, published_before=closing, place=Point(*A)
+    )
+    assert chosen[today].starts_at == bid_run(today).starts_at
+
+
+def test_the_rest_of_the_archive_is_cut_once_it_is_whole_and_has_its_own_switch(
+    store: Store, monkeypatch: pytest.MonkeyPatch, settings: LazySettings
+) -> None:
+    approve(A)
+    dawn, now = _archive_of_two_days(monkeypatch)
+    before, earlier = dawn.day - ONE_DAY, dawn.day - 2 * ONE_DAY
+    for module in (point_history, collection):
+        monkeypatch.setattr(module, "HISTORY_DAYS", 3)
+    first = weathernext_runs(earlier)[0]
+    monkeypatch.setattr(archive, "FIRST_WEATHERNEXT_FILE", first.starts_at)
+    rest = {first, *(bid_run(day) for day in (earlier, before, dawn.day))}
+    assert set(archive.rest_of_the_archive(now)) == rest
+    written, last = datetime(2026, 8, 27, 20, tzinfo=UTC), bid_run(earlier)
+    for run in {dawn, weathernext_runs(before)[0], *rest} - {last}:
+        _kept_box(run, written)
+
+    settings.PYRACAST_WEATHERNEXT_PAST = "all"
+    assert not _due(now) & rest
+    _kept_box(last, written)
+    settings.PYRACAST_WEATHERNEXT_PAST = "read"
+    assert not _due(now) & rest
+    settings.PYRACAST_WEATHERNEXT_PAST = "all"
+    # Nor do forecasts read it beside a hole in the days that were opened first.
+    WeatherNextBox.objects.get(starts_at=dawn.starts_at).delete()
+    assert not _due(now) & rest
+    _kept_box(dawn, written)
+    with CaptureQueriesContext(connection) as queries:
+        assert _due(now) & rest == rest
+    asked = [query for query in queries if WeatherNextBox._meta.db_table in query["sql"]]
+    assert len(asked) == 1
+    for run in _due(now):
+        if run.source in (Source.WEATHERNEXT, Source.CLOUD_LAYERS) and run.day <= dawn.day:
+            deliver(run)
+    assert not {run for run in store.asked if run.source == Source.WEATHERNEXT}
+    assert not _due(now) & rest
+    assert point_history.missing_history_points(now, {A}) == set()
+
+    # A market decision of the day before reads it, and what is learnt the run of the morning.
+    closing = datetime(2026, 8, 27, 9, 30, tzinfo=UTC)
+    chosen = runs_by_day(
+        Source.WEATHERNEXT, earlier, dawn.day, now, published_before=closing, place=Point(*A)
+    )
+    assert {day: run.starts_at for day, run in chosen.items()} == {
+        dawn.day: bid_run(dawn.day).starts_at,
+        before: weathernext_runs(before)[0].starts_at,
+        earlier: first.starts_at,
+    }
 
 
 def test_a_damaged_box_is_downloaded_again_and_buys_nothing(
@@ -1090,6 +1172,32 @@ def test_a_live_run_that_finds_the_worker_busy_is_sent_again_at_once(
     assert collection.dispatch_centre_run(actor, now=NOW) == 1
 
     assert {call.args for call in actor.send.call_args_list} == {(live.job,)}
+
+
+def test_weather_is_read_from_where_the_learning_of_the_first_past_day_begins(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    approve(A)
+    for module in (point_history, collection):
+        monkeypatch.setattr(module, "HISTORY_DAYS", 365)
+    late = datetime(2027, 12, 8, 12, tzinfo=UTC)
+
+    def first_days() -> set[date]:
+        due = _due(late)
+        return {
+            min(run.day for run in due if run.source == source)
+            for source in (Source.ENSEMBLE, Source.MET_OFFICE, Source.CLOUD_LAYERS)
+        }
+
+    first = date(2026, 2, 1)
+    assert first_days() == {first}
+    for run in (ensemble_run(first), morning_run(first), cloud_run(first)):
+        stored_run(Site(*A, 0), run, 1.0).save()
+    assert first_days() == {first + ONE_DAY}
+    moved_to(date(2026, 10, 1))
+    assert first_days() == {date(2026, 8, 1)}
+    moved_to(date(2027, 11, 1))
+    assert first_days() == {date(2026, 12, 9)}
 
 
 def test_history_turn_ends_when_the_paid_read_no_longer_fits(

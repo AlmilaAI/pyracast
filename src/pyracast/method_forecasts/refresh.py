@@ -1,5 +1,6 @@
 """Compare a day's inputs independently of delivery order and wall-clock corrections."""
 
+from collections.abc import Collection
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 from hashlib import sha256
@@ -8,13 +9,7 @@ from typing import Any
 from pyracast.background.deadlines import LEASE
 from pyracast.forecast_method.contract import Member
 from pyracast.plants.present_version import PRESENT_VERSION
-from pyracast.update_clock import (
-    GATHER_MAX,
-    GATHER_QUIET,
-    bid_sale_quiet_start,
-    in_bid_closing_quiet,
-    in_morning_protection,
-)
+from pyracast.update_clock import bid_sale_quiet_start, gathering, rounds_rest
 from pyracast.weather_centres.runs import bid_run
 
 from .assemble import canonical_json
@@ -106,8 +101,10 @@ def newer_for_day(
     calculated: dict[str, Any] | None = None,
     morning: datetime | None = None,
     withdrawn: set[int] | None = None,
+    lost: Collection[str] = (),
     bid_known: bool = False,
 ) -> Change:
+    """A source whose shown run is `lost` may go back to an older one."""
     if calculated is None and (
         shown.correction_withheld == DUAL_AXIS or dcac_withheld(shown.correction_withheld)
     ):
@@ -134,7 +131,7 @@ def newer_for_day(
     reason = ""
     if calculated is not None:
         shared = old.keys() & weather.keys()
-        older = {k for k in shared if weather[k].start < old[k].start} - taken_back
+        older = {k for k in shared if weather[k].start < old[k].start} - taken_back - {*lost}
         if all(
             calculated.get(k) == shown.inputs.get(k) for k in ("meter_sha256", "age_hours_sha256")
         ):
@@ -198,7 +195,8 @@ class RefreshPlan:
         times = [at for change in changes.values() for at in change.arrivals]
         if not times:
             return True
-        ready = min(max(times) + GATHER_QUIET, min(times) + GATHER_MAX)
+        quiet, longest = gathering(now)
+        ready = min(max(times) + quiet, min(times) + longest)
         last = bid_sale_quiet_start(morning) - LEASE
         return now >= ready or (
             any(c.bid for c in changes.values()) and now < last <= ready + timedelta(minutes=1)
@@ -206,4 +204,4 @@ class RefreshPlan:
 
 
 def refresh_paused(now: datetime) -> bool:
-    return in_morning_protection(now, LEASE) or in_bid_closing_quiet(now, LEASE)
+    return rounds_rest(now, LEASE)

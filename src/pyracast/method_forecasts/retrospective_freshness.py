@@ -40,7 +40,7 @@ from pyracast.shared_correction.centre_version import CENTRE_VERSIONS
 from pyracast.stored_data import DamagedStoredDataError, log_fault
 from pyracast.weather_centres.point_history import missing_history_points
 from pyracast.weather_centres.reads import held_since
-from pyracast.weather_centres.runs import WEATHERNEXT_LIVE_FROM, Source
+from pyracast.weather_centres.runs import FIRST_ARCHIVED_DAY, WEATHERNEXT_LIVE_FROM, Source
 
 from .assemble import canonical_json
 from .gate import horizons, slot_day
@@ -77,6 +77,8 @@ class SlotAssessment:
     current_incident_ids: tuple[int, ...] = ()
     # When a person last corrected production or the meter point, whatever else is stale.
     corrected_at: datetime | None = None
+    # Its outages are others now, and it still shows on the present meter point.
+    shown_with_other_outages: bool = False
     source_version: str = ""
     # Calculations of another version stand on the day, shown or not.
     has_other_rows: bool = False
@@ -381,7 +383,12 @@ def _archived_run_came(
     came = {
         slot: at
         for slot, made_at in made.items()
-        if (at := max((at for day, at in held.items() if day <= slot.target_date), default=made_at))
+        if (
+            at := max(
+                (at for day, at in held.items() if FIRST_ARCHIVED_DAY <= day <= slot.target_date),
+                default=made_at,
+            )
+        )
         > made_at
     }
     # No day is renewed before the last run is in, or it would be more than once.
@@ -491,6 +498,7 @@ def _classify_sources(
             sha256(canonical_json(identity).encode()).hexdigest(),
             current,
             corrected_at,
+            previous != current and row.measurement_basis == corrections.measurement_basis,
             source_version=row.version,
         )
     return results

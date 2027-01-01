@@ -27,6 +27,7 @@ from .base_record import BaseRecord, InverterAcInService, PanelDcInService
 from .centre_base import CentreBase
 from .centre_light import DAY_HOURS, CentreWeather
 from .correction_file import (
+    CorrectionInput,
     DamagedCorrectionFileError,
     SharedCorrection,
     packaged_correction,
@@ -77,6 +78,9 @@ class CentreVersion:
     fits: tuple[Fit, ...]
     # Reads WeatherNext 3 too and, in trees of their own, what the base missed over the last days.
     reads_last_days: bool
+    # From this much panel power per cap on, a plant with less than the net learnt is asked for as
+    # the least it learnt.
+    least_dcac: float | None = None
 
     def fit_on(self, day: date) -> Fit:
         return next(fit for fit in reversed(self.fits) if fit.first_day <= day)
@@ -84,6 +88,18 @@ class CentreVersion:
     def fit_with(self, digests: Mapping[str, str]) -> Fit | None:
         """None for one that only a later release holds."""
         return next((fit for fit in self.fits if fit.digests == digests), None)
+
+    def asked_dcac(self, fit: Fit, dcac: FloatArray) -> FloatArray:
+        """For the question to the fit alone: base, cap and every figure keep the true ratio."""
+        if self.least_dcac is None:
+            return dcac
+        fewest, exact = _learnt_dcac(fit).low, dcac.astype(np.float32)
+        few = (exact >= np.float32(self.least_dcac)) & (exact < np.float32(fewest))
+        return np.where(few, fewest, dcac)
+
+    def answers_for_dcac(self, fit: Fit, dcac: float) -> bool:
+        learnt, asked = _learnt_dcac(fit), np.float32(self.asked_dcac(fit, np.array(dcac)))
+        return bool(np.float32(learnt.low) <= asked <= np.float32(learnt.high))
 
 
 _V7_2025 = Fit(
@@ -131,6 +147,10 @@ CENTRE_VERSIONS: Mapping[str, CentreVersion] = MappingProxyType(
                 ),
             ),
             reads_last_days=True,
+            # Our decision: a plant with 1.00 to 1.13 MW of panels per MW of cap is asked for as
+            # 1.13, the fewest learnt. So asked, both plants we have there came nearer than their
+            # base in 9 of 9 months. Below 1.00 nothing was tried, so the base stays.
+            least_dcac=1.0,
         ),
     }
 )
@@ -156,6 +176,10 @@ def centre_trees(fit: Fit) -> SharedCorrection:
 @cache
 def centre_net(fit: Fit) -> DayNet:
     return packaged_net(fit.net, fit.net_sha256)
+
+
+def _learnt_dcac(fit: Fit) -> CorrectionInput:
+    return next(rule for rule in centre_net(fit).inputs if rule.name == "dcac")
 
 
 @cache
@@ -411,6 +435,7 @@ class _AskedDay:
             **_net_only_inputs(record, levels.ordinary, self._centre, index),
             "ens_spread": self.centres.spread[target],
         }
+        inputs["dcac"] = self._version.asked_dcac(self._fit, inputs["dcac"])
         light, hours = world.daylight[target], record.utc_hours(index)
         model, shares = CENTRE_MODEL, _HALF_TREES
         if past.last_days is not None:
