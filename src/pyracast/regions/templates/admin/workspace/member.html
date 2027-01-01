@@ -1,0 +1,98 @@
+{% extends "admin/workspace/base.html" %}
+{% load i18n %}
+{% block title %}{{ label }}{% endblock %}
+{% block heading %}{{ label }}{% endblock %}
+{% block backlink %}<a href="{% url 'admin:workspace_tenant' tenant.pk %}" class="back-link">{{ tenant.name }}</a>{% endblock %}
+{% block lead %}
+  <dl class="state-strip">
+    {% if not member.is_active %}
+      <div><dt>{% translate "Status" %}</dt><dd><span class="badge badge--suspended">{% translate "Account deactivated" %}</span></dd></div>
+    {% endif %}
+    <div><dt>{% translate "Last use" %}</dt><dd>{% if last_used_at %}<time datetime="{{ last_used_at|date:'c' }}"><span class="nowrap">{{ last_used_at|date:"j M Y," }}</span> <span class="nowrap">{{ last_used_at|date:"H:i" }}</span></time>{% else %}<span class="muted">{% translate "Never" context "last use" %}</span>{% endif %}</dd></div>
+    {% if last_login %}
+      <div><dt>{% translate "Last sign-in" %}</dt><dd><time datetime="{{ last_login|date:'c' }}"><span class="nowrap">{{ last_login|date:"j M Y," }}</span> <span class="nowrap">{{ last_login|date:"H:i" }}</span></time></dd></div>
+    {% endif %}
+    <div><dt>{% translate "Joined" %}</dt><dd><time datetime="{{ date_joined|date:'c' }}"><span class="nowrap">{{ date_joined|date:"j M Y" }}</span></time></dd></div>
+    {% if sessions %}
+      <div><dt>{% translate "Open sessions" %}</dt><dd><a href="#sessions-title">{% blocktranslate count counter=sessions|length %}{{ counter }} session{% plural %}{{ counter }} sessions{% endblocktranslate %}</a></dd></div>
+    {% endif %}
+  </dl>
+  {% if not is_administrator %}
+    <div class="support-workspace-entry">
+      <div class="cell-actions">
+        {% if member.is_active %}<a class="btn btn--quiet" href="{% url 'admin:workspace_tenant_administrator' tenant.pk %}?member={{ member.pk }}">{% translate "Make administrator" %}</a>{% endif %}
+        <a class="btn btn--quiet" href="{% url 'admin:workspace_member_removal' tenant.pk member.pk %}">{% translate "Remove from workspace" %}</a>
+      </div>
+    </div>
+  {% endif %}
+{% endblock %}
+{% block content %}
+  {% if addresses or sign_in_methods %}
+    <section class="panel" aria-labelledby="account-title">
+      <div class="panel-head"><h2 id="account-title">{% translate "Account" %}</h2></div>
+      <dl class="facts facts--compact">
+        {% if addresses %}
+          <div><dt>{% translate "Email address" %}</dt><dd>{{ addresses|join:", " }}</dd></div>
+        {% endif %}
+        {% if sign_in_methods %}
+          <div><dt>{% translate "Sign-in methods" %}</dt><dd>{{ sign_in_methods|join:", " }}</dd></div>
+        {% endif %}
+      </dl>
+    </section>
+  {% endif %}
+
+  <section class="panel" aria-labelledby="workspaces-title">
+    <div class="panel-head"><h2 id="workspaces-title">{% translate "Workspaces" %}</h2></div>
+    <div class="table-wrap" role="region" aria-labelledby="workspaces-title" tabindex="0">
+      <table class="table table--stack">
+        <thead><tr>
+          <th scope="col">{% translate "Workspace" %}</th>
+          <th scope="col" class="cell-fit">{% translate "Role" %}</th>
+        </tr></thead>
+        <tbody>{% for row in workspaces %}<tr>
+          <th scope="row" data-label="{% translate "Workspace" %}"><a class="row-title" href="{% url 'admin:workspace_tenant' row.tenant.pk %}">{{ row.tenant.name }}</a>{% if row.tenant.deleted_at %} <span class="badge badge--not-configured">{% translate "Deleted" %}</span>{% endif %}</th>
+          <td data-label="{% translate "Role" %}"><span class="badge">{% if row.role == "admin" %}{% translate "Workspace administrator" %}{% else %}{% translate "Member" %}{% endif %}</span></td>
+        </tr>{% endfor %}</tbody>
+      </table>
+    </div>
+  </section>
+
+  {% if sessions %}
+    <section class="panel" aria-labelledby="sessions-title">
+      <div class="panel-head"><h2 id="sessions-title">{% translate "Open sessions" %} <span class="muted">{{ sessions|length }}</span></h2></div>
+      <div class="table-wrap" role="region" aria-labelledby="sessions-title" tabindex="0">
+        <table class="table table--stack">
+          <thead><tr>
+            <th scope="col">{% translate "Device" %}</th>
+            <th scope="col" class="cell-fit">{% translate "Last use" %}</th>
+          </tr></thead>
+          <tbody>{% for session in sessions %}<tr>
+            <th scope="row" data-label="{% translate "Device" %}"><span class="row-title-plain">{{ session.device }}</span></th>
+            <td data-label="{% translate "Last use" %}" class="nowrap"><time datetime="{{ session.last_seen_at|date:'c' }}">{{ session.last_seen_at|date:"j M Y, H:i" }}</time></td>
+          </tr>{% endfor %}</tbody>
+        </table>
+      </div>
+    </section>
+  {% endif %}
+
+  {% if forecast_mails %}
+    <section class="panel" aria-labelledby="forecast-emails-title">
+      <div class="panel-head"><h2 id="forecast-emails-title">{% translate "Forecast emails" %}</h2></div>
+      <div class="table-wrap" role="region" aria-labelledby="forecast-emails-title" tabindex="0">
+        <table class="table table--stack">
+          <thead><tr>
+            <th scope="col">{% translate "Plant" %}</th>
+            <th scope="col" class="cell-fit">{% translate "Status" %}</th>
+          </tr></thead>
+          <tbody>{% for row in forecast_mails %}<tr>
+            <th scope="row" data-label="{% translate "Plant" %}"><span class="cell">
+              <a class="row-title" href="{% url 'admin:workspace_plant' row.region_id %}">{{ row.plant_name }}</a>
+              {% if multiple_workspaces %}<span class="row-meta">{{ row.workspace_name }}</span>{% endif %}
+            </span></th>
+            <td data-label="{% translate "Status" %}"><span class="badge {% if row.status == 'on' %}badge--approved{% elif row.status == 'stopped' %}badge--suspended{% else %}badge--not-configured{% endif %}">{{ row.status_label }}</span></td>
+          </tr>{% endfor %}</tbody>
+        </table>
+      </div>
+    </section>
+  {% endif %}
+{% endblock %}

@@ -1,6 +1,7 @@
 from typing import TYPE_CHECKING, Any, ClassVar, cast
 
 from allauth.account.models import EmailAddress
+from allauth.usersessions.models import UserSession
 from django import forms
 from django.contrib import messages
 from django.contrib.admin.models import ADDITION, CHANGE
@@ -8,7 +9,8 @@ from django.contrib.auth.models import User
 from django.core.exceptions import ValidationError
 from django.core.paginator import Paginator
 from django.db import transaction
-from django.db.models import Count, Exists, OuterRef, Q, QuerySet, Subquery
+from django.db.models import Count, DateTimeField, Exists, OuterRef, Q, QuerySet, Subquery
+from django.db.models.functions import Greatest
 from django.http import HttpRequest, QueryDict
 from django.utils import timezone
 from django.utils.translation import gettext as _
@@ -34,11 +36,12 @@ from pyracast.accounts.operations import (
     log_workspace,
     reassign_workspace_admin,
 )
-from pyracast.errors import ConflictError, ErrorCode
+from pyracast.errors import CONTACT_EMAIL, ConflictError, ErrorCode
 from pyracast.plants.capacity import in_force, local_day, plant_capacity, with_latest_capacity
 from pyracast.plants.models import Plant
 from pyracast.platform_admin.firm_mail import mail_summary
 from pyracast.platform_admin.member_labels import member_label
+from pyracast.platform_admin.member_page import effective_last_use
 from pyracast.platform_admin.plant_list import summarize_plant, workspace_regions
 from pyracast.regions.models import active_region
 
@@ -251,6 +254,26 @@ def tenant_list_context(
     """A query matches a workspace name or a member's address, so a ticket naming either finds
     the workspace."""
     administrator = Membership.objects.filter(tenant_id=OuterRef("pk"), role=WorkspaceRole.ADMIN)
+    ours = (
+        Q(user__is_staff=True) | Q(user__is_superuser=True) | Q(user__email__iexact=CONTACT_EMAIL)
+    )
+    customer_members = Membership.objects.filter(tenant_id=OuterRef("pk")).exclude(ours)
+    latest_login = (
+        customer_members.filter(user__last_login__isnull=False)
+        .order_by("-user__last_login")
+        .values("user__last_login")[:1]
+    )
+    latest_activity = (
+        customer_members.filter(user__useractivity__last_used_at__isnull=False)
+        .order_by("-user__useractivity__last_used_at")
+        .values("user__useractivity__last_used_at")[:1]
+    )
+    latest_session = (
+        UserSession.objects.filter(user__membership__tenant_id=OuterRef("pk"))
+        .exclude(ours)
+        .order_by("-last_seen_at")
+        .values("last_seen_at")[:1]
+    )
     tenants = Tenant.objects.annotate(
         member_count=Count("membership", filter=Q(membership__user__is_active=True), distinct=True),
         plant_count=Count("region__plant", filter=active_region("region__"), distinct=True),
@@ -259,6 +282,12 @@ def tenant_list_context(
         administrator_active=Exists(administrator.filter(user__is_active=True)),
         administrator_invited=Exists(
             pending_invitations(OuterRef("pk")).filter(role=WorkspaceRole.ADMIN)
+        ),
+        last_used_at=Greatest(
+            Subquery(latest_login),
+            Subquery(latest_activity),
+            Subquery(latest_session),
+            output_field=DateTimeField(),
         ),
     ).order_by("name", "pk")
     if kind == "deleted":
@@ -285,9 +314,15 @@ def tenant_list_context(
 
 
 def workspace_context(tenant: Tenant) -> dict[str, Any]:
+    latest_session = (
+        UserSession.objects.filter(user_id=OuterRef("user_id"))
+        .order_by("-last_seen_at")
+        .values("last_seen_at")[:1]
+    )
     members = list(
         Membership.objects.filter(tenant=tenant)
-        .select_related("user")
+        .select_related("user", "user__useractivity")
+        .annotate(latest_session_at=Subquery(latest_session))
         .order_by("role", "user__email", "user__username", "pk")
     )
     administrator = next(
@@ -320,7 +355,12 @@ def workspace_context(tenant: Tenant) -> dict[str, Any]:
             "",
         ),
         "members": [
-            {"user": member.user, "label": member_label(member.user), "role": member.role}
+            {
+                "user": member.user,
+                "label": member_label(member.user),
+                "role": member.role,
+                "last_used_at": effective_last_use(member.user, member.latest_session_at),
+            }
             for member in members
         ],
         "invitations": [

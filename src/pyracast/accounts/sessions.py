@@ -1,9 +1,9 @@
 import math
 import time
-from collections.abc import Callable, Collection
+from collections.abc import Callable, Collection, Mapping
 from datetime import UTC, datetime
 from enum import StrEnum
-from typing import Any
+from typing import Any, cast
 
 from allauth.account import signals as account_signals
 from allauth.mfa import signals as mfa_signals
@@ -17,7 +17,7 @@ from django.contrib.auth.models import User
 from django.contrib.sessions.backends.base import SessionBase
 from django.contrib.sessions.exceptions import SessionInterrupted
 from django.contrib.sessions.models import Session
-from django.db import transaction
+from django.db import connection, transaction
 from django.dispatch import Signal
 from django.http import HttpRequest
 
@@ -29,7 +29,10 @@ from pyracast.accounts.support import close, session_visit
 
 # Seconds between two writes of a session's activity marker and its device record.
 ACTIVITY_REFRESH_SECONDS = 60
+# Seconds between two writes of an account's durable last-use timestamp.
+LAST_USED_REFRESH_SECONDS = 60 * 60
 DEVICE_MARKER = "device_session_key"
+LAST_USED_MARKER = "last_used_recorded_at"
 
 
 class ExpiryReason(StrEnum):
@@ -51,6 +54,8 @@ def start_session(*, request: HttpRequest, user: AbstractBaseUser, **_kwargs: An
     now = time.time()
     request.session["authenticated_at"] = now
     request.session["last_activity_at"] = now
+    # Sign-in already updates auth_user.last_login; durable UserActivity waits an hour.
+    request.session[LAST_USED_MARKER] = now
     # A rotated key keeps this expiry, so every cookie carries only what is left of the session.
     request.session.set_expiry(absolute_end(request.session))
     issue_tag(request)
@@ -58,14 +63,14 @@ def start_session(*, request: HttpRequest, user: AbstractBaseUser, **_kwargs: An
         record_authority(request, user)
 
 
-def _marker_age(session: SessionBase, marker: str, now: float) -> float | None:
+def _marker_age(session: SessionBase | Mapping[str, Any], marker: str, now: float) -> float | None:
     value = session.get(marker)
     if not isinstance(value, int | float) or not math.isfinite(value) or value > now:
         return None
     return now - value
 
 
-def expiry_reason(session: SessionBase, now: float) -> ExpiryReason | None:
+def expiry_reason(session: SessionBase | Mapping[str, Any], now: float) -> ExpiryReason | None:
     limits = (
         ("authenticated_at", settings.PYRACAST_SESSION_ABSOLUTE_SECONDS, ExpiryReason.ABSOLUTE),
         ("last_activity_at", idle_seconds(), ExpiryReason.IDLE),
@@ -88,10 +93,29 @@ def activity_refresh_due(session: SessionBase, now: float) -> bool:
     )
 
 
+def _last_used_refresh_due(session: SessionBase, now: float) -> bool:
+    age = _marker_age(session, LAST_USED_MARKER, now)
+    return age is None or age >= LAST_USED_REFRESH_SECONDS
+
+
+def record_user_activity(user_id: int, at: datetime) -> None:
+    with connection.cursor() as cursor:
+        cursor.execute(
+            "INSERT INTO accounts_useractivity (user_id, last_used_at) VALUES (%s, %s) "
+            "ON CONFLICT (user_id) DO UPDATE "
+            "SET last_used_at = GREATEST("
+            "accounts_useractivity.last_used_at, EXCLUDED.last_used_at)",
+            [user_id, at],
+        )
+
+
 def record_activity(request: HttpRequest, now: float) -> None:
     request.session["last_activity_at"] = now
     UserSession.objects.create_from_request(request)
     request.session[DEVICE_MARKER] = request.session.session_key
+    if _last_used_refresh_due(request.session, now):
+        record_user_activity(cast(User, request.user).pk, datetime.fromtimestamp(now, UTC))
+        request.session[LAST_USED_MARKER] = now
 
 
 def _note_device(*, request: HttpRequest, **_kwargs: Any) -> None:
