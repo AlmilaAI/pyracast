@@ -170,6 +170,32 @@ function PanelFooter({
     );
 }
 
+function currentOffer(
+    { offer }: Forecast,
+    { shown, moment, trial, plan }: ReturnType<typeof useShownDay>,
+) {
+    if (
+        !offer ||
+        shown.kind !== "issued" ||
+        moment.phase !== "coming" ||
+        !moment.gates ||
+        moment.now >= Date.parse(moment.gates.sale) ||
+        trial.open ||
+        trial.rejected ||
+        trial.pending ||
+        trial.failed ||
+        plan.kind !== "ready"
+    )
+        return {};
+    return {
+        offer,
+        sale: {
+            start: Date.parse(moment.gates.day_start),
+            lots: offer.lots.map((row) => row.at(-1)!),
+        },
+    };
+}
+
 export function ForecastPanel({
     forecast,
     sentAt,
@@ -201,6 +227,7 @@ export function ForecastPanel({
     const [table, setTable] = useState<HTMLTableElement | null>(null);
 
     const { date, timezone } = forecast;
+    const shownDay = useShownDay({ forecast, sentAt, comparison, onRefresh });
     const {
         shown,
         displayed,
@@ -212,7 +239,7 @@ export function ForecastPanel({
         plan,
         view,
         names,
-    } = useShownDay({ forecast, sentAt, comparison, onRefresh });
+    } = shownDay;
     const issued = shown.kind === "issued";
     const isLoading = pastDay.kind === "loading";
     const isPast = moment.phase === "past";
@@ -235,10 +262,12 @@ export function ForecastPanel({
         format.updateTime(at, plant.timezone, moment.today);
     const mustFile = moment.phase === "coming" && moment.filing && !moment.due;
     const actionsBelow = isNarrow && issued && !mustFile;
+    const { offer, sale } = currentOffer(forecast, shownDay);
     const actions = issued ? (
         <ForecastActions
             forecast={forecast}
             moment={moment}
+            offer={offer}
             renewal={renewal}
             plan={plan}
             choice={trial.data && trialChoiceSummary(trial.data)}
@@ -301,6 +330,7 @@ export function ForecastPanel({
             {view && names && hours.length > 0 && (
                 <Suspense fallback={<SkeletonRows variant="forecast-row" />}>
                     <ForecastIntervals
+                        sale={sale}
                         view={view}
                         names={names}
                         time={time}

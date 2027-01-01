@@ -14,7 +14,7 @@
    round visible strictly before it stands, with outages and dated capacity as recorded
    now. Without one a day holds its [estimate](retrospective-values.md), never in
    `intraday`. [Sales reports](forecast-issuance.md) share the gate. Comparison offers the
-   others on filed days where they differ, `intraday` beside the KGÜP forecast.
+   others on filed days where they differ, including [priced sales](low-price-stops.md#day-ahead-sales) from the same round, `intraday` beside the KGÜP forecast.
 3. **Outages** — apply full stops and replay compatible losses on the latest coherent
    committed refresh. Withhold uncertain intervals. Zero export limits zero daylight
    quarters. `src/pyracast/method_forecasts/other_figure.py` offers at most one

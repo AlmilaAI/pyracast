@@ -631,3 +631,116 @@ test("a past day at a price of zero keeps the word of a fault and drops that of 
             page.getByRole("rowheader", { name, exact: true }),
         ).toBeVisible();
 });
+
+test("the day-ahead sale copies the 24 lot rows separately from the MWh plan", async ({
+    page,
+}) => {
+    const now = at(TODAY, 12);
+    const energy = [0.52, 2.33, 4.42, 5.84, 6.11, 5.26, 3.31, 1.14, 0.18];
+    const lots = Array.from({ length: 24 }, (_, hour) => {
+        const quantity = -(
+            [5, 23, 44, 58, 61, 53, 33, 11, 2][hour - FIRST_HOUR] ?? 0
+        );
+        return [0, 0, quantity, quantity];
+    });
+    await page
+        .context()
+        .grantPermissions(["clipboard-read", "clipboard-write"]);
+    await openDay(
+        page,
+        TOMORROW,
+        () =>
+            forecastDay(TOMORROW, now, energy, {
+                offer: {
+                    minimum: 273.62,
+                    upload: true,
+                    grid_unknown: true,
+                    levels: [0, 273.61, 273.62, 7500],
+                    lots,
+                },
+            }),
+        { now, runs: true },
+    );
+    const copy = page.getByRole("button", { name: "Teklifi kopyala (lot)" });
+    await expect(copy).toBeVisible();
+    const warning = page.getByText(
+        "EPİAŞ'ta şirketin o günkü saatlik teklifinin yerine geçer.",
+    );
+    const grid = page.getByRole("link", { name: "Şebeke seviyesi girilmedi" });
+    const minimum = page.getByText("GÖP · En düşük fiyat 273,62 TL/MWh");
+    const prices = page.getByText(
+        "Fiyat sütunları (TL/MWh): 0 · 273,61 · 273,62 · 7.500",
+    );
+    await expect(prices).toBeVisible();
+    await expect(grid).toHaveAttribute("href", /sales/);
+    await expect(warning).toBeVisible();
+    const button = (await copy.boundingBox())!;
+    const note = (await warning.boundingBox())!;
+    const upload = (await page
+        .getByRole("button", { name: "GÖP Excel" })
+        .boundingBox())!;
+    const download = (await page
+        .getByRole("button", { name: "Excel indir", exact: true })
+        .boundingBox())!;
+    expect(upload.y).toBeCloseTo(button.y, 0);
+    expect(upload.x + upload.width).toBeCloseTo(download.x + download.width, 0);
+    expect(note.x).toBeCloseTo(button.x, 0);
+    expect(note.y).toBeGreaterThanOrEqual(button.y + button.height);
+    const price = (await minimum.boundingBox())!;
+    const link = (await grid.boundingBox())!;
+    expect(link.x).toBeGreaterThan(price.x);
+    expect(link.y).toBeLessThan(price.y + price.height);
+    await expect(
+        page.getByRole("rowheader", { name: "Teklif (lot)" }),
+    ).toBeVisible();
+    await page.setViewportSize({ width: 390, height: 844 });
+    await expect(
+        page.getByRole("columnheader", { name: "Teklif (lot)" }),
+    ).toBeVisible();
+    await expect(page.getByRole("row", { name: /09:00/ })).toContainText("-5");
+    await copyButton(page).click();
+    expect(
+        (await page.evaluate(() => navigator.clipboard.readText())).split(
+            "\n",
+        )[9],
+    ).toBe("0,520");
+    await copy.click();
+    expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(
+        lots.map((row) => row.join("\t")).join("\n"),
+    );
+    await expect(page.getByText("Teklif kopyalandı.")).toBeVisible();
+    await expect(prices).toBeVisible();
+    await expect(page.getByText(/273,61 · 273,62/)).toHaveCount(1);
+    await page.clock.fastForward(31 * 60_000);
+    await expect(copy).toHaveCount(0);
+});
+
+test("a shared day-ahead sale can only be copied", async ({ page }) => {
+    const now = at(TODAY, 12);
+    await openDay(
+        page,
+        TOMORROW,
+        () =>
+            forecastDay(TOMORROW, now, [1], {
+                offer: {
+                    minimum: 0,
+                    levels: [0, 7500],
+                    lots: Array.from({ length: 24 }, (_, hour) =>
+                        hour === FIRST_HOUR ? [-10, -10] : [0, 0],
+                    ),
+                    upload: false,
+                    grid_unknown: false,
+                },
+            }),
+        { now },
+    );
+    await expect(
+        page.getByRole("button", { name: "Teklifi kopyala (lot)" }),
+    ).toBeVisible();
+    await expect(page.getByRole("button", { name: "GÖP Excel" })).toHaveCount(
+        0,
+    );
+    await expect(
+        page.getByText(/yerine geçer|Şebeke seviyesi girilmedi/),
+    ).toHaveCount(0);
+});

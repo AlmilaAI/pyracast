@@ -644,6 +644,11 @@ for (const { language, price, outage } of [
                                   ...comparisonHour(day, 12, 0, 0, stopped),
                                   price_stop: true,
                               },
+                              {
+                                  ...comparisonHour(day, 13, 0, 0, stopped),
+                                  price_stop: true,
+                                  rejected_price: 273.61,
+                              },
                           ],
                       }
                     : row,
@@ -656,6 +661,9 @@ for (const { language, price, outage } of [
             `10:00–11:00 ${price}`,
             `11:00–12:00 ${outage} ${price}`,
             `12:00–13:00 ${outage}`,
+            language === "tr"
+                ? "13:00–14:00 fiyat 273,61 TL"
+                : "13:00–14:00 price 273.61 TL",
         ])
             await expect(
                 page.getByRole("rowheader", { name, exact: true }),

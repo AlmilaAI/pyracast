@@ -2277,7 +2277,9 @@ NOT_REFERENCES: Mapping[tuple[str, str, str], str] = {
     **_noted(
         PLANT + "forecast/export/",
         "GET",
-        _query({"date": TIME, "resolution_minutes": TIME, "expected_stamp": VERSION}),
+        _query(
+            {"date": TIME, "resolution_minutes": TIME, "expected_stamp": VERSION, "offer": VERSION}
+        ),
     ),
     **_noted(
         PLANT + "forecast/return-hours/",

@@ -41,12 +41,12 @@ from pyracast.notifications.report_notes import (
     assumed_state_line,
     back_in_service_lines,
     figure_columns,
-    grid_lines,
     grid_text,
     other_figure_name,
     panels_text,
     since_day_text,
     stale_notice,
+    trading_lines,
     unchecked_outages_line,
     update_status_line,
 )
@@ -172,7 +172,7 @@ def _previous_total(
 
 
 def _notes(day: ReportDay, shown: Figure, units: DisplayUnits, space: str) -> list[str]:
-    notes = [line.replace(NBSP, space) for line in grid_lines(day, units)]
+    notes = [line.replace(NBSP, space) for line in trading_lines(day, units)]
     if shown.outage == "included":
         if shown.price_stop:
             notes.append(
@@ -501,7 +501,10 @@ def _hourly_rows(
         amounts = [amount(interval_value(item, shown))]
         if day.other:
             amounts.append(amount(day.other.energy(item)))
-        entries.append((item.start.astimezone(zone), amounts))
+        local = item.start.astimezone(zone)
+        if day.offer:
+            amounts.append(str(day.offer["lots"][local.hour][-1]))
+        entries.append((local, amounts))
     clocks = [local.strftime("%H:%M") for local, _ in entries]
     duplicate_clocks = len(set(clocks)) != len(clocks)
     return [
@@ -547,6 +550,9 @@ def _day(
         if line:
             notes.append(line)
             text_notes.append(line.replace(NBSP, " "))
+    columns = figure_columns(units, day.other) if day.other else (units.energy,)
+    if day.offer:
+        columns = (*columns, _("Offer (lots)"))
     return {
         "heading": heading,
         "value": ""
@@ -556,7 +562,7 @@ def _day(
         "notes": notes,
         "text_notes": text_notes,
         "hours": _hourly_rows(day, shown, units, timezone) if include_hours else [],
-        "columns": figure_columns(units, day.other) if day.other else (units.energy,),
+        "columns": columns,
     }
 
 

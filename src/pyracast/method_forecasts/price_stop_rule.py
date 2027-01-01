@@ -18,6 +18,8 @@ LAG = timedelta(days=2)
 STARTING_LIMIT = Decimal(100)
 # Live forecasts of the days before it knew the learned limit alone.
 STARTS_ON = date(2027, 1, 1)
+# First delivery for which the desk saw a priced offer. Earlier live rounds promised plain MWh.
+OFFERS_FROM = date(2027, 1, 3)
 # TL/MWh. The lowest cap for learning.
 HIGHEST_LIMIT = Decimal(300)
 RAN = "ran on last cheap date"

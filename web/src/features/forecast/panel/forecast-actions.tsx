@@ -1,11 +1,14 @@
 "use client";
 import { useLocale, useTranslations } from "next-intl";
-import { useId, useRef, useState } from "react";
+import { type ReactNode, useId, useRef, useState } from "react";
 import type { Forecast } from "@/lib/api";
 import { apiUrl } from "@/lib/api/client";
 import { ApiError } from "@/lib/api/errors";
 import { useOffline } from "@/lib/connection";
+import { useFormat } from "@/lib/format/use-format";
 import { forecastExportFilename } from "@/lib/exports";
+import { routes } from "@/lib/routes";
+import { AppLink } from "@/ui/app-link";
 import { downloadServerWorkbook } from "@/lib/server-export";
 import { useExportPlant } from "@/ui/export-plant";
 import { Notice } from "@/ui/ui";
@@ -64,12 +67,14 @@ function ForecastExport({
     disabled,
     figureKey,
     onConflict,
+    minimum,
 }: {
     forecast: Forecast;
     resolution: 15 | 60;
     disabled: boolean;
     figureKey: string;
     onConflict: () => boolean;
+    minimum?: number;
 }) {
     const t = useTranslations("Forecast");
     const dl = useTranslations("ExportDownload");
@@ -102,12 +107,15 @@ function ForecastExport({
                     region_id: plant.regionId,
                     plant_id: forecast.plant_id ?? plant.id,
                 },
-                query: selectedFigureQuery(forecast, resolution),
+                query: {
+                    ...selectedFigureQuery(forecast, resolution),
+                    ...(minimum == null ? {} : { offer: String(minimum) }),
+                },
             });
             const fallback = forecastExportFilename(
                 plant,
                 forecast.date,
-                t("generation_file"),
+                minimum == null ? t("generation_file") : "gop",
                 shownUpdateTime(forecast) ?? shownForecastTime(forecast),
             );
             await downloadServerWorkbook(url, locale, fallback);
@@ -134,7 +142,7 @@ function ForecastExport({
                 disabled={disabled || state === "preparing"}
                 onClick={() => void download()}
             >
-                {dl("download")}
+                {minimum == null ? dl("download") : t("offerFile")}
             </button>
             {!disabled && (state === "failed" || state === "changed") && (
                 <p role="alert">{dl(state)}</p>
@@ -188,9 +196,83 @@ function RenewalNotice({
     );
 }
 
+function OfferActions({
+    offer,
+    date,
+    held,
+    children,
+}: {
+    offer: NonNullable<Forecast["offer"]>;
+    date: string;
+    held: boolean;
+    children: ReactNode;
+}) {
+    const t = useTranslations("Forecast");
+    const format = useFormat();
+    const plant = useExportPlant();
+    const prices = offer.levels
+        .map((value) => format.recorded(value))
+        .join(" · ");
+    return (
+        <div className={styles.offer}>
+            <div>
+                <div className={styles.offerPrice}>
+                    <strong>
+                        {t("offerMinimum", { price: offer.minimum })}
+                    </strong>
+                    {offer.grid_unknown && plant.canEditSales && (
+                        <div className="fine">
+                            <AppLink
+                                href={routes.plant(
+                                    plant.tenantId,
+                                    plant.regionId,
+                                    "settings",
+                                    { view: "sales" },
+                                )}
+                            >
+                                {t("gridUnknown")}
+                            </AppLink>
+                        </div>
+                    )}
+                </div>
+                <div className="fine">
+                    {t("offerLevels")} {prices}
+                </div>
+            </div>
+            <div className={styles.actions}>
+                <PlanCopy
+                    offer
+                    primary
+                    held={held}
+                    plan={{
+                        kind: "ready",
+                        text: offer.lots
+                            .map((row) => row.join("\t"))
+                            .join("\n"),
+                    }}
+                    trial={false}
+                    choice={null}
+                    date={date}
+                />
+                {offer.upload && (
+                    <>
+                        {children}
+                        <div className={`fine ${styles.offerWarning}`}>
+                            {t("replaceOffer", {
+                                market: t("publishedSource"),
+                            })}
+                        </div>
+                    </>
+                )}
+            </div>
+        </div>
+    );
+}
+
 /** The one way the shown forecast leaves the screen, with the reason beside it when it may not. */
 export function ForecastActions({
     forecast,
+    offer,
     moment,
     renewal,
     plan,
@@ -206,6 +288,7 @@ export function ForecastActions({
 }: {
     forecast: Forecast;
     moment: DayMoment;
+    offer: Forecast["offer"];
     renewal: ForecastRenewal;
     plan: PlanColumn;
     choice: string | null;
@@ -250,7 +333,7 @@ export function ForecastActions({
                     <PlanCopy
                         key={copyKey}
                         plan={column}
-                        primary={!moment.due}
+                        primary={!offer && !moment.due}
                         held={rejected || held || pending}
                         trial={choices !== null}
                         choice={choice}
@@ -273,6 +356,23 @@ export function ForecastActions({
                     onConflict={trial.rejectFigure}
                 />
             </div>
+            {offer && (
+                <OfferActions
+                    key={JSON.stringify([copyKey, offer])}
+                    offer={offer}
+                    date={forecast.date}
+                    held={rejected || held || pending}
+                >
+                    <ForecastExport
+                        forecast={forecast}
+                        resolution={resolution}
+                        figureKey={figureKey}
+                        minimum={offer.minimum}
+                        disabled={rejected || held}
+                        onConflict={trial.rejectFigure}
+                    />
+                </OfferActions>
+            )}
             <div className={styles.actionNotes}>
                 {retired && (
                     <p
