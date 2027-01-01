@@ -26,7 +26,7 @@ from pyracast.forecast_method.contract import MethodInput
 from pyracast.hosted_weather.models import HostedRunWithdrawal
 from pyracast.openmeteo.access import Mode, configured_access
 from pyracast.openmeteo.client import OpenMeteoError
-from pyracast.plants import present_version
+from pyracast.plants import past_start, present_version
 from pyracast.plants.models import (
     MethodIssue,
     MethodIssueOrigin,
@@ -782,6 +782,8 @@ def compute_unit(
         until_closing = (archive_is_cut if shared is None else shared.archive_is_cut)(
             plant.region, request.created_at
         )
+        if not until_closing and unit.target_date < past_start.FIRST_DAY_WITH_WEATHER:
+            return RetrospectiveResult([], None, MethodIssueStatus.TOO_FEW_MEMBERS)
         # One past forecast serves both decisions, the sale until 12:30 and the plan until 15:30:
         # with weather published between the two it would flatter the sale.
         return compute_retrospective(

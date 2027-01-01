@@ -1,6 +1,6 @@
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from uuid import UUID
 from zoneinfo import ZoneInfo
 
@@ -24,12 +24,14 @@ from pyracast.hosted_weather.plan import (
     HistoryItem,
     candidate_days,
     interval_plan,
+    only_in_our_copy,
     ordinary_start,
 )
 from pyracast.hosted_weather.roads import primary_road
 from pyracast.hosted_weather.selection import HeldItem, evaluate_held_weather
 from pyracast.openmeteo.access import Mode
 from pyracast.openmeteo.series import Point
+from pyracast.weather_centres.country_runs import held_items
 
 from .weather_extension_budget import history_remaining_room, ordinary_commitments
 from .weather_extension_discovery import Span, admitted_spans
@@ -38,6 +40,8 @@ from .weather_feeds import point_fields
 from .weather_history_spending import month_start, next_month_start
 
 type Floors = dict[tuple[str, str], WeatherArchiveFloor]
+# While the country's copy still lacks runs that no service gives.
+COPY_ASKED_AGAIN = timedelta(hours=1)
 
 
 def archive_floors(mode: str, *, lock: bool = False) -> Floors:
@@ -81,6 +85,15 @@ class ExtensionPlan:
     excluded: set[date]
     gaps: set[date]
     pending: set[date]
+    awaits_copy: bool
+
+
+def _in_our_copy(feed: WeatherFeed, items: Iterable[HistoryItem]) -> frozenset[HistoryItem]:
+    """The runs that no service gives, once the country's copy has all of them: every run that
+    comes to a point has its past learnt anew."""
+    wanted = frozenset(filter(only_in_our_copy, items))
+    held = held_items(Point(float(feed.latitude), float(feed.longitude)), wanted)
+    return held if held == wanted else frozenset()
 
 
 def extension_plan(
@@ -92,6 +105,8 @@ def extension_plan(
     gaps: set[date] = set()
     pending: set[date] = set()
     work = []
+    awaits_copy = False
+    copied = _in_our_copy(feed, (item for item, status in held.items() if not status.ready))
     for item, status in held.items():
         if status.ready:
             continue
@@ -102,13 +117,18 @@ def extension_plan(
             pending.update(missing)
         elif not purchase:
             gaps.update(missing)
+        elif item in copied:
+            work.append(purchase)
+        elif only_in_our_copy(item):
+            pending.update(missing)
+            awaits_copy = True
         elif not floor or floor.status != ArchiveFloorStatus.VERIFIED or not floor.floor_utc:
             unknown.update(missing)
         elif item.window.start.date() < floor.floor_utc:
             excluded.update(missing)
         else:
             work.append(purchase)
-    return ExtensionPlan(held, tuple(work), unknown, excluded, gaps, pending)
+    return ExtensionPlan(held, tuple(work), unknown, excluded, gaps, pending, awaits_copy)
 
 
 def extension_purchases(
@@ -128,11 +148,9 @@ def extension_purchases(
     wanted: dict[HistoryItem, tuple[date, ...]] = {}
     for item in items:
         floor = floors.get((item.model, item.kind))
-        if (
-            not floor
-            or not floor.floor_utc
-            or item.window.start.date() < floor.floor_utc
-            or item.window.start >= ordinary_start(feed.entry_first_day, zone, item.kind)
+        below = not floor or not floor.floor_utc or item.window.start.date() < floor.floor_utc
+        if (below and not only_in_our_copy(item)) or (
+            item.window.start >= ordinary_start(feed.entry_first_day, zone, item.kind)
         ):
             continue
         days = tuple(
@@ -274,6 +292,8 @@ def refresh_extension_progress(feed: WeatherFeed, now: datetime) -> None:
         for status in plan.held.values()
         if status.awaiting_publication and not status.ready and status.publication_at
     ]
+    if plan.awaits_copy:
+        wake.append(now + COPY_ASKED_AGAIN)
     for work in plan.work:
         if work.bucket == ChargeBucket.ENTRY and spend.extension_limit_reached:
             continue

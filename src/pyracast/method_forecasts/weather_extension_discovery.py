@@ -5,6 +5,7 @@ from datetime import date, datetime
 
 from django.db import OperationalError, transaction
 from django.db.models import Exists, F, OuterRef, Q, Subquery
+from django.db.models.functions import Greatest
 from django.utils import timezone
 from psycopg.errors import LockNotAvailable
 
@@ -13,13 +14,15 @@ from pyracast.hosted_weather.models import (
     WeatherDiscoveryCursor,
     WeatherExtensionSpan,
     WeatherExtensionStatus,
+    WeatherFeed,
     WeatherHistorySettings,
     WeatherPointSpend,
 )
-from pyracast.hosted_weather.plan import DAY
+from pyracast.hosted_weather.plan import DAY, FIXED_THROUGH
 from pyracast.hosted_weather.points import coordinate_decimal, coordinate_decimal_sql
 from pyracast.openmeteo.access import Mode
 from pyracast.plants.models import Plant, PlantMethodFacts
+from pyracast.plants.past_start import first_day_with_weather
 from pyracast.regions.models import (
     LocationChangeStatus,
     RegionLocationChangeRequest,
@@ -103,6 +106,18 @@ def admitted_spans(point: PointFields) -> tuple[Span, ...]:
     )
 
 
+def _entry_is_short_until() -> date:
+    """Before named runs an entry asks for what is learnt alone, not for all that a past day
+    reads. That counts once those days are calculated."""
+    return FIXED_THROUGH if first_day_with_weather() < FIXED_THROUGH else date.min
+
+
+def before_the_entry(feed: WeatherFeed, spans: Iterable[Span]) -> tuple[Span, ...]:
+    """Of the spans, the days for which the point's entry did not ask for all weather."""
+    end = max(feed.entry_first_day, _entry_is_short_until())
+    return union_spans((first, min(until, end)) for first, until in spans)
+
+
 @transaction.atomic
 def admit_extension_spans(
     point: PointFields, spans: Iterable[Span], now: datetime, *, nowait: bool = False
@@ -110,7 +125,7 @@ def admit_extension_spans(
     feed = active_feeds().select_for_update(nowait=nowait).filter(**point).first()
     if not feed:
         return False
-    additions = union_spans((first, min(end, feed.entry_first_day)) for first, end in spans)
+    additions = before_the_entry(feed, spans)
     if not additions:
         return False
     spend = WeatherPointSpend.objects.select_for_update(nowait=nowait).get(**point)
@@ -166,7 +181,9 @@ def discover_weather_extensions(
             current_configuration__timezone=F("region__timezone"),
         )
         .exclude(pk__in=_failures.active(now))
-        .alias(opening=Subquery(feed.values("entry_first_day")[:1]))
+        .alias(
+            opening=Greatest(Subquery(feed.values("entry_first_day")[:1]), _entry_is_short_until())
+        )
         .filter(
             Exists(earlier)
             | Q(

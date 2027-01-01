@@ -18,13 +18,13 @@ from pyracast.background.failures import queue_full
 from pyracast.hosted_weather.plan import (
     NAMED_PURCHASE_CYCLES,
     NAMED_RUN_LOOKBACK,
-    SINGLE_RUNS_FROM,
     HistoryItem,
 )
 from pyracast.openmeteo.client import OpenMeteoError
 from pyracast.openmeteo.public_store.child import HeldSteps
 from pyracast.openmeteo.public_store.objects import unreadable
 from pyracast.openmeteo.series import Model, Point
+from pyracast.plants.past_start import first_day_with_weather
 from pyracast.update_clock import QUIET_BEFORE, past_days_rest
 
 from .archive import (
@@ -72,7 +72,7 @@ def wanted_runs(now: datetime) -> list[Run]:
     """Those that a point opened now needs and the store will soon have lost, newest first."""
     last = (now - COPY_AFTER).astimezone(UTC).date()
     first = max(
-        SINGLE_RUNS_FROM.date(),
+        first_day_with_weather() - NAMED_RUN_LOOKBACK,
         now.astimezone(UTC).date()
         - (HISTORY_DAYS + days_beyond_a_year(now)) * DAY
         - NAMED_RUN_LOOKBACK,
@@ -132,7 +132,7 @@ def _next_run(now: datetime, pause: Pause) -> Run | None:
     goes first, and ECMWF's runs use the time in which it may not be read."""
     wanted, rest = wanted_runs(now), rest_of_the_archive(now)
     columns = "source", "starts_at", "next_ask_at", "read_at"
-    since = FIRST_WEATHERNEXT_FILE
+    since = min(FIRST_WEATHERNEXT_FILE, wanted[-1].starts_at)
     never = Value(None, DateTimeField())
     # A box counts as a run that is held.
     boxes = WeatherNextBox.objects.filter(starts_at__gte=since).annotate(

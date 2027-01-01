@@ -2,7 +2,7 @@
 
 Open-Meteo's public store drops a run after `STORE_HISTORY_DAYS`; a plant needs a year of them, or
 more (`days_beyond_a_year`). ECMWF's own files stay public, so production keeps their 00 and 18 UTC
-IFS and AIFS runs for all of Türkiye. The same filler keeps WeatherNext's archive: the dawn runs
+IFS and AIFS runs for all of Türkiye, with `all` from 30 December 2025. The same filler keeps WeatherNext's archive: the dawn runs
 from `FIRST_ARCHIVED_DAY` until the first live one, then the rest of 2026 (`rest_of_the_archive`):
 the 00 UTC runs and earlier dawn runs.
 
@@ -23,8 +23,8 @@ the 00 UTC runs and earlier dawn runs.
 2. **Reading:** the store lane of [new history](hosted-weather.md) takes these runs like those of
    the public store, which still gives ground and grid heights. They cost no call. A run that
    the copy lacks is asked from the free host.
-3. **Still from the free host:** older ICON and GFS runs, and the days before April 2026 at a
-   fixed lead: up to `DAYS_A_REQUEST` consecutive days a call, each judged and stored alone;
+3. **Still from the free host:** older ICON and GFS runs, and the days before April 2026 at
+   fixed leads: up to `DAYS_A_REQUEST` consecutive days a call, each judged and stored alone;
    those of a failed call are asked alone. [Earlier days](weather-extensions.md) too.
 4. **Past days wait** for the plant's whole weather history, not for this morning's checks
    (`past_days_may_begin`).

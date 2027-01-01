@@ -34,7 +34,7 @@ from pyracast.hosted_weather.models import (
     WeatherPointSpend,
     WeatherPurchaseAttempt,
 )
-from pyracast.hosted_weather.plan import HistoryItem
+from pyracast.hosted_weather.plan import HistoryItem, only_in_our_copy
 from pyracast.hosted_weather.rechecks import ABSENCE, DeliveryOutcome
 from pyracast.hosted_weather.roads import (
     HISTORY_ENDPOINT,
@@ -590,6 +590,9 @@ def _run_slice(  # noqa: C901
             if item_spec(item.kind).endpoint not in open_endpoints:
                 store_missed = True
                 continue
+        if only_in_our_copy(item):
+            store_missed = True
+            continue
         reservation = reserve_weather_call(
             lease.feed.pk,
             lease.token,
@@ -726,7 +729,9 @@ class _SideBySideTurn:
         filed = _from_open_files(lease, access, items, now())
         self._waiting = {
             Road.STORE: deque(item for item in items if item in filed),
-            Road.FREE: deque(item for item in items if item not in filed),
+            Road.FREE: deque(
+                item for item in items if item not in filed and not only_in_our_copy(item)
+            ),
         }
         self._outcome = DeliveryOutcome.NEUTRAL
         self._failed: tuple[ArmedCall, WeatherPurchaseAttempt] | None = None
@@ -747,7 +752,8 @@ class _SideBySideTurn:
         # Requests at the wire that found no place on their road.
         self._ready: list[Departure] = []
         self._calls = 0
-        self._busy = self._store_missed = self._held_back = False
+        self._busy = self._held_back = False
+        self._store_missed = sum(map(len, self._waiting.values())) < len(items)
         self._over = self._lost = False
 
     def run(self, within: Callable[[], bool], sleep: Callable[[float], None]) -> None:
@@ -901,7 +907,7 @@ class _SideBySideTurn:
             self._fall_back(item)
 
     def _fall_back(self, item: HistoryItem) -> None:
-        if item_spec(item.kind).endpoint in self._open:
+        if item_spec(item.kind).endpoint in self._open and not only_in_our_copy(item):
             self._waiting[Road.FREE].appendleft(item)
         else:
             self._store_missed = True

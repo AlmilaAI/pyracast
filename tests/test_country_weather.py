@@ -317,6 +317,24 @@ def test_runs_are_filled_one_after_the_other_newest_first(
 
 
 @pytest.mark.django_db(transaction=True)
+def test_with_the_whole_archive_the_copy_goes_back_to_what_1_january_2026_reads(
+    centre: Centre, at: Callable[[datetime], None], settings: LazySettings
+) -> None:
+    settings.PYRACAST_WEATHERNEXT_PAST = "all"
+    wanted = wanted_runs(NOW)
+    assert wanted[-1] == Run(Source.AIFS, datetime(2025, 12, 30, tzinfo=UTC))
+    keep_the_whole_copy(NOW)
+    last = wanted[-3:]
+    for run in last:
+        CountryRun.objects.filter(source=run.source, starts_at=run.starts_at).delete()
+    for run in last:
+        assert _sent() == [run]
+        _deliver(run.job)
+    assert _sent() == []
+    assert older_runs(NOW).held == len(wanted)
+
+
+@pytest.mark.django_db(transaction=True)
 def test_a_run_that_is_held_is_never_replaced(
     centre: Centre, at: Callable[[datetime], None], monkeypatch: pytest.MonkeyPatch
 ) -> None:

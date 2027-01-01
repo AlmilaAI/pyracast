@@ -275,3 +275,12 @@ def test_each_source_begins_with_its_first_kept_run() -> None:
     assert first[Source.CLOUD_LAYERS] == date(2026, 5, 3)
     assert first[Source.MET_OFFICE] is None
     assert first[Source.GFS] == date(2026, 4, 2)
+
+
+def test_with_the_whole_archive_the_models_begin_where_the_first_day_reads_them(
+    settings: LazySettings,
+) -> None:
+    settings.PYRACAST_WEATHERNEXT_PAST = "all"
+    first = first_days_with_data()
+    assert first[Source.IFS] == first[Source.AIFS] == date(2025, 12, 30)
+    assert first[Source.GFS] == date(2026, 1, 1)

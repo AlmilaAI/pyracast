@@ -52,6 +52,7 @@ from pyracast.regions.models import Region, RegionStatus
 from pyracast.regions.review import update_start
 from pyracast.update_clock import MORNING_UTC, morning_clock, past_days_rest
 
+from .archived_weather import archive_is_cut
 from .deleted_days import deleted_days
 from .gate import DAY
 from .inputs import automatic_retrospective_facts_queryset, latest_site_facts
@@ -66,7 +67,7 @@ from .models import (
     UnitOutcome,
     UnitStatus,
 )
-from .renewal_inputs import region_point, weather_points
+from .renewal_inputs import earliest_weather_is_in, region_point, weather_points
 from .retrospective_freshness import Slot as Slot
 from .retrospective_freshness import SlotAssessment, SlotState, classify_slots
 from .runtime import lock_plant_for_forecast
@@ -144,8 +145,17 @@ def first_day_with_history(
     return history_start(facts.history_from, capacity) + needed * DAY
 
 
+def _has_weather(facts: PlantMethodFacts, capacity: PlantCapacity, day: date) -> bool:
+    """The days before named runs wait for their whole weather, as each is calculated once."""
+    return day >= past_start.FIRST_DAY_WITH_WEATHER or (
+        day >= past_start.first_day_with_weather()
+        and earliest_weather_is_in(facts, history_start(facts.history_from, capacity))
+    )
+
+
 def _first_reachable_day(facts: PlantMethodFacts, capacity: PlantCapacity) -> date:
-    return max(past_start.FIRST_DAY_WITH_WEATHER, first_day_with_history(facts, capacity))
+    first = max(past_start.first_day_with_weather(), first_day_with_history(facts, capacity))
+    return first if _has_weather(facts, capacity, first) else past_start.FIRST_DAY_WITH_WEATHER
 
 
 def _first_calculable_day(facts: PlantMethodFacts, capacity: PlantCapacity) -> date:
@@ -158,9 +168,7 @@ def too_early(
     """Why nothing can be calculated for a day so early, whatever is stored of it."""
     if day < first_day_with_history(facts, capacity, renewing=renewing):
         return MethodIssueStatus.SHORT_METER_HISTORY
-    if day < past_start.FIRST_DAY_WITH_WEATHER:
-        return MethodIssueStatus.TOO_FEW_MEMBERS
-    return None
+    return None if _has_weather(facts, capacity, day) else MethodIssueStatus.TOO_FEW_MEMBERS
 
 
 def _first_day_to_renew(plant: Plant, today: date) -> date:
@@ -669,6 +677,14 @@ def missing_work(plant: Plant, now: datetime) -> PlannedWork | None:
     ):
         return None
     missing = [item for item in days if item.state == SlotState.ABSENT]
+    if (
+        missing
+        and missing[-1].slot.target_date < past_start.FIRST_DAY_WITH_WEATHER
+        and not archive_is_cut(plant.region, now)
+    ):
+        missing = [
+            item for item in missing if item.slot.target_date >= past_start.FIRST_DAY_WITH_WEATHER
+        ]
     if missing:
         if _production_is_arriving(selection, missing[0].slot.target_date):
             return None

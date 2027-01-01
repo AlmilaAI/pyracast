@@ -104,7 +104,7 @@ def test_fresh_build_on_secondary_alias_matches_catalog_and_seeds_without_touchi
                 "revision",
             )
         )
-        assert len(floors) == 8
+        assert len(floors) == 10
         expected_start = datetime.datetime(2026, 4, 2, tzinfo=datetime.UTC)
         expected_floors = sorted(
             [
@@ -134,6 +134,20 @@ def test_fresh_build_on_secondary_alias_matches_catalog_and_seeds_without_touchi
                     "revision": 1,
                 }
                 for model in ("icon_global", "ecmwf_ifs025", "ecmwf_aifs025_single", "gfs_global")
+            ]
+            + [
+                {
+                    "mode": "paid",
+                    "model": model,
+                    "kind": "fixed_48h",
+                    "status": "verified",
+                    "floor_utc": datetime.date(2026, 1, 1),
+                    "verified_at": datetime.datetime(2027, 1, 1, tzinfo=datetime.UTC),
+                    "evidence_kind": "archive_audit",
+                    "evidence_reference": "open-meteo-previous-runs-read-2027-01-01",
+                    "revision": 1,
+                }
+                for model in ("icon_global", "gfs_global")
             ],
             key=lambda row: (str(row["model"]), str(row["kind"])),
         )

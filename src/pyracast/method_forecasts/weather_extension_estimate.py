@@ -1,3 +1,4 @@
+from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from math import ceil
@@ -16,17 +17,24 @@ from pyracast.hosted_weather.models import (
     WeatherPointSpend,
     WeatherService,
 )
-from pyracast.hosted_weather.plan import DAY, forward_published_items
-from pyracast.hosted_weather.roads import primary_road, weather_refusal
-from pyracast.openmeteo.access import Mode
+from pyracast.hosted_weather.plan import DAY, forward_published_items, only_in_our_copy
+from pyracast.hosted_weather.roads import primary_road, roads_in_use, weather_refusal
+from pyracast.openmeteo.access import Mode, Road
 from pyracast.update_clock import update_windows
 
 from .weather_extension_budget import history_remaining_room, ordinary_commitments
-from .weather_extension_discovery import Span, admitted_spans, union_spans
+from .weather_extension_discovery import Span, admitted_spans, before_the_entry, union_spans
 from .weather_extension_planning import archive_floors, extension_plan
+from .weather_feed_planning import Work
 from .weather_feeds import PointFields, active_feeds
-from .weather_history_delivery import SLICE_CALLS
-from .weather_history_spending import MONTH_END_GUARD, month_start, next_month_start
+from .weather_history_delivery import DAYS_A_REQUEST, SLICE_CALLS
+from .weather_history_spending import (
+    MONTH_END_GUARD,
+    STORE_HISTORY_DAYS,
+    month_start,
+    next_month_start,
+    open_file_items,
+)
 
 # One request of a turn with the work around it, rounded up.
 CALL_SECONDS = 1.0
@@ -56,6 +64,28 @@ class PointExtensionEstimate:
     extension_revision: int = 0
     archive_floor_revisions: tuple[tuple[str, str, int], ...] = ()
     claimed_calls: int = 0
+
+
+def _requests(feed: WeatherFeed, work: Iterable[Work], now: datetime) -> list[Work]:
+    """The first item of each request that a turn makes: runs of our own copy and of the open
+    files need none, and the free service gives following days of a fixed lead together."""
+    asked = [one for one in work if not only_in_our_copy(one.item)]
+    mode = Mode(feed.mode)
+    if primary_road(mode) != Road.FREE:
+        return asked
+    if Road.STORE in roads_in_use(mode):
+        filed = open_file_items(feed, [one.item for one in asked], now - STORE_HISTORY_DAYS)
+        asked = [one for one in asked if one.item not in filed]
+    requests = []
+    together: dict[tuple[str, str, str], tuple[datetime, int]] = {}
+    for one in sorted(asked, key=lambda one: one.item.window.start):
+        product = one.item.model, one.item.kind, one.bucket
+        end, days = together.get(product, (None, 0))
+        if one.item.run_time or end != one.item.window.start or days == DAYS_A_REQUEST:
+            requests.append(one)
+            days = 0
+        together[product] = one.item.window.end, days + 1
+    return requests
 
 
 def simulated_arrivals(
@@ -121,7 +151,7 @@ def estimate_point_weather(
     feed = active_feeds().filter(**point).first() or opening
     spans = union_spans((*(() if private else admitted_spans(point)), *proposed_spans))
     if feed:
-        spans = union_spans((a, min(b, feed.entry_first_day)) for a, b in spans)
+        spans = before_the_entry(feed, spans)
     wanted = sum((b - a).days for a, b in spans)
     if not feed or held_no_feed or not wanted:
         held = wanted + held_ambiguous_days
@@ -193,7 +223,7 @@ def estimate_point_weather(
         for item, status in plan.held.items()
         if status.coordination and status.coordination.active_claim_token
     }
-    work = [w for w in plan.work if w.item not in claimed]
+    work = _requests(feed, (w for w in plan.work if w.item not in claimed), now)
     calls = len(work)
     repairs = sum(w.bucket == ChargeBucket.REPAIR for w in work)
     entries = calls - repairs

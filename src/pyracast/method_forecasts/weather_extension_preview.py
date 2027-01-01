@@ -26,7 +26,7 @@ from pyracast.plants.models import Plant, PlantConfiguration
 from pyracast.regions.models import RegionLocationChangeRequest
 from pyracast.update_clock import qualified_zone
 
-from .weather_extension_discovery import Span, site_intervals, union_spans
+from .weather_extension_discovery import Span, before_the_entry, site_intervals, union_spans
 from .weather_extension_estimate import estimate_point_weather
 from .weather_extension_planning import archive_floors
 from .weather_feed_planning import feed_plan
@@ -102,7 +102,7 @@ def initial_requests(
             plant.region.timezone = zone
         if site := history_site(plant, now, approval=record):
             result = site_intervals(plant, site)
-            proposed.extend((a, min(b, feed.entry_first_day)) for a, b in result.spans)
+            proposed.extend(before_the_entry(feed, result.spans))
             held += result.held_ambiguous
     if not served:
         return None
