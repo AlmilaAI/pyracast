@@ -3,14 +3,13 @@ from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import date, datetime
 from enum import StrEnum
-from functools import lru_cache
 from hashlib import sha256
 from itertools import accumulate
 from typing import Any, cast
 from zoneinfo import ZoneInfo
 
 from django.conf import settings
-from django.db.models import Case, Max, Q, QuerySet, When
+from django.db.models import Max, Q, QuerySet
 from django.db.models.functions import TruncDate
 
 from pyracast.incidents.evidence import (
@@ -18,16 +17,14 @@ from pyracast.incidents.evidence import (
     false_zeros,
     historical_incident_intervals,
     newest_incident_intervals,
-    select_incidents,
 )
 from pyracast.incidents.models import IncidentRevision
 from pyracast.json_transforms import KeyTransform
 from pyracast.local_time import local_day_bounds
 from pyracast.outage_engine.stops import Span
 from pyracast.plants import present_version
-from pyracast.plants.capacity import capacity_rows, history_start
+from pyracast.plants.capacity import history_start
 from pyracast.plants.issued_forecasts import days_shown_live
-from pyracast.plants.measurements import meter_configuration_snapshot, select_configuration_meter
 from pyracast.plants.models import (
     MethodIssue,
     MethodIssueOrigin,
@@ -47,7 +44,6 @@ from .gate import horizons, slot_day
 from .inputs import recorded_left_out
 from .models import RetrospectiveRefusalReason, RetrospectiveUnit, UnitOutcome
 from .part_out import WHOLE_PLANT
-from .standing_hours import Interruptions, interruptions
 from .weather_history_eligibility import earlier_start
 
 
@@ -142,9 +138,6 @@ class _Stored:
     fit: Any
     # Calculated for a closing of the market, not for the morning's first look.
     for_closing: bool = False
-    unchecked_interruptions: bool = False
-    learns_price_stops: bool = False
-    stood: Any = None
 
     @property
     def meter_known_by(self) -> datetime | None:
@@ -215,12 +208,6 @@ def _estimates(rows: QuerySet[MethodIssue]) -> QuerySet[MethodIssue, tuple[Any, 
             zeros=KeyTransform("false_zeros", "inputs"),
             fit=KeyTransform("fit", KeyTransform("calculation", "inputs")),
             for_closing=Q(inputs__has_key="weather_until"),
-            unchecked_interruptions=Q(inputs__has_key="meter_sha256")
-            & ~Q(inputs__has_key="checked_interruptions"),
-            learns_price_stops=Q(inputs__has_key="learns_price_stops"),
-            stood=Case(
-                When(unchecked_interruptions=True, then=KeyTransform("stood_hours", "inputs"))
-            ),
         )
         # The last of a day is the one readers show, unless one has the present morning's slot.
         .order_by("issued_at", "slot_at", "pk")
@@ -241,9 +228,6 @@ def _estimates(rows: QuerySet[MethodIssue]) -> QuerySet[MethodIssue, tuple[Any, 
             "version",
             "fit",
             "for_closing",
-            "unchecked_interruptions",
-            "learns_price_stops",
-            "stood",
         )
     )
 
@@ -421,70 +405,6 @@ def _source_state(row: _Stored, *, up_to_date: bool) -> SlotState:
     return SlotState.CURRENT
 
 
-@lru_cache(maxsize=128)
-def _learning_records(
-    plant_id: int, start: datetime, cutoff: datetime
-) -> tuple[tuple[int, datetime | None, bool], ...]:
-    return tuple(
-        (row.revision_id, row.learnt_from, row.called)
-        for row in select_incidents(plant_id, start, cutoff, cutoff, learning=True)
-    )
-
-
-# Estimates made together share a fixed meter cutoff. Read that history once per set of
-# exclusions, then look up the state at each morning without using subsequent readings.
-@lru_cache(maxsize=128)
-def _interruptions_at(
-    plant: Plant,
-    capacity: PlantCapacity,
-    start: datetime,
-    cutoff: datetime,
-    basis: str,
-    revisions: tuple[int, ...],
-    omitted: tuple[Span, ...],
-) -> Interruptions:
-    configurations, watermark = meter_configuration_snapshot(plant, cutoff)
-    rows, _ = select_configuration_meter(
-        configurations,
-        start,
-        cutoff,
-        cutoff,
-        measurement_basis=basis,
-        capacity=capacity,
-        evidence_id_cutoff=watermark,
-        incident_revision_ids=list(revisions),
-    )
-    return interruptions(capacity_rows(capacity), rows, omitted)
-
-
-def _learning_changed(
-    plant: Plant,
-    capacity: PlantCapacity,
-    start: datetime,
-    row: _Stored,
-    target_start: datetime,
-    learnt_before: date,
-) -> bool:
-    cutoff = row.meter_known_by
-    if (
-        not row.unchecked_interruptions
-        or plant.region.timezone != "Europe/Istanbul"
-        or cutoff is None
-        or cutoff <= start
-    ):
-        return False
-    revisions = tuple(
-        pk
-        for pk, until, called in _learning_records(plant.pk, start, cutoff)
-        if (until is None or target_start < until) and not (called and row.learns_price_stops)
-    )
-    left = recorded_left_out({"stood_hours": row.stood or [], "false_zeros": row.false_zeros or []})
-    history = _interruptions_at(
-        plant, capacity, start, cutoff, row.measurement_basis, revisions, left.spans
-    )
-    return history.applies_before(learnt_before)
-
-
 def _classify_sources(
     plant: Plant,
     facts: PlantMethodFacts,
@@ -545,7 +465,8 @@ def _classify_sources(
         corrected_at = corrections.made_after(row, learnt_before)
         # Another version's estimate is renewed by who renews versions, and then for the closing.
         for_closing = closing_due and not row.for_closing and row.version == present
-        fresh = fresh and not for_closing and corrected_at is None
+        fresh = fresh and not for_closing
+        state = _source_state(row, up_to_date=fresh and corrected_at is None)
         identity: dict[str, object] = {
             "source_issue_id": row.pk,
             "facts_id": facts.pk,
@@ -564,18 +485,9 @@ def _classify_sources(
             identity["fit"] = fit
         if corrected_at is not None:
             identity["corrected_at"] = corrected_at.isoformat()
-        if (
-            fresh
-            and row.version == present
-            and _learning_changed(
-                plant, capacity, start, row, bounds[slot.target_date][0], learnt_before
-            )
-        ):
-            identity["interruptions"] = True
-            fresh = False
         results[slot] = SlotAssessment(
             slot,
-            SlotState.INVALID_EVIDENCE if invalid else _source_state(row, up_to_date=fresh),
+            SlotState.INVALID_EVIDENCE if invalid else state,
             row.pk,
             row.mode,
             sha256(canonical_json(identity).encode()).hexdigest(),

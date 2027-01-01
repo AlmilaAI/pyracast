@@ -1490,7 +1490,6 @@ def _prepare_base(
         manifest["target_days"] = [day.isoformat() for day in target_days]
     if meter_known_by is not None:
         manifest["meter_known_by"] = meter_known_by.isoformat()
-        manifest["checked_interruptions"] = True
     if learns_price_stops:
         manifest["learns_price_stops"] = True
     if closing is not None:

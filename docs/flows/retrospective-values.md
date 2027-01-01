@@ -25,12 +25,12 @@ Estimating past days without a live forecast, and renewing older versions.
    exempts settled months), and enough usable production precedes the day (`missing_work`). All
    wait for earlier weather, a day at most from the facts that first ask for it
    (`waiting_for_earlier_weather`). A plant holds one open request.
-3. Debounce renewals for production edits, uploads, withdrawals and meter-point changes.
-   Outage or capacity edits before target day-end trigger immediate renewal. Market readings
-   and weather withdrawals alone never do. Renew earlier estimates for [midday zeros](full-stops.md#repeated-midday-zeros)
-   only if that morning would exclude additional readings. `PYRACAST_FITS_PAST=renew` replaces
-   outdated fits. `PYRACAST_WEATHERNEXT_PAST=all` renews morning estimates once with the
-   [whole archive](country-weather.md) and earliest learning.
+3. **Staleness triggers:** production edits/uploads/withdrawals or meter-point changes mark
+   dependent estimates stale (debounced); outage or capacity edits before the end of the
+   target day start immediately. Market readings and weather withdrawals alone
+   never queue renewal. With `PYRACAST_FITS_PAST=renew`, estimates whose fit is not their day's
+   renew too; with `PYRACAST_WEATHERNEXT_PAST=all`, those as of the morning once, when the plant
+   has the [whole archive](country-weather.md) and its earliest learning.
 4. **Atomic swap:** each calculation uses the present meter point,
    records stored by request time, weather published by the original D−1 slot and
    [tomorrow's version](../FORECAST_METHOD.md#versions) — never calling providers. With that

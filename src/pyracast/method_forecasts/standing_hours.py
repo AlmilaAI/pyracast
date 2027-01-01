@@ -56,11 +56,9 @@ class Interruptions:
     changes: tuple[date, ...]
     zeros: tuple[datetime, ...]
 
-    def applies_before(self, end: date) -> bool:
-        return bisect_left(self.changes, end) % 2 == 1
-
     def before(self, end: date) -> list[Span]:
-        if not self.applies_before(end):
+        """The zeros that learning leaves out on the morning of `end`."""
+        if bisect_left(self.changes, end) % 2 == 0:
             return []
         return merge_spans((hour, hour + HOUR) for hour in self.zeros if hour.date() < end)
 
