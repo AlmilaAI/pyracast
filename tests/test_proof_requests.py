@@ -5,6 +5,7 @@ import time
 from copy import copy
 from datetime import UTC, date, datetime, timedelta
 from functools import partial
+from html.parser import HTMLParser
 from typing import Any
 
 import pytest
@@ -128,7 +129,7 @@ def digest(response: Any) -> str:
 def link(response: Any) -> str:
     assert response.status_code == 200
     assert "no-store" in response["Cache-Control"]
-    assert response["Referrer-Policy"] == "no-referrer"
+    assert response["Referrer-Policy"] == "same-origin"
     assert response["X-Robots-Tag"] == "noindex, nofollow"
     match = re.search(r"/app/proof/#token=(pyr_proof_[\w-]{43})", response.content.decode())
     assert match
@@ -958,3 +959,204 @@ def test_verification_keeps_the_request_in_the_queue(monkeypatch: pytest.MonkeyP
     filtered = console.get(QUEUE, {"status": "verified"})
     assert row.requester_email.encode() in filtered.content
     assert pending.requester_email.encode() not in filtered.content
+
+
+class _PostForms(HTMLParser):
+    def __init__(self) -> None:
+        super().__init__()
+        self.tokens: dict[str, str] = {}
+        self.by_id: dict[str, str] = {}
+        self.buttons: dict[str, str] = {}
+        self._action: str | None = None
+        self._form_id: str | None = None
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        values = {key: value or "" for key, value in attrs}
+        if tag == "form" and values.get("method", "get").lower() == "post":
+            self._action = values.get("action", "")
+            self._form_id = values.get("id") or None
+        elif tag == "input" and self._action is not None:
+            if values.get("name") == "csrfmiddlewaretoken":
+                token = values.get("value", "")
+                self.tokens[self._action] = token
+                if self._form_id:
+                    self.by_id[self._form_id] = token
+        elif tag == "button" and "formaction" in values and values.get("form"):
+            self.buttons[values["formaction"]] = values["form"]
+
+    def handle_endtag(self, tag: str) -> None:
+        if tag == "form":
+            self._action = None
+            self._form_id = None
+
+    def token_for(self, action: str) -> str:
+        if action in self.tokens:
+            return self.tokens[action]
+        return self.by_id[self.buttons[action]]
+
+
+def _browser_headers(page: Any, page_path: str) -> dict[str, str]:
+    policy = page.get("Referrer-Policy", "").strip().lower()
+    origin = "https://testserver"
+    if policy == "no-referrer":
+        return {"Origin": "null"}
+    if policy == "same-origin":
+        return {"Origin": origin, "Referer": f"{origin}{page_path}"}
+    raise AssertionError(f"Unexpected Referrer-Policy: {policy!r}")
+
+
+def _post_form(
+    client: Client,
+    page: Any,
+    page_path: str,
+    action: str,
+    data: dict[str, Any],
+) -> Any:
+    parser = _PostForms()
+    parser.feed(page.content.decode())
+    payload = {**data, "csrfmiddlewaretoken": parser.token_for(action)}
+    return client.post(action, payload, secure=True, headers=_browser_headers(page, page_path))
+
+
+def test_every_action_form_passes_csrf_under_the_pages_referrer_policy(
+    measured: ComparedPlant,
+) -> None:
+    console, user = verified_admin(enforce_csrf_checks=True)
+    confirm_with_passkey(console, user)
+
+    plant_id = str(measured.read.plant.pk)
+    selection = OCT | {"plant_id": plant_id}
+    tested: set[Action] = set()
+
+    row = submit()
+    url = path(row)
+    page = console.get(url, secure=True)
+    assert page.status_code == 200
+    preview_page = _post_form(console, page, url, url, selection)
+    assert preview_page.status_code == 200
+
+    wait_data = (
+        selection
+        | CHECK
+        | {"expected_revision": row.revision, "preview_digest": digest(preview_page)}
+    )
+    waited = _post_form(console, preview_page, url, f"{url}{Action.WAIT}/", wait_data)
+    assert waited.status_code == 302
+    tested.add(Action.WAIT)
+    row.refresh_from_db()
+    assert row.status == "insufficient_history"
+
+    page = console.get(url, selection, secure=True)
+    verify_data = (
+        selection | CHECK | {"expected_revision": row.revision, "preview_digest": digest(page)}
+    )
+    verified = _post_form(console, page, url, f"{url}{Action.VERIFY}/", verify_data)
+    assert verified.status_code == 302
+    tested.add(Action.VERIFY)
+    row.refresh_from_db()
+    assert row.status == "verified"
+
+    recheck(measured)
+    page = console.get(url, selection, secure=True)
+    release_payload = (
+        selection | CHECK | {"expected_revision": row.revision, "preview_digest": digest(page)}
+    )
+    released = _post_form(console, page, url, f"{url}{Action.RELEASE}/", release_payload)
+    link(released)
+    tested.add(Action.RELEASE)
+    row.refresh_from_db()
+    assert row.status == "released"
+
+    page = console.get(url, secure=True)
+    revoked = _post_form(
+        console, page, url, f"{url}{Action.REVOKE}/", {"expected_revision": row.revision}
+    )
+    assert revoked.status_code == 302
+    tested.add(Action.REVOKE)
+    row.refresh_from_db()
+    assert row.status == "expired"
+    assert row.revoked_at is not None
+
+    to_decline = submit(email="decline@firm.example")
+    decline_url = path(to_decline)
+    page = console.get(decline_url, secure=True)
+    declined = _post_form(
+        console,
+        page,
+        decline_url,
+        f"{decline_url}{Action.DECLINE}/",
+        {"expected_revision": to_decline.revision, "decline_reason": "unsupported_plant"},
+    )
+    assert declined.status_code == 302
+    tested.add(Action.DECLINE)
+    to_decline.refresh_from_db()
+    assert to_decline.status == "declined"
+
+    to_erase = submit(email="erase@firm.example")
+    erase_url = path(to_erase)
+    page = console.get(erase_url, secure=True)
+    erased = _post_form(
+        console,
+        page,
+        erase_url,
+        f"{erase_url}{Action.ERASE}/",
+        {"expected_revision": to_erase.revision},
+    )
+    assert erased.status_code == 302
+    tested.add(Action.ERASE)
+    to_erase.refresh_from_db()
+    assert to_erase.erased_at is not None
+
+    assert tested == set(Action)
+    queue_page = console.get(QUEUE, secure=True)
+    assert queue_page.status_code == 200
+    assert queue_page["Referrer-Policy"] == "same-origin"
+    assert "private" in queue_page["Cache-Control"]
+    assert "no-store" in queue_page["Cache-Control"]
+    assert queue_page["X-Robots-Tag"] == "noindex, nofollow"
+
+
+def test_comparison_request_status_and_submitted_line_wording(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(timezone, "now", lambda: NOW)
+    make_system()
+    row = submit()
+    console = operator()
+    for language, status_word, submitted_label, lead_prefix in (
+        ("tr", "Yeni", "Başvuru:", "Yeni · Başvuru: 30 Aralık 2026 11:00"),  # noqa: RUF001 -- Turkish copy.
+        ("en", "Submitted", "Submitted:", "Submitted · Submitted: 30 December 2026 11:00"),
+    ):
+        queue_html = console.get(QUEUE, HTTP_ACCEPT_LANGUAGE=language).content.decode()
+        detail_html = console.get(path(row), HTTP_ACCEPT_LANGUAGE=language).content.decode()
+        overview_html = console.get("/admin/", HTTP_ACCEPT_LANGUAGE=language).content.decode()
+        assert f'<option value="submitted">{status_word}</option>' in queue_html
+        assert f'<p class="lead">{lead_prefix}</p>' in detail_html
+        assert f'<p class="row-meta">{submitted_label} <time' in overview_html
+        assert "Başvuru tarihi:" not in queue_html + detail_html + overview_html
+
+
+def test_plant_choice_shows_each_code_once(measured: ComparedPlant) -> None:
+    row = submit(plant_eic="", province="Konya")
+    console = operator()
+    other = [("Unrelated", "Other", "40W000000000788C")]
+    cases: list[tuple[list[tuple[str, str, str]] | None, str, str]] = [
+        (None, f">{SAMPLE_EIC} · Amber Plain GES · Internal workspace</option>", "Amber Plain GES"),
+        (
+            [(f"Amber Plain GES-{SAMPLE_EIC}", "Amber", SAMPLE_EIC)],
+            f">Amber Plain GES-{SAMPLE_EIC} · Internal workspace</option>",
+            f"Amber Plain GES-{SAMPLE_EIC}",
+        ),
+        (other, f">{SAMPLE_EIC} · Internal workspace</option>", ""),
+    ]
+    for entries, expected_option, expected_name in cases:
+        if entries is not None:
+            hold_directory(entries, DirectoryScope.SETTLEMENT)
+            if entries is other:
+                hold_directory(other, DirectoryScope.REALTIME)
+        html = console.get(path(row)).content.decode()
+        options = html.split('id="plant">')[1].split("</select>")[0]
+        assert expected_option in options
+        if expected_name:
+            assert expected_name in options
+        assert options.count(SAMPLE_EIC) == 1
