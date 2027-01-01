@@ -1,7 +1,7 @@
 import logging
 from collections import Counter
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import date, datetime, time, timedelta
 from itertools import takewhile
 from typing import Any, overload
@@ -40,7 +40,7 @@ from pyracast.metering.market_admission import (
     refused_call,
 )
 from pyracast.metering.market_priority import PUBLICATION
-from pyracast.metering.official_evidence import Evidence, UnitIdentity, unit_evidence
+from pyracast.metering.official_evidence import Evidence, FinalUnit, UnitIdentity, unit_evidence
 from pyracast.metering.official_publication_models import (
     CONTRACT,
     FINAL_CONTRACT,
@@ -260,7 +260,8 @@ def _begin(
     request: OfficialRequest,
     token: UUID | None,
     now: datetime,
-    unit: UnitIdentity | None,
+    organization_id: int | None,
+    uevcb_id: int | None,
     purpose: str,
 ) -> OfficialAttempt:
     skipped = probe_reserved(PUBLICATION, request.pk, now) if token is None else None
@@ -291,8 +292,8 @@ def _begin(
                     request=locked,
                     permit_token=token,
                     started_at=now,
-                    organization_id=unit.organization_id if unit else None,
-                    uevcb_id=unit.uevcb_id if unit else None,
+                    organization_id=organization_id,
+                    uevcb_id=uevcb_id,
                 )
     if error is not None or attempt is None:
         raise error or _cancelled()
@@ -508,6 +509,9 @@ def _finish(
         raise error or _cancelled()
     attempt.request = row
     if evidence is not None:
+        if evidence.unit is not None:
+            attempt.organization_id = evidence.unit.organization_id
+            attempt.uevcb_id = evidence.unit.uevcb_id
         attempt.page_count = len(evidence.digests)
         attempt.page_digests = list(evidence.digests)
         attempt.provider_revision_token = evidence.revision
@@ -617,7 +621,14 @@ class Acquisition:
                 if request.last_call_status.isdigit()
                 else None,
             )
-        attempt = _begin(request, self.token, now, unit, purpose)
+        attempt = _begin(
+            request,
+            self.token,
+            now,
+            unit.organization_id if unit else None,
+            unit.uevcb_id if unit else None,
+            purpose,
+        )
         error = None
         evidence = None
         try:
@@ -653,7 +664,7 @@ def final_resume_at(now: datetime) -> datetime:
 
 @transaction.atomic
 def _pause_final_calls(
-    attempts: list[tuple[OfficialAttempt, UnitIdentity]], failure: EpiasError, now: datetime
+    attempts: list[tuple[OfficialAttempt, FinalUnit]], failure: EpiasError, now: datetime
 ) -> None:
     # The account serializes calls. One request carries the stream's consecutive
     # refusals, even if a different delivery day gets the next turn.
@@ -675,7 +686,7 @@ def _pause_final_calls(
 
 def _final_evidence(
     answer: OfficialKgupDay | EpiasError | None,
-    unit: UnitIdentity,
+    target: FinalUnit,
     day: date,
     published: set[str],
 ) -> Evidence:
@@ -683,6 +694,12 @@ def _final_evidence(
         raise EpiasError(IDENTITY, retryable=False)
     if isinstance(answer, EpiasError):
         raise answer
+    unit = target.unit
+    if not target.dated_organization:
+        if answer.organization_id is not None:
+            unit = replace(unit, organization_id=answer.organization_id)
+        elif not answer.hours:
+            answer = replace(answer, organization_id=unit.organization_id)
     evidence = unit_evidence(answer, unit, day)
     if evidence is not None:
         return evidence
@@ -693,21 +710,34 @@ def _final_evidence(
 
 
 def acquire_final_batch(
-    rows: list[tuple[OfficialRequest, UnitIdentity]],
+    rows: list[tuple[OfficialRequest, FinalUnit]],
     provider: EpiasClient,
     token: UUID,
     clock: Clock,
     deadline: float,
-    current: Callable[[], dict[str, UnitIdentity]],
+    current: Callable[[], dict[str, FinalUnit]],
 ) -> set[int]:
     day = rows[0][0].target_date
     with transaction.atomic():
         attempts = [
-            (_begin(row, token, clock.now(), unit, row.purpose), unit) for row, unit in rows
+            (
+                _begin(
+                    row,
+                    token,
+                    clock.now(),
+                    target.unit.organization_id if target.dated_organization else None,
+                    target.unit.uevcb_id,
+                    row.purpose,
+                ),
+                target,
+            )
+            for row, target in rows
         ]
-    counts = Counter(unit.uevcb_id for _, unit in attempts)
-    owners = {
-        unit.uevcb_id: unit.organization_id for _, unit in attempts if counts[unit.uevcb_id] == 1
+    counts = Counter(target.unit.uevcb_id for _, target in attempts)
+    owners: dict[int, int | None] = {
+        target.unit.uevcb_id: (target.unit.organization_id if target.dated_organization else None)
+        for _, target in attempts
+        if counts[target.unit.uevcb_id] == 1
     }
     try:
         answers = provider.final_kgup(owners, day, deadline=deadline) if owners else {}
@@ -722,11 +752,13 @@ def acquire_final_batch(
                 contract_version=CONTRACT, target_date=day, uevcb_eic__in=valid
             ).values_list("uevcb_eic", flat=True)
         )
-        for attempt, unit in attempts:
+        for attempt, target in attempts:
             try:
-                if valid.get(unit.uevcb_eic) != unit:
+                if valid.get(target.unit.uevcb_eic) != target:
                     raise _cancelled()
-                evidence = _final_evidence(answers.get(unit.uevcb_id), unit, day, published)
+                evidence = _final_evidence(
+                    answers.get(target.unit.uevcb_id), target, day, published
+                )
             except EpiasError as invalid:
                 _finish(attempt, clock.now(), None, invalid, standalone=False)
             else:
