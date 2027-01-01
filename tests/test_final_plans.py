@@ -1,6 +1,7 @@
 from dataclasses import replace
 from datetime import date, timedelta
 from decimal import Decimal
+from functools import partial
 
 import pytest
 
@@ -25,6 +26,7 @@ from pyracast.metering.models import (
     OfficialResource,
     OfficialScheduleJob,
     OfficialScheduleMapping,
+    OfficialSubscription,
 )
 from pyracast.metering.official_acquisition import (
     Acquisition,
@@ -46,7 +48,7 @@ from pyracast.metering.official_schedules import (
     official_schedule_hours,
     revoke_official_schedule,
 )
-from pyracast.metering.official_subscriptions import streams
+from pyracast.metering.official_subscriptions import eligible_collection_mappings, streams
 from pyracast.method_forecasts.as_issued_reads import span_truth
 from pyracast.method_forecasts.retrospective_throttle import live_work_open
 from pyracast.notifications.forecast_reference import _plan_pins
@@ -63,8 +65,12 @@ from tests.support.official_schedule import automatic_mapping
 from tests.support.official_schedule_jobs import MOVED_UNIT, TODAY, UNIT, Bulk, JobProvider, refused
 from tests.support.plan_link import (
     FIRST_DAY,
+    LAST_DAY,
     ORGANIZATION,
+    OTHER_CODE,
+    PLANT_CODE,
     RECONNECT_DAY,
+    SECOND_UNIT,
     PlanLinkWorld,
     market_time,
 )
@@ -538,6 +544,7 @@ def test_contradicted_manual_link_stays_hidden(monkeypatch: pytest.MonkeyPatch) 
     provider.changed_days.add(YESTERDAY)
     with pytest.raises(EpiasError, match="identity_mismatch"):
         collect_official_schedule(mapping.pk, YESTERDAY, client=provider)
+    assert not final_units(YESTERDAY)
     assert not final_plan_hours(plant, YESTERDAY, YESTERDAY)
 
 
@@ -930,5 +937,112 @@ def test_stored_plans_survive_disconnect_and_pending_verification(
         first = official_schedule_hours(world.plant, *kgup_day_bounds(FIRST_DAY))
         assert len(first) == 24
         assert first[0].matches_meter
-        assert not final_units(FIRST_DAY)
+        assert not eligible_collection_mappings().filter(plant=world.plant).exists()
+        assert set(final_units(FIRST_DAY)) == {UNIT.uevcb_eic}
         assert final_plan_hours(world.plant, FIRST_DAY, FIRST_DAY) == hours
+
+
+def test_final_collects_earlier_ended_link_once_and_excludes_revoked(
+    confirmed_world: PlanLinkWorld,
+) -> None:
+    world = confirmed_world
+    world.clock.at(market_time(RECONNECT_DAY, 11))
+    world.remove_code()
+    world.save_code(OTHER_CODE)
+    world.look_up()
+    world.remove_code()
+    world.save_code(PLANT_CODE)
+    world.look_up()
+    world.discover()
+    earlier, current = OfficialScheduleMapping.objects.filter(plant=world.plant).order_by(
+        "starts_on"
+    )
+    assert earlier.ends_before == RECONNECT_DAY
+    assert current.starts_on == RECONNECT_DAY
+    assert list(eligible_collection_mappings().filter(plant=world.plant)) == [current]
+    assert len(official_schedule_hours(world.plant, *kgup_day_bounds(FIRST_DAY))) == 24
+
+    world.clock.at(market_time(LAST_DAY, 11))
+    seed_final_plans(world.clock.now)
+    seed_final_plans(world.clock.now)
+    requests = OfficialRequest.objects.filter(
+        contract_version=FINAL, target_date__in=(FIRST_DAY, RECONNECT_DAY)
+    )
+    assert sorted(requests.values_list("target_date", flat=True)) == [FIRST_DAY, RECONNECT_DAY]
+    provider = Bulk()
+    provider.org = ORGANIZATION
+    for day in (FIRST_DAY, RECONNECT_DAY):
+        with manual_request(world.operator.pk) as (token, clock):
+            assert acquire_final_batch(
+                final_batch(day, world.clock.now),
+                provider,
+                token,
+                clock,
+                clock.started + 30,
+                partial(final_units, day),
+            )
+    hours = final_plan_hours(world.plant, FIRST_DAY, RECONNECT_DAY)
+    assert len(hours) == 48
+    assert hours[0].measurement_basis == MeasurementBasis.NET_EXPORT
+    before = OfficialRequest.objects.filter(contract_version=FINAL).count()
+    seed_final_plans(world.clock.now)
+    assert OfficialRequest.objects.filter(contract_version=FINAL).count() == before
+
+    assert revoke_official_schedule(earlier.pk, actor=world.operator)
+    assert not final_units(FIRST_DAY)
+    assert not final_units(RECONNECT_DAY)
+    assert not final_plan_hours(world.plant, FIRST_DAY, RECONNECT_DAY)
+
+
+def test_final_enrolls_ended_link_unit_and_skips_revoked_link(
+    confirmed_world: PlanLinkWorld,
+) -> None:
+    world = confirmed_world
+    world.server.plant_units(PLANT_CODE, (ORGANIZATION, *SECOND_UNIT))
+    world.operator_reconnect(11, RECONNECT_DAY)
+    world.discover()
+    earlier, current = OfficialScheduleMapping.objects.filter(plant=world.plant).order_by(
+        "starts_on"
+    )
+    assert earlier.ends_before == RECONNECT_DAY
+    assert list(eligible_collection_mappings().filter(plant=world.plant)) == [current]
+
+    world.clock.at(market_time(LAST_DAY, 11))
+    seed_final_plans(world.clock.now)
+    assert OfficialSubscription.objects.filter(
+        mapping=earlier, resource__contract_version=FINAL, active=True
+    ).exists()
+    assert not OfficialSubscription.objects.filter(
+        mapping=earlier, resource__contract_version="dpp_first_v1", active=True
+    ).exists()
+    assert set(streams(FINAL).values_list("uevcb_eic", flat=True)) == {
+        UNIT.uevcb_eic,
+        SECOND_UNIT[1],
+    }
+    provider = Bulk()
+    provider.org = ORGANIZATION
+    for day in (FIRST_DAY, RECONNECT_DAY):
+        with manual_request(world.operator.pk) as (token, clock):
+            assert acquire_final_batch(
+                final_batch(day, world.clock.now),
+                provider,
+                token,
+                clock,
+                clock.started + 30,
+                partial(final_units, day),
+            )
+    assert {h.uevcb_eic for h in final_plan_hours(world.plant, FIRST_DAY, FIRST_DAY)} == {
+        UNIT.uevcb_eic
+    }
+    assert {h.uevcb_eic for h in final_plan_hours(world.plant, RECONNECT_DAY, RECONNECT_DAY)} == {
+        SECOND_UNIT[1]
+    }
+
+    assert revoke_official_schedule(earlier.pk, actor=world.operator)
+    seed_final_plans(world.clock.now + DAY)
+    assert not final_units(FIRST_DAY)
+    assert set(final_units(RECONNECT_DAY)) == {SECOND_UNIT[1]}
+    assert len(final_plan_hours(world.plant, RECONNECT_DAY, RECONNECT_DAY)) == 24
+    assert not OfficialRequest.objects.filter(
+        contract_version=FINAL, target_date=FIRST_DAY, status="pending"
+    ).exists()

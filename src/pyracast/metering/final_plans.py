@@ -5,7 +5,7 @@ from decimal import Decimal
 from typing import cast
 from uuid import UUID
 
-from django.db.models import Exists, OuterRef, Q, Subquery
+from django.db.models import Exists, OuterRef, Q, QuerySet, Subquery
 
 from pyracast.epias import FINAL_PLAN_BATCH, TIMEZONE
 from pyracast.metering.market_priority import provider_pause_ended
@@ -28,7 +28,6 @@ from pyracast.metering.official_schedule_knowledge import (
 from pyracast.metering.official_schedule_policy import DAY
 from pyracast.metering.official_schedule_precedence import preferred_schedule_days
 from pyracast.metering.official_subscriptions import (
-    eligible_collection_mappings,
     reconcile_subscriptions,
     streams,
 )
@@ -39,19 +38,23 @@ from pyracast.plants.models import MeasurementBasis, Plant
 from pyracast.plants.past_start import oldest_first_day, recorded_first_day
 
 
+def _known_links(plant: Plant | None = None) -> QuerySet[OfficialScheduleMapping]:
+    meter = (
+        available_knowledge(plant, None)
+        .filter(plant_id=OuterRef("plant_id"))
+        .order_by("-available_at", "-sequence", "-pk")
+        .values("comparison_eic")[:1]
+    )
+    return OfficialScheduleMapping.objects.filter(
+        pk__in=known_mappings(plant, None).values("mapping_id"),
+        plant_eic=Subquery(meter),
+    )
+
+
 def _links(
     first: date, last: date, plant: Plant | None = None
 ) -> dict[date, list[OfficialScheduleMapping]]:
-    if plant is None:
-        mappings = eligible_collection_mappings()
-    else:
-        known = available_knowledge(plant, None)
-        meter = known.order_by("-available_at", "-sequence", "-pk").values("comparison_eic")[:1]
-        mappings = OfficialScheduleMapping.objects.filter(
-            pk__in=known_mappings(plant, None).values("mapping_id"),
-            plant_eic=Subquery(meter),
-        )
-    mappings = mappings.filter(
+    mappings = _known_links(plant).filter(
         Q(ends_before=None) | Q(ends_before__gt=first),
         starts_on__lte=last,
     )
@@ -72,7 +75,14 @@ def seed_final_plans(now: datetime) -> None:
     if not links:
         return
     first = recorded_first_day()
-    reconcile_subscriptions(now, contract=FINAL_CONTRACT)
+    reconcile_subscriptions(
+        now,
+        contract=FINAL_CONTRACT,
+        mappings=_known_links().filter(
+            catalogue_contradicted_on__isnull=True,
+            pk__in={mapping.pk for day_links in links.values() for mapping in day_links},
+        ),
+    )
     resources = {r.uevcb_eic: r for r in streams(FINAL_CONTRACT).filter(state="active")}
     resume = final_resume_at(now)
     first_plan = OfficialEdition.objects.filter(
