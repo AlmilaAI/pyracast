@@ -11,6 +11,7 @@ from pyracast.accounts.authorization import active_membership, lock_live_workspa
 from pyracast.accounts.models import WorkspaceRole, active_workspace
 from pyracast.encryption import secret_cipher
 from pyracast.links.contract import reader
+from pyracast.links.discovery import clear_stations
 from pyracast.links.models import SourceAccount, SourceGrant, State
 from pyracast.plants.models import Plant, active_plant
 from pyracast.regions.models import approved_at_current_revision
@@ -42,7 +43,7 @@ def connect(
     account, _ = SourceAccount.objects.select_for_update().get_or_create(
         maker=maker, host=host, username=username, defaults={"secret": encrypted}
     )
-    if account.status == State.RUNNING:
+    if account.status == State.RUNNING or account.phase != "active":
         raise ValueError
     if account.candidate:
         raise ValueError
@@ -51,6 +52,14 @@ def connect(
         and secret_cipher(b"link-secret").decrypt(bytes(account.secret)) != secret.encode()
     )
     _grant(account, grants, candidate)
+    if (
+        account.workspace_id
+        and SourceGrant.objects.filter(account=account, revoked_at=None)
+        .exclude(plant__region__tenant_id=account.workspace_id)
+        .exists()
+    ):
+        account.workspace = None
+        clear_stations(account)
     if candidate:
         account.candidate = encrypted
         account.pace.setdefault("login", {})["blocked"] = account.status == State.BLOCKED
@@ -58,6 +67,7 @@ def connect(
         account.secret = encrypted
         account.refusal = ""
         account.renewing = False
+    account.revision += 1
     account.status = State.READY
     account.due_at = timezone.now()
     account.dispatched_at = None
@@ -96,23 +106,33 @@ def revoke_grants(grants: QuerySet[SourceGrant]) -> None:
     active = grants.filter(revoked_at=None)
     accounts = list(
         SourceAccount.objects.select_for_update()
-        .only("pk")
+        .only("pk", "revision")
         .filter(pk__in=active.values("account_id"))
         .order_by("pk")
     )
     active.update(revoked_at=timezone.now())
     for account in accounts:
         remaining = SourceGrant.objects.filter(account=account, revoked_at=None)
-        if not remaining.exists():
-            account.secret = b""
-            account.session = b""
-            account.candidate = b""
-            account.expires_at = None
-            account.due_at = None
-            account.status = State.READY
-            account.lease_token = None
-            account.lease_expires_at = None
-            account.save()
+        account.revision += 1
+        if remaining.exists():
+            account.save(update_fields=["revision"])
+        else:
+            forget_account(account)
+
+
+def forget_account(account: SourceAccount) -> None:
+    account.workspace = None
+    clear_stations(account)
+    account.phase = "active"
+    account.secret = b""
+    account.session = b""
+    account.candidate = b""
+    account.expires_at = None
+    account.due_at = None
+    account.status = State.READY
+    account.lease_token = None
+    account.lease_expires_at = None
+    account.save()
 
 
 def revoke(grant_id: int) -> None:

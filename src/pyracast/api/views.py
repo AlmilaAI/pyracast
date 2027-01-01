@@ -1,5 +1,6 @@
 from typing import Any, cast
 
+from django.conf import settings
 from django.contrib.auth.models import User
 from django.db.models import QuerySet
 from django.shortcuts import get_object_or_404
@@ -76,6 +77,7 @@ class TenantsView(GenericAPIView[Membership]):
         )
         return [
             {
+                **({"plant_links": True} if settings.PYRACAST_PLANT_LINKS else {}),
                 "id": membership.tenant_id,
                 "name": membership.tenant.name,
                 "role": membership.role,
@@ -117,6 +119,7 @@ class TenantsView(GenericAPIView[Membership]):
                 cast(
                     Any,
                     {
+                        **({"plant_links": True} if settings.PYRACAST_PLANT_LINKS else {}),
                         "id": membership.tenant_id,
                         "name": membership.tenant.name,
                         "role": membership.role,

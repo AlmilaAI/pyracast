@@ -98,6 +98,7 @@ from pyracast.incidents.models import (
     PlantIncident,
 )
 from pyracast.incidents.operations import create_incident
+from pyracast.links.connections import change as change_link
 from pyracast.metering.code_state import reviewed_market_code, workspace_code_state
 from pyracast.metering.directory_models import (
     DirectoryContent,
@@ -227,6 +228,7 @@ class WorkspaceObjects:
     import_job: ProductionImportJob
     hourly_meter_mwh: float
     code_proposal: PlantCodeProposal
+    connection_id: int
     feed_token: PortfolioFeedToken
 
     @property
@@ -511,6 +513,7 @@ def workspace_objects(monkeypatch: pytest.MonkeyPatch, *, canary: str = "") -> W
         import_job,
         hourly_meter_mwh,
         code_proposal,
+        change_link(Member(screens.admin), screens.tenant.pk, "start"),
         mint_feed_token(Member(screens.admin), screens.tenant.pk, label=f"Feed {canary}")[0],
     )
 
@@ -1416,6 +1419,26 @@ CASES: Mapping[tuple[str, str], IsolationCase] = {
         OK,
     ),
     (CHANGE_REQUESTS + "<int:request_id>/withdraw/", "POST"): write(REQUEST_SLOTS, empty_body),
+    (TENANT + "links/", "GET"): read(
+        {**TENANT_SLOTS, "query:account": lambda objects: objects.connection_id},
+        listing(lambda objects: {objects.connection_id}, "accounts"),
+        build=query(lambda _pair, values: {"account": str(values["query:account"])}),
+    ),
+    (TENANT + "links/", "POST"): write(
+        {
+            **TENANT_SLOTS,
+            "body:/account": lambda objects: objects.connection_id,
+            "body:/choices/*/plant": plant,
+        },
+        body(
+            lambda _pair, values: {
+                "account": values["body:/account"],
+                "action": "choose",
+                "choices": [{"code": "NE=1", "plant": values["body:/choices/*/plant"]}],
+                "revision": 3,
+            }
+        ),
+    ),
     (TENANT + "feed-tokens/", "GET"): read(
         TENANT_SLOTS,
         listing(lambda objects: {objects.feed_token.pk}, "tokens"),
@@ -2173,6 +2196,15 @@ NOT_REFERENCES: Mapping[tuple[str, str, str], str] = {
     ("api/tenants/", "POST", "body:/name"): TEXT,
     ("api/feeds/<int:tenant_id>/portfolio.csv", "GET", "query:date"): TIME,
     ("api/feeds/<int:tenant_id>/portfolio.xlsx", "GET", "query:date"): TIME,
+    (TENANT + "links/", "POST", "body:/revision"): VERSION,
+    (TENANT + "links/", "POST", "body:/step"): AMOUNT,
+    (TENANT + "links/", "POST", "body:/host"): TEXT,
+    (
+        TENANT + "links/",
+        "POST",
+        "body:/choices/*/code",
+    ): "The maker station code is scoped to this discovery.",
+    (TENANT + "links/", "POST", "body:/deadline"): TIME,
     (TENANT + "feed-tokens/", "POST", "body:/name"): TEXT,
     (TENANT + "feed-tokens/<int:token_id>/rotate/", "POST", "body:/expected_generation"): VERSION,
     (TENANT + "portfolio.csv", "GET", "query:date"): TIME,

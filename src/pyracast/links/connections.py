@@ -1,0 +1,315 @@
+import secrets
+from collections import defaultdict
+from datetime import date, datetime
+from string import ascii_letters, digits
+
+from django.conf import settings
+from django.db import transaction
+from django.db.models import Q, QuerySet
+from django.utils import timezone
+from django.views.decorators.debug import sensitive_variables
+
+from pyracast.accounts.authorization import Member, authorize_change, own_membership
+from pyracast.accounts.models import Membership, WorkspaceRole
+from pyracast.encryption import secret_cipher
+from pyracast.errors import DomainError, ErrorCode
+from pyracast.links.accounts import forget_account, revoke_grants
+from pyracast.links.contract import Row
+from pyracast.links.discovery import clear_stations, stations
+from pyracast.links.makers.fusionsolar import EU_HOSTS, HOSTS
+from pyracast.links.models import SourceAccount, SourceGrant, State
+from pyracast.links.overview import summaries
+from pyracast.links.schedule import ZONE
+from pyracast.plants.capacity import in_force, plant_capacity, with_latest_capacity
+from pyracast.plants.models import Plant, eligible_update_plant
+
+EU = "eu5.fusionsolar.huawei.com"
+LOOPBACK = "127.0.0.1:8765"
+
+
+def _granted(tenant: int) -> QuerySet[SourceGrant]:
+    return SourceGrant.objects.filter(plant__region__tenant_id=tenant, revoked_at=None)
+
+
+def _accounts(tenant: int) -> QuerySet[SourceAccount]:
+    return SourceAccount.objects.filter(
+        Q(workspace_id=tenant) | Q(pk__in=_granted(tenant).values("account_id")),
+        maker="fusionsolar",
+    )
+
+
+def _plants(tenant: int, now: datetime) -> dict[int, Row]:
+    plants = Plant.objects.filter(eligible_update_plant(), region__tenant_id=tenant)
+    result = {}
+    for plant in with_latest_capacity(plants).order_by("name", "pk"):
+        _, rows = plant_capacity(plant)
+        row = in_force(rows, now.astimezone(ZONE).date())
+        if row:
+            ac = max(row.inverter_capacity_mw or 0, row.export_limit_mw or 0)
+            result[plant.pk] = {
+                "id": plant.pk,
+                "name": plant.name,
+                "capacity_kwp": row.dc_capacity_mw * 1000,
+                "restricted": (ac or row.dc_capacity_mw) >= 100,
+            }
+    return result
+
+
+def _proposal(site: Row, plants: dict[int, Row]) -> int | None:
+    def key(name: str) -> str:
+        return "".join(c for c in name.casefold().replace("\u0131", "i") if c.isalnum())
+
+    matches = [
+        pk
+        for pk, p in plants.items()
+        if not p["restricted"]
+        and key(p["name"]) == key(site["name"])
+        and (
+            site["capacity_kwp"] is None
+            or abs(site["capacity_kwp"] - p["capacity_kwp"]) <= 0.05 * p["capacity_kwp"]
+        )
+    ]
+    return matches[0] if len(matches) == 1 else None
+
+
+@sensitive_variables()
+def dashboard(tenant: int, pk: int | None) -> Row:
+    now = timezone.now()
+    accounts = _accounts(tenant).order_by("pk")
+    if pk:
+        accounts = accounts.filter(pk=pk)
+    grants = list(
+        _granted(tenant)
+        .filter(account__in=accounts)
+        .select_related("plant__region", "account")
+        .defer("account__secret", "account__candidate", "account__session", "account__discovery")
+    )
+    states = summaries(grants, now)
+    denied = {g.account_id for g in grants if g.denied_at and g.refusal == "owner_disabled"}
+    by_account: dict[int, list[Row]] = defaultdict(list)
+    for g in grants:
+        by_account[g.account_id].append(
+            {
+                "plant": g.plant_id,
+                "site": g.plant.region_id,
+                "name": g.plant.name,
+                "code": g.external_id,
+                "station": g.station_name or g.external_id,
+                "link": states[g.pk],
+            }
+        )
+    plants = _plants(tenant, now)
+    rows = []
+    for account in accounts:
+        owned = account.workspace_id == tenant
+        row: Row = {
+            "id": account.pk,
+            "phase": account.phase,
+            "revision": account.revision,
+            "step": account.step,
+            "failure": account.failure or ("owner_disabled" if account.pk in denied else ""),
+            "deadline": account.deadline,
+            "plants": by_account[account.pk],
+            "stations": [],
+            "owned": owned,
+            "username": account.username,
+            "host": account.host,
+        }
+        if (
+            account.phase in {"checking", "reconnect"}
+            and account.status != State.BLOCKED
+            and account.failure not in {"busy", "unavailable", "throttle", "daily_cap"}
+        ):
+            row["failure"] = ""
+        if pk and owned:
+            if account.phase == "choose":
+                found = stations(account, now)
+                row["stations"] = [
+                    {"code": code, **site, "proposal": _proposal(site, plants)}
+                    for code, site in found.items()
+                ]
+            if (not account.accepted_at or account.candidate) and (
+                account.phase == "guide"
+                or (
+                    account.status == State.BLOCKED
+                    and account.failure in {"login_refused", "unknown_account"}
+                )
+            ):
+                row["code"] = (
+                    secret_cipher(b"link-secret")
+                    .decrypt(bytes(account.candidate or account.secret))
+                    .decode()
+                )
+        rows.append(row)
+    if pk and not rows:
+        raise SourceAccount.DoesNotExist
+    return {
+        "accounts": rows,
+        "plants": list(plants.values()),
+        "hosts": [EU, *sorted(HOSTS - EU_HOSTS), *([LOOPBACK] if settings.DEBUG else [])],
+    }
+
+
+@sensitive_variables()
+def _secret() -> bytes:
+    value = "".join(secrets.choice(ascii_letters + digits) for _ in range(20))
+    return secret_cipher(b"link-secret").encrypt(("Aa7" + value).encode())
+
+
+def _start(tenant: int) -> SourceAccount:
+    existing = (
+        SourceAccount.objects.filter(workspace_id=tenant)
+        .exclude(pk__in=_granted(tenant).values("account_id"))
+        .first()
+    )
+    if existing:
+        return existing
+    return SourceAccount.objects.create(
+        workspace_id=tenant,
+        maker="fusionsolar",
+        host=EU,
+        username="pyra" + secrets.token_hex(7),
+        secret=_secret(),
+        phase="guide",
+        due_at=None,
+    )
+
+
+def _choose(
+    account: SourceAccount, member: Membership, choices: dict[str, int], now: datetime
+) -> None:
+    found = stations(account, now)
+    plants = _plants(member.tenant_id, now)
+    if not set(choices.values()) <= plants.keys():
+        raise Plant.DoesNotExist
+    if (
+        not choices
+        or not choices.keys() <= found.keys()
+        or any(plants[pk]["restricted"] for pk in choices.values())
+    ):
+        raise DomainError(ErrorCode.INVALID_REQUEST)
+    old = {g.external_id: g for g in _granted(member.tenant_id).filter(account=account)}
+    removed = [g.pk for code, g in old.items() if choices.get(code) != g.plant_id]
+    SourceGrant.objects.filter(pk__in=removed).update(revoked_at=now)
+    SourceGrant.objects.bulk_create(
+        [
+            SourceGrant(
+                account=account,
+                plant_id=pk,
+                external_id=code,
+                station_name=found[code]["name"],
+                granted_at=now,
+                granted_by=member,
+            )
+            for code, pk in choices.items()
+            if code not in old or old[code].plant_id != pk
+        ]
+    )
+    clear_stations(account)
+    account.phase = "active"
+
+
+def _remove(account: SourceAccount, tenant: int) -> None:
+    grants = _granted(tenant).filter(account=account)
+    if grants.exists():
+        revoke_grants(grants)
+    else:
+        forget_account(account)
+
+
+def _recheck(account: SourceAccount, tenant: int) -> None:
+    denied = _granted(tenant).filter(account=account, refusal="owner_disabled")
+    if denied.exists() and not account.lost_at:
+        for grant in denied:
+            if grant.progress.get("denied_endpoint") == "inventory":
+                grant.progress.pop("inventory", None)
+            grant.refusal = ""
+            grant.save(update_fields=["progress", "refusal"])
+    elif account.failure:
+        if account.status != State.BLOCKED or account.failure == "login_uncertain":
+            raise DomainError(ErrorCode.INVALID_REQUEST)
+        if account.phase == "active":
+            account.phase = "reconnect"
+        account.session = b""
+        account.renewing = False
+        account.refusal = ""
+    else:
+        raise DomainError(ErrorCode.INVALID_REQUEST)
+
+
+def _options(row: SourceAccount, deadline: date | None, host: str | None, now: datetime) -> None:
+    if deadline:
+        if deadline <= now.astimezone(ZONE).date():
+            raise DomainError(ErrorCode.INVALID_REQUEST)
+        row.deadline = deadline
+    if host:
+        if row.accepted_at or (host not in HOSTS and not (settings.DEBUG and host == LOOPBACK)):
+            raise DomainError(ErrorCode.INVALID_REQUEST)
+        row.host = EU if host in EU_HOSTS else host
+
+
+@transaction.atomic
+def change(
+    access: Member,
+    tenant: int,
+    action: str,
+    *,
+    account: int | None = None,
+    revision: int | None = None,
+    choices: dict[str, int] | None = None,
+    step: int | None = None,
+    deadline: date | None = None,
+    host: str | None = None,
+) -> int:
+    if action == "start":
+        authorize_change(access, tenant, role=WorkspaceRole.ADMIN)
+        return _start(tenant).pk
+    if account is None:
+        raise DomainError(ErrorCode.INVALID_REQUEST)
+    row = _accounts(tenant).select_for_update().get(pk=account)
+    member = own_membership(authorize_change(access, tenant, role=WorkspaceRole.ADMIN))
+    if row.revision != revision:
+        raise DomainError(ErrorCode.INVALID_REQUEST)
+    pk = row.pk
+    if action == "remove":
+        _remove(row, tenant)
+        return pk
+    if row.status == State.RUNNING or (row.workspace_id != tenant and action != "retry"):
+        raise DomainError(ErrorCode.INVALID_REQUEST)
+    now = timezone.now()
+    if (row.workspace_id != tenant and (deadline or host)) or (
+        host and action not in {"guide", "retry"}
+    ):
+        raise DomainError(ErrorCode.INVALID_REQUEST)
+    _options(row, deadline, host, now)
+    row.revision += 1
+    if action == "guide" and row.phase == "guide" and step:
+        row.step = step
+    elif action == "extend" and deadline:
+        pass
+    elif (
+        action == "replace"
+        and row.accepted_at
+        and row.failure in {"login_refused", "unknown_account"}
+    ):
+        if not row.candidate:
+            row.candidate = _secret()
+    else:
+        if (
+            action == "check"
+            and row.phase in {"guide", "choose", "active"}
+            and row.status != State.BLOCKED
+        ):
+            clear_stations(row)
+            row.phase = "checking"
+        elif action == "retry":
+            _recheck(row, tenant)
+        elif action == "choose" and row.phase == "choose":
+            _choose(row, member, choices or {}, now)
+        else:
+            raise DomainError(ErrorCode.INVALID_REQUEST)
+        row.due_at = now
+        row.dispatched_at = None
+        row.status = State.READY
+    row.save()
+    return pk

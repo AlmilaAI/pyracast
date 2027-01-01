@@ -2709,6 +2709,190 @@
                 }
             }
         },
+        "/api/tenants/{tenant_id}/links/": {
+            "get": {
+                "operationId": "tenants_links_retrieve",
+                "parameters": [
+                    {
+                        "in": "query",
+                        "name": "account",
+                        "schema": {
+                            "type": "integer",
+                            "maximum": 9223372036854775807,
+                            "minimum": 1,
+                            "format": "int64"
+                        }
+                    },
+                    {
+                        "in": "path",
+                        "name": "tenant_id",
+                        "schema": {
+                            "type": "integer"
+                        },
+                        "required": true
+                    }
+                ],
+                "tags": ["tenants"],
+                "security": [
+                    {
+                        "cookieAuth": []
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ConnectionsOutput"
+                                }
+                            }
+                        },
+                        "description": ""
+                    },
+                    "400": {
+                        "description": "The request input was refused.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Sign-in is required.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Access was refused.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "default": {
+                        "description": "API failure.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            "post": {
+                "operationId": "tenants_links_create",
+                "parameters": [
+                    {
+                        "in": "path",
+                        "name": "tenant_id",
+                        "schema": {
+                            "type": "integer"
+                        },
+                        "required": true
+                    }
+                ],
+                "tags": ["tenants"],
+                "requestBody": {
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "$ref": "#/components/schemas/LinkAction"
+                            }
+                        }
+                    },
+                    "required": true
+                },
+                "security": [
+                    {
+                        "cookieAuth": []
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/LinkChanged"
+                                }
+                            }
+                        },
+                        "description": ""
+                    },
+                    "400": {
+                        "description": "The request input was refused.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Sign-in is required.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Access was refused.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "415": {
+                        "description": "Use the content type specified for this request.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "429": {
+                        "description": "Too many requests; Retry-After gives the seconds to wait.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "default": {
+                        "description": "API failure.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
         "/api/tenants/{tenant_id}/members/": {
             "get": {
                 "operationId": "tenants_members_retrieve",
@@ -12192,6 +12376,30 @@
                 },
                 "required": ["code", "message"]
             },
+            "ConnectionsOutput": {
+                "type": "object",
+                "properties": {
+                    "accounts": {
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/components/schemas/LinkAccountOutput"
+                        }
+                    },
+                    "plants": {
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/components/schemas/LinkPlantOutput"
+                        }
+                    },
+                    "hosts": {
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        }
+                    }
+                },
+                "required": ["accounts", "hosts", "plants"]
+            },
             "CopiedFigureInput": {
                 "type": "object",
                 "properties": {
@@ -14011,6 +14219,30 @@
                 "type": "string",
                 "description": "* `fresh` - Fresh\n* `stale` - Stale\n* `missing` - Missing\n* `archived` - Archived"
             },
+            "GrantedPlantOutput": {
+                "type": "object",
+                "properties": {
+                    "site": {
+                        "type": "integer"
+                    },
+                    "plant": {
+                        "type": "integer"
+                    },
+                    "name": {
+                        "type": "string"
+                    },
+                    "code": {
+                        "type": "string"
+                    },
+                    "station": {
+                        "type": "string"
+                    },
+                    "link": {
+                        "$ref": "#/components/schemas/LinkOutput"
+                    }
+                },
+                "required": ["code", "link", "name", "plant", "site", "station"]
+            },
             "GridLevelEnum": {
                 "enum": ["transmission", "distribution"],
                 "type": "string",
@@ -15463,6 +15695,170 @@
                 "type": "string",
                 "description": "* `export_limit` - export_limit\n* `inverter_capacity` - inverter_capacity"
             },
+            "LinkAccountOutput": {
+                "type": "object",
+                "properties": {
+                    "id": {
+                        "type": "integer"
+                    },
+                    "username": {
+                        "type": "string"
+                    },
+                    "code": {
+                        "type": "string"
+                    },
+                    "phase": {
+                        "$ref": "#/components/schemas/PhaseEnum"
+                    },
+                    "revision": {
+                        "type": "integer"
+                    },
+                    "step": {
+                        "type": "integer"
+                    },
+                    "deadline": {
+                        "type": "string",
+                        "format": "date",
+                        "nullable": true
+                    },
+                    "failure": {
+                        "type": "string"
+                    },
+                    "owned": {
+                        "type": "boolean"
+                    },
+                    "host": {
+                        "type": "string"
+                    },
+                    "plants": {
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/components/schemas/GrantedPlantOutput"
+                        }
+                    },
+                    "stations": {
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/components/schemas/StationOutput"
+                        }
+                    }
+                },
+                "required": [
+                    "deadline",
+                    "failure",
+                    "host",
+                    "id",
+                    "owned",
+                    "phase",
+                    "plants",
+                    "revision",
+                    "stations",
+                    "step",
+                    "username"
+                ]
+            },
+            "LinkAction": {
+                "type": "object",
+                "properties": {
+                    "account": {
+                        "type": "integer",
+                        "maximum": 9223372036854775807,
+                        "minimum": 1,
+                        "format": "int64"
+                    },
+                    "action": {
+                        "$ref": "#/components/schemas/LinkActionActionEnum"
+                    },
+                    "revision": {
+                        "type": "integer",
+                        "minimum": 1
+                    },
+                    "choices": {
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/components/schemas/MatchedStation"
+                        }
+                    },
+                    "step": {
+                        "type": "integer",
+                        "maximum": 4,
+                        "minimum": 1
+                    },
+                    "deadline": {
+                        "type": "string",
+                        "format": "date"
+                    },
+                    "host": {
+                        "type": "string",
+                        "maxLength": 128
+                    }
+                },
+                "required": ["action"]
+            },
+            "LinkActionActionEnum": {
+                "enum": [
+                    "start",
+                    "guide",
+                    "check",
+                    "choose",
+                    "extend",
+                    "retry",
+                    "replace",
+                    "remove"
+                ],
+                "type": "string",
+                "description": "* `start` - start\n* `guide` - guide\n* `check` - check\n* `choose` - choose\n* `extend` - extend\n* `retry` - retry\n* `replace` - replace\n* `remove` - remove"
+            },
+            "LinkChanged": {
+                "type": "object",
+                "properties": {
+                    "id": {
+                        "type": "integer"
+                    }
+                },
+                "required": ["id"]
+            },
+            "LinkOutput": {
+                "type": "object",
+                "properties": {
+                    "account": {
+                        "type": "integer"
+                    },
+                    "state": {
+                        "$ref": "#/components/schemas/PlantLinkStateEnum"
+                    },
+                    "last": {
+                        "type": "string",
+                        "format": "date-time",
+                        "nullable": true
+                    },
+                    "deadline": {
+                        "type": "string",
+                        "format": "date",
+                        "nullable": true
+                    }
+                },
+                "required": ["account", "deadline", "last", "state"]
+            },
+            "LinkPlantOutput": {
+                "type": "object",
+                "properties": {
+                    "id": {
+                        "type": "integer"
+                    },
+                    "name": {
+                        "type": "string"
+                    },
+                    "capacity_kwp": {
+                        "type": "number",
+                        "format": "double"
+                    },
+                    "restricted": {
+                        "type": "boolean"
+                    }
+                },
+                "required": ["capacity_kwp", "id", "name", "restricted"]
+            },
             "ListedPriceStopsOutput": {
                 "type": "object",
                 "properties": {
@@ -15729,6 +16125,22 @@
                     }
                 },
                 "required": ["code", "registered_name"]
+            },
+            "MatchedStation": {
+                "type": "object",
+                "properties": {
+                    "code": {
+                        "type": "string",
+                        "maxLength": 128
+                    },
+                    "plant": {
+                        "type": "integer",
+                        "maximum": 9223372036854775807,
+                        "minimum": 1,
+                        "format": "int64"
+                    }
+                },
+                "required": ["code", "plant"]
             },
             "MeasurementBasisEnum": {
                 "enum": ["net_export", "ac_generation"],
@@ -17497,6 +17909,11 @@
                 },
                 "required": ["ends_at", "starts_at"]
             },
+            "PhaseEnum": {
+                "enum": ["guide", "checking", "choose", "active", "reconnect"],
+                "type": "string",
+                "description": "* `guide` - guide\n* `checking` - checking\n* `choose` - choose\n* `active` - active\n* `reconnect` - reconnect"
+            },
             "PlanComparisonStateEnum": {
                 "enum": ["none", "paired", "missing"],
                 "type": "string",
@@ -18091,6 +18508,18 @@
                         "$ref": "#/components/schemas/PlantResultConfigurationOutput"
                     }
                 }
+            },
+            "PlantLinkStateEnum": {
+                "enum": [
+                    "lost",
+                    "denied",
+                    "silent",
+                    "delayed",
+                    "waiting",
+                    "latest"
+                ],
+                "type": "string",
+                "description": "* `lost` - lost\n* `denied` - denied\n* `silent` - silent\n* `delayed` - delayed\n* `waiting` - waiting\n* `latest` - latest"
             },
             "PlantOutput": {
                 "type": "object",
@@ -21778,6 +22207,28 @@
                 "type": "string",
                 "description": "* `none` - No\n* `storage` - A battery\n* `other_generation` - Other generation\n* `both` - Both"
             },
+            "SiteLinkOutput": {
+                "type": "object",
+                "properties": {
+                    "account": {
+                        "type": "integer"
+                    },
+                    "state": {
+                        "$ref": "#/components/schemas/PlantLinkStateEnum"
+                    },
+                    "last": {
+                        "type": "string",
+                        "format": "date-time",
+                        "nullable": true
+                    },
+                    "deadline": {
+                        "type": "string",
+                        "format": "date",
+                        "nullable": true
+                    }
+                },
+                "required": ["account", "deadline", "last", "state"]
+            },
             "SiteOutput": {
                 "type": "object",
                 "properties": {
@@ -21860,6 +22311,14 @@
                                 "$ref": "#/components/schemas/NullEnum"
                             }
                         ]
+                    },
+                    "link": {
+                        "allOf": [
+                            {
+                                "$ref": "#/components/schemas/SiteLinkOutput"
+                            }
+                        ],
+                        "nullable": true
                     },
                     "reminder": {
                         "allOf": [
@@ -22238,6 +22697,27 @@
                     }
                 },
                 "required": ["inverter_station_count"]
+            },
+            "StationOutput": {
+                "type": "object",
+                "properties": {
+                    "name": {
+                        "type": "string"
+                    },
+                    "capacity_kwp": {
+                        "type": "number",
+                        "format": "double",
+                        "nullable": true
+                    },
+                    "code": {
+                        "type": "string"
+                    },
+                    "proposal": {
+                        "type": "integer",
+                        "nullable": true
+                    }
+                },
+                "required": ["capacity_kwp", "code", "name", "proposal"]
             },
             "StillOpenInput": {
                 "type": "object",
@@ -22649,6 +23129,9 @@
                             }
                         ],
                         "readOnly": true
+                    },
+                    "plant_links": {
+                        "type": "boolean"
                     },
                     "pending_review_count": {
                         "type": "integer",

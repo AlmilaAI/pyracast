@@ -244,6 +244,7 @@
         "noPlants": "Henüz santral yok.",
         "differentSearch": "Farklı bir ad veya durum deneyin.",
         "addDetails": "Çoğu lisanslı santral için santral adı veya EIC kodu yeterlidir.",
+        "settings": "Ayarlar",
         "members": "Üyeler",
         "inbox": "Değişiklik talepleri",
         "inboxCount": "{count, number}",

@@ -416,6 +416,15 @@ def store(task: Task, answer: Answer, now: datetime, adapter: Reader) -> bool:
         )
     else:
         split, measured = _site_result(task, answer, now, adapter.history_step)
+    restored = [
+        g.pk
+        for g in task.grants
+        if g.denied_at and g.progress.get("denied_endpoint") == route(task) and split.get(g.pk)
+    ]
+    if restored:
+        SourceGrant.objects.filter(pk__in=restored).update(
+            denied_at=None, repaired_at=now, last_data_at=None, missed_since=None, last_poll_at=None
+        )
     _retain(task, split, now)
     return measured
 

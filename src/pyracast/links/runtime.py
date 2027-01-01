@@ -12,6 +12,7 @@ from django.views.decorators.debug import sensitive_variables
 from dramatiq import Actor
 
 from pyracast import provider_retry
+from pyracast.accounts.models import Tenant, active_workspace
 from pyracast.background import lease
 from pyracast.background.claims import claim_unless_contended
 from pyracast.background.deadlines import (
@@ -23,7 +24,9 @@ from pyracast.background.deadlines import (
 from pyracast.encryption import secret_cipher
 from pyracast.links.accounts import active_grants
 from pyracast.links.contract import Reader, RefusalError, reader
+from pyracast.links.discovery import append_page, expire_stations
 from pyracast.links.models import Device, SourceAccount, SourceGrant, State
+from pyracast.links.overview import record_poll
 from pyracast.links.schedule import DAY, ZONE, Task, budget, plan, route
 from pyracast.links.storage import Answer, store
 from pyracast.outbound import TIMEOUT
@@ -41,6 +44,7 @@ def _due(now: datetime) -> Q:
 
 
 def dispatch(actor: Actor[[int], None], now: datetime) -> int:
+    expire_stations(now)
     if not settings.PYRACAST_PLANT_LINKS:
         return 0
     due = SourceAccount.objects.filter(
@@ -83,6 +87,9 @@ def _claim(pk: int) -> UUID | None:
 
 
 def _block(account: SourceAccount, reason: str) -> None:
+    account.failure = reason
+    if reason in BLOCK:
+        account.lost_at = account.lost_at or timezone.now()
     account.status = State.BLOCKED
     account.refusal = reason
     account.session = b""
@@ -117,12 +124,13 @@ def _pace(account: SourceAccount, task: Task, reason: str, now: datetime) -> Non
 
 
 def _login_failed(account: SourceAccount, reason: str, now: datetime) -> None:
+    account.failure = reason
     login = account.pace["login"]
     if reason in {"busy", "throttle", "unavailable", "daily_cap"}:
         delay = min(86400, max(1800, 2 * login.get("delay", 0)))
         login.update(delay=delay, until=now.timestamp() + delay)
         account.refusal = reason
-    elif account.candidate:
+    elif account.candidate and not account.workspace_id:
         account.candidate = b""
         SourceGrant.objects.filter(account=account, refusal="pending", revoked_at=None).update(
             refusal=reason
@@ -136,7 +144,11 @@ def _login_failed(account: SourceAccount, reason: str, now: datetime) -> None:
 
 def _isolate(task: Task) -> None:
     if len(task.grants) == 1:
-        SourceGrant.objects.filter(pk=task.grants[0].pk).update(refusal="owner_disabled")
+        grant = task.grants[0]
+        grant.progress["denied_endpoint"] = route(task)
+        grant.denied_at = grant.denied_at or timezone.now()
+        grant.refusal = "owner_disabled"
+        grant.save(update_fields=["refusal", "denied_at", "progress"])
         return
     middle = len(task.grants) // 2
     for part in (task.grants[:middle], task.grants[middle:]):
@@ -148,7 +160,13 @@ def _isolate(task: Task) -> None:
 def _failure(account: SourceAccount, task: Task, reason: str, now: datetime) -> None:
     if account.refusal == "login_pending":
         _login_failed(account, reason, now)
-    elif reason == "owner_disabled":
+    elif task.endpoint == "stations" and reason not in BLOCK | {"expired"}:
+        account.failure = reason
+        if reason in {"busy", "throttle", "unavailable", "daily_cap"}:
+            _pace(account, task, reason, now)
+        else:
+            _block(account, reason)
+    elif reason == "owner_disabled" and task.grants:
         _isolate(task)
         _pace(account, task, "", now)
     elif reason in BLOCK:
@@ -189,6 +207,15 @@ class FencedError(Exception):
 
 
 def _scope(account: SourceAccount, task: Task, *, lock: bool) -> None:
+    if not task.grants:
+        if (
+            account.phase != "checking"
+            or not account.workspace_id
+            or str(account.workspace_id) != task.label
+            or not Tenant.objects.filter(active_workspace(), pk=account.workspace_id).exists()
+        ):
+            raise FencedError
+        return
     grants = _grants(account.pk).filter(pk__in=[g.pk for g in task.grants])
     if lock:
         grants = grants.select_for_update(of=("self",)).order_by("pk")
@@ -274,6 +301,19 @@ def _login(account: SourceAccount, token: UUID, task: Task, adapter: Reader) -> 
         if result.renewed:
             account.secret = cipher.encrypt(result.renewed.encode())
         account.session = secret_cipher(b"link-session").encrypt(result.token.encode())
+        account.accepted_at = timezone.now()
+        account.failure = ""
+        if account.lost_at:
+            _grants(account.pk).update(
+                repaired_at=account.accepted_at,
+                last_data_at=None,
+                last_poll_at=None,
+                missed_since=None,
+            )
+        account.lost_at = None
+        if account.phase == "reconnect":
+            account.phase = "active"
+            account.revision += 1
         account.expires_at = timezone.now() + timedelta(seconds=result.ttl)
         account.refusal = ""
         account.pace["login"] = {"recent": account.pace["login"]["recent"]}
@@ -288,6 +328,7 @@ def _commit(pk: int, token: UUID, task: Task, answer: Answer, adapter: Reader) -
     arrived = timezone.now()
     if store(task, answer, arrived, adapter) and task.endpoint in {"hourly", "live"}:
         account.last_success = arrived
+    record_poll(task, arrived)
     account.renewing = False
     _pace(account, task, "", arrived)
     account.save()
@@ -299,7 +340,8 @@ def _turn(pk: int, token: UUID, client: httpx.Client, deadline: datetime) -> boo
     account = SourceAccount.objects.get(pk=pk)
     now = timezone.now()
     grants = list(_grants(pk).select_related("plant__region").order_by("pk"))
-    if not grants:
+    listing = account.phase == "checking"
+    if not listing and not grants:
         return False
     auth = ""
     if (
@@ -319,7 +361,13 @@ def _turn(pk: int, token: UUID, client: httpx.Client, deadline: datetime) -> boo
         allow_loopback=settings.DEBUG,
     )
     limit = 0
-    if account.candidate:
+    if listing:
+        limit = adapter.allowance("stations", 0, {})
+        state = budget(account.pace.get("stations", {}), now, "stations", limit)
+        if state["used"] >= state["limit"] or state.get("until", 0) > now.timestamp():
+            return False
+        task = Task("stations" if auth else "login", (), now, str(account.workspace_id))
+    elif account.candidate or account.phase == "reconnect":
         task = Task("login", tuple(grants), now, "")
     else:
         devices = list(Device.objects.filter(grant__in=grants, retired_at=None).order_by("pk"))
@@ -336,19 +384,32 @@ def _turn(pk: int, token: UUID, client: httpx.Client, deadline: datetime) -> boo
     try:
         if not auth:
             return _login(account, token, task, adapter)
-        _commit(pk, token, task, _read(adapter, task), adapter)
+        if listing:
+            answer = adapter.plants(account.page)
+            with transaction.atomic():
+                current = _owner(pk, token)
+                _scope(current, task, lock=True)
+                append_page(current, account.page, answer, timezone.now())
+                current.save()
+        else:
+            _commit(pk, token, task, _read(adapter, task), adapter)
     except RefusalError as error:
         with transaction.atomic():
             account = _owner(pk, token)
             _scope(account, task, lock=True)
             _failure(account, task, error.reason, timezone.now())
             account.save()
-            return account.status == State.RUNNING and account.refusal not in {
-                "busy",
-                "throttle",
-                "unavailable",
-                "daily_cap",
-            }
+            return (
+                not listing
+                and account.status == State.RUNNING
+                and account.refusal
+                not in {
+                    "busy",
+                    "throttle",
+                    "unavailable",
+                    "daily_cap",
+                }
+            )
     return True
 
 
@@ -375,4 +436,6 @@ def collect(pk: int, *, transport: httpx.BaseTransport | None = None) -> None:
                 timezone.now() + timedelta(seconds=30),
                 datetime.fromtimestamp(account.pace.get("login", {}).get("until", 0), UTC),
             )
+            if account.phase in {"guide", "choose"} and not _grants(pk).exists():
+                account.due_at = None
             account.save()

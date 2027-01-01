@@ -12,18 +12,27 @@ from pyracast.links.models import SourceAccount, SourceReply
 @sensitive_variables()
 def link_secrets(*, rotate: bool = False) -> Iterator[tuple[str, str]]:
     tables = connection.introspection.table_names()
+    applied = MigrationRecorder(connection).applied_migrations()
     for model, fields in (
         (
             SourceAccount,
-            {"secret": b"link-secret", "candidate": b"link-secret", "session": b"link-session"},
+            {
+                "secret": b"link-secret",
+                "candidate": b"link-secret",
+                "session": b"link-session",
+                "discovery": b"link-sites",
+            },
         ),
         (SourceReply, {"payload": b"link-reply"}),
     ):
         if model._meta.db_table not in tables:
-            if ("links", "0001_initial") not in MigrationRecorder(connection).applied_migrations():
+            if ("links", "0001_initial") not in applied:
                 return
             yield "unreadable", model._meta.db_table
             continue
+        # Release checks the old schema before applying the new migration.
+        if model is SourceAccount and ("links", "0002_workspace_connections") not in applied:
+            del fields["discovery"]
         rows = model.objects.order_by("pk").values_list("pk", *fields)
         if rotate:
             rows = rows.select_for_update()

@@ -244,6 +244,7 @@
         "noPlants": "No plants yet.",
         "differentSearch": "Try a different name or status.",
         "addDetails": "For most licensed plants, the plant name or EIC code is enough.",
+        "settings": "Settings",
         "members": "Members",
         "inbox": "Change requests",
         "inboxCount": "{count, number}",

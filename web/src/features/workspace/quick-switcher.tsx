@@ -97,7 +97,9 @@ export function WorkspaceQuickSwitcher({
                     workspaceFallback: dashboard("workspace"),
                     overview: dashboard("overview"),
                     inbox: dashboard("inbox"),
-                    members: dashboard("members"),
+                    members: dashboard(
+                        tenant?.plant_links ? "settings" : "members",
+                    ),
                     account: dashboard("account"),
                     section: (section) => plantNav(section),
                 },
