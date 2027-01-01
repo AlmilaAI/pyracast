@@ -14,7 +14,7 @@ Default off. Set `PYRACAST_PLANT_LINKS=1` in both the runtime environment and Co
 
 Confirm [account permissions](../PLANTS.md#maker-accounts). Keep public bodies disconnected. Require security officer clearance for plants of 100 MWe or more, black-start sites and sites with IP telecontrol to TEİAŞ. Self-service blocks the capacity threshold using inverter or export power, falling back to DC when both are missing.
 
-Create the generated user in FusionSolar and resume setup from Settings. Only the collector signs in and lists stations. Confirm matches against existing plants. For operator provisioning use
+Create the generated user in FusionSolar and resume setup from Settings. Only the collector signs in and lists stations. Confirm matches against existing plants. Only the owning workspace sees login details or retries a refused login. For operator provisioning use
 `uv run --locked pyracast link_source fusionsolar HOST USER --grant CODE PLANT_ID ADMIN_ID`
 with one API code line on standard input. Repeat grants per station, plant and administrator user ID. Revoke by grant ID with `pyracast.links.accounts.revoke`.
 
@@ -24,8 +24,9 @@ Inventory runs on connection and daily at 02:30 local. Budget each endpoint sepa
 
 - Hide each code after acceptance. Replace only after successful login. Encrypt station names, codes and capacities until selection or 24 hours, whichever comes first.
 - Fence sends and writes by active grants on approved locations. Split replies before storage. Revocation preserves history and clears credentials on the last grant. Rotate encrypted compressed slices and discovery with application keys. Keep slices outside dumps for 35 days.
-- Review rejected or uncertain logins. Back off temporary failures from 30 minutes. Renew lost sessions once. Check operator faults for blocked accounts, a day of silence or quota delays.
-- UTC arrays preserve nulls, state codes and poll time. Flag absent timestamps. Require connection and changed power or energy within 20 minutes. Only repeated daylight polls establish silence.
+- Collection continues through selection. A failed or cancelled listing keeps grants. Mark missing stations until explicitly removed or listed again. Retain numeric user IDs for consent and removal.
+- Wait 30 minutes after an interrupted login, then try once. Alert operators on blocked accounts including initial setup, a day of silence or quota delays.
+- Store UTC arrays in double precision. Preserve nulls and reject unit changes within a slice. Changed power or energy counts across any gap. Only repeated daylight observations at most 20 minutes apart establish silence.
 - Require metered export. Leave ambiguous scale and direction undecided. Gross hours require every inverter throughout all five-minute slots. Read latest revisions including withdrawals.
 
 ## Check

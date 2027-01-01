@@ -81,6 +81,8 @@ from tests.support.step_up import with_proof
 from tests.support.support_visits import editing_on, support_headers
 
 CUSTOMER_FIELDS = {
+    "next_attempt",
+    "missing",
     "account",
     "accounts",
     "capacity_kwp",

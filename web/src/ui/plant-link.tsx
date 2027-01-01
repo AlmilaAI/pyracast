@@ -32,7 +32,7 @@ export function LinkLine({ link }: { link: Link }) {
     const marked = state === "silent" || state === "denied";
     return (
         <span className={marked ? "plant-row-problem" : "fine"}>
-            {marked && "▲ "}
+            {marked && <span aria-hidden="true">▲ </span>}
             {state === "latest" ? t("latest", { time }) : t(state)}
             {state !== "latest" && last && ` · ${t("last", { time })}`}
         </span>
@@ -54,7 +54,7 @@ export function AccountWarnings({
         (l) => l.account,
     );
     return Array.from(accounts, ([id, group]) => {
-        const deadline = group[0]?.deadline;
+        const deadline = group[0]?.deadline ?? "";
         const lost = group.filter((l) => l.state === "lost").length;
         const denied = group.filter((l) => l.state === "denied").length;
         const broken = lost || (denied >= 2 ? denied : 0);
@@ -64,11 +64,16 @@ export function AccountWarnings({
             <Notice key={id} warning={!!broken}>
                 <div className="button-group">
                     <strong>
-                        {broken
-                            ? `▲ ${t(lost ? "lost" : "denied")}`
-                            : t("ends", {
-                                  date: formatDay(locale, deadline ?? ""),
-                              })}
+                        {broken ? (
+                            <>
+                                <span aria-hidden="true">▲ </span>
+                                {t(lost ? "lost" : "denied")}
+                            </>
+                        ) : (
+                            t("ends", {
+                                date: formatDay(locale, deadline),
+                            })
+                        )}
                     </strong>
                     {t("plants", { count: broken || group.length })}
                     {manage && keep && (

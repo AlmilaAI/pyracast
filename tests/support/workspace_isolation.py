@@ -2202,6 +2202,11 @@ NOT_REFERENCES: Mapping[tuple[str, str, str], str] = {
     (
         TENANT + "links/",
         "POST",
+        "body:/station",
+    ): "Maker code scoped to an existing grant of this account.",
+    (
+        TENANT + "links/",
+        "POST",
         "body:/choices/*/code",
     ): "The maker station code is scoped to this discovery.",
     (TENANT + "links/", "POST", "body:/deadline"): TIME,

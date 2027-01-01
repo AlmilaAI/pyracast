@@ -30,6 +30,7 @@ class GrantedPlantOutput(serializers.Serializer[Row]):
     name = serializers.CharField()
     code = serializers.CharField()
     station = serializers.CharField()
+    missing = serializers.BooleanField()
     link = LinkOutput()
 
 
@@ -42,7 +43,7 @@ class StationOutput(serializers.Serializer[Row]):
 
 class LinkAccountOutput(serializers.Serializer[Row]):
     id = serializers.IntegerField()
-    username = serializers.CharField()
+    username = serializers.CharField(required=False)
     code = serializers.CharField(required=False)
     phase = serializers.ChoiceField(choices=["guide", "checking", "choose", "active", "reconnect"])
     revision = serializers.IntegerField()
@@ -50,7 +51,8 @@ class LinkAccountOutput(serializers.Serializer[Row]):
     deadline = serializers.DateField(allow_null=True)
     failure = serializers.CharField()
     owned = serializers.BooleanField()
-    host = serializers.CharField()
+    host = serializers.CharField(required=False)
+    next_attempt = serializers.DateTimeField(allow_null=True)
     plants = GrantedPlantOutput(many=True)
     stations = StationOutput(many=True)
 
@@ -79,9 +81,21 @@ class MatchedStation(InputSerializer):
 
 class LinkAction(LinkQuery):
     action = serializers.ChoiceField(
-        choices=["start", "guide", "check", "choose", "extend", "retry", "replace", "remove"]
+        choices=[
+            "start",
+            "guide",
+            "check",
+            "choose",
+            "extend",
+            "retry",
+            "replace",
+            "remove",
+            "unlink",
+            "cancel",
+        ]
     )
     revision = serializers.IntegerField(required=False, min_value=1)
+    station = serializers.CharField(max_length=128, required=False)
     choices = MatchedStation(many=True, required=False, allow_empty=False)
     step = serializers.IntegerField(min_value=1, max_value=4, required=False)
     deadline = serializers.DateField(required=False)

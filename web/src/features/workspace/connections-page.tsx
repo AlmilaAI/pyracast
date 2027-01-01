@@ -18,7 +18,8 @@ import "./connections/connections.css";
 
 const url = "/api/tenants/{tenant_id}/links/";
 type Read =
-    | { kind: "loading" | "failed" }
+    | { kind: "loading" }
+    | { kind: "failed"; data?: Dashboard }
     | { kind: "ready" | "writing"; data: Dashboard };
 
 function Connections({
@@ -34,10 +35,11 @@ function Connections({
     const navigate = useNavigate();
     const refresh = useRefresh();
     const [state, setState] = useState<Read>({ kind: "loading" });
-    const [version, setVersion] = useState(0);
+
     const writing = state.kind === "writing";
+    const paused = writing || state.kind === "failed";
     useEffect(() => {
-        if (writing) return;
+        if (paused) return;
         let active = true;
         let timer: number | undefined;
         async function read() {
@@ -61,7 +63,11 @@ function Connections({
                     );
                 }
             } catch {
-                if (active) setState({ kind: "failed" });
+                if (active)
+                    setState((old) => ({
+                        kind: "failed",
+                        data: "data" in old ? old.data : undefined,
+                    }));
             }
         }
         void read();
@@ -69,23 +75,30 @@ function Connections({
             active = false;
             window.clearTimeout(timer);
         };
-    }, [tenant, id, version, writing]);
+    }, [tenant, id, paused]);
     const back = routes.settings(tenant);
-    if (state.kind === "failed")
-        return (
-            <Notice error>
-                {t("error")}{" "}
-                <button
-                    className="text-button"
-                    onClick={() => setVersion((v) => v + 1)}
-                >
-                    {t("retry")}
-                </button>{" "}
-                <AppLink href={back}>{t("links")}</AppLink>
-            </Notice>
-        );
-    if (!("data" in state)) return <p role="status">{common("loading")}</p>;
+    const error = state.kind === "failed" && (
+        <Notice error>
+            {t("error")}{" "}
+            <button
+                className="text-button"
+                onClick={() =>
+                    setState(
+                        state.data
+                            ? { kind: "ready", data: state.data }
+                            : { kind: "loading" },
+                    )
+                }
+            >
+                {t("retry")}
+            </button>{" "}
+            <AppLink href={back}>{t("links")}</AppLink>
+        </Notice>
+    );
+    if (state.kind === "loading")
+        return <p role="status">{common("loading")}</p>;
     const { data } = state;
+    if (!data) return error;
     if (!selected)
         return (
             <>
@@ -94,8 +107,7 @@ function Connections({
             </>
         );
     const account = id ? data.accounts[0] : undefined;
-    function act(body: Action) {
-        if (writing) return;
+    const act = (body: Action) => {
         setState({ kind: "writing", data });
         void api
             .post(url, {
@@ -105,12 +117,21 @@ function Connections({
             .then(
                 (result) => {
                     if (
-                        ["choose", "remove", "retry", "extend"].includes(
-                            body.action,
-                        )
+                        [
+                            "choose",
+                            "remove",
+                            "retry",
+                            "extend",
+                            "unlink",
+                        ].includes(body.action)
                     )
                         void refresh.workspace(tenant);
-                    if (body.action === "start" || body.action === "remove")
+                    if (
+                        body.action === "start" ||
+                        body.action === "remove" ||
+                        (body.action === "unlink" &&
+                            account?.plants.length === 1)
+                    )
                         navigate(
                             routes.settings(
                                 tenant,
@@ -118,14 +139,15 @@ function Connections({
                             ),
                             "replace",
                         );
-                    else setState({ kind: "loading" });
+                    else setState({ kind: "ready", data });
                 },
-                () => setState({ kind: "failed" }),
+                () => setState({ kind: "failed", data }),
             );
-    }
+    };
     return (
         <>
             <AppLink href={back}>← {t("links")}</AppLink>
+            {error}
             <fieldset
                 className="link-task"
                 disabled={writing}

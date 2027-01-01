@@ -21,7 +21,7 @@ from pyracast.links.models import SourceAccount, SourceGrant, State
 from pyracast.links.overview import summaries
 from pyracast.links.schedule import ZONE
 from pyracast.plants.capacity import in_force, plant_capacity, with_latest_capacity
-from pyracast.plants.models import Plant, eligible_update_plant
+from pyracast.plants.models import Plant, active_plant, eligible_update_plant
 
 EU = "eu5.fusionsolar.huawei.com"
 LOOPBACK = "127.0.0.1:8765"
@@ -49,7 +49,7 @@ def _plants(tenant: int, now: datetime) -> dict[int, Row]:
             result[plant.pk] = {
                 "id": plant.pk,
                 "name": plant.name,
-                "capacity_kwp": row.dc_capacity_mw * 1000,
+                "capacity_kwp": round(row.dc_capacity_mw * 1000, 6),
                 "restricted": (ac or row.dc_capacity_mw) >= 100,
             }
     return result
@@ -80,7 +80,7 @@ def dashboard(tenant: int, pk: int | None) -> Row:
         accounts = accounts.filter(pk=pk)
     grants = list(
         _granted(tenant)
-        .filter(account__in=accounts)
+        .filter(active_plant("plant__"), account__in=accounts)
         .select_related("plant__region", "account")
         .defer("account__secret", "account__candidate", "account__session", "account__discovery")
     )
@@ -94,6 +94,7 @@ def dashboard(tenant: int, pk: int | None) -> Row:
                 "site": g.plant.region_id,
                 "name": g.plant.name,
                 "code": g.external_id,
+                "missing": g.missing,
                 "station": g.station_name or g.external_id,
                 "link": states[g.pk],
             }
@@ -112,13 +113,15 @@ def dashboard(tenant: int, pk: int | None) -> Row:
             "plants": by_account[account.pk],
             "stations": [],
             "owned": owned,
-            "username": account.username,
-            "host": account.host,
+            "next_attempt": account.next_attempt,
         }
+        if owned:
+            row.update(username=account.username, host=account.host)
         if (
             account.phase in {"checking", "reconnect"}
             and account.status != State.BLOCKED
-            and account.failure not in {"busy", "unavailable", "throttle", "daily_cap"}
+            and account.failure
+            not in {"busy", "unavailable", "throttle", "daily_cap", "login_uncertain"}
         ):
             row["failure"] = ""
         if pk and owned:
@@ -130,6 +133,7 @@ def dashboard(tenant: int, pk: int | None) -> Row:
                 ]
             if (not account.accepted_at or account.candidate) and (
                 account.phase == "guide"
+                or account.failure == "unavailable"
                 or (
                     account.status == State.BLOCKED
                     and account.failure in {"login_refused", "unknown_account"}
@@ -189,8 +193,16 @@ def _choose(
     ):
         raise DomainError(ErrorCode.INVALID_REQUEST)
     old = {g.external_id: g for g in _granted(member.tenant_id).filter(account=account)}
-    removed = [g.pk for code, g in old.items() if choices.get(code) != g.plant_id]
-    SourceGrant.objects.filter(pk__in=removed).update(revoked_at=now)
+    removed = [
+        g.pk
+        for code, g in old.items()
+        if code in found
+        and (g.plant_id in plants or code in choices)
+        and choices.get(code) != g.plant_id
+    ]
+    SourceGrant.objects.filter(pk__in=removed).update(
+        revoked_at=now, revoked_user_id=member.user_id
+    )
     SourceGrant.objects.bulk_create(
         [
             SourceGrant(
@@ -209,24 +221,27 @@ def _choose(
     account.phase = "active"
 
 
-def _remove(account: SourceAccount, tenant: int) -> None:
-    grants = _granted(tenant).filter(account=account)
+def _remove(account: SourceAccount, member: Membership) -> None:
+    grants = _granted(member.tenant_id).filter(account=account)
     if grants.exists():
-        revoke_grants(grants)
+        revoke_grants(grants, user_id=member.user_id)
     else:
         forget_account(account)
 
 
 def _recheck(account: SourceAccount, tenant: int) -> None:
     denied = _granted(tenant).filter(account=account, refusal="owner_disabled")
-    if denied.exists() and not account.lost_at:
+    if denied.exists() and not account.lost_at and account.status != State.BLOCKED:
         for grant in denied:
             if grant.progress.get("denied_endpoint") == "inventory":
                 grant.progress.pop("inventory", None)
             grant.refusal = ""
             grant.save(update_fields=["progress", "refusal"])
-    elif account.failure:
-        if account.status != State.BLOCKED or account.failure == "login_uncertain":
+    elif account.failure and account.workspace_id == tenant:
+        if account.status != State.BLOCKED or account.failure in {
+            "login_uncertain",
+            "login_abandoned",
+        }:
             raise DomainError(ErrorCode.INVALID_REQUEST)
         if account.phase == "active":
             account.phase = "reconnect"
@@ -237,7 +252,26 @@ def _recheck(account: SourceAccount, tenant: int) -> None:
         raise DomainError(ErrorCode.INVALID_REQUEST)
 
 
-def _options(row: SourceAccount, deadline: date | None, host: str | None, now: datetime) -> None:
+def _options(
+    row: SourceAccount,
+    tenant: int,
+    action: str,
+    deadline: date | None,
+    host: str | None,
+    now: datetime,
+) -> None:
+    if row.status == State.RUNNING and action not in {
+        "check",
+        "choose",
+        "extend",
+        "cancel",
+        "unlink",
+    }:
+        raise DomainError(ErrorCode.INVALID_REQUEST)
+    if row.workspace_id != tenant and (action != "retry" or deadline or host):
+        raise DomainError(ErrorCode.INVALID_REQUEST)
+    if host and action not in {"guide", "retry"}:
+        raise DomainError(ErrorCode.INVALID_REQUEST)
     if deadline:
         if deadline <= now.astimezone(ZONE).date():
             raise DomainError(ErrorCode.INVALID_REQUEST)
@@ -246,6 +280,37 @@ def _options(row: SourceAccount, deadline: date | None, host: str | None, now: d
         if row.accepted_at or (host not in HOSTS and not (settings.DEBUG and host == LOOPBACK)):
             raise DomainError(ErrorCode.INVALID_REQUEST)
         row.host = EU if host in EU_HOSTS else host
+
+
+def _schedule(
+    row: SourceAccount,
+    member: Membership,
+    action: str,
+    previous: str,
+    choices: dict[str, int] | None,
+    now: datetime,
+) -> None:
+    if (
+        action == "check"
+        and row.phase in {"guide", "choose", "active"}
+        and row.status != State.BLOCKED
+        and row.failure != "login_uncertain"
+    ):
+        clear_stations(row)
+        row.phase = "checking"
+        row.failure = ""
+    elif action == "retry":
+        if previous != row.host and row.failure == "unavailable":
+            row.pace["login"].pop("until", None)
+            row.next_attempt = None
+            row.failure = ""
+            row.refusal = ""
+        else:
+            _recheck(row, member.tenant_id)
+    elif action == "choose" and row.phase == "choose":
+        _choose(row, member, choices or {}, now)
+    else:
+        raise DomainError(ErrorCode.INVALID_REQUEST)
 
 
 @transaction.atomic
@@ -257,6 +322,7 @@ def change(
     account: int | None = None,
     revision: int | None = None,
     choices: dict[str, int] | None = None,
+    station: str | None = None,
     step: int | None = None,
     deadline: date | None = None,
     host: str | None = None,
@@ -272,21 +338,29 @@ def change(
         raise DomainError(ErrorCode.INVALID_REQUEST)
     pk = row.pk
     if action == "remove":
-        _remove(row, tenant)
+        _remove(row, member)
         return pk
-    if row.status == State.RUNNING or (row.workspace_id != tenant and action != "retry"):
-        raise DomainError(ErrorCode.INVALID_REQUEST)
     now = timezone.now()
-    if (row.workspace_id != tenant and (deadline or host)) or (
-        host and action not in {"guide", "retry"}
-    ):
-        raise DomainError(ErrorCode.INVALID_REQUEST)
-    _options(row, deadline, host, now)
+    previous = row.host
+    _options(row, tenant, action, deadline, host, now)
     row.revision += 1
     if action == "guide" and row.phase == "guide" and step:
         row.step = step
     elif action == "extend" and deadline:
         pass
+    elif action == "unlink":
+        grant = _granted(tenant).filter(account=row, external_id=station, missing=True)
+        if not grant.exists():
+            raise DomainError(ErrorCode.INVALID_REQUEST)
+        revoke_grants(grant, user_id=member.user_id)
+        return pk
+    elif (
+        action == "cancel"
+        and row.phase in {"checking", "choose"}
+        and _granted(tenant).filter(account=row).exists()
+    ):
+        clear_stations(row)
+        row.phase = "active"
     elif (
         action == "replace"
         and row.accepted_at
@@ -295,21 +369,10 @@ def change(
         if not row.candidate:
             row.candidate = _secret()
     else:
-        if (
-            action == "check"
-            and row.phase in {"guide", "choose", "active"}
-            and row.status != State.BLOCKED
-        ):
-            clear_stations(row)
-            row.phase = "checking"
-        elif action == "retry":
-            _recheck(row, tenant)
-        elif action == "choose" and row.phase == "choose":
-            _choose(row, member, choices or {}, now)
-        else:
-            raise DomainError(ErrorCode.INVALID_REQUEST)
-        row.due_at = now
-        row.dispatched_at = None
-        row.status = State.READY
+        _schedule(row, member, action, previous, choices, now)
+        if row.status != State.RUNNING:
+            row.due_at = now
+            row.dispatched_at = None
+            row.status = State.READY
     row.save()
     return pk

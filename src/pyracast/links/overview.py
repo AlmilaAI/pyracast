@@ -37,7 +37,7 @@ def record_poll(task: Task, now: datetime) -> None:
         elif not _silent(grant) and (
             not grant.missed_since
             or not grant.last_poll_at
-            or now - grant.last_poll_at > timedelta(minutes=30)
+            or now - grant.last_poll_at > timedelta(minutes=20)
         ):
             grant.missed_since = now
         grant.last_poll_at = now

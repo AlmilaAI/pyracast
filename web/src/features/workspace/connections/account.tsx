@@ -8,6 +8,8 @@ import { LinkLine } from "@/ui/plant-link";
 import { Notice } from "@/ui/ui";
 import {
     Guide,
+    canRetry,
+    remedy,
     field,
     Choose,
     Repair,
@@ -23,12 +25,15 @@ function plantCount(account: Account) {
 function Status({ account }: { account: Account }) {
     const t = useTranslations("Connections");
     const { plants } = account;
+    const lost = plants.find((p) => p.link.state === "lost");
+    if (lost) return <LinkLine link={lost.link} />;
+    const denied = new Set(
+        plants.filter((p) => p.link.state === "denied").map((p) => p.plant),
+    ).size;
+    if (denied) return t("deniedCount", { count: denied });
+    if (account.failure) return t(remedy(account));
     if (account.phase !== "active" && !plants.length) return t("resume");
     const silent = plants.filter((p) => p.link.state === "silent").length;
-    const problem = plants.find((p) =>
-        ["lost", "denied"].includes(p.link.state),
-    );
-    if (problem) return <LinkLine link={problem.link} />;
     if (silent) return t("silentCount", { count: silent });
     const oldest = plants.toSorted((a, b) =>
         (a.link.last ?? "").localeCompare(b.link.last ?? ""),
@@ -68,11 +73,17 @@ export function Accounts({
                 >
                     <strong>
                         FusionSolar
-                        {accounts.length > 1 && ` · ${account.username}`}
+                        {accounts.length > 1 &&
+                            account.username &&
+                            ` · ${account.username}`}
                     </strong>
                     <span>{t("plants", { count: plantCount(account) })}</span>
                     <Status account={account} />
-                    {account.failure && <strong>{t("reconnect")}</strong>}
+                    {canRetry(account) && (
+                        <strong>
+                            {t(account.plants.length ? "reconnect" : "retry")}
+                        </strong>
+                    )}
                     <span className="capacity-chevron" aria-hidden="true" />
                 </AppLink>
             ))}
@@ -128,7 +139,7 @@ function Manage({ account, act, tenant }: Task & { tenant: number }) {
         <>
             <section className="panel">
                 <div className="link-bar">
-                    <Status account={account} />
+                    {!account.failure && <Status account={account} />}
                     {account.deadline && (
                         <span>
                             {t("ends", {
@@ -138,22 +149,24 @@ function Manage({ account, act, tenant }: Task & { tenant: number }) {
                     )}
                     <span>{t("plants", { count: plantCount(account) })}</span>
                 </div>
-                {account.owned && !account.failure && (
-                    <div className="button-group">
-                        <button
-                            className="button secondary"
-                            onClick={() => act({ action: "check" })}
-                        >
-                            {t("choose")}
-                        </button>
-                        <button
-                            className="button secondary"
-                            onClick={() => setExtend(!extend)}
-                        >
-                            {t("extend")}
-                        </button>
-                    </div>
-                )}
+                {account.owned &&
+                    (!account.failure ||
+                        account.failure === "listing_failed") && (
+                        <div className="button-group">
+                            <button
+                                className="button secondary"
+                                onClick={() => act({ action: "check" })}
+                            >
+                                {t("choose")}
+                            </button>
+                            <button
+                                className="button secondary"
+                                onClick={() => setExtend(!extend)}
+                            >
+                                {t("extend")}
+                            </button>
+                        </div>
+                    )}
                 {extend && (
                     <form
                         onSubmit={(e) => {
@@ -188,6 +201,17 @@ function Manage({ account, act, tenant }: Task & { tenant: number }) {
                             {p.name}
                         </AppLink>
                         <span className="fine">{p.station}</span>
+                        {p.missing && <span>{t("missing")}</span>}
+                        {p.missing && account.owned && (
+                            <button
+                                className="text-button"
+                                onClick={() =>
+                                    act({ action: "unlink", station: p.code })
+                                }
+                            >
+                                {t("unlink")}
+                            </button>
+                        )}
                         <LinkLine link={p.link} />
                     </div>
                 ))}
@@ -231,6 +255,14 @@ export function Details({
                         )}
                     </Notice>
                 )}
+            {account.phase === "checking" && account.plants.length > 0 && (
+                <button
+                    className="button secondary"
+                    onClick={() => act({ action: "cancel" })}
+                >
+                    {t("cancel")}
+                </button>
+            )}
             {account.phase === "active" && (
                 <Manage {...props} tenant={tenant} />
             )}

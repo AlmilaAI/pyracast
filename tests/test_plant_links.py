@@ -133,7 +133,7 @@ def test_poll_time_movement_and_late_hour(
     assert not Device.objects.filter(fresh=True).exists()
     sim.stuck = False
     tick(monkeypatch, account, sim, NOON + timedelta(hours=1))
-    assert not Device.objects.filter(fresh=True).exists()
+    assert Device.objects.filter(fresh=True).count() == 4
     tick(monkeypatch, account, sim, NOON + timedelta(minutes=75))
     assert Device.objects.filter(fresh=True).count() == 4
     assert list(latest.values_list("mwh", flat=True)) == [None, Decimal("0.4781")]
@@ -609,7 +609,7 @@ def test_empty_inventory_then_swap_move_and_late_serial(
     assert Device.objects.get(serial="new").replaces == first
 
 
-def test_no_meter_no_export_and_no_overnight_freshness(
+def test_no_meter_no_export_and_changed_data_after_a_gap(
     monkeypatch: pytest.MonkeyPatch, account: SourceAccount
 ) -> None:
     from pyracast.links import simulator
@@ -621,7 +621,7 @@ def test_no_meter_no_export_and_no_overnight_freshness(
     tick(monkeypatch, account, sim, NOON)
     assert not LinkedHour.objects.filter(basis="export", mwh__isnull=False).exists()
     tick(monkeypatch, account, sim, NOON + timedelta(minutes=25))
-    assert not Device.objects.filter(fresh=True).exists()
+    assert Device.objects.filter(fresh=True).count() == 4
 
 
 @pytest.mark.parametrize(("stations", "limit"), [(1, 25), (50, 25), (101, 26), (500, 29)])
@@ -1107,3 +1107,67 @@ def test_night_repair_reserves_yesterday_for_101_stations(account: SourceAccount
             account.pace["hourly"]["used"] = used + 1
         assert len(seen) == 101
         assert not plan(account, grants, [], night, adapter)
+
+
+def test_link_storage_contract(account: SourceAccount, monkeypatch: pytest.MonkeyPatch) -> None:
+    from pyracast.links.storage import _arrays
+
+    tick(monkeypatch, account, Simulator(), NOON)
+    device = Device.objects.first()
+    assert device
+    key = (device.pk, NOON.date(), "total_kwh")
+    _arrays({key: {1: 1_000_000_003.0}}, 15, {"total_kwh": "kWh"}, NOON)
+    assert (
+        DeviceDay.objects.get(device=device, quantity="total_kwh", step=15).values[1]
+        == 1_000_000_003
+    )
+    for field, value in (
+        ("sign", 0),
+        ("scale", 0),
+        ("scale", float("inf")),
+        ("rated_kw", float("nan")),
+    ):
+        with pytest.raises(IntegrityError):
+            Device.objects.filter(pk=device.pk).update(**{field: value})
+    hour = LinkedHour.objects.first()
+    assert hour
+    hour.pk = None
+    hour.revision += 10
+    for column, invalid in (
+        ("minutes", 5),
+        ("basis", "bad"),
+        ("quality", "bad"),
+        ("stated_kwh", -1),
+    ):
+        previous = getattr(hour, column)
+        setattr(hour, column, invalid)
+        with pytest.raises(IntegrityError):
+            hour.save(force_insert=True)
+        setattr(hour, column, previous)
+    hour.quality = "complete"
+    hour.mwh = None
+    with pytest.raises(IntegrityError):
+        hour.save(force_insert=True)
+    with pytest.raises(IntegrityError):
+        DeviceDay.objects.update(step=3)
+    with pytest.raises(IntegrityError):
+        DeviceDay.objects.update(values=[1.0])
+
+
+def test_units_never_mix(account: SourceAccount, monkeypatch: pytest.MonkeyPatch) -> None:
+    from pyracast.links.contract import RefusalError
+    from pyracast.links.storage import _arrays
+
+    tick(monkeypatch, account, Simulator(), NOON)
+    day = DeviceDay.objects.filter(quantity="power_kw").first()
+    assert day
+    with pytest.raises(RefusalError):
+        _arrays(
+            {(day.device_id, day.day, day.quantity): {1: 1.0}}, day.step, {"power_kw": "W"}, NOON
+        )
+
+
+def test_grant_tenant_guard(account: SourceAccount) -> None:
+    a, b = SourceGrant.objects.order_by("pk")
+    with pytest.raises(IntegrityError):
+        SourceGrant.objects.filter(pk=a.pk).update(granted_by=b.granted_by)

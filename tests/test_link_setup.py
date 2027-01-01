@@ -307,6 +307,9 @@ def test_worker_disappears_during_setup(
         assert not recovered.get("code")
         assert recovered["failure"] == "login_uncertain"
         assert send(client, firm, "retry", recovered).status_code == 400
+        monkeypatch.setattr(timezone, "now", lambda: NOW + timedelta(minutes=40))
+        collect(row["id"], transport=httpx.MockTransport(sim))
+        assert details(client, firm, row["id"])["phase"] == "choose"
     else:
         assert not recovered.get("code")
         assert len(recovered["stations"]) == 3
@@ -400,6 +403,10 @@ def test_daylight_silence_and_lost_login_recovery(
     assert send(client, firm, "replace", lost).status_code == 200
     repair = details(client, firm, pk)
     assert repair["code"] != row["code"]
+    assert send(client, firm, "replace", repair).status_code == 200
+    again = details(client, firm, pk)
+    assert again["code"] == repair["code"]
+    repair = again
     assert send(client, firm, "retry", repair).status_code == 200
     assert state() == "lost"
     sim.refuse = {"getDevRealKpi": 407}
@@ -407,3 +414,364 @@ def test_daylight_silence_and_lost_login_recovery(
     assert state() == "waiting"
     assert "code" not in details(client, firm, pk)
     assert SourceGrant.objects.count() == 1
+
+
+@pytest.fixture
+def linked(firm: System, settings: Any) -> tuple[Client, Simulator, int]:
+    settings.PYRACAST_PLANT_LINKS = True
+    client = admin(firm.member)
+    row = start(client, firm)
+    pk = row["id"]
+    sim = Simulator(setup=True)
+    send(client, firm, "check", row)
+    collect(pk, transport=httpx.MockTransport(sim))
+    choose = details(client, firm, pk)
+    assert (
+        send(
+            client,
+            firm,
+            "choose",
+            choose,
+            choices=[{"code": "NE=1", "plant": Plant.objects.get().pk}],
+        ).status_code
+        == 200
+    )
+    return client, sim, pk
+
+
+@override_settings(PYRACAST_PLANT_LINKS=True)
+def test_operator_login_is_private(firm: System) -> None:
+    account = connect(
+        "fusionsolar",
+        "eu5.fusionsolar.huawei.com",
+        "operator",
+        "simulation",
+        [("NE=1", Plant.objects.get().pk, firm.member.pk)],
+    )
+    client = admin(firm.member)
+    collect(account.pk, transport=httpx.MockTransport(Simulator(refuse={"login": 20400})))
+    row = details(client, firm, account.pk)
+    assert not {"host", "username", "code"}.intersection(row)
+    assert send(client, firm, "retry", row).status_code == 400
+
+
+@pytest.mark.parametrize("code", [401, 407, 20618, 99999])
+def test_listing_does_not_block_live(
+    firm: System, linked: tuple[Client, Simulator, int], code: int
+) -> None:
+    client, sim, pk = linked
+    sim.refuse = {"stations": code, "getStationList": code}
+    send(client, firm, "check", details(client, firm, pk))
+    collect(pk, transport=httpx.MockTransport(sim))
+    row = details(client, firm, pk)
+    assert row["phase"] == "active"
+    assert send(client, firm, "check", row).status_code == 200
+    collect(pk, transport=httpx.MockTransport(sim))
+    assert send(client, firm, "cancel", details(client, firm, pk)).status_code == 200
+    assert any(op == "getDevRealKpi" for _, op, _ in sim.calls)
+
+
+def test_cancel_selection(firm: System, linked: tuple[Client, Simulator, int]) -> None:
+    client, sim, pk = linked
+    send(client, firm, "check", details(client, firm, pk))
+    collect(pk, transport=httpx.MockTransport(sim))
+    assert send(client, firm, "cancel", details(client, firm, pk)).status_code == 200
+    assert not SourceAccount.objects.get().discovery
+    assert details(client, firm, pk)["phase"] == "active"
+
+
+def test_slow_reads(
+    firm: System, linked: tuple[Client, Simulator, int], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    client, sim, pk = linked
+    collect(pk, transport=httpx.MockTransport(sim))
+    monkeypatch.setattr(timezone, "now", lambda: NOW + timedelta(minutes=26))
+    collect(pk, transport=httpx.MockTransport(sim))
+    assert details(client, firm, pk)["plants"][0]["link"]["state"] == "latest"
+
+
+@override_settings(PYRACAST_PLANT_LINKS=True)
+def test_first_setup_alarm(firm: System) -> None:
+    from pyracast.orchestration.delivery_health import link_issues
+
+    client = admin(firm.member)
+    row = start(client, firm)
+    send(client, firm, "check", row)
+    collect(row["id"], transport=httpx.MockTransport(Simulator(refuse={"login": 99999})))
+    assert link_issues(NOW) == (row["id"],)
+    send(client, firm, "remove", details(client, firm, row["id"]))
+    assert not link_issues(NOW)
+
+
+def test_confirm_during_collection(firm: System, linked: tuple[Client, Simulator, int]) -> None:
+    client, sim, pk = linked
+    send(client, firm, "check", details(client, firm, pk))
+
+    def confirm(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/getDevList"):
+            lease = SourceAccount.objects.get().lease_token
+            assert lease
+            assert send(client, firm, "retry", details(client, firm, pk)).status_code == 400
+            row = details(client, firm, pk)
+            assert (
+                send(
+                    client,
+                    firm,
+                    "choose",
+                    row,
+                    choices=[{"code": "NE=1", "plant": Plant.objects.get().pk}],
+                ).status_code
+                == 200
+            )
+            assert SourceAccount.objects.get().lease_token == lease
+        return sim(request)
+
+    collect(pk, transport=httpx.MockTransport(confirm))
+    assert details(client, firm, pk)["phase"] == "active"
+
+
+def test_trashed_connection(firm: System, linked: tuple[Client, Simulator, int]) -> None:
+    from pyracast.trash import trash_region
+
+    client, _, pk = linked
+    trash_region(Member(firm.member), firm.tenant.pk, firm.region.pk)
+    row = details(client, firm, pk)
+    assert not row["plants"]
+    send(client, firm, "remove", row)
+    assert SourceGrant.objects.get().revoked_at
+
+
+@override_settings(PYRACAST_PLANT_LINKS=True)
+def test_fix_address(firm: System) -> None:
+    client = admin(firm.member)
+    row = start(client, firm)
+    send(client, firm, "check", row)
+    pk = row["id"]
+    collect(pk, transport=httpx.MockTransport(Simulator(refuse={"login": 503})))
+    failed = details(client, firm, pk)
+    assert failed["next_attempt"]
+    assert send(client, firm, "retry", failed, host="sg5.fusionsolar.huawei.com").status_code == 200
+    collect(pk, transport=httpx.MockTransport(Simulator(setup=True)))
+    assert details(client, firm, pk)["phase"] == "choose"
+
+
+def test_missing_station_survives_choice(
+    firm: System, linked: tuple[Client, Simulator, int]
+) -> None:
+    client, sim, pk = linked
+    sim.sites = ("NE=2",)
+    send(client, firm, "check", details(client, firm, pk))
+    collect(pk, transport=httpx.MockTransport(sim))
+    row = details(client, firm, pk)
+    assert (
+        send(
+            client, firm, "choose", row, choices=[{"code": "NE=2", "plant": Plant.objects.get().pk}]
+        ).status_code
+        == 200
+    )
+    assert SourceGrant.objects.filter(revoked_at=None).count() == 2
+    updated = details(client, firm, pk)
+    assert [p["code"] for p in updated["plants"] if p["missing"]] == ["NE=1"]
+    assert send(client, firm, "unlink", updated, station="NE=1").status_code == 200
+    assert SourceGrant.objects.get(revoked_at=None).external_id == "NE=2"
+
+
+def test_live_permission_repair(
+    firm: System, linked: tuple[Client, Simulator, int], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    client, sim, pk = linked
+    at = NOW
+    monkeypatch.setattr(timezone, "now", lambda: at)
+    for minute in (0, 15, 30, 45):
+        at = NOW + timedelta(minutes=minute)
+        if minute == 30:
+            sim.refuse = {"getDevRealKpi": 20056}
+        if minute == 45:
+            row = details(client, firm, pk)
+            assert row["plants"][0]["link"]["state"] == "denied"
+            send(client, firm, "retry", row)
+            sim.refuse = {}
+        collect(pk, transport=httpx.MockTransport(sim))
+    assert details(client, firm, pk)["plants"][0]["link"]["last"] is None
+
+
+def test_permission_audit(firm: System, linked: tuple[Client, Simulator, int]) -> None:
+    client, _, pk = linked
+    send(client, firm, "remove", details(client, firm, pk))
+    Membership.objects.filter(user=firm.member).delete()
+    grant = SourceGrant.objects.get()
+    assert grant.granted_by_id is None
+    assert grant.granted_user_id == grant.revoked_user_id == firm.member.pk
+
+
+@override_settings(PYRACAST_PLANT_LINKS=True)
+def test_draft_constraints(firm: System) -> None:
+    from django.db import IntegrityError
+
+    row = start(admin(firm.member), firm)
+    with pytest.raises(IntegrityError):
+        SourceAccount.objects.filter(pk=row["id"]).update(phase="invalid")
+    with pytest.raises(IntegrityError):
+        SourceAccount.objects.create(
+            workspace=firm.tenant,
+            maker="fusionsolar",
+            host="h",
+            username="u",
+            secret=b"x",
+            phase="guide",
+        )
+
+
+@override_settings(PYRACAST_PLANT_LINKS=True)
+def test_match_capacity() -> None:
+    firm = make_system(approved=True)
+    create_plant(
+        Member(firm.member),
+        firm.tenant.pk,
+        firm.region.pk,
+        PlantParameters(name="NE=1", production_start=established_start()),
+        Values(1.6, 2.01),
+    )
+    assert admin(firm.member).get(url(firm)).json()["plants"][0]["capacity_kwp"] == 2010
+
+
+@override_settings(PYRACAST_PLANT_LINKS=True)
+def test_two_lost_logins_stop_at_the_operator(
+    firm: System, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from pyracast.orchestration.delivery_health import link_issues
+
+    client = admin(firm.member)
+    row = start(client, firm)
+    pk = row["id"]
+    send(client, firm, "check", row)
+    calls = 0
+
+    def interrupted(request: httpx.Request) -> httpx.Response:
+        nonlocal calls
+        calls += 1
+        raise InterruptedError
+
+    transport = httpx.MockTransport(interrupted)
+    at = NOW
+    monkeypatch.setattr(timezone, "now", lambda: at)
+    for minutes in (0, 40):
+        at = NOW + timedelta(minutes=minutes)
+        with pytest.raises(InterruptedError):
+            collect(pk, transport=transport)
+        at += timedelta(minutes=10)
+        collect(pk, transport=transport)
+    assert calls == 2
+    assert details(client, firm, pk)["failure"] == "login_abandoned"
+    assert link_issues(at) == (pk,)
+
+
+@override_settings(PYRACAST_PLANT_LINKS=True)
+@pytest.mark.parametrize("code", [407, 99999])
+def test_first_listing_refused(firm: System, monkeypatch: pytest.MonkeyPatch, code: int) -> None:
+    from pyracast.orchestration.delivery_health import link_issues
+
+    client = admin(firm.member)
+    row = start(client, firm)
+    pk = row["id"]
+    send(client, firm, "check", row)
+    sim = Simulator(setup=True, refuse={"stations": code, "getStationList": code})
+    collect(pk, transport=httpx.MockTransport(sim))
+    failed = details(client, firm, pk)
+    assert failed["failure"]
+    sim.refuse = {}
+    if code == 407:
+        assert failed["next_attempt"]
+        monkeypatch.setattr(timezone, "now", lambda: NOW + timedelta(seconds=31))
+        collect(pk, transport=httpx.MockTransport(sim))
+        assert not details(client, firm, pk)["stations"]
+        monkeypatch.setattr(timezone, "now", lambda: NOW + timedelta(minutes=15))
+    else:
+        assert link_issues(NOW) == (pk,)
+        assert send(client, firm, "retry", failed).status_code == 200
+        assert not details(client, firm, pk)["failure"]
+    collect(pk, transport=httpx.MockTransport(sim))
+    assert details(client, firm, pk)["phase"] == "choose"
+
+
+def test_cancel_while_listing(firm: System, linked: tuple[Client, Simulator, int]) -> None:
+    client, sim, pk = linked
+    send(client, firm, "check", details(client, firm, pk))
+
+    def cancel(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/stations"):
+            assert send(client, firm, "cancel", details(client, firm, pk)).status_code == 200
+        return sim(request)
+
+    collect(pk, transport=httpx.MockTransport(cancel))
+    assert details(client, firm, pk)["phase"] == "active"
+    assert not SourceAccount.objects.get().discovery
+
+
+def test_change_requires_matching_action_and_fields(
+    firm: System, linked: tuple[Client, Simulator, int]
+) -> None:
+    client, _, pk = linked
+    row = details(client, firm, pk)
+    assert send(client, firm, "check").status_code == 400
+    assert send(client, firm, "check", row, host=row["host"]).status_code == 400
+    assert send(client, firm, "retry", row, host="invalid").status_code == 400
+    assert send(client, firm, "extend", row, deadline=NOW.date()).status_code == 400
+    assert send(client, firm, "unlink", row, station="NE=1").status_code == 400
+    assert send(client, firm, "cancel", row).status_code == 400
+    assert (
+        send(client, firm, "choose", row, choices=[{"code": "NE=1", "plant": 1}] * 2).status_code
+        == 400
+    )
+    day = (NOW + timedelta(days=2)).date().isoformat()
+    assert send(client, firm, "extend", row, deadline=day).status_code == 200
+    assert details(client, firm, pk)["deadline"] == day
+    other = make_system(approved=True, label="other")
+    shared = connect(
+        "fusionsolar",
+        row["host"],
+        row["username"],
+        "simulation",
+        [("NE=2", plants(other).pk, other.member.pk)],
+    )
+    assert not shared.workspace_id
+    shared_row = details(client, firm, pk)
+    assert not shared_row.get("username")
+    assert send(client, firm, "extend", shared_row, deadline=day).status_code == 400
+
+
+def test_delay_uses_daylight_and_recorded_stops(
+    firm: System, linked: tuple[Client, Simulator, int], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from pyracast.incidents.models import IncidentKind, OutageEffect
+    from pyracast.incidents.operations import create_incident
+
+    client, _, pk = linked
+    plant = Plant.objects.get()
+    connect(
+        "fusionsolar",
+        "eu5.fusionsolar.huawei.com",
+        "second",
+        "simulation",
+        [("NE=2", plant.pk, firm.member.pk)],
+    )
+    SourceGrant.objects.update(granted_at=NOW - timedelta(hours=3))
+    sites = url(firm).replace("links/", "sites/")
+    assert client.get(sites).json()["results"][0]["link"]["state"] == "delayed"
+    create_incident(
+        Member(firm.member),
+        firm.tenant.pk,
+        firm.region.pk,
+        plant.pk,
+        kind=IncidentKind.MAINTENANCE,
+        title="Maintenance",
+        notes="",
+        starts_at=NOW - timedelta(hours=1),
+        ends_at=NOW + timedelta(hours=1),
+        effect=OutageEffect.PLANT_STOPPED,
+        stations_out=[],
+        available_dc_mw=None,
+    )
+    assert details(client, firm, pk)["plants"][0]["link"]["state"] == "waiting"
+    monkeypatch.setattr(timezone, "now", lambda: NOW - timedelta(days=10))
+    assert not client.get(url(firm)).json()["plants"]

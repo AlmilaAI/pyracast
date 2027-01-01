@@ -18,18 +18,29 @@ class State(models.TextChoices):
     BLOCKED = "blocked"
 
 
+class Phase(models.TextChoices):
+    GUIDE = "guide"
+    CHECKING = "checking"
+    CHOOSE = "choose"
+    ACTIVE = "active"
+    RECONNECT = "reconnect"
+
+
 class SourceAccount(models.Model):
     workspace = models.ForeignKey("accounts.Tenant", on_delete=models.CASCADE, null=True)
-    phase = models.CharField(max_length=16, default="active")
-    revision = models.PositiveIntegerField(default=1)
-    step = models.PositiveSmallIntegerField(default=1)
+    phase = models.CharField(
+        max_length=16, choices=Phase, default=Phase.ACTIVE, db_default="active"
+    )
+    revision = models.PositiveIntegerField(default=1, db_default=1)
+    step = models.PositiveSmallIntegerField(default=1, db_default=1)
     deadline = models.DateField(null=True)
+    next_attempt = models.DateTimeField(null=True)
     accepted_at = models.DateTimeField(null=True)
-    failure = models.CharField(max_length=32, blank=True)
+    failure = models.CharField(max_length=32, blank=True, db_default="")
     lost_at = models.DateTimeField(null=True)
-    discovery = models.BinaryField(default=bytes)
+    discovery = models.BinaryField(default=bytes, db_default=b"")
     discard_at = models.DateTimeField(null=True, db_index=True)
-    page = models.PositiveIntegerField(default=1)
+    page = models.PositiveIntegerField(default=1, db_default=1)
     maker = models.CharField(max_length=40)
     host = models.CharField(max_length=128)
     username = models.CharField(max_length=128)
@@ -55,6 +66,10 @@ class SourceAccount(models.Model):
             ),
             lease_check([State.RUNNING]),
             choices_check("status", State),
+            choices_check("phase", Phase),
+            models.UniqueConstraint(
+                fields=["workspace"], condition=Q(accepted_at=None), name="sourceaccount_draft_uniq"
+            ),
         )
 
 
@@ -62,13 +77,16 @@ class SourceGrant(models.Model):
     account = models.ForeignKey(SourceAccount, on_delete=models.PROTECT)
     external_id = models.CharField(max_length=128)
     plant = models.ForeignKey("plants.Plant", on_delete=models.PROTECT)
-    station_name = models.CharField(max_length=256, blank=True)
+    station_name = models.CharField(max_length=256, blank=True, db_default="")
     last_data_at = models.DateTimeField(null=True)
     missed_since = models.DateTimeField(null=True)
     last_poll_at = models.DateTimeField(null=True)
     denied_at = models.DateTimeField(null=True)
     repaired_at = models.DateTimeField(null=True)
     granted_by = models.ForeignKey("accounts.Membership", on_delete=models.SET_NULL, null=True)
+    granted_user_id = models.BigIntegerField(null=True)
+    revoked_user_id = models.BigIntegerField(null=True)
+    missing = models.BooleanField(default=False, db_default=False)
     granted_at = models.DateTimeField(default=timezone.now)
     revoked_at = models.DateTimeField(null=True)
     refusal = models.CharField(max_length=32, blank=True)
@@ -116,6 +134,13 @@ class Device(models.Model):
 
     class Meta:
         constraints = (
+            models.CheckConstraint(condition=Q(sign__in=[-1, 1]), name="device_sign_chk"),
+            models.CheckConstraint(
+                condition=Q(scale__gt=0, scale__lt=float("inf")), name="device_scale_chk"
+            ),
+            models.CheckConstraint(
+                condition=Q(rated_kw__gte=0, rated_kw__lt=float("inf")), name="device_rating_chk"
+            ),
             models.UniqueConstraint(
                 fields=["grant", "serial"], condition=Q(retired_at=None), name="device_serial_uniq"
             ),
@@ -144,12 +169,16 @@ class DeviceDay(models.Model):
     unit = models.CharField(max_length=32)
     day = models.DateField()
     step = models.PositiveSmallIntegerField()
-    values = ArrayField(RealField(null=True))
+    values = ArrayField(models.FloatField(null=True))
     arrived_at = models.DateTimeField()
     revision = models.PositiveIntegerField(default=1)
 
     class Meta:
         constraints = (
+            models.CheckConstraint(
+                condition=Q(step=5, values__len=288) | Q(step=15, values__len=96),
+                name="deviceday_slots_chk",
+            ),
             models.UniqueConstraint(
                 fields=["device", "day", "step", "quantity"], name="deviceday_slot_uniq"
             ),
@@ -176,6 +205,12 @@ class LinkedHour(models.Model):
             models.UniqueConstraint(
                 fields=["grant", "basis", "start", "minutes", "revision"],
                 name="linkedhour_revision_uniq",
+            ),
+            models.CheckConstraint(
+                condition=Q(minutes__in=[15, 60], basis__in=["export", "inverter"])
+                & (Q(quality="complete", mwh__isnull=False) | Q(quality="incomplete", mwh=None))
+                & Q(stated_kwh__gte=0),
+                name="linkedhour_reading_chk",
             ),
             models.CheckConstraint(
                 condition=Q(mwh=None)

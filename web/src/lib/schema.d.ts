@@ -2849,6 +2849,7 @@ export interface components {
             name: string;
             code: string;
             station: string;
+            missing: boolean;
             link: components["schemas"]["LinkOutput"];
         };
         /**
@@ -3382,7 +3383,7 @@ export interface components {
         LimitKindEnum: "export_limit" | "inverter_capacity";
         LinkAccountOutput: {
             id: number;
-            username: string;
+            username?: string;
             code?: string;
             phase: components["schemas"]["PhaseEnum"];
             revision: number;
@@ -3391,7 +3392,9 @@ export interface components {
             deadline: string | null;
             failure: string;
             owned: boolean;
-            host: string;
+            host?: string;
+            /** Format: date-time */
+            next_attempt: string | null;
             plants: components["schemas"]["GrantedPlantOutput"][];
             stations: components["schemas"]["StationOutput"][];
         };
@@ -3400,6 +3403,7 @@ export interface components {
             account?: number;
             action: components["schemas"]["LinkActionActionEnum"];
             revision?: number;
+            station?: string;
             choices?: components["schemas"]["MatchedStation"][];
             step?: number;
             /** Format: date */
@@ -3415,6 +3419,8 @@ export interface components {
          *     * `retry` - retry
          *     * `replace` - replace
          *     * `remove` - remove
+         *     * `unlink` - unlink
+         *     * `cancel` - cancel
          * @enum {string}
          */
         LinkActionActionEnum:
@@ -3425,7 +3431,9 @@ export interface components {
             | "extend"
             | "retry"
             | "replace"
-            | "remove";
+            | "remove"
+            | "unlink"
+            | "cancel";
         LinkChanged: {
             id: number;
         };

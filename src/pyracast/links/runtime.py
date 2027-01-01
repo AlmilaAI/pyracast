@@ -24,7 +24,7 @@ from pyracast.background.deadlines import (
 from pyracast.encryption import secret_cipher
 from pyracast.links.accounts import active_grants
 from pyracast.links.contract import Reader, RefusalError, reader
-from pyracast.links.discovery import append_page, expire_stations
+from pyracast.links.discovery import append_page, clear_stations, expire_stations, stations
 from pyracast.links.models import Device, SourceAccount, SourceGrant, State
 from pyracast.links.overview import record_poll
 from pyracast.links.schedule import DAY, ZONE, Task, budget, plan, route
@@ -77,7 +77,14 @@ def _claim(pk: int) -> UUID | None:
     if account is None:
         return None
     if account.refusal == "login_pending":
-        _block(account, "login_uncertain")
+        if account.failure == "login_uncertain":
+            _block(account, "login_abandoned")
+        else:
+            lease.release(account)
+            account.status = State.READY
+            account.failure = account.refusal = "login_uncertain"
+            account.next_attempt = account.due_at = now + timedelta(minutes=30)
+            account.dispatched_at = None
         account.save()
         return None
     token = lease.take(account, State.RUNNING, now, ACTORS[ACTOR].lease)
@@ -87,6 +94,7 @@ def _claim(pk: int) -> UUID | None:
 
 
 def _block(account: SourceAccount, reason: str) -> None:
+    account.next_attempt = None
     account.failure = reason
     if reason in BLOCK:
         account.lost_at = account.lost_at or timezone.now()
@@ -128,7 +136,8 @@ def _login_failed(account: SourceAccount, reason: str, now: datetime) -> None:
     login = account.pace["login"]
     if reason in {"busy", "throttle", "unavailable", "daily_cap"}:
         delay = min(86400, max(1800, 2 * login.get("delay", 0)))
-        login.update(delay=delay, until=now.timestamp() + delay)
+        account.next_attempt = now + timedelta(seconds=delay)
+        login.update(delay=delay, until=account.next_attempt.timestamp())
         account.refusal = reason
     elif account.candidate and not account.workspace_id:
         account.candidate = b""
@@ -160,10 +169,20 @@ def _isolate(task: Task) -> None:
 def _failure(account: SourceAccount, task: Task, reason: str, now: datetime) -> None:
     if account.refusal == "login_pending":
         _login_failed(account, reason, now)
+    elif (
+        task.endpoint == "stations"
+        and SourceGrant.objects.filter(account=account, revoked_at=None).exists()
+    ):
+        clear_stations(account)
+        account.phase = "active"
+        account.failure = "listing_failed"
+        account.revision += 1
+        _pace(account, task, reason, now)
     elif task.endpoint == "stations" and reason not in BLOCK | {"expired"}:
         account.failure = reason
         if reason in {"busy", "throttle", "unavailable", "daily_cap"}:
             _pace(account, task, reason, now)
+            account.next_attempt = datetime.fromtimestamp(account.pace["stations"]["until"], UTC)
         else:
             _block(account, reason)
     elif reason == "owner_disabled" and task.grants:
@@ -302,6 +321,7 @@ def _login(account: SourceAccount, token: UUID, task: Task, adapter: Reader) -> 
             account.secret = cipher.encrypt(result.renewed.encode())
         account.session = secret_cipher(b"link-session").encrypt(result.token.encode())
         account.accepted_at = timezone.now()
+        account.next_attempt = None
         account.failure = ""
         if account.lost_at:
             _grants(account.pk).update(
@@ -365,7 +385,10 @@ def _turn(pk: int, token: UUID, client: httpx.Client, deadline: datetime) -> boo
         limit = adapter.allowance("stations", 0, {})
         state = budget(account.pace.get("stations", {}), now, "stations", limit)
         if state["used"] >= state["limit"] or state.get("until", 0) > now.timestamp():
-            return False
+            if not grants:
+                return False
+            listing = False
+    if listing:
         task = Task("stations" if auth else "login", (), now, str(account.workspace_id))
     elif account.candidate or account.phase == "reconnect":
         task = Task("login", tuple(grants), now, "")
@@ -389,7 +412,14 @@ def _turn(pk: int, token: UUID, client: httpx.Client, deadline: datetime) -> boo
             with transaction.atomic():
                 current = _owner(pk, token)
                 _scope(current, task, lock=True)
-                append_page(current, account.page, answer, timezone.now())
+                arrived = timezone.now()
+                append_page(current, account.page, answer, arrived)
+                current.next_attempt = None
+                if current.phase == "choose":
+                    found = stations(current, arrived)
+                    active = SourceGrant.objects.filter(account=current, revoked_at=None)
+                    active.filter(external_id__in=found, missing=True).update(missing=False)
+                    active.exclude(external_id__in=found).filter(missing=False).update(missing=True)
                 current.save()
         else:
             _commit(pk, token, task, _read(adapter, task), adapter)
@@ -400,7 +430,7 @@ def _turn(pk: int, token: UUID, client: httpx.Client, deadline: datetime) -> boo
             _failure(account, task, error.reason, timezone.now())
             account.save()
             return (
-                not listing
+                (not listing or account.phase == "active")
                 and account.status == State.RUNNING
                 and account.refusal
                 not in {

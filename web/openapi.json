@@ -14237,11 +14237,22 @@
                     "station": {
                         "type": "string"
                     },
+                    "missing": {
+                        "type": "boolean"
+                    },
                     "link": {
                         "$ref": "#/components/schemas/LinkOutput"
                     }
                 },
-                "required": ["code", "link", "name", "plant", "site", "station"]
+                "required": [
+                    "code",
+                    "link",
+                    "missing",
+                    "name",
+                    "plant",
+                    "site",
+                    "station"
+                ]
             },
             "GridLevelEnum": {
                 "enum": ["transmission", "distribution"],
@@ -15730,6 +15741,11 @@
                     "host": {
                         "type": "string"
                     },
+                    "next_attempt": {
+                        "type": "string",
+                        "format": "date-time",
+                        "nullable": true
+                    },
                     "plants": {
                         "type": "array",
                         "items": {
@@ -15746,15 +15762,14 @@
                 "required": [
                     "deadline",
                     "failure",
-                    "host",
                     "id",
+                    "next_attempt",
                     "owned",
                     "phase",
                     "plants",
                     "revision",
                     "stations",
-                    "step",
-                    "username"
+                    "step"
                 ]
             },
             "LinkAction": {
@@ -15772,6 +15787,10 @@
                     "revision": {
                         "type": "integer",
                         "minimum": 1
+                    },
+                    "station": {
+                        "type": "string",
+                        "maxLength": 128
                     },
                     "choices": {
                         "type": "array",
@@ -15804,10 +15823,12 @@
                     "extend",
                     "retry",
                     "replace",
-                    "remove"
+                    "remove",
+                    "unlink",
+                    "cancel"
                 ],
                 "type": "string",
-                "description": "* `start` - start\n* `guide` - guide\n* `check` - check\n* `choose` - choose\n* `extend` - extend\n* `retry` - retry\n* `replace` - replace\n* `remove` - remove"
+                "description": "* `start` - start\n* `guide` - guide\n* `check` - check\n* `choose` - choose\n* `extend` - extend\n* `retry` - retry\n* `replace` - replace\n* `remove` - remove\n* `unlink` - unlink\n* `cancel` - cancel"
             },
             "LinkChanged": {
                 "type": "object",

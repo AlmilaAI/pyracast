@@ -77,7 +77,21 @@
         "quota": "FusionSolar reached its daily limit. We will try again tomorrow.",
         "uncertain": "We could not verify the login. Contact support.",
         "replace": "Create a new system code",
-        "error": "Could not confirm the change. Check the current status."
+        "error": "Could not load the details.",
+        "associated": "Associated user",
+        "portalDeadline": "Deadline",
+        "basic": "Basic APIs",
+        "portalPlants": "Plant list",
+        "portalOk": "OK",
+        "deniedCount": "FusionSolar permission removed for {count, plural, one {# plant} other {# plants}}",
+        "missing": "Missing from the FusionSolar list",
+        "unlink": "Disconnect this plant",
+        "nextAttempt": "Next attempt · {time}",
+        "listingFailed": "The plant list was unavailable. Collection continues.",
+        "checkFailed": "Could not verify the connection. Try again.",
+        "wrongHost": "Cannot reach FusionSolar. Check the address.",
+        "shared": "Contact support about this connection.",
+        "changeAddress": "Change address"
     },
     "PlantOnboarding": {
         "cancel": "Cancel",

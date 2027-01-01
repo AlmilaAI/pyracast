@@ -1,6 +1,7 @@
-import { useTranslations } from "next-intl";
-import { useState } from "react";
-import { plantDay } from "@/lib/format/time";
+import { useLocale, useTranslations } from "next-intl";
+import { useState, useRef, useEffect } from "react";
+import { useFormat } from "@/lib/format/use-format";
+import { formatShortTime, plantDay } from "@/lib/format/time";
 import type { components } from "@/lib/schema";
 import { Notice } from "@/ui/ui";
 
@@ -47,18 +48,32 @@ function Credentials({ account }: { account: Account }) {
     const t = useTranslations("Connections");
     return (
         <>
-            <Copy label={t("username")} value={account.username} />
+            {account.username && (
+                <Copy label={t("username")} value={account.username} />
+            )}
             {account.code && <Copy label={t("code")} value={account.code} />}
         </>
     );
 }
 
-function Host({ account, hosts }: { account: Account; hosts: string[] }) {
+function Host({
+    account,
+    hosts,
+    onHost,
+}: {
+    account: Account;
+    hosts: string[];
+    onHost?: (value: string) => void;
+}) {
     const t = useTranslations("Connections");
     return (
         <label>
             {t("host")}
-            <select name="host" defaultValue={account.host}>
+            <select
+                name="host"
+                onChange={(e) => onHost?.(e.target.value)}
+                defaultValue={account.host}
+            >
                 {hosts.map((host) => (
                     <option key={host}>{host}</option>
                 ))}
@@ -71,6 +86,10 @@ function Host({ account, hosts }: { account: Account; hosts: string[] }) {
 export function Guide({ account, act, hosts }: Task & { hosts: string[] }) {
     const t = useTranslations("Connections");
     const { step } = account;
+    const heading = useRef<HTMLHeadingElement>(null);
+    useEffect(() => {
+        heading.current?.focus();
+    }, [step]);
     const stages = [
         {
             title: t("menu"),
@@ -119,9 +138,9 @@ export function Guide({ account, act, hosts }: Task & { hosts: string[] }) {
             ),
             aside: (
                 <>
-                    <strong>Associated user</strong>
-                    <strong>Deadline</strong>
-                    <strong>✓ Basic APIs</strong>
+                    <strong>{t("associated")}</strong>
+                    <strong>{t("portalDeadline")}</strong>
+                    <strong>✓ {t("basic")}</strong>
                 </>
             ),
         },
@@ -131,9 +150,9 @@ export function Guide({ account, act, hosts }: Task & { hosts: string[] }) {
             fields: null,
             aside: (
                 <>
-                    <strong>Plant list</strong>
+                    <strong>{t("portalPlants")}</strong>
                     <p>☑ → » → ☑</p>
-                    <strong>OK</strong>
+                    <strong>{t("portalOk")}</strong>
                 </>
             ),
         },
@@ -162,8 +181,14 @@ export function Guide({ account, act, hosts }: Task & { hosts: string[] }) {
             <div className="link-guide">
                 <div>
                     <span className="fine">{t("step", { step })}</span>
-                    <progress max="4" value={step} />
-                    <h2>{stages.title}</h2>
+                    <progress
+                        aria-label={t("step", { step })}
+                        max="4"
+                        value={step}
+                    />
+                    <h2 tabIndex={-1} ref={heading}>
+                        {stages.title}
+                    </h2>
                     <p>{stages.help}</p>
                     {stages.fields}
                 </div>
@@ -199,7 +224,12 @@ const advice: Record<
     | "owner"
     | "busy"
     | "quota"
+    | "listingFailed"
+    | "uncertain"
 > = {
+    listing_failed: "listingFailed",
+    login_abandoned: "uncertain",
+    login_uncertain: "busy",
     login_refused: "refused",
     unknown_account: "unknown",
     blocked: "blocked",
@@ -212,12 +242,45 @@ const advice: Record<
     daily_cap: "quota",
 };
 
+export function remedy(account: Account) {
+    if (
+        !account.owned &&
+        !(
+            account.failure === "owner_disabled" &&
+            account.plants.some((p) => p.link.state === "denied")
+        )
+    )
+        return "shared";
+    if (
+        account.failure === "unavailable" &&
+        account.code &&
+        account.phase === "checking"
+    )
+        return "wrongHost";
+    return advice[account.failure] ?? "checkFailed";
+}
+export function canRetry(account: Account) {
+    return (
+        !!account.failure &&
+        ![
+            "quota",
+            "busy",
+            "shared",
+            "uncertain",
+            "listingFailed",
+            "wrongHost",
+        ].includes(remedy(account))
+    );
+}
+
 export function Repair({ account, act, hosts }: Task & { hosts: string[] }) {
     const t = useTranslations("Connections");
-    const message = advice[account.failure || "owner_disabled"] ?? "uncertain";
+    const locale = useLocale();
+    const message = remedy(account);
     const credentials = message === "refused" || message === "unknown";
-    const replace = credentials && !account.code && account.owned;
-    const retry = !["uncertain", "quota", "busy"].includes(message);
+    const replace = credentials && !account.code;
+    const [address, setAddress] = useState(account.host);
+    const changeHost = message === "wrongHost";
     return (
         <form
             className="panel"
@@ -235,10 +298,23 @@ export function Repair({ account, act, hosts }: Task & { hosts: string[] }) {
                 );
             }}
         >
-            <Notice warning>{t(message)}</Notice>
+            <Notice warning>
+                {t(message)}{" "}
+                {account.next_attempt &&
+                    t("nextAttempt", {
+                        time: formatShortTime(
+                            locale,
+                            account.next_attempt,
+                            "Europe/Istanbul",
+                        ),
+                    })}
+            </Notice>
             {credentials && <Credentials account={account} />}
-            {credentials && account.code && account.phase === "checking" && (
-                <Host account={account} hosts={hosts} />
+            {(changeHost ||
+                (credentials &&
+                    account.code &&
+                    account.phase === "checking")) && (
+                <Host account={account} hosts={hosts} onHost={setAddress} />
             )}
             {message === "expired" && account.owned && (
                 <label>
@@ -250,9 +326,20 @@ export function Repair({ account, act, hosts }: Task & { hosts: string[] }) {
                     />
                 </label>
             )}
-            {retry && (
-                <button className="button">
-                    {t(replace ? "replace" : "reconnect")}
+            {(canRetry(account) || changeHost) && (
+                <button
+                    disabled={changeHost && address === account.host}
+                    className="button"
+                >
+                    {t(
+                        changeHost
+                            ? "changeAddress"
+                            : replace
+                              ? "replace"
+                              : !account.plants.length
+                                ? "retry"
+                                : "reconnect",
+                    )}
                 </button>
             )}
         </form>
@@ -265,20 +352,43 @@ export function Choose({
     plants,
 }: Task & Pick<Dashboard, "plants">) {
     const t = useTranslations("Connections");
+    const format = useFormat();
+    const eligible = new Set(
+        plants.filter((p) => !p.restricted).map((p) => p.id),
+    );
     const [choices, setChoices] = useState<Record<string, number>>(() =>
         Object.fromEntries(
             account.stations.map((s) => [
                 s.code,
-                account.plants.find((p) => p.code === s.code)?.plant ??
+                account.plants.find(
+                    (p) => p.code === s.code && eligible.has(p.plant),
+                )?.plant ??
                     s.proposal ??
                     0,
             ]),
         ),
     );
-    const selected = Object.entries(choices).filter(([, id]) => id);
+    const selected = Object.entries(choices).filter(([, id]) =>
+        eligible.has(id),
+    );
     return (
         <section className="panel">
             <h2>{t("choose")}</h2>
+            {account.plants
+                .filter((p) => p.missing)
+                .map((p) => (
+                    <Notice key={p.code} warning>
+                        {p.name} · {t("missing")}
+                    </Notice>
+                ))}
+            {account.plants.length > 0 && (
+                <button
+                    className="button secondary"
+                    onClick={() => act({ action: "cancel" })}
+                >
+                    {t("cancel")}
+                </button>
+            )}
             {!account.stations.length ? (
                 <>
                     <p>{t("none")}</p>
@@ -302,7 +412,10 @@ export function Choose({
                                 {site.capacity_kwp !== null && (
                                     <span className="fine">
                                         {" "}
-                                        · {site.capacity_kwp} kWp
+                                        ·{" "}
+                                        {format.plantSize(
+                                            site.capacity_kwp / 1000,
+                                        )}
                                     </span>
                                 )}
                             </span>
@@ -322,7 +435,10 @@ export function Choose({
                                         value={p.id}
                                         disabled={p.restricted}
                                     >
-                                        {p.name} · {p.capacity_kwp} kWp
+                                        {p.name} ·{" "}
+                                        {format.plantSize(
+                                            p.capacity_kwp / 1000,
+                                        )}
                                     </option>
                                 ))}
                             </select>

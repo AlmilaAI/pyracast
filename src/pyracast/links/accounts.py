@@ -102,7 +102,7 @@ def _grant(account: SourceAccount, grants: list[tuple[str, int, int]], candidate
 
 
 @transaction.atomic
-def revoke_grants(grants: QuerySet[SourceGrant]) -> None:
+def revoke_grants(grants: QuerySet[SourceGrant], *, user_id: int | None = None) -> None:
     active = grants.filter(revoked_at=None)
     accounts = list(
         SourceAccount.objects.select_for_update()
@@ -110,7 +110,7 @@ def revoke_grants(grants: QuerySet[SourceGrant]) -> None:
         .filter(pk__in=active.values("account_id"))
         .order_by("pk")
     )
-    active.update(revoked_at=timezone.now())
+    active.update(revoked_at=timezone.now(), revoked_user_id=user_id)
     for account in accounts:
         remaining = SourceGrant.objects.filter(account=account, revoked_at=None)
         account.revision += 1
@@ -124,6 +124,8 @@ def forget_account(account: SourceAccount) -> None:
     account.workspace = None
     clear_stations(account)
     account.phase = "active"
+    account.failure = ""
+    account.next_attempt = None
     account.secret = b""
     account.session = b""
     account.candidate = b""
