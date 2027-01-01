@@ -389,6 +389,11 @@ class PlatformAdminSite(admin.AdminSite):
                 "workspace_invitation_revocation",
             ),
             (
+                f"{WORKSPACE}members/<int:user_id>/",
+                partial(tenant_views.workspace_member, site=self),
+                "workspace_member",
+            ),
+            (
                 f"{WORKSPACE}members/<int:user_id>/removal/",
                 partial(tenant_views.member_removal, site=self),
                 "workspace_member_removal",

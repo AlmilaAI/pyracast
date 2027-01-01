@@ -1,6 +1,9 @@
+from collections.abc import Sequence
+from datetime import datetime
 from typing import TYPE_CHECKING, Any, ClassVar, cast
 
 from allauth.account.models import EmailAddress
+from allauth.usersessions.models import UserSession
 from django import forms
 from django.contrib import messages
 from django.contrib.admin.models import ADDITION, CHANGE
@@ -8,7 +11,8 @@ from django.contrib.auth.models import User
 from django.core.exceptions import ValidationError
 from django.core.paginator import Paginator
 from django.db import transaction
-from django.db.models import Count, Exists, OuterRef, Q, QuerySet, Subquery
+from django.db.models import Count, DateTimeField, Exists, Max, OuterRef, Q, QuerySet, Subquery
+from django.db.models.functions import Greatest
 from django.http import HttpRequest, QueryDict
 from django.utils import timezone
 from django.utils.translation import gettext as _
@@ -34,11 +38,12 @@ from pyracast.accounts.operations import (
     log_workspace,
     reassign_workspace_admin,
 )
-from pyracast.errors import ConflictError, ErrorCode
+from pyracast.errors import CONTACT_EMAIL, ConflictError, ErrorCode
 from pyracast.plants.capacity import in_force, local_day, plant_capacity, with_latest_capacity
 from pyracast.plants.models import Plant
 from pyracast.platform_admin.firm_mail import mail_summary
 from pyracast.platform_admin.member_labels import member_label
+from pyracast.platform_admin.member_page import effective_last_use
 from pyracast.platform_admin.plant_list import summarize_plant, workspace_regions
 from pyracast.regions.models import active_region
 
@@ -245,49 +250,89 @@ def reassignment_impact(tenant: Tenant) -> dict[str, Any]:
     }
 
 
+def _page_last_used(tenant_ids: Sequence[int]) -> dict[int, datetime | None]:
+    ours = (
+        Q(user__is_staff=True) | Q(user__is_superuser=True) | Q(user__email__iexact=CONTACT_EMAIL)
+    )
+    return dict(
+        Membership.objects.filter(tenant_id__in=tenant_ids)
+        .exclude(ours)
+        .values("tenant_id")
+        .annotate(
+            last_used_at=Greatest(
+                Max("user__last_login"),
+                Max("user__useractivity__last_used_at"),
+                Max("user__usersession__last_seen_at"),
+                output_field=DateTimeField(),
+            )
+        )
+        .values_list("tenant_id", "last_used_at")
+    )
+
+
 def tenant_list_context(
     query: str, page: str, *, needs_administrator: bool = False, kind: str = "all"
 ) -> dict[str, Any]:
     """A query matches a workspace name or a member's address, so a ticket naming either finds
     the workspace."""
     administrator = Membership.objects.filter(tenant_id=OuterRef("pk"), role=WorkspaceRole.ADMIN)
-    tenants = Tenant.objects.annotate(
-        member_count=Count("membership", filter=Q(membership__user__is_active=True), distinct=True),
-        plant_count=Count("region__plant", filter=active_region("region__"), distinct=True),
-        administrator_email=Subquery(administrator.values("user__email")[:1]),
-        administrator_username=Subquery(administrator.values("user__username")[:1]),
-        administrator_active=Exists(administrator.filter(user__is_active=True)),
-        administrator_invited=Exists(
-            pending_invitations(OuterRef("pk")).filter(role=WorkspaceRole.ADMIN)
-        ),
-    ).order_by("name", "pk")
+    base = Tenant.objects.order_by("name", "pk")
     if kind == "deleted":
-        tenants = tenants.filter(~active_workspace())
+        base = base.filter(~active_workspace())
     else:
-        tenants = tenants.filter(active_workspace())
+        base = base.filter(active_workspace())
     if kind in {"ordinary", "internal"}:
-        tenants = tenants.filter(is_internal=kind == "internal")
+        base = base.filter(is_internal=kind == "internal")
     if query:
         members = Membership.objects.filter(tenant_id=OuterRef("pk"), user__email__icontains=query)
-        tenants = tenants.filter(Q(name__icontains=query) | Exists(members))
+        base = base.filter(Q(name__icontains=query) | Exists(members))
     if needs_administrator:
-        tenants = tenants.filter(administrator_active=False)
+        base = base.filter(~Exists(administrator.filter(user__is_active=True)))
+    page_obj = Paginator(base, 20).get_page(page)
+    page_ids = [tenant.pk for tenant in page_obj.object_list]
+    if page_ids:
+        rows = list(
+            Tenant.objects.filter(pk__in=page_ids)
+            .annotate(
+                member_count=Count(
+                    "membership", filter=Q(membership__user__is_active=True), distinct=True
+                ),
+                plant_count=Count("region__plant", filter=active_region("region__"), distinct=True),
+                administrator_email=Subquery(administrator.values("user__email")[:1]),
+                administrator_username=Subquery(administrator.values("user__username")[:1]),
+                administrator_active=Exists(administrator.filter(user__is_active=True)),
+                administrator_invited=Exists(
+                    pending_invitations(OuterRef("pk")).filter(role=WorkspaceRole.ADMIN)
+                ),
+            )
+            .order_by("name", "pk")
+        )
+        last_used = _page_last_used(page_ids)
+        for tenant in rows:
+            cast(Any, tenant).last_used_at = last_used.get(tenant.pk)
+        page_obj.object_list = rows
     return {
         "kind": kind,
         "totals": Tenant.objects.filter(active_workspace()).aggregate(
             ordinary=Count("pk", filter=Q(is_internal=False)),
             internal=Count("pk", filter=Q(is_internal=True)),
         ),
-        "page_obj": Paginator(tenants, 20).get_page(page),
+        "page_obj": page_obj,
         "q": query,
         "needs_administrator": needs_administrator,
     }
 
 
 def workspace_context(tenant: Tenant) -> dict[str, Any]:
+    latest_session = (
+        UserSession.objects.filter(user_id=OuterRef("user_id"))
+        .order_by("-last_seen_at")
+        .values("last_seen_at")[:1]
+    )
     members = list(
         Membership.objects.filter(tenant=tenant)
-        .select_related("user")
+        .select_related("user", "user__useractivity")
+        .annotate(latest_session_at=Subquery(latest_session))
         .order_by("role", "user__email", "user__username", "pk")
     )
     administrator = next(
@@ -320,7 +365,12 @@ def workspace_context(tenant: Tenant) -> dict[str, Any]:
             "",
         ),
         "members": [
-            {"user": member.user, "label": member_label(member.user), "role": member.role}
+            {
+                "user": member.user,
+                "label": member_label(member.user),
+                "role": member.role,
+                "last_used_at": effective_last_use(member.user, member.latest_session_at),
+            }
             for member in members
         ],
         "invitations": [

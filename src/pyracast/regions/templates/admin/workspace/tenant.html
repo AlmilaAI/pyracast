@@ -75,16 +75,16 @@
           <thead><tr>
             <th scope="col">{% translate "Member" %}</th>
             <th scope="col" class="cell-fit">{% translate "Role" %}</th>
-            <th scope="col">{% translate "Last sign-in" %}</th>
+            <th scope="col">{% translate "Last use" %}</th>
             <th scope="col" class="cell-action"><span class="visually-hidden">{% translate "Actions" %}</span></th>
           </tr></thead>
           <tbody>{% for member in members %}<tr>
             <th scope="row" data-label="{% translate "Member" %}"><span class="cell">
-              <span class="row-title-plain">{{ member.label }}</span>
+              <a class="row-title" href="{% url 'admin:workspace_member' tenant.pk member.user.pk %}">{{ member.label }}</a>
               {% if not member.user.is_active %}<span class="row-meta">{% translate "Account deactivated" %}</span>{% endif %}
             </span></th>
             <td data-label="{% translate "Role" %}"><span class="badge">{% if member.role == "admin" %}{% translate "Workspace administrator" %}{% else %}{% translate "Member" %}{% endif %}</span></td>
-            <td data-label="{% translate "Last sign-in" %}">{% if member.user.last_login %}<time datetime="{{ member.user.last_login|date:'c' }}"><span class="nowrap">{{ member.user.last_login|date:"j M Y," }}</span> <span class="nowrap">{{ member.user.last_login|date:"H:i" }}</span></time>{% else %}<span class="muted">{% translate "Never" context "last sign-in" %}</span>{% endif %}</td>
+            <td data-label="{% translate "Last use" %}">{% if member.last_used_at %}<time datetime="{{ member.last_used_at|date:'c' }}"><span class="nowrap">{{ member.last_used_at|date:"j M Y," }}</span> <span class="nowrap">{{ member.last_used_at|date:"H:i" }}</span></time>{% else %}<span class="muted">{% translate "Never" context "last use" %}</span>{% endif %}</td>
             <td class="cell-action">{% if member.role != "admin" %}<div class="cell-actions">
               {% if member.user.is_active %}<a class="btn btn--quiet" href="{% url 'admin:workspace_tenant_administrator' tenant.pk %}?member={{ member.user.pk }}">{% translate "Make administrator" %}<span class="visually-hidden"> {{ member.label }}</span></a>{% endif %}
               <a class="btn btn--quiet" href="{% url 'admin:workspace_member_removal' tenant.pk member.user.pk %}">{% translate "Remove" context "workspace member" %}<span class="visually-hidden"> {{ member.label }}</span></a>
