@@ -120,7 +120,7 @@ Duruş, kurulu güç veya sayaç kaydı sonradan düzeltilirse geçmiş günleri
 
 ## Hesaba hangi saatler ve veriler girer? {% #saatler-ve-veriler %}
 
-Yalnız gün ışığı saatlerini puanlarız. Gün doğumunu ve batımını santralin koordinatlarından hesaplarız. Gün ışığına kısmen denk gelen saatler de sayılır. Eksik sayaç verisinin yerine sıfır yazmaz, o saati puandan düşeriz. Herkese açık karşılaştırmamızda yayımlanan üretimi gece saatlerine kaymış günleri hem tahmin hem KGÜP için puan dışı bırakırız.
+Yalnız gün ışığı saatlerini puanlarız. Gün doğumunu ve batımını santralin koordinatlarından hesaplarız. Gün ışığına kısmen denk gelen saatler de sayılır. Eksik sayaç verisinin yerine sıfır yazmaz, o saati puandan düşeriz. Herkese açık karşılaştırmamızda, yayımlanan üretimi gece saatlerine kaymış günleri hem tahmin hem KGÜP için puan dışı bırakırız.
 
 Model santralin kendi üretiminden öğrenir ve her gün yeni verilerle güncellenir. Yeni santralde ilk tahmin için gün ışığında en az 40 saatlik, 7 güne yayılan üretim yeterlidir.
 
