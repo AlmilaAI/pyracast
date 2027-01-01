@@ -906,7 +906,7 @@ def test_copy_helpers_cover_all_variants() -> None:
     assert "kesinleşmedi" in non_final_rate_note()
     assert "30 günlük" in seasonality_warning(30)
     assert "tamamında" in trial_delivery_sentence(30, 30, 0, 0)
-    assert "2 gün 15:30'dan sonra" in trial_delivery_sentence(30, 27, 2, 1)
+    assert "2 gün 15:30'a yetişmedi." in trial_delivery_sentence(30, 27, 2, 1)
     assert "3 gün için model tahmini var." in recalculated_note(3)
     assert "Bu tahminleri hata hesabına katmadık." in recalculated_note(3)
     assert "Bu günleri" not in recalculated_note(3)

@@ -41,7 +41,7 @@ from pyracast.notifications.operations import configure_reminders
 from pyracast.notifications.reminder_notice import reminder_footer
 from pyracast.notifications.rendering import (
     ForecastMail,
-    not_ready_text,
+    not_in_email_text,
     render_forecast,
     render_no_forecast,
 )
@@ -355,8 +355,7 @@ def test_stale_notice_partial_loss_question_no_forecast_and_duplicate_filename(
             MailIdentity(3, "Hayat Kimya", 3, "Bor GES", show_plant_id=False),
             date(2026, 12, 22),
             ForecastMail(footer="Footer", plant_url=f"{ORIGIN}/app/w/3/plants/3/forecast/"),
-            not_ready=not_ready_text(datetime(2026, 12, 21, 12, 25, tzinfo=UTC), TZ),
-            still_coming=True,
+            not_ready=not_in_email_text(),
             units=display_units_for(100.0, "licensed"),
         )
 
@@ -428,18 +427,17 @@ def test_stale_notice_partial_loss_question_no_forecast_and_duplicate_filename(
 
     # Shortened no-forecast sentence and preheader.
     expected_no_data = (
-        "Tomorrow's forecast is being prepared. If it is ready by 15:25, we will email you again."
+        "This email has no forecast for tomorrow; the latest is in Pyracast."
         if language == "en"
-        else "Yar\u0131n\u0131n tahmini haz\u0131rlan\u0131yor. "
-        "15:25 öncesinde haz\u0131r olursa yeniden e-posta göndeririz."
+        else "Bu e-postada yar\u0131n\u0131n tahmini yok; en güncel hâli Pyracast'te."
     )
     assert expected_no_data in no_data["body"]
     assert "no figures" not in no_data["body"]
     assert "rakam yoktur" not in no_data["body"]
     no_data_preheader = (
-        "Tomorrow&#x27;s forecast is being prepared."
+        "This email has no forecast for tomorrow."
         if language == "en"
-        else "Yar\u0131n\u0131n tahmini haz\u0131rlan\u0131yor."
+        else "Bu e-postada yar\u0131n\u0131n tahmini yok."
     )
     assert f">{no_data_preheader}</div>" in no_data["html"]
 

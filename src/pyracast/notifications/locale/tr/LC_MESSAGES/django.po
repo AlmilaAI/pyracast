@@ -106,8 +106,8 @@ msgid "%(plant)s: generation forecast"
 msgstr "%(plant)s: üretim tahmini"
 
 #, python-format
-msgid "%(plant)s: no forecast for %(date)s · %(workspace)s"
-msgstr "%(plant)s: %(date)s için tahmin yok · %(workspace)s"
+msgid "%(plant)s: no forecast for %(date)s in this email · %(workspace)s"
+msgstr "%(plant)s: bu e-postada %(date)s tahmini yok · %(workspace)s"
 
 #, python-format
 msgid "%(plant)s: the forecast email needs one step from you"
@@ -355,8 +355,8 @@ msgid "Hourly values"
 msgstr "Saatlik değerler"
 
 #, python-format
-msgid "If it is completed, a new email follows by %(time)s."
-msgstr "Tamamlanırsa %(time)s'e kadar yeni e-posta gelir."
+msgid "If it is completed by %(time)s, a new email follows."
+msgstr "%(time)s öncesinde tamamlanırsa yeni e-posta gelir."
 
 #, python-format
 msgid "If it is ready by %(time)s, we will email you again."
@@ -388,10 +388,6 @@ msgstr "Devrede: %(state)s"
 #, python-format
 msgid "In the previous email: %(energy)s"
 msgstr "Önceki e-postada: %(energy)s"
-
-#, python-format
-msgid "Includes outages entered by %(time)s."
-msgstr "%(time)s itibarıyla girilmiş kesintiler dahildir."
 
 msgid "Includes the planned full outage."
 msgstr "Planlı tam kesinti dahil."
@@ -511,6 +507,10 @@ msgstr ""
 
 msgid "Open workspace"
 msgstr "Çalışma alanını aç"
+
+#, python-format
+msgid "Outage records were last checked at %(time)s."
+msgstr "Kesinti kayıtları en son %(time)s itibarıyla kontrol edildi."
 
 msgid "Partial outage"
 msgstr "Kısmi kesinti"
@@ -724,9 +724,6 @@ msgstr ""
 "Gönderim saatini, güncellemeleri ve alıcıları çalışma alanı yöneticileri "
 "belirler."
 
-msgid "There is no forecast for tomorrow."
-msgstr "Yarın için tahmin yok."
-
 msgid "There is nothing for you to do."
 msgstr "Yapmanız gereken bir şey yok."
 
@@ -739,9 +736,18 @@ msgstr ""
 "Durdurmayı siz istemediyseniz çalışma alanı yöneticinizden yeniden açmasını "
 "isteyin. Yöneticiye haber verdik."
 
+msgid "This email carries the %(time)s forecast; the latest is in Pyracast."
+msgstr "Bu e-postada %(time)s tahmini var; en güncel hâli Pyracast'te."
+
 #, python-format
 msgid "This email carries them again after %(days)s days."
 msgstr "Bu e-postada %(days)s günden sonra yeniden yer alır."
+
+msgid "This email has no forecast for tomorrow."
+msgstr "Bu e-postada yarının tahmini yok."
+
+msgid "This email has no forecast for tomorrow; the latest is in Pyracast."
+msgstr "Bu e-postada yarının tahmini yok; en güncel hâli Pyracast'te."
 
 #, python-format
 msgid "This is not possible with %(count)d station out."

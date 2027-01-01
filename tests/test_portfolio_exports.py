@@ -933,10 +933,10 @@ def test_review_fixes_precision_etag_bases_unknown_impact_effects_and_record_day
     assert fact_map["Inverter output outage loss (MWh)"] == pytest.approx(2.0)
     import_ws = wb["Import table"]
     import_headers = [cell.value for cell in import_ws[1]]
-    record_days = import_headers.index("Days of production (if under 14)") + 1
+    provisional = import_headers.index("Provisional") + 1
     assert {
-        (row[2].value, row[record_days - 1].value) for row in import_ws.iter_rows(min_row=2)
-    } == {("1", 9), ("2", None), ("3", None)}
+        (row[2].value, row[provisional - 1].value) for row in import_ws.iter_rows(min_row=2)
+    } == {("1", "true"), ("2", "false"), ("3", "false")}
     statuses = [row[3] for row in wb["Plant matrix"].iter_rows(min_row=2, values_only=True)]
     assert statuses == ["Ready · 9 days of production", "Ready", "Ready"]
     assert "Plants without a forecast" not in fact_map

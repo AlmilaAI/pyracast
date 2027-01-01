@@ -141,12 +141,12 @@ def test_failed_and_free_issues_leave_method_days_missing(
     assert context["days"][1]["issue_id"] is None
     assert context["days"][1]["normal"] is None
     assert context["days"][1]["slot_at"] is None
-    assert "in preparation" in mail.outbox[0].subject
+    assert "in this email" in mail.outbox[0].subject
     if today_available:
         assert "Today's forecast \u00b7 Tuesday 10 November 2026: 160.00 MWh" in mail.outbox[0].body
         assert (
-            "Tomorrow's forecast is being prepared. If it is ready by 15:25, we will email "
-            "you again." in mail.outbox[0].body
+            "This email has no forecast for tomorrow; the latest is in Pyracast. "
+            "If it is ready by 15:24, we will email you again." in mail.outbox[0].body
         )
         assert not mail.outbox[0].attachments
 
@@ -278,11 +278,11 @@ def test_email_shows_the_figure_and_names_the_missing_day(
     assert delivered
     delivery.refresh_from_db()
     (message,) = mail.outbox
-    assert ": forecast for" in message.subject
-    assert ("in preparation" in message.subject) is (missing == TOMORROW)
+    assert (": forecast for" in message.subject) is (missing != TOMORROW)
+    assert ("in this email" in message.subject) is (missing == TOMORROW)
     assert "150.00 MWh" in message.body
     if missing == TOMORROW:
-        assert "Tomorrow's forecast is being prepared." in message.body
+        assert "This email has no forecast for tomorrow; the latest is in Pyracast." in message.body
         assert not message.attachments
     else:
         assert message.body.count("No forecast data for this day.") == 1
@@ -305,8 +305,8 @@ def test_email_without_either_day_has_no_figures_or_workbook(
     delivery.refresh_from_db()
     (message,) = mail.outbox
     assert (
-        "Tomorrow's forecast is being prepared. If it is ready by 15:25, we will email "
-        "you again." in message.body
+        "This email has no forecast for tomorrow; the latest is in Pyracast. "
+        "If it is ready by 15:24, we will email you again." in message.body
     )
     assert not message.attachments
     assert delivery.forecast_kind == "unavailable"
@@ -328,8 +328,8 @@ def test_email_without_figures_does_not_link_the_same_day_issue(
     assert delivery.prepared_message["report_context"]["days"][0]["issue_id"] == today.pk
     (message,) = mail.outbox
     assert (
-        "Tomorrow's forecast is being prepared. If it is ready by 15:25, we will email "
-        "you again." in message.body
+        "This email has no forecast for tomorrow; the latest is in Pyracast. "
+        "If it is ready by 15:24, we will email you again." in message.body
     )
     assert not message.attachments
     assert delivery.today_issue_id is None
@@ -451,7 +451,7 @@ def test_open_loss_mail_isolation_freeze_preview_damage_and_no_forecast(
         assert not any(
             secret in text for secret in ("Private inverter", "Private note", "Elsewhere")
         )
-    assert link not in unavailable_text(delivery, SLOT)[1]
+    assert link not in unavailable_text(delivery)[1]
     monkeypatch.setattr(timezone, "now", lambda: SLOT + timedelta(minutes=10))
     for record in records:
         finish_incident(
@@ -1778,7 +1778,7 @@ def test_frozen_delivery_drops_only_answered_or_closed_open_losses_without_drift
     assert "110 MWp" not in str(late_msg.body)
     assert "/outages/" not in str(late_msg.body)
     assert (
-        "Tomorrow's forecast is being prepared. If it is ready by 15:25, we will email "
+        "Tomorrow's forecast is being prepared. If it is ready by 15:24, we will email "
         "you again." in str(late_msg.body)
     )
 

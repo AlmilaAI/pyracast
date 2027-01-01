@@ -284,7 +284,7 @@ def test_an_unfinished_evening_email_is_completed_once(morning: Morning, updates
 
     assert day_of(m, steps=steps) == ["16:00", "16:55"]
 
-    assert "a new email follows by 19:55" in str(mail.outbox[0].body)
+    assert "If it is completed by 19:54, a new email follows." in str(mail.outbox[0].body)
     lead, *details = said(last())
     assert "replaces the 16:00 email." in lead
     assert details == [
@@ -316,7 +316,7 @@ def test_a_morning_email_is_completed_until_the_plan_is_due_as_it_says(
     m.publish(SLOT - 20 * MINUTE, partial=True)
 
     assert day_of(m, steps={"16:40": lambda: m.publish(at("16:40"), 40)}) == ["09:00"]
-    assert "a new email follows by 15:25" in str(mail.outbox[0].body)
+    assert "If it is completed by 15:24, a new email follows." in str(mail.outbox[0].body)
 
 
 def test_the_first_figures_name_no_changed_hours(morning: Morning) -> None:

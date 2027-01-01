@@ -52,8 +52,8 @@ SHORT = f"{READ_LIMIT.seconds}s"
 ISSUED = SLOT - 15 * MINUTE
 MIDNIGHT = local_day_bounds(TOMORROW, "Europe/Istanbul")[0]
 UNCHECKED = {
-    "en": "Includes outages entered by 08:40.",
-    "tr": "08:40 itibar\u0131yla girilmiş kesintiler dahildir.",
+    "en": "Outage records were last checked at 08:40.",
+    "tr": "Kesinti kay\u0131tlar\u0131 en son 08:40 itibar\u0131yla kontrol edildi.",
 }
 FOLLOWS = {
     "en": "If the forecast changes, a new email follows.",
@@ -260,6 +260,22 @@ def test_the_stored_forecast_leaves_once_while_the_outages_cannot_be_read(
     assert (row.gate, row.status, row.method_issue_id) == ("", "sent", issued.pk)
 
 
+def test_an_outage_left_out_is_never_called_included_beside_it(morning: Morning) -> None:
+    m = morning
+    m.outage(at("08:00"), effect="unknown")
+    _publish(m)
+    with revoked(OUTAGES):
+        assert _dispatch(m, SLOT, at("10:00"), 3 * MINUTE) == ["09:06"]
+
+    (message,) = mail.outbox
+    assert isinstance(message, EmailMultiAlternatives)
+    cells = " ".join(str(cell.value) for cell in attached_sheet(message)["A"] if cell.value)
+    for said in (str(message.body), str(message.alternatives[0][0]), cells):
+        assert "outage of unknown effect is not included." in said
+        assert UNCHECKED["en"] in said
+        assert "ncludes" not in said
+
+
 def test_a_high_level_does_not_hold_the_email_while_the_outages_cannot_be_read(
     morning: Morning,
 ) -> None:
@@ -299,7 +315,7 @@ def test_a_stop_entered_after_the_forecast_follows_as_an_update_once_it_can_be_r
     ("due", "partial", "said"),
     [
         pytest.param("16:00", False, "", id="after-the-last-update"),
-        pytest.param("09:00", True, "If it is completed, a new email follows by", id="incomplete"),
+        pytest.param("09:00", True, "If it is completed by", id="incomplete"),
     ],
 )
 def test_the_unchecked_email_promises_another_only_where_one_can_follow_and_only_once(
@@ -742,7 +758,9 @@ def test_figures_follow_the_notice_of_an_email_that_could_not_be_composed(
     with m.patch.context() as fault:
         fault.setattr(preparation, "render_message", broken)
         assert _dispatch(m, SLOT, at("10:34"), 5 * MINUTE) == ["09:00"]
-    assert "If it is ready by 15:25, we will email you again." in str(mail.outbox[0].body)
+    notice = str(mail.outbox[0].body)
+    assert "This email has no forecast for tomorrow; the latest is in Pyracast." in notice
+    assert "being prepared" not in notice
     (left,) = _dispatch(m, at("10:35"), at("11:00"))
     assert left <= "10:46"
     assert "100.00 MWh" in str(mail.outbox[1].body)

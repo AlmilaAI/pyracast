@@ -5,6 +5,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, time, timedelta
 from email.message import EmailMessage as ParsedMessage
 from functools import partial
+from html import unescape
 from threading import Barrier
 from types import SimpleNamespace
 from typing import Any, cast
@@ -28,6 +29,7 @@ from pyracast.incidents.models import IncidentRevision
 from pyracast.incidents.operations import save_incident
 from pyracast.mail.errors import NotSentError
 from pyracast.mail.smtp import EmailBackend as SmtpBackend
+from pyracast.method_forecasts.issued_days import day_without_figures
 from pyracast.method_forecasts.models import MethodSlotJob, SlotPhase, SlotStatus
 from pyracast.notifications import jobs
 from pyracast.notifications.jobs import (
@@ -75,6 +77,10 @@ DAY = timedelta(days=1)
 SECOND = timedelta(seconds=1)
 MINUTE = timedelta(minutes=1)
 STALE = "Showing the previous forecast."
+CARRIED = {
+    "en": "This email carries the {} forecast; the latest is in Pyracast.",
+    "tr": "Bu e-postada {} tahmini var; en g\u00fcncel h\u00e2li Pyracast'te.",
+}
 
 
 def local(clock: str, *, day: int = 0) -> datetime:
@@ -167,6 +173,13 @@ def html(message: EmailMultiAlternatives) -> str:
     return content
 
 
+def says_what_it_carries(message: EmailMultiAlternatives, clock: str, language: str = "en") -> bool:
+    line = CARRIED[language].format(clock)
+    counts = {message.body.count(line), unescape(html(message)).count(line)}
+    assert counts in ({0}, {1})
+    return counts == {1}
+
+
 def assert_sent(
     delivery_id: int, *, issue_id: int | None, kind: str, late: bool, stale: bool
 ) -> EmailMultiAlternatives:
@@ -177,6 +190,7 @@ def assert_sent(
     message = only_mail()
     for part in (message.body, html(message)):
         assert (STALE in part) is stale
+        assert ("This email carries" in part) is late
     return message
 
 
@@ -517,9 +531,10 @@ def test_a_failed_recomposition_sends_the_plain_notice(
         local("11:00"),
     )
     assert {
-        "en": "Tomorrow's forecast is being prepared.",
-        "tr": "Yarının tahmini hazırlanıyor.",  # noqa: RUF001 -- Turkish copy.
+        "en": "This email has no forecast for tomorrow; the latest is in Pyracast.",
+        "tr": "Bu e-postada yarının tahmini yok; en güncel hâli Pyracast'te.",  # noqa: RUF001 -- Turkish copy.
     }[language] in message.body
+    assert {"en": "being prepared", "tr": "haz\u0131rlan\u0131yor"}[language] not in message.body
     assert "MWh" not in message.body
     assert not message.attachments
 
@@ -540,13 +555,83 @@ def test_a_retry_after_the_last_update_promises_no_other_email(
     with recording() as sent:
         assert process_notification(delivery_id, local("15:26"))
     (after,) = sent
-    promise = "If it is ready by 15:25, we will email you again."
-    assert f"Tomorrow's forecast is being prepared. {promise}" in refused["body"]
-    assert "forecast for" in refused["subject"]
-    assert "in preparation" in refused["subject"]
+    absent = "This email has no forecast for tomorrow; the latest is in Pyracast."
+    promise = "If it is ready by 15:24, we will email you again."
+    assert absent in refused["body"]
+    assert (promise in refused["body"]) is not plain
+    assert absent in after.body
     assert promise not in after.body
-    assert "There is no forecast for tomorrow." in after.body
-    assert "no forecast for" in after.subject
+    assert "in this email" in refused["subject"]
+    assert after.subject == refused["subject"]
+
+
+@pytest.mark.parametrize("language", ["en", "tr"])
+def test_a_late_email_says_which_forecast_it_carries_as_the_page_may_show_a_newer_one(
+    site: Site, language: str
+) -> None:
+    ReminderSchedule.objects.filter(pk=site.schedule.pk).update(language=language)
+    carried = todays(site, local("08:50"))
+    newer = issue(site.facts, TOMORROW, local("09:35"), 90, reference=local("09:35"))
+    finish(morning_job(site, SlotStatus.PENDING), local("08:50"))
+    delivery_id = reminder(local("10:00"))
+    assert process_notification(delivery_id, local("10:00"))
+    message = only_mail()
+    assert stored(delivery_id).method_issue_id == carried.pk
+    shown = day_without_figures(site.facts.plant_id, TOMORROW, local("10:00"))
+    assert shown is not None
+    assert shown.issue == newer
+    assert says_what_it_carries(message, "08:50", language)
+    sheet = attached_sheet(message)
+    assert all("Pyracast'te" not in str(cell.value) for row in sheet.iter_rows() for cell in row)
+
+
+def test_a_late_email_dates_an_earlier_days_forecast_with_its_day(site: Site) -> None:
+    yesterdays(site)
+    finish(morning_job(site, SlotStatus.PENDING), local("08:50"))
+    delivery_id = reminder(local("11:00"))
+    assert process_notification(delivery_id, local("11:00"))
+    assert says_what_it_carries(only_mail(), "9 Nov, 08:40")
+
+
+def test_an_email_without_a_forecast_the_page_shows_speaks_only_of_itself(site: Site) -> None:
+    issue(site.facts, TOMORROW, local("09:35"), 90, reference=local("09:35"))
+    earlier_forecast(site.facts)
+    finish(morning_job(site, SlotStatus.PENDING), local("09:35"))
+    delivery_id = reminder(local("10:00"))
+    assert process_notification(delivery_id, local("10:00"))
+    message = only_mail()
+    assert "no forecast for Wed 11 Nov in this email" in message.subject
+    assert (
+        "This email has no forecast for tomorrow; the latest is in Pyracast. "
+        "If it is ready by 15:24, we will email you again." in message.body
+    )
+    for part in (message.body, html(message)):
+        assert "being prepared" not in part
+        assert "This email carries" not in part
+
+
+@pytest.mark.parametrize(
+    ("status", "goes_on"),
+    [
+        (SlotStatus.RUNNING, True),
+        (SlotStatus.RETRY, True),
+        (SlotStatus.FAILED, False),
+        (SlotStatus.SUCCEEDED, False),
+    ],
+)
+def test_a_forecast_is_called_in_preparation_only_while_its_round_works_on_it(
+    site: Site, status: SlotStatus, goes_on: bool
+) -> None:
+    earlier_forecast(site.facts)
+    morning_job(site, status, due=local("09:20"))
+    delivery_id = reminder()
+    assert process_notification(delivery_id, local("09:06"))
+    message = only_mail()
+    assert ("forecast for Wed 11 Nov in preparation" in message.subject) is goes_on
+    assert ("no forecast for Wed 11 Nov in this email" in message.subject) is not goes_on
+    for part in (str(message.body), unescape(html(message))):
+        assert ("Tomorrow's forecast is being prepared." in part) is goes_on
+        assert ("This email has no forecast for tomorrow" in part) is not goes_on
 
 
 @pytest.mark.parametrize("missing", ["tomorrow", "today"])
@@ -559,8 +644,13 @@ def test_a_late_reminder_names_its_missing_day(site: Site, missing: str) -> None
     delivery_id = reminder(local("11:00"))
     assert process_notification(delivery_id, local("11:00"))
     message = only_mail()
-    gap = "Tomorrow's forecast is being prepared." if missing == "tomorrow" else "No forecast data"
+    gap = (
+        "This email has no forecast for tomorrow; the latest is in Pyracast."
+        if missing == "tomorrow"
+        else "No forecast data"
+    )
     assert gap in message.body
+    assert says_what_it_carries(message, "10:20") is (missing == "today")
     assert ("140.00 MWh" in message.body) is (missing == "today")
 
 

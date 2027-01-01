@@ -40,8 +40,8 @@ pytestmark = pytest.mark.django_db(transaction=True)
 
 def _assert_mail_names(message: bytes, *, plant: str, subject: str, forecast: bool = True) -> None:
     payload = json.loads(message)
-    state = "" if forecast else " in preparation"
-    assert payload["subject"] == f"{subject}: forecast for Wed 11 Nov{state} · Tenant"
+    day = "forecast for Wed 11 Nov" if forecast else "no forecast for Wed 11 Nov in this email"
+    assert payload["subject"] == f"{subject}: {day} · Tenant"
     lines = payload["body"].splitlines()
     if forecast:
         assert lines[:2] == [
@@ -141,8 +141,10 @@ def test_both_plants_with_the_same_subject_label_show_their_own_number(
             subject=short + number,
             forecast=forecast,
         )
-        plain, _ = build_unavailable_message(item, SLOT)
-        assert plain.subject == f"{short}{number}: forecast for Wed 11 Nov in preparation · Tenant"
+        plain, _ = build_unavailable_message(item)
+        assert (
+            plain.subject == f"{short}{number}: no forecast for Wed 11 Nov in this email · Tenant"
+        )
         assert plain.body.splitlines()[:2] == [full + number, "Workspace: Tenant"]
 
 

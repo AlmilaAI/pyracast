@@ -682,7 +682,7 @@
                 "Measurement basis",
                 "Forecast (MWh)",
                 "Forecast status",
-                "Days of production (if under 14)",
+                "Provisional",
                 "Outage status",
                 "Outage loss (MWh)"
               ],
@@ -695,7 +695,7 @@
                 "net_export",
                 null,
                 "missing",
-                null,
+                "false",
                 "unknown_impact",
                 null
               ],
@@ -708,7 +708,7 @@
                 "net_export",
                 null,
                 "missing",
-                null,
+                "false",
                 "unknown_impact",
                 null
               ],
@@ -721,7 +721,7 @@
                 "net_export",
                 null,
                 "missing",
-                null,
+                "false",
                 "unknown_impact",
                 null
               ],
@@ -734,7 +734,7 @@
                 "net_export",
                 null,
                 "missing",
-                null,
+                "false",
                 "unknown_impact",
                 null
               ],
@@ -747,7 +747,7 @@
                 "net_export",
                 null,
                 "missing",
-                null,
+                "false",
                 "unknown_impact",
                 null
               ],
@@ -760,7 +760,7 @@
                 "net_export",
                 null,
                 "missing",
-                null,
+                "false",
                 "unknown_impact",
                 null
               ],
@@ -773,7 +773,7 @@
                 "net_export",
                 null,
                 "missing",
-                null,
+                "false",
                 "unknown_impact",
                 null
               ],
@@ -786,7 +786,7 @@
                 "net_export",
                 null,
                 "missing",
-                null,
+                "false",
                 "unknown_impact",
                 null
               ],
@@ -799,7 +799,7 @@
                 "net_export",
                 null,
                 "missing",
-                null,
+                "false",
                 "unknown_impact",
                 null
               ],
@@ -812,7 +812,7 @@
                 "net_export",
                 null,
                 "missing",
-                null,
+                "false",
                 "unknown_impact",
                 null
               ],
@@ -825,7 +825,7 @@
                 "net_export",
                 null,
                 "missing",
-                null,
+                "false",
                 "unknown_impact",
                 null
               ]
@@ -4931,7 +4931,7 @@
                 "Measurement basis",
                 "Forecast (MWh)",
                 "Forecast status",
-                "Days of production (if under 14)",
+                "Provisional",
                 "Outage status",
                 "Outage loss (MWh)"
               ],
@@ -4944,7 +4944,7 @@
                 "net_export",
                 null,
                 "missing",
-                null,
+                "false",
                 "unknown_impact",
                 null
               ],
@@ -4957,7 +4957,7 @@
                 "net_export",
                 null,
                 "missing",
-                null,
+                "false",
                 "unknown_impact",
                 null
               ],
@@ -4970,7 +4970,7 @@
                 "net_export",
                 null,
                 "missing",
-                null,
+                "false",
                 "unknown_impact",
                 null
               ],
@@ -4983,7 +4983,7 @@
                 "net_export",
                 null,
                 "missing",
-                null,
+                "false",
                 "unknown_impact",
                 null
               ],
@@ -4996,7 +4996,7 @@
                 "net_export",
                 null,
                 "missing",
-                null,
+                "false",
                 "unknown_impact",
                 null
               ],
@@ -5009,7 +5009,7 @@
                 "net_export",
                 null,
                 "missing",
-                null,
+                "false",
                 "unknown_impact",
                 null
               ],
@@ -5022,7 +5022,7 @@
                 "net_export",
                 null,
                 "missing",
-                null,
+                "false",
                 "unknown_impact",
                 null
               ],
@@ -5035,7 +5035,7 @@
                 "net_export",
                 null,
                 "missing",
-                null,
+                "false",
                 "unknown_impact",
                 null
               ],
@@ -5048,7 +5048,7 @@
                 "net_export",
                 null,
                 "missing",
-                null,
+                "false",
                 "unknown_impact",
                 null
               ],
@@ -5061,7 +5061,7 @@
                 "net_export",
                 null,
                 "missing",
-                null,
+                "false",
                 "unknown_impact",
                 null
               ],
@@ -5074,7 +5074,7 @@
                 "net_export",
                 null,
                 "missing",
-                null,
+                "false",
                 "unknown_impact",
                 null
               ]

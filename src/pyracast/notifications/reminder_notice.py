@@ -4,6 +4,7 @@ from django.utils.translation import gettext as _
 
 from pyracast.accounts.terms import legal_url
 from pyracast.notifications.event_messages import plant_name
+from pyracast.notifications.formats import update_moment_text
 from pyracast.notifications.links import (
     outages_url,
     plant_url,
@@ -11,11 +12,11 @@ from pyracast.notifications.links import (
     reminders_url,
 )
 from pyracast.notifications.models import NotificationDelivery
-from pyracast.notifications.reminder_slot import edition, later_mail_by, slot_days
+from pyracast.notifications.reminder_slot import edition, slot_days
 from pyracast.notifications.rendering import (
     ForecastMail,
     no_forecast_subject,
-    not_ready_text,
+    not_in_email_text,
     recipient_notice,
     workspace_line,
 )
@@ -36,7 +37,19 @@ def reminder_footer() -> str:
     return _("The workspace administrators choose the send time, the updates and the recipients.")
 
 
-def forecast_mail(delivery: NotificationDelivery, *, with_stop: bool = True) -> ForecastMail:
+def due_line(delivery: NotificationDelivery, forecast_at: datetime) -> str:
+    return _("This email carries the %(time)s forecast; the latest is in Pyracast.") % {
+        "time": update_moment_text(
+            forecast_at,
+            timezone=delivery.schedule.region.timezone,
+            today=slot_days(delivery)[0],
+        )
+    }
+
+
+def forecast_mail(
+    delivery: NotificationDelivery, *, with_stop: bool = True, due_line: str = ""
+) -> ForecastMail:
     region = delivery.schedule.region
     return ForecastMail(
         footer=reminder_footer(),
@@ -44,13 +57,14 @@ def forecast_mail(delivery: NotificationDelivery, *, with_stop: bool = True) -> 
         outages_url=outages_url(delivery.schedule.region),
         production_upload_url=production_upload_url(delivery.schedule.region),
         edition=edition(delivery),
+        due_line=due_line,
         settings_url=reminders_url(region),
         privacy_url=legal_url("privacy", delivery.language) if with_stop else "",
         stop_url=forecast_stop_url(delivery) if with_stop else "",
     )
 
 
-def unavailable_text(delivery: NotificationDelivery, now: datetime) -> tuple[str, str]:
+def unavailable_text(delivery: NotificationDelivery) -> tuple[str, str]:
     """Subject and body of the notice sent when preparation failed, composed without templates
     so that a broken template cannot suppress it; the caller holds the delivery's language."""
     region = delivery.schedule.region
@@ -63,14 +77,13 @@ def unavailable_text(delivery: NotificationDelivery, now: datetime) -> tuple[str
         name,
         show_plant_id=needs_plant_id(delivery, name),
     )
-    later = later_mail_by(delivery, now)
     mail = forecast_mail(delivery)
     body = "\n".join(
         (
             identity.mail_plant(),
             workspace_line(identity),
             "",
-            not_ready_text(later, region.timezone),
+            not_in_email_text(),
             "",
             f"{_('Open plant in Pyracast')}:",
             plant_url(region),
@@ -84,4 +97,4 @@ def unavailable_text(delivery: NotificationDelivery, now: datetime) -> tuple[str
             f"{_('Stop these emails')}: {mail.stop_url}",
         )
     )
-    return no_forecast_subject(identity, tomorrow, still_coming=later is not None), body
+    return no_forecast_subject(identity, tomorrow), body

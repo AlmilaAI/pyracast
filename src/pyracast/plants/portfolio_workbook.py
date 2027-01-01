@@ -487,7 +487,7 @@ def _import_sheet(portfolio: PortfolioDay, zone: ZoneInfo) -> TableSheet:
         Column(_("Measurement basis"), ColumnKind.TEXT),
         Column(_("Forecast (MWh)"), ColumnKind.NUMBER, decimals=_MWH_DECIMALS),
         Column(_("Forecast status"), ColumnKind.TEXT),
-        Column(_("Days of production (if under 14)"), ColumnKind.NUMBER, decimals=0),
+        Column(_("Provisional"), ColumnKind.TEXT),
         Column(_("Outage status"), ColumnKind.TEXT),
         Column(_("Outage loss (MWh)"), ColumnKind.NUMBER, decimals=_MWH_DECIMALS),
     )
@@ -501,7 +501,7 @@ def _import_sheet(portfolio: PortfolioDay, zone: ZoneInfo) -> TableSheet:
             text(row.measurement_basis.value),
             number(row.forecast_mwh, decimals=_MWH_DECIMALS),
             text(row.status.value),
-            integer(row.provisional_record_days),
+            text("false" if row.provisional_record_days is None else "true"),
             text(row.outage_status.value),
             number(row.outage_impact_mwh, decimals=_MWH_DECIMALS),
         )

@@ -272,9 +272,6 @@ msgstr "GÖP tahmini"
 msgid "Days"
 msgstr "Günler"
 
-msgid "Days of production (if under 14)"
-msgstr "Üretim günü (14'ten azsa)"
-
 msgid "Declared"
 msgstr "Beyan edilen"
 

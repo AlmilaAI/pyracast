@@ -283,7 +283,7 @@ def trial_delivery_sentence(
         f"{expected_days} günün {on_time_days} gününde KGÜP tahmini 15:30'dan önce hazırdı."
     ]
     if late_days:
-        sentences.append(f"{late_days} gün 15:30'dan sonra hazır oldu.")
+        sentences.append(f"{late_days} gün 15:30'a yetişmedi.")
     if missed_days:
         sentences.append(f"{missed_days} gün kullanılabilir tahmin yoktu.")
     return " ".join(sentences)
@@ -299,9 +299,7 @@ def recalculated_note(recalculated_days: int, *, include_count: bool = True) -> 
 
 
 def late_forecasts_note(late_days: int) -> str:
-    return (
-        f"{late_days} gün tahminimiz 15:30'dan sonra hazır oldu. Bu günleri hata hesabına katmadık."
-    )
+    return f"{late_days} gün tahminimiz 15:30'a yetişmedi. Bu günleri hata hesabına katmadık."
 
 
 def missed_days_note(missed_days: int) -> str:

@@ -407,9 +407,7 @@ def prepare_shape(system: System, monkeypatch: pytest.MonkeyPatch, shape: str) -
         monkeypatch.setattr(jobs, "build_message", broken)
 
 
-NO_FIGURES = (
-    "Tomorrow's forecast is being prepared. If it is ready by 15:25, we will email you again."
-)
+NO_FIGURES = "This email has no forecast for tomorrow; the latest is in Pyracast."
 FOOTER = "The workspace administrators choose the send time, the updates and the recipients."
 
 
@@ -432,7 +430,8 @@ def expected_text(system: System, shape: str) -> str:
             f"{plant}?date=2026-11-11",
         ]
     else:
-        lines = [*heading, NO_FIGURES, "", "Open plant in Pyracast:", plant]
+        follows = "" if shape == "notice" else " If it is ready by 15:24, we will email you again."
+        lines = [*heading, NO_FIGURES + follows, "", "Open plant in Pyracast:", plant]
     settings = plant.replace("/forecast/", "/settings/?view=reminders")
     return "\n".join(
         [

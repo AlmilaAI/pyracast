@@ -550,6 +550,23 @@ def test_late_edit_skips_sale_and_reaches_plan(morning: Morning, state: str) -> 
     assert process_notification(plan.pk, plan.scheduled_for)
 
 
+@pytest.mark.parametrize("seconds_past", [0, 30])
+def test_the_email_names_the_last_time_that_still_brings_another(
+    morning: Morning, seconds_past: int
+) -> None:
+    m = morning
+    m.publish(SLOT - HOUR, partial=True)
+    m.sent()
+    assert "If it is completed by 15:24, a new email follows." in str(mail.outbox[-1].body)
+    ready = PLAN - MINUTE + seconds_past * SECOND
+    m.publish(ready)
+    row = m.update(ready, "plan")
+    assert process_notification(row.pk, ready) is (seconds_past == 0)
+    row.refresh_from_db()
+    assert (row.status == "sent") is (seconds_past == 0)
+    assert (row.update_decision_reason == "after_last_safe_dispatch") is (seconds_past > 0)
+
+
 @pytest.mark.parametrize("anchor", ["unavailable", "plain", "partial", "complete"])
 def test_first_complete_day_after_notice_and_no_replacement_with_gaps(
     morning: Morning, anchor: str
@@ -567,7 +584,7 @@ def test_first_complete_day_after_notice_and_no_replacement_with_gaps(
         assert first.forecast_complete
     elif anchor == "partial":
         assert first.forecast_complete is False
-        assert "a new email follows by 15:25." in str(mail.outbox[-1].body)
+        assert "If it is completed by 15:24, a new email follows." in str(mail.outbox[-1].body)
     else:
         assert first.forecast_kind == "unavailable"
         assert first.prepared_message

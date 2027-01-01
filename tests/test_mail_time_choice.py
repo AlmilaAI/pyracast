@@ -246,7 +246,7 @@ def test_an_afternoon_email_leaves_at_its_minute_with_what_there_is(
     assert day_of(m, "12:00") == [clock]
 
     body = str(mail.outbox[0].body)
-    assert ("There is no forecast for tomorrow" in body) is not figures
+    assert ("This email has no forecast for tomorrow" in body) is not figures
 
 
 def test_an_outage_not_yet_worked_in_holds_the_email_six_minutes_at_most(morning: Morning) -> None:

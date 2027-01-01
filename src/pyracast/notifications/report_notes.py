@@ -170,7 +170,7 @@ def unchecked_outages_line(report: ForecastReport) -> str:
     since = update_moment_text(
         report.outages_unchecked_since, timezone=report.timezone, today=report.days[0].day
     )
-    return _("Includes outages entered by %(time)s.") % {"time": since}
+    return _("Outage records were last checked at %(time)s.") % {"time": since}
 
 
 def stale_notice(report: ForecastReport) -> tuple[str, str]:

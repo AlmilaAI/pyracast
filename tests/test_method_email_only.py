@@ -30,7 +30,7 @@ from tests.support.series_reads import SeriesReads, local_day
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
-NO_FIGURES = "Tomorrow's forecast is being prepared."
+NO_FIGURES = "This email has no forecast for tomorrow; the latest is in Pyracast."
 
 
 @pytest.fixture

@@ -68,7 +68,7 @@ def unavailable(monkeypatch: pytest.MonkeyPatch) -> None:
 
 @override_settings(PYRACAST_PUBLIC_ORIGIN=ORIGIN)
 @pytest.mark.parametrize("language", ["en", "tr"])
-def test_the_failure_notice_says_the_forecast_is_coming_and_links_to_the_plant(
+def test_the_failure_notice_speaks_of_itself_and_links_to_the_plant(
     monkeypatch: pytest.MonkeyPatch, language: str
 ) -> None:
     unavailable(monkeypatch)
@@ -79,15 +79,13 @@ def test_the_failure_notice_says_the_forecast_is_coming_and_links_to_the_plant(
     region = reminder.schedule.region
     subject, sentence, action = {
         "en": (
-            "Kayseri solar park: forecast for Wed 11 Nov in preparation",
-            "Tomorrow's forecast is being prepared. If it is ready by 15:25, we will email "
-            "you again.",
+            "Kayseri solar park: no forecast for Wed 11 Nov in this email",
+            "This email has no forecast for tomorrow; the latest is in Pyracast.",
             "Open plant in Pyracast:",
         ),
         "tr": (
-            "Kayseri solar park: 11 Kas\u0131m Çarşamba tahmini haz\u0131rlan\u0131yor",
-            "Yar\u0131n\u0131n tahmini haz\u0131rlan\u0131yor. "
-            "15:25 öncesinde haz\u0131r olursa yeniden e-posta göndeririz.",
+            "Kayseri solar park: bu e-postada 11 Kas\u0131m Çarşamba tahmini yok",
+            "Bu e-postada yar\u0131n\u0131n tahmini yok; en güncel hâli Pyracast'te.",
             "Santrali Pyracast'te aç:",
         ),
     }[language]
@@ -108,12 +106,12 @@ def test_the_failure_notice_says_the_forecast_is_coming_and_links_to_the_plant(
         (
             "forecast",
             "en",
-            "Kayseri solar park: forecast for Wed 11 Nov in preparation · Footer workspace",
+            "Kayseri solar park: no forecast for Wed 11 Nov in this email · Footer workspace",
         ),
         (
             "unavailable",
             "tr",
-            "Kayseri solar park: 11 Kas\u0131m Çarşamba tahmini haz\u0131rlan\u0131yor · "
+            "Kayseri solar park: bu e-postada 11 Kas\u0131m Çarşamba tahmini yok · "
             "Footer workspace",
         ),
     ],

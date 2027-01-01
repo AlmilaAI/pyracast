@@ -76,7 +76,7 @@ from pyracast.regions.delivery import last_delivered_day
 from pyracast.solar import daylight_window
 from pyracast.stored_data import DamagedStoredDataError, decoding, log_fault
 
-PORTFOLIO_SCHEMA_VERSION = "3"
+PORTFOLIO_SCHEMA_VERSION = "2"
 _HOUR = timedelta(hours=1)
 _ACTIVE_UPDATE_STATUSES = frozenset({ForecastUpdateStatus.PENDING, ForecastUpdateStatus.RUNNING})
 _FAILED_UPDATE_STATUSES = frozenset(

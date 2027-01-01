@@ -8,7 +8,7 @@
 Bugünkü {{ offer.vat }} KDV ile {{ offer.total }}
 {{ offer.period }}, tek fatura, 30 gün vade
 
-Ertesi günün saatlik üretim tahmini, seçtiğiniz saatte Excel dosyasıyla e-postanıza gelir. Hava tahmini veya duruş kaydı değişince tahmini yenileriz.
+Ertesi günün saatlik üretim tahminini uygulamada görürsünüz.
 
 Uygunsa, şirketinizi temsile yetkili kişinin {{ offer.seller.mailbox }} adresine “{{ offer.acceptance }}” yazması, adını ve görevini eklemesi yeterlidir. Bu e-postayı yanıtlayabilir. Onayı başkası veriyorsa bu e-postayı ona iletin.
 

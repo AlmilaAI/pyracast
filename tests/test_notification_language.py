@@ -64,15 +64,15 @@ def test_schedule_pins_explicit_language_for_every_recipient_and_defaults_to_eng
     [
         (
             "en",
-            "forecast for Wed 11 Nov in preparation",
-            "Tomorrow's forecast is being prepared. If it is ready by 15:25, we will email "
-            "you again.",
+            "no forecast for Wed 11 Nov in this email",
+            "This email has no forecast for tomorrow; the latest is in Pyracast. "
+            "If it is ready by 15:24, we will email you again.",
         ),
         (
             "tr",
-            "11 Kas\u0131m Çarşamba tahmini haz\u0131rlan\u0131yor",
-            "Yar\u0131n\u0131n tahmini haz\u0131rlan\u0131yor. "
-            "15:25 öncesinde haz\u0131r olursa yeniden e-posta göndeririz.",
+            "bu e-postada 11 Kas\u0131m Çarşamba tahmini yok",
+            "Bu e-postada yar\u0131n\u0131n tahmini yok; en güncel hâli Pyracast'te. "
+            "15:24 öncesinde haz\u0131r olursa yeniden e-posta göndeririz.",
         ),
     ],
 )
