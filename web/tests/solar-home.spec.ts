@@ -3022,8 +3022,8 @@ test("both finders show permanent unlicensed signup link without popup or select
         // Hero intro, dashed curve label switching, and delivery table
         await expect(page.locator("main h1 + p")).toHaveText(
             lang === "tr"
-                ? "Teklif ve KGÜP için saatlik tahmin. Gün boyu yenilenir."
-                : "Hourly forecasts for your bid and KGÜP (production plan). Updated throughout the day.",
+                ? "Pyracast, Türkiye'deki güneş santrallerinin üretimini tahmin eder. Teklif ve KGÜP için saatlik, gün boyu güncel."
+                : "Pyracast forecasts the output of solar plants in Türkiye: hourly, for your bid and KGÜP (production plan), updated throughout the day.",
         );
         const strip = page.locator("[data-solar-strip]");
         await expect(strip.locator('[data-ghost-label="fixed"]')).toBeVisible();

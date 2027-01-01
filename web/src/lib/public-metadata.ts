@@ -109,7 +109,7 @@ const descriptions = {
         home: {
             title: "Day-ahead solar power forecasting",
             description:
-                "See your solar plant's production for tomorrow, hourly or every 15 minutes, download it in Excel, and compare past months with what you actually produced.",
+                "Pyracast forecasts your solar plant's production for tomorrow, hourly or every 15 minutes. Download it in Excel and compare past months with what you actually produced.",
         },
         privacy: {
             title: "Privacy notice",
@@ -141,7 +141,7 @@ const descriptions = {
         home: {
             title: "Güneş santrali (GES) üretim tahmini",
             description:
-                "Güneş santralinizin yarınki üretimini saatlik veya 15 dakikalık görün, Excel olarak indirin. Geçmiş ayları gerçek üretiminizle yan yana karşılaştırın.",
+                "Pyracast, güneş santralinizin yarınki üretimini saatlik veya 15 dakikalık tahmin eder. Excel olarak indirin, geçmiş ayları gerçek üretiminizle karşılaştırın.",
         },
         privacy: {
             title: "Gizlilik ve aydınlatma",

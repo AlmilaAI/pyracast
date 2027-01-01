@@ -1,7 +1,11 @@
 import type { Language } from "@/i18n/language";
 import { MISSING } from "@/lib/format/number";
 import { formatDay, shiftDay } from "@/lib/format/time";
-import { kgupAccuracyPath } from "@/lib/kgup-accuracy-metadata";
+import {
+    kgupAccuracyPath,
+    kgupAccuracyText,
+} from "@/lib/kgup-accuracy-metadata";
+import { siteName, siteOrigin } from "@/lib/public-metadata";
 import { tryRequestBundle } from "@/lib/content/request";
 import {
     hasTurkishMethodologyGuide,
@@ -23,6 +27,7 @@ import { AccuracyChart } from "./kgup-accuracy-chart";
 import { kgupAccuracyCopy } from "./kgup-accuracy-copy";
 import styles from "./kgup-accuracy.module.css";
 import { SiteShell } from "./site-shell";
+import { StructuredData } from "./structured-data";
 
 // A share of AC power read as energy: 7 % is 0.7 MWh in each hour of such a plant.
 const exampleMegawatts = 10;
@@ -305,6 +310,38 @@ function Monthly({ language, accuracy: { monthly, errorTicks } }: Shown) {
     );
 }
 
+function AccuracyData({
+    language,
+    file,
+}: {
+    language: Language;
+    file: AccuracyFile;
+}) {
+    const { title, description } = kgupAccuracyText(language, file);
+    return (
+        <StructuredData
+            data={{
+                "@type": "Dataset",
+                name: title,
+                description,
+                url: siteOrigin + kgupAccuracyPath(language),
+                inLanguage: language,
+                temporalCoverage: `${file.total.first_day}/${file.total.last_day}`,
+                spatialCoverage: "Türkiye",
+                dateModified: file.calculated_on,
+                isAccessibleForFree: true,
+                isBasedOn: "https://seffaflik.epias.com.tr/",
+                creator: {
+                    "@type": "Organization",
+                    "@id": `${siteOrigin}/#organization`,
+                    name: siteName,
+                    url: `${siteOrigin}/`,
+                },
+            }}
+        />
+    );
+}
+
 export async function KgupAccuracyPage({
     language,
     file,
@@ -320,6 +357,7 @@ export async function KgupAccuracyPage({
             page="kgup-accuracy"
             currentPath={kgupAccuracyPath(language)}
         >
+            <AccuracyData language={language} file={file} />
             <main id="main-content" tabIndex={-1} className={styles.page}>
                 <header>
                     <p>{copy.audience}</p>
