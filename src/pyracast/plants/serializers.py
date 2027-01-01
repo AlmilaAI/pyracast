@@ -1652,8 +1652,14 @@ class ErrorCostDisplayQuery(ErrorCostQuery):
 
 
 class ErrorCostPairOutput(serializers.Serializer[Any]):
-    imbalance_tl = serializers.CharField()
-    kupst_tl = serializers.CharField()
+    imbalance_tl = serializers.CharField(allow_null=True)
+    kupst_tl = serializers.CharField(allow_null=True)
+
+
+class ErrorCostPlanOutput(ErrorCostPairOutput):
+    imbalance_hours = serializers.IntegerField()
+    kupst_hours = serializers.IntegerField()
+    kupst_lower_bound = serializers.BooleanField()
 
 
 class BillingSegmentOutput(serializers.Serializer[Any]):
@@ -1685,6 +1691,7 @@ class MonthRateNoteOutput(serializers.Serializer[Any]):
 
 
 class HourErrorCostOutput(serializers.Serializer[Any]):
+    final_plan_mwh = serializers.FloatField(allow_null=True, required=False)
     start = serializers.DateTimeField()
     end = serializers.DateTimeField()
     outage = serializers.BooleanField()
@@ -1725,10 +1732,10 @@ class DayErrorCostOutput(serializers.Serializer[Any]):
     no_forecast_hours = serializers.IntegerField()
     not_calculated_hours = serializers.IntegerField()
     not_calculated_by_reason = serializers.DictField(child=serializers.IntegerField())
-    compared_plan = ErrorCostPairOutput(allow_null=True)
+    compared_plan = ErrorCostPlanOutput(allow_null=True)
     compared_forecast = ErrorCostPairOutput(allow_null=True)
     compared_difference = ErrorCostPairOutput(allow_null=True)
-    no_forecast_plan = ErrorCostPairOutput(allow_null=True)
+    no_forecast_plan = ErrorCostPlanOutput(allow_null=True)
     compared_plan_imbalance_open = serializers.BooleanField()
     compared_forecast_imbalance_open = serializers.BooleanField()
     no_forecast_imbalance_open = serializers.BooleanField()
@@ -1755,17 +1762,18 @@ class ErrorCostOutput(serializers.Serializer[Any]):
     display_units = DisplayUnitsOutput()
     quarter_hour_unsupported = serializers.BooleanField()
     rates_missing_all = serializers.BooleanField()
+    kupst_plan = serializers.ChoiceField(choices=("first", "last"), required=False)
     plan_mode = serializers.ChoiceField(choices=("paired", "no_plan", "unpublished_2027"))
     production_basis = serializers.ChoiceField(choices=("settled", "provisional", "none"))
     compared_hours = serializers.IntegerField()
     compared_days = serializers.IntegerField()
     calculated_afterwards_days = serializers.IntegerField()
-    compared_plan = ErrorCostPairOutput(allow_null=True)
+    compared_plan = ErrorCostPlanOutput(allow_null=True)
     compared_forecast = ErrorCostPairOutput(allow_null=True)
     compared_difference = ErrorCostPairOutput(allow_null=True)
     outage_hours = serializers.IntegerField()
     no_forecast_hours = serializers.IntegerField()
-    no_forecast_plan = ErrorCostPairOutput(allow_null=True)
+    no_forecast_plan = ErrorCostPlanOutput(allow_null=True)
     not_calculated_hours = serializers.IntegerField()
     not_calculated_by_reason = serializers.DictField(child=serializers.IntegerField())
     billing_segments = BillingSegmentOutput(many=True)
