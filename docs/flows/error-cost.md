@@ -15,10 +15,13 @@ Monthly [imbalance and KÜPST estimates](../MARKET.md#what-an-error-costs) for l
 1. For Istanbul plants without storage, read [Comparison](forecast-and-comparison.md),
    [final plans](epias-collection.md), prices, direction and dated rates in one snapshot.
    Recompute on each request. First KGÜP stands for sales in imbalance.
-2. The first complete final observation switches the entire plant-month to last KGÜP for
-   KÜPST. Until then it shows the first-plan scenario. Screen, workbook and API
-   (`kupst_plan`) identify the reference. Match the meter basis and UTC start.
-   Sum units before applying tolerance. With multiple units, mark the pooled plan charge
+2. Keep the first KGÜP scenario until last KGÜP prices KÜPST on every compared day.
+   With three or more compared days, exempt the newest two. Zero TL counts.
+   With no comparisons, require a priced plan-only hour. Screen, workbook and API
+   (`kupst_plan`) share one monthly choice. Match meter basis and UTC start.
+   Stored plans survive disconnection if the meter code still matches.
+   Sum units before checking size and applying tolerance. An implausible hour excludes
+   the entire final day. With multiple units, mark the pooled plan charge
    as a lower bound under common rates and omit its forecast difference.
 3. Each line pairs forecast and plan on its own priced daylight hours. Keep plan-only hours
    separate when forecasts are missing or renewing. Group counts cover the union.

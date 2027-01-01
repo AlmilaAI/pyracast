@@ -41,6 +41,16 @@ def without_negative_hours(
     return tuple(read(reading) for reading in readings)
 
 
+def implausible_energy(
+    configuration: PlantConfiguration | None, capacity: Row | None, energy: Decimal
+) -> bool:
+    return (
+        configuration is not None
+        and capacity is not None
+        and energy > IMPLAUSIBLE_CEILING_FACTOR * _ceiling_mw(configuration, capacity)
+    )
+
+
 def refuse_implausible_energy(
     configuration: PlantConfiguration,
     hours: Iterable[tuple[datetime, Decimal | None]],
@@ -52,7 +62,5 @@ def refuse_implausible_energy(
         if energy is None:
             continue
         capacity = in_force(installed, local_day(start, configuration.timezone))
-        if capacity is not None and energy > IMPLAUSIBLE_CEILING_FACTOR * _ceiling_mw(
-            configuration, capacity
-        ):
+        if implausible_energy(configuration, capacity, energy):
             raise EpiasError("epias_energy_implausible", retryable=False, call=call, received=True)

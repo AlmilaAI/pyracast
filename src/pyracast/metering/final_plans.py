@@ -5,7 +5,7 @@ from decimal import Decimal
 from typing import cast
 from uuid import UUID
 
-from django.db.models import Exists, OuterRef, Q
+from django.db.models import Exists, OuterRef, Q, Subquery
 
 from pyracast.epias import FINAL_PLAN_BATCH, TIMEZONE
 from pyracast.metering.market_priority import provider_pause_ended
@@ -19,15 +19,20 @@ from pyracast.metering.models import (
 from pyracast.metering.official_acquisition import Scope, demand, final_resume_at
 from pyracast.metering.official_evidence import UnitIdentity, as_day
 from pyracast.metering.official_publication_models import CONTRACT, FINAL_CONTRACT
-from pyracast.metering.official_schedule_knowledge import standing_basis_confirmations
+from pyracast.metering.official_schedule_knowledge import (
+    available_knowledge,
+    known_mappings,
+    standing_basis_confirmations,
+)
 from pyracast.metering.official_schedule_policy import DAY
 from pyracast.metering.official_schedule_precedence import preferred_schedule_days
 from pyracast.metering.official_subscriptions import (
     eligible_collection_mappings,
-    production_plant_code_expression,
     reconcile_subscriptions,
     streams,
 )
+from pyracast.metering.plausibility import implausible_energy
+from pyracast.plants.capacity import in_force, plant_capacity
 from pyracast.plants.error_cost_month import DeviationPlans
 from pyracast.plants.models import MeasurementBasis, Plant
 from pyracast.plants.past_start import oldest_first_day, recorded_first_day
@@ -36,12 +41,19 @@ from pyracast.plants.past_start import oldest_first_day, recorded_first_day
 def _links(
     first: date, last: date, plant: Plant | None = None
 ) -> dict[date, list[OfficialScheduleMapping]]:
-    mappings = eligible_collection_mappings().filter(
+    if plant is None:
+        mappings = eligible_collection_mappings()
+    else:
+        known = available_knowledge(plant, None)
+        meter = known.order_by("-available_at", "-sequence", "-pk").values("comparison_eic")[:1]
+        mappings = OfficialScheduleMapping.objects.filter(
+            pk__in=known_mappings(plant, None).values("mapping_id"),
+            plant_eic=Subquery(meter),
+        )
+    mappings = mappings.filter(
         Q(ends_before=None) | Q(ends_before__gt=first),
         starts_on__lte=last,
     )
-    if plant is not None:
-        mappings = mappings.filter(plant=plant, plant_eic=production_plant_code_expression("plant"))
     by_plant: dict[int, list[OfficialScheduleMapping]] = defaultdict(list)
     for mapping in mappings.prefetch_related("units"):
         by_plant[mapping.plant_id].append(mapping)
@@ -226,7 +238,7 @@ def deviation_plans(plant: Plant, first: date, last: date) -> DeviationPlans:
     for hour in hours:
         if config is not None and hour.measurement_basis == config.measurement_basis:
             totals[hour.interval_start] += hour.planned_mwh
-    return DeviationPlans(totals if hours else None, pooled)
+    return DeviationPlans(totals or None, pooled)
 
 
 def _complete_hours(
@@ -250,11 +262,19 @@ def _complete_hours(
         edition = read.edition
         token = cast(UUID, read.attempt.permit_token)
         calls[edition.target_date].setdefault(token, {})[edition.uevcb_eic] = read
+    if not calls:
+        return []
     confirmations = list(
         standing_basis_confirmations()
-        .filter(mapping__plant=plant, starts_on__lte=last)
+        .filter(
+            mapping__plant=plant,
+            starts_on__lte=last,
+            knowledge__in=available_knowledge(plant, None),
+        )
         .order_by("-starts_on", "-confirmed_at", "-pk")
     )
+    config = plant.current_configuration
+    _, capacities = plant_capacity(plant)
     result: list[FinalPlanHour] = []
     for day in sorted(links):
         (mapping,) = links[day]
@@ -279,6 +299,15 @@ def _complete_hours(
                 for eic, unit in units.items()
             ):
                 continue
+            by_unit = {eic: as_day(call[eic].edition).hours for eic in units}
+            capacity = in_force(capacities, day)
+            if any(
+                implausible_energy(
+                    config, capacity, sum((h.planned_mwh for h in group), Decimal(0))
+                )
+                for group in zip(*by_unit.values(), strict=True)
+            ):
+                break
             result.extend(
                 FinalPlanHour(
                     h.interval_start,
@@ -287,8 +316,8 @@ def _complete_hours(
                     call[eic].observed_at,
                     MeasurementBasis(basis) if basis else None,
                 )
-                for eic in units
-                for h in as_day(call[eic].edition).hours
+                for eic, hours in by_unit.items()
+                for h in hours
             )
             break
     return result

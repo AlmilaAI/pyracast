@@ -1436,4 +1436,7 @@ test("a first plan alone keeps imbalance while last KGÜP is pending", async ({
     await expect(page.locator(".error-cost-day-row")).toContainText(
         "0 compared hours",
     );
+    await expect(page.locator(".error-cost-day-status")).toHaveText(
+        "Not calculated",
+    );
 });

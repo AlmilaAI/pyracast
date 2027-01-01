@@ -188,7 +188,7 @@ function DayList({
     if (visibleDays.length === 0) return null;
 
     function dayStatus(day: ErrorCostDay) {
-        if (day.no_forecast_hours > 0) {
+        if (day.compared_hours === 0 && day.no_forecast_hours > 0) {
             return t("group_no_forecast");
         }
         return t("group_not_calculated");

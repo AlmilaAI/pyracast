@@ -694,6 +694,18 @@ def _fault_surcharge_segments(
     return tuple(segments)
 
 
+def _last_plan_ready(days: Sequence[DayErrorCost]) -> bool:
+    compared = [day.compared_plan for day in days if day.compared_hours]
+    if not compared:
+        return any(
+            day.no_forecast_plan is not None and day.no_forecast_plan.kupst_tl is not None
+            for day in days
+        )
+    # Allow for the two late reads only if at least one compared day remains.
+    required = compared[:-2] or compared
+    return all(plan is not None and plan.kupst_tl is not None for plan in required)
+
+
 def plant_month_error_cost(
     access: WorkspaceAccess,
     tenant_id: int,
@@ -817,18 +829,24 @@ def month_error_cost(
             and output_days <= publication.unpublished_days
         )
 
-    plans = DeviationPlans() if standalone_2027 else final_plan_read(plant, month_start, end_date)
-    built_days = tuple(
-        _build_day(
-            comp_day,
-            eligible=eligible_by_day[comp_day.date],
-            rates_on=rates_on,
-            prices=prices,
-            plans=plans,
-            standalone_2027=standalone_2027,
+    def build_days(plans: DeviationPlans, standalone: bool = False) -> tuple[DayErrorCost, ...]:
+        return tuple(
+            _build_day(
+                comp_day,
+                eligible=eligible_by_day[comp_day.date],
+                rates_on=rates_on,
+                prices=prices,
+                plans=plans,
+                standalone_2027=standalone,
+            )
+            for comp_day in comparison.days
         )
-        for comp_day in comparison.days
-    )
+
+    plans = DeviationPlans() if standalone_2027 else final_plan_read(plant, month_start, end_date)
+    built_days = build_days(plans, standalone_2027)
+    if plans.final_mwh is not None and not _last_plan_ready(built_days):
+        plans = replace(plans, final_mwh=None)
+        built_days = build_days(plans)
 
     if standalone_2027 and any(
         day.compared_hours or "price_out_of_range" in day.not_calculated_by_reason
@@ -841,17 +859,7 @@ def month_error_cost(
         plan_mode = "no_plan"
         if standalone_2027:
             # Re-run in paired mode so missing-plan hours count accurately.
-            built_days = tuple(
-                _build_day(
-                    comp_day,
-                    eligible=eligible_by_day[comp_day.date],
-                    rates_on=rates_on,
-                    prices=prices,
-                    plans=plans,
-                    standalone_2027=False,
-                )
-                for comp_day in comparison.days
-            )
+            built_days = build_days(plans)
 
     compared_hours = sum(day.compared_hours for day in built_days)
     compared_days = sum(1 for day in built_days if day.compared_hours > 0)
