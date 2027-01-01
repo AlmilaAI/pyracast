@@ -166,7 +166,9 @@ test("robots.txt welcomes named assistants under the rules of every other crawle
     const [everyone, assistants, sitemap, ...rest] = (await response.text())
         .trim()
         .split("\n\n")
-        .map((group) => group.split("\n"));
+        .map((group) =>
+            group.split("\n").filter((line) => !line.startsWith("#")),
+        );
     const named = (group: string[]) =>
         group.filter((line) => line.startsWith("User-Agent: "));
     const rules = (group: string[]) =>
