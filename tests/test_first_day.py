@@ -3,10 +3,12 @@
 import json
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime, timedelta
+from decimal import Decimal
 from functools import partial
 from threading import Barrier
+from time import perf_counter
 from typing import Any
 from unittest.mock import patch
 from zoneinfo import ZoneInfo
@@ -15,7 +17,7 @@ import httpx
 import pytest
 from django.conf import LazySettings
 from django.contrib.auth.models import User
-from django.db import connection, connections, reset_queries
+from django.db import connection, connections, reset_queries, transaction
 from django.test import Client
 from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
@@ -42,6 +44,7 @@ from pyracast.method_forecasts import (
     weather_feeds,
     weather_history_eligibility,
 )
+from pyracast.method_forecasts.capacity_save import save_capacity
 from pyracast.method_forecasts.inputs import recorded_call, recorded_inputs_match
 from pyracast.method_forecasts.models import MethodSlotJob, SlotStatus
 from pyracast.method_forecasts.overdue_first_forecasts import regions_without_their_first_forecast
@@ -53,18 +56,31 @@ from pyracast.orchestration.delivery_health import delivery_health
 from pyracast.orchestration.dispatcher import phases
 from pyracast.orchestration.kinds import register_actors
 from pyracast.plants.approval import decide_review
+from pyracast.plants.capacity import Correct, StorageSpec, plant_capacity
 from pyracast.plants.issued_forecasts import recalculated_issues
 from pyracast.plants.models import (
+    ArrayPlacement,
+    CapacityOrigin,
+    MeasurementBasis,
     MethodIssue,
+    MethodIssueOrigin,
     MethodIssueStatus,
+    MountKind,
     Plant,
+    PlantCapacity,
+    PlantCapacityArray,
+    PlantCapacityRow,
+    PlantConfiguration,
     PlantMethodFacts,
     ProductionObservation,
+    ThermalClass,
 )
 from pyracast.plants.plan_source import plan_submission_deadline
 from pyracast.plants.present_version import of_the_morning
 from pyracast.plants.standing_forecast import rounds_before
+from pyracast.regions.models import AuditAction, AuditEvent, Region, RegionStatus
 from pyracast.regions.operations import approve_location_change, request_location_change
+from pyracast.slow_statements import SLOW_SECONDS
 from pyracast.trash import restore_region, trash_region
 from pyracast.update_clock import morning_of
 from tests.support.api import verified_admin
@@ -852,3 +868,256 @@ def test_a_registered_plant_goes_all_its_way_with_one_approval(
     plant.refresh_from_db()
     assert plant.stops_unjudged_since is None
     assert first_day.alarms() == set()
+
+
+def _stop_days(member: User, plant: Plant, first: date, last: date) -> None:
+    save_incident(
+        Member(member),
+        plant.region.tenant_id,
+        plant.region_id,
+        plant.pk,
+        kind="inverter",
+        title="All inverters",
+        notes="",
+        starts_at=at(0, day=first),
+        ends_at=at(0, day=last + DAY),
+        effect="plant_stopped",
+        stations_out=[],
+        available_dc_mw=None,
+    )
+
+
+def _set_storage(member: User, plant: Plant, *, present: bool) -> None:
+    revision, rows = plant_capacity(plant)
+    save_capacity(
+        Member(member),
+        plant.region.tenant_id,
+        plant.region_id,
+        plant.pk,
+        revision,
+        Correct(replace(rows[0], storage=StorageSpec(present=present))),
+    )
+
+
+def test_a_plant_approved_before_midnight_is_judged_by_the_next_days_tomorrow(
+    first_day: FirstDay,
+) -> None:
+    member, _, plant = first_day.approve("six-then-seven", at(23, 50))
+    seed_meter_days(plant, member, TODAY - 6 * DAY, TODAY)
+    first_day.run(18)
+    assert {row.target_date for row in issued(plant)} == {AFTER}
+
+    first_day.now = at(1, 55, TOMORROW)
+    assert first_day.alarms() == set()
+    first_day.now = at(2, 10, TOMORROW)
+    assert first_day.alarms() == set()
+
+    # Conversely, issuing today after midnight while real tomorrow fails must still ring.
+    other_member, _, other = first_day.approve("tomorrow-fails", at(23, 50))
+    first_day.run(2)
+    first_day.now = at(0, 1, TOMORROW)
+    seed_meter_days(other, other_member, TODAY - 9 * DAY, TODAY)
+    compute = runtime._compute_refresh
+
+    def fail_after(*args: Any, **kwargs: Any) -> object:
+        if args[4] == AFTER:
+            raise ValueError
+        return compute(*args, **kwargs)
+
+    with patch.object(runtime, "_compute_refresh", side_effect=fail_after):
+        first_day.run_until(
+            lambda: MethodSlotJob.objects.filter(plant=other, status=SlotStatus.FAILED).exists(),
+            LEASE,
+        )
+    assert {row.target_date for row in issued(other)} == {TOMORROW}
+    first_day.now = at(2, 10, TOMORROW)
+    assert regions_without_their_first_forecast(first_day.now) == (other.region_id,)
+    assert first_day.alarms() == {"first_forecast_missing"}
+
+
+def test_an_outage_short_plant_is_silent_before_facts_are_two_hours_old(
+    first_day: FirstDay,
+) -> None:
+    member, _, plant = first_day.approve("outage-short", at(10, 0))
+    seed_meter_days(plant, member, TODAY - 9 * DAY, TODAY - DAY)
+    _stop_days(member, plant, TODAY - 4 * DAY, TODAY - 2 * DAY)
+    first_day.now = at(10, 2)
+    first_day.run(8)
+    facts = PlantMethodFacts.objects.get(plant=plant)
+    assert facts.recorded_at > at(10, 1)
+    assert MethodIssue.objects.filter(
+        plant=plant, target_date=TOMORROW, status=MethodIssueStatus.SHORT_METER_HISTORY
+    ).exists()
+
+    first_day.now = at(12, 1)
+    assert first_day.alarms() == set()
+    first_day.now = at(15, 0)
+    assert first_day.alarms() == set()
+
+
+def test_fixing_an_uncomputable_layout_starts_the_two_hour_grace(
+    first_day: FirstDay,
+) -> None:
+    member, _, plant = first_day.approve("uncomputable", at(10, 0))
+    _set_storage(member, plant, present=True)
+    seed_meter_days(plant, member, FIRST, TODAY - DAY)
+    first_day.now = at(12, 30)
+    assert first_day.alarms() == set()
+
+    first_day.now = at(13, 0)
+    _set_storage(member, plant, present=False)
+    first_day.working = False
+    first_day.now = at(13, 1)
+    assert first_day.alarms() == set()
+
+    first_day.now = at(15, 0)
+    assert not MethodSlotJob.objects.filter(plant=plant).exists()
+    assert first_day.alarms() == {"first_forecast_missing"}
+
+
+def test_five_hundred_plants_check_without_slow_queries(first_day: FirstDay) -> None:
+    approved = at(10, 0)
+    first_day.now = approved
+    member, admin, overdue = first_day.approve("overdue", approved)
+    seed_meter_days(overdue, member, FIRST, TODAY - DAY)
+    tenant = overdue.region.tenant
+
+    regions = Region.objects.bulk_create(
+        Region(
+            tenant=tenant,
+            name=f"Scale {i}",
+            latitude=39.0 + (i % 20) * 0.01,
+            longitude=35.0 + (i // 20) * 0.01,
+            timezone=ISTANBUL.key,
+            status=RegionStatus.APPROVED,
+            approved_revision=1,
+            approved_at=approved,
+        )
+        for i in range(1, 500)
+    )
+    AuditEvent.objects.bulk_create(
+        AuditEvent(region=region, actor=admin, action=AuditAction.REGION_APPROVED, revision=1)
+        for region in regions
+    )
+    plants = Plant.objects.bulk_create(
+        Plant(region=region, name=f"Scale plant {i}") for i, region in enumerate(regions)
+    )
+    configs = PlantConfiguration.objects.bulk_create(
+        PlantConfiguration(
+            plant=plant,
+            region=plant.region,
+            revision=1,
+            region_revision=1,
+            latitude=plant.region.latitude,
+            longitude=plant.region.longitude,
+            timezone=ISTANBUL.key,
+            production_start=FIRST,
+            measurement_basis=MeasurementBasis.NET_EXPORT,
+            created_by=member,
+        )
+        for plant in plants
+    )
+    for plant, config in zip(plants, configs, strict=True):
+        plant.current_configuration = config
+    Plant.objects.bulk_update(plants, ["current_configuration"])
+    capacities = PlantCapacity.objects.bulk_create(
+        PlantCapacity(
+            plant=plant,
+            revision=1,
+            recorded_at=approved,
+            actor=member,
+            origin=CapacityOrigin.WORKSPACE,
+        )
+        for plant in plants
+    )
+    with transaction.atomic():
+        rows = PlantCapacityRow.objects.bulk_create(
+            PlantCapacityRow(
+                capacity=capacity,
+                entry=1,
+                first_day=FIRST,
+                export_limit_mw=80.0,
+                dc_capacity_mw=100.0,
+            )
+            for capacity in capacities
+        )
+        PlantCapacityArray.objects.bulk_create(
+            PlantCapacityArray(
+                row=row,
+                position=1,
+                dc_share=Decimal("1"),
+                placement=ArrayPlacement.GROUND,
+                mount=MountKind.SINGLE_AXIS,
+                axis_azimuth=180.0,
+                gcr=0.45,
+                max_angle=55.0,
+                backtrack=True,
+                gamma_pdc=-0.0035,
+                thermal_class=ThermalClass.FREESTANDING,
+            )
+            for row in rows
+        )
+    facts = PlantMethodFacts.objects.bulk_create(
+        PlantMethodFacts(
+            plant=plant,
+            revision=1,
+            altitude_m=1000.0,
+            latitude=plant.region.latitude,
+            longitude=plant.region.longitude,
+            history_from=FIRST,
+            recorded_at=approved,
+            actor=admin,
+            reason="Scale seed",
+        )
+        for plant in plants
+    )
+    # 450 already have tomorrow's forecast; 49 are short of readings (3 days).
+    MethodIssue.objects.bulk_create(
+        MethodIssue(
+            plant=plant,
+            capacity=capacity,
+            configuration=config,
+            facts=fact,
+            version="v1",
+            slot_at=at(10, 5),
+            reference_at=at(10, 5),
+            target_date=TOMORROW,
+            cutoff_at=at(10, 5),
+            issued_at=at(10, 5),
+            mode="paid",
+            origin=MethodIssueOrigin.LIVE,
+            status=MethodIssueStatus.ISSUED,
+            payloads={},
+            outage_scenarios={},
+            steps=[],
+        )
+        for plant, capacity, config, fact in zip(
+            plants[:450], capacities[:450], configs[:450], facts[:450], strict=True
+        )
+    )
+    ProductionObservation.objects.bulk_create(
+        ProductionObservation(
+            plant=plant,
+            configuration=config,
+            measurement_basis=MeasurementBasis.NET_EXPORT,
+            starts_at=at(hour, day=TODAY - ago * DAY),
+            ends_at=at(hour, day=TODAY - ago * DAY) + HOUR,
+            energy_mwh=Decimal("10"),
+            source="scale",
+            recorded_by=member,
+        )
+        for plant, config in zip(plants[450:], configs[450:], strict=True)
+        for ago in range(1, 4)
+        for hour in range(8, 16)
+    )
+
+    first_day.now = at(12, 1)
+    reset_queries()
+    started = perf_counter()
+    with CaptureQueriesContext(connection) as captured:
+        found = regions_without_their_first_forecast(first_day.now)
+    elapsed = perf_counter() - started
+    assert found == (overdue.region_id,)
+    assert len(captured) <= 25, len(captured)
+    assert max(float(query["time"]) for query in captured) < SLOW_SECONDS
+    assert elapsed < 2.0, f"{elapsed:.3f}s ({len(captured)} queries)"
