@@ -15,9 +15,10 @@ from pyracast.metering.models import (
     OfficialReceipt,
     OfficialRequest,
     OfficialScheduleMapping,
+    OfficialScheduleUnit,
 )
 from pyracast.metering.official_acquisition import Scope, demand, final_resume_at
-from pyracast.metering.official_evidence import UnitIdentity, as_day
+from pyracast.metering.official_evidence import FinalUnit, UnitIdentity, as_day
 from pyracast.metering.official_publication_models import CONTRACT, FINAL_CONTRACT
 from pyracast.metering.official_schedule_knowledge import standing_basis_confirmations
 from pyracast.metering.official_schedule_policy import DAY
@@ -132,22 +133,26 @@ def _identities(first: date, last: date, eics: set[str]) -> dict[tuple[date, str
     }
 
 
-def final_units(day: date) -> dict[str, UnitIdentity]:
+def _final_unit(unit: OfficialScheduleUnit, dated: UnitIdentity | None) -> FinalUnit:
+    if dated is not None:
+        return FinalUnit(dated, dated_organization=True)
+    return FinalUnit(
+        UnitIdentity(unit.organization_id, unit.uevcb_id, unit.uevcb_eic),
+        dated_organization=False,
+    )
+
+
+def final_units(day: date) -> dict[str, FinalUnit]:
     return _dated_units(day, _links(day, day)[day])
 
 
-def _dated_units(day: date, links: list[OfficialScheduleMapping]) -> dict[str, UnitIdentity]:
-    units = {
-        u.uevcb_eic: UnitIdentity(u.organization_id, u.uevcb_id, u.uevcb_eic)
-        for link in links
-        for u in link.units.all()
-    }
-    for (_, eic), identity in _identities(day, day, set(units)).items():
-        units[eic] = identity
-    return units
+def _dated_units(day: date, links: list[OfficialScheduleMapping]) -> dict[str, FinalUnit]:
+    units = [u for link in links for u in link.units.all()]
+    dated = _identities(day, day, {u.uevcb_eic for u in units})
+    return {u.uevcb_eic: _final_unit(u, dated.get((day, u.uevcb_eic))) for u in units}
 
 
-def final_batch(day: date, now: datetime) -> list[tuple[OfficialRequest, UnitIdentity]]:
+def final_batch(day: date, now: datetime) -> list[tuple[OfficialRequest, FinalUnit]]:
     # A manual recheck or concurrent seed can arrive after the backlog was deferred.
     resume = final_resume_at(now)
     if resume > now:
@@ -249,16 +254,16 @@ def final_plan_hours(plant: Plant, first: date, last: date) -> list[FinalPlanHou
             mapping.measurement_basis,
         )
         units = {
-            u.uevcb_eic: dated.get(
-                (day, u.uevcb_eic), UnitIdentity(u.organization_id, u.uevcb_id, u.uevcb_eic)
-            )
-            for u in mapping.units.all()
+            u.uevcb_eic: _final_unit(u, dated.get((day, u.uevcb_eic))) for u in mapping.units.all()
         }
         for call in calls[day].values():
             if not units.keys() <= call.keys() or any(
-                (call[eic].edition.organization_id, call[eic].edition.uevcb_id)
-                != (unit.organization_id, unit.uevcb_id)
-                for eic, unit in units.items()
+                call[eic].edition.uevcb_id != target.unit.uevcb_id
+                or (
+                    target.dated_organization
+                    and call[eic].edition.organization_id != target.unit.organization_id
+                )
+                for eic, target in units.items()
             ):
                 continue
             result.extend(

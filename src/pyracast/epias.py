@@ -323,7 +323,7 @@ def kgup_items(hours: tuple[OfficialKgupHour, ...]) -> list[list[str]]:
 
 @dataclass(frozen=True)
 class OfficialKgupDay:
-    organization_id: int
+    organization_id: int | None
     uevcb_id: int
     target_date: date
     retrieved_at: datetime
@@ -701,6 +701,16 @@ _DAY_VERDICTS = frozenset({"epias_official_schedule_partial", "epias_schedule_no
 
 def _hours_between(start: datetime, stop: datetime) -> int:
     return (stop.astimezone(UTC) - start.astimezone(UTC)) // timedelta(hours=1)
+
+
+def _bulk_owner(items: list[object], expected: int | None) -> int | None:
+    if expected is not None or not items:
+        return expected
+    with _answer(EpiasCall.PLAN):
+        owners = {_schedule_id(_object(item).get("orgId")) for item in items}
+        if len(owners) != 1:
+            raise EpiasError("epias_schedule_identity_mismatch")
+    return next(iter(owners))
 
 
 def _kgup_day(
@@ -1192,7 +1202,11 @@ class EpiasClient:
         return tuple(result)
 
     def final_kgup(
-        self, owners: Mapping[int, int], target_date: date, *, deadline: float | None = None
+        self,
+        owners: Mapping[int, int | None],
+        target_date: date,
+        *,
+        deadline: float | None = None,
     ) -> dict[int, OfficialKgupDay | EpiasError]:
         if not 1 <= len(owners) <= FINAL_PLAN_BATCH:
             raise EpiasError("invalid_epias_schedule_identity", retryable=False)
@@ -1220,8 +1234,11 @@ class EpiasClient:
                     raise EpiasError(
                         "duplicate_epias_timestamps", call=EpiasCall.PLAN, received=True
                     )
-                result[unit] = _kgup_day(
-                    (PlanPage(items, digest),), owners[unit], unit, target_date, bulk=True
+                owner = _bulk_owner(items, owners[unit])
+                result[unit] = (
+                    OfficialKgupDay(None, unit, target_date, datetime.now(UTC), (), 1, (digest,))
+                    if owner is None
+                    else _kgup_day((PlanPage(items, digest),), owner, unit, target_date, bulk=True)
                 )
             except EpiasError as error:
                 result[unit] = error

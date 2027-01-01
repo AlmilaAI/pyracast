@@ -791,3 +791,145 @@ def test_foreign_unit_does_not_turn_an_unpublished_sibling_into_an_incident(
         == streams(FINAL).get(uevcb_eic=MOVED_UNIT.uevcb_eic).pk
     )
     assert OfficialAttempt.objects.get(status="unpublished").uevcb_id == 841
+
+
+def test_final_without_first_plan_records_earlier_org_and_closes_waiting_incident(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    system, plant = make_plant(monkeypatch)
+    provider = Bulk()
+    past = TODAY - 3 * DAY
+    configure_official_schedule(
+        plant.pk,
+        actor=system.admin,
+        starts_on=past,
+        ends_before=None,
+        units=(UNIT,),
+        client=provider,
+    )
+    seed_final_plans(NOW)
+    assert run_official_publication(_pending(YESTERDAY).pk, now=NOW, client=provider)
+    # Reach the waiting incident state on an older day through a real failed turn before healing.
+    provider.change = {"orgId": 55}
+    assert not run_official_publication(_pending(past).pk, now=NOW, client=provider)
+    incident = OfficialIncident.objects.get(status="open")
+    assert incident.kind == "identity_broken"
+    assert incident.last_error == "epias_schedule_identity_mismatch"
+    waiting = _pending(past)
+
+    provider.org = 12557
+    provider.change = {}
+    assert run_official_publication(waiting.pk, now=waiting.available_at, client=provider)
+
+    edition = OfficialEdition.objects.get(contract_version=FINAL, target_date=past)
+    attempt = OfficialAttempt.objects.get(request=waiting, status="succeeded")
+    resource = streams(FINAL).get(uevcb_eic=UNIT.uevcb_eic)
+    incident.refresh_from_db()
+    assert edition.organization_id == 12557
+    assert edition.uevcb_id == UNIT.uevcb_id
+    assert attempt.organization_id == 12557
+    assert resource.last_org_id == UNIT.organization_id
+    assert incident.status == "resolved"
+    assert incident.resolved_by_edition_id == edition.pk
+    assert incident.resolved_by_attempt_id == attempt.pk
+    hours = final_plan_hours(plant, past, past)
+    assert len(hours) == 24
+    assert hours[1].planned_mwh == 9
+    assert "final_plan_incidents" not in delivery_health(waiting.available_at).alarms
+    seed_final_plans(NOW + DAY)
+    assert not OfficialRequest.objects.filter(
+        contract_version=FINAL, target_date=past, status="pending"
+    ).exists()
+
+
+def test_final_keeps_strict_org_check_when_first_plan_named_org(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    system, plant = make_plant(monkeypatch)
+    provider = Bulk()
+    mapping = _link(system, plant, provider)
+    assert collect_official_schedule(mapping.pk, YESTERDAY, client=provider)
+    seed_final_plans(NOW)
+    provider.org = 12557
+    assert not run_official_publication(_pending().pk, now=NOW, client=provider)
+    incident = OfficialIncident.objects.get(status="open")
+    assert incident.kind == "identity_broken"
+    assert incident.last_error == "epias_schedule_identity_mismatch"
+    assert not final_plan_hours(plant, YESTERDAY, YESTERDAY)
+
+
+def test_final_reader_rejects_earlier_org_once_first_plan_names_different_org(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    system, plant = make_plant(monkeypatch)
+    provider = Bulk()
+    mapping = _link(system, plant, provider)
+    seed_final_plans(NOW)
+    provider.org = 12557
+    assert run_official_publication(_pending().pk, now=NOW, client=provider)
+    assert len(final_plan_hours(plant, YESTERDAY, YESTERDAY)) == 24
+    assert collect_official_schedule(mapping.pk, YESTERDAY, client=provider)
+    assert not final_plan_hours(plant, YESTERDAY, YESTERDAY)
+
+
+def test_bulk_without_dated_org_checks_single_org_and_refuses_split_missing_or_foreign(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    provider = Bulk()
+    provider.org = 12557
+    day = provider.final_kgup({841: None}, YESTERDAY)[841]
+    assert isinstance(day, OfficialKgupDay)
+    assert day.organization_id == 12557
+    assert len(day.hours) == 24
+
+    provider.count = 0
+    empty = provider.final_kgup({841: None}, YESTERDAY)[841]
+    assert isinstance(empty, OfficialKgupDay)
+    assert empty.organization_id is None
+    assert empty.hours == ()
+
+    provider.count = 24
+    cases: tuple[tuple[dict[str, object], str], ...] = (
+        ({"orgId": 31}, "epias_schedule_identity_mismatch"),
+        ({"organizationId": 31}, "epias_schedule_identity_mismatch"),
+        ({"uevcbId": 888}, "epias_official_schedule_partial"),
+    )
+    for change, code in cases:
+        provider.change = change
+        refused_day = provider.final_kgup({841: None}, YESTERDAY)[841]
+        assert isinstance(refused_day, EpiasError)
+        assert str(refused_day) == code
+
+    provider.change = {}
+    provider.org = None
+    missing_org = provider.final_kgup({841: None}, YESTERDAY)[841]
+    assert isinstance(missing_org, EpiasError)
+    assert str(missing_org) == "invalid_epias_schema"
+
+    system, plant = make_plant(monkeypatch)
+    _link(system, plant, provider)
+    seed_final_plans(NOW)
+    nameless = replace(day, organization_id=None)
+    monkeypatch.setattr(provider, "final_kgup", lambda *args, **kwargs: {841: nameless})
+    assert not run_official_publication(_pending().pk, now=NOW, client=provider)
+    assert OfficialIncident.objects.get(status="open").kind == "identity_broken"
+    assert not OfficialEdition.objects.filter(contract_version=FINAL).exists()
+
+
+def test_final_unpublished_without_first_plan_records_earlier_org_on_null_rows(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    system, plant = make_plant(monkeypatch)
+    provider = Bulk()
+    _link(system, plant, provider)
+    seed_final_plans(NOW)
+    provider.org = 12557
+    provider.empty = True
+    assert run_official_publication(_pending().pk, now=NOW, client=provider)
+    edition = OfficialEdition.objects.get(contract_version=FINAL)
+    attempt = OfficialAttempt.objects.get(request__contract_version=FINAL)
+    assert edition.organization_id == 12557
+    assert edition.payload == []
+    assert attempt.organization_id == 12557
+    assert attempt.status == "unpublished"
+    assert not final_plan_hours(plant, YESTERDAY, YESTERDAY)
