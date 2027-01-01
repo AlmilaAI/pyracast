@@ -106,13 +106,13 @@ Yeni hava verisi, sayaç okuması veya duruş kaydı geldikçe tahmin yenilenir.
 - **KGÜP tahmini:** Santralin ilk üretim planı (KGÜP) bir gün önce en geç {rule:plan.firstNotice}'da bildirilir. O saatten önceki son tahminimizi alırız. Gerçek üretim o anda bilinmez.
 - **GÖP tahmini:** Gün öncesi piyasasında (GÖP) teklifler kapanmadan, bir gün önce {rule:market.dayAheadOfferClose}'dan önceki son tahminimizdir.
 - **GİP tahmini:** Gün içi piyasası (GİP) her saat için ayrı kapanır. Bu, o saatin başlamasına {rule:plan.intradayGateBeforeDelivery} kalana kadarki son tahminimizdir.
-- **Model tahmini:** Modelimiz o gün çalışsaydı ne tahmin ederdi? Bunu bir gün önceki hava tahminleriyle hesaplarız. Santrali yeni bağladığınızda eski günler bu adı taşır. Hesap için o günden önce 60 kullanılabilir üretim günü gerekir.
+- **Model tahmini:** Modelimiz o gün çalışsaydı ne tahmin ederdi? Bunu bir gün önceki hava tahminleri ve önceki günlerin kesinleşen üretim kayıtlarıyla hesaplarız. Arşivden alınan hava tahminlerini olağan yayın saatlerine göre seçeriz. Yeni bağlanan santralde, öncesinde 60 kullanılabilir üretim günü olan eski günler bu adı taşır.
 
 Yayımladığımız puanda KGÜP tahminiyle model tahminini birleştirmeyiz. Karşılaştırma ekranında seçtiğiniz dönem ikisini birden içerebilir. Hangi günlerin model tahmini olduğunu orada görürsünüz.
 
 KGÜP'ü EPİAŞ'ta yayımlanan santralde bu ekran KGÜP tahminiyle açılır, varsa GÖP ve GİP tahminini de seçebilirsiniz. Tahmini ve ilk KGÜP'ü aynı gün ışığı saatlerinin üretimiyle karşılaştırırız. {rule:plan.firstNotice} ve sonrasında yenilenen tahmini KGÜP ile kıyaslamayız. Bu yüzden GİP tahmininin yanında KGÜP değil, KGÜP tahminimiz durur. KGÜP'ü olmayan santralde tahmini yalnız üretimle karşılaştırırız.
 
-Duruş, kurulu güç veya sayaç kaydı sonradan düzeltilirse geçmiş günlerin değerleri değişebilir. Teklif anındaki tahmini birebir sınamak için o saatte indirdiğiniz dosyayı saklayın.
+Duruş, kurulu güç veya sayaç kaydı sonradan düzeltilirse geçmiş günlerin değerleri de güncellenir.
 
 {% source rule="plan.firstNotice" /%}
 {% source rule="market.dayAheadOfferClose" /%}
@@ -120,12 +120,9 @@ Duruş, kurulu güç veya sayaç kaydı sonradan düzeltilirse geçmiş günleri
 
 ## Hesaba hangi saatler ve veriler girer? {% #saatler-ve-veriler %}
 
-Yalnız gün ışığı saatlerini puanlarız. Gün doğumunu ve batımını santralin koordinatlarından hesaplarız. Gün ışığına kısmen denk gelen saatler de sayılır. Eksik sayaç verisinin yerine sıfır yazmaz, o saati puandan düşeriz.
+Yalnız gün ışığı saatlerini puanlarız. Gün doğumunu ve batımını santralin koordinatlarından hesaplarız. Gün ışığına kısmen denk gelen saatler de sayılır. Eksik sayaç verisinin yerine sıfır yazmaz, o saati puandan düşeriz. Herkese açık karşılaştırmamızda yayımlanan üretimi gece saatlerine kaymış günleri hem tahmin hem KGÜP için puan dışı bırakırız.
 
-Model sayaç verisinden öğrenir. Örneğin 20 Aralık'ın tahmini bir gün önce en son 18 Aralık verisini kullanır. 20 Aralık'ta gün içinde yenilenirken, eksiksiz ve güvenilir geldiyse 19 Aralık üretiminden de öğrenebilir. Yeni santralde iki eşik vardır:
-
-- İlk tahmin için, her birinde en az üç uygun saat olan 7 gün gerekir. Toplamda 40 gün ışığı saati de birikmiş olmalıdır.
-- Geçmiş 14 günden azsa tahmin geçici olarak işaretlenir.
+Model santralin kendi üretiminden öğrenir ve her gün yeni verilerle güncellenir. Yeni santralde ilk tahmin için gün ışığında en az 40 saatlik, 7 güne yayılan üretim yeterlidir.
 
 ## Duruşlar, şebeke kısıtı ve tahminin sınırları {% #duruslar-ve-sinirlar %}
 
@@ -134,7 +131,7 @@ Santralin durduğu saati hava hatası saymak hem değerlendirmeyi hem öğrenmey
 - **Kısıtlı sayaç okuması:** Tek bir çeyrek bile kısıtlı işaretliyse o saatin tamamı karşılaştırmadan ve eğitimden çıkar.
 - **Kayıtlı şebeke sınırı:** Girilen sınır beklenen şebeke verişini düşürür. Saat sırf bu yüzden puan dışı kalmaz; ancak net veriş hesabında sınıra denk gelen saatlerden öğrenmeyiz.
 - **Kayıtlı tam duruş:** Kapsadığı saatlerde tahmin sıfıra iner ve duruş olarak işaretlenir. Geçerli sayaç okuması varsa bu saatler puanlanabilir. Planlı duruşta geçerli üretim varsa üretimi esas alırız.
-- **Kayda girmemiş tam duruş:** Gündüz duruşu sayaç ve uydu verisiyle kanıtlanırsa nedenini sorabiliriz. Soru en erken ertesi gün, yalnız son yedi günün yanıtlanmamış duruşları için gelir. Sayaç yalnız güneş üretimini ölçüyorsa kanıtlı duruş saatleri üretim başlayınca eğitimden çıkar.
+- **Kayda girmemiş tam duruş:** Gündüz duruşu sayaç ve uydu verisiyle kanıtlanırsa nedenini sorarız. Sayaç yalnız güneş üretimini ölçüyorsa bu saatler, üretim yeniden başlayınca eğitimden çıkar.
 - **Yanlış sıfırlar:** Sayaç arızası sıfır yazdırmışsa *"santral çalışıyordu"* yanıtını verin. O saatler eksik veri sayılır. Kayıtlı duruş veya kısıt yoksa eğitimden ve hata hesabından çıkar.
 
 Plansız inverter veya kesici açması, son dakika TEİAŞ kısıt talimatı ve kayda girmeyen panel yıkaması önceden bilinemez. Dar alanlı sis ve panelde uzun kalan kar da hava modellerince zor yakalanır.
