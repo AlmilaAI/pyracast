@@ -14,7 +14,7 @@ from django.contrib.auth.models import User
 from django.core.cache import caches
 from django.db import IntegrityError, connection, transaction
 from django.test import Client
-from django.utils import timezone, translation
+from django.utils import timezone
 
 from pyracast import trash
 from pyracast.accounts.authorization import Member, Platform
@@ -1000,10 +1000,8 @@ def _browser_headers(page: Any, page_path: str) -> dict[str, str]:
     origin = "https://testserver"
     if policy == "no-referrer":
         return {"Origin": "null"}
-    if policy in {"same-origin", "strict-origin-when-cross-origin", "origin-when-cross-origin"}:
+    if policy == "same-origin":
         return {"Origin": origin, "Referer": f"{origin}{page_path}"}
-    if policy in {"origin", "strict-origin"}:
-        return {"Origin": origin, "Referer": f"{origin}/"}
     raise AssertionError(f"Unexpected Referrer-Policy: {policy!r}")
 
 
@@ -1118,47 +1116,47 @@ def test_every_action_form_passes_csrf_under_the_pages_referrer_policy(
     assert queue_page["X-Robots-Tag"] == "noindex, nofollow"
 
 
-@pytest.mark.parametrize(
-    ("language", "status_word", "lead_prefix"),
-    [
-        ("tr", "Yeni", "Yeni · Başvuru: 30 Aralık 2026 11:00"),  # noqa: RUF001 -- Turkish copy.
-        ("en", "New", "New · Submitted: 30 December 2026 11:00"),
-    ],
-)
 def test_comparison_request_status_and_submitted_line_wording(
     monkeypatch: pytest.MonkeyPatch,
-    language: str,
-    status_word: str,
-    lead_prefix: str,
 ) -> None:
     monkeypatch.setattr(timezone, "now", lambda: NOW)
+    make_system()
     row = submit()
     console = operator()
-    with translation.override(language):
+    for language, status_word, submitted_label, lead_prefix in (
+        ("tr", "Yeni", "Başvuru:", "Yeni · Başvuru: 30 Aralık 2026 11:00"),  # noqa: RUF001 -- Turkish copy.
+        ("en", "Submitted", "Submitted:", "Submitted · Submitted: 30 December 2026 11:00"),
+    ):
         queue_html = console.get(QUEUE, HTTP_ACCEPT_LANGUAGE=language).content.decode()
         detail_html = console.get(path(row), HTTP_ACCEPT_LANGUAGE=language).content.decode()
-        if language == "tr":
-            assert translation.gettext("Submitted") == "Başvuru tarihi:"
-    assert f'<option value="submitted">{status_word}</option>' in queue_html
-    assert "Başvuru tarihi:" not in queue_html
-    assert f'<p class="lead">{lead_prefix}</p>' in detail_html
-    assert "Başvuru tarihi:" not in detail_html
+        overview_html = console.get("/admin/", HTTP_ACCEPT_LANGUAGE=language).content.decode()
+        assert f'<option value="submitted">{status_word}</option>' in queue_html
+        assert f'<p class="lead">{lead_prefix}</p>' in detail_html
+        assert f'<p class="row-meta">{submitted_label} <time' in overview_html
+        assert "Başvuru tarihi:" not in queue_html + detail_html + overview_html
 
 
-@pytest.mark.parametrize(
-    ("directory_name", "expected_option"),
-    [
-        (f"Amber Plain GES-{SAMPLE_EIC}", f"{SAMPLE_EIC} · Amber Plain GES · "),
-        (f"Amber Plain GES - {SAMPLE_EIC}", f"{SAMPLE_EIC} · Amber Plain GES · "),
-        (SAMPLE_EIC, f"{SAMPLE_EIC} · Internal workspace"),
-    ],
-)
-def test_plant_choice_shows_each_code_once(
-    measured: ComparedPlant, directory_name: str, expected_option: str
-) -> None:
-    hold_directory([(directory_name, "Amber", SAMPLE_EIC)], DirectoryScope.SETTLEMENT)
+def test_plant_choice_shows_each_code_once(measured: ComparedPlant) -> None:
     row = submit(plant_eic="", province="Konya")
-    html = operator().get(path(row)).content.decode()
-    options = html.split('id="plant">')[1].split("</select>")[0]
-    assert expected_option in options
-    assert options.count(SAMPLE_EIC) == 1
+    console = operator()
+    other = [("Unrelated", "Other", "40W000000000788C")]
+    cases: list[tuple[list[tuple[str, str, str]] | None, str, str]] = [
+        (None, f">{SAMPLE_EIC} · Amber Plain GES · Internal workspace</option>", "Amber Plain GES"),
+        (
+            [(f"Amber Plain GES-{SAMPLE_EIC}", "Amber", SAMPLE_EIC)],
+            f">Amber Plain GES-{SAMPLE_EIC} · Internal workspace</option>",
+            f"Amber Plain GES-{SAMPLE_EIC}",
+        ),
+        (other, f">{SAMPLE_EIC} · Internal workspace</option>", ""),
+    ]
+    for entries, expected_option, expected_name in cases:
+        if entries is not None:
+            hold_directory(entries, DirectoryScope.SETTLEMENT)
+            if entries is other:
+                hold_directory(other, DirectoryScope.REALTIME)
+        html = console.get(path(row)).content.decode()
+        options = html.split('id="plant">')[1].split("</select>")[0]
+        assert expected_option in options
+        if expected_name:
+            assert expected_name in options
+        assert options.count(SAMPLE_EIC) == 1

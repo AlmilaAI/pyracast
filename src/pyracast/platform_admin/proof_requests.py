@@ -1,4 +1,3 @@
-import re
 from functools import partial
 from typing import TYPE_CHECKING, cast
 from urllib.parse import quote, urlencode
@@ -43,22 +42,6 @@ def _private(response: HttpResponse) -> HttpResponse:
     response["Cache-Control"] = "private, no-store"
     response["X-Robots-Tag"] = "noindex, nofollow"
     return response
-
-
-def _choice_name(code: str, name: str | None) -> str:
-    if not name:
-        return ""
-    escaped = re.escape(code)
-    sep = r"[-\u2013\u2014\u00b7/]"
-    cleaned = re.sub(
-        rf"(?:\(\s*{escaped}\s*\)|(?:\s*{sep}\s*|\s+){escaped}(?![A-Za-z0-9])"
-        rf"|(?<![A-Za-z0-9]){escaped}(?:\s*{sep}\s*|\s+)"
-        rf"|(?<![A-Za-z0-9]){escaped}(?![A-Za-z0-9]))",
-        " ",
-        name,
-        flags=re.IGNORECASE,
-    )
-    return " ".join(cleaned.split()).strip("-\u2013\u2014\u00b7/ ")
 
 
 @require_GET
@@ -111,9 +94,7 @@ def _detail(
         choices = eligible_mappings(row)
         names = public_names(choices)
         context.update(
-            choices=[
-                (choice, _choice_name(choice.eic, names.get(choice.eic))) for choice in choices
-            ],
+            choices=[(choice, names.get(choice.eic)) for choice in choices],
             form=form
             or VerificationForm(
                 initial={
