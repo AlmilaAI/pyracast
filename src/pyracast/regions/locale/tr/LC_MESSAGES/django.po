@@ -8,6 +8,11 @@ msgstr ""
 "Content-Transfer-Encoding: 8bit\n"
 "Plural-Forms: nplurals=2; plural=(n > 1);\n"
 
+msgid "\"Show original\" in the mailbox says that Google signed the return"
+msgstr ""
+"Posta kutusundaki “Orijinali göster” sayfası, geri dönen e-postayı Google'ın"
+" imzaladığını gösteriyor"
+
 msgid "%(address)s does not want our emails."
 msgstr "%(address)s yazmamızı istemiyor."
 
@@ -673,6 +678,9 @@ msgstr "Adres"
 msgctxt "email address"
 msgid "Address"
 msgstr "Adres"
+
+msgid "Addresses no email reaches"
+msgstr "E-posta ulaşmayan adresler"
 
 msgid "Administrator"
 msgstr "Yönetici"
@@ -1679,6 +1687,10 @@ msgstr "17/2 (a–ç) kapsamındaki tüketim · tolerans"
 msgid "Consumption · coefficient"
 msgstr "Tüketim · katsayı"
 
+#, python-format
+msgid "Contact: %(people)s"
+msgstr "İlgili kişi: %(people)s"
+
 msgctxt "deletion"
 msgid "Content"
 msgstr "İçerik"
@@ -1846,6 +1858,9 @@ msgstr "Model tahmini olan gün"
 
 msgid "Dead letters"
 msgstr "Teslim edilemeyen mesajlar"
+
+msgid "Decided on an address no email reaches"
+msgstr "E-posta ulaşmayan adres için karar verildi"
 
 msgid "Decision recorded."
 msgstr "Karar kaydedildi."
@@ -2687,6 +2702,9 @@ msgstr "Kesinleştir"
 
 msgid "Find a plant and open it."
 msgstr "Bir santral bulun ve açın."
+
+msgid "Find its emails"
+msgstr "Giden e-postaları bul"
 
 msgid "Find market units"
 msgstr "Piyasa birimlerini bul"
@@ -4106,6 +4124,9 @@ msgstr "Etkin EPİAŞ bağlantısı yok."
 msgid "No active approved plants currently use this weather point."
 msgstr "Bu hava noktasını kullanan etkin onaylı santral yok."
 
+msgid "No address waits for a decision."
+msgstr "Karar bekleyen adres yok."
+
 msgid "No answer for seven days: prepare the reminder"
 msgstr "Yedi gündür yanıt yok: hatırlatmayı hazırlayın"
 
@@ -4145,11 +4166,20 @@ msgstr "Yeniden denenecek gün yok."
 msgid "No days left to calculate."
 msgstr "Hesaplanacak gün kalmadı."
 
+msgid "No decision yet"
+msgstr "Karar bekleyenler"
+
 msgid "No email leaves until its access is renewed."
 msgstr "Hesabın erişimi yenilenene kadar hiçbir e-posta gitmez."
 
+msgid "No email reaches the workspace administrator."
+msgstr "Çalışma alanı yöneticisine e-posta ulaşmıyor."
+
 msgid "No emails yet."
 msgstr "Henüz e-posta yok."
+
+msgid "No forecast email of the last seven days went to this address."
+msgstr "Son yedi günde bu adrese tahmin e-postası gitmedi."
 
 msgid ""
 "No forecast email will start. Make someone of the company the workspace "
@@ -5828,6 +5858,13 @@ msgstr "Alıcılar güncellendi."
 msgid "Reconnection pending"
 msgstr "Yeniden bağlantı bekleniyor"
 
+msgctxt "returned email"
+msgid "Record"
+msgstr "Kaydet"
+
+msgid "Record a return"
+msgstr "Geri dönen e-postayı kaydet"
+
 msgid "Record incomplete"
 msgstr "Kayıt eksik"
 
@@ -5840,6 +5877,9 @@ msgstr "İncelemeyi kaydet"
 #, python-format
 msgid "Record: %(day)s"
 msgstr "Kayıt: %(day)s"
+
+msgid "Recorded by mistake"
+msgstr "Yanlışlıkla kaydedildi"
 
 msgid "Recorded outcomes"
 msgstr "Kayıtlı sonuçlar"
@@ -6103,6 +6143,9 @@ msgstr "Ziyarete dön"
 
 msgid "Returned cell"
 msgstr "Dönen hücre"
+
+msgid "Returned forecast emails"
+msgstr "Geri dönen tahmin e-postaları"
 
 msgid "Reversal"
 msgstr "Geri alma"
@@ -6925,6 +6968,9 @@ msgstr "Ücretli servisi aç"
 msgid "Take the last day away"
 msgstr "Son günü kaldır"
 
+msgid "Take the record back"
+msgstr "Kaydı geri al"
+
 msgid "Talking"
 msgstr "Görüşülüyor"
 
@@ -7362,6 +7408,9 @@ msgstr "Sabah güncellemesi zamanı geçtiği hâlde bekliyor."
 msgid "The morning update was interrupted."
 msgstr "Sabah güncellemesi kesintiye uğradı."
 
+msgid "The new administrator has yet to decide on the former one."
+msgstr "Yeni yönetici, eski yönetici için henüz karar vermedi."
+
 msgid ""
 "The newest method failed, so the one before it made the forecast; the email "
 "is not affected."
@@ -7650,6 +7699,9 @@ msgstr "Alıcı listesi boş."
 
 msgid "The recipient list is over the limit."
 msgstr "Alıcı listesi sınırı aşıyor."
+
+msgid "The record was taken back."
+msgstr "Kayıt geri alındı."
 
 msgid "The refusal changed after you opened this page. Open it again."
 msgstr "Bu sayfayı açtıktan sonra ret kaydı değişti. Sayfayı yeniden açın."
@@ -8744,6 +8796,9 @@ msgstr "Yazmamızı istemiyor"
 msgid "We are talking"
 msgstr "Görüşüyoruz"
 
+msgid "We hold no other contact."
+msgstr "Kayıtlı başka ilgili kişi yok."
+
 msgid ""
 "We hold no weather data for this location. Use the location of a registered "
 "plant."
@@ -8912,11 +8967,17 @@ msgstr "Son cümlede ne önerelim?"
 msgid "What does the plan measure?"
 msgstr "Plan hangi enerjiyi gösteriyor?"
 
+msgid "What does the receiving server say?"
+msgstr "Karşı sunucu ne diyor?"
+
 msgid "What happened?"
 msgstr "Ne oldu?"
 
 msgid "What happens"
 msgstr "Ne olacak"
+
+msgid "When did it come back?"
+msgstr "Ne zaman geri döndü?"
 
 msgid "When did they say so?"
 msgstr "Ne zaman söylediler?"
@@ -8924,11 +8985,17 @@ msgstr "Ne zaman söylediler?"
 msgid "When should it leave?"
 msgstr "Ne zaman gitsin?"
 
+msgid "Which address does the return name?"
+msgstr "Geri dönen e-postada hangi adres yazıyor?"
+
 msgid "Which addresses?"
 msgstr "Hangi adresler?"
 
 msgid "Which company first?"
 msgstr "Önce hangi firma?"
+
+msgid "Which email came back?"
+msgstr "Hangi e-posta geri döndü?"
 
 msgid "Who accepted?"
 msgstr "Kabul eden"
@@ -8966,6 +9033,9 @@ msgstr "Tüm dönem (%(first)s – %(last)s)"
 
 msgid "Why listed"
 msgstr "Listelenme nedeni"
+
+msgid "Why was it a mistake?"
+msgstr "Neden yanlıştı?"
 
 msgid "Will leave"
 msgstr "Gidecek"
@@ -9197,6 +9267,12 @@ msgstr "düğme"
 msgid "button, address typed by hand"
 msgstr "düğme, adresi elle yazdı"
 
+msgid "came back on two days, paused"
+msgstr "iki ayrı gün geri döndü, gönderim durdu"
+
+msgid "came back once, still receives"
+msgstr "bir kez geri döndü, gönderim sürüyor"
+
 msgid "ends without a successor"
 msgstr "yerine yeni oran girilmeden sona eriyor"
 
@@ -9214,6 +9290,9 @@ msgstr "için bu yılın değeri henüz girilmedi"
 
 msgid "is not final"
 msgstr "kesinleşmedi"
+
+msgid "its whole domain came back, still receives"
+msgstr "alan adının tamamı geri döndü, gönderim sürüyor"
 
 msgid "last attempt interrupted"
 msgstr "son deneme yarıda kaldı"
@@ -9254,6 +9333,13 @@ msgstr "sağlayıcı isteği reddetti"
 
 msgid "rate limited (HTTP 429)"
 msgstr "istek sınırı aşıldı (HTTP 429)"
+
+#, python-format
+msgid "recorded: %(kind)s"
+msgstr "kayıtlı: %(kind)s"
+
+msgid "refused by the server, still receives"
+msgstr "sunucu geri çevirdi, gönderim sürüyor"
 
 msgid "renewal point refused"
 msgstr "yenileme noktası reddedildi"

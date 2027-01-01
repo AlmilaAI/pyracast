@@ -8,13 +8,14 @@ from django.db import models
 from django.utils.text import capfirst
 from django.utils.translation import gettext_lazy
 
-from pyracast.accounts.models import Language, Membership
+from pyracast.accounts.models import Language, Membership, Tenant
 from pyracast.db import choices_check, json_shape, lease_check
 from pyracast.plants.models import MethodIssue, MethodIssueVersion
 from pyracast.regions.models import Region
 
 # The recipients a mail server must accept for one message (RFC 5321, section 4.5.3.1.8).
 MAX_RECIPIENT_LIMIT = 100
+UNREACHABLE_REASON_MAX_LENGTH = 300
 
 
 def default_send_time() -> time:
@@ -535,6 +536,111 @@ class DeliveryRecipient(models.Model):
 
     def __str__(self) -> str:
         return f"Recipient {self.pk} of delivery {self.delivery_id}"
+
+
+class UnreachableState(models.TextChoices):
+    TOLD = "told", "Told"
+    PAUSED = "paused", "Paused"
+    DOMAIN = "domain", "Whole domain"
+    REFUSED = "refused", "Refused"
+
+
+class UnreachableEnding(models.TextChoices):
+    WORKS = "works", "Still works"
+    REMOVED = "removed", "Removed"
+    CODE = "code", "Code typed"
+    MISTAKE = "mistake", "Recorded by mistake"
+
+
+class UnreachableAddress(models.Model):
+    """What we know of an address that forecast emails do not reach, until somebody decides."""
+
+    tenant = models.ForeignKey(Tenant, on_delete=models.CASCADE)
+    # The person, whom the entry follows through a change of address; empty for a typed address.
+    membership = models.ForeignKey(Membership, on_delete=models.SET_NULL, null=True)
+    address = models.TextField()
+    key = models.TextField()
+    state = models.CharField(max_length=7, choices=UnreachableState)
+    returned_on = models.DateField()
+    # The days of the first and the latest mail that came back with "no such mailbox".
+    first_gone_on = models.DateField(null=True)
+    last_gone_on = models.DateField(null=True)
+    # Somebody said before that the address works: the next return pauses at once.
+    vouched = models.BooleanField(default=False)
+    # Ours to solve, also after another member became the administrator.
+    of_administrator = models.BooleanField(default=False)
+    opened_at = models.DateTimeField()
+    told_at = models.DateTimeField(null=True)
+    closed_at = models.DateTimeField(null=True)
+    closed_as = models.CharField(max_length=7, choices=UnreachableEnding, blank=True, default="")
+    reason = models.CharField(max_length=UNREACHABLE_REASON_MAX_LENGTH, blank=True, default="")
+
+    class Meta:
+        constraints = (
+            models.UniqueConstraint(
+                fields=("tenant", "key"),
+                condition=models.Q(closed_at__isnull=True),
+                name="%(class)s_open_uniq",
+            ),
+            choices_check("state", UnreachableState),
+            choices_check("closed_as", UnreachableEnding, blank=True),
+            models.CheckConstraint(
+                condition=models.Q(closed_at__isnull=True, closed_as="")
+                | models.Q(closed_at__isnull=False) & ~models.Q(closed_as=""),
+                name="%(class)s_closed_chk",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(closed_as=UnreachableEnding.MISTAKE) & ~models.Q(reason="")
+                | ~models.Q(closed_as=UnreachableEnding.MISTAKE) & models.Q(reason=""),
+                name="%(class)s_reason_chk",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(
+                    state=UnreachableState.REFUSED,
+                    first_gone_on__isnull=True,
+                    last_gone_on__isnull=True,
+                )
+                | ~models.Q(state=UnreachableState.REFUSED)
+                & models.Q(
+                    first_gone_on__isnull=False, last_gone_on__gte=models.F("first_gone_on")
+                ),
+                name="%(class)s_gone_chk",
+            ),
+        )
+
+    def __str__(self) -> str:
+        return f"Unreachable address {self.pk}"
+
+
+class ReturnKind(models.TextChoices):
+    GONE = "gone", gettext_lazy("No such mailbox")
+    REFUSED = "refused", gettext_lazy("The server refused our email")
+    FULL = "full", gettext_lazy("The mailbox is full or slow")
+
+
+class MailReturn(models.Model):
+    """A forecast email that came back for one of its addresses."""
+
+    delivery = models.ForeignKey(
+        NotificationDelivery, on_delete=models.CASCADE, related_name="returns"
+    )
+    # Empty where nothing waits for a decision, as for a full mailbox.
+    entry = models.ForeignKey(
+        UnreachableAddress, on_delete=models.CASCADE, null=True, related_name="returns"
+    )
+    key = models.TextField()
+    kind = models.CharField(max_length=7, choices=ReturnKind)
+    returned_on = models.DateField()
+    recorded_at = models.DateTimeField()
+
+    class Meta:
+        constraints = (
+            models.UniqueConstraint(fields=("delivery", "key"), name="%(class)s_address_uniq"),
+            choices_check("kind", ReturnKind),
+        )
+
+    def __str__(self) -> str:
+        return f"Return of delivery {self.delivery_id}"
 
 
 class ReminderState(models.TextChoices):

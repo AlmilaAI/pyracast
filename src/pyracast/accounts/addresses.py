@@ -7,6 +7,22 @@ from django.core.validators import validate_email
 
 ADDRESS_MAX_OCTETS = 254
 LOCAL_MAX_OCTETS = 64
+PUBLIC_MAILBOX_FAMILIES = frozenset(
+    {"hotmail", "live", "outlook", "yahoo", "ymail", "yandex", "gmx", "windowslive", "mynet"}
+)
+PUBLIC_MAILBOXES = frozenset(
+    {
+        "gmail.com",
+        "googlemail.com",
+        "msn.com",
+        "icloud.com",
+        "me.com",
+        "protonmail.com",
+        "proton.me",
+        "mail.com",
+        "aol.com",
+    }
+)
 _LOCAL = re.compile(r"[A-Za-z0-9_+-]+(?:\.[A-Za-z0-9_+-]+)*")
 _LABEL = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?")
 
@@ -40,3 +56,8 @@ def plain_address(text: str) -> str:
     if not is_plain(text):
         raise ValidationError(validate_email.message, code=validate_email.code)
     return text
+
+
+def is_public_mailbox(domain: str) -> bool:
+    """A provider where anybody holds a mailbox, so its addresses say nothing about a company."""
+    return domain in PUBLIC_MAILBOXES or domain.partition(".")[0] in PUBLIC_MAILBOX_FAMILIES

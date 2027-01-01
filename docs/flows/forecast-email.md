@@ -1,6 +1,7 @@
 # Forecast email
 
-See [at-most-once delivery](../ARCHITECTURE.md#background-work).
+See [at-most-once delivery](../ARCHITECTURE.md#background-work),
+[returns](returned-email.md).
 
 ## Where
 

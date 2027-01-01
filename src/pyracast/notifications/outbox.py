@@ -73,6 +73,7 @@ from pyracast.notifications.mail_queue import (
     scoped_mail,
 )
 from pyracast.notifications.transmitting import sender_at_work
+from pyracast.notifications.unreachable import record_told
 from pyracast.outreach.waiting_mail import compose_waiting_tasks, last_told
 from pyracast.plants.approval import locked_plant_id
 from pyracast.regions.models import Region
@@ -237,6 +238,8 @@ def _finish(mail: OutboundMail, status: OutboundMailStatus, error: str, now: dat
         WorkspaceInvitation.objects.filter(pk=mail.invitation_id).update(delivery_status=delivery)
     if mail.kind == OutboundMailKind.FIRST_EMAIL_STEP:
         record_step_mail(mail)
+    if mail.kind == OutboundMailKind.ADDRESS_UNREACHABLE:
+        record_told(mail, now)
     _report(mail)
 
 

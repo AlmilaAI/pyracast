@@ -124,6 +124,8 @@ POLICIES: dict[str, dict[str, tuple[str, str | None]]] = {
     TENANT + "invitations/": {"GET": (ADMIN, None), "POST": (ADMIN, None)},
     TENANT + "invitations/<int:invitation_id>/": {"DELETE": (ADMIN, None)},
     TENANT + "invitations/<int:invitation_id>/resend/": {"POST": (ADMIN, None)},
+    TENANT + "unreachable-addresses/": {"GET": (ADMIN, None)},
+    TENANT + "unreachable-addresses/<int:entry_id>/": {"POST": (ADMIN, None)},
     TENANT + "terms/": {"POST": (ADMIN, None)},
     TENANT + "members/": {"GET": (ADMIN, None)},
     TENANT + "members/<int:user_id>/": {"DELETE": (ADMIN, None)},
@@ -242,6 +244,8 @@ ANSWERS: dict[str, dict[str, tuple[int, str | None]]] = {
     TENANT + "invitations/": {"GET": OK, "POST": INVALID},
     TENANT + "invitations/<int:invitation_id>/": {"DELETE": (400, "invitation_unavailable")},
     TENANT + "invitations/<int:invitation_id>/resend/": {"POST": (400, "invitation_unavailable")},
+    TENANT + "unreachable-addresses/": {"GET": OK},
+    TENANT + "unreachable-addresses/<int:entry_id>/": {"POST": INVALID},
     TENANT + "terms/": {"POST": INVALID},
     TENANT + "members/": {"GET": OK},
     TENANT + "members/<int:user_id>/": {"DELETE": NO_CONTENT},
@@ -390,6 +394,7 @@ def test_each_role_meets_the_route_policy(route: str, method: str) -> None:
         (
             "request_id",
             "invitation_id",
+            "entry_id",
             "token_id",
             "user_id",
             "incident_id",
@@ -643,6 +648,7 @@ def test_a_visit_answers_every_tenant_route_as_the_administrator_and_changes_onl
             (
                 "request_id",
                 "invitation_id",
+                "entry_id",
                 "token_id",
                 "user_id",
                 "incident_id",

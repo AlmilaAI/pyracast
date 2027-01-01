@@ -96,7 +96,7 @@ def test_transfer_preserves_one_shared_schedule_and_its_deliveries(
         "addresses": None,
         "member_set": None,
         "deliveries": [
-            {**delivery, "recipients": None, "recipient_roles": None}
+            {**delivery, "recipients": None, "recipient_roles": None, "returned": None}
             for delivery in administrator_view["deliveries"]
         ],
     }

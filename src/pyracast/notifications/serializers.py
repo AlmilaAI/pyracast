@@ -19,6 +19,7 @@ from pyracast.notifications.models import (
     PreparedMessageKind,
     RecipientRole,
     ReminderState,
+    ReturnKind,
 )
 from pyracast.notifications.operations import (
     RECIPIENT_MAX_LENGTH,
@@ -38,6 +39,7 @@ from pyracast.notifications.overview import (
     ReminderSummary,
 )
 from pyracast.notifications.recipients import recipient_key
+from pyracast.notifications.unreachable_decisions import ReturnedAddress
 from pyracast.plants.serializers import ForecastReasonOutput
 
 DISCLOSURE = r"^[0-9a-f]{64}$"
@@ -162,6 +164,11 @@ class AddressRoleOutput(serializers.Serializer[AddressRole]):
     role = serializers.ChoiceField(choices=RecipientRole.choices)
 
 
+class ReturnedAddressOutput(serializers.Serializer[ReturnedAddress]):
+    address = serializers.EmailField()
+    kind = serializers.ChoiceField(choices=ReturnKind.choices)
+
+
 class ReminderDeliveryOutput(serializers.Serializer[ReminderDelivery]):
     id = serializers.IntegerField()
     scheduled_for = serializers.DateTimeField()
@@ -179,6 +186,7 @@ class ReminderDeliveryOutput(serializers.Serializer[ReminderDelivery]):
     recipient_count = serializers.IntegerField(allow_null=True)
     recipients = serializers.ListField(child=serializers.EmailField(), allow_null=True)
     recipient_roles = AddressRoleOutput(many=True, allow_null=True)
+    returned = ReturnedAddressOutput(many=True, allow_null=True)
 
 
 class MemberAddressOutput(serializers.Serializer[MemberAddress]):

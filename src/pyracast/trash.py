@@ -104,6 +104,7 @@ from pyracast.method_forecasts.models import (
 from pyracast.notifications.cancellation import cancel_open_deliveries
 from pyracast.notifications.models import (
     DeliveryRecipient,
+    MailReturn,
     NotificationDelivery,
     NotificationDeliveryError,
     NotificationDeliveryStatus,
@@ -635,6 +636,7 @@ def _settle_transmissions(region: Region, budget: _Budget) -> None:
 def _delete_forecast_mail(region: Region, budget: _Budget) -> None:
     _settle_transmissions(region, budget)
     _delete(HealthFault.objects.filter(delivery__schedule__region=region), budget)
+    _delete(MailReturn.objects.filter(delivery__schedule__region=region), budget)
     _delete(DeliveryRecipient.objects.filter(delivery__schedule__region=region), budget)
     _delete_leaves_first(
         NotificationDelivery.objects.filter(schedule__region=region), "predecessor", budget

@@ -3,9 +3,16 @@ from datetime import datetime
 from django.db import transaction
 from django.db.models import Exists, OuterRef, Q
 
+from pyracast.accounts.models import Tenant
 from pyracast.notifications.cancellation import OPEN
-from pyracast.notifications.models import DeliveryRecipient, NotificationDelivery
+from pyracast.notifications.models import (
+    DeliveryRecipient,
+    MailReturn,
+    NotificationDelivery,
+    UnreachableAddress,
+)
 from pyracast.notifications.recipients import delivery_recipient_count
+from pyracast.notifications.unreachable import close_unlisted, unlisted
 
 
 @transaction.atomic
@@ -29,5 +36,28 @@ def trim_rendered_mail(cutoff: datetime, limit: int) -> int:
             delivery.recipient_count = delivery_recipient_count(delivery)
         delivery.prepared_message = None
     NotificationDelivery.objects.bulk_update(deliveries, ("recipient_count", "prepared_message"))
-    DeliveryRecipient.objects.filter(delivery_id__in=[row.pk for row in deliveries]).delete()
+    ids = [row.pk for row in deliveries]
+    # The open entry of an address keeps what its returns said.
+    MailReturn.objects.filter(delivery_id__in=ids).delete()
+    DeliveryRecipient.objects.filter(delivery_id__in=ids).delete()
     return len(deliveries)
+
+
+def purge_closed_unreachable(cutoff: datetime, limit: int) -> int:
+    due = UnreachableAddress.objects.filter(closed_at__lt=cutoff).order_by("closed_at", "pk")
+    ids = list(due.values_list("pk", flat=True)[:limit])
+    if ids:
+        UnreachableAddress.objects.filter(pk__in=ids).delete()
+    return len(ids)
+
+
+def close_unlisted_addresses(now: datetime, limit: int) -> int:
+    """A typed address goes with the last plant that listed it, whose purge holds no lock of the
+    workspace."""
+    found = unlisted().order_by("tenant_id").values_list("tenant_id", flat=True).distinct()
+    tenant_ids = list(found[:limit])
+    for tenant_id in tenant_ids:
+        with transaction.atomic():
+            Tenant.objects.select_for_update().filter(pk=tenant_id).first()
+            close_unlisted(tenant_id, now)
+    return len(tenant_ids)

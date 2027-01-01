@@ -1783,10 +1783,10 @@ def test_idle_one_plant_quiet_cycle_stays_within_statement_budget(
     first, first_phases = measure()
     ordinary, ordinary_phases = measure()
     broker.close()
-    assert first <= 144, (first, first_phases)
+    assert first <= 146, (first, first_phases)
     assert first_phases["reconcile"] <= 20, first_phases
     assert first_phases["metering"] <= 57, first_phases
-    assert ordinary <= 144, (ordinary, ordinary_phases)
+    assert ordinary <= 146, (ordinary, ordinary_phases)
     assert ordinary_phases["reconcile"] <= 18, ordinary_phases
 
 
@@ -1804,7 +1804,7 @@ def test_idle_one_plant_busy_window_cycle_stays_within_statement_budget(
                 assert not operation().error
             per_phase[name] = len(phase_statements)
     broker.close()
-    assert len(total) <= 121, (len(total), per_phase)
+    assert len(total) <= 123, (len(total), per_phase)
     assert per_phase["metering"] <= 44, per_phase
 
 

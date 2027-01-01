@@ -90,6 +90,7 @@ from pyracast.notifications.models import (
     ForecastMailUpdateStatus,
     ForecastUpdateGate,
     ForecastUpdateMailReason,
+    MailReturn,
     NotificationDelivery,
     PreparedMessageFormat,
     PreparedMessageKind,
@@ -97,6 +98,7 @@ from pyracast.notifications.models import (
     ReminderMemberRole,
     ReminderRecipient,
     ReminderSchedule,
+    UnreachableAddress,
 )
 from pyracast.notifications.operations import configure_reminders
 from pyracast.notifications.serializers import ReminderInput
@@ -155,9 +157,16 @@ from tests.support.change_request_boundaries import (
 from tests.support.domain import NOW, make_system, plant_today
 from tests.support.epias_api import archive_source
 from tests.support.incidents import incident
+from tests.support.mail_returns import came_back, mailed_system, sent_on_day
 from tests.support.metering import connected
 from tests.support.method_issues import SLOT, VERSION, capacity_of, enroll
-from tests.support.notifications import chosen, configured, member_set, ready
+from tests.support.notifications import (
+    chosen,
+    configured,
+    member_set,
+    ready,
+    save_forecast_schedule,
+)
 from tests.support.plant_operations import make_plant
 from tests.support.production_files import enter_observations
 
@@ -969,6 +978,18 @@ def _delivery_recipient(monkeypatch: pytest.MonkeyPatch) -> models.Model:
     return DeliveryRecipient.objects.get(delivery=ready())
 
 
+def _mail_return(monkeypatch: pytest.MonkeyPatch) -> models.Model:
+    system = mailed_system()
+    schedule = save_forecast_schedule(system, ["left@firm.example", "reader@reader.example"])
+    came_back(system.admin, sent_on_day(schedule, 0), "left@firm.example")
+    return MailReturn.objects.get()
+
+
+def _unreachable_address(monkeypatch: pytest.MonkeyPatch) -> models.Model:
+    _mail_return(monkeypatch)
+    return UnreachableAddress.objects.get()
+
+
 def _outbound_mail(monkeypatch: pytest.MonkeyPatch) -> models.Model:
     system = make_system()
     invite_workspace_member(Member(system.member), system.tenant.pk, "guest@example.com")
@@ -1294,6 +1315,9 @@ STORED_VOCABULARIES = (
         published=False,
         enumeration=ForecastMailUpdateStatus,
     ),
+    StoredVocabulary(MailReturn, "kind", _mail_return),
+    StoredVocabulary(UnreachableAddress, "state", _unreachable_address),
+    StoredVocabulary(UnreachableAddress, "closed_as", _unreachable_address, published=False),
     StoredVocabulary(OutboundMail, "kind", _outbound_mail, published=False),
     StoredVocabulary(OutboundMail, "status", _outbound_mail, published=False),
     StoredVocabulary(OutboundMail, "language", _outbound_mail),
@@ -1769,6 +1793,7 @@ FREE_TEXT = frozenset(
         ("incidents.OutageCandidate", "decision_reason"),
         ("incidents.StopDecision", "engine_version"),
         ("notifications.OutboundMail", "recipient"),
+        ("notifications.UnreachableAddress", "reason"),
     }
 )
 # Exception class names and counted region failures written by the dispatcher: an open set.

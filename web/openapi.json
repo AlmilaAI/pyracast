@@ -11029,6 +11029,173 @@
                     }
                 }
             }
+        },
+        "/api/tenants/{tenant_id}/unreachable-addresses/": {
+            "get": {
+                "operationId": "tenants_unreachable_addresses_retrieve",
+                "parameters": [
+                    {
+                        "in": "path",
+                        "name": "tenant_id",
+                        "schema": {
+                            "type": "integer"
+                        },
+                        "required": true
+                    }
+                ],
+                "tags": ["tenants"],
+                "security": [
+                    {
+                        "cookieAuth": []
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/UnreachableAddressesOutput"
+                                }
+                            }
+                        },
+                        "description": ""
+                    },
+                    "401": {
+                        "description": "Sign-in is required.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Access was refused.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "default": {
+                        "description": "API failure.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/api/tenants/{tenant_id}/unreachable-addresses/{entry_id}/": {
+            "post": {
+                "operationId": "tenants_unreachable_addresses_create",
+                "parameters": [
+                    {
+                        "in": "path",
+                        "name": "entry_id",
+                        "schema": {
+                            "type": "integer"
+                        },
+                        "required": true
+                    },
+                    {
+                        "in": "path",
+                        "name": "tenant_id",
+                        "schema": {
+                            "type": "integer"
+                        },
+                        "required": true
+                    }
+                ],
+                "tags": ["tenants"],
+                "requestBody": {
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "$ref": "#/components/schemas/UnreachableDecisionInput"
+                            }
+                        }
+                    },
+                    "required": true
+                },
+                "security": [
+                    {
+                        "cookieAuth": []
+                    }
+                ],
+                "responses": {
+                    "204": {
+                        "description": "No response body"
+                    },
+                    "400": {
+                        "description": "The request input was refused.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Sign-in is required.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Access was refused.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "The addressed item or page does not exist.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "415": {
+                        "description": "Use the content type specified for this request.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "default": {
+                        "description": "API failure.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
         }
     },
     "components": {
@@ -12569,6 +12736,11 @@
                 "enum": ["MWp", "kWp"],
                 "type": "string",
                 "description": "* `MWp` - MWp\n* `kWp` - kWp"
+            },
+            "DecisionEnum": {
+                "enum": ["works", "unlist"],
+                "type": "string",
+                "description": "* `works` - works\n* `unlist` - unlist"
             },
             "DispatcherPhaseEnum": {
                 "enum": [
@@ -20714,6 +20886,13 @@
                             "$ref": "#/components/schemas/AddressRoleOutput"
                         },
                         "nullable": true
+                    },
+                    "returned": {
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/components/schemas/ReturnedAddressOutput"
+                        },
+                        "nullable": true
                     }
                 },
                 "required": [
@@ -20727,6 +20906,7 @@
                     "recipient_count",
                     "recipient_roles",
                     "recipients",
+                    "returned",
                     "scheduled_for",
                     "sent_at",
                     "source_age_seconds",
@@ -21336,6 +21516,24 @@
                     }
                 },
                 "required": ["figure_stamp", "trial"]
+            },
+            "ReturnKindEnum": {
+                "enum": ["gone", "refused", "full"],
+                "type": "string",
+                "description": "* `gone` - No such mailbox\n* `refused` - The server refused our email\n* `full` - The mailbox is full or slow"
+            },
+            "ReturnedAddressOutput": {
+                "type": "object",
+                "properties": {
+                    "address": {
+                        "type": "string",
+                        "format": "email"
+                    },
+                    "kind": {
+                        "$ref": "#/components/schemas/ReturnKindEnum"
+                    }
+                },
+                "required": ["address", "kind"]
             },
             "RevertIntervalOutput": {
                 "type": "object",
@@ -22654,6 +22852,92 @@
                 "enum": ["MWh", "kWh"],
                 "type": "string",
                 "description": "* `MWh` - MWh\n* `kWh` - kWh"
+            },
+            "UnreachableAddressesOutput": {
+                "type": "object",
+                "properties": {
+                    "addresses": {
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/components/schemas/UnreachableCardOutput"
+                        }
+                    }
+                },
+                "required": ["addresses"]
+            },
+            "UnreachableCardOutput": {
+                "type": "object",
+                "properties": {
+                    "id": {
+                        "type": "integer"
+                    },
+                    "kind": {
+                        "$ref": "#/components/schemas/UnreachableCardOutputKindEnum"
+                    },
+                    "address": {
+                        "type": "string"
+                    },
+                    "came_back": {
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        }
+                    },
+                    "state": {
+                        "$ref": "#/components/schemas/UnreachableStateEnum"
+                    },
+                    "returned_on": {
+                        "type": "string",
+                        "format": "date"
+                    },
+                    "user_id": {
+                        "type": "integer",
+                        "nullable": true
+                    },
+                    "changed_to": {
+                        "type": "string"
+                    },
+                    "mailed": {
+                        "type": "boolean"
+                    },
+                    "only_reader_of": {
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        }
+                    }
+                },
+                "required": [
+                    "address",
+                    "came_back",
+                    "changed_to",
+                    "id",
+                    "kind",
+                    "mailed",
+                    "only_reader_of",
+                    "returned_on",
+                    "state",
+                    "user_id"
+                ]
+            },
+            "UnreachableCardOutputKindEnum": {
+                "enum": ["member", "typed", "domain"],
+                "type": "string",
+                "description": "* `member` - member\n* `typed` - typed\n* `domain` - domain"
+            },
+            "UnreachableDecisionInput": {
+                "type": "object",
+                "properties": {
+                    "decision": {
+                        "$ref": "#/components/schemas/DecisionEnum"
+                    }
+                },
+                "required": ["decision"]
+            },
+            "UnreachableStateEnum": {
+                "enum": ["told", "paused", "domain", "refused"],
+                "type": "string",
+                "description": "* `told` - Told\n* `paused` - Paused\n* `domain` - Whole domain\n* `refused` - Refused"
             },
             "UserOutput": {
                 "type": "object",

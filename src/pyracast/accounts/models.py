@@ -538,6 +538,7 @@ class OutboundMailKind(models.TextChoices):
     FORECAST_STOP_CONFIRMATION = "forecast_stop_confirmation", "Forecast email stop confirmation"
     FORECAST_RECIPIENT_STOPPED = "forecast_recipient_stopped", "Forecast email stopped"
     FIRST_EMAIL_STEP = "first_email_step", "Step the first forecast email waits for"
+    ADDRESS_UNREACHABLE = "address_unreachable", "Forecast email did not reach an address"
 
 
 PLANT_NOTICE_MAIL = (
@@ -557,6 +558,12 @@ EVENT_MAIL = (
     OutboundMailKind.FIRST_EMAIL_STEP,
     OutboundMailKind.FORECAST_RECIPIENT_STOPPED,
     OutboundMailKind.FORECAST_STOP_CONFIRMATION,
+    OutboundMailKind.ADDRESS_UNREACHABLE,
+)
+# Written without an address: the worker sends them to whoever is the administrator then.
+ADMINISTRATOR_MAIL = (
+    OutboundMailKind.FORECAST_RECIPIENT_STOPPED,
+    OutboundMailKind.ADDRESS_UNREACHABLE,
 )
 # Codes an existing account holder waits for at the screen: these go ahead of due forecasts.
 WAITING_ACCOUNT_MAIL = (
@@ -625,7 +632,7 @@ def _plant_notice_constraint() -> models.CheckConstraint:
         condition=(
             ~plant_notice
             & unlinked
-            & (~models.Q(recipient="") | models.Q(kind=OutboundMailKind.FORECAST_RECIPIENT_STOPPED))
+            & (~models.Q(recipient="") | models.Q(kind__in=ADMINISTRATOR_MAIL))
         )
         | (plant_notice & models.Q(context={}) & (bound | scrubbed)),
         name="%(class)s_plant_notice_chk",

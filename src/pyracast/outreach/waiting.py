@@ -9,11 +9,14 @@ from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from enum import StrEnum
 
-from django.db.models import Exists, OuterRef
+from django.db.models import Exists, OuterRef, Q
 from django.utils.formats import date_format
 from django.utils.translation import gettext as _
 from django.utils.translation import ngettext
 
+from pyracast.accounts.models import Tenant, WorkspaceRole, active_workspace
+from pyracast.notifications.models import UnreachableAddress
+from pyracast.notifications.unreachable import OF_ADMINISTRATOR
 from pyracast.orchestration.models import RestoreHold
 from pyracast.outreach import departure
 from pyracast.outreach.forecast_delivery import turned_on_by_a_restore
@@ -21,6 +24,7 @@ from pyracast.outreach.invoices import DECIDE, TELEPHONE, WRITE, lateness
 from pyracast.outreach.models import (
     TRANSMITTED,
     UNSETTLED,
+    Contact,
     Invoice,
     LastMailDay,
     LastMailDayEnd,
@@ -74,6 +78,7 @@ class Task(StrEnum):
     AFTER_RESTORE = "restore"
     REGISTER = "register"
     PROOF = "proof"
+    ADMINISTRATOR = "administrator"
     HOLIDAYS = "holidays"
 
 
@@ -84,6 +89,7 @@ class WaitingLine:
     text: str
     offer: Offer | None = None
     plant: Plant | None = None
+    tenant: Tenant | None = None
     also_open: str = ""
     request_keys: tuple[str, ...] = ()
     turned_on: Sequence[Plant] = ()
@@ -119,7 +125,11 @@ class WaitingLine:
     @property
     def keys(self) -> tuple[str, ...]:
         """The same on every day the line stands; another one once a new step or period begins."""
-        subject = f"plant-{self.plant.pk}" if self.plant else self.offer.pk if self.offer else ""
+        subject: object = self.offer.pk if self.offer else ""
+        if self.plant:
+            subject = f"plant-{self.plant.pk}"
+        elif self.tenant:
+            subject = f"workspace-{self.tenant.pk}"
         return self.request_keys or (f"{self.task}:{subject}:{self.since.isoformat()}",)
 
 
@@ -425,6 +435,41 @@ def _register_line() -> WaitingLine | None:
     return WaitingLine(Task.REGISTER, istanbul_day(oldest), text, request_keys=keys)
 
 
+def _administrator_lines() -> list[WaitingLine]:
+    """Nobody of the workspace is told that its administrator's address is gone, so we telephone.
+    It stands until the address answers or the next administrator has decided on the former."""
+    lines = {
+        entry.tenant_id: WaitingLine(
+            Task.ADMINISTRATOR,
+            istanbul_day(entry.opened_at),
+            _administrator_text(entry),
+            tenant=entry.tenant,
+        )
+        for entry in UnreachableAddress.objects.filter(
+            Q(of_administrator=True) | OF_ADMINISTRATOR,
+            active_workspace("tenant__"),
+            closed_at=None,
+        )
+        .select_related("tenant", "membership")
+        .order_by("-opened_at", "-pk")
+    }
+    return sorted(lines.values(), key=lambda line: line.since)
+
+
+def _administrator_text(entry: UnreachableAddress) -> str:
+    if entry.membership is not None and entry.membership.role != WorkspaceRole.ADMIN:
+        return _("The new administrator has yet to decide on the former one.")
+    return f"{_('No email reaches the workspace administrator.')} {_contacts(entry.tenant)}"
+
+
+def _contacts(tenant: Tenant) -> str:
+    contacts = Contact.objects.filter(tenant=tenant).order_by("pk")
+    known = [", ".join(filter(None, (contact.name, contact.address))) for contact in contacts]
+    if not known:
+        return _("We hold no other contact.")
+    return _("Contact: %(people)s") % {"people": "; ".join(known)}
+
+
 def _all_lines(
     offers: Sequence[Offer],
     stopped: Sequence[Plant],
@@ -438,6 +483,7 @@ def _all_lines(
         restore,
         _register_line(),
         _proof_line(today),
+        *_administrator_lines(),
         *ending,
         *_offer_lines(offers, now),
         holidays,

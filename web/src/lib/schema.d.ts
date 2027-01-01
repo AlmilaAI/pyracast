@@ -1476,6 +1476,38 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/tenants/{tenant_id}/unreachable-addresses/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["tenants_unreachable_addresses_retrieve"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/tenants/{tenant_id}/unreachable-addresses/{entry_id}/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["tenants_unreachable_addresses_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -2088,6 +2120,12 @@ export interface components {
          * @enum {string}
          */
         DcPowerUnitEnum: "MWp" | "kWp";
+        /**
+         * @description * `works` - works
+         *     * `unlist` - unlist
+         * @enum {string}
+         */
+        DecisionEnum: "works" | "unlist";
         /**
          * @description * `method` - Forecast
          *     * `reconcile` - Plant preparation
@@ -5386,6 +5424,7 @@ export interface components {
             recipients: string[] | null;
             recipient_roles:
                 components["schemas"]["AddressRoleOutput"][] | null;
+            returned: components["schemas"]["ReturnedAddressOutput"][] | null;
         };
         ReminderInput: {
             enabled: boolean;
@@ -5595,6 +5634,18 @@ export interface components {
         ReturnHoursEnvelopeOutput: {
             figure_stamp: string | null;
             trial: components["schemas"]["ReturnHourTrialOutput"] | null;
+        };
+        /**
+         * @description * `gone` - No such mailbox
+         *     * `refused` - The server refused our email
+         *     * `full` - The mailbox is full or slow
+         * @enum {string}
+         */
+        ReturnKindEnum: "gone" | "refused" | "full";
+        ReturnedAddressOutput: {
+            /** Format: email */
+            address: string;
+            kind: components["schemas"]["ReturnKindEnum"];
         };
         RevertIntervalOutput: {
             /** Format: date-time */
@@ -6137,6 +6188,40 @@ export interface components {
          * @enum {string}
          */
         UnitEnum: "MWh" | "kWh";
+        UnreachableAddressesOutput: {
+            addresses: components["schemas"]["UnreachableCardOutput"][];
+        };
+        UnreachableCardOutput: {
+            id: number;
+            kind: components["schemas"]["UnreachableCardOutputKindEnum"];
+            address: string;
+            came_back: string[];
+            state: components["schemas"]["UnreachableStateEnum"];
+            /** Format: date */
+            returned_on: string;
+            user_id: number | null;
+            changed_to: string;
+            mailed: boolean;
+            only_reader_of: string[];
+        };
+        /**
+         * @description * `member` - member
+         *     * `typed` - typed
+         *     * `domain` - domain
+         * @enum {string}
+         */
+        UnreachableCardOutputKindEnum: "member" | "typed" | "domain";
+        UnreachableDecisionInput: {
+            decision: components["schemas"]["DecisionEnum"];
+        };
+        /**
+         * @description * `told` - Told
+         *     * `paused` - Paused
+         *     * `domain` - Whole domain
+         *     * `refused` - Refused
+         * @enum {string}
+         */
+        UnreachableStateEnum: "told" | "paused" | "domain" | "refused";
         UserOutput: {
             name: string;
         };
@@ -14004,6 +14089,133 @@ export interface operations {
             };
             /** @description The addressed item or page does not exist. */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description API failure. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    tenants_unreachable_addresses_retrieve: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                tenant_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UnreachableAddressesOutput"];
+                };
+            };
+            /** @description Sign-in is required. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Access was refused. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description API failure. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    tenants_unreachable_addresses_create: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                entry_id: number;
+                tenant_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UnreachableDecisionInput"];
+            };
+        };
+        responses: {
+            /** @description No response body */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The request input was refused. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Sign-in is required. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Access was refused. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The addressed item or page does not exist. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Use the content type specified for this request. */
+            415: {
                 headers: {
                     [name: string]: unknown;
                 };

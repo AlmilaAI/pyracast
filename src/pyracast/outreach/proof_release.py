@@ -8,6 +8,7 @@ from django.utils import timezone
 from django.utils.translation import gettext as _
 from django.views.decorators.debug import sensitive_variables
 
+from pyracast.accounts.addresses import is_public_mailbox
 from pyracast.accounts.audit import SecurityEvent, record_security_event
 from pyracast.accounts.authorization import Platform, lock_platform_operator, platform_actor
 from pyracast.accounts.models import Tenant
@@ -27,22 +28,6 @@ from pyracast.outreach.proof_preview import (
 )
 from pyracast.plants.models import Plant
 
-PUBLIC_MAILBOX_FAMILIES = frozenset(
-    {"hotmail", "live", "outlook", "yahoo", "ymail", "yandex", "gmx", "windowslive", "mynet"}
-)
-PUBLIC_MAILBOXES = frozenset(
-    {
-        "gmail.com",
-        "googlemail.com",
-        "msn.com",
-        "icloud.com",
-        "me.com",
-        "protonmail.com",
-        "proton.me",
-        "mail.com",
-        "aol.com",
-    }
-)
 LINK_DAYS = (7, 14, 30)
 
 
@@ -83,9 +68,7 @@ def _verify(row: ProofRequest, preview: Preview, authority: Authority, actor: Us
     if method not in Method.values or not authority.note.strip() or len(authority.note) > 300:
         raise DomainError(ErrorCode.INVALID_REQUEST)
     domain = row.requester_email.rsplit("@", 1)[-1].rstrip(".").lower()
-    if method == Method.DOMAIN_MATCH and (
-        domain in PUBLIC_MAILBOXES or domain.partition(".")[0] in PUBLIC_MAILBOX_FAMILIES
-    ):
+    if method == Method.DOMAIN_MATCH and is_public_mailbox(domain):
         raise DomainError(
             ErrorCode.INVALID_REQUEST, _("Use a different check for a public mailbox.")
         )

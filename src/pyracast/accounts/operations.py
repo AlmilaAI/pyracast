@@ -165,6 +165,9 @@ def reassign_workspace_admin(
         previous_administrator_id=current_admin_id,
     )
     enqueue_role_mail(change, now)
+    from pyracast.notifications.recipients import administrator_changed
+
+    administrator_changed(tenant_id, now)
     record_security_event(
         SecurityEvent.WORKSPACE_ADMIN_REASSIGNED,
         user_id=actor.pk,

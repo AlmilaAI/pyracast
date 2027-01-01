@@ -452,6 +452,12 @@ VISIT_ACTIVITY = (
     ("GET", "change-requests", "Change requests", "Değişiklik talepleri"),
     ("GET", "invitations", "Invitations", "Davetler"),
     ("GET", "members", "Members", "Üyeler"),
+    (
+        "GET",
+        "unreachable-addresses",
+        "Addresses no email reaches",
+        "E-posta ulaşmayan adresler",
+    ),
     ("GET", "registered-plants", "Plant name search", "Santral ad\u0131 aramas\u0131"),
     ("GET", "trash/regions", "Deleted plants", "Silinen santraller"),
     (
@@ -551,6 +557,12 @@ VISIT_ACTIVITY = (
     ("POST", "invitations/resend", "Invitation reissued", "Davet yenilendi"),
     ("DELETE", "invitations", "Invitation revoked", "Davet iptal edildi"),
     ("DELETE", "members", "Member removed", "Üye ç\u0131kar\u0131ld\u0131"),
+    (
+        "POST",
+        "unreachable-addresses",
+        "Decided on an address no email reaches",
+        "E-posta ulaşmayan adres için karar verildi",
+    ),
     ("POST", "sites", "Plant submitted for review", "Santral incelemeye gönderildi"),
     ("DELETE", "regions", "Plant moved to trash", "Santral çöp kutusuna taş\u0131nd\u0131"),
     ("POST", "regions/restore", "Plant restored", "Santral geri yüklendi"),

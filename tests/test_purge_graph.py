@@ -227,6 +227,7 @@ FOREIGN_KEYS = {
     ("method_forecasts.RetrospectiveUnit", "request"): ORDERED,
     ("method_forecasts.SettledTermsMonth", "plant"): ORDERED,
     ("notifications.DeliveryRecipient", "delivery"): ORDERED,
+    ("notifications.MailReturn", "delivery"): ORDERED,
     ("notifications.NotificationDelivery", "method_issue"): ORDERED,
     ("notifications.NotificationDelivery", "method_issue_version"): ORDERED,
     ("notifications.NotificationDelivery", "predecessor"): LEAVES_FIRST,

@@ -154,7 +154,10 @@ from pyracast.notifications.models import (
     NotificationDelivery,
     ReminderMemberRole,
     ReminderRecipient,
+    UnreachableAddress,
+    UnreachableState,
 )
+from pyracast.notifications.recipients import recipient_key
 from pyracast.openmeteo.series import Point
 from pyracast.orchestration.dispatcher import dispatch_cycle
 from pyracast.orchestration.kinds import METER_ACQUISITION, METERING, METHOD_ISSUE, register_actors
@@ -228,6 +231,7 @@ class WorkspaceObjects:
     hourly_meter_mwh: float
     code_proposal: PlantCodeProposal
     feed_token: PortfolioFeedToken
+    unreachable: UnreachableAddress
 
     @property
     def tenant_id(self) -> int:
@@ -512,6 +516,15 @@ def workspace_objects(monkeypatch: pytest.MonkeyPatch, *, canary: str = "") -> W
         hourly_meter_mwh,
         code_proposal,
         mint_feed_token(Member(screens.admin), screens.tenant.pk, label=f"Feed {canary}")[0],
+        UnreachableAddress.objects.create(
+            tenant=screens.tenant,
+            membership=Membership.objects.get(tenant=screens.tenant, user=screens.viewer),
+            address=screens.viewer.email,
+            key=recipient_key(screens.viewer.email),
+            state=UnreachableState.REFUSED,
+            returned_on=NOW.date(),
+            opened_at=NOW,
+        ),
     )
 
 
@@ -1448,6 +1461,15 @@ CASES: Mapping[tuple[str, str], IsolationCase] = {
     ),
     (INVITATIONS + "<int:invitation_id>/resend/", "POST"): write(
         INVITATION_SLOTS, no_input, CREATED, INVITATION_UNAVAILABLE
+    ),
+    (TENANT + "unreachable-addresses/", "GET"): read(
+        TENANT_SLOTS,
+        listing(lambda objects: {objects.unreachable.pk}, "addresses"),
+    ),
+    (TENANT + "unreachable-addresses/<int:entry_id>/", "POST"): write(
+        {**TENANT_SLOTS, "path:entry_id": lambda objects: objects.unreachable.pk},
+        body(lambda _pair, _values: {"decision": "works"}),
+        NO_CONTENT,
     ),
     (TENANT + "terms/", "POST"): write(
         TENANT_SLOTS,
@@ -4086,6 +4108,7 @@ _SUBJECTS: dict[str, Table] = {
     OutboundMailKind.WORKSPACE_ADMIN_RELEASED: WorkspaceAdminChange,
     OutboundMailKind.ZERO_PRICE_HOURS: Plant,
     OutboundMailKind.FIRST_EMAIL_STEP: Tenant,
+    OutboundMailKind.ADDRESS_UNREACHABLE: Tenant,
 }
 
 

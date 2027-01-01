@@ -127,7 +127,7 @@ def test_morning_issues_and_the_email_match_the_record(
     when = REFERENCE + 20 * MINUTE
     morning.cycle(when)
     email, email_statements = sent_message(when, morning.system.region.pk)
-    assert email_statements <= 120
+    assert email_statements <= 121
     record = {
         "issues": [issue_figures(row, weather_ranks) for row in rows],
         "email": email,

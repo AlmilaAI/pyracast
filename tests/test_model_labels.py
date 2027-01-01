@@ -9,12 +9,14 @@ from pyracast.accounts.models import Tenant
 from pyracast.incidents.models import StopDecision
 from pyracast.notifications.models import (
     DeliveryRecipient,
+    MailReturn,
     NotificationDelivery,
     NotificationSettings,
     ReminderMemberRole,
     ReminderRecipient,
     ReminderRecipientTie,
     ReminderSchedule,
+    UnreachableAddress,
 )
 from pyracast.orchestration.models import DispatcherStatus
 from pyracast.plants.models import (
@@ -83,6 +85,8 @@ def test_every_model_the_console_shows_has_its_own_label() -> None:
             "Role of membership 2 in schedule 7",
         ),
         (DeliveryRecipient(pk=6, delivery_id=12), "Recipient 6 of delivery 12"),
+        (MailReturn(delivery_id=12), "Return of delivery 12"),
+        (UnreachableAddress(pk=8), "Unreachable address 8"),
         (
             RegionLocationChangeRequest(pk=1, region_id=3, status="pending"),
             "Location change 1 of region 3: pending",

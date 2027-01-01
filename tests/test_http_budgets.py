@@ -33,6 +33,7 @@ POLLED = {
     "api/tenants/<int:tenant_id>/sites/": ("", 19),
     "api/tenants/<int:tenant_id>/change-requests/": ("scope=pending&plant_id={plant}", 19),
     "api/tenants/<int:tenant_id>/outage-acknowledgements/": ("scope=pending", 22),
+    "api/tenants/<int:tenant_id>/unreachable-addresses/": ("", 10),
     f"{REGION}plants/": ("", 19),
     f"{PLANT}code/": ("", 19),
     f"{PLANT}forecast/": (f"date={DAY}&resolution_minutes=60", 27),

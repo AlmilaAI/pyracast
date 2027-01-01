@@ -4,6 +4,7 @@ import string
 from collections import Counter, defaultdict
 from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
+from datetime import datetime
 from email import policy
 from email.parser import BytesParser
 from typing import Literal
@@ -11,6 +12,7 @@ from typing import Literal
 from django.core.mail import EmailMessage
 from django.db import connection
 from django.db.models import Case, F, Q, Value, When
+from django.utils import timezone
 
 from pyracast.accounts.addresses import is_plain
 from pyracast.accounts.models import Membership, WorkspaceRole
@@ -27,6 +29,12 @@ from pyracast.notifications.models import (
     ReminderRecipient,
     ReminderRecipientTie,
     ReminderSchedule,
+)
+from pyracast.notifications.unreachable import (
+    close_departed,
+    close_unlisted,
+    paused_keys,
+    tell_administrator,
 )
 from pyracast.regions.models import Region
 
@@ -218,13 +226,30 @@ def effective(
     return [address for key, address in addresses.items() if key not in stopped]
 
 
+def mailed_keys(keys: Collection[str], paused: Collection[str]) -> set[str]:
+    """The last recipients are never left out: no plant's email may end by itself."""
+    return set(keys) - set(paused) or set(keys)
+
+
+def without_paused(addresses: Sequence[str], paused: Collection[str]) -> list[str]:
+    mailed = mailed_keys({recipient_key(address) for address in addresses}, paused)
+    return [address for address in addresses if recipient_key(address) in mailed]
+
+
 @dataclass(frozen=True)
 class Resolved:
-    """A schedule's typed rows, the workspace read with them and the addresses they permit."""
+    """A schedule's typed rows, the workspace read with them and the addresses they permit.
+    `paused` are the workspace's addresses that emails do not reach; they stay on the list and
+    count towards its limit."""
 
     explicit: list[Explicit]
     members: Workspace
     addresses: list[str]
+    paused: frozenset[str] = frozenset()
+
+    @property
+    def mailed(self) -> list[str]:
+        return without_paused(self.addresses, self.paused)
 
 
 def reads_people(
@@ -242,6 +267,7 @@ def resolve_schedules(schedules: Sequence[ReminderSchedule]) -> list[Resolved]:
         for schedule, rows in inputs
         if reads_people(schedule.include_workspace_members, schedule.hide_recipients, rows)
     )
+    paused = paused_keys(schedule.region.tenant_id for schedule in schedules)
     resolved = []
     for schedule, rows in inputs:
         include = schedule.include_workspace_members
@@ -252,7 +278,10 @@ def resolve_schedules(schedules: Sequence[ReminderSchedule]) -> list[Resolved]:
         )
         resolved.append(
             Resolved(
-                rows, people, effective(include, rows, people, stopped=schedule.stopped_recipients)
+                rows,
+                people,
+                effective(include, rows, people, stopped=schedule.stopped_recipients),
+                paused.get(schedule.region.tenant_id, frozenset()),
             )
         )
     return resolved
@@ -534,11 +563,16 @@ def freeze_recipients(delivery: NotificationDelivery, addresses: Sequence[str]) 
     )
 
 
-def narrow_recipients(delivery: NotificationDelivery, current: Sequence[str]) -> list[str]:
-    """Deletes the candidate rows that are revoked or no longer current; rows never return."""
+def narrow_recipients(
+    delivery: NotificationDelivery, current: Sequence[str], *, paused: Collection[str] = ()
+) -> list[str]:
+    """Deletes the candidate rows that are revoked, no longer current or paused; rows never
+    return."""
     keys = {recipient_key(address) for address in current}
     rows = list(DeliveryRecipient.objects.filter(delivery=delivery).order_by("pk"))
-    kept = [row for row in rows if not row.revoked and row.key in keys]
+    permitted = [row for row in rows if not row.revoked and row.key in keys]
+    mailed = mailed_keys({row.key for row in permitted}, paused)
+    kept = [row for row in permitted if row.key in mailed]
     if excluded := [row.pk for row in rows if row not in kept]:
         DeliveryRecipient.objects.filter(pk__in=excluded).delete()
     return [row.address for row in kept]
@@ -686,6 +720,14 @@ def remove_member_recipients(
         leaving=leaving,
         mode="revoke",
     )
+    now = timezone.now()
+    close_departed(tenant_id, membership_id, now)
+    close_unlisted(tenant_id, now)
+
+
+def administrator_changed(tenant_id: int, now: datetime) -> None:
+    """The former administrator may be the address that emails do not reach."""
+    tell_administrator(tenant_id, now)
 
 
 def erase_account_recipients(

@@ -1,4 +1,5 @@
 import json
+from functools import partial
 from typing import Any, cast
 
 from allauth.account import signals as account_signals
@@ -29,6 +30,7 @@ from django.contrib.auth.models import User
 from django.core.exceptions import ObjectDoesNotExist, ObjectNotUpdated
 from django.db import IntegrityError, OperationalError, transaction
 from django.http import HttpRequest, HttpResponse, HttpResponseBase
+from django.utils import timezone
 from psycopg.errors import DeadlockDetected
 
 from pyracast.accounts import inputs
@@ -64,6 +66,7 @@ from pyracast.accounts.step_up import StepUpAnswers, StrongestFactor, require_re
 from pyracast.api.email_verification import complete_email_verification
 from pyracast.db import violated_constraint
 from pyracast.errors import DomainError, ErrorCode
+from pyracast.notifications.unreachable_decisions import code_typed
 
 COMPLETION_FAILURES = (
     AuthorityChangedError,
@@ -84,6 +87,11 @@ def failed_completion(error: Exception, *, constraints: set[str] = STALE_CONSTRA
     if isinstance(error, OperationalError):
         return isinstance(error.__cause__, DeadlockDetected)
     return True
+
+
+def _mailbox_was_read(address: str) -> None:
+    """Forecast emails may have given the address up. Never undoes what the code was typed for."""
+    transaction.on_commit(partial(code_typed, address, timezone.now()), robust=True)
 
 
 class DeferredVerifyEmailInput(Input):
@@ -185,6 +193,7 @@ class ResetPasswordView(ResumesSteps, views.ResetPasswordView):
             with transaction.atomic():
                 claim_reset_address(process)
                 require_authority(request, PASSWORD_RESET_VERIFICATION_SESSION_KEY)
+                _mailbox_was_read(process.state["email"])
                 return super().post(request, *args, **kwargs)
         except COMPLETION_FAILURES as error:
             if not failed_completion(error):
@@ -242,6 +251,7 @@ class VerifyEmailView(ResumesSteps, StepUpAnswers, views.VerifyEmailView):
             with transaction.atomic():
                 response = complete_deferred_provider_signup(request, process)
                 persist(request)
+                _mailbox_was_read(process.email)
         except DeferredSignupUnavailableError:
             abort_deferred_provider_signup(request)
             return ConflictResponse(request)
@@ -273,6 +283,7 @@ class VerifyEmailView(ResumesSteps, StepUpAnswers, views.VerifyEmailView):
                     # The sign-in rests on the state checked above, so it commits under its locks.
                     response = login_on_verification(request, email_address)
                     continuing(request, LOGIN_SESSION_KEY)
+                _mailbox_was_read(process.email)
         except COMPLETION_FAILURES as error:
             if not failed_completion(error):
                 raise
@@ -318,6 +329,7 @@ class ConfirmReauthenticationCodeView(StrongestFactor, views.ConfirmReauthentica
         try:
             with transaction.atomic():
                 require_authority(request, REAUTHENTICATION_CODE_SESSION_KEY)
+                _mailbox_was_read(self.process.state["email"])
                 return super().post(request, *args, **kwargs)
         except AuthorityChangedError:
             self.process.abort()

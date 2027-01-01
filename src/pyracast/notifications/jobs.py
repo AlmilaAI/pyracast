@@ -144,7 +144,7 @@ def _authorize(
     resolved = resolve(schedule)
     if reason := list_refusal(resolved, limit):
         return None, reason
-    addresses = narrow_recipients(delivery, resolved.addresses)
+    addresses = narrow_recipients(delivery, resolved.addresses, paused=resolved.paused)
     if region.tenant.is_internal:
         allowed = platform_recipient_keys(recipient_keys(addresses))
         addresses = narrow_recipients(
