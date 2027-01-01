@@ -652,6 +652,8 @@ def test_the_earliest_days_are_calculated_once_all_their_weather_is_in(
     # So an earlier release calls a point that lacks the runs of our copy.
     assert oldest() == (APRIL, APRIL)
     seed_held(site.plant, [WeatherKey(Model.ECMWF_IFS025, datetime(2026, 1, 1, tzinfo=UTC))])
+    assert oldest() == (APRIL, APRIL)
+    spend.update(extension_whole_at=site.now)
     # Calculated before the archive is cut, they would be renewed for the closing.
     assert oldest() == (JANUARY, APRIL)
     request = past_day_unit(site.plant, site.facts, day=JANUARY)

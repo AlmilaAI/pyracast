@@ -33,6 +33,14 @@ def keep_country_run(
     )
 
 
+def read_again(run: Run) -> None:
+    """The copy's next reading of a run that it gave up."""
+    content = country_numbers(run)
+    CountryRun.objects.filter(source=run.source, starts_at=run.starts_at).update(
+        next_ask_at=None, road=Road.GOOGLE, sha256=digest(content), content=content
+    )
+
+
 def keep_the_whole_copy(now: datetime) -> None:
     """Rows of every run that is wanted, without weather."""
     CountryRun.objects.bulk_create(

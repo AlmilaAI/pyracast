@@ -32,7 +32,6 @@ from pyracast.forecast_method.weather_selection import (
 from pyracast.forecast_method.weather_selection import (
     hours_on as hours_on,
 )
-from pyracast.hosted_weather.plan import Kind
 from pyracast.method_forecasts.gate import (
     DAY,
     HOUR,
@@ -48,7 +47,7 @@ from pyracast.method_forecasts.gate import horizons as _horizons
 class StoredWeather:
     id: int
     member: Member
-    kind: Kind
+    kind: Literal["single_run", "fixed_24h", "fixed_48h"]
     initialised_at: datetime | None
     hours: tuple[WeatherHour, ...]
     fetched_at: datetime

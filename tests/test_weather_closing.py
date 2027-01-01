@@ -298,7 +298,14 @@ def test_each_closing_of_a_past_day_has_its_own_weather_and_is_replayed_with_it(
 
 
 @pytest.fixture
-def before_named_runs(monkeypatch: pytest.MonkeyPatch, settings: LazySettings) -> Plant:
+def lacking() -> Member | None:
+    return None
+
+
+@pytest.fixture
+def before_named_runs(
+    monkeypatch: pytest.MonkeyPatch, settings: LazySettings, lacking: Member | None
+) -> Plant:
     """ECMWF's runs and, of the other models, the days around at two days' lead."""
     _, plant = clouded_plant(monkeypatch, settings, 181)
     monkeypatch.setattr(timezone, "now", lambda: REFERENCE)
@@ -308,7 +315,8 @@ def before_named_runs(monkeypatch: pytest.MonkeyPatch, settings: LazySettings) -
         for member in (Member.ICON_GLOBAL, Member.GFS):
             _hosted_run(member, day, two_days_lead=True)
         for member in (Member.IFS025, Member.AIFS025):
-            _hosted_run(member, day - DAY)
+            if (member, day - DAY) != (lacking, MIDNIGHT):
+                _hosted_run(member, day - DAY)
     return plant
 
 
@@ -340,6 +348,20 @@ def test_a_day_before_named_runs_reads_its_two_days_lead_and_says_so(
         assert recorded(row.inputs).keys() & set(Member) == {Member.IFS025, Member.AIFS025}
         shown = MethodIssueAdmin(MethodIssue, admin.site).weather_runs(row)
         assert "gfs_global: two days ahead, icon_global: two days ahead" in shown
+
+
+@pytest.mark.parametrize("lacking", [Member.IFS025])
+def test_a_day_before_named_runs_reads_the_run_before_one_that_our_copy_lacks(
+    before_named_runs: Plant,
+) -> None:
+    row = _calculated(before_named_runs, SALE)
+    assert row.status == MethodIssueStatus.ISSUED
+    runs = row.inputs["target_runs"]
+    assert runs.keys() == {Member.ICON_GLOBAL, Member.GFS, Member.IFS025, Member.AIFS025}
+    assert runs[Member.IFS025]["initialised_at"] == (MIDNIGHT - DAY).isoformat()
+    assert runs[Member.AIFS025]["initialised_at"] == MIDNIGHT.isoformat()
+    stored_again(row)
+    assert row.pk in verified_plan_replays(before_named_runs.pk, {row.pk})
 
 
 def test_two_days_lead_serves_no_live_forecast_and_no_closing_that_it_came_after(

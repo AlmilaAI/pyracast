@@ -448,6 +448,7 @@
   ["hosted_weather_weatherpointspend", "extension_stop_generation", "8", "bigint", "0", "true", "", "", "", "", "", "p", ""],
   ["hosted_weather_weatherpointspend", "extension_stop_reason", "7", "character varying(24)", "0", "true", "", "", "", "pg_catalog.default", "", "x", ""],
   ["hosted_weather_weatherpointspend", "extension_stopped_at", "9", "timestamp with time zone", "0", "false", "", "", "", "", "", "p", ""],
+  ["hosted_weather_weatherpointspend", "extension_whole_at", "21", "timestamp with time zone", "0", "false", "", "", "", "", "", "p", ""],
   ["hosted_weather_weatherpointspend", "id", "1", "bigint", "0", "true", "", "d", "", "", "", "p", ""],
   ["hosted_weather_weatherpointspend", "latitude", "2", "numeric(5,2)", "0", "true", "", "", "", "", "", "m", ""],
   ["hosted_weather_weatherpointspend", "longitude", "3", "numeric(5,2)", "0", "true", "", "", "", "", "", "m", ""],

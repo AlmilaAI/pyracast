@@ -11,7 +11,12 @@ KINDS = ("single_run", "fixed_24h", "fixed_48h")
 MODELS = ("icon_global", "ecmwf_ifs025", "ecmwf_aifs025_single", "gfs_global")
 # What past days from 1 January 2026 on read of them.
 TWO_DAYS_LEAD = ("icon_global", "gfs_global")
-EVIDENCE = "open-meteo-previous-runs-read-2027-01-01"
+READ = {
+    "status": "verified",
+    "verified_at": datetime.datetime(2027, 1, 1, tzinfo=datetime.UTC),
+    "evidence_kind": "archive_audit",
+    "evidence_reference": "open-meteo-previous-runs-read-2027-01-01",
+}
 
 
 def write_floors(apps: Apps, schema_editor: BaseDatabaseSchemaEditor) -> None:
@@ -21,14 +26,12 @@ def write_floors(apps: Apps, schema_editor: BaseDatabaseSchemaEditor) -> None:
             mode="paid",
             model=model,
             kind="fixed_48h",
-            defaults={
-                "status": "verified",
-                "floor_utc": datetime.date(2026, 1, 1),
-                "verified_at": datetime.datetime(2027, 1, 1, tzinfo=datetime.UTC),
-                "evidence_kind": "archive_audit",
-                "evidence_reference": EVIDENCE,
-            },
+            defaults=READ | {"floor_utc": datetime.date(2026, 1, 1)},
         )
+    # The learning for 1 January reaches back to November. What an operator recorded stays.
+    floors.filter(mode="paid", kind="fixed_24h", status="unverified").update(
+        **READ, floor_utc=datetime.date(2025, 10, 31), revision=models.F("revision") + 1
+    )
 
 
 def take_floors_back(apps: Apps, schema_editor: BaseDatabaseSchemaEditor) -> None:
@@ -50,6 +53,11 @@ class Migration(migrations.Migration):
     ]
 
     operations: ClassVar[list[migrations.operations.base.Operation]] = [
+        migrations.AddField(
+            model_name="weatherpointspend",
+            name="extension_whole_at",
+            field=models.DateTimeField(null=True),
+        ),
         migrations.RemoveConstraint(
             model_name="weatherarchivefloor",
             name="weatherarchivefloor_product_chk",

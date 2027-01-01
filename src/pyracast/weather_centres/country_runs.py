@@ -56,6 +56,9 @@ READ_SECONDS = 90.0
 LONGEST_READING = timedelta(seconds=MOST_SECONDS)
 FIRST_RETRY = timedelta(minutes=10)
 LONGEST_RETRY = timedelta(days=7)
+# 14 hours after the first, both archives asked each time: past days are then calculated without
+# the run, as without any other that is missing. It is still asked for, in case it comes.
+COUNTS_AS_MISSING_AFTER = 5
 OLDER_WEATHER_UNREAD = "older_weather_unread"
 # A bad run is followed by the next day's, and the store still has a run for ten days after its
 # turn.
@@ -283,7 +286,11 @@ def _keep(run: Run, road: Road, answer: ReadRun) -> None:
         )
     if not stored:
         return
-    ServiceCursor.objects.filter(**_unread(run.source)).delete()
+    missing = CountryRun.objects.filter(
+        source=run.source, content__isnull=True, failures__gte=COUNTS_AS_MISSING_AFTER
+    )
+    if not missing.exists():
+        ServiceCursor.objects.filter(**_unread(run.source)).delete()
     logger.info(
         "country_run_kept source=%s run=%s road=%s bytes=%s",
         run.source.name,
@@ -295,9 +302,29 @@ def _keep(run: Run, road: Road, answer: ReadRun) -> None:
 
 def _ask_later(run: Run) -> None:
     for row in _missing(run):
-        wait = min(FIRST_RETRY * 4 ** min(row.failures, 6), LONGEST_RETRY)
         now = timezone.now()
-        _missing(run).update(failures=row.failures + 1, next_ask_at=now + wait, read_at=now)
+        _missing(run).update(
+            failures=row.failures + 1, next_ask_at=now + _wait(row.failures), read_at=now
+        )
+        _say_if_missing(row)
+
+
+def _wait(failures: int) -> timedelta:
+    wait: timedelta = FIRST_RETRY * 4 ** min(failures, 6)
+    return min(wait, LONGEST_RETRY)
+
+
+def _say_if_missing(failed: CountryRun) -> None:
+    if failed.failures + 1 == COUNTS_AS_MISSING_AFTER:
+        source = Source(failed.source)
+        ServiceCursor.objects.get_or_create(
+            **_unread(source), defaults={"updated_at": timezone.now()}
+        )
+        logger.error(
+            "country_run_counts_as_missing source=%s run=%s",
+            source.name,
+            failed.starts_at.isoformat(),
+        )
 
 
 def _named(point: Point, items: Collection[HistoryItem]) -> dict[Run, HistoryItem]:
@@ -320,6 +347,19 @@ def held_items(point: Point, items: Collection[HistoryItem]) -> frozenset[Histor
         content__isnull=False, starts_at__gte=min(run.starts_at for run in named)
     ).values_list("source", "starts_at")
     return frozenset(named[run] for source, at in held if (run := Run(Source(source), at)) in named)
+
+
+def lost_items(point: Point, items: Collection[HistoryItem]) -> frozenset[HistoryItem]:
+    """Those that the country's copy will not hold: runs that it could not read, and every run of
+    a point outside the country."""
+    if not in_country(point.latitude, point.longitude):
+        return frozenset(items)
+    if not (named := _named(point, items)):
+        return frozenset()
+    lost = CountryRun.objects.filter(
+        content__isnull=True, failures__gte=COUNTS_AS_MISSING_AFTER
+    ).values_list("source", "starts_at")
+    return frozenset(named[run] for source, at in lost if (run := Run(Source(source), at)) in named)
 
 
 def held_steps(
@@ -349,8 +389,27 @@ def held_steps(
     return steps
 
 
+def refuse_copied(item: HistoryItem) -> None:
+    """No point can use what is held of the run, so it is read again like a damaged one."""
+    for row in CountryRun.objects.filter(
+        source=_SOURCES[item.model], starts_at=item.window.start, content__isnull=False
+    ).defer("content"):
+        logger.error("country_run_unusable id=%s", row.pk)
+        _give_up(row)
+
+
 def _give_up(damaged: CountryRun) -> None:
+    """Reads it again at once. What is no better then waits as after a failed reading."""
+    rest = _wait(damaged.failures - 1) if damaged.failures else timedelta()
     # Unless another reader did so and the run was read again meanwhile.
-    CountryRun.objects.filter(pk=damaged.pk, read_at=damaged.read_at, content__isnull=False).update(
-        content=None, sha256="", road="", failures=0, next_ask_at=timezone.now()
+    given_up = CountryRun.objects.filter(
+        pk=damaged.pk, read_at=damaged.read_at, content__isnull=False
+    ).update(
+        content=None,
+        sha256="",
+        road="",
+        failures=damaged.failures + 1,
+        next_ask_at=timezone.now() + rest,
     )
+    if given_up:
+        _say_if_missing(damaged)

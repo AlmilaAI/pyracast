@@ -2,7 +2,6 @@ import logging
 from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
 from datetime import date, datetime
-from zoneinfo import ZoneInfo
 
 from django.db import OperationalError, transaction
 from django.db.models import Exists, F, OuterRef, Q, Subquery
@@ -12,7 +11,6 @@ from psycopg.errors import LockNotAvailable
 
 from pyracast.background.failures import BACK_OFF, Deferrals, isolate
 from pyracast.hosted_weather.models import (
-    HostedRun,
     WeatherDiscoveryCursor,
     WeatherExtensionSpan,
     WeatherExtensionStatus,
@@ -23,9 +21,7 @@ from pyracast.hosted_weather.models import (
 from pyracast.hosted_weather.plan import (
     DAY,
     FIXED_THROUGH,
-    SINGLE_RUNS_FROM,
-    interval_plan,
-    only_in_our_copy,
+    TWO_DAYS_LEAD_FROM,
 )
 from pyracast.hosted_weather.points import coordinate_decimal, coordinate_decimal_sql
 from pyracast.openmeteo.access import Mode
@@ -126,20 +122,12 @@ def before_the_entry(feed: WeatherFeed, spans: Iterable[Span]) -> tuple[Span, ..
     return union_spans((first, min(until, end)) for first, until in spans)
 
 
-def _ended_without_our_copy(
-    point: PointFields, zone: ZoneInfo, spans: Iterable[Span], now: datetime
-) -> bool:
-    """Whether an earlier release, which does not know those runs, called the point complete."""
+def _ended_by_an_earlier_release(spend: WeatherPointSpend, spans: Iterable[Span]) -> bool:
+    """One that does not know what the days before named runs read besides what is learnt."""
     return (
-        first_day_with_weather() < FIXED_THROUGH
-        and any(
-            only_in_our_copy(item)
-            for first, until in spans
-            for item in interval_plan(first, until, zone, now)
-        )
-        and not HostedRun.objects.filter(
-            **point, kind="single_run", first_hour__lt=SINGLE_RUNS_FROM
-        ).exists()
+        spend.extension_complete_at not in (None, spend.extension_whole_at)
+        and first_day_with_weather() < FIXED_THROUGH
+        and any(first < FIXED_THROUGH and until > TWO_DAYS_LEAD_FROM for first, until in spans)
     )
 
 
@@ -161,10 +149,7 @@ def admit_extension_spans(
     )
     previous = tuple(rows.values_list("first_day", "until_day"))
     merged = union_spans((*previous, *additions))
-    if previous == merged and not (
-        spend.extension_complete_at
-        and _ended_without_our_copy(point, ZoneInfo(feed.timezone), merged, now)
-    ):
+    if previous == merged and not _ended_by_an_earlier_release(spend, merged):
         return False
     rows.delete()
     WeatherExtensionSpan.objects.bulk_create(

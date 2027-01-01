@@ -31,7 +31,7 @@ from pyracast.hosted_weather.roads import primary_road
 from pyracast.hosted_weather.selection import HeldItem, evaluate_held_weather
 from pyracast.openmeteo.access import Mode
 from pyracast.openmeteo.series import Point
-from pyracast.weather_centres.country_runs import held_items
+from pyracast.weather_centres.country_runs import held_items, lost_items
 
 from .weather_extension_budget import history_remaining_room, ordinary_commitments
 from .weather_extension_discovery import Span, admitted_spans
@@ -88,12 +88,15 @@ class ExtensionPlan:
     awaits_copy: bool
 
 
-def _in_our_copy(feed: WeatherFeed, items: Iterable[HistoryItem]) -> frozenset[HistoryItem]:
-    """The runs that no service gives, once the country's copy has all of them: every run that
-    comes to a point has its past learnt anew."""
+def _in_our_copy(
+    feed: WeatherFeed, items: Iterable[HistoryItem]
+) -> tuple[frozenset[HistoryItem], frozenset[HistoryItem]]:
+    """Of the runs that no service gives those to read, once the country's copy has all that it can
+    get, as every run that comes to a point has its past learnt anew; and those that it cannot."""
     wanted = frozenset(filter(only_in_our_copy, items))
-    held = held_items(Point(float(feed.latitude), float(feed.longitude)), wanted)
-    return held if held == wanted else frozenset()
+    point = Point(float(feed.latitude), float(feed.longitude))
+    held, lost = held_items(point, wanted), lost_items(point, wanted)
+    return held if held | lost == wanted else frozenset(), lost
 
 
 def extension_plan(
@@ -106,7 +109,7 @@ def extension_plan(
     pending: set[date] = set()
     work = []
     awaits_copy = False
-    copied = _in_our_copy(feed, (item for item, status in held.items() if not status.ready))
+    copied, lost = _in_our_copy(feed, (item for item, status in held.items() if not status.ready))
     for item, status in held.items():
         if status.ready:
             continue
@@ -115,7 +118,7 @@ def extension_plan(
         purchase = classify_purchase(feed, item, status, 4, now)
         if status.awaiting_publication:
             pending.update(missing)
-        elif not purchase:
+        elif not purchase or item in lost:
             gaps.update(missing)
         elif item in copied:
             work.append(purchase)
@@ -179,20 +182,21 @@ def extension_purchase(
     return extension_purchases(feed, spend, (item,), now, floors, own={item: own}).get(item)
 
 
+def _limited(spend: WeatherPointSpend, work: Work, month: date) -> bool:
+    """Whether the point has no call left for it; what our own copy gives costs none."""
+    if only_in_our_copy(work.item):
+        return False
+    if work.bucket == ChargeBucket.ENTRY:
+        return spend.extension_limit_reached
+    return spend.extension_repair_limit_month == month
+
+
 def extension_delivery_items(feed: WeatherFeed, now: datetime) -> tuple[HistoryItem, ...]:
     point = point_fields(feed)
     spend = WeatherPointSpend.objects.get(**point)
     plan = extension_plan(feed, admitted_spans(point), now, archive_floors(feed.mode))
     ready = [
-        w
-        for w in plan.work
-        if w.due
-        and w.due <= now
-        and not (
-            spend.extension_limit_reached
-            if w.bucket == ChargeBucket.ENTRY
-            else spend.extension_repair_limit_month == month_start(now)
-        )
+        w for w in plan.work if w.due and w.due <= now and not _limited(spend, w, month_start(now))
     ]
     ready.sort(key=lambda w: w.item.window.start, reverse=True)
     return tuple(w.item for w in sorted(ready, key=lambda w: w.priority))
@@ -266,8 +270,9 @@ def refresh_extension_progress(feed: WeatherFeed, now: datetime) -> None:
         .first()
         or 0
     )
-    has_entry = any(w.bucket == ChargeBucket.ENTRY for w in plan.work)
-    has_repair = any(w.bucket == ChargeBucket.REPAIR for w in plan.work)
+    paid = [w for w in plan.work if not only_in_our_copy(w.item)]
+    has_entry = any(w.bucket == ChargeBucket.ENTRY for w in paid)
+    has_repair = any(w.bucket == ChargeBucket.REPAIR for w in paid)
     spend.extension_limit_reached = (
         has_entry and spend.entry_calls + ordinary.local_entry >= settings.calls_per_point_entry
     )
@@ -280,13 +285,14 @@ def refresh_extension_progress(feed: WeatherFeed, now: datetime) -> None:
         mode=primary_road(Mode(feed.mode))
     )
     spend.extension_monthly_blocked_month = (
-        month if plan.work and history_remaining_room(service, now) <= ordinary.total else None
+        month if paid and history_remaining_room(service, now) <= ordinary.total else None
     )
     spend.extension_complete_at = (
         None
         if plan.work or plan.unverified or plan.pending
         else (spend.extension_complete_at or now)
     )
+    spend.extension_whole_at = spend.extension_complete_at
     wake = [
         status.publication_at
         for status in plan.held.values()
@@ -295,11 +301,10 @@ def refresh_extension_progress(feed: WeatherFeed, now: datetime) -> None:
     if plan.awaits_copy:
         wake.append(now + COPY_ASKED_AGAIN)
     for work in plan.work:
-        if work.bucket == ChargeBucket.ENTRY and spend.extension_limit_reached:
+        limited = _limited(spend, work, month)
+        if limited and work.bucket == ChargeBucket.ENTRY:
             continue
-        wait = spend.extension_monthly_blocked_month or (
-            work.bucket == ChargeBucket.REPAIR and spend.extension_repair_limit_month
-        )
+        wait = limited or spend.extension_monthly_blocked_month
         wake.append(
             max(
                 work.due or now,

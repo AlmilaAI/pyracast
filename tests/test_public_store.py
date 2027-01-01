@@ -11,7 +11,7 @@ from io import StringIO
 from pathlib import Path
 from threading import Event
 from time import monotonic
-from typing import Any
+from typing import Any, cast
 
 import httpx
 import numpy as np
@@ -675,7 +675,23 @@ def test_held_steps_that_lack_the_cell_or_an_hour_give_no_weather(
     assert isinstance(answers, list)
     (answer,) = answers
     assert isinstance(answer, OpenMeteoError)
-    assert answer.code == "invalid_provider_schema"
+    assert (answer.code, answer.retryable) == (child.HELD_UNUSABLE, True)
+
+
+def test_a_store_without_the_ground_is_no_fault_of_held_steps() -> None:
+    store = recorded_store()
+    store.objects.clear()
+    steps = {"shortwave_radiation": np.zeros((1, 1, 27)).tolist()}
+    order = named_run.RunOrder(
+        Model.ECMWF_IFS025,
+        (POINT,),
+        datetime(2026, 12, 22, 18, tzinfo=UTC),
+        73,
+        named_run.HeldCells(516, 860, steps),
+    )
+    with _client(store) as client:
+        ((answer,),) = cast("list[list[OpenMeteoError]]", named_run.read_orders(client, [order]))
+    assert answer.code == child.NOT_READY
 
 
 def test_sixteen_runs_share_a_small_pool() -> None:

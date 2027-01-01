@@ -393,6 +393,9 @@ class WeatherPointSpend(WeatherPoint):
     extension_monthly_blocked_month = models.DateField(null=True)
     extension_repair_limit_month = models.DateField(null=True)
     extension_complete_at = models.DateTimeField(null=True)
+    # The same where that was written by a release that asks for all that the days since 1 January
+    # 2026 read; an earlier one leaves this as it was.
+    extension_whole_at = models.DateTimeField(null=True)
     entry_calls = models.PositiveIntegerField(default=0)
 
     class Meta(WeatherPoint.Meta):

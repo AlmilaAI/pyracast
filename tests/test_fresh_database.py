@@ -112,12 +112,12 @@ def test_fresh_build_on_secondary_alias_matches_catalog_and_seeds_without_touchi
                     "mode": "paid",
                     "model": model,
                     "kind": "fixed_24h",
-                    "status": "unverified",
-                    "floor_utc": None,
-                    "verified_at": None,
-                    "evidence_kind": "",
-                    "evidence_reference": "",
-                    "revision": 1,
+                    "status": "verified",
+                    "floor_utc": datetime.date(2025, 10, 31),
+                    "verified_at": datetime.datetime(2027, 1, 1, tzinfo=datetime.UTC),
+                    "evidence_kind": "archive_audit",
+                    "evidence_reference": "open-meteo-previous-runs-read-2027-01-01",
+                    "revision": 2,
                 }
                 for model in ("icon_global", "ecmwf_ifs025", "ecmwf_aifs025_single", "gfs_global")
             ]

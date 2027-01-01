@@ -14,7 +14,7 @@ from pyracast.background.deadlines import HTTP_BODY_SECONDS
 from ..client import OpenMeteoError
 from ..series import HOUR, VARIABLES, Model, Point, Variable
 from .cells import Cell, NativeGrid, RegularGrid, Site, read_site
-from .child import NOT_READY
+from .child import HELD_UNUSABLE, NOT_READY
 from .hours import HOUR_SECONDS, hourly_light, hourly_state
 from .objects import (
     MAX_PART_BYTES,
@@ -267,8 +267,11 @@ def _read_run(objects: StoreObjects, pool: Executor, order: RunOrder) -> list[Po
 
         def answer_held(point: Point) -> dict[str, object]:
             place = read_place(objects, model, point)
-            steps = {name: held.at(name, place.cell, count) for name in names}
-            return run_answer(model, run, hours, place, steps)
+            try:
+                steps = {name: held.at(name, place.cell, count) for name in names}
+                return run_answer(model, run, hours, place, steps)
+            except OpenMeteoError as error:
+                raise OpenMeteoError(HELD_UNUSABLE, retryable=True) from error
 
         return [_attempt(partial(answer_held, point)) for point in points]
     try:

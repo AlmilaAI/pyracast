@@ -195,11 +195,14 @@ def _extension_limit(
     ordinary: Commitments,
     now: datetime,
     bucket: ChargeBucket,
+    road: str,
     *,
     reserved: bool = False,
 ) -> ReservationDecision | None:
     if ordinary.ready:
         return ReservationDecision.PAUSE
+    if road in OPEN_FILES:
+        return None
     extra = 0 if reserved else 1
     service = WeatherService.objects.select_related("active_terms").get(
         mode=open_road(Mode(feed.mode), HISTORY_ENDPOINT, now)
@@ -291,7 +294,9 @@ def _reserve(  # noqa: C901
         return active if active.claim_expires_at <= now() else BusyItem(active.claim_expires_at)
     if extension:
         ordinary = ordinary_commitments(feed, now(), settings)
-        limit = _extension_limit(feed, spend, repair, settings, ordinary, now(), purchase.bucket)
+        limit = _extension_limit(
+            feed, spend, repair, settings, ordinary, now(), purchase.bucket, road
+        )
         if limit:
             return limit
     sampled = now()
@@ -403,6 +408,7 @@ def arm_history(
                             ordinary_commitments(feed, now(), settings),
                             now(),
                             purchase.bucket,
+                            charge.service.mode,
                             reserved=True,
                         )
                         is None
@@ -517,9 +523,9 @@ def _arm_calls(
                 busy = True
             else:
                 booking: _Booking | ReservationDecision | None = None
-                if ordinary and request not in paid and road not in OPEN_FILES:
+                if ordinary and request not in paid:
                     booking = _extension_limit(
-                        feed, spend, repair, settings, ordinary, sampled, work.bucket
+                        feed, spend, repair, settings, ordinary, sampled, work.bucket, road
                     )
                 booking = booking or _book(
                     feed,

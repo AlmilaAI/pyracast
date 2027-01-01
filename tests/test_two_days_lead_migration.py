@@ -21,13 +21,33 @@ def test_two_days_lead_has_floors_and_goes_back_only_while_nothing_rests_on_it()
     with disposable_database("lead") as alias:
         db = connections[alias]
         MigrationExecutor(db).migrate(BEFORE)
+        # An operator recorded one himself, as in production all four.
+        recorded = WeatherArchiveFloor.objects.using(alias).filter(
+            model="gfs_global", kind="fixed_24h"
+        )
+        recorded.update(
+            status="verified",
+            floor_utc=date(2025, 12, 1),
+            verified_at=datetime(2026, 12, 31, tzinfo=UTC),
+            evidence_kind="archive_audit",
+            evidence_reference="read by hand",
+            revision=2,
+        )
+        own = recorded.values().get()
         before = _floors(alias)
+        assert before["icon_global", "fixed_24h"] == ("unverified", None)
         MigrationExecutor(db).migrate(AFTER)
+        # Since when the archive was read without a gap.
+        before |= {
+            (model, "fixed_24h"): ("verified", date(2025, 10, 31))
+            for model in ("icon_global", "ecmwf_ifs025", "ecmwf_aifs025_single")
+        }
         lead = {
             (model, "fixed_48h"): ("verified", date(2026, 1, 1))
             for model in ("icon_global", "gfs_global")
         }
         assert _floors(alias) == before | lead
+        assert recorded.values().get() == own
 
         now = datetime(2027, 1, 1, tzinfo=UTC)
         day = WeatherExtensionDay.objects.using(alias).create(
