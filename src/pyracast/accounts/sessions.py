@@ -1,7 +1,7 @@
 import math
 import time
 from collections.abc import Callable, Collection, Mapping
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from enum import StrEnum
 from typing import Any, cast
 
@@ -54,8 +54,6 @@ def start_session(*, request: HttpRequest, user: AbstractBaseUser, **_kwargs: An
     now = time.time()
     request.session["authenticated_at"] = now
     request.session["last_activity_at"] = now
-    # Sign-in already updates auth_user.last_login; durable UserActivity waits an hour.
-    request.session[LAST_USED_MARKER] = now
     # A rotated key keeps this expiry, so every cookie carries only what is left of the session.
     request.session.set_expiry(absolute_end(request.session))
     issue_tag(request)
@@ -99,13 +97,21 @@ def _last_used_refresh_due(session: SessionBase, now: float) -> bool:
 
 
 def record_user_activity(user_id: int, at: datetime) -> None:
+    cutoff = at - timedelta(seconds=LAST_USED_REFRESH_SECONDS)
     with connection.cursor() as cursor:
         cursor.execute(
-            "INSERT INTO accounts_useractivity (user_id, last_used_at) VALUES (%s, %s) "
+            "INSERT INTO accounts_useractivity (user_id, last_used_at) "
+            "SELECT id, %s FROM auth_user "
+            "WHERE id = %s AND is_active "
+            "AND NOT EXISTS ("
+            "SELECT 1 FROM accounts_useractivity "
+            "WHERE user_id = auth_user.id AND last_used_at > %s"
+            ") "
             "ON CONFLICT (user_id) DO UPDATE "
             "SET last_used_at = GREATEST("
-            "accounts_useractivity.last_used_at, EXCLUDED.last_used_at)",
-            [user_id, at],
+            "accounts_useractivity.last_used_at, EXCLUDED.last_used_at) "
+            "WHERE accounts_useractivity.last_used_at <= %s",
+            [at, user_id, cutoff, cutoff],
         )
 
 

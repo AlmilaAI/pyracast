@@ -1,3 +1,4 @@
+import re
 import time
 from datetime import UTC, datetime, timedelta
 
@@ -7,7 +8,9 @@ from allauth.mfa.models import Authenticator
 from allauth.socialaccount.models import SocialAccount
 from allauth.usersessions.models import UserSession
 from django.contrib.auth.models import User
+from django.core.management import call_command
 from django.db import connection
+from django.db.migrations.loader import MigrationLoader
 from django.test import Client
 from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
@@ -30,6 +33,7 @@ from pyracast.notifications.send_window import PREPARATION_GRACE
 from pyracast.notifications.stops import _token, stop_forecast_mail
 from pyracast.plants.capacity import Values
 from pyracast.plants.parameters import PlantParameters
+from pyracast.platform_admin.tenants import tenant_list_context
 from pyracast.regions.models import Region, RegionStatus
 from pyracast.regions.review import set_review_status
 from tests.support.account_sessions import account, signed_in
@@ -97,19 +101,21 @@ def test_user_activity_is_written_at_most_once_an_hour_and_outlives_sessions(
     assert user.last_login == start
     assert not UserActivity.objects.filter(user=user).exists()
 
-    # After 61s the device record refreshes, but durable UserActivity waits for an hour.
-    assert _activity_writes(client, monkeypatch, start.timestamp() + 61) == 0
-    assert not UserActivity.objects.filter(user=user).exists()
+    # The first use after sign-in writes durable UserActivity, then throttles for an hour.
+    first_use = start + timedelta(seconds=61)
+    monkeypatch.setattr(timezone, "now", lambda: first_use)
+    assert _activity_writes(client, monkeypatch, first_use.timestamp()) == 1
+    assert UserActivity.objects.get(user=user).last_used_at == first_use
 
-    # After one hour, durable UserActivity is recorded once and throttled for the next hour.
-    later = start + timedelta(seconds=LAST_USED_REFRESH_SECONDS + 10)
-    monkeypatch.setattr(timezone, "now", lambda: later)
-    assert _activity_writes(client, monkeypatch, later.timestamp()) == 1
-    assert UserActivity.objects.get(user=user).last_used_at == later
-
-    within_hour = later + timedelta(minutes=15)
+    within_hour = first_use + timedelta(minutes=15)
     monkeypatch.setattr(timezone, "now", lambda: within_hour)
     assert _activity_writes(client, monkeypatch, within_hour.timestamp()) == 0
+    assert UserActivity.objects.get(user=user).last_used_at == first_use
+
+    # After one hour, durable UserActivity updates once and throttles again.
+    later = first_use + timedelta(seconds=LAST_USED_REFRESH_SECONDS + 10)
+    monkeypatch.setattr(timezone, "now", lambda: later)
+    assert _activity_writes(client, monkeypatch, later.timestamp()) == 1
     assert UserActivity.objects.get(user=user).last_used_at == later
 
     # Earlier writes never move last_used_at backwards.
@@ -135,14 +141,100 @@ def test_user_activity_is_written_at_most_once_an_hour_and_outlives_sessions(
     expected_local = "1 Dec 2026,"
     assert f'href="{member_url}"' in workspace_html
     assert expected_local in workspace_html
-    assert "12:00" in workspace_html
+    assert "12:01" in workspace_html
     assert expected_local in list_html
-    assert "12:00" in list_html
+    assert "12:01" in list_html
     assert "Last use" in member_html
     assert "Last sign-in" in member_html
     assert "11:00" in member_html
-    assert "12:00" in member_html
+    assert "12:01" in member_html
     assert "Open sessions" not in member_html
+
+
+def test_record_user_activity_skips_inactive_missing_and_second_device_in_same_hour(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    inactive = account("inactive-activity")
+    User.objects.filter(pk=inactive.pk).update(is_active=False)
+    record_user_activity(inactive.pk, NOW)
+    assert not UserActivity.objects.filter(user=inactive).exists()
+
+    deleted = account("deleted-activity")
+    deleted_id = deleted.pk
+    deleted.delete()
+    record_user_activity(deleted_id, NOW)
+    assert not UserActivity.objects.filter(user_id=deleted_id).exists()
+
+    active = account("two-devices")
+    start = datetime(2026, 12, 1, 8, 0, tzinfo=UTC)
+    monkeypatch.setattr(time, "time", lambda: start.timestamp())
+    monkeypatch.setattr(timezone, "now", lambda: start)
+    device_a = signed_in(active)
+    device_b = signed_in(active)
+
+    first = start + timedelta(seconds=61)
+    monkeypatch.setattr(timezone, "now", lambda: first)
+    assert _activity_writes(device_a, monkeypatch, first.timestamp()) == 1
+    assert UserActivity.objects.get(user=active).last_used_at == first
+
+    five_minutes_later = first + timedelta(minutes=5)
+    monkeypatch.setattr(time, "time", lambda: five_minutes_later.timestamp())
+    monkeypatch.setattr(timezone, "now", lambda: five_minutes_later)
+    assert device_b.get("/api/session/").status_code == 200
+    assert UserActivity.objects.get(user=active).last_used_at == first
+
+    # Direct write within the same hour is also a no-op; once an hour passes it updates.
+    record_user_activity(active.pk, first + timedelta(seconds=LAST_USED_REFRESH_SECONDS - 1))
+    assert UserActivity.objects.get(user=active).last_used_at == first
+
+    after_hour = first + timedelta(seconds=LAST_USED_REFRESH_SECONDS)
+    record_user_activity(active.pk, after_hour)
+    assert UserActivity.objects.get(user=active).last_used_at == after_hour
+
+
+@pytest.mark.migration
+def test_user_activity_migration_backfills_from_device_sessions() -> None:
+    loader = MigrationLoader(None)
+    migration = loader.disk_migrations["accounts", "0006_user_activity"]
+    assert ("usersessions", "0001_initial") in migration.dependencies
+
+    try:
+        call_command(
+            "migrate", "accounts", "0005_workspace_deletion", interactive=False, verbosity=0
+        )
+        active = User.objects.create_user(username="mig-active", email="mig-a@example.com")
+        no_sessions = User.objects.create_user(username="mig-quiet", email="mig-q@example.com")
+        inactive = User.objects.create_user(
+            username="mig-inactive", email="mig-i@example.com", is_active=False
+        )
+        older = datetime(2026, 11, 20, 9, 0, tzinfo=UTC)
+        newer = datetime(2026, 11, 25, 14, 30, tzinfo=UTC)
+        UserSession.objects.create(
+            user=active, session_key="mig-active-old-00000000000000001", ip="127.0.0.1"
+        )
+        UserSession.objects.filter(session_key="mig-active-old-00000000000000001").update(
+            last_seen_at=older
+        )
+        UserSession.objects.create(
+            user=active, session_key="mig-active-new-00000000000000002", ip="127.0.0.1"
+        )
+        UserSession.objects.filter(session_key="mig-active-new-00000000000000002").update(
+            last_seen_at=newer
+        )
+        UserSession.objects.create(
+            user=inactive, session_key="mig-inactive-0000000000000000003", ip="127.0.0.1"
+        )
+        UserSession.objects.filter(session_key="mig-inactive-0000000000000000003").update(
+            last_seen_at=newer
+        )
+
+        call_command("migrate", "accounts", "0006_user_activity", interactive=False, verbosity=0)
+
+        assert UserActivity.objects.get(user=active).last_used_at == newer
+        assert not UserActivity.objects.filter(user=no_sessions).exists()
+        assert not UserActivity.objects.filter(user=inactive).exists()
+    finally:
+        call_command("migrate", interactive=False, verbosity=0)
 
 
 def test_person_page_guards_other_workspaces_deleted_workspaces_and_methods() -> None:
@@ -549,3 +641,134 @@ def test_workspaces_list_workspace_page_and_person_page_keep_constant_query_coun
         count_queries(reverse("admin:workspace_member", args=(tenants[0].pk, first_member.pk)))
         == base_member
     )
+
+
+def test_inactive_account_shows_no_open_sessions_on_person_page() -> None:
+    tenant, _owner, viewer = _make_workspace("Inactive Session Firm")
+    browser = Client(HTTP_USER_AGENT="Mozilla/5.0 (Windows NT 10.0) Chrome/131.0")
+    browser.force_login(viewer)
+    assert browser.get("/api/session/").status_code == 200
+    assert UserSession.objects.filter(user=viewer).exists()
+
+    User.objects.filter(pk=viewer.pk).update(is_active=False)
+
+    admin_client, _ = verified_admin()
+    response = admin_client.get(
+        reverse("admin:workspace_member", args=(tenant.pk, viewer.pk)),
+        HTTP_ACCEPT_LANGUAGE="en",
+    )
+    assert response.status_code == 200
+    assert response.context["sessions"] == []
+    assert response.context["last_used_at"] is not None
+    assert "Open sessions" not in response.content.decode()
+
+
+def test_forecast_mails_on_person_page_match_only_verified_addresses() -> None:
+    tenant, owner, _ = _make_workspace(
+        "Verified Mail Firm", admin_email="owner@firm.example", viewer_email="v@firm.example"
+    )
+    plant = _approved_plant(owner, tenant, "Ankara Plant", latitude=39.9, longitude=32.8)
+    configure_reminders(
+        Member(owner),
+        tenant.pk,
+        plant.pk,
+        expected_member_set=member_set(tenant.pk),
+        language="tr",
+        enabled=True,
+        include_workspace_members=True,
+        recipients=["external@firm.example"],
+        now=NOW,
+    )
+
+    unverified = User.objects.create_user(username="unverified-mail", email="external@firm.example")
+    EmailAddress.objects.create(
+        user=unverified, email="external@firm.example", primary=True, verified=False
+    )
+    Membership.objects.create(tenant=tenant, user=unverified, role=WorkspaceRole.VIEWER)
+
+    partial = User.objects.create_user(username="partial-mail", email="owner@firm.example")
+    EmailAddress.objects.create(
+        user=partial, email="owner@firm.example", primary=True, verified=False
+    )
+    EmailAddress.objects.create(
+        user=partial, email="other@firm.example", primary=False, verified=True
+    )
+    Membership.objects.create(tenant=tenant, user=partial, role=WorkspaceRole.VIEWER)
+
+    admin_client, _ = verified_admin()
+    for candidate in (unverified, partial):
+        response = admin_client.get(
+            reverse("admin:workspace_member", args=(tenant.pk, candidate.pk)),
+            HTTP_ACCEPT_LANGUAGE="en",
+        )
+        assert response.status_code == 200
+        assert response.context["forecast_mails"] == []
+        assert "Forecast emails" not in response.content.decode()
+
+    EmailAddress.objects.filter(user=unverified, email="external@firm.example").update(
+        verified=True
+    )
+    verified_response = admin_client.get(
+        reverse("admin:workspace_member", args=(tenant.pk, unverified.pk)),
+        HTTP_ACCEPT_LANGUAGE="en",
+    )
+    assert len(verified_response.context["forecast_mails"]) == 1
+    assert verified_response.context["forecast_mails"][0].plant_name == "Ankara Plant"
+
+
+def test_workspaces_list_pages_before_computing_last_use_in_one_query() -> None:
+    expected: dict[int, datetime | None] = {}
+    for index in range(25):
+        tenant = Tenant.objects.create(name=f"Paged Firm {index:02d}")
+        member = verified_account(f"paged-user-{index}", f"paged{index}@firm.example")
+        Membership.objects.create(tenant=tenant, user=member, role=WorkspaceRole.ADMIN)
+        if index == 0:
+            # No customer activity; only an internal contact user has activity.
+            ours = verified_account("paged-ours", CONTACT_EMAIL)
+            Membership.objects.create(tenant=tenant, user=ours, role=WorkspaceRole.VIEWER)
+            UserActivity.objects.create(user=ours, last_used_at=NOW)
+            expected[tenant.pk] = None
+        elif index % 3 == 1:
+            moment = NOW - timedelta(hours=index)
+            User.objects.filter(pk=member.pk).update(last_login=moment)
+            expected[tenant.pk] = moment
+        elif index % 3 == 2:
+            moment = NOW - timedelta(minutes=index)
+            UserActivity.objects.create(user=member, last_used_at=moment)
+            expected[tenant.pk] = moment
+        else:
+            moment = NOW - timedelta(seconds=index)
+            UserSession.objects.create(
+                user=member,
+                session_key=f"paged-session-{index:02d}-0000000000000000",
+                ip="127.0.0.1",
+            )
+            UserSession.objects.filter(
+                session_key=f"paged-session-{index:02d}-0000000000000000"
+            ).update(last_seen_at=moment)
+            expected[tenant.pk] = moment
+
+    with CaptureQueriesContext(connection) as queries:
+        context = tenant_list_context("", "1")
+        page_rows = list(context["page_obj"])
+
+    assert len(page_rows) == 20
+    for row in page_rows:
+        assert row.last_used_at == expected[row.pk]
+
+    tenant_queries = [q["sql"] for q in queries if 'FROM "accounts_tenant"' in q["sql"]]
+    activity_queries = [
+        q["sql"]
+        for q in queries
+        if "accounts_useractivity" in q["sql"] or "usersessions_usersession" in q["sql"]
+    ]
+    assert tenant_queries
+    assert all(
+        "accounts_useractivity" not in sql and "usersessions_usersession" not in sql
+        for sql in tenant_queries
+    )
+    assert len(activity_queries) == 1
+    match = re.search(r'"accounts_membership"\."tenant_id" IN \(([^)]+)\)', activity_queries[0])
+    assert match is not None
+    queried_ids = {int(value.strip()) for value in match.group(1).split(",")}
+    assert queried_ids == {row.pk for row in page_rows}

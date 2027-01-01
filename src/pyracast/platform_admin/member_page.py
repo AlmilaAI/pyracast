@@ -125,6 +125,8 @@ def _open_sessions(user: User, now: datetime) -> tuple[list[OpenSession], dateti
     if not user_sessions:
         return [], None
     latest_seen = user_sessions[0].last_seen_at
+    if not user.is_active:
+        return [], latest_seen
     stored = dict(
         Session.objects.filter(
             session_key__in=[item.session_key for item in user_sessions],
@@ -143,14 +145,13 @@ def _open_sessions(user: User, now: datetime) -> tuple[list[OpenSession], dateti
 
 
 def _forecast_mails(
-    user: User,
     memberships: Sequence[Membership],
     verified_emails: Sequence[str],
     now: datetime,
     *,
     current_tenant_id: int,
 ) -> list[MemberForecastMail]:
-    keys = recipient_keys([user.email, *verified_emails])
+    keys = recipient_keys(verified_emails)
     live_tenants = [m.tenant_id for m in memberships if m.tenant.deleted_at is None]
     if not keys or not live_tenants:
         return []
@@ -263,6 +264,6 @@ def member_context(membership: Membership) -> dict[str, Any]:
         "multiple_workspaces": len(all_memberships) > 1,
         "sessions": sessions,
         "forecast_mails": _forecast_mails(
-            user, all_memberships, verified_emails, now, current_tenant_id=tenant.pk
+            all_memberships, verified_emails, now, current_tenant_id=tenant.pk
         ),
     }
