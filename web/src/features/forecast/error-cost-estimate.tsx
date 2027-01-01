@@ -1,6 +1,9 @@
 import { useLocale, useTranslations } from "next-intl";
+import { AppLink } from "@/ui/app-link";
+import { useExportPlant } from "@/ui/export-plant";
+import { routes } from "@/lib/routes";
 import { Notice } from "@/ui/ui";
-import { MissingCell } from "./comparison-scores";
+import { MissingCell } from "./missing-cell";
 import {
     formatAbsWholeTl,
     formatDayShort,
@@ -78,6 +81,7 @@ function KupstTitle({ data }: { data: ErrorCostData }) {
 
 function CostFigures({
     title,
+    support = false,
     hours,
     total,
     lowerBound,
@@ -90,6 +94,7 @@ function CostFigures({
     forecastOpen,
 }: {
     title: React.ReactNode;
+    support?: boolean;
     hours?: number;
     total: number;
     lowerBound?: boolean;
@@ -108,11 +113,13 @@ function CostFigures({
                 {title}{" "}
                 {hours != null && <Coverage count={hours} total={total} />}
             </h3>
-            {forecast != null && (
+            {(forecast != null || plan != null) && (
                 <dl className="error-cost-rows">
                     {showPlan && plan != null && (
                         <div className="error-cost-row">
-                            <dt>{t("plan_short")}</dt>
+                            <dt>
+                                {t(support ? "support_plan" : "plan_short")}
+                            </dt>
                             <dd className="error-cost-num">
                                 <CostAmount
                                     value={plan}
@@ -122,13 +129,21 @@ function CostFigures({
                             </dd>
                         </div>
                     )}
-                    <div className="error-cost-row">
-                        <dt>{t("forecast_short")}</dt>
-                        <dd className="error-cost-num">
-                            {formatWholeTl(wholeTl(forecast), locale)}
-                            {forecastOpen && <OpenTag />}
-                        </dd>
-                    </div>
+                    {forecast != null && (
+                        <div className="error-cost-row">
+                            <dt>
+                                {t(
+                                    support
+                                        ? "support_forecast"
+                                        : "forecast_short",
+                                )}
+                            </dt>
+                            <dd className="error-cost-num">
+                                {formatWholeTl(wholeTl(forecast), locale)}
+                                {forecastOpen && <OpenTag />}
+                            </dd>
+                        </div>
+                    )}
                     {showPlan && difference != null && (
                         <div className="error-cost-row error-cost-row-diff">
                             <dt>{t("with_forecast")}</dt>
@@ -149,10 +164,12 @@ function CostFigures({
 
 function ScopeNote({
     basis,
+    support = false,
     segments,
     showPlan,
 }: {
     basis: ErrorCostData["production_basis"];
+    support?: boolean;
     segments: BillingSegment[];
     showPlan: boolean;
 }) {
@@ -189,13 +206,21 @@ function ScopeNote({
                     : basis === "provisional"
                       ? t("basis_provisional")
                       : t("basis_estimated")}{" "}
-                {showPlan ? t("basis_first_plan") : t("plan_unpublished_2027")}
+                {!support &&
+                    (showPlan
+                        ? t("basis_first_plan")
+                        : t("plan_unpublished_2027"))}
             </p>
-            <p className="fine">
-                {t("billed_to", { seller: billed.join(" · ") })}{" "}
-                {segments.some((s) => s.seller === "self") && t("billed_self")}{" "}
-                {segments.some((s) => s.seller !== "self") && t("billed_other")}
-            </p>
+            {segments.length > 0 && (
+                <p className="fine">
+                    {t("billed_to", { seller: billed.join(" · ") })}{" "}
+                    {!support &&
+                        segments.some((s) => s.seller === "self") &&
+                        t("billed_self")}{" "}
+                    {segments.some((s) => s.seller !== "self") &&
+                        t("billed_other")}
+                </p>
+            )}
         </>
     );
 }
@@ -210,6 +235,145 @@ const NOT_CALCULATED_ORDER = [
     "rate_missing",
     "quarter_hour",
 ] as const;
+
+type Loss = NonNullable<ErrorCostData["support_loss"]>;
+
+export function SupportEnergy({
+    loss,
+    value = loss.candidate_mwh ?? loss.plan_mwh,
+}: {
+    loss: Loss;
+    value?: number | null;
+}) {
+    const locale = useLocale();
+    const t = useTranslations("ErrorCost");
+    if (value == null) return null;
+    const amount =
+        new Intl.NumberFormat(locale, { maximumFractionDigits: 4 }).format(
+            value,
+        ) + " MWh";
+    return loss.lower_bound ? t("at_least", { amount }) : amount;
+}
+
+function PriceLink() {
+    const plant = useExportPlant();
+    const t = useTranslations("ErrorCost");
+    return plant.canEditSales ? (
+        <AppLink
+            href={routes.plant(plant.tenantId, plant.regionId, "settings", {
+                view: "sales",
+            })}
+        >
+            {t("support_enter")}
+        </AppLink>
+    ) : null;
+}
+
+export function SupportFigures({
+    loaded,
+    segments,
+}: {
+    loaded: ErrorCostData | ErrorCostDay;
+    segments: BillingSegment[];
+}) {
+    const t = useTranslations("ErrorCost");
+    const locale = useLocale();
+    const loss = loaded.support_loss;
+    if (!loss)
+        return loaded.support_pending ? (
+            <p className="fine">{t("caveat_support")}</p>
+        ) : null;
+    const covered =
+        "days" in loaded ? loaded.days.filter((d) => d.support_loss) : [];
+    const first = covered.at(0);
+    const last = covered.at(-1);
+    const range =
+        first &&
+        last &&
+        "days" in loaded &&
+        (first.date !== loaded.start_date || last.date !== loaded.end_date)
+            ? new Intl.DateTimeFormat(locale, {
+                  day: "numeric",
+                  month: "long",
+                  timeZone: "UTC",
+              }).formatRange(new Date(first.date), new Date(last.date))
+            : null;
+    const reasons = [
+        ...NOT_CALCULATED_ORDER,
+        "missing_final",
+        "missing_direction",
+        "missing_exchange_rate",
+        "missing_support_price",
+    ] as const;
+    const exclusions = reasons.flatMap((reason) => {
+        const count = loss.not_calculated_by_reason[reason];
+        return count ? [t(`excluded_${reason}`, { count })] : [];
+    });
+    return (
+        <section className="error-cost-support">
+            <CostFigures
+                support
+                title={t("support_title")}
+                hours={loss.hours + loss.plan_only_hours}
+                total={
+                    loss.hours +
+                    loss.plan_only_hours +
+                    Object.values(loss.not_calculated_by_reason).reduce(
+                        (sum, count) => sum + count,
+                        0,
+                    )
+                }
+                plan={loss.plan_tl}
+                forecast={loss.forecast_tl}
+                difference={loss.difference_tl}
+                showPlan
+                lowerBound={loss.lower_bound}
+                locale={locale}
+            />
+            <div className="error-cost-support-detail">
+                <p>{t("support_rule")}</p>
+                {range && <strong>{range}</strong>}
+                {loss.plan_mwh != null && (
+                    <p className="fine">
+                        {t("support_volume")} ·{" "}
+                        <SupportEnergy loss={loss} value={loss.plan_mwh} />
+                    </p>
+                )}
+                {loss.plan_only_tl != null && (
+                    <p>
+                        {t("excluded_plan_only", {
+                            count: loss.plan_only_hours,
+                        })}{" "}
+                        ·{" "}
+                        <CostAmount
+                            value={loss.plan_only_tl}
+                            lowerBound={loss.lower_bound}
+                        />
+                    </p>
+                )}
+                {loss.candidate_mwh != null && (
+                    <p>
+                        {t("support_candidate")} <SupportEnergy loss={loss} />{" "}
+                        <PriceLink />
+                    </p>
+                )}
+                {exclusions.length > 0 && (
+                    <p className="fine">
+                        {t("group_not_calculated")} · {exclusions.join(" · ")}
+                    </p>
+                )}
+                {(loss.plan_mwh != null || loss.candidate_mwh != null) && (
+                    <ScopeNote
+                        support
+                        showPlan
+                        basis={loss.provisional ? "provisional" : "settled"}
+                        segments={segments}
+                    />
+                )}
+            </div>
+        </section>
+    );
+}
 
 function ExcludedHoursSection({
     loaded,
@@ -383,6 +547,10 @@ export function CostEstimate({
                     {day ? t("day_no_compared") : t("empty_nothing_to_compare")}
                 </Notice>
             )}
+            <SupportFigures
+                loaded={loaded}
+                segments={sellers ?? data.support_billing ?? []}
+            />
             {loaded.compared_hours === 0 && !showPlan && (
                 <p className="fine">{t("plan_unpublished_2027")}</p>
             )}

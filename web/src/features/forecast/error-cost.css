@@ -50,6 +50,7 @@
 .error-cost-card p {
     margin: 0;
 }
+.error-cost-support,
 .error-cost-card {
     min-width: 0;
     display: grid;
@@ -151,6 +152,7 @@
     font-size: 14px;
 }
 .error-cost-metric-bar {
+    flex-wrap: wrap;
     display: inline-flex;
     gap: var(--space-2);
 }
@@ -451,4 +453,28 @@
         margin: 0;
         font-variant-numeric: tabular-nums;
     }
+}
+.error-cost-support-detail {
+    display: grid;
+    align-content: start;
+    gap: var(--space-2);
+}
+@media (min-width: 768px) {
+    .error-cost-support {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: var(--space-3);
+    }
+}
+.error-cost-support .error-cost-figures {
+    border: 0;
+    padding-top: 0;
+}
+.error-cost-support p {
+    margin: 0;
+}
+.error-cost-hour-support {
+    white-space: nowrap;
+    display: grid;
+    text-align: right;
+    font-variant-numeric: tabular-nums;
 }

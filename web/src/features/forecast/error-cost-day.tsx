@@ -3,8 +3,13 @@ import { useEffect, useRef } from "react";
 import { useFormat } from "@/lib/format/use-format";
 import { usePlantUnits } from "@/ui/plant-units";
 import { ScrollRegion } from "@/ui/scroll-region";
-import { CostEstimate, CostAmount } from "./error-cost-estimate";
-import { MissingCell } from "./comparison-scores";
+import {
+    CostEstimate,
+    CostAmount,
+    DifferenceText,
+    SupportEnergy,
+} from "./error-cost-estimate";
+import { MissingCell } from "./missing-cell";
 import {
     formatDayWithYear,
     formatPriceTl,
@@ -33,6 +38,40 @@ function GroupNote({ hour }: { hour: ErrorCostHour }) {
                 <span className="error-cost-tag">{t("not_final_tag")}</span>
             )}
         </>
+    );
+}
+
+function HourSupport({ hour }: { hour: ErrorCostHour }) {
+    const t = useTranslations("ErrorCost");
+    const locale = useLocale();
+    const loss = hour.support_loss;
+    if (!loss) return null;
+    const plan = loss.plan_tl ?? loss.plan_only_tl;
+    if (plan == null && loss.candidate_mwh == null)
+        return t("group_not_calculated");
+    return (
+        <span className="error-cost-hour-support">
+            <span>
+                {t("support_plan")} · <SupportEnergy loss={loss} />
+            </span>
+            {plan != null && (
+                <strong>
+                    <CostAmount value={plan} lowerBound={loss.lower_bound} />
+                </strong>
+            )}
+            {loss.forecast_tl != null && (
+                <span>
+                    {t("forecast_short")} ·{" "}
+                    <CostAmount value={loss.forecast_tl} />
+                </span>
+            )}
+            {loss.difference_tl != null && (
+                <DifferenceText
+                    difference={loss.difference_tl}
+                    locale={locale}
+                />
+            )}
+        </span>
     );
 }
 
@@ -65,7 +104,8 @@ export function ErrorCostDayView({
         headingRef.current?.focus({ preventScroll: true });
     }, [day.date]);
 
-    const last = showPlan && data.kupst_plan === "last";
+    const last =
+        showPlan && (data.kupst_plan === "last" || day.support_loss != null);
     const lowerBound = Boolean(
         day.compared_plan?.kupst_lower_bound ||
         day.no_forecast_plan?.kupst_lower_bound,
@@ -247,6 +287,14 @@ export function ErrorCostDayView({
                                                 )}
                                             </span>
                                         )}
+                                        {hour.support_loss && (
+                                            <span className="error-cost-hour-sum-row">
+                                                <span className="fine">
+                                                    {t("support_title")}
+                                                </span>
+                                                <HourSupport hour={hour} />
+                                            </span>
+                                        )}
                                     </summary>
                                     <dl className="error-cost-hour-details">
                                         {headings.map((heading, i) => (
@@ -274,6 +322,9 @@ export function ErrorCostDayView({
                                             ...headings,
                                             t("col_imbalance"),
                                             t("col_kupst"),
+                                            ...(day.support_loss
+                                                ? [t("support_title")]
+                                                : []),
                                         ].map((label) => (
                                             <th key={label} scope="col">
                                                 {label}
@@ -334,6 +385,13 @@ export function ErrorCostDayView({
                                                             )}
                                                         </td>
                                                     ),
+                                                )}
+                                                {day.support_loss && (
+                                                    <td>
+                                                        <HourSupport
+                                                            hour={hour}
+                                                        />
+                                                    </td>
                                                 )}
                                             </tr>
                                         ),

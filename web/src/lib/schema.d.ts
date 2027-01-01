@@ -1974,6 +1974,8 @@ export interface components {
          */
         DatedRowStateEnum: "current" | "planned" | "past";
         DayErrorCostOutput: {
+            support_loss?: components["schemas"]["SupportLossOutput"];
+            support_pending?: boolean;
             compared_basis: components["schemas"]["ProductionBasisEnum"];
             excluded_basis: components["schemas"]["ProductionBasisEnum"];
             /** Format: date */
@@ -2337,6 +2339,8 @@ export interface components {
             | "feed_token_in_url"
             | "proof_unavailable";
         ErrorCostOutput: {
+            support_loss?: components["schemas"]["SupportLossOutput"];
+            support_pending?: boolean;
             compared_basis: components["schemas"]["ProductionBasisEnum"];
             excluded_basis: components["schemas"]["ProductionBasisEnum"];
             tenant_id: number;
@@ -2380,6 +2384,7 @@ export interface components {
             compared_billing: components["schemas"]["BillingSegmentOutput"][];
             excluded_billing: components["schemas"]["BillingSegmentOutput"][];
             has_fixed_support: boolean;
+            support_billing?: components["schemas"]["BillingSegmentOutput"][];
             compared_plan_imbalance_open: boolean;
             compared_forecast_imbalance_open: boolean;
             no_forecast_imbalance_open: boolean;
@@ -2836,6 +2841,7 @@ export interface components {
             required_meter_days: number;
         };
         HourErrorCostOutput: {
+            support_loss?: components["schemas"]["SupportLossOutput"];
             /** Format: double */
             final_plan_mwh?: number | null;
             /** Format: date-time */
@@ -6076,6 +6082,23 @@ export interface components {
         StorageCouplingEnum: "ac" | "dc";
         SupportEditingInput: {
             editing: boolean;
+        };
+        SupportLossOutput: {
+            plan_tl: string | null;
+            forecast_tl: string | null;
+            difference_tl: string | null;
+            hours: number;
+            plan_only_hours: number;
+            plan_only_tl: string | null;
+            /** Format: double */
+            plan_mwh: number | null;
+            /** Format: double */
+            candidate_mwh: number | null;
+            lower_bound: boolean;
+            provisional: boolean;
+            not_calculated_by_reason: {
+                [key: string]: number;
+            };
         };
         /**
          * @description * `us_cent_kwh` - US cents/kWh

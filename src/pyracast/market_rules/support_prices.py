@@ -4,9 +4,9 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import date, datetime
 from decimal import Decimal
-from enum import StrEnum
 
 from pyracast.epias import TIMEZONE
+from pyracast.error_cost import NoSupportPrice as NoSupportPrice
 from pyracast.market_rules.dollar_rates import rates_between
 from pyracast.plants.capacity import in_force
 from pyracast.plants.models import Plant, SupportPriceUnit
@@ -19,15 +19,6 @@ from pyracast.plants.regime import (
 
 # 100 cents to the dollar, 1,000 kWh to the MWh.
 DOLLARS_PER_MWH = 10
-
-
-class NoSupportPrice(StrEnum):
-    # The plant earns the market price that day, or has no licence.
-    NOT_SUPPORTED = "not_supported"
-    # A licensed plant whose pay is not known, which is not the market price.
-    PAY_NOT_KNOWN = "pay_not_known"
-    NOT_ENTERED = "not_entered"
-    RATE_NOT_THERE = "rate_not_there"
 
 
 @dataclass(frozen=True, slots=True)
@@ -60,4 +51,6 @@ class SupportPrices:
 
 def support_prices(plant: Plant, first: date, last: date) -> SupportPrices:
     regime = plant_regime(plant)
-    return SupportPrices(regime[1] if regime else (), rates_between(first, last))
+    rows = regime[1] if regime else ()
+    needs_rate = any(row.support_price_unit == SupportPriceUnit.US_CENT_KWH for row in rows)
+    return SupportPrices(rows, rates_between(first, last) if needs_rate else {})
