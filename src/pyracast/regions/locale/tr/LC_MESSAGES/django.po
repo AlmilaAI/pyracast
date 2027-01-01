@@ -4041,6 +4041,10 @@ msgstr "Hiç oturum açmadı"
 msgid "Never saved"
 msgstr "Hiç kaydedilmedi"
 
+msgctxt "comparison request"
+msgid "New"
+msgstr "Yeni"
+
 msgid "New email"
 msgstr "Yeni e-posta"
 
@@ -6838,6 +6842,10 @@ msgstr "Başvuru tarihi:"
 
 msgid "Submitted by"
 msgstr "Başvuran"
+
+msgctxt "comparison request"
+msgid "Submitted:"
+msgstr "Başvuru:"
 
 msgid "Succeeded"
 msgstr "Başarılı"

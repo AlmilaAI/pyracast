@@ -4,7 +4,7 @@
 {% block title %}{{ title }}{% endblock %}
 {% block heading %}{{ row.requested_plant_name|default:title }}{% endblock %}
 {% block backlink %}<a class="back-link" href="{% url 'admin:workspace_proof_requests' %}">{% translate "Comparison requests" %}</a>{% endblock %}
-{% block lead %}<p class="lead">{{ row.get_status_display }} · {{ row.submitted_at|date:"j F Y H:i" }}{% if row.erased_at %} · {% translate "Erased" %}{% endif %}</p>{% endblock %}
+{% block lead %}<p class="lead">{{ row.get_status_display }} · {% translate "Submitted:" context "comparison request" %} {{ row.submitted_at|date:"j F Y H:i" }}{% if row.erased_at %} · {% translate "Erased" %}{% endif %}</p>{% endblock %}
 {% block content %}
 {% if error %}<section class="notice notice--error" role="alert" data-code="{{ code }}">{{ error }}</section>{% endif %}
 {% if not row.erased_at %}

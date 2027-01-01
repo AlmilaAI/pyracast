@@ -7,6 +7,7 @@ from django.db import models
 from django.db.models import Case, F, Q, Value, When
 from django.db.models.functions import Coalesce, Lower
 from django.utils.translation import gettext_lazy as _
+from django.utils.translation import pgettext_lazy
 
 from pyracast.accounts.models import Language, Tenant
 from pyracast.db import choices_check, lease_check
@@ -733,7 +734,7 @@ class WorkspaceCallRecord(models.Model):
 
 
 class ProofRequestStatus(models.TextChoices):
-    SUBMITTED = "submitted", _("Submitted")
+    SUBMITTED = "submitted", pgettext_lazy("comparison request", "New")
     VERIFIED = "verified", _("Verified")
     RELEASED = "released", _("Released")
     INSUFFICIENT_HISTORY = "insufficient_history", _("Waiting for settlement")
