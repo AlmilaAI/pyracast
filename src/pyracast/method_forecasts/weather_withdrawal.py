@@ -44,6 +44,7 @@ from pyracast.plants.models import (
 from pyracast.regions.models import Region
 from pyracast.regions.review import update_start
 
+from . import intraday
 from .assemble import CoverageIndex, daylight_starts, hours_on
 from .gate import history_candidates, horizons
 from .inputs import recorded_call, site_epoch_facts_queryset
@@ -176,6 +177,14 @@ def _changes(run: HostedRun, now: datetime) -> tuple[PlantMethodFacts, ...]:
     return tuple(facts for facts in latest if active_facts_source(facts, now) == run.pk)
 
 
+def _looks_using(run: HostedRun) -> QuerySet[MethodIssue]:
+    return MethodIssue.objects.filter(
+        origin=MethodIssueOrigin.RETROSPECTIVE,
+        plant__region__purge_started_at=None,
+        diagnostics__intraday__inputs__weather_ids__contains=[run.pk],
+    )
+
+
 def _plants(run: HostedRun) -> QuerySet[Plant]:
     return Plant.objects.alias(
         cell_lat=coordinate_decimal_sql("region__latitude"),
@@ -183,6 +192,7 @@ def _plants(run: HostedRun) -> QuerySet[Plant]:
     ).filter(
         Q(cell_lat=run.latitude, cell_lon=run.longitude)
         | Q(pk__in=_candidates(run).values("plant_id"))
+        | Q(pk__in=_looks_using(run).values("plant_id"))
         | Q(
             pk__in=PlantMethodFacts.objects.filter(
                 Q(source_run=run) | Q(validities__source_run=run)
@@ -299,6 +309,10 @@ def withdraw_hosted_run(
         run, receipt, actor, reason.strip(), preview.state, feed, now, spend=spend
     )
     WithdrawalIssueImpact.objects.bulk_create(preview.impacts)
+    looks = _looks_using(run).order_by("pk").select_for_update(of=("self",))
+    for parent in looks.iterator(chunk_size=50):
+        del parent.diagnostics["intraday"]
+        intraday.store(parent)
     if preview.survivor:
         for facts in preview.changes:
             reassess_system_facts(facts, *preview.survivor, now)

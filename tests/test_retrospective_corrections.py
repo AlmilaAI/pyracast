@@ -1,33 +1,36 @@
 """Past-day estimates follow what a person corrected in the plant's records."""
 
-from datetime import date, datetime
+from datetime import UTC, date, datetime, time
+from unittest.mock import Mock
 
 import pytest
 from django.conf import LazySettings
 
+from pyracast.accounts.authorization import Platform
 from pyracast.accounts.models import Tenant
+from pyracast.forecast_method.contract import Member
 from pyracast.local_time import local_day_bounds
-from pyracast.method_forecasts import archived_weather, retrospective_runtime
+from pyracast.method_forecasts import archived_weather, intraday, issue, retrospective_runtime
 from pyracast.method_forecasts.models import RetrospectiveRequest, RetrospectiveUnit
 from pyracast.method_forecasts.past_days_pass import deliver_past_days
 from pyracast.method_forecasts.retrospective import (
     read_selection,
     retrospective_page,
     selection_preview,
+    start_withdrawal_replacement,
 )
-from pyracast.method_forecasts.retrospective_runtime import (
-    deliver_retrospective_unit,
-)
+from pyracast.method_forecasts.retrospective_runtime import deliver_retrospective_unit
 from pyracast.orchestration.reconcile import reconcile
-from pyracast.plants.issued_forecasts import issue_at_current_basis
-from pyracast.plants.models import (
-    MethodIssue,
-    ProductionObservation,
-)
+from pyracast.orchestration.weather_withdrawal import preview_run_withdrawal, withdraw_hosted_run
+from pyracast.plants.issued_forecasts import comparison_issues_by_id, issue_at_current_basis
+from pyracast.plants.models import LicenceKind, MethodIssue, ProductionObservation
 from pyracast.plants.past_start import PRODUCTION_DAYS_NEEDED
+from pyracast.plants.performance import production_comparison
 from pyracast.weather_centres import point_history
+from pyracast.weather_centres.country_runs import COUNTS_AS_MISSING_AFTER
+from pyracast.weather_centres.models import CountryRun
 from pyracast.weather_centres.point_history import WeatherPoint
-from pyracast.weather_centres.runs import Run
+from pyracast.weather_centres.runs import Run, Source
 from tests.support.concurrency import committed_elsewhere
 from tests.support.incidents import incident
 from tests.support.kept_archive import boxes_arrive, cut_for, five_days_kept
@@ -41,6 +44,7 @@ from tests.support.method_issues import (
 )
 from tests.support.morning import DAY as STEP
 from tests.support.morning import HOUR, Morning
+from tests.support.offers import record_licence
 from tests.support.past_days import (
     LAST,
     PRODUCTION_FROM,
@@ -61,7 +65,7 @@ from tests.support.past_days import (
 )
 from tests.support.past_days import site as site
 from tests.support.provisional_measurements import acquisition
-from tests.support.retrospective import NOW, held_issue
+from tests.support.retrospective import NOW, held_issue, held_run
 
 pytestmark = pytest.mark.django_db(transaction=True)
 MINUTE = HOUR / 60
@@ -465,43 +469,45 @@ def test_edits_beside_a_corrected_meter_point_wait_for_its_production(
     plans_nothing(site)
 
 
-def test_only_ready_closings_gain_an_intraday_forecast(
-    site: Morning,
-    archive: list[Run],
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    from datetime import UTC, time
+def _withdraw_run(site: Morning, run: int) -> None:
+    access = Platform(site.system.admin)
+    preview = preview_run_withdrawal(access, run, now=site.now)
+    withdraw_hosted_run(access, run, reason="Bad sensor", preview_token=preview.token, now=site.now)
 
-    from pyracast.forecast_method.contract import Member
-    from pyracast.weather_centres.country_runs import COUNTS_AS_MISSING_AFTER
-    from pyracast.weather_centres.models import CountryRun
-    from pyracast.weather_centres.runs import Source
-    from tests.support.retrospective import held_run
 
+def _missing_near(site: Morning, day: date) -> None:
+    CountryRun.objects.create(
+        source=Source.WEATHERNEXT,
+        starts_at=datetime.combine(day - STEP, time(18), UTC),
+        failures=COUNTS_AS_MISSING_AFTER,
+        next_ask_at=site.now + STEP,
+        read_at=site.now,
+    )
+
+
+@pytest.fixture
+def closing(site: Morning, archive: list[Run]) -> MethodIssue:
     boxes_arrive(site.now, *archive)
     cut_for(site.plant, site.now, *archive)
     filled(site)
+    held_run(
+        datetime.combine(LAST - STEP, time(18), UTC), fetched_at=site.now, member=Member.IFS025
+    )
+    _missing_near(site, LAST)
+    plans_nothing(site)
+    record_licence(site.plant, LicenceKind.LICENSED, site.system.member)
+    return MethodIssue.objects.get(plant=site.plant, target_date=LAST)
+
+
+def test_only_ready_closings_gain_an_intraday_forecast(
+    site: Morning, closing: MethodIssue, monkeypatch: pytest.MonkeyPatch
+) -> None:
     rows = MethodIssue.objects.filter(plant=site.plant, origin="retrospective")
     before = {r.pk: (r.inputs, r.payloads, r.issued_at) for r in rows}
-    plans_nothing(site)
     latest, empty, waiting = QUALIFYING
     evening = datetime.combine(latest - STEP, time(18), UTC)
-    held_run(evening, fetched_at=site.now, member=Member.IFS025)
-    for back in range(2):
-        CountryRun.objects.create(
-            source=Source.WEATHERNEXT,
-            starts_at=evening - back * STEP,
-            failures=COUNTS_AS_MISSING_AFTER,
-            next_ask_at=site.now + STEP,
-            read_at=site.now,
-        )
+    _missing_near(site, empty)
     assert planned_days(site) == [latest, empty]
-    from pyracast.method_forecasts import retrospective
-    from pyracast.method_forecasts.background_candidates import past_day_candidates
-
-    retrospective.prioritize_opened_day(site.plant.region.tenant_id, site.plant.pk, empty, site.now)
-    for queue in (past_day_candidates, retrospective.due_units):
-        assert list(queue(site.now).values_list("target_date", flat=True)) == [empty, latest]
     calculations = fake_version(monkeypatch)
     assert deliver(site) == [(day, "replaced", "") for day in (latest, empty)]
     assert {r.pk: (r.inputs, r.payloads, r.issued_at) for r in rows.all()} == before
@@ -513,13 +519,7 @@ def test_only_ready_closings_gain_an_intraday_forecast(
     assert all(c.target_days != (waiting,) for c in calculations)
     plans_nothing(site)
 
-    CountryRun.objects.create(
-        source=Source.WEATHERNEXT,
-        starts_at=evening - 2 * STEP,
-        failures=COUNTS_AS_MISSING_AFTER,
-        next_ask_at=site.now + STEP,
-        read_at=site.now,
-    )
+    _missing_near(site, waiting)
     assert planned_days(site) == [waiting]
     scope = retrospective_runtime.unit_scope(RetrospectiveUnit.objects.get(status="pending").pk)
     assert scope
@@ -529,3 +529,76 @@ def test_only_ready_closings_gain_an_intraday_forecast(
     result = retrospective_runtime.compute_unit(lease, lambda: 0)
     retrospective_runtime.finish_unit(scope, lease, result, deadline=60)
     assert not rows.filter(target_date=waiting).exists()
+
+
+def test_comparison_follows_a_calculated_look_until_withdrawal(
+    site: Morning, closing: MethodIssue
+) -> None:
+    assert planned_days(site) == [LAST]
+    assert deliver(site) == [(LAST, "replaced", "")]
+    site.meter_day(LAST)
+    site.plant.refresh_from_db()
+    shown = production_comparison(site.plant, start_date=LAST, end_date=LAST, gate="intraday")
+    (day,) = shown.days
+    assert day.forecast_calculated_afterwards
+    assert day.forecast_name == "intraday"
+    closing.refresh_from_db()
+    look = closing.diagnostics["intraday"]
+    eight = next(hour for hour in day.hours if hour.start == datetime.combine(LAST, time(5), UTC))
+    assert eight.forecast_slot_at == datetime.fromisoformat(look["at"])
+    assert eight.forecast_energy_mwh is not None
+    plan = comparison_issues_by_id(site.plant.pk, [closing.pk])[closing.pk]
+    assert "intraday" not in plan.diagnostics
+    _withdraw_run(site, look["inputs"]["target_runs"][Member.IFS025]["id"])
+    closing.refresh_from_db()
+    assert "intraday" not in closing.diagnostics
+    assert "intraday" not in production_comparison(site.plant, start_date=LAST, end_date=LAST).gates
+
+
+@pytest.mark.parametrize("manual", [False, True])
+def test_withdrawal_before_the_look(site: Morning, closing: MethodIssue, manual: bool) -> None:
+    run = closing.inputs["target_runs"][Member.ICON_GLOBAL]["id"]
+    _withdraw_run(site, run)
+    if manual:
+        start_withdrawal_replacement(
+            site.system.admin,
+            run,
+            site.plant.region_id,
+            expected_facts=closing.facts_id,
+            expected_capacity=closing.capacity_id,
+            now=site.now,
+        )
+    else:
+        assert planned_days(site) == [LAST]
+    assert deliver(site) == [(LAST, "replaced", "")]
+    row = MethodIssue.objects.get(plant=site.plant, target_date=LAST)
+    if manual:
+        assert row.pk != closing.pk
+        assert run not in row.inputs["weather_ids"]
+    else:
+        assert row.pk == closing.pk
+        assert row.diagnostics["intraday"]
+        plans_nothing(site)
+
+
+def test_a_look_retries_a_passing_fault(site: Morning, closing: MethodIssue) -> None:
+    assert planned_days(site) == [LAST]
+    unit = RetrospectiveUnit.objects.get(status="pending")
+    with site.monkeypatch.context() as patch:
+        failure = Mock(return_value=[MethodIssue(status="method_error")])
+        patch.setattr(issue, "compute_rows", failure)
+        deliver_retrospective_unit(unit.pk)
+    unit.refresh_from_db()
+    assert unit.status == "retry"
+    site.now = unit.available_at
+    deliver_retrospective_unit(unit.pk)
+    closing.refresh_from_db()
+    assert closing.diagnostics["intraday"]
+
+
+def test_unreadable_inputs_refuse_only_the_look(site: Morning, closing: MethodIssue) -> None:
+    assert planned_days(site) == [LAST]
+    site.monkeypatch.setattr(intraday, "prepare", Mock(side_effect=ValueError))
+    assert deliver(site) == [(LAST, "not_computed", "method_error")]
+    closing.refresh_from_db()
+    assert "intraday" not in closing.diagnostics

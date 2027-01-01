@@ -152,6 +152,13 @@ def past_weather_site(
     )
 
 
+def _unreadable_inputs(plant_id: int, error: ValueError) -> RetrospectiveResult:
+    log_failure(logger, "method_inputs_failed", error, plant_id=plant_id)
+    if isinstance(error, DamagedStoredDataError) and error.kind == "incident_revision":
+        return RetrospectiveResult([], None, RetrospectiveRefusalReason.INVALID_EVIDENCE)
+    return RetrospectiveResult([], None, MethodIssueStatus.METHOD_ERROR)
+
+
 def compute_retrospective(
     plant: Plant,
     facts: PlantMethodFacts,
@@ -187,10 +194,7 @@ def compute_retrospective(
             shared=shared,
         )
     except ValueError as error:
-        log_failure(logger, "method_inputs_failed", error, plant_id=plant.pk)
-        if isinstance(error, DamagedStoredDataError) and error.kind == "incident_revision":
-            return RetrospectiveResult([], None, RetrospectiveRefusalReason.INVALID_EVIDENCE)
-        return RetrospectiveResult([], None, MethodIssueStatus.METHOD_ERROR)
+        return _unreadable_inputs(plant.pk, error)
     rows = issue.compute_rows(
         site,
         chosen.configuration,
@@ -523,9 +527,7 @@ def _finish_replacement(
     ):
         _done(unit, now, UnitOutcome.NOT_COMPUTED, MethodIssueStatus.METHOD_ERROR)
     elif lease.look_only:
-        # Issued rows are immutable. Put back the same closing, including its identity and clock.
-        MethodIssue.objects.filter(plant=plant, pk=new.pk).delete()
-        MethodIssue.objects.bulk_create([new])
+        intraday.store(new)
         _done(unit, now, UnitOutcome.REPLACED)
     elif reason := _swap(unit, new, forget_mails):
         _done(unit, now, UnitOutcome.NOT_COMPUTED, reason)
@@ -534,11 +536,11 @@ def _finish_replacement(
 
 
 def _withdrawn_inputs(unit: RetrospectiveUnit, row: MethodIssue, now: datetime) -> bool:
+    # Only weather used by the new calculation can invalidate it.
+    look = row.diagnostics.get("intraday")
+    inputs = row.inputs if look is None else look.get("inputs", {})
     if HostedRunWithdrawal.objects.filter(
-        run_id__in=(
-            *row.inputs.get("weather_ids", ()),
-            *row.diagnostics.get("intraday", {}).get("inputs", {}).get("weather_ids", ()),
-        ),
+        run_id__in=inputs.get("weather_ids", ()),
         withdrawn_at__lte=now,
     ).exists():
         return True
@@ -796,9 +798,13 @@ def _add_look(
         Mode(parent.mode),
         parent.configuration.measurement_basis,
     )
-    parent.diagnostics["intraday"] = intraday.calculate(
-        parent, site, request.created_at, elapsed, shared
-    )
+    try:
+        look = intraday.calculate(parent, site, request.created_at, elapsed, shared)
+    except ValueError as error:
+        return _unreadable_inputs(request.plant_id, error)
+    if look is None:
+        return RetrospectiveResult([parent], None, MethodIssueStatus.METHOD_ERROR)
+    parent.diagnostics["intraday"] = look
     return RetrospectiveResult([parent], None, None)
 
 

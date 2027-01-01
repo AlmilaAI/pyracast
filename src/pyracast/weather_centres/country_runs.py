@@ -99,14 +99,13 @@ def _unread(source: Source) -> dict[str, str | int]:
 
 def unread_for_days(now: datetime) -> Q:
     """The marks that have stood for days, while the source still has a run to give."""
-    due = [
-        (source, Q(starts_at__gte=runs[-1].starts_at))
-        for runs in (wanted_runs(now), archived_runs(now))
-        for source in {run.source for run in runs}
-    ]
-    rest = [run.starts_at for run in rest_of_the_archive(now)]
+    wanted = wanted_runs(now)
+    due = {source: Q(starts_at__gte=wanted[-1].starts_at) for source in {r.source for r in wanted}}
+    due[Source.WEATHERNEXT] = Q(
+        starts_at__in=[run.starts_at for run in archived_runs(now) + rest_of_the_archive(now)]
+    ) & ~Q(starts_at__in=WeatherNextBox.objects.values("starts_at"))
     alarm = Q(pk__in=[])
-    for source, starts in (*due, (Source.WEATHERNEXT, Q(starts_at__in=rest))):
+    for source, starts in due.items():
         lacking = CountryRun.objects.filter(starts, source=source, content__isnull=True)
         alarm |= Q(**_unread(source), updated_at__lte=now - _UNREAD_FOR) & Q(Exists(lacking))
     return alarm

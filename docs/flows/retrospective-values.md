@@ -39,11 +39,11 @@
    calculated once. Moved earlier, settled meters ask for the months before it, then facts,
    weather and estimates follow. Moved later, waiting days are dropped; calculated ones stay.
 
-6. **GİP** follows renewals and [near hours](country-weather.md). The last day opened goes
-   first within the request. `intraday.py` keeps the closing and adds one 06:35 Istanbul round
-   under `diagnostics` only with newer evening weather. Keep its training through D−2 unless
-   yesterday's readings arrived before the round and pass live checks. An empty object
-   records no usable round. Deleting or replacing the closing removes both.
+6. **GİP** follows renewals and [near hours](country-weather.md) on filed plan days.
+   `intraday.py` uses the closing's D−2 record and version. It stores the 06:35 Istanbul
+   round in `diagnostics` only with newer evening weather. An empty object records no usable
+   round. A weather withdrawal removes affected rounds. A replacement or deletion of the
+   closing removes both.
 
 ## Must hold
 

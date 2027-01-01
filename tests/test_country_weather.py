@@ -706,6 +706,8 @@ def test_the_last_run_that_the_archive_lacks_alarms_as_long_as_it_is_wanted(
     assert alarm_count(OLDER_WEATHER_UNREAD, datetime(2027, 4, 3, 12, tzinfo=UTC)) == 1
     assert alarm_count(OLDER_WEATHER_UNREAD, datetime(2027, 4, 4, 12, tzinfo=UTC)) == 0
     # Another worker kept it while the message was on its way.
+    near = weathernext_runs(now.date())[0]
+    CountryRun.objects.create(source=near.source, starts_at=near.starts_at, next_ask_at=now)
     _hold(last)
     _deliver(last.job)
     assert alarm_count(OLDER_WEATHER_UNREAD, now + 3 * DAY) == 0

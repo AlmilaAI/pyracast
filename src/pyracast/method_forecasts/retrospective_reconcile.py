@@ -13,7 +13,9 @@ from psycopg.errors import LockNotAvailable
 from pyracast.background.failures import BACK_OFF, Deferrals, isolate
 from pyracast.db import violated_constraint
 from pyracast.incidents.models import IncidentRevision
+from pyracast.metering.official_schedules import OFFICIAL_PLAN_READ
 from pyracast.plants.capacity import capacity_rows, local_day
+from pyracast.plants.issue_choice import PlanDays
 from pyracast.plants.layout import forecast_rows, method_serves_rows
 from pyracast.plants.models import (
     MethodIssue,
@@ -272,8 +274,9 @@ def _next_work(
         corrected = tuple(item for item in stale if item.corrected_at is not None)
         if work := retrospective.corrected_work(selection, corrected):
             return work
+    plans = PlanDays(plant, now, OFFICIAL_PLAN_READ)
     for selection, stale in outdated:
-        looks = [a for a in stale if a.needs_look]
+        looks = [a for a in stale if a.needs_look and plans.filed(a.slot.target_date)]
         ready = ready_for_intraday([a.slot.target_date for a in looks], now)
         pending = tuple(
             replace(a, state=SlotState.STALE) for a in looks if a.slot.target_date in ready

@@ -398,6 +398,7 @@ def past_figures(
     issues = comparison_issues_by_id(
         plant.pk,
         {pk for pk, _ in picks},
+        with_intraday=any(look for _, look in picks),
         with_overlay_fields=any(
             row.overlays or row.known.losses is not None for row, _ in picks.values()
         ),

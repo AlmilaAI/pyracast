@@ -6,6 +6,7 @@ from dataclasses import replace
 from datetime import UTC, date, datetime, time, timedelta
 from hashlib import sha256
 
+import numpy as np
 import pytest
 from django.conf import LazySettings
 from django.contrib import admin
@@ -32,7 +33,8 @@ from pyracast.plants.models import MethodIssue, MethodIssueStatus, Plant, PlantM
 from pyracast.plants.plan_source import MarketGate, gate_window
 from pyracast.platform_admin.records import MethodIssueAdmin
 from pyracast.weather_centres import reads
-from pyracast.weather_centres.models import CentreRun, CentreRunState
+from pyracast.weather_centres.models import CentreRun, CentreRunState, WeatherNextRenewal
+from pyracast.weather_centres.reading.weathernext_files import BOX_SHAPE
 from pyracast.weather_centres.runs import (
     Run,
     Source,
@@ -46,7 +48,7 @@ from pyracast.weather_centres.runs import (
     weathernext_runs,
 )
 from tests.support import morning_history
-from tests.support.centre_weather import keep, stored_run, weather_hour
+from tests.support.centre_weather import keep, stored_run, weather_hour, weathernext_light
 from tests.support.clouded_morning import SITE, clouded_plant
 from tests.support.country_weather import keep_country_run
 from tests.support.hosted_weather import seed_hosted_run
@@ -497,14 +499,9 @@ def test_layers_dated_by_our_own_later_reading_count_from_their_usual_arrival() 
 def test_intraday_reads_the_near_hours_only_before_its_closing(
     plant: Plant, delay: timedelta
 ) -> None:
-    import numpy as np
-
     from pyracast.method_forecasts import intraday
     from pyracast.method_forecasts.retrospective_runtime import past_weather_site
     from pyracast.openmeteo.access import Mode
-    from pyracast.weather_centres.models import WeatherNextRenewal
-    from pyracast.weather_centres.reading.weathernext_files import BOX_SHAPE
-    from tests.support.centre_weather import weathernext_light
 
     closing = MIDNIGHT + DAY + timedelta(hours=3, minutes=35)
     evening = MIDNIGHT + 18 * HOUR
@@ -529,6 +526,7 @@ def test_intraday_reads_the_near_hours_only_before_its_closing(
         parent.configuration.measurement_basis,
     )
     look = intraday.calculate(parent, site, REFERENCE, lambda: 0, shared)
+    assert look is not None
     if delay:
         assert (
             look["inputs"]["centre_runs"]["target"]["weathernext"]["starts_at"]
@@ -541,6 +539,9 @@ def test_intraday_reads_the_near_hours_only_before_its_closing(
     _hosted_run(Member.IFS025, evening)
     CentreRunState.objects.create(source=Source.IFS, starts_at=evening, first_seen_at=closing)
     newer = intraday.calculate(parent, site, REFERENCE, lambda: 0, PassWork(plant.pk))
+    assert newer
+    parent.version = "another"
+    assert intraday.calculate(parent, site, REFERENCE, lambda: 0, None) == {}
     assert newer["inputs"]["target_runs"][Member.AIFS025]["initialised_at"] == evening.isoformat()
     assert newer["inputs"]["target_runs"][Member.IFS025]["initialised_at"] == MIDNIGHT.isoformat()
     assert (
@@ -548,60 +549,8 @@ def test_intraday_reads_the_near_hours_only_before_its_closing(
     )
 
 
-@pytest.mark.parametrize("gap", ["complete", "late", "zero"])
-def test_a_look_takes_only_complete_yesterday_already_on_file(
-    monkeypatch: pytest.MonkeyPatch, settings: LazySettings, gap: str
-) -> None:
-    from pyracast.method_forecasts import intraday
-    from pyracast.method_forecasts.retrospective_runtime import past_weather_site
-    from pyracast.openmeteo.access import Mode
-    from pyracast.plants import present_version
-    from tests.support import clouded_morning
-
-    closing = MIDNIGHT + DAY + timedelta(hours=3, minutes=35)
-    monkeypatch.setattr(clouded_morning, "REFERENCE", closing + HOUR - TICK)
-    monkeypatch.setattr(present_version, "TODAY_KNOWS_YESTERDAY", True)
-    owner, held = clouded_plant(monkeypatch, settings, 65, last_read=TODAY - 2 * DAY)
-    monkeypatch.setattr(timezone, "now", lambda: closing if gap == "late" else closing - TICK)
-    morning_history.seed_meter_days(
-        held,
-        owner,
-        TODAY - DAY,
-        TODAY,
-        share=lambda at: (
-            0 if gap == "zero" and at.hour == 10 else clouded_morning.share_of_light(at)
-        ),
-    )
-    monkeypatch.setattr(timezone, "now", lambda: REFERENCE)
-    keep(SITE, evening_run(TODAY), *weathernext_runs(TODAY))
-    for member in Member:
-        _hosted_run(member, MIDNIGHT)
-    _hosted_run(Member.IFS025, MIDNIGHT + 18 * HOUR)
-    parent = _calculated(held, SALE)
-    assert parent.configuration
-    site = past_weather_site(
-        held,
-        parent.facts,
-        parent.capacity,
-        MORNING,
-        Mode.PAID,
-        parent.configuration.measurement_basis,
-    )
-    inputs = intraday.calculate(parent, site, REFERENCE, lambda: 0, None)["inputs"]
-    assert inputs["calculation"].get("read_through") == (
-        (TODAY - DAY).isoformat() if gap == "complete" else None
-    )
-    if gap == "complete":
-        assert inputs["meter_known_by"] == (closing - TICK).isoformat()
-
-
 def test_a_plant_joining_later_takes_only_readable_near_light_at_its_point() -> None:
-    import numpy as np
-
     from pyracast.weather_centres.collection import keep_past_renewal
-    from pyracast.weather_centres.models import WeatherNextRenewal
-    from pyracast.weather_centres.reading.weathernext_files import BOX_SHAPE
-    from tests.support.centre_weather import weathernext_light
 
     day = date(2026, 1, 2)
     start = datetime(2026, 1, 1, 18, tzinfo=UTC)

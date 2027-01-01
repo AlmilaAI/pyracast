@@ -1508,7 +1508,7 @@ def _prepare_base(
         manifest["learns_price_stops"] = True
     if closing is not None:
         manifest |= closing.record()
-    # A retrospective round keeps the closing's morning for weather leads, but may read yesterday.
+    # Intraday uses the closing's morning for weather leads and the round time for calculation.
     return _PreparedBase(
         work, plant, site.calculation_time, first, service, readings, meter, selection, manifest
     )
@@ -1870,7 +1870,6 @@ def recorded_call(
             row.reference_at,
             Mode(row.mode),
             row.configuration.measurement_basis if row.configuration is not None else None,
-            row.slot_at if source.get("weather_until") == row.slot_at.isoformat() else None,
         ),
         datetime.fromisoformat(source["as_of"]),
         pinned_ids(source["meter_snapshot_ids"])

@@ -422,7 +422,12 @@ def test_the_workbook_holds_the_view_on_the_screen(series_reads: SeriesReads, ga
     official_day(read, mapping, -1, energy=PLAN)
     issues = market_day(read)
     rounds(read, -1, (at(-2, 14, 0), 7))
-    shown = compared(read, gate=gate)
+    _check_workbook(read, gate, compared(read, gate=gate), issues)
+
+
+def _check_workbook(
+    read: SeriesReads, gate: str, shown: dict[str, Any], issues: list[MethodIssue] | None = None
+) -> None:
     day = local_day(-1).isoformat()
     export = read.client.get(
         read.path("performance/export"), {"start_date": day, "end_date": day, "gate": gate}
@@ -476,6 +481,9 @@ def test_the_workbook_holds_the_view_on_the_screen(series_reads: SeriesReads, ga
             for row in rows
             if isinstance(row[1], (datetime, time))
         }
+        if issues is None:
+            assert set(times.values()) == {"Model forecast"}
+            return
         local = [issue.slot_at.astimezone(ISTANBUL).replace(tzinfo=None) for issue in issues]
         assert (times[8], times[12], times[16]) == (local[2], local[3], local[4])
 
@@ -570,23 +578,7 @@ def test_a_calculated_look_stands_beside_its_own_plan(series_reads: SeriesReads)
     assert shown["forecast_error_total_mwh"] == 10 + 8
     hours = shown["days"][0]["hours"]
     assert [h["forecast_energy_mwh"] for h in hours][:2] == [10, 8]
-    day = local_day(-1).isoformat()
-    export = read.client.get(
-        read.path("performance/export"), {"start_date": day, "end_date": day, "gate": "intraday"}
-    )
-    workbook = load_workbook(BytesIO(export.content))
-    try:
-        title, first, second, *_ = workbook["Hours"].iter_rows(values_only=True)
-        assert (
-            first[title.index("Forecast time")]
-            == second[title.index("Forecast time")]
-            == "Model forecast"
-        )
-        assert [row[4] for row in workbook["Hours"].iter_rows(min_row=2, values_only=True)] == [
-            h["forecast_energy_mwh"] for h in hours
-        ]
-    finally:
-        workbook.close()
+    _check_workbook(read, "intraday", shown)
     assert column(compared(read), "forecast_energy_mwh") == [10] * 9
     parent.delete()
     assert not compared(read)["gates"]

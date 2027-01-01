@@ -12,6 +12,7 @@ from django.db.models import (
     Case,
     Exists,
     F,
+    Func,
     JSONField,
     Max,
     Min,
@@ -800,25 +801,29 @@ def recorded_version_inputs(
 
 
 def comparison_issues_by_id(
-    plant_id: int, ids: Collection[int], *, with_overlay_fields: bool = False
+    plant_id: int,
+    ids: Collection[int],
+    *,
+    with_overlay_fields: bool = False,
+    with_intraday: bool = False,
 ) -> dict[int, MethodIssue]:
     if not ids:
         return {}
     qs = MethodIssue.objects.customer_visible().filter(plant_id=plant_id)
+    fields: tuple[str, ...] = _COMPARISON_FIGURE_FIELDS
     if with_overlay_fields:
-        return cast(
-            dict[int, MethodIssue],
-            qs.select_related("configuration", "capacity")
-            .annotate(**overlay_annotations())
-            .only(
-                *_COMPARISON_FIGURE_FIELDS,
-                "steps",
-                "configuration",
-                "capacity",
-            )
-            .in_bulk(ids),
-        )
-    return qs.only(*_COMPARISON_FIGURE_FIELDS).in_bulk(ids)
+        qs = qs.select_related("configuration", "capacity").annotate(**overlay_annotations())
+        fields = (*fields, "steps", "configuration", "capacity")
+    qs = qs.only(*fields)
+    if with_intraday:
+        return qs.in_bulk(ids)
+    closing = Func(
+        "diagnostics", template="(%(expressions)s - 'intraday')", output_field=JSONField()
+    )
+    rows = qs.defer("diagnostics").annotate(closing=closing).in_bulk(ids)
+    for row in rows.values():
+        row.diagnostics = row.closing
+    return cast(dict[int, MethodIssue], rows)
 
 
 @dataclass(frozen=True, slots=True)

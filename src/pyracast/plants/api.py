@@ -37,11 +37,8 @@ from pyracast.metering.code_state import is_operator_hold
 from pyracast.metering.hour_prices import market_prices, zero_price_hours, zero_prices
 from pyracast.metering.market_calls import EpiasJobError, EpiasJobStatus
 from pyracast.metering.models import EpiasConnection, OfficialScheduleJob
-from pyracast.metering.official_schedules import (
-    official_schedule_configured,
-    official_schedule_hours,
-    official_schedule_spans,
-)
+from pyracast.metering.official_schedules import OFFICIAL_PLAN_READ as OFFICIAL_PLAN_READ
+from pyracast.metering.official_schedules import official_schedule_hours
 from pyracast.method_forecasts.assumed_state import assumed_state_payload, reduced_states
 from pyracast.method_forecasts.capacity_save import (
     UNSET,
@@ -64,7 +61,6 @@ from pyracast.method_forecasts.outlook_readings import outlook_readings
 from pyracast.method_forecasts.price_stop_runtime import price_awaited
 from pyracast.method_forecasts.readiness import plants_notices, with_readiness
 from pyracast.method_forecasts.refresh_status import day_refresh_state
-from pyracast.method_forecasts.retrospective import prioritize_opened_day
 from pyracast.method_forecasts.retrospective_reconcile import failed_replacements
 from pyracast.notifications.forecast_export import (
     forecast_return_hour_trial,
@@ -87,7 +83,6 @@ from pyracast.plants.error_cost_workbook import error_cost_filename, error_cost_
 from pyracast.plants.history import plant_outlook
 from pyracast.plants.models import Plant
 from pyracast.plants.performance import comparison_payload, plant_production_comparison
-from pyracast.plants.plan_source import OfficialPlanRead
 from pyracast.plants.plant_days import plant_days
 from pyracast.plants.plant_export import ExportMarketCode, ExportOutage, plant_export_data
 from pyracast.plants.plant_export_workbook import (
@@ -134,10 +129,6 @@ from pyracast.plants.site_api import propose_registration_eic
 from pyracast.regions.models import Region
 from pyracast.update_clock import morning_of
 from pyracast.xlsx import XLSX_MIME
-
-OFFICIAL_PLAN_READ = OfficialPlanRead(
-    official_schedule_configured, official_schedule_hours, official_schedule_spans
-)
 
 
 def _read_plan_publication(
@@ -378,14 +369,6 @@ class PerformanceView(ScopedView[Plant]):
             prices=zero_prices,
             **data.validated_data,
         )
-        if (
-            len(result.days) == 1
-            and result.days[0].forecast_calculated_afterwards
-            and not result.gates
-        ):
-            prioritize_opened_day(
-                result.tenant_id, result.plant_id, result.days[0].date, result.evaluated_at
-            )
         return Response(PerformanceOutput(comparison_payload(result)).data)
 
 

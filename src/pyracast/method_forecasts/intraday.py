@@ -14,7 +14,8 @@ from pyracast.plants.models import (
 )
 from pyracast.weather_centres.collection import keep_past_renewal
 
-from . import issue, yesterday
+from . import issue
+from .assemble import WeatherSelection
 from .inputs import SharedWork, WeatherSite, closing_at, prepare
 
 
@@ -35,56 +36,59 @@ def calculate(
     known_by: datetime,
     elapsed: Callable[[], float],
     shared: SharedWork | None,
-) -> dict[str, Any]:
+) -> dict[str, Any] | None:
     configuration = cast(PlantConfiguration, parent.configuration)
     day = parent.target_date
     until = datetime.combine(day, time(3, 35), UTC)
     site = replace(site, round_at=until)
     keep_past_renewal(day, (site.point.latitude, site.point.longitude), known_by)
-    closing = closing_at(until)
-    through = yesterday.teaches(site, day, until)
-    while True:
-        prepared = prepare(
-            site,
-            known_by,
-            {},
-            # D-2 is the closing's record. Only yesterday can add new readings.
-            meter_known_by=until - timedelta(microseconds=1)
-            if through
-            else datetime.fromisoformat(parent.inputs["meter_known_by"]),
-            target_days=(day,),
-            closing=closing,
-            shared=shared,
-            read_through=through,
-            incident_revision_ids=parent.inputs["incident_revision_ids"],
-        )
-        if through is None:
-            (row,) = issue.compute_rows(
-                site,
-                configuration,
-                prepared,
-                elapsed,
-                retry_database_errors=True,
-                label=until,
-                origin=MethodIssueOrigin.RETROSPECTIVE,
-            )
-            break
-        if yesterday.unreadable(prepared) is None:
-            answer = issue.row_that_knows_yesterday(
-                site, configuration, prepared, elapsed, label=until
-            )
-            if isinstance(answer, MethodIssue):
-                row = answer
-                break
-        through = None
-    if row.status != MethodIssueStatus.ISSUED or not _new_weather(parent, row):
+    prepared = prepare(
+        site,
+        known_by,
+        {},
+        meter_known_by=datetime.fromisoformat(parent.inputs["meter_known_by"]),
+        target_days=(day,),
+        closing=closing_at(until),
+        shared=shared,
+        incident_revision_ids=parent.inputs["incident_revision_ids"],
+    )
+    (row,) = issue.compute_rows(
+        site,
+        configuration,
+        prepared,
+        elapsed,
+        retry_database_errors=True,
+        label=until,
+        origin=MethodIssueOrigin.RETROSPECTIVE,
+    )
+    if row.status == MethodIssueStatus.METHOD_ERROR:
+        return None
+    if (
+        row.status != MethodIssueStatus.ISSUED
+        or row.version != parent.version
+        or not _new_weather(parent, row)
+    ):
         return {}
+    selected = cast(WeatherSelection, prepared.weather_selection)
     return {
         "at": until.isoformat(),
         "payloads": row.payloads,
         "stages": row.stages,
         "steps": row.steps,
         "outage_scenarios": row.outage_scenarios,
-        "inputs": row.inputs,
         "diagnostics": row.diagnostics,
+        "inputs": {
+            "target_runs": row.inputs["target_runs"],
+            "weather_until": row.inputs["weather_until"],
+            "meter_known_by": row.inputs["meter_known_by"],
+            "incident_revision_ids": row.inputs["incident_revision_ids"],
+            "weather_ids": sorted(selected.history_ids | selected.target_ids),
+            "centre_runs": {"target": row.inputs.get("centre_runs", {}).get("target", {})},
+        },
     }
+
+
+def store(parent: MethodIssue) -> None:
+    # Issued rows are immutable. The caller holds the plant and row locks.
+    MethodIssue.objects.filter(plant_id=parent.plant_id, pk=parent.pk).delete()
+    MethodIssue.objects.bulk_create([parent])
