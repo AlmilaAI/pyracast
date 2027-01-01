@@ -279,7 +279,7 @@ def _judged_and_beside(
 
 
 def market_choices(
-    days: Collection[date], found: IssueOptions, plans: PlanDays
+    days: Collection[date], found: IssueOptions, plans: PlanDays, priced: Collection[date]
 ) -> tuple[MarketChoice, ...]:
     """The market decisions whose forecasts can be told apart on these days, none where there is
     only one to show."""
@@ -297,7 +297,7 @@ def market_choices(
         start = local_day_bounds(day, plans.plant.region.timezone)[0]
         return live[day].standing(GATES[choice](day)(start))
 
-    apart = any(standing("sale", day) is not standing("plan", day) for day in live)
+    apart = any(day in priced or standing("sale", day) is not standing("plan", day) for day in live)
     return tuple(choice for choice in MARKET_CHOICES if apart or choice != "sale")
 
 

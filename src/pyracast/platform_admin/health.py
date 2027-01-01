@@ -432,6 +432,16 @@ PRESENTATION: Mapping[str, Presentation] = {
         "action",
         "warning",
     ),
+    "final_plan_incidents": Presentation(
+        gettext_lazy("Final plan collection incidents"),
+        gettext_lazy(
+            "Final KGÜP collection will retry automatically. "
+            "Check the affected units and the provider response."
+        ),
+        gettext_lazy("Review final plan incidents"),
+        "action",
+        "warning",
+    ),
     "stopped_official_schedule_incidents": Presentation(
         gettext_lazy("Open incidents on stopped official units"),
         gettext_lazy(

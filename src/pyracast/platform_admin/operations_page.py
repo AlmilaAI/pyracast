@@ -313,7 +313,7 @@ def _official_operations(selected: Check | None, now: datetime, query: QueryDict
                 filter=Q(subscriptions__active=True),
                 distinct=True,
             ),
-            latest_day=Max("officialedition__target_date"),
+            latest_day=Max("officialedition__target_date", filter=~Q(officialedition__payload=[])),
             incident_count=Count(
                 "officialincident", filter=Q(officialincident__status="open"), distinct=True
             ),

@@ -4,6 +4,7 @@ import type { PlantRef } from "@/lib/exports";
 import type { Vocabulary } from "@/lib/vocabulary";
 
 export type PlantContext = PlantRef & {
+    canEditSales?: boolean;
     unlicensed?: boolean;
     measurementBasis?: Vocabulary["MeasurementBasis"];
     needsUnlicensedFile?: boolean;

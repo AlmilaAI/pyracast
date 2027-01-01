@@ -263,6 +263,10 @@ msgstr "Günün bir bölümünde veri eksik, bu yüzden günlük toplam verilmed
 msgid "Date"
 msgstr "Tarih"
 
+#, python-format
+msgid "Day-ahead · Lowest price %(price)s TL/MWh"
+msgstr "GÖP · En düşük fiyat %(price)s TL/MWh"
+
 msgid "Decision"
 msgstr "Karar"
 
@@ -458,6 +462,9 @@ msgstr "Girilen EIC koduyla kayıtlı santral bulunamadı. Kontrol edin."
 
 msgid "Nobody receives forecast emails for %(plant)s now."
 msgstr "Artık %(plant)s santralinin tahmin e-postalarını kimse almıyor."
+
+msgid "Offer (lots)"
+msgstr "Teklif (lot)"
 
 #, python-format
 msgid "On %(day)s between %(start)s–%(end)s, output reached %(power)s."

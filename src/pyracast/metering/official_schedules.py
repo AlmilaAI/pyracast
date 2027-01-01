@@ -42,7 +42,6 @@ from pyracast.epias import (
 from pyracast.metering.client import get_epias_client
 from pyracast.metering.market_admission import manual_request, owns_permit
 from pyracast.metering.models import (
-    EpiasConnection,
     EpiasConnectionRevision,
     OfficialEdition,
     OfficialInput,
@@ -90,6 +89,9 @@ from pyracast.metering.official_schedule_scheduler import (
     removed_under,
     resume_shadowed_schedule_jobs,
     schedule_plants,
+)
+from pyracast.metering.official_subscriptions import (
+    production_plant_code_expression as production_plant_code_expression,
 )
 from pyracast.metering.official_subscriptions import reconcile_subscriptions, subscribe
 from pyracast.metering.plan_identity import (
@@ -1211,14 +1213,6 @@ def official_schedule_spans(
     plant: Plant, *, known_by: datetime | None = None
 ) -> tuple[tuple[date, date | None], ...]:
     return tuple(known_mappings(plant, known_by).values_list("mapping__starts_on", "ends_before"))
-
-
-def production_plant_code_expression(plant: str = "") -> Coalesce:
-    # A configuration's code is the code its readings and entries were measured under because a new
-    # code run makes a new configuration.
-    path = f"{plant}__" if plant else ""
-    enabled = EpiasConnection.objects.filter(plant_id=OuterRef(f"{path}pk"), enabled=True)
-    return Coalesce(Subquery(enabled.values("eic")[:1]), F(f"{path}current_configuration__eic"))
 
 
 def production_plant_code(plant_id: int) -> str | None:

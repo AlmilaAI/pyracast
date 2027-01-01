@@ -15,10 +15,14 @@ Every spreadsheet must open cleanly in Excel (desktop and mobile), LibreOffice a
 
 ## File invariants
 
+Paste only into matching price columns ([guide, fig. 32](https://www.epias.com.tr/wp-content/uploads/2020/01/G%C3%96P-KULLANICI-KILAVUZU-KOP%C4%B0-1.pdf#page=32)).
+The [upload](https://www.epias.com.tr/wp-content/uploads/2026/12/Saatlik_teklif_ornegi.xlsx)
+uses Saatlik, TRY at C11, levels from C12, hourly quantities from C13 through row 36.
+
 - On the browser all-plants forecast, repeat the [unfiltered coverage](flows/frontend-data-layer.md) at A2 on both sheets as a wrapped literal spanning leading columns. Freeze row 1 and repeat it on print. Use the contributing plants’ local dates in the filename and About. If their zones differ, use UTC for the hourly clock and label each plant with its local day and zone.
 
 - Outage rows keep temporary AC maximums separate from panel MWp. Forecast files show the limit period and distinguish zero export from blank; lifting one limit in a return trial leaves other limits and scheduled losses intact.
-- Only daylight hours appear in forecast tables, lists and files — except the 24 hourly values copied for the market plan form (`Copy plan` / `Planı kopyala`) and the standalone 30-day comparison template (`src/pyracast/xlsx/blind_trial.py`), which uses a fixed 04:00–20:00 Türkiye possible-daylight grid (510 rows) because a start date alone has no plant coordinates.
+- Only daylight hours appear in forecast tables, lists and files — except the [hourly offer upload](MARKET.md#hourly-offers) in `src/pyracast/xlsx/hourly_offer.py`, the 24 hourly values copied for the market plan form (`Copy plan` / `Planı kopyala`) and the standalone 30-day comparison template (`src/pyracast/xlsx/blind_trial.py`), which uses a fixed 04:00–20:00 Türkiye possible-daylight grid (510 rows) because a start date alone has no plant coordinates.
 - The public deviation check includes nights, hourly inputs and both charges. Summary facts total unrounded hours independently and identify partial coverage.
 - Production day stays one sheet (`Start`, `End`, `Actual`, `Status`, `Source`) with stored precision and UTC offsets on clock changes so `tests/test_browser_exports.py` round-trips it unchanged.
 - Dates stand once per row: beside a date column, start/end show clock time only; outages keep full timestamps because they may span days.

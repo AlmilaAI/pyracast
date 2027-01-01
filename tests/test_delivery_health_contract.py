@@ -51,6 +51,7 @@ COUNTERS = (
     "missing_market_prices",
     "dollar_rate_unread",
     "official_schedule_incidents",
+    "final_plan_incidents",
     "stopped_official_schedule_incidents",
     "official_schedule_capacity_refused",
     "overdue_method_jobs",

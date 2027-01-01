@@ -940,6 +940,9 @@ class PerformanceHour(serializers.Serializer[dict[str, Any]]):
     price_stop = serializers.BooleanField(
         required=False, help_text="Low prices are the only recorded outage of the hour."
     )
+    rejected_price = serializers.FloatField(
+        required=False, help_text="Final PTF below the offer minimum in TL/MWh."
+    )
     zero_price = serializers.BooleanField(
         required=False,
         help_text="The final day-ahead price that the plant is paid was zero or less.",
@@ -1169,11 +1172,20 @@ class PlantForecastQuery(InputSerializer):
     )
 
 
-class PlantForecastExportQuery(PlantForecastQuery):
+class SelectedFigureQuery(PlantForecastQuery):
     expected_stamp = serializers.RegexField(r"^[0-9a-f]{16}$", required=False)
 
 
-class PlantReturnHoursQuery(PlantForecastExportQuery):
+class PlantForecastExportQuery(SelectedFigureQuery):
+    offer = serializers.DecimalField(
+        max_digits=12,
+        decimal_places=2,
+        required=False,
+        help_text="Expected minimum in TL/MWh for a day-ahead offer upload.",
+    )
+
+
+class PlantReturnHoursQuery(SelectedFigureQuery):
     return_at = serializers.RegexField(r"^\d+(,\d+){0,2}$", required=False)
 
     def validate_return_at(self, value: str) -> tuple[int, ...]:
@@ -1464,7 +1476,16 @@ class ActualHourOutput(serializers.Serializer[dict[str, Any]]):
     provisional = serializers.BooleanField()
 
 
+class HourlyOfferOutput(serializers.Serializer[dict[str, Any]]):
+    upload = serializers.BooleanField()
+    grid_unknown = serializers.BooleanField()
+    minimum = serializers.FloatField()
+    levels = serializers.ListField(child=serializers.FloatField())
+    lots = serializers.ListField(child=serializers.ListField(child=serializers.IntegerField()))
+
+
 class PlantForecastOutput(SelectedForecastEnvelope):
+    offer = HourlyOfferOutput(required=False)
     kgup_eligible = serializers.BooleanField(default=False)
     inverter_capacity_mw = serializers.FloatField(allow_null=True, default=None)
     reference = ForecastReferenceOutput(allow_null=True, default=None)

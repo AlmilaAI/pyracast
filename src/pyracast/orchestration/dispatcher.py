@@ -33,6 +33,7 @@ from pyracast.metering.directory_reconcile import (
     reconcile_market_directory,
     reconcile_pending_proposals,
 )
+from pyracast.metering.final_plans import seed_final_plans
 from pyracast.metering.jobs import (
     expire_meter_jobs,
     pending_epias_ids,
@@ -189,6 +190,7 @@ def _schedule_market(now: datetime, sweep_turn: int | None = None) -> None:
         partial(expire_meter_jobs, now),
         partial(reconcile_market_directory, now),
         partial(watch_market_prices, now),
+        partial(seed_final_plans, now),
         reconcile_production,
         partial(_month_refresh.run, now),
     ):

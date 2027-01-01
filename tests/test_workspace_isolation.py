@@ -49,6 +49,7 @@ from pyracast.local_time import local_day_bounds
 from pyracast.metering.code_state import plant_code_state
 from pyracast.metering.directory_models import DirectoryNameNotice, DirectoryScope
 from pyracast.metering.directory_reconcile import reconcile_market_directory
+from pyracast.metering.final_plans import final_plan_hours
 from pyracast.metering.models import (
     EicVerification,
     EpiasCollectionJob,
@@ -1955,6 +1956,14 @@ def _twin(
     return result
 
 
+def _archived_final(plant: Plant) -> list[tuple[str, datetime, Decimal]]:
+    day = MORNING.date() + timedelta(days=1)
+    hours = final_plan_hours(plant, day, day)
+    assert len(hours) == 24
+    assert {(h.uevcb_eic, h.planned_mwh) for h in hours} == {("40W0123456789ABC", Decimal(7))}
+    return [(h.uevcb_eic, h.interval_start, h.planned_mwh) for h in hours]
+
+
 def _attempts(a: Applicant, market: Market, history: str) -> dict[str, Any]:
     catalogue = "power-plant-list-by-organization-id"
     shared = [item for _, item in market.calls if item.endpoint == catalogue]
@@ -2091,6 +2100,7 @@ def _attempts(a: Applicant, market: Market, history: str) -> dict[str, Any]:
     )
     assert applications
     return {
+        "final_plan": _archived_final(a.plant),
         "plant_period": calls,
         "platform_directory": [(item.endpoint, item.retry, item.status) for item in platform],
         "private_applications": applications,
@@ -2311,6 +2321,7 @@ def _switch_twins() -> tuple[dict[str, Any], dict[str, Any]]:
         start_weather(patch)
         weather_calls = weather_attempts(patch, clock)
         a, operator, _, reviews = _run_history("alone", clock, patch)
+        final = _archived_final(a.plant)
         shared = observation_digests()
         purchases = list(weather_calls)
         before = comparison_for(a, operator)
@@ -2422,6 +2433,7 @@ def _switch_twins() -> tuple[dict[str, Any], dict[str, Any]]:
                     )
                     branch_reviews.append(_review(branch_a, admin, operator))
                     snapshots.append(comparison_for(branch_a, operator).snapshot())
+                assert _archived_final(branch_a.plant) == final
                 assert attempts == [
                     attempt
                     for plant, attempt in market.calls

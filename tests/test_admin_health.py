@@ -51,6 +51,7 @@ COUNTERS: list[tuple[str, HealthCategory, ConsolePlacement, str]] = [
     ("missing_market_prices", "action", "warning", "market"),
     ("dollar_rate_unread", "action", "warning", "market_rates"),
     ("official_schedule_incidents", "action", "warning", "official_schedules"),
+    ("final_plan_incidents", "action", "warning", "official_schedules"),
     ("stopped_official_schedule_incidents", "review", "passive", "official_schedules"),
     ("official_schedule_capacity_refused", "action", "warning", "plants"),
     ("overdue_method_jobs", "action", "warning", "plants"),

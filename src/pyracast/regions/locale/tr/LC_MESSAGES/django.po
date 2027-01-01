@@ -2683,6 +2683,19 @@ msgstr "Filtrele"
 msgid "Filter plants"
 msgstr "Santralleri filtrele"
 
+msgid "Final KGÜP"
+msgstr "Son KGÜP"
+
+msgid ""
+"Final KGÜP collection will retry automatically. Check the affected units and"
+" the provider response."
+msgstr ""
+"Son KGÜP otomatik olarak yeniden istenecek. Etkilenen üniteleri ve "
+"sağlayıcının yanıtını kontrol edin."
+
+msgid "Final plan collection incidents"
+msgstr "Son plan toplama olayları"
+
 msgid "Final settlement confirmation reference"
 msgstr "Nihai uzlaştırma doğrulama referansı"
 
@@ -2725,6 +2738,9 @@ msgstr "Tamamlandı · Yenilenen %(replaced)s · Hesaplanamayan %(failed)s"
 
 msgid "Firm's entry"
 msgstr "Firmanın girdiği"
+
+msgid "First KGÜP"
+msgstr "İlk KGÜP"
 
 msgid "First date outside this mapping"
 msgstr "Eşleme kapsamı dışındaki ilk tarih"
@@ -6152,6 +6168,9 @@ msgstr "Kararı kontrol et"
 
 msgid "Review dispatcher"
 msgstr "Zamanlayıcı durumunu aç"
+
+msgid "Review final plan incidents"
+msgstr "Son plan olaylarını incele"
 
 msgid "Review forecast emails"
 msgstr "Tahmin e-postası kayıtlarını aç"

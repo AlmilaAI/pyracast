@@ -60,6 +60,7 @@ from pyracast.plants.issued_forecasts import (
 )
 from pyracast.plants.method_outlook import OutageReplay, display_changed
 from pyracast.plants.models import MethodIssue, MethodIssueVersion, Plant, PlantConfiguration
+from pyracast.plants.offer import Sale, SalesReader
 from pyracast.plants.plan_comparison import (
     SHARE_QUANTUM,
     Beside,
@@ -137,6 +138,7 @@ class ComparedInterval:
     settled_production: bool = False
     # Low prices are the only recorded outage of the hour.
     price_stop: bool = False
+    rejected_price: Decimal | None = None
     dispatch: bool = False
     forecast_slot_at: datetime | None = None
 
@@ -510,6 +512,11 @@ def comparison_payload(result: ComparisonResult) -> dict[str, Any]:
                         "provisional_production": hour.provisional_production,
                         "outage": hour.outage,
                         **({"price_stop": True} if hour.price_stop else {}),
+                        **(
+                            {"rejected_price": float(hour.rejected_price)}
+                            if hour.rejected_price is not None
+                            else {}
+                        ),
                         **({"zero_price": True} if _is_free(result.price_of(hour)) else {}),
                         "curtailed": hour.curtailed,
                         "scored": hour.scored,
@@ -538,6 +545,7 @@ def plant_production_comparison(
     failed_replacements: FailedReplacements | None = None,
     reduced_states: ReducedStatesReader | None = None,
     prices: HourPricesReader | None = None,
+    sales: SalesReader | None = None,
     start_date: date | None = None,
     end_date: date | None = None,
     gate: MarketChoice = "plan",
@@ -561,6 +569,7 @@ def plant_production_comparison(
             replay=replay,
             reduced_states=reduced_states,
             prices=prices,
+            sales=sales,
             start_date=start_date,
             end_date=end_date,
             gate=gate,
@@ -580,6 +589,7 @@ def production_comparison(
     failed_replacements: FailedReplacements | None = None,
     reduced_states: ReducedStatesReader | None = None,
     prices: HourPricesReader | None = None,
+    sales: SalesReader | None = None,
     start_date: date | None = None,
     end_date: date | None = None,
     gate: MarketChoice = "plan",
@@ -630,7 +640,11 @@ def production_comparison(
             # A plan is copied from what stood when it was due.
             plan_deadline=plans.deadline,
         )
-        offered = market_choices(all_dates, found, plans)
+        simulated = {
+            day for day, rounds in found.rounds.items() if not rounds.live and rounds.estimate
+        }
+        offers = sales(plant, found.rounds.keys(), now, simulated) if sales else {}
+        offered = market_choices(all_dates, found, plans, offers)
         if gate not in offered:
             gate = "plan"
         past = past_days(
@@ -642,9 +656,17 @@ def production_comparison(
             choice=gate,
         )
 
+    # Keep later price stops on the measured hours, out of the offered quantity.
+    figure_days = past.copy()
+    if gate == "sale":
+        for day in offers:
+            row = past[day]
+            figure_days[day] = replace(
+                row, overlays=tuple(stop for stop in row.overlays if not stop.called)
+            )
     figures, beside, issues = past_figures(
         plant,
-        past,
+        figure_days,
         found.versions,
         context="performance",
         minutes_of=lambda row: DEFAULT_FORECAST_INTERVAL_MINUTES if row.plan_day else interval,
@@ -671,6 +693,7 @@ def production_comparison(
             figures.get(day),
             beside.get(day),
             choice=gate,
+            sale=offers.get(day) if gate == "sale" else None,
             capacity=in_force(capacities, day) or (capacities[0] if capacities else None),
             failed=failed,
             resolution_minutes=resolution_minutes,
@@ -720,7 +743,7 @@ def production_comparison(
         reduced_states=reduced_states if found.has_incidents else None,
     )
 
-    shown_choices = market_choices(shown, found, plans)
+    shown_choices = market_choices(shown, found, plans, offers)
     if gate != "plan" and gate not in shown_choices:
         shown_choices = offered
 
@@ -941,6 +964,7 @@ def _build_compared_day(
     beside: Figure | None,
     *,
     choice: MarketChoice,
+    sale: Sale | None,
     failed: set[int],
     capacity: Row | None,
     resolution_minutes: int,
@@ -953,6 +977,17 @@ def _build_compared_day(
     forecast_map: Mapping[IntervalKey, Decimal | None] = parse_figure_intervals(
         plant_id, production.date, figure, target_minutes=resolution_minutes
     )
+    rejected: dict[datetime, Decimal] = {}
+    if sale is not None:
+        rejected = {
+            start: price for start, price in sale.prices.items() if price < sale.curve.minimum
+        }
+        forecast_map = {
+            key: sale.curve.matched(energy, price)
+            if energy is not None and (price := sale.prices.get(key[0])) is not None
+            else None
+            for key, energy in forecast_map.items()
+        }
     windows = tuple(
         (w_s.astimezone(UTC), w_e.astimezone(UTC)) for w_s, w_e in production.daylight_windows
     )
@@ -1096,6 +1131,7 @@ def _build_compared_day(
                     provisional_production=measured.provisional,
                     outage=measured.outage,
                     price_stop=measured.price_stop,
+                    rejected_price=rejected.get(key[0]) if forecast_val is not None else None,
                     dispatch=any(record.overlaps(*key) for record in day.known.orders),
                     curtailed=measured.curtailed,
                     scored=scored,
@@ -1139,6 +1175,8 @@ def _build_compared_day(
         forecast_name=_forecast_name(day, figure, choice),
         reason=None
         if forecast_misses
+        else DayReason.MISSING_PRICE
+        if sale is not None and not sale.prices
         else _uncompared_reason(
             actual_map,
             unusable=unusable or day.judged.damaged,

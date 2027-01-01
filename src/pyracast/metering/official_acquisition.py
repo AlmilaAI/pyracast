@@ -1,4 +1,5 @@
 import logging
+from collections import Counter
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import date, datetime, time, timedelta
@@ -8,6 +9,7 @@ from uuid import UUID
 
 from django.db import Error as DatabaseFault
 from django.db import transaction
+from django.db.models import Max
 
 from pyracast.background.clock import Clock
 from pyracast.background.deadlines import LEASE
@@ -20,8 +22,10 @@ from pyracast.epias import (
     RESPONSE_CHANGED_CODES,
     TIMEZONE,
     EpiasCall,
+    EpiasClient,
     EpiasCredentialsError,
     EpiasError,
+    OfficialKgupDay,
     publication_digest,
     response_changed,
 )
@@ -36,9 +40,10 @@ from pyracast.metering.market_admission import (
     refused_call,
 )
 from pyracast.metering.market_priority import PUBLICATION
-from pyracast.metering.official_evidence import Evidence, UnitIdentity
+from pyracast.metering.official_evidence import Evidence, UnitIdentity, unit_evidence
 from pyracast.metering.official_publication_models import (
     CONTRACT,
+    FINAL_CONTRACT,
     MARKET_ZONE,
     OPEN_REQUESTS,
     PROVIDER,
@@ -92,16 +97,19 @@ class Scope:
     day: date
     params: dict[str, Any]
     resource_id: int | None = None
+    contract: str = CONTRACT
 
     @property
     def key(self) -> str:
         return publication_digest(
-            [PROVIDER, MARKET_ZONE, CONTRACT, self.product, self.day, self.params]
+            [PROVIDER, MARKET_ZONE, self.contract, self.product, self.day, self.params]
         )
 
     @classmethod
     def plan(cls, resource: OfficialResource, day: date) -> Scope:
-        return cls("plan", day, {"uevcb_eic": resource.uevcb_eic}, resource.pk)
+        return cls(
+            "plan", day, {"uevcb_eic": resource.uevcb_eic}, resource.pk, resource.contract_version
+        )
 
 
 def _locked_resource(resource_id: int | None) -> OfficialResource | None:
@@ -216,6 +224,7 @@ def demand(
         scope_key=scope.key,
         defaults={
             "resource": resource,
+            "contract_version": scope.contract,
             "product": scope.product,
             "target_date": scope.day,
             "scope_params": scope.params,
@@ -325,7 +334,7 @@ def _store(
     editions = OfficialEdition.objects.filter(scope_key=row.scope_key)
     latest = editions.order_by("-edition_number").first()
     digest = evidence.content_hash
-    contract = CONTRACT if resource is not None else CATALOGUE_CONTRACT
+    contract = resource.contract_version if resource is not None else CATALOGUE_CONTRACT
     if (
         evidence.revision
         and editions.filter(provider_revision_token=evidence.revision)
@@ -377,6 +386,10 @@ def _store(
 
 
 def _retry(row: OfficialRequest, now: datetime, gap: bool) -> bool:
+    if row.contract_version == FINAL_CONTRACT:
+        pause = RETURN_PAUSES[min(row.attempts - 1, len(RETURN_PAUSES) - 1)]
+        row.available_at = job_retry_at(now, 0, row.provider_pause_until, minimum=pause)
+        return True
     if row.purpose == "recheck":
         return False
     deadline = row.retry_until
@@ -414,7 +427,9 @@ def _collection_failed(attempt: OfficialAttempt, now: datetime) -> None:
     attempt.request.status = "pending" if _retry(attempt.request, now, False) else "failed"
 
 
-def _failure(attempt: OfficialAttempt, error: EpiasError, now: datetime) -> None:
+def _failure(
+    attempt: OfficialAttempt, error: EpiasError, now: datetime, batch_retry: datetime | None
+) -> None:
     row = attempt.request
     row.last_call, row.last_call_status = refused_call(error)
     attempt.last_call, attempt.last_call_status = row.last_call, row.last_call_status
@@ -425,14 +440,18 @@ def _failure(attempt: OfficialAttempt, error: EpiasError, now: datetime) -> None
     row.last_error = attempt.error_code = code
     row.status = "failed"
     attempt.status = "failed"
-    if row.purpose == "console":
+    final = row.contract_version == FINAL_CONTRACT
+    if batch_retry is not None:
+        row.available_at = batch_retry
+        row.status = "pending"
+    elif row.purpose == "console":
         # A console query has no scheduled consumer. Only its caller needs the refusal.
         row.status = "superseded"
-    elif isinstance(error, EpiasCredentialsError) or limited:
+    elif not final and (isinstance(error, EpiasCredentialsError) or limited):
         row.attempts -= 1
         row.available_at = row.provider_pause_until or now
         row.status = "pending"
-    elif code in (
+    elif not final and code in (
         "market_request_cancelled",
         "market_account_unavailable",
         "epias_deadline_exceeded",
@@ -448,6 +467,8 @@ def _failure(attempt: OfficialAttempt, error: EpiasError, now: datetime) -> None
         _incident(attempt, "response_changed", now)
     elif code in (IDENTITY, "epias_schedule_discovery_ambiguous"):
         _incident(attempt, "identity_broken", now)
+    elif final:
+        _incident(attempt, "collection_failed", now)
     elif code in GAPS or (
         row.retry_until
         and now < row.retry_until
@@ -462,6 +483,9 @@ def _failure(attempt: OfficialAttempt, error: EpiasError, now: datetime) -> None
         row.status = "pending"
     else:
         _incident(attempt, "collection_failed", now)
+    if final and row.status == "failed":
+        _retry(row, now, False)
+        row.status = "pending"
 
 
 @transaction.atomic
@@ -472,6 +496,7 @@ def _finish(
     error: EpiasError | None,
     *,
     standalone: bool,
+    batch_retry: datetime | None = None,
 ) -> OfficialEdition | None:
     permit = attempt.permit_token
     lease = attempt.request.lease_token
@@ -490,10 +515,13 @@ def _finish(
         if row.result_edition is None:
             error = EpiasError(CONFLICT, retryable=False)
     if error is not None:
-        _failure(attempt, error, now)
+        _failure(attempt, error, now, batch_retry)
     else:
         row.status = attempt.status = "succeeded"
         row.last_error = row.last_call = row.last_call_status = ""
+        if row.contract_version == FINAL_CONTRACT and evidence is not None and not evidence.payload:
+            attempt.status = "unpublished"
+            row.last_error = "unpublished_data"
     if row.status == "pending" and _collection_stopped(row, resource):
         row.status = "superseded"
     attempt.finished_at = now
@@ -614,3 +642,98 @@ class Acquisition:
             raise EpiasError(CONFLICT, retryable=False)
         self._remember_catalogue_request(request)
         return edition
+
+
+def final_resume_at(now: datetime) -> datetime:
+    pause = OfficialRequest.objects.filter(
+        contract_version=FINAL_CONTRACT, automatic_returns__gt=0
+    ).aggregate(until=Max("provider_pause_until"))["until"]
+    return max(pause or now, now)
+
+
+@transaction.atomic
+def _pause_final_calls(
+    attempts: list[tuple[OfficialAttempt, UnitIdentity]], failure: EpiasError, now: datetime
+) -> None:
+    # The account serializes calls. One request carries the stream's consecutive
+    # refusals, even if a different delivery day gets the next turn.
+    requests = OfficialRequest.objects.filter(contract_version=FINAL_CONTRACT)
+    previous = requests.filter(automatic_returns__gt=0)
+    step = min(previous.aggregate(n=Max("automatic_returns"))["n"] or 0, len(RETURN_PAUSES) - 1)
+    pause, _ = provider_cooldown(now, failure)
+    retry = job_retry_at(now, 0, pause, minimum=RETURN_PAUSES[step])
+    for attempt, _ in attempts:
+        _finish(attempt, now, None, failure, standalone=False, batch_retry=retry)
+    probe = attempts[0][0]
+    _incident(probe, "response_changed" if response_changed(failure) else "collection_failed", now)
+    previous.update(automatic_returns=0)
+    requests.filter(pk=probe.request_id).update(
+        automatic_returns=step + 1, provider_pause_until=retry
+    )
+    requests.filter(status="pending", available_at__lt=retry).update(available_at=retry)
+
+
+def _final_evidence(
+    answer: OfficialKgupDay | EpiasError | None,
+    unit: UnitIdentity,
+    day: date,
+    published: set[str],
+) -> Evidence:
+    if answer is None:
+        raise EpiasError(IDENTITY, retryable=False)
+    if isinstance(answer, EpiasError):
+        raise answer
+    evidence = unit_evidence(answer, unit, day)
+    if evidence is not None:
+        return evidence
+    if unit.uevcb_eic in published:
+        raise EpiasError("unpublished_data")
+    # An empty receipt can resolve a previous provider fault without inventing hours.
+    return Evidence([], answer.retrieved_at, answer.page_digests, unit=unit)
+
+
+def acquire_final_batch(
+    rows: list[tuple[OfficialRequest, UnitIdentity]],
+    provider: EpiasClient,
+    token: UUID,
+    clock: Clock,
+    deadline: float,
+    current: Callable[[], dict[str, UnitIdentity]],
+) -> set[int]:
+    day = rows[0][0].target_date
+    with transaction.atomic():
+        attempts = [
+            (_begin(row, token, clock.now(), unit, row.purpose), unit) for row, unit in rows
+        ]
+    counts = Counter(unit.uevcb_id for _, unit in attempts)
+    owners = {
+        unit.uevcb_id: unit.organization_id for _, unit in attempts if counts[unit.uevcb_id] == 1
+    }
+    try:
+        answers = provider.final_kgup(owners, day, deadline=deadline) if owners else {}
+    except EpiasError as failure:
+        _pause_final_calls(attempts, failure, clock.now())
+        raise
+    accepted = set()
+    with transaction.atomic():
+        valid = current()
+        published = set(
+            OfficialEdition.objects.filter(
+                contract_version=CONTRACT, target_date=day, uevcb_eic__in=valid
+            ).values_list("uevcb_eic", flat=True)
+        )
+        for attempt, unit in attempts:
+            try:
+                if valid.get(unit.uevcb_eic) != unit:
+                    raise _cancelled()
+                evidence = _final_evidence(answers.get(unit.uevcb_id), unit, day, published)
+            except EpiasError as invalid:
+                _finish(attempt, clock.now(), None, invalid, standalone=False)
+            else:
+                if _finish(attempt, clock.now(), evidence, None, standalone=False):
+                    accepted.add(attempt.request_id)
+        if owners:
+            OfficialRequest.objects.filter(
+                contract_version=FINAL_CONTRACT, automatic_returns__gt=0
+            ).update(automatic_returns=0)
+    return accepted
