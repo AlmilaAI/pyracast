@@ -733,6 +733,7 @@ SCHEMA_OBJECTS: tuple[SchemaObject, ...] = (
     ),
     _immutable("incidents_incidentacknowledgement", "Recorded incident acknowledgements"),
     _immutable("incidents_pricestopsetting", "Recorded price stop choices"),
+    _immutable("links_linkedhour", "Recorded link hours"),
     CompositeForeignKey(
         "epiascollectionjob_connection_plant_fk",
         "metering_epiascollectionjob",

@@ -741,6 +741,13 @@ MACHINERY: Mapping[str, Machinery] = {
         "action",
         "warning",
     ),
+    "plant_link": Machinery(
+        gettext_lazy("Plant links need attention"),
+        gettext_lazy("Check account access, the last reading and calls waiting for quota."),
+        None,
+        "action",
+        "warning",
+    ),
     "dispatch": Machinery(
         gettext_lazy("Dispatcher phases needing attention"),
         gettext_lazy("Scheduled work has stopped running."),
@@ -788,6 +795,7 @@ def _machinery_checks(report: HealthReport, placement: ConsolePlacement) -> list
         "unconsumed_queues": len(report.unconsumed_queues),
         "missing_queues": len(report.missing_queues),
         "dispatch": len(phases),
+        "plant_link": len(report.link_issues),
         "dead_letters": report.dead_letters,
         "heavy_statement": int(report.heavy_statement is not None),
     }

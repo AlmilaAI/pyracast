@@ -61,7 +61,7 @@ LAYERS: tuple[tuple[str, ...], ...] = (
     ("plants",),
     ("deletion_record", "operator_commands"),
     ("hosted_weather", "incidents", "metering"),
-    ("market_rules", "weather_centres"),
+    ("links", "market_rules", "weather_centres"),
     ("method_forecasts",),
     ("change_requests", "notifications", "outreach"),
     ("trash", "plant_reset", "purge_warning", "retention", "erasure", "workspace_deletion"),
@@ -721,3 +721,20 @@ print(json.dumps({{
         "web": [],
         "watchdog_checks": [[], []],
     }
+
+
+def test_makers_depend_only_on_transport_and_the_reading_contract() -> None:
+    for module, tree in _modules():
+        if module.startswith("links.makers"):
+            for node in ast.walk(tree):
+                if isinstance(node, ast.Import | ast.ImportFrom):
+                    for name in _names(node):
+                        assert name.split(".")[0] in stdlib_module_names | {
+                            "httpx"
+                        } or name.startswith(
+                            (
+                                "pyracast.links.contract.",
+                                "pyracast.links.makers.",
+                                "pyracast.outbound.",
+                            )
+                        ), (module, name)

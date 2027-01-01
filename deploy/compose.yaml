@@ -219,6 +219,18 @@ services:
       postgres: {condition: service_healthy}
       rabbitmq: {condition: service_started}
 
+  links:
+    <<: *process
+    command: [pyracast, worker, --threads, "1", --liveness-dir, /tmp/worker-liveness, --queues, links]
+    stop_grace_period: 660s
+    mem_limit: 320m
+    cpus: 0.5
+    pids_limit: 100
+    healthcheck: *busy-thread-check
+    depends_on:
+      postgres: {condition: service_healthy}
+      rabbitmq: {condition: service_started}
+
   notifications:
     <<: *process
     command: [pyracast, worker, --threads, "1", --liveness-dir, /tmp/worker-liveness, --queues, notifications]

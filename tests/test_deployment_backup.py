@@ -802,6 +802,8 @@ def test_the_dump_counts_every_table_in_the_snapshot_it_exports_to_pg_dump(
         index for index, line in enumerate(lines) if line.startswith("\\! pg_dump ")
     )
     assert "--exclude-table-data=public.method_forecasts_keptpast" in script.decode()
+    assert "--exclude-table-data=public.links_sourcereply" in script.decode()
+    assert "WHEN c.relname = 'links_sourcereply' THEN '0'" in script.decode()
     assert "WHEN c.relname = 'method_forecasts_keptpast' THEN '0'" in script.decode()
     assert '--snapshot="$PYRACAST_SNAPSHOT"' in script.decode()
     assert lines[-1] == "COMMIT;"

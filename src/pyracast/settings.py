@@ -41,6 +41,7 @@ PYRACAST_WEATHERNEXT_PAST = os.environ.get("PYRACAST_WEATHERNEXT_PAST", "")
 if PYRACAST_WEATHERNEXT_PAST not in {"", "read", "all"}:
     raise ImproperlyConfigured("PYRACAST_WEATHERNEXT_PAST must be empty, read or all.")
 # Whether past days are calculated again once their day has another fit: "" or "renew".
+PYRACAST_PLANT_LINKS = os.environ.get("PYRACAST_PLANT_LINKS") == "1"
 PYRACAST_FITS_PAST = os.environ.get("PYRACAST_FITS_PAST", "")
 if PYRACAST_FITS_PAST not in {"", "renew"}:
     raise ImproperlyConfigured("PYRACAST_FITS_PAST must be empty or renew.")
@@ -79,6 +80,7 @@ INSTALLED_APPS = [
     "pyracast.notifications",
     "pyracast.outreach",
     "pyracast.metering",
+    "pyracast.links",
     "pyracast.market_rules",
     "pyracast.hosted_weather",
     "pyracast.weather_centres",
