@@ -102,8 +102,9 @@ def reconcile_subscriptions(
     contract: str = CONTRACT,
     region_id: int | None = None,
     mapping_id: int | None = None,
+    mappings: QuerySet[OfficialScheduleMapping] | None = None,
 ) -> None:
-    candidates = _eligible()
+    candidates = _eligible() if mappings is None else mappings
     if region_id is not None:
         candidates = candidates.filter(plant__region_id=region_id)
     if mapping_id is not None:
@@ -123,7 +124,7 @@ def reconcile_subscriptions(
         with transaction.atomic():
             Region.objects.select_for_update().filter(pk=region).first()
             Plant.objects.select_for_update().filter(pk=plant).first()
-            enroll_units(_eligible().filter(plant_id=plant), now, contract=contract)
+            enroll_units(candidates.filter(plant_id=plant), now, contract=contract)
 
 
 def eligible_mappings() -> QuerySet[OfficialScheduleMapping]:

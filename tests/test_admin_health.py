@@ -49,6 +49,7 @@ COUNTERS: list[tuple[str, HealthCategory, ConsolePlacement, str]] = [
     ("overdue_market_acquisitions", "delay", "diagnostic", "market"),
     ("interrupted_market_acquisitions", "action", "detail", "market"),
     ("missing_market_prices", "action", "warning", "market"),
+    ("dollar_rate_unread", "action", "warning", "market_rates"),
     ("official_schedule_incidents", "action", "warning", "official_schedules"),
     ("final_plan_incidents", "action", "warning", "official_schedules"),
     ("stopped_official_schedule_incidents", "review", "passive", "official_schedules"),
@@ -131,6 +132,8 @@ def test_each_health_reason_has_its_count_guidance_and_filtered_destination(
         assert check.action_url == reverse("admin:workspace_plants")
     elif target == "market":
         assert check.action_url == reverse("admin:workspace_market_collection")
+    elif target == "market_rates":
+        assert check.action_url == reverse("admin:workspace_market_rules")
     elif target == "grid":
         assert check.action_url == reverse("admin:workspace_weather_grid")
     elif target == "weather_sources":

@@ -1,6 +1,7 @@
 "use client";
 import { useTranslations } from "next-intl";
 import { useEffect, useRef, useState, type ReactNode } from "react";
+import { decimalValue } from "@/features/portfolio/decimal";
 import type { Plant, PlantScope, Site } from "@/lib/api";
 import { api } from "@/lib/api/client";
 import {
@@ -9,6 +10,7 @@ import {
     UnconfirmedError,
     liftedInPlace,
 } from "@/lib/api/errors";
+import { ambiguousThousandsDot } from "@/lib/format/number";
 import { plantDay } from "@/lib/format/time";
 import { useFormat } from "@/lib/format/use-format";
 import {
@@ -32,6 +34,7 @@ import {
     type FieldEntry,
 } from "@/ui/form";
 import { RadioGroup } from "@/ui/radio-group";
+import { thousandsDotText } from "@/ui/thousands-dot-warning";
 import { Notice, Tag } from "@/ui/ui";
 import { useLabel } from "@/ui/vocabulary";
 import { useCanManageWorkspace } from "@/ui/workspace-access";
@@ -41,6 +44,7 @@ type RegimeRow = Schemas["RegimeRowOutput"];
 type LicenceKind = Schemas["LicenceKindEnum"];
 type SellerKind = Schemas["SellerKindEnum"];
 type GridLevel = Schemas["GridLevelEnum"];
+type SupportPriceUnit = Schemas["SupportPriceUnitEnum"];
 
 const regimePath =
     "/api/tenants/{tenant_id}/regions/{region_id}/plants/{plant_id}/regime/";
@@ -51,6 +55,10 @@ const sellersByLicence: Record<LicenceKind, readonly SellerKind[]> = {
     unlicensed: ["incumbent_supplier", "aggregator", "none", "other"],
 };
 const gridLevels: readonly GridLevel[] = ["transmission", "distribution"];
+const supportPriceUnits: readonly SupportPriceUnit[] = [
+    "us_cent_kwh",
+    "tl_mwh",
+];
 
 type TriState = "" | "yes" | "no";
 
@@ -67,6 +75,9 @@ type RegimeDraft = EditedRow & {
     grid_level: GridLevel | "";
     feeds_consumer_at_connection_point: TriState;
 };
+
+/** What the person changed of the support price; the saved one stands for the rest. */
+type OwnSupportPrice = { amount?: string; unit?: SupportPriceUnit | "" };
 
 type EditorAlert = {
     error: unknown;
@@ -146,6 +157,39 @@ function rowInForce(
         }
     }
     return match;
+}
+
+/** Whether support runs on the first day of a period with the pay of `row`. */
+const paysSupport = (
+    row: RegimeRow | null,
+    firstDay = row?.first_day ?? "",
+): boolean =>
+    (row?.scheme === "yekdem" || row?.scheme === "yeka") &&
+    (!row.scheme_ends_on || firstDay <= row.scheme_ends_on);
+
+/** The day since when this price holds: a row added for another reason took the price over. */
+function priceHoldsSince(rows: readonly RegimeRow[], row: RegimeRow): string {
+    const earlier = rows
+        .filter((other) => other.first_day < row.first_day)
+        .toSorted((a, b) => b.first_day.localeCompare(a.first_day));
+    const change = earlier.findIndex(
+        (other) =>
+            other.scheme !== row.scheme ||
+            other.support_price !== row.support_price ||
+            other.support_price_unit !== row.support_price_unit,
+    );
+    const same = change < 0 ? earlier : earlier.slice(0, change);
+    return same.at(-1)?.first_day ?? row.first_day;
+}
+
+function useSupportPriceText() {
+    const t = useTranslations("PlantRegime");
+    const format = useFormat();
+    const label = useLabel();
+    return (row: RegimeRow) =>
+        row.support_price == null || !row.support_price_unit
+            ? t("notSet")
+            : `${format.recorded(row.support_price)} ${label("SupportPriceUnit", row.support_price_unit)}`;
 }
 
 function draftGridLevel(row: RegimeRow): GridLevel | "" {
@@ -436,6 +480,7 @@ export function RegimeSection({
                         <RegimeRowCard
                             key={row.entry}
                             row={row}
+                            priceSince={priceHoldsSince(rows, row)}
                             today={today}
                             editable={editable}
                             canDelete={canDeleteRegimeRow(rows, row, today)}
@@ -489,6 +534,7 @@ function ChoiceSelect<T extends string>({
     name,
     value,
     empty,
+    hint,
     options,
     onChange,
 }: {
@@ -496,6 +542,7 @@ function ChoiceSelect<T extends string>({
     name: string;
     value: T | "";
     empty?: string;
+    hint?: string;
     options: readonly (readonly [T, string])[];
     onChange: (next: T | "") => void;
 }) {
@@ -504,6 +551,7 @@ function ChoiceSelect<T extends string>({
             label={label}
             name={name}
             value={value}
+            hint={hint}
             onChange={(e) => onChange(e.currentTarget.value as T | "")}
         >
             {empty !== undefined && <option value="">{empty}</option>}
@@ -569,6 +617,7 @@ function SavedSchemeFacts({
 
 function RegimeRowCard({
     row,
+    priceSince,
     today,
     editable,
     canDelete,
@@ -580,6 +629,7 @@ function RegimeRowCard({
     onConfirmDelete,
 }: {
     row: RegimeRow;
+    priceSince: string;
     today: string;
     editable: boolean;
     canDelete: boolean;
@@ -594,6 +644,7 @@ function RegimeRowCard({
     const format = useFormat();
     const label = useLabel();
     const canManage = useCanManageWorkspace();
+    const supportPriceText = useSupportPriceText();
     const phase = purchasePhase(row, today);
 
     return (
@@ -681,6 +732,13 @@ function RegimeRowCard({
                     row={row}
                     phase={row.licence_kind === "unlicensed" ? phase : null}
                 />
+                {paysSupport(row) && (
+                    <Fact label={t("supportPrice")}>
+                        {supportPriceText(row)}
+                        {row.support_price_unit === "tl_mwh" &&
+                            ` (${t("since", { date: format.longDay(priceSince) })})`}
+                    </Fact>
+                )}
                 {row.licence_kind === "unlicensed" && (
                     <>
                         {phase && (
@@ -704,6 +762,43 @@ function RegimeRowCard({
                 )}
             </dl>
         </article>
+    );
+}
+
+function SupportPriceFields({
+    amount,
+    unit,
+    onChange,
+}: {
+    amount: string;
+    unit: SupportPriceUnit | "";
+    onChange: (change: OwnSupportPrice) => void;
+}) {
+    const t = useTranslations("PlantRegime");
+    const label = useLabel();
+    return (
+        <div className="form-grid">
+            <Field
+                label={t("supportPrice")}
+                name="support_price"
+                inputMode="decimal"
+                autoComplete="off"
+                value={amount}
+                hint={t("supportPriceHint")}
+                onChange={(e) => onChange({ amount: e.currentTarget.value })}
+            />
+            <ChoiceSelect
+                label={t("supportPriceUnit")}
+                name="support_price_unit"
+                value={unit}
+                empty={t("chooseUnit")}
+                hint={unit === "tl_mwh" ? t("liraPriceHint") : undefined}
+                options={supportPriceUnits.map(
+                    (v) => [v, label("SupportPriceUnit", v)] as const,
+                )}
+                onChange={(next) => onChange({ unit: next })}
+            />
+        </div>
     );
 }
 
@@ -738,6 +833,7 @@ function RegimeEditor({
 
     const [target, setTarget] = useState(initial);
     const [own, setOwn] = useState<Partial<RegimeAnswers>>({});
+    const [ownPrice, setOwnPrice] = useState<OwnSupportPrice>({});
     const [shownRevision, setShownRevision] = useState<number | null>(
         initialRevision,
     );
@@ -750,7 +846,18 @@ function RegimeEditor({
     const [savingSub, setSavingSub] = useState<Submission | null>(null);
     const [alert, setAlert] = useState<EditorAlert | null>(null);
 
+    const numbers = useTranslations("PlantConfiguration");
+    const supportPriceText = useSupportPriceText();
+
     const form: RegimeDraft = { ...target, ...answersInForce(baseRow, own) };
+    const asksPrice =
+        form.licence_kind === "licensed" &&
+        paysSupport(baseRow, form.first_day);
+    const price = {
+        amount:
+            ownPrice.amount ?? format.editableDecimal(baseRow?.support_price),
+        unit: ownPrice.unit ?? baseRow?.support_price_unit ?? "",
+    };
     const saving = savingSub !== null;
     const alertSeq = useRef(0);
     const editorRef = useRef<HTMLDivElement>(null);
@@ -788,6 +895,49 @@ function RegimeEditor({
     function answer(change: Partial<RegimeAnswers>) {
         setDirty(true);
         setOwn((current) => ({ ...current, ...change }));
+    }
+
+    /** The price as it is sent. Left alone it is not sent, so the saved one stays. */
+    function enteredPrice(
+        issues: [string, string][],
+    ): Pick<
+        Schemas["RegimeOperationInput"],
+        "support_price" | "support_price_unit"
+    > {
+        if (
+            !asksPrice ||
+            (ownPrice.amount === undefined && ownPrice.unit === undefined)
+        )
+            return {};
+        if (!price.amount.trim())
+            return { support_price: null, support_price_unit: null };
+        if (!price.unit) {
+            issues.push(["support_price_unit", t("unitRequired")]);
+            return {};
+        }
+        const amount = decimalValue(price.amount) ?? Number.NaN;
+        // No support price stands below 100 TL/MWh, so 6.650 is meant as 6650.
+        const thousands =
+            price.unit === "tl_mwh" && amount < 100
+                ? ambiguousThousandsDot(price.amount, 1000, "", null, "en")
+                : null;
+        if (thousands || Number.isNaN(amount)) {
+            issues.push([
+                "support_price",
+                thousands
+                    ? thousandsDotText(
+                          thousands,
+                          label("SupportPriceUnit", price.unit),
+                          format,
+                          numbers,
+                          undefined,
+                          false,
+                      )
+                    : t("enterPrice"),
+            ]);
+            return {};
+        }
+        return { support_price: amount, support_price_unit: price.unit };
     }
 
     function diffRows(prev: RegimeRow, next: RegimeRow): FieldChange[] {
@@ -828,6 +978,7 @@ function RegimeEditor({
                 (r) =>
                     r.scheme_ends_on ? format.longDay(r.scheme_ends_on) : unset,
             ],
+            ["support_price", t("supportPrice"), supportPriceText],
             [
                 "feeds_consumer_at_connection_point",
                 t("feedsConsumerLabel"),
@@ -852,10 +1003,13 @@ function RegimeEditor({
         if (form.seller === "other" && !optionalText(form.seller_other)) {
             fieldIssues.push(["seller_other", t("sellerOtherRequired")]);
         }
-        if (fieldIssues.length > 0) {
+        const sentPrice = enteredPrice(fieldIssues);
+        const [firstIssue] = fieldIssues;
+        if (firstIssue) {
             const fields = Object.fromEntries(fieldIssues);
             setAlert({
-                error: new DisplayError(""),
+                // As the server's refusals do; the box lists it once, at its field.
+                error: new DisplayError(firstIssue[1]),
                 fields,
                 entries: fieldEntries(formRef.current, fields),
                 changes: [],
@@ -887,6 +1041,7 @@ function RegimeEditor({
                       ),
                   }
                 : {}),
+            ...sentPrice,
         };
 
         const own = submission();
@@ -915,6 +1070,7 @@ function RegimeEditor({
                         setBaseRow(serverRow);
                         setTarget(correctedRow(serverRow));
                         setOwn({});
+                        setOwnPrice({});
                         setDirty(false);
                     }
                 } else if (form.mode === "add") {
@@ -1057,13 +1213,29 @@ function RegimeEditor({
                                 />
                             )}
                         </div>
-                        {form.mode === "correct" && baseRow?.scheme && (
-                            <dl
-                                className="capacity-layout-facts"
-                                data-regime-saved-scheme=""
-                            >
-                                <SavedSchemeFacts row={baseRow} phase={null} />
-                            </dl>
+                        {baseRow?.scheme &&
+                            (form.mode === "correct" || asksPrice) && (
+                                <dl
+                                    className="capacity-layout-facts"
+                                    data-regime-saved-scheme=""
+                                >
+                                    <SavedSchemeFacts
+                                        row={baseRow}
+                                        phase={null}
+                                    />
+                                </dl>
+                            )}
+                        {asksPrice && (
+                            <SupportPriceFields
+                                {...price}
+                                onChange={(change) => {
+                                    setDirty(true);
+                                    setOwnPrice((current) => ({
+                                        ...current,
+                                        ...change,
+                                    }));
+                                }}
+                            />
                         )}
                         <div className="form-footer">
                             <button

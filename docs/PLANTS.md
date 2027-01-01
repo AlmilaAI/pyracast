@@ -6,7 +6,7 @@ Read before designing screens, records or mails. Hours, duties and the cost of a
 | Way of selling | One more MWh earns | Incentive to stop |
 |---|---|---|
 | Market, also after support ends | PTF if sold, imbalance price otherwise, less variable grid fee | Below the fee, even if sold |
-| YEKDEM, chosen by 30 November for a whole year; check participation in the [final list for that year](https://epdk.gov.tr/Detay/Icerik/4-16511/2027-yili-nihai-yek-listesi-yayinlanmistir) | The fixed YEK price + 2 % of PTF: it sells at PTF, pays 0.98 × PTF back and gets the YEK price, except above the plan in some hours: [MARKET.md](MARKET.md) [YEK] 4, 5, 18, 23, [7667] | No |
+| YEKDEM, chosen by 30 November for a whole year; see that year's [final list](https://epdk.gov.tr/Detay/Icerik/4-16511/2027-yili-nihai-yek-listesi-yayinlanmistir) | The YEK price in US cents (at that day's central bank buying rate [YEK] 3) + 2 % of PTF: it sells at PTF, pays 0.98 × PTF back and gets the YEK price, except above the plan in some hours: [MARKET.md](MARKET.md) [YEK] 4, 5, 18, 23, [7667] | No |
 | YEKA tender | GES-4: PTF without a floor in a chosen market window, then the bid price, indexed quarterly, for 23 GWh per MW; since 2024 PTF with a floor for 60 months, then the bid price for 20 years [YEKA] | Only in a GES-4 window, as Market |
 | Private contract | By contract; hourly amounts are notified | If tied to PTF |
 | Through an aggregator | As its own scheme; how they share it is private | As its scheme |
@@ -25,10 +25,10 @@ Read before designing screens, records or mails. Hours, duties and the cost of a
 |---|---|---|
 | Trader or market operations, at the owner or an aggregator | Offers, plan, bilateral notices, intraday trades | 24 hourly MWh well before 12:30, again before 15:30, the rest of today as it changes; to paste or pull |
 | Operations engineer, site manager | What stops when; who is told | An outage entered in a minute that lowers the forecast at once; expected against actual output |
-| Technical manager of the owner | Repairs, contracts, monthly | Output against expectation, in money |
-| Energy manager or maintenance chief of an unlicensed site | Which loads run in tomorrow's sun | Tomorrow's hourly kWh on a phone by mid-afternoon; a plain alert when something is broken |
+| Owner's technical manager | Repairs, contracts, monthly | Output against expectation, in money |
+| Energy manager or maintenance chief of an unlicensed site | Which loads run in tomorrow's sun | Tomorrow's hourly kWh on a phone by mid-afternoon; a plain alert when something breaks |
 
-The person who enters an outage is often not the one who files the plan: name what each must do, and by when.
+Who enters an outage is often not who files the plan: name what each must do, and by when.
 
 ## Asking for the facts of a plant
 | Fact | Ask | Often unknown |
@@ -47,12 +47,15 @@ The person who enters an outage is often not the one who files the plan: name wh
 | Scheme and its dates; aggregator | Look them up first: YEK list, EPİAŞ unit register. A plant missing from the YEK list may be YEKA, and one behind an aggregator may have support | The engineer often |
 | Who carries the error; who changes the plan after 15:30 | In conversation; never price or amount | Often |
 
-- "Not known" is an answer of its own, apart from zero and "no".
-- Do not ask what is on no paper they hold (ground cover ratio, albedo, losses): assume it and show it.
-- Ask only what the kind of plant needs. Commercial facts form a step the engineer can leave to the office.
-- An outage names its cause from a choice, counts affected stations and records an expected end, which the fault notice needs. At a partial return, site operations check in station or inverter records what is back and say when the rest follows.
-- A peak alone cannot settle panel MW or meter scale: below clipping, twice the DC and half the fitted factor yield the same output. Check whether storage or another generator shares the meter before attributing readings to panels.
+- Distinguish unknown, zero and no. Show assumptions for undocumented ground cover ratio, albedo and losses.
+- Ask only relevant questions. Leave commercial details to the office.
+- Record outage cause, affected station count and expected end for the fault notice. On partial return, verify station or inverter records and update the remaining repair time.
+- Peaks cannot establish DC or meter scale. Below clipping, doubling DC and halving the fitted factor gives identical output. Check for storage and other generators sharing the meter.
 - A zero-MWe ministry acceptance can accompany another inverter or a panel change; require the [signed equipment schedule](https://birlesimgrupenerji.com/files/yatirimci_iliskileri/halka_arz/izahname_ekleri/ek_8_glbahar_ges_deerleme_raporu_2022_zel_439.pdf#page=43) before assigning the event type. An [EPDK project return](https://www.epdk.gov.tr/Detay/Icerik/3-0-86/elektriklisans-islemleri) records status at reporting time and cannot date first delivery.
+
+## Maker accounts
+
+A dedicated [read account](flows/plant-links.md) can serve several workspaces. Multiple stations can feed one plant. Ask the installer for a FusionSolar Northbound user and system code. Another login displaces the reader. Never accept portal passwords.
 
 ## Limits and units
 - The site engineer confirms the maximum left at the connection and the lifting time, and tells

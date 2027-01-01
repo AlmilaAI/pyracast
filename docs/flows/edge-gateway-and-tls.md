@@ -9,6 +9,9 @@ How requests traverse Cloudflare and the single Traefik TLS gateway to Django an
 - `src/pyracast/proxy.py` — trusted-proxy parsing (`PYRACAST_TRUSTED_PROXY_CIDRS`) and client
   IP handling (`X-Pyracast-Client-IP`).
 - `infra/terraform/main.tf` — host firewall rules for port 443 (Cloudflare IPs) and port 80.
+- `infra/cloudflare/mail-policy/` — Cloudflare Worker on `mta-sts.pyracast.app`: which servers
+  take our mail ([MTA-STS](https://www.rfc-editor.org/rfc/rfc8461)) and where senders report
+  failed encryption ([TLS-RPT](https://www.rfc-editor.org/rfc/rfc8460)).
 
 ## How it works
 
@@ -31,7 +34,14 @@ How requests traverse Cloudflare and the single Traefik TLS gateway to Django an
   `X-Pyracast-Client-IP` so only Django propagates it.
 - **Single header owner:** Traefik sets HSTS, `nosniff`, `Permissions-Policy` and COOP;
   Next.js sets page CSP (why CSP pages render dynamically: [STACK.md](../STACK.md)), cache and
-  robots headers; Django sets its own CSP. A test pins this split.
+  robots headers; Django sets its own CSP. A test pins this split. No `X-XSS-Protection`:
+  browsers dropped it and the CSP does its work.
+- **Mail policy** (`infra/cloudflare/mail-policy/public/.well-known/mta-sts.txt`): under
+  `enforce` a sender refuses every server that is not listed. Before the MX records change,
+  publish old and new servers together, renew the id in `_mta-sts` and wait `max_age`. To
+  withdraw, serve `mode: none` the same way. Deploy in the Worker's folder with
+  `npm i --no-save --no-package-lock cf@1.4.0 @cloudflare/vite-plugin@2.2.3 && npx cf deploy`.
+  Report summaries stay 90 days in its KV store; they are unsigned.
 - **Cloudflare allowlist:** port 443 admits only [Cloudflare's IP ranges](https://www.cloudflare.com/ips/)
   maintained in both `deploy/compose.yaml` and `infra/terraform/main.tf` (update both together;
   tests compare IPv4). Port 80 remains open for Let's Encrypt HTTP-01 challenges.

@@ -18,7 +18,7 @@ from django.views.decorators.http import require_http_methods
 from pyracast.accounts.console_proof import has_console_passkey_proof
 from pyracast.accounts.support import has_live_support_visit
 from pyracast.market_rules.catalog import RULES
-from pyracast.market_rules.models import MarketDecision
+from pyracast.market_rules.models import DollarRate, MarketDecision
 from pyracast.market_rules.preview import preview
 from pyracast.market_rules.publication import destination, published_revision
 from pyracast.market_rules.rates import first_unpriced_day
@@ -92,6 +92,7 @@ def _list(entries: list[Entry], today: date) -> dict[str, Any]:
         "sections": [(g, GROUPS[g], rows) for g, rows in groups.items()],
         "alerts": alerts,
         "published": _published(entries[0].decision.pk if entries else 0),
+        "dollar": DollarRate.objects.filter(buying__isnull=False).order_by("-day").first(),
     }
 
 

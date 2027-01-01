@@ -27,6 +27,7 @@ One guide per area: entry points, behaviour and invariants. Cross-area rules liv
 | | How are unrecorded full stops detected and handled? | [full-stops](full-stops.md) |
 | | When does the system enter a stop at low prices? | [low-price-stops](low-price-stops.md) |
 | Measurements | How are meter readings entered, imported and exported? | [production-values](production-values.md) |
+| | How are maker readings collected and separated? | [plant-links](plant-links.md) |
 | | How are EPİAŞ meters, plans and prices collected? | [epias-collection](epias-collection.md) |
 | Forecasts | How and when are forecasts issued and refreshed? | [forecast-issuance](forecast-issuance.md) |
 | | How does kept-past caching work and validate? | [kept-past](kept-past.md) |

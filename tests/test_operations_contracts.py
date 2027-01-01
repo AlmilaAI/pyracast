@@ -502,6 +502,7 @@ def test_only_the_lines_of_the_containers_that_run_the_application_count_as_secu
         "api",
         "worker",
         "background",
+        "links",
         "notifications",
         "dispatcher",
         "migrate",
@@ -1004,6 +1005,7 @@ def test_container_log_filters_enforce_exact_container_name_boundaries() -> None
                 "/pyracast-api-1",
                 "/pyracast-worker-1",
                 "/pyracast-background-1",
+                "/pyracast-links-1",
                 "/pyracast-notifications-1",
                 "/pyracast-dispatcher-1",
                 "/pyracast-api-12",
@@ -1028,6 +1030,7 @@ def test_container_log_filters_enforce_exact_container_name_boundaries() -> None
                 "/pyracast-api-1",
                 "/pyracast-worker-1",
                 "/pyracast-background-1",
+                "/pyracast-links-1",
                 "/pyracast-notifications-1",
                 "/pyracast-migrate-1",
                 "/pyracast-dispatcher-run-0123456789ab",
@@ -1046,6 +1049,7 @@ def test_container_log_filters_enforce_exact_container_name_boundaries() -> None
                 "/pyracast-api-1",
                 "/pyracast-worker-1",
                 "/pyracast-background-1",
+                "/pyracast-links-1",
                 "/pyracast-notifications-1",
                 "/pyracast-dispatcher-1",
                 "/pyracast-migrate-1",
@@ -1886,7 +1890,7 @@ def test_a_service_restarted_three_times_within_an_hour_is_alerted() -> None:
 def test_release_drains_producers_and_workers_while_the_site_still_serves() -> None:
     assert [group for _, group in stop_groups("release_in_full")] == [
         ("dispatcher",),
-        ("worker", "background", "notifications"),
+        ("worker", "background", "links", "notifications"),
         ("web",),
         ("api",),
     ]
@@ -1894,7 +1898,7 @@ def test_release_drains_producers_and_workers_while_the_site_still_serves() -> N
 
 def test_a_light_release_keeps_forecasts_and_mail_running_while_long_jobs_drain() -> None:
     assert [group for _, group in stop_groups("release_lightly")] == [
-        ("background",),
+        ("background", "links"),
         ("worker",),
         ("dispatcher", "notifications"),
     ]
@@ -1904,7 +1908,11 @@ def test_rates_are_published_before_the_reader_starts() -> None:
     full = function_body(installer(), "release_in_full")
     light = function_body(installer(), "release_lightly")
     publish = "dispatcher pyracast publish_market_rules"
-    assert full.index("migrate --check") < full.index(publish) < full.index("--scale background=0")
+    assert (
+        full.index("migrate --check")
+        < full.index(publish)
+        < full.index("--scale background=0 --scale links=0")
+    )
     assert light.index("dispatcher notifications") < light.index(publish) < light.index("api web")
     services = compose_services()
     for name in ("web", "api", "dispatcher"):
@@ -1924,7 +1932,7 @@ def test_a_light_release_starts_every_application_service_and_no_support_service
     )
     # What the dispatcher publishes must never wait for a previous release that serves again.
     assert body.index("worker notifications\n") < body.index("promote\n")
-    assert body.index("promote\n") < body.index("dispatcher background")
+    assert body.index("promote\n") < body.index("dispatcher background links")
 
 
 def test_only_a_light_release_may_leave_out_its_dump() -> None:
@@ -1965,7 +1973,8 @@ def test_an_ordinary_release_records_the_maintenance_recovery_point_before_migra
     assert installer().count("release_record.py") == 6
     serving = 'python3 "$release/deploy/release_record.py" /etc/pyracast/host.json serving'
     start = script.index(
-        '"${compose[@]}" up -d --wait --wait-timeout 180 --scale background=0\nready\n'
+        '"${compose[@]}" up -d --wait --wait-timeout 180 --scale background=0 '
+        "--scale links=0\nready\n"
     )
     assert script.index(migrate) < script.index(serving, script.index(migrate)) < start
     assert installer().count(host.PRERELEASE_RECORD) == 2
@@ -2020,8 +2029,8 @@ def test_a_successful_release_ends_the_maintenance_session_without_risking_the_r
 
 def test_background_starts_only_once_the_host_recovers_with_a_release_that_knows_it() -> None:
     script = full_release()
-    beside_the_previous = script.index("--scale background=0\n")
-    alone = script.index("up -d --no-deps --wait --wait-timeout 180 background\n")
+    beside_the_previous = script.index("--scale background=0 --scale links=0\n")
+    alone = script.index("up -d --no-deps --wait --wait-timeout 180 background links\n")
 
     assert beside_the_previous < script.index("\npromote\n") < alone
 
@@ -2221,7 +2230,7 @@ def test_the_new_gateway_answers_with_the_notice_before_api_and_web_stop() -> No
     script = full_release()
     failure = function_body(installer(), "stop_application")
     edge = '"${compose[@]}" up -d --no-deps --wait --wait-timeout 180 maintenance gateway'
-    drain = script.index('  "${compose[@]}" stop -t 660 worker background notifications\n')
+    drain = script.index('  "${compose[@]}" stop -t 660 worker background links notifications\n')
     stop = script.index('  "${compose[@]}" stop -t 30 web\n')
     cleanup = failure.index('"${compose[@]}" stop -t 30 web || stopped=0')
 
@@ -3043,3 +3052,13 @@ def test_operations_template_table_regions_omit_noninteractive_tabindex() -> Non
     assert found_titles == expected_titles
     for wrap in wraps:
         assert "tabindex=" not in wrap, wrap
+
+
+def test_link_service_has_one_thread_and_a_private_queue() -> None:
+    services = compose_services()
+    links = services["links"]
+    assert links["command"][-2:] == ["--queues", "links"]
+    assert links["command"][3] == "1"
+    assert links["mem_limit"] == "320m"
+    assert links["cpus"] == 0.5
+    assert "links" not in services["background"]["command"]

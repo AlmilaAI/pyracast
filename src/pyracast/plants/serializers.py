@@ -1690,7 +1690,24 @@ class MonthRateNoteOutput(serializers.Serializer[Any]):
     is_final = serializers.BooleanField()
 
 
+class SupportLossOutput(serializers.Serializer[Any]):
+    total_tl = serializers.CharField(allow_null=True)
+    priced_hours = serializers.IntegerField()
+    plan_tl = serializers.CharField(allow_null=True)
+    forecast_tl = serializers.CharField(allow_null=True)
+    difference_tl = serializers.CharField(allow_null=True)
+    hours = serializers.IntegerField()
+    plan_only_hours = serializers.IntegerField()
+    plan_only_tl = serializers.CharField(allow_null=True)
+    plan_mwh = serializers.FloatField(allow_null=True)
+    candidate_mwh = serializers.FloatField(allow_null=True)
+    lower_bound = serializers.BooleanField()
+    provisional = serializers.BooleanField()
+    not_calculated_by_reason = serializers.DictField(child=serializers.IntegerField())
+
+
 class HourErrorCostOutput(serializers.Serializer[Any]):
+    support_loss = SupportLossOutput(required=False)
     final_plan_mwh = serializers.FloatField(allow_null=True, required=False)
     start = serializers.DateTimeField()
     end = serializers.DateTimeField()
@@ -1724,6 +1741,8 @@ class HourErrorCostOutput(serializers.Serializer[Any]):
 
 
 class DayErrorCostOutput(serializers.Serializer[Any]):
+    support_loss = SupportLossOutput(required=False)
+    support_pending = serializers.BooleanField(required=False)
     compared_basis = serializers.ChoiceField(choices=("settled", "provisional", "none"))
     excluded_basis = serializers.ChoiceField(choices=("settled", "provisional", "none"))
     date = serializers.DateField()
@@ -1746,6 +1765,8 @@ class DayErrorCostOutput(serializers.Serializer[Any]):
 
 
 class ErrorCostOutput(serializers.Serializer[Any]):
+    support_loss = SupportLossOutput(required=False)
+    support_pending = serializers.BooleanField(required=False)
     compared_basis = serializers.ChoiceField(choices=("settled", "provisional", "none"))
     excluded_basis = serializers.ChoiceField(choices=("settled", "provisional", "none"))
     tenant_id = serializers.IntegerField()
@@ -1780,6 +1801,7 @@ class ErrorCostOutput(serializers.Serializer[Any]):
     compared_billing = BillingSegmentOutput(many=True)
     excluded_billing = BillingSegmentOutput(many=True)
     has_fixed_support = serializers.BooleanField()
+    support_billing = BillingSegmentOutput(many=True, required=False)
     compared_plan_imbalance_open = serializers.BooleanField()
     compared_forecast_imbalance_open = serializers.BooleanField()
     no_forecast_imbalance_open = serializers.BooleanField()

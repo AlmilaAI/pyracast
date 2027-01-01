@@ -35,7 +35,7 @@ def test_directory_checks_run_on_the_meter_queue_with_a_bounded_lease(name: str)
 def test_each_job_kind_has_one_actor_on_its_queue_that_dramatiq_never_retries() -> None:
     actors = register_actors(StubBroker())
 
-    assert len(actors) == 22
+    assert len(actors) == 24
     assert actors["collect_morning_weather"].queue_name == "method"
     assert ACTORS["collect_morning_weather"] == ActorBound(LEASE, TIME_LIMIT)
     assert set(actors) == {kind.actor for kind in KINDS} == set(ACTORS)
@@ -43,7 +43,7 @@ def test_each_job_kind_has_one_actor_on_its_queue_that_dramatiq_never_retries() 
         assert actors[kind.actor].queue_name == kind.queue
         assert actors[kind.actor].options["max_retries"] == 0
     assert set(QUEUES) == {kind.queue for kind in KINDS}
-    assert set(WORKER_QUEUES) == set(QUEUES) - {kinds.MAIL_QUEUE}
+    assert set(WORKER_QUEUES) == set(QUEUES) - {kinds.MAIL_QUEUE, kinds.LINKS.queue}
     assert (
         kinds.METERING.queue
         == kinds.OFFICIAL_PUBLICATION.queue
@@ -99,6 +99,8 @@ def test_the_dispatcher_routes_actors_through_their_stored_phases(
         ("dispatch_forward_forecast_updates", 0),
         ("dispatch_centre_run", 0),
         ("dispatch_country_run", 0),
+        ("dispatch_links", 0),
+        ("dispatch_dollar_rates", 0),
         ("dispatch_stop_judgements", 0),
     ):
         monkeypatch.setattr(dispatcher, name, publisher(name, result))
@@ -148,6 +150,8 @@ def test_the_dispatcher_routes_actors_through_their_stored_phases(
         ],
         "dispatch_centre_run": ["collect_centre_run"],
         "dispatch_country_run": ["collect_country_run"],
+        "dispatch_links": ["collect_plant_links"],
+        "dispatch_dollar_rates": ["read_dollar_rates"],
         "dispatch_stop_judgements": ["judge_stops"],
     }
 

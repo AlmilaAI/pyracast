@@ -33,3 +33,30 @@ class MarketRuleValue(models.Model):
                 name="marketrulevalue_one_kind_chk",
             ),
         )
+
+
+class DollarRate(models.Model):
+    """One calendar day of the central bank; no rate says that it issued no bulletin that day."""
+
+    day = models.DateField(unique=True)
+    # TL for one US dollar, for bank transfers (ForexBuying).
+    buying = models.DecimalField(max_digits=10, decimal_places=6, null=True)
+    # The bank's own number, such as 2026/248.
+    bulletin = models.CharField(max_length=12, null=True)
+    read_at = models.DateTimeField()
+
+    class Meta:
+        constraints = (
+            models.CheckConstraint(
+                condition=models.Q(buying__isnull=True, bulletin__isnull=True)
+                | models.Q(
+                    buying__isnull=False,
+                    bulletin__isnull=False,
+                    buying__gt=0,
+                    # Also refuses NaN, which PostgreSQL holds above every number.
+                    buying__lt=10_000,
+                    bulletin__regex=r"^[0-9]{4}/[0-9]{1,3}$",
+                ),
+                name="dollarrate_bulletin_chk",
+            ),
+        )

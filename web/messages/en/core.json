@@ -601,6 +601,10 @@
             "none": "Nobody — all used on site",
             "other": "Other"
         },
+        "SupportPriceUnit": {
+            "us_cent_kwh": "US cents/kWh",
+            "tl_mwh": "TL/MWh"
+        },
         "GridLevel": {
             "transmission": "Transmission (TEİAŞ)",
             "distribution": "Distribution"
