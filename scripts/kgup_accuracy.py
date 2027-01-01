@@ -38,6 +38,9 @@ WH_PER_KWH = 1000
 HOURS = 24
 # A series in the wrong unit is off by a thousand; a real one peaks near its plant's AC power.
 PEAK_SHARE_OF_AC = (Fraction(1, 10), Fraction(2))
+# Same limit as settled-terms learning (`in_the_dark` in settled_terms.py): shifted EPİAŞ output
+# cannot judge forecast or plan.
+DARK_SHARE = Fraction(1, 10)
 
 
 class RefusedInputError(ValueError):
@@ -118,6 +121,8 @@ class Tally:
     plant_days: int
     # Daylight hours one series lacks: left out and only counted.
     gaps: Counter[str]
+    # Plant-days left out because more than a tenth of settled energy lay outside daylight.
+    days_in_the_dark: dict[int, list[date]]
 
 
 @dataclass(frozen=True)
@@ -339,8 +344,20 @@ def _paired(day: Day, hours: Iterable[int]) -> Sums:
     return sums
 
 
+def _in_the_dark(output: Mapping[int, int], daylight: Sequence[int]) -> bool:
+    lit = set(daylight)
+    dark = sum(kwh for hour, kwh in output.items() if hour not in lit)
+    return dark > DARK_SHARE * sum(output.values())
+
+
 def tally(days: PlantDays, plants: Mapping[int, Plant]) -> Tally:
-    result = Tally(defaultdict(lambda: defaultdict(Sums)), defaultdict(set), 0, Counter())
+    result = Tally(
+        defaultdict(lambda: defaultdict(Sums)),
+        defaultdict(set),
+        0,
+        Counter(),
+        defaultdict(list),
+    )
     for number, plant_days in days.items():
         light = _light_hours(plants[number].site, plant_days)
         for day, record in plant_days.items():
@@ -351,6 +368,9 @@ def tally(days: PlantDays, plants: Mapping[int, Plant]) -> Tally:
                 continue
             if record.meter != SETTLED:
                 raise RefusedInputError(f"the output of {day} is not settled: {record.meter!r}")
+            if _in_the_dark(record.output, light[day]):
+                result.days_in_the_dark[number].append(day)
+                continue
             month = f"{day:%Y-%m}"
             for period in (month, TOTAL):
                 result.plants[number][period].add(sums)
@@ -488,6 +508,10 @@ def main(arguments: Sequence[str] | None = None) -> None:
             },
             "left_out": dict(sorted(result.gaps.items())),
             "never_compared": sorted(plants.keys() - result.plants.keys()),
+            "days_in_the_dark": {
+                number: [day.isoformat() for day in sorted(dark_days)]
+                for number, dark_days in sorted(result.days_in_the_dark.items())
+            },
             "groups": {number: plant.group for number, plant in sorted(plants.items())},
             "plants": {
                 number: {period: asdict(sums) for period, sums in sorted(periods.items())}
@@ -507,6 +531,10 @@ def main(arguments: Sequence[str] | None = None) -> None:
             "weather_arrival_proven": common.weather_arrival_proven,
             "yek_list_year": yek_list.year,
             "plants_with_public_output": len(plants) + left_out,
+            "output_in_the_dark": {
+                "plants": len(result.days_in_the_dark),
+                "days": sum(len(dark_days) for dark_days in result.days_in_the_dark.values()),
+            },
             **figures(result, plants),
         },
     )

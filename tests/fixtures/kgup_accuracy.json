@@ -8,6 +8,10 @@
     "weather_arrival_proven": false,
     "yek_list_year": 2099,
     "plants_with_public_output": 13,
+    "output_in_the_dark": {
+        "plants": 0,
+        "days": 0
+    },
     "total": {
         "first_day": "2099-05-31",
         "last_day": "2099-06-30",
