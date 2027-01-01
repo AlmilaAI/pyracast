@@ -301,13 +301,29 @@ def _offer_modes(data: Inputs, day: date, now: datetime, simulated: bool) -> tup
     return (choice.mode if choice else Auto(),)
 
 
-def day_ahead_sales(
-    plant: Plant, days: Collection[date], now: datetime, simulated: Collection[date] = ()
-) -> dict[date, Sale]:
+def _offer_dates(
+    plant: Plant, days: Collection[date], simulated: Collection[date] = ()
+) -> list[date]:
     regime = plant_regime(plant)
     dates = [day for day in days if day >= OFFERS_FROM or day in simulated]
     if not regime or not any(paid_market_price(regime[1], day) for day in dates):
+        return []
+    return dates
+
+
+def day_ahead_sales(
+    plant: Plant, days: Collection[date], now: datetime, simulated: Collection[date] = ()
+) -> dict[date, Sale]:
+    dates = _offer_dates(plant, days, simulated)
+    if not dates:
         return {}
+    with transaction.atomic():
+        return _sales(plant, dates, now, simulated)
+
+
+def _sales(
+    plant: Plant, dates: Collection[date], now: datetime, simulated: Collection[date] = ()
+) -> dict[date, Sale]:
     data = inputs(plant, now)
     terms: dict[date, Payment] = {}
     modes: dict[date, tuple[Mode, ...]] = {}
@@ -361,8 +377,7 @@ def _another_seller(plant: Plant, day: date) -> bool:
 @contextmanager
 def _optional_offer(plant: Plant) -> Iterator[None]:
     try:
-        with transaction.atomic():
-            yield
+        yield
     except Exception as error:
         log_failure(logging.getLogger(__name__), "hourly_offer_failed", error, plant_id=plant.pk)
 
@@ -383,8 +398,11 @@ def safe_hourly_offer(
     if not window.window_start <= now < window.deadline:
         return None
     with _optional_offer(plant):
-        sale = day_ahead_sales(plant, (day,), now).get(day)
-        if sale:
-            upload = not mail and not sale.aggregated and not _another_seller(plant, day)
-            return sale.curve.offer(day, result, upload=upload, grid_unknown=sale.grid_unknown)
+        if not _offer_dates(plant, (day,)):
+            return None
+        with transaction.atomic():
+            sale = _sales(plant, (day,), now).get(day)
+            if sale:
+                upload = not mail and not sale.aggregated and not _another_seller(plant, day)
+                return sale.curve.offer(day, result, upload=upload, grid_unknown=sale.grid_unknown)
     return None
