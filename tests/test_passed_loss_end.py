@@ -1,6 +1,6 @@
 """Stations or panels whose stated end has passed while nobody says whether they are back."""
 
-from datetime import datetime
+from datetime import date, datetime
 from typing import Any
 
 import pytest
@@ -11,6 +11,7 @@ from django.utils import timezone
 from pyracast.incidents.models import OutageEffect, PlantIncident
 from pyracast.incidents.open_losses import open_loss_prompts_known_at, site_questions
 from pyracast.incidents.operations import finish_incident, save_incident
+from tests.support.domain import NOW
 from tests.support.forecast_replay import HOUR
 from tests.support.series_reads import SeriesReads
 from tests.support.series_reads import series_reads_fixture as series_reads_fixture
@@ -67,11 +68,11 @@ def mailed(read: SeriesReads, moment: datetime) -> list[str]:
     ]
 
 
-def still_out(read: SeriesReads, row: PlantIncident) -> Any:
+def still_out(read: SeriesReads, row: PlantIncident, **body: Any) -> Any:
     row.refresh_from_db()
     return read.client.post(
         read.path(f"outages/{row.pk}/still-open"),
-        {"expected_revision": row.revision, "question": "ran_over"},
+        {"expected_revision": row.revision, "question": "ran_over", **body},
         content_type="application/json",
     )
 
@@ -215,6 +216,109 @@ def test_a_second_loss_has_its_own_question_and_the_first_goes_on_without_its_st
     assert stations_out(plant_day, TODAY) == {1, 2, 3}
     assert stations_out(plant_day, END - DAY) == {1, 2, 3, 9}
     assert stations_out(plant_day, END + 8 * DAY) == {1, 2}
+
+
+def _asked_about_the_first_of_two(
+    read: SeriesReads, monkeypatch: pytest.MonkeyPatch
+) -> tuple[PlantIncident, PlantIncident]:
+    """Another record holds station 2 until after the end, so the question names station 1."""
+    first = lost(read, 1, 2)
+    at(monkeypatch, ELEVEN + 3 * DAY)
+    second = out(read, TODAY + 2 * DAY, 2, ends_at=midnight(END + 30 * DAY))
+    at(monkeypatch, ELEVEN + 20 * DAY)
+    [asked] = read.read("outages", scope="open_loss")["results"][-1:]
+    assert (asked["id"], asked["open_loss_stations_back"]) == (first.pk, [1])
+    return first, second
+
+
+@pytest.mark.parametrize(
+    ("until", "goes_on"),
+    [
+        pytest.param(None, END + 40 * DAY, id="still-out"),
+        pytest.param(midnight(END + 4 * DAY), END + 3 * DAY, id="another-time"),
+    ],
+)
+def test_an_answer_touches_only_the_stations_that_the_question_named(
+    plant_day: SeriesReads,
+    monkeypatch: pytest.MonkeyPatch,
+    until: datetime | None,
+    goes_on: date,
+) -> None:
+    first, second = _asked_about_the_first_of_two(plant_day, monkeypatch)
+    _cancelled(plant_day, second)
+
+    body = {} if until is None else {"ends_at": until.isoformat()}
+    answered = still_out(plant_day, first, stations=[1], **body)
+
+    assert answered.status_code == 200, answered.json()
+    assert answered.json()["stations_out"] == [1]
+    assert stations_out(plant_day, END - DAY) == {1, 2}
+    assert stations_out(plant_day, goes_on) == {1}
+    if until is not None:
+        assert stations_out(plant_day, END + 4 * DAY) == set()
+    rest = PlantIncident.objects.exclude(pk__in=[first.pk, second.pk]).get()
+    assert (rest.stations_out, rest.ends_at) == ([2], midnight(END))
+    assert questions(plant_day) == {rest.pk: "ran_over"}
+
+
+@pytest.mark.parametrize("until", [None, midnight(END + 4 * DAY)])
+def test_an_answer_about_stations_that_another_record_holds_by_now_changes_nothing(
+    plant_day: SeriesReads, monkeypatch: pytest.MonkeyPatch, until: datetime | None
+) -> None:
+    row = lost(plant_day, 1, 2)
+    at(monkeypatch, ELEVEN + 20 * DAY)
+    assert questions(plant_day) == {row.pk: "ran_over"}
+    out(plant_day, END + 5 * DAY, 1)
+    body = {} if until is None else {"ends_at": until.isoformat()}
+
+    answered = still_out(plant_day, row, stations=[1], **body)
+
+    assert answered.status_code == 409
+    assert answered.json()["current"]["open_loss_stations_back"] == [2]
+    out(plant_day, END + 5 * DAY, 2)
+    assert still_out(plant_day, row, stations=[2], **body).status_code == 409
+    row.refresh_from_db()
+    assert (row.revision, row.stations_out, row.ends_at) == (1, [1, 2], midnight(END))
+
+
+@pytest.mark.parametrize("until", [None, midnight(END + 40 * DAY)], ids=["still-out", "until"])
+def test_only_another_time_waits_for_the_confirmation_of_a_large_change(
+    plant_day: SeriesReads, monkeypatch: pytest.MonkeyPatch, until: datetime | None
+) -> None:
+    row = lost(plant_day, 3, 4)
+    for passed in range(40):
+        day = END + passed * DAY
+        plant_day.issue((day - NOW.date()).days, issued_at=midnight(day) - 15 * HOUR, power_mw=40)
+    at(monkeypatch, ELEVEN + 60 * DAY)
+    if until is None:
+        assert still_out(plant_day, row, stations=[3, 4]).status_code == 200
+        return
+    later = {"stations": [3, 4], "ends_at": until.isoformat()}
+
+    asked = still_out(plant_day, row, **later)
+
+    assert asked.status_code == 409
+    assert asked.json()["code"] == "outage_update_confirmation_required"
+    confirmed = still_out(plant_day, row, **later, confirm_large_update=True)
+    assert confirmed.status_code == 200, confirmed.json()
+    row.refresh_from_db()
+    assert row.ends_at == until
+    assert questions(plant_day) == {}
+
+
+def test_only_a_passed_end_takes_another_time(plant_day: SeriesReads) -> None:
+    row = out(plant_day, TODAY - 3 * DAY, 3)
+    answered = plant_day.client.post(
+        plant_day.path(f"outages/{row.pk}/still-open"),
+        {
+            "expected_revision": 1,
+            "question": "still_so",
+            "ends_at": midnight(TODAY).isoformat(),
+        },
+        content_type="application/json",
+    )
+    assert answered.status_code == 400
+    assert "ends_at" in answered.json()["fields"]
 
 
 def test_ends_from_before_the_week_of_the_release_stay_unasked(

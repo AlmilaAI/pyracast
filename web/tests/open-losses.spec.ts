@@ -47,6 +47,7 @@ const panel = {
     open_loss_question: "still_so" as "still_so" | null,
     open_loss_next_ask_on: null as string | null,
     open_loss_answer_id: null as number | null,
+    open_loss_stations_back: [],
     created_at: "2026-12-14T04:00:00Z",
     updated_at: "2026-12-14T04:00:00Z",
 };

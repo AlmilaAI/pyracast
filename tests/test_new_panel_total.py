@@ -10,7 +10,7 @@ from pyracast.errors import ConflictError, ErrorCode
 from pyracast.incidents.capacity_in_service import partial_outages
 from pyracast.incidents.capacity_timeline import capacity_timeline
 from pyracast.incidents.evidence import select_incidents
-from pyracast.incidents.models import PlantIncident
+from pyracast.incidents.models import OpenLossAnswer, PlantIncident
 from pyracast.incidents.open_losses import open_loss_prompts_known_at
 from pyracast.incidents.operations import change_panels, finish_incident
 from pyracast.plants.capacity import capacity_rows, latest_capacity
@@ -91,6 +91,29 @@ def test_the_end_of_another_loss_asks_about_the_panels_before_their_week_is_over
         still_so(plant_day, panels)
         at(monkeypatch, ELEVEN + 7 * DAY)
         assert shown(plant_day, panels)["open_loss_question"] is None
+
+
+def test_the_second_answer_of_a_day_rests_the_question_from_its_own_time(
+    plant_day: SeriesReads, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    panels = out(plant_day, TODAY, **PANELS)
+    stations = out(plant_day, TODAY, 3, 4)
+    morning = ELEVEN + DAY
+    at(monkeypatch, morning)
+    still_so(plant_day, panels)
+    at(monkeypatch, morning + 4 * HOUR)
+    assert resolve(plant_day, stations, morning + 3 * HOUR).status_code == 200
+    assert shown(plant_day, panels)["open_loss_question"] == "still_so"
+
+    second = morning + 5 * HOUR
+    at(monkeypatch, second)
+    still_so(plant_day, panels)
+
+    answer = OpenLossAnswer.objects.get(revision__incident=panels)
+    assert answer.answered_at == second
+    assert shown(plant_day, panels)["open_loss_question"] is None
+    at(monkeypatch, morning + 7 * DAY)
+    assert shown(plant_day, panels)["open_loss_question"] == "still_so"
 
 
 def test_a_cancelled_loss_or_one_that_ended_before_the_answer_asks_nothing_new(

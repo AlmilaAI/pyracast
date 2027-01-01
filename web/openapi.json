@@ -22064,12 +22064,31 @@
                         "type": "integer",
                         "minimum": 1
                     },
+                    "confirm_large_update": {
+                        "type": "boolean",
+                        "default": false
+                    },
                     "question": {
                         "$ref": "#/components/schemas/OpenLossQuestionKindEnum"
                     },
                     "previous_answer_id": {
                         "type": "integer",
                         "minimum": 1,
+                        "nullable": true
+                    },
+                    "stations": {
+                        "type": "array",
+                        "items": {
+                            "type": "integer",
+                            "maximum": 100,
+                            "minimum": 1
+                        },
+                        "maxItems": 100,
+                        "minItems": 1
+                    },
+                    "ends_at": {
+                        "type": "string",
+                        "format": "date-time",
                         "nullable": true
                     }
                 },

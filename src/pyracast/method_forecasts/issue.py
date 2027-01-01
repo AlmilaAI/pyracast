@@ -347,6 +347,7 @@ def recorded_diagnostics(site: WeatherSite, prepared: PreparedCall, day: date) -
         "elevation_mismatch": any(
             abs(value - site.plant.site.altitude_m) > 100 for value in elevations.values()
         ),
+        "equipment_out": prepared.equipment_out,
     }
 
 

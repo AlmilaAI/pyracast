@@ -180,10 +180,14 @@ def stop_refused(card: OutageCandidate) -> None:
     StopDecision.objects.filter(candidate=card).update(still_standing=True)
 
 
-def outage_record_changed(plant_id: int, starts_at: datetime, now: datetime) -> None:
-    """Judge decided stops again after a person recorded, changed or cancelled their hours."""
-    if (first := _first_decided_after(plant_id, starts_at)) is not None:
-        request_stop_judgement(plant_id, first, now)
+def outage_record_changed(
+    plant_id: int, starts_at: datetime, now: datetime, *, loss_was_recorded: bool
+) -> None:
+    """Judge decided stops again after a person recorded, changed or cancelled their hours. Those
+    of a recorded loss may hold a stop that was none beside it, which no decision tells."""
+    since = starts_at if loss_was_recorded else _first_decided_after(plant_id, starts_at)
+    if since is not None and since < now:
+        request_stop_judgement(plant_id, since, now)
 
 
 def capacity_behind_stops_changed(plant_id: int, since: datetime, now: datetime) -> None:

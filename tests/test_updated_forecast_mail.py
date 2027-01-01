@@ -2,7 +2,7 @@ import re
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
-from datetime import UTC, date, datetime, time
+from datetime import UTC, date, datetime, time, timedelta
 from html import unescape
 from threading import Event
 from typing import Any
@@ -23,6 +23,7 @@ from django.utils import translation
 from pyracast import trash
 from pyracast.accounts.authorization import Member
 from pyracast.background.clock import Clock
+from pyracast.incidents import open_losses
 from pyracast.incidents.evidence import pinned_incidents
 from pyracast.incidents.models import StopDecision
 from pyracast.incidents.open_losses import OpenLossQuestionKind
@@ -1337,6 +1338,25 @@ def test_only_the_regular_mail_asks_about_a_stop_nobody_recorded(morning: Mornin
     update.refresh_from_db()
     assert update.status == "sent"
     assert question not in str(update.prepared_message)
+
+
+def test_only_the_regular_mail_repeats_the_weekly_question_about_a_passed_end(
+    morning: Morning,
+) -> None:
+    m = morning
+    m.patch.setattr(open_losses, "ENDS_ASKED_FROM", TODAY - timedelta(days=30))
+    ended = local_day_bounds(TODAY - timedelta(days=7), "Europe/Istanbul")[0]
+    m.outage(ended - 48 * HOUR, effect="reduced_capacity", since=ended - 72 * HOUR, until=ended)
+    update = m.change()
+    regular = update.predecessor
+    assert regular is not None
+    assert regular.prepared_message
+    assert regular.prepared_message["report_context"]["open_losses"]
+    assert process_notification(update.pk, DUE)
+    update.refresh_from_db()
+    assert (update.status, update.is_update) == ("sent", True)
+    assert update.prepared_message
+    assert update.prepared_message["report_context"]["open_losses"] == []
 
 
 def test_a_stop_that_production_ended_sends_one_update_with_the_full_forecast(

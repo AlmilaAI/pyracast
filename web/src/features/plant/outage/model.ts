@@ -21,6 +21,8 @@ export type OutageChange =
           outage: Outage;
           values: OutageInput;
           stations?: StatedStations;
+          // The stations whose passed end was asked about: their new end leaves the rest of the record as it is.
+          stations_asked?: number[];
       }
     | {
           action: "resolve";

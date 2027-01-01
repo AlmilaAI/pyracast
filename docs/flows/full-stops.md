@@ -16,9 +16,9 @@ irradiance, prompting users, and excluding proven stops or false zeros from fore
 
 ## How it works
 
-1. New, imported, corrected or withdrawn readings (and corrected locations or post-judgement
-   capacity/battery/second-source changes) mark the plant in the write transaction from the
-   earliest changed timestamp.
+1. New, imported, corrected or withdrawn readings (and corrected locations, post-judgement
+   capacity/battery/second-source changes or a changed or cancelled loss of stations or panels)
+   mark the plant in the write transaction from the earliest changed timestamp.
 2. `judge_stops` judges completed past days from the mark (today waits for day-end; morning
    forecasts take priority) using meter mean power at or below `ProducingLine` while every
    present satellite product confirms sufficient daylight, extending across adjacent dimmer

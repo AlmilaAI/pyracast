@@ -8,7 +8,9 @@ from typing import Any
 import pytest
 from django.utils import timezone
 
+from pyracast.accounts.authorization import Member
 from pyracast.incidents.models import PlantIncident, StopDecision
+from pyracast.incidents.operations import finish_incident
 from pyracast.method_forecasts.open_stop_runtime import check_open_stops
 from tests.support.outage_records import record_outage
 from tests.support.production_changes import edit, write
@@ -73,6 +75,56 @@ def test_a_loss_recorded_afterwards_takes_the_wrong_question_back(plant: Standin
     lose_panels(plant)
     plant.judge()
     assert plant.questions() == []
+
+
+@pytest.mark.parametrize("settle", ["cancel", "end"])
+def test_the_hours_of_a_loss_that_is_taken_back_are_judged_again(
+    plant: StandingPlant, settle: str
+) -> None:
+    loss = lose_panels(plant)
+    for offset in range(3):
+        measure(plant, LOST + offset * DAY, weak)
+    plant.judge()
+    assert (plant.verdicts(), plant.questions()) == ([], [])
+    back_at = plant.at(LOST + DAY, 0)
+
+    finish_incident(
+        Member(plant.system.member),
+        plant.system.tenant.pk,
+        plant.system.region.pk,
+        plant.plant.pk,
+        incident_id=loss.pk,
+        expected_revision=1,
+        **({"cancel": True} if settle == "cancel" else {"ends_at": back_at}),
+    )
+
+    _, due = plant.marks()
+    assert due == timezone.now()
+    plant.judge()
+    [question] = plant.questions()
+    assert question.starts_at == plant.at(LOST if settle == "cancel" else LOST + DAY, LIT[0])
+
+
+def test_a_loss_that_had_not_begun_leaves_nothing_to_judge(plant: StandingPlant) -> None:
+    planned = record_outage(
+        plant.system,
+        plant.plant,
+        plant.at(LOST + 3 * DAY, 0),
+        plant.at(LOST + 4 * DAY, 0),
+        "reduced_capacity",
+        panels_mw=13,
+    )
+    before = plant.marks()
+    finish_incident(
+        Member(plant.system.member),
+        plant.system.tenant.pk,
+        plant.system.region.pk,
+        plant.plant.pk,
+        incident_id=planned.pk,
+        expected_revision=1,
+        cancel=True,
+    )
+    assert plant.marks() == before
 
 
 def test_the_meter_ends_a_recorded_stop_once_the_rest_runs_again(plant: StandingPlant) -> None:

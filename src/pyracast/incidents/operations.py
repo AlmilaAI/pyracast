@@ -45,6 +45,7 @@ from pyracast.incidents.open_losses import (
     OpenLossQuestionState,
     current_open_loss_state,
     evaluate_open_loss_question,
+    first_stated_at,
     is_open_stop,
     meter_may_move,
     return_is_awaited,
@@ -391,7 +392,8 @@ def _write(
         if wake and actor is not None:
             request_forward_forecast_update(plant.pk)
     if forecast_changed:
-        outage_record_changed(plant.pk, min(starts), now)
+        loss_was_recorded = previous is not None and bool(effects.intersection(EQUIPMENT_EFFECTS))
+        outage_record_changed(plant.pk, min(starts), now, loss_was_recorded=loss_was_recorded)
     return row
 
 
@@ -912,10 +914,14 @@ def _confirm_stated_end(
 
 
 def _answer(plant: Plant, revision: IncidentRevision, actor: User) -> OpenLossAnswer:
+    """The latest answer of a day stands for it: another loss may end, and ask again, in between."""
     now = timezone.now()
-    return OpenLossAnswer.objects.create(
-        revision=revision, actor=actor, answered_at=now, answered_on=plant_today(plant, now)
+    answer, _ = OpenLossAnswer.objects.update_or_create(
+        revision=revision,
+        answered_on=plant_today(plant, now),
+        defaults={"actor": actor, "answered_at": now},
     )
+    return answer
 
 
 def return_stations(
@@ -1061,30 +1067,32 @@ def _was_planned_until_reopened(row: PlantIncident) -> bool:
     return reopening.actor_id is None and any(revision.snapshot["planned"] for revision in stated)
 
 
-def _reopen(
+def _extend(
     actor: User,
     plant: Plant,
     row: PlantIncident,
-    asked: Collection[int],
+    answered: Collection[int],
+    ends_at: datetime | None,
     check_impact: ImpactCheck | None,
 ) -> PlantIncident:
-    """The loss outlasts its stated end; from now on its return ends it. Of its stations only
-    those `asked` about go on, since a later record tells about the others."""
-    told = set(row.stations_out).difference(asked)
-    if told and row.ends_at is not None:
-        ended, reopened = _divide(actor, plant, row, told, row.ends_at, rest_ends_at=None)
-        _write(plant, ended, actor, wake=False)
+    """The loss outlasts its stated end: until `ends_at`, or until its return is reported. Of its
+    stations only those `answered` about go on; the rest keeps its end, and its question if open."""
+    rest = set(row.stations_out).difference(answered)
+    if rest and row.ends_at is not None:
+        stated_at = first_stated_at(row)
+        ended, extended = _divide(actor, plant, row, rest, row.ends_at, rest_ends_at=ends_at)
+        _write(plant, ended, actor, stated_at=stated_at, wake=False)
     else:
-        reopened = prepare_incident(
+        extended = prepare_incident(
             actor,
             plant,
             incident_id=row.pk,
             expected_revision=row.revision,
-            values={**_recorded_values(row), "ends_at": None},
+            values={**_recorded_values(row), "ends_at": ends_at},
         )
     if check_impact is not None:
-        check_impact(plant, reopened)
-    return _write(plant, reopened, actor)
+        check_impact(plant, extended)
+    return _write(plant, extended, actor)
 
 
 @dataclass(frozen=True, slots=True)
@@ -1103,11 +1111,17 @@ def record_open_loss_answer(
     expected_revision: int,
     question: str,
     previous_answer_id: int | None = None,
+    stations: Collection[int] | None = None,
+    ends_at: datetime | None = None,
     check_impact: ImpactCheck | None = None,
 ) -> RecordedOpenLossAnswer:
+    """The loss goes on, or after its stated end went on until `ends_at`. `stations` are those the
+    question named; the answer is about the ones it still asks about."""
     if not isinstance(question, str) or question not in OpenLossQuestionKind.values:
         raise DomainError(ErrorCode.INVALID_REQUEST, UNEXPECTED, field="question")
     question_kind = OpenLossQuestionKind(question)
+    if ends_at is not None and question_kind != OpenLossQuestionKind.RAN_OVER:
+        raise DomainError(ErrorCode.INVALID_REQUEST, UNEXPECTED, field="ends_at")
     with transaction.atomic():
         actor = authorize_change(access, tenant_id, role=WorkspaceRole.ADMIN).user
         plant = lock_incident_plant(tenant_id, region_id, plant_id)
@@ -1117,28 +1131,26 @@ def record_open_loss_answer(
         now = timezone.now()
         asked = current_open_loss_state(plant, row, now)
         if asked is None:
+            if stations is not None:
+                raise StaleIncidentError(row)
             raise DomainError(ErrorCode.INCIDENT_CLOSED)
         current_revision, state = asked
         if state.kind != question_kind or state.latest_answer_id != previous_answer_id:
             raise StaleIncidentError(row)
+        answered = set(state.stations_back)
+        if stations is not None and not (answered := answered.intersection(stations)):
+            raise StaleIncidentError(row)
         if question_kind == OpenLossQuestionKind.RAN_OVER:
-            row = _reopen(actor, plant, row, state.stations_back, check_impact)
+            row = _extend(actor, plant, row, answered, ends_at, check_impact)
             current_revision = row.revisions.get(revision=row.revision)
-        today = plant_today(plant, now)
         if question_kind == OpenLossQuestionKind.METER_CONTRADICTION:
             PartialLossContradiction.objects.filter(incident=row, resolved_at__isnull=True).update(
                 resolved_at=now,
                 resolution=ContradictionResolution.DISMISSED,
                 resolved_by=actor,
             )
-            if row.ends_at is not None:
-                # An answer beside a stated end would confirm that end.
-                return RecordedOpenLossAnswer(row, OpenLossQuestionState(None, None, None))
-            answer, _ = OpenLossAnswer.objects.get_or_create(
-                revision=current_revision,
-                answered_on=today,
-                defaults={"actor": actor, "answered_at": now},
-            )
-        else:
-            answer = _answer(plant, current_revision, actor)
-        return RecordedOpenLossAnswer(row, evaluate_open_loss_question(answer, today))
+        if row.ends_at is not None:
+            # An answer beside a stated end would confirm that end.
+            return RecordedOpenLossAnswer(row, OpenLossQuestionState(None, None, None))
+        answer = _answer(plant, current_revision, actor)
+        return RecordedOpenLossAnswer(row, evaluate_open_loss_question(answer, answer.answered_on))

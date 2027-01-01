@@ -69,6 +69,25 @@ export async function submitOutageChange(
     }
     const path = { ...scope, incident_id: change.outage.id };
     const expected_revision = change.outage.revision;
+    if (change.action === "update" && change.stations_asked?.length) {
+        const incident = await api.post(
+            "/api/tenants/{tenant_id}/regions/{region_id}/plants/{plant_id}/outages/{incident_id}/still-open/",
+            {
+                path,
+                body: {
+                    expected_revision,
+                    question: "ran_over",
+                    stations: change.stations_asked,
+                    ends_at: change.values.ends_at,
+                    ...confirm,
+                },
+            },
+        );
+        return {
+            proposal: null,
+            forecastUpdate: forecastUpdateReceipt(incident, scope),
+        };
+    }
     if (change.action === "update") {
         const incident = await api.put(
             "/api/tenants/{tenant_id}/regions/{region_id}/plants/{plant_id}/outages/{incident_id}/",

@@ -212,9 +212,18 @@ class ResolveInput(CancelInput):
         return sorted(set(value))
 
 
-class StillOpenInput(RevisionInput):
+class StillOpenInput(CancelInput):
     question = serializers.ChoiceField(choices=OpenLossQuestionKind.choices)
     previous_answer_id = serializers.IntegerField(min_value=1, allow_null=True, default=None)
+    # Those the question named.
+    stations = serializers.ListField(
+        child=serializers.IntegerField(min_value=1, max_value=MOST_INVERTER_STATIONS),
+        min_length=1,
+        max_length=MOST_INVERTER_STATIONS,
+        required=False,
+    )
+    # Until when a loss that outlasted its stated end went on, null while it still does.
+    ends_at = AwareDateTime(allow_null=True, default=None)
 
 
 @extend_schema_field(ForecastUpdateImpactOutput(allow_null=True))
@@ -882,6 +891,10 @@ class StillOpenView(ScopedView[PlantIncident]):
         access = access_of(request._request)
         data = StillOpenInput(data=request.data)
         data.is_valid(raise_exception=True)
+        values = data.validated_data.copy()
+        # Our rule: "still out" answers our own question, changes no issued forecast and can be
+        # taken back in the record, so it needs no second confirmation.
+        confirm = values.pop("confirm_large_update") or values["ends_at"] is None
         impacts: list[ForecastUpdateImpact] = []
         with current_on_conflict(access, kwargs["tenant_id"]):
             recorded = operations.record_open_loss_answer(
@@ -890,10 +903,10 @@ class StillOpenView(ScopedView[PlantIncident]):
                 kwargs["region_id"],
                 plant.pk,
                 incident_id=kwargs["incident_id"],
-                check_impact=lambda plant, row: impacts.append(
-                    incident_impact_for_write(plant, row, timezone.now())
+                check_impact=impact_checker(
+                    incident_impact_for_write, confirm_large_update=confirm, holder=impacts
                 ),
-                **data.validated_data,
+                **values,
             )
         authority = authorize(access, kwargs["tenant_id"])
         return Response(

@@ -341,6 +341,12 @@ class _Prepared:
         return tuple(periods)
 
     @property
+    def equipment_out(self) -> bool:
+        """Whether the record had stations or panels out of service at the forecast's hour."""
+        begun = [period for period in self.capacity_periods if period.starts_at <= self.slot_at]
+        return bool(begun) and begun[-1].capacity.share_out > 0
+
+    @property
     def panel_dc(self) -> tuple[PanelDcInService, ...]:
         if not any(period.capacity.losses for period in self.equipment_periods):
             return ()

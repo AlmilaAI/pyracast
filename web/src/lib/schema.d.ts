@@ -5944,8 +5944,13 @@ export interface components {
         };
         StillOpenInput: {
             expected_revision: number;
+            /** @default false */
+            confirm_large_update?: boolean;
             question: components["schemas"]["OpenLossQuestionKindEnum"];
             previous_answer_id?: number | null;
+            stations?: number[];
+            /** Format: date-time */
+            ends_at?: string | null;
         };
         StillOpenOutput: {
             readonly id: number;

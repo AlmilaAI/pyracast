@@ -203,6 +203,10 @@ function LossForm({
                         timezone,
                     }),
                 },
+                stations_asked:
+                    direct && row.open_loss_question === "ran_over"
+                        ? row.open_loss_stations_back
+                        : [],
             };
         if (partial)
             return partialReturn(data, row, timezone, scale, t, outages);
@@ -788,6 +792,7 @@ export function OpenLossCheck({
         const retryError = failure?.rowId === row.id ? failure : undefined;
         start({ kind: "checking", ...target, retryError });
         const priorData = resource.data;
+        const asked = row.open_loss_stations_back;
         let saved: components["schemas"]["StillOpenOutput"];
         try {
             saved = await api.post(
@@ -798,6 +803,7 @@ export function OpenLossCheck({
                         expected_revision: row.revision,
                         question,
                         previous_answer_id: row.open_loss_answer_id,
+                        ...(asked.length ? { stations: asked } : {}),
                     },
                 },
             );
