@@ -81,14 +81,14 @@ No known forecast or weather filing duty. Systematic balance breaches [DUY] 6(4)
 ## What software can read and file
 | Data | Route | Delay | Limits |
 |---|---|---|---|
-| First and final KGÜP, EAK, plan after intraday (KUDÜP), per settlement unit | EPİAŞ Transparency REST: `dpp-first-version`, `dpp`, `aic`, `sbfgp` | D-1; KUDÜP D | Own account; ticket lasts 2 h [API] |
+| First and final KGÜP, EAK, plan after intraday (KUDÜP), hourly | EPİAŞ Transparency REST: `dpp-first-version`, `dpp`, `aic`, `sbfgp` | D-1; `dpp` shows a change before its hour ends, KUDÜP within half an hour after it | Own account; ticket lasts 2 h [API]. Sum of the plant unless asked by unit (seen 1 January 2027) |
 | Output per plant | `realtime-generation` | Latest eligible date: yesterday (today returns HTTP 400, [single-plant API](https://seffaflik.epias.com.tr/electricity-service/technical/en/index.html) §5.80; no yesterday guarantee; bulk §5.81 unspecified) | Licensed list only |
 | Settled injection per plant | `injection-quantity` | Next month | Licensed only |
 | Prices, system direction | `mcp`, `system-marginal-price`, `system-direction` | `mcp` D-1 | Public |
-| Fault and maintenance notices | `market-message-system` | As filed | Not on the 2027 list |
+| Fault and maintenance notices | DBP, `iip-service/v1/message/list` ([API](https://dahilibilgi.epias.com.tr/iip-service/technical/tr/index.html)) | As filed | Own account; lost MW per plant, not per unit. The Transparency service for them ended with 2026 |
 | Unlicensed plant's hourly injection and use | Owner asks network operator | 5 working days | No interface found [NET] |
 
-The 2027 [LIST] specifies “per plant” only for D output, leaving KGÜP/EAK granularity open. No published TPYS/DBP filing API. TPYS requires SMS.
+The 2027 [LIST] specifies “per plant” only for D output. No published TPYS/DBP filing API. TPYS requires SMS.
 
 ## What an error costs
 Hourly. A = injection less offtake since 1 Nov 2026 (before, and always for unlicensed, injection only). B = final plan adjusted for instructions/reserves.
