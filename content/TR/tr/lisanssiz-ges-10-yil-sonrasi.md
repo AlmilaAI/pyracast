@@ -15,7 +15,7 @@ sources:
   - unlicensedAfterTenYearsDistributionDecision
   - tariffsApril2026Decision
   - yekdemDecree7189
-  - epiasYekdemDecember2026
+  - epiasYekdemJanuary2027
   - law5346
   - law7599
   - unitInvestmentCostDecision
@@ -48,10 +48,10 @@ next:
   href: "/tr/rehber/ges-2027-degisiklikleri/"
 examples:
   cap90:
-    value: 2673.2
+    value: 2692.8
     unit: "TL/MWh"
   lu2NetHigh:
-    value: 2017.19
+    value: 2036.79
     unit: "TL/MWh"
   lu2NetMid:
     value: 1343.99
@@ -63,7 +63,7 @@ examples:
     value: -656.01
     unit: "TL/MWh"
   licNetHigh:
-    value: 2667.14
+    value: 2688.94
     unit: "TL/MWh"
   licNetMid:
     value: 1696.94
@@ -78,7 +78,7 @@ examples:
     value: 352.95
     unit: "TL/MWh"
   highGap:
-    value: 649.95
+    value: 652.15
     unit: "TL/MWh"
   feeCapPerMwmRef:
     value: 2700000
@@ -91,15 +91,15 @@ examples:
     unit: "TL/MWh"
 ---
 
-Diyelim ki dağıtıma bağlı GES'inizde 10 yıllık YEKDEM bitti. Lisanssız kalırsanız Aralık 2026 fiyatıyla dağıtım bedelinden sonra elinize en fazla **{example:lu2NetHigh}** geçer. Ocak 2027 fiyatı 1 Ocak 2027 itibarıyla [yayımlanmadı](#2027-takibi).
+Diyelim ki dağıtıma bağlı GES'inizde 10 yıllık YEKDEM bitti. Lisanssız kalırsanız Ocak 2027 fiyatıyla dağıtım bedelinden sonra elinize en fazla **{example:lu2NetHigh}** geçer.
 
-Brüt satış tavanı, güncel güneş YEKDEM fiyatının {rule:unlicensed.afterTenYearsYekShare}'ı. Aralık 2026 fiyatıyla bu tavan {example:cap90}. O saatin Piyasa Takas Fiyatı (PTF) daha düşükse elektriği PTF'den satarsınız.
+Brüt satış tavanı, güncel güneş YEKDEM fiyatının {rule:unlicensed.afterTenYearsYekShare}'ı. Ocak 2027 fiyatıyla bu tavan {example:cap90}. O saatin Piyasa Takas Fiyatı (PTF) daha düşükse elektriği PTF'den satarsınız.
 
 Şebekeye verdiğiniz elektrik için {rule:unlicensed.distributionExportLu2} dağıtım bedeli (LÜ-2) ödersiniz. Öğlen PTF sıfıra inerse sattığınız her MWh için **cebinizden 656,01 TL çıkar**.
 
 Lisanssız devam ederken bir toplayıcıyla da çalışabilirsiniz. Elektriksel kurulu gücünüz en az {rule:unlicensed.licensedConversionMinPower} ise üretim lisansı için başvurabilirsiniz. Seçim yaparken önce ölçüm noktalarınıza, öğlen ne kadar elektrik tükettiğinize ve o saatlerin PTF'sine bakın.
 
-{% image src="lisanssiz-10-yil-secenekleri.svg" alt="Lisanssız GES'te ilk 10 yıl ile 11. yıldaki üç seçeneğin karşılaştırması: LÜ-2 lisanssız devam, LÜY Ek 2 toplayıcı ve 7599 sayılı Kanun ile lisanslıya geçiş." caption="Dağıtıma bağlı tesis için ilk 10 yıl ve 11. yıl sonrası üç yol (Aralık 2026 YEKDEM ve 4 Nisan 2026 ulusal tarifesi, vergiler hariç)." /%}
+{% image src="lisanssiz-10-yil-secenekleri.svg" alt="Lisanssız GES'te ilk 10 yıl ile 11. yıldaki üç seçeneğin karşılaştırması: LÜ-2 lisanssız devam, LÜY Ek 2 toplayıcı ve 7599 sayılı Kanun ile lisanslıya geçiş." caption="Dağıtıma bağlı tesis için ilk 10 yıl ve 11. yıl sonrası üç yol (Ocak 2027 YEKDEM ve 4 Nisan 2026 ulusal tarifesi, vergiler hariç)." /%}
 
 ## Lisanssız kalırsanız elinize ne geçer? {% #lisanssiz-gelir %}
 
@@ -107,7 +107,7 @@ On yılı şebekeye ilk kez elektrik verdiğiniz günden sayın (LÜY madde 24/1
 
 Her saat için tüketiminizi üretiminizden çıkarın. Bu işleme saatlik mahsuplaşma denir. Kalan elektriğin satış tavanını bulmak için lisanslı GES'lerin güncel YEKDEM fiyatını {rule:unlicensed.afterTenYearsYekShare} ile çarpın. EPİAŞ fiyatı kr/kWh yayımladığı için sonucu bu birimde iki ondalık haneye yuvarlarsınız.
 
-EPİAŞ'ın Aralık 2026 güneş YEKDEM fiyatı 297,02 kr/kWh ({rule:yekdem.solarCurrentPrice@2026-12-01}). Bu fiyatın {rule:unlicensed.afterTenYearsYekShare}'ını alıp yuvarlayınca 267,32 kr/kWh bulursunuz. Brüt tavanınız **{example:cap90}**. PTF daha düşükse görevli tedarik şirketi size PTF'den ödeme yapar.
+EPİAŞ'ın Ocak 2027 güneş YEKDEM fiyatı 299,20 kr/kWh ({rule:yekdem.solarCurrentPrice@2027-01-01}). Bu fiyatın {rule:unlicensed.afterTenYearsYekShare}'ını alıp yuvarlayınca 269,28 kr/kWh bulursunuz. Brüt tavanınız **{example:cap90}**. PTF daha düşükse görevli tedarik şirketi size PTF'den ödeme yapar.
 
 Dağıtıma bağlıysanız satış fiyatından LÜ-2'yi çıkarın. 4 Nisan 2026 tarihli ulusal tarifede bu bedel vergiler hariç **{rule:unlicensed.distributionExportLu2}**. Dövizle ödeme aldığınız dönemde LÜ-1 ({rule:unlicensed.distributionExportLu1}) ödüyordunuz. İletime bağlı tesislerin, OSB'lerin ve endüstri bölgelerinin tarifeleri ayrı.
 
@@ -127,7 +127,7 @@ EPDK 2026'da olduğu gibi 2027'de de fazlanın tamamını satmanıza izin verdi.
 
 {% source rule="unlicensed.afterTenYearsYekShare" /%}
 {% source rule="unlicensed.distributionExportLu2" /%}
-{% source doc="epiasYekdemDecember2026" article="Aralık 2026 fiyat tablosu" /%}
+{% source doc="epiasYekdemJanuary2027" article="Ocak 2027 fiyat tablosu" /%}
 {% source doc="unlicensedAfterTenYearsDecree" article="madde 2/1–3" /%}
 {% source doc="unlicensed2026SaleDecision" article="14671 sayılı karar" /%}
 {% source doc="unlicensed2027SaleDecision" article="15199 sayılı karar" /%}
@@ -192,7 +192,7 @@ Santralinizin dağıtıma bağlı olduğunu, PTF'den satış yaptığınızı ve
 
 Dağıtım bedeliniz yarıdan fazla düşer. LÜ-2'de {rule:unlicensed.distributionExportLu2} öderken Tek Terimli Üretici tarifesinde {rule:licensed.distributionExportSingleTerm} ödersiniz. Aradaki fark **{example:distGap}**.
 
-Satış tavanınız da güncel güneş YEKDEM fiyatının tamamına çıkar. Aralık 2026'nın fiyatı {rule:yekdem.solarCurrentPrice@2026-12-01}. Lisansınız boyunca saatlik PTF bu fiyatı aşarsa aradaki farkı YEKDEM'e katkı bedeli olarak ödersiniz.
+Satış tavanınız da güncel güneş YEKDEM fiyatının tamamına çıkar. Ocak 2027'nin fiyatı {rule:yekdem.solarCurrentPrice@2027-01-01}. Lisansınız boyunca saatlik PTF bu fiyatı aşarsa aradaki farkı YEKDEM'e katkı bedeli olarak ödersiniz.
 
 Tablodaki PTF 3.200 TL/MWh örneğine bakın. Dağıtım bedeliyle satış tavanındaki farklar sayesinde lisanslıyken elinize **{example:highGap}** daha fazla geçer.
 
@@ -238,21 +238,20 @@ Karar vermeden önce EPDK'nın açıklayacağı bedelle hesabı yeniden yapın.
 
 ## 2027 başında hangi rakamlara bakmalı? {% #2027-takibi %}
 
-2027 için beklediğimiz üç belge Resmî Gazete'de ve EPİAŞ'ın sitesinde henüz yayımlanmadı. Son kontrol tarihi: 1 Ocak 2027.
+2027 için beklediğimiz iki belge Resmî Gazete'de henüz yayımlanmadı. Son kontrol tarihi: 1 Ocak 2027.
 
 - **Ulusal dağıtım tarifesi.** Yeni tarifede LÜ-2 ile Tek Terimli Üretici bedelini karşılaştırın. Mevcut tarifede LÜ-2 {rule:unlicensed.distributionExportLu2}, Tek Terimli Üretici bedeli ise {rule:licensed.distributionExportSingleTerm}. OSB ve endüstri bölgeleri için 15143 sayılı kararlar ayrıca yayımlandı.
 - **Lisans başvurusu.** EPDK'nın 7599 sayılı Kanun uyarınca vereceği kararda MW başına bedeli ve güç birimini kontrol edin. Lisans süresine ve başvuru tarihlerine de bakın.
-- **Ocak 2027 YEKDEM fiyatı.** Yeni tablo çıkınca 11415 sayılı Karar'a göre satış tavanınızı yeniden hesaplayın.
 
 Şimdiden şebeke işletmecinizden son bir yılın saatlik üretim ve tüketim verilerini isteyin. Her gün öğlen kaç MWh fazla elektriğiniz kaldığını hesaplayın. 2027 kararları çıkınca üç seçeneği kendi saatlik verilerinizle karşılaştırın.
 
 {% source doc="tariffsApril2026Decision" article="14461 sayılı karar, s. 46–47" /%}
 {% source doc="regionalDistribution2027" article="15143 sayılı kararlar" /%}
 {% source doc="law7599" article="madde 8" /%}
-{% source doc="epiasYekdemDecember2026" article="Aralık 2026 fiyat tablosu" /%}
+{% source doc="epiasYekdemJanuary2027" article="Ocak 2027 fiyat tablosu" /%}
 
 ---
 
-Dağıtıma bağlı tesislerin hesabında 4 Nisan 2026 tarihli ulusal tarifeyi kullandık. Güneş YEKDEM fiyatını EPİAŞ'ın Aralık 2026 tablosundan aldık. Vergileri hesaba katmadık. Resmî yükümlülükleriniz ve olası uyuşmazlıklarda mevzuatın yürürlükteki metnine bakın.
+Dağıtıma bağlı tesislerin hesabında 4 Nisan 2026 tarihli ulusal tarifeyi kullandık. Güneş YEKDEM fiyatını EPİAŞ'ın Ocak 2027 tablosundan aldık. Vergileri hesaba katmadık. Resmî yükümlülükleriniz ve olası uyuşmazlıklarda mevzuatın yürürlükteki metnine bakın.
 
 [Pyracast, santralinizin saatlik üretim tahminini hazırlar ve seçtiğiniz saatte e-postayla gönderir.](/tr/)
