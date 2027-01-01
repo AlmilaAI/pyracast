@@ -50,6 +50,7 @@ COUNTERS = (
     "interrupted_market_acquisitions",
     "missing_market_prices",
     "official_schedule_incidents",
+    "final_plan_incidents",
     "stopped_official_schedule_incidents",
     "official_schedule_capacity_refused",
     "overdue_method_jobs",

@@ -9,7 +9,7 @@
       <h3>
         {{ incident.get_kind_display }} ·
         {% if incident.resource %}
-          {{ incident.resource.uevcb_eic }}
+          {{ incident.resource.plan_label }} · {{ incident.resource.uevcb_eic }}
         {% else %}
           {% with scope=incident.last_attempt.request.scope_params %}
             {{ incident.get_product_display }}{% if scope.organization_id %} · {{ scope.organization_id|unlocalize }}{% elif scope.pms_plant_id %} · {{ scope.pms_plant_id|unlocalize }}{% endif %}
@@ -42,7 +42,7 @@
   {% include "admin/workspace/work_pager.html" with page=official_incidents links=official_incidents_links label=_("Open incidents") %}
   {% for unit in official_units %}
     <article class="panel panel--narrow">
-      <h3>{{ unit.uevcb_eic }} · {{ unit.get_state_display }} · #{{ unit.revision }}</h3>
+      <h3>{{ unit.plan_label }} · {{ unit.uevcb_eic }} · {{ unit.get_state_display }} · #{{ unit.revision }}</h3>
       <p>{% translate "Latest publication" %} · {{ unit.latest_day|date:"Y-m-d"|default:"—" }} · {% translate "Open incidents" %} · {{ unit.incident_count }}</p>
       {% if unit.state == "stopped" %}
         <p>{{ unit.stopped_by }} · {{ unit.stopped_at|date:"j M Y H:i" }} · {{ unit.stop_reason }}</p>

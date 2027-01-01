@@ -51,8 +51,11 @@ from pyracast.metering.official_schedule_precedence import (
     preferred_schedule_mappings,
     preferred_schedule_receipts,
 )
-from pyracast.metering.official_subscriptions import verified_by_current_meter
-from pyracast.plants.models import Plant, active_plant
+from pyracast.metering.official_subscriptions import (
+    eligible_collection_mappings as eligible_collection_mappings,
+)
+from pyracast.metering.official_subscriptions import eligible_mappings as eligible_mappings
+from pyracast.plants.models import Plant
 from pyracast.regions.models import Region, approved_at_current_revision
 
 # Bounds one dispatcher cycle, not the collection: a plant's whole year is created together.
@@ -69,27 +72,12 @@ def schedule_plants() -> QuerySet[Plant]:
     )
 
 
-def eligible_mappings() -> QuerySet[OfficialScheduleMapping]:
-    return OfficialScheduleMapping.objects.filter(
-        active_plant("plant__"),
-        approved_at_current_revision("plant__region__"),
-        revoked_at__isnull=True,
-        plant__region__timezone=str(TIMEZONE),
-    )
-
-
 def verified_by(revision: int | OuterRef) -> Q:
     return Q(verified_revision_id=revision)
 
 
 def removed_under(revision: int | OuterRef) -> Q:
     return Q(revoked_by__isnull=False, verified_revision_id=revision)
-
-
-def eligible_collection_mappings() -> QuerySet[OfficialScheduleMapping]:
-    return eligible_mappings().filter(
-        Q(connection_revision__isnull=True) | verified_by_current_meter()
-    )
 
 
 def mapping_change_holds() -> QuerySet[ScheduleDiscoveryJob]:

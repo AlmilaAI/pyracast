@@ -10,6 +10,7 @@ from pyracast.metering.market_calls import EpiasJobStatus, OfficialScheduleCall,
 PROVIDER = "epias"
 MARKET_ZONE = "TR1"
 CONTRACT = "dpp_first_v1"
+FINAL_CONTRACT = "dpp_final_v1"
 OPEN_REQUESTS = ("pending", "running", "awaiting_publication")
 CONTROL_REASON_MAX_LENGTH = 500
 
@@ -94,6 +95,10 @@ class OfficialResource(models.Model):
     last_identity_date = models.DateField(null=True)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
+
+    @property
+    def plan_label(self) -> str:
+        return str(_("Final KGÜP") if self.contract_version == FINAL_CONTRACT else _("First KGÜP"))
 
     class Meta:
         indexes = (

@@ -10,6 +10,7 @@ from pyracast.background.clock import Clock
 from pyracast.background.deadlines import LAST_REQUEST_START, LEASE
 from pyracast.epias import TIMEZONE, EpiasClient, EpiasError
 from pyracast.metering.client import get_epias_client
+from pyracast.metering.final_plans import final_batch, final_units
 from pyracast.metering.market_admission import (
     finish_permit,
     grant,
@@ -30,10 +31,11 @@ from pyracast.metering.official_acquisition import (
     PUBLIC_ERRORS,
     Acquisition,
     Scope,
+    acquire_final_batch,
     demand,
     recover_expired,
 )
-from pyracast.metering.official_publication_models import OfficialRequest
+from pyracast.metering.official_publication_models import FINAL_CONTRACT, OfficialRequest
 from pyracast.metering.official_publications import OfficialPublications
 from pyracast.metering.official_subscriptions import reconcile_subscriptions, streams
 
@@ -76,9 +78,23 @@ def _catalogue_failure(
     )
 
 
+def _collect_final(
+    row: OfficialRequest, provider: EpiasClient, token: UUID, clock: Clock, deadline: float
+) -> bool:
+    day = row.target_date
+    batch = final_batch(day, clock.now())
+    if not batch:
+        return False
+    return row.pk in acquire_final_batch(
+        batch, provider, token, clock, deadline, lambda: final_units(day)
+    )
+
+
 def _collect(
     row: OfficialRequest, provider: EpiasClient, token: UUID, clock: Clock, deadline: float
 ) -> bool:
+    if row.contract_version == FINAL_CONTRACT:
+        return _collect_final(row, provider, token, clock, deadline)
     acquisition = Acquisition(clock, token, refresh=row.purpose == "recheck")
     publications = OfficialPublications(provider, acquisition, row.purpose)
     if row.resource is None:
@@ -146,12 +162,14 @@ def run_official_publication(
         return (
             row.resource_id is None
             or row.purpose == "recheck"
-            or streams().filter(pk=row.resource_id, state="active").exists()
+            or streams(row.contract_version).filter(pk=row.resource_id, state="active").exists()
         )
 
     failure: Exception | None = None
     try:
-        with request_scope(token, clock, current):
+        with request_scope(
+            token, clock, current, honor_allowance=row.contract_version == FINAL_CONTRACT
+        ):
             return _collect(
                 row,
                 client or get_epias_client(),

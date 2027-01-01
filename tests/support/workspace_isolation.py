@@ -3308,6 +3308,9 @@ class Market:
             attempt = discovery.attempts
         elif account.kind == "collect_official_publication":
             request_row = OfficialRequest.objects.get(pk=account.work_id)
+            if endpoint == "dpp-bulk":
+                assert request_row.contract_version == "dpp_final_v1"
+                assert request_row.target_date == datetime.fromisoformat(body["date"]).date()
             plant_id = None
             attempt = request_row.attempts
         else:
@@ -3359,6 +3362,24 @@ def _settlement_page(identity: int, body: dict[str, Any]) -> httpx.Response:
 def _market_answer(
     market: Market, endpoint: str, identity: int | None, body: dict[str, Any]
 ) -> tuple[httpx.Response, str]:
+    if endpoint == "dpp-bulk":
+        assert set(body) == {"date", "region", "uevcbIds"}
+        assert body["region"] == "TR1"
+        owners = {29: 17, 841: 31, 999: 31}
+        items = [
+            {
+                "orgId": owners[unit],
+                "uevcbId": unit,
+                "uevcbName": f"Solar {unit}",
+                "date": body["date"],
+                "time": f"{hour:02}:00",
+                "toplam": 7,
+                "gunes": 7,
+            }
+            for unit in body["uevcbIds"]
+            for hour in range(24)
+        ]
+        return httpx.Response(200, json={"items": items, "page": None}), "complete"
     if endpoint in (
         "powerplant-list",
         "injection-quantity-powerplant-list",

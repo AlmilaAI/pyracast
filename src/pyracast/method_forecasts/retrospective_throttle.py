@@ -39,6 +39,7 @@ from pyracast.metering.models import (
     OfficialScheduleJob,
     ScheduleDiscoveryJob,
 )
+from pyracast.metering.official_publication_models import FINAL_CONTRACT
 from pyracast.metering.official_schedule_discovery import actionable_discovery_jobs
 from pyracast.metering.official_schedule_runtime import actionable_official_collection_jobs
 from pyracast.plants.morning_work import at_a_refresh_slot
@@ -141,6 +142,7 @@ def _market_probes(now: datetime, lookahead: datetime) -> tuple[QuerySet[Any, An
     if period_store.store is not None:
         meter_condition = meter_condition | Q(pk__in=due_requirements(now).values("pk"))
     # A past plan serves only the comparison: collecting one holds back no other work.
+    publications = OfficialRequest.objects.exclude(contract_version=FINAL_CONTRACT)
     live = Q(retry_until__gt=now) | Q(recheck_requested_at__isnull=False)
     plans = OfficialScheduleJob.objects.filter(
         live, mapping__plant__region__tenant__is_internal=False
@@ -162,7 +164,7 @@ def _market_probes(now: datetime, lookahead: datetime) -> tuple[QuerySet[Any, An
         ),
         _probe(plans.filter(holding(EpiasJobStatus.RUNNING, now))),
         _probe(discoveries.filter(holding(EpiasJobStatus.RUNNING, now))),
-        _probe(OfficialRequest.objects.filter(holding(EpiasJobStatus.RUNNING, now))),
+        _probe(publications.filter(holding(EpiasJobStatus.RUNNING, now))),
         _probe(plans.filter(not_paused, published, delivery_days_open(now))),
         _probe(
             discoveries.filter(not_paused, published).exclude(
@@ -170,7 +172,7 @@ def _market_probes(now: datetime, lookahead: datetime) -> tuple[QuerySet[Any, An
             )
         ),
         _probe(
-            OfficialRequest.objects.filter(
+            publications.filter(
                 not_paused, provider_pause_ended(now), status="pending", available_at__lte=now
             )
         ),
