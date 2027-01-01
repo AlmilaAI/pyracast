@@ -663,17 +663,33 @@ test("the day-ahead sale copies the 24 lot rows separately from the MWh plan", a
     );
     const copy = page.getByRole("button", { name: "Teklifi kopyala (lot)" });
     await expect(copy).toBeVisible();
-    await expect(
-        page.getByText(
-            "EPİAŞ'ta şirketin o günkü saatlik teklifinin yerine geçer.",
-        ),
-    ).toBeVisible();
-    await expect(
-        page.getByRole("link", { name: "Şebeke seviyesi girilmedi" }),
-    ).toHaveAttribute("href", /sales/);
-    await expect(
-        page.getByText("GÖP · En düşük fiyat 273,62 TL/MWh"),
-    ).toBeVisible();
+    const warning = page.getByText(
+        "EPİAŞ'ta şirketin o günkü saatlik teklifinin yerine geçer.",
+    );
+    const grid = page.getByRole("link", { name: "Şebeke seviyesi girilmedi" });
+    const minimum = page.getByText("GÖP · En düşük fiyat 273,62 TL/MWh");
+    const prices = page.getByText(
+        "Fiyat sütunları (TL/MWh): 0 · 273,61 · 273,62 · 7.500",
+    );
+    await expect(prices).toBeVisible();
+    await expect(grid).toHaveAttribute("href", /sales/);
+    await expect(warning).toBeVisible();
+    const button = (await copy.boundingBox())!;
+    const note = (await warning.boundingBox())!;
+    const upload = (await page
+        .getByRole("button", { name: "GÖP Excel" })
+        .boundingBox())!;
+    const download = (await page
+        .getByRole("button", { name: "Excel indir", exact: true })
+        .boundingBox())!;
+    expect(upload.y).toBeCloseTo(button.y, 0);
+    expect(upload.x + upload.width).toBeCloseTo(download.x + download.width, 0);
+    expect(note.x).toBeCloseTo(button.x, 0);
+    expect(note.y).toBeGreaterThanOrEqual(button.y + button.height);
+    const price = (await minimum.boundingBox())!;
+    const link = (await grid.boundingBox())!;
+    expect(link.x).toBeGreaterThan(price.x);
+    expect(link.y).toBeLessThan(price.y + price.height);
     await expect(
         page.getByRole("rowheader", { name: "Teklif (lot)" }),
     ).toBeVisible();
@@ -692,9 +708,9 @@ test("the day-ahead sale copies the 24 lot rows separately from the MWh plan", a
     expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(
         lots.map((row) => row.join("\t")).join("\n"),
     );
-    await expect(
-        page.getByText("Fiyat sütunları: 0 · 273,61 · 273,62 · 7.500"),
-    ).toBeVisible();
+    await expect(page.getByText("Teklif kopyalandı.")).toBeVisible();
+    await expect(prices).toBeVisible();
+    await expect(page.getByText(/273,61 · 273,62/)).toHaveCount(1);
     await page.clock.fastForward(31 * 60_000);
     await expect(copy).toHaveCount(0);
 });

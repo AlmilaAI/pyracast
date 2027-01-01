@@ -216,28 +216,32 @@ function OfferActions({
     return (
         <div className={styles.offer}>
             <div>
-                <strong>{t("offerMinimum", { price: offer.minimum })}</strong>
-                {offer.grid_unknown && plant.canEditSales && (
-                    <div className="fine">
-                        <AppLink
-                            href={routes.plant(
-                                plant.tenantId,
-                                plant.regionId,
-                                "settings",
-                                { view: "sales" },
-                            )}
-                        >
-                            {t("gridUnknown")}
-                        </AppLink>
-                    </div>
-                )}
+                <div className={styles.offerPrice}>
+                    <strong>
+                        {t("offerMinimum", { price: offer.minimum })}
+                    </strong>
+                    {offer.grid_unknown && plant.canEditSales && (
+                        <div className="fine">
+                            <AppLink
+                                href={routes.plant(
+                                    plant.tenantId,
+                                    plant.regionId,
+                                    "settings",
+                                    { view: "sales" },
+                                )}
+                            >
+                                {t("gridUnknown")}
+                            </AppLink>
+                        </div>
+                    )}
+                </div>
                 <div className="fine">
                     {t("offerLevels")} {prices}
                 </div>
             </div>
             <div className={styles.actions}>
                 <PlanCopy
-                    offerPrices={prices}
+                    offer
                     primary
                     held={held}
                     plan={{
@@ -250,15 +254,17 @@ function OfferActions({
                     choice={null}
                     date={date}
                 />
-                {offer.upload && children}
+                {offer.upload && (
+                    <>
+                        {children}
+                        <div className={`fine ${styles.offerWarning}`}>
+                            {t("replaceOffer", {
+                                market: t("publishedSource"),
+                            })}
+                        </div>
+                    </>
+                )}
             </div>
-            {offer.upload && (
-                <div className="fine">
-                    {t("replaceOffer", {
-                        market: t("publishedSource"),
-                    })}
-                </div>
-            )}
         </div>
     );
 }

@@ -27,7 +27,7 @@ export function PlanCopy({
     date,
     description,
     primary = false,
-    offerPrices,
+    offer,
 }: {
     plan: PlanColumn;
     held: boolean;
@@ -36,7 +36,7 @@ export function PlanCopy({
     date: string;
     description?: string;
     primary?: boolean;
-    offerPrices?: string;
+    offer?: boolean;
 }) {
     const t = useTranslations("Forecast");
     const format = useFormat();
@@ -71,23 +71,17 @@ export function PlanCopy({
                 aria-describedby={description}
                 onClick={() => void copy()}
             >
-                {t(
-                    offerPrices
-                        ? "copyOffer"
-                        : trial
-                          ? "copyTrialPlan"
-                          : "copyPlan",
-                )}
+                {t(offer ? "copyOffer" : trial ? "copyTrialPlan" : "copyPlan")}
             </button>
             <span aria-live="polite" aria-atomic="true">
                 {feedback !== "idle" && (
                     <span className="fine">
                         {feedback === "failed"
-                            ? offerPrices
+                            ? offer
                                 ? t("copyPlanFailed")
                                 : `${t("copyPlanFailed")} ${t("priorPlan")}`
-                            : offerPrices
-                              ? t("offerCopied", { prices: offerPrices })
+                            : offer
+                              ? t("offerCopied")
                               : choice !== null
                                 ? t("trialPlanCopied", {
                                       day: format.day(date),

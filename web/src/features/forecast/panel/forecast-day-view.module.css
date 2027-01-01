@@ -367,3 +367,31 @@
     border-block: 1px solid var(--line);
     font-variant-numeric: tabular-nums;
 }
+
+.offerPrice {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 0 var(--space-2);
+}
+
+.offer .actions {
+    flex-shrink: 1;
+    justify-content: flex-start;
+}
+
+.offer .actions > .offerWarning {
+    order: 0;
+    contain: none;
+}
+
+@media (min-width: 901px) {
+    .offer .actions {
+        display: grid;
+        grid-template-columns: auto auto;
+    }
+
+    .offer .actions > :not(button) {
+        grid-column: 1 / -1;
+    }
+}
