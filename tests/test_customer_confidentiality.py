@@ -273,6 +273,8 @@ CUSTOMER_FIELDS = {
     "required_meter_days",
     "storage_present",
     "support",
+    "support_price",
+    "support_price_unit",
     "visit_id",
     "editing",
     "support_changed_at",

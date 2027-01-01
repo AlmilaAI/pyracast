@@ -635,6 +635,8 @@ test("error-cost view is hidden for unlicensed and storage plants", async ({
                     seller_other: null,
                     scheme: "unlicensed_purchase",
                     scheme_ends_on: null,
+                    support_price: null,
+                    support_price_unit: null,
                     purchase_start: "2020-01-01",
                     grid_level: "distribution",
                     feeds_consumer_at_connection_point: true,

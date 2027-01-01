@@ -49,6 +49,7 @@ COUNTERS = (
     "overdue_market_acquisitions",
     "interrupted_market_acquisitions",
     "missing_market_prices",
+    "dollar_rate_unread",
     "official_schedule_incidents",
     "stopped_official_schedule_incidents",
     "official_schedule_capacity_refused",

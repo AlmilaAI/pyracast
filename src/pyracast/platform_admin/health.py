@@ -10,6 +10,7 @@ from django.utils.text import Truncator
 from django.utils.translation import gettext as _
 from django.utils.translation import gettext_lazy, ngettext, override
 
+from pyracast.market_rules.dollar_rates import DOLLAR_RATE_UNREAD
 from pyracast.orchestration import waiting_steps as waiting
 from pyracast.orchestration.delivery_health import Check, HealthReport, Scope, check
 from pyracast.orchestration.standing_faults import Notice
@@ -410,6 +411,17 @@ PRESENTATION: Mapping[str, Presentation] = {
         "action",
         "warning",
     ),
+    DOLLAR_RATE_UNREAD: Presentation(
+        gettext_lazy("Dollar rates not read"),
+        gettext_lazy(
+            "For a day the central bank's dollar rate could not be read. It is tried again every "
+            "hour; until then there is no TL price for plants that are paid in dollars. The server "
+            "log names the reason."
+        ),
+        gettext_lazy("Open market rates"),
+        "action",
+        "warning",
+    ),
     "official_schedule_incidents": Presentation(
         gettext_lazy("Official schedule collection incidents"),
         gettext_lazy(
@@ -624,6 +636,8 @@ def action_url(key: str) -> str:
     scope = check(key).scope
     if scope.startswith("market_"):
         return reverse("admin:workspace_market_collection")
+    if scope == "dollar_rates":
+        return reverse("admin:workspace_market_rules")
     if scope == "forecast_past":
         return reverse("admin:workspace_plants")
     if scope == "grid":

@@ -41,6 +41,7 @@ from pyracast.background.failures import log_failure
 from pyracast.background.lease import claimable
 from pyracast.epias import TIMEZONE
 from pyracast.mail.errors import SENDER_FAILURES
+from pyracast.market_rules.dollar_rates import DOLLAR_RATE_UNREAD, UNREAD_FOR
 from pyracast.metering import jobs as metering_jobs
 from pyracast.metering.collection_models import ANSWERED
 from pyracast.metering.directory_models import DirectoryConflict
@@ -190,6 +191,7 @@ type Scope = Literal[
     "market_acquisitions",
     "market_account",
     "market_prices",
+    "dollar_rates",
     "official_schedules",
 ]
 
@@ -280,6 +282,7 @@ TABLES: Mapping[Scope, Callable[[], QuerySet[Any]]] = {
     ),
     "market_account": MarketAccount.objects.all,
     "market_prices": watched_price_feeds,
+    "dollar_rates": ServiceCursor.objects.all,
     "deliveries": lambda: NotificationDelivery.objects.defer("prepared_message").filter(
         active_region("schedule__region__")
     ),
@@ -698,6 +701,11 @@ CHECKS: tuple[Check, ...] = (
         lambda w: missing_price_condition(w.now, watched_since=w.cutoff),
     ),
     Check(
+        DOLLAR_RATE_UNREAD,
+        "dollar_rates",
+        lambda w: Q(scope=DOLLAR_RATE_UNREAD, updated_at__lte=w.now - UNREAD_FOR),
+    ),
+    Check(
         "official_schedule_incidents",
         "official_schedules",
         lambda _: Q(status="open") & (Q(resource__isnull=True) | Q(resource__state="active")),
@@ -945,6 +953,7 @@ _PLATFORM_SCOPES: frozenset[Scope] = frozenset(
         "market_acquisitions",
         "market_account",
         "market_prices",
+        "dollar_rates",
     )
 )
 

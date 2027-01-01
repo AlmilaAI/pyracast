@@ -5165,6 +5165,14 @@ export interface components {
                 | null;
             /** Format: date */
             scheme_ends_on?: string | null;
+            /** Format: double */
+            support_price?: number | null;
+            support_price_unit?:
+                | (
+                      | components["schemas"]["SupportPriceUnitEnum"]
+                      | components["schemas"]["NullEnum"]
+                  )
+                | null;
             /** Format: date */
             purchase_start?: string | null;
             grid_level?:
@@ -5199,6 +5207,14 @@ export interface components {
                 | null;
             /** Format: date */
             scheme_ends_on: string | null;
+            /** Format: double */
+            support_price: number | null;
+            support_price_unit:
+                | (
+                      | components["schemas"]["SupportPriceUnitEnum"]
+                      | components["schemas"]["NullEnum"]
+                  )
+                | null;
             /** Format: date */
             purchase_start: string | null;
             grid_level:
@@ -6029,6 +6045,12 @@ export interface components {
         SupportEditingInput: {
             editing: boolean;
         };
+        /**
+         * @description * `us_cent_kwh` - US cents/kWh
+         *     * `tl_mwh` - TL/MWh
+         * @enum {string}
+         */
+        SupportPriceUnitEnum: "us_cent_kwh" | "tl_mwh";
         TenantInput: {
             name: string;
         };

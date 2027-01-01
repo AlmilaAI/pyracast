@@ -511,6 +511,14 @@ msgstr "Kayıtlı bir tahmin e-postası alıcısı geçerli bir adres değil."
 msgid "A sentence of your own"
 msgstr "Kendi cümleniz"
 
+msgid ""
+"A solar plant on the YEKDEM list that ran by 30 June 2021 is paid 13.3 US "
+"cents/kWh, before domestic parts (Law 5346, Schedule I)."
+msgstr ""
+"YEKDEM listesindeki, 30 Haziran 2021'e kadar devreye giren güneş santraline "
+"13,3 ABD cent/kWh ödenir; yerli katkı hariç (5346 sayılı Kanun, I sayılı "
+"Cetvel)."
+
 msgid "A value cannot run past midnight in plant time."
 msgstr "Bir değer santral saatine göre gece yarısını aşamaz."
 
@@ -1205,6 +1213,9 @@ msgstr "Bilgi"
 msgctxt "email recipient"
 msgid "Cc"
 msgstr "Bilgi"
+
+msgid "Central bank, US dollar buying rate"
+msgstr "Merkez Bankası dolar alış kuru"
 
 msgid "Change designation"
 msgstr "Türü değiştir"
@@ -2057,6 +2068,9 @@ msgstr "Etkilenen açık seri"
 msgid "Distinct reviewed series"
 msgstr "İncelenen seri"
 
+msgid "Dollar rates not read"
+msgstr "Dolar kuru okunamadı"
+
 #, python-format
 msgid "Done: %(count)s"
 msgstr "Tamamlananlar: %(count)s"
@@ -2496,6 +2510,9 @@ msgstr ""
 "Her satıra bir kuruluş kimliği, bir UEVÇB kimliği ve bir UEVÇB EIC kodu "
 "girin."
 
+msgid "Enter support price"
+msgstr "Destek fiyatını gir"
+
 msgid "Enter the altitude in metres."
 msgstr "Rakımı metre olarak girin."
 
@@ -2760,6 +2777,15 @@ msgstr ""
 
 msgid "Fixed"
 msgstr "Sabit"
+
+msgid ""
+"For a day the central bank's dollar rate could not be read. It is tried "
+"again every hour; until then there is no TL price for plants that are paid "
+"in dollars. The server log names the reason."
+msgstr ""
+"Merkez Bankası dolar kuru bir gündür okunamadı. Her saat yeniden denenir; o "
+"zamana kadar dolarla ödenen santrallerin TL fiyatı yoktur. Nedeni sunucu "
+"günlüğünde yazar."
 
 msgid ""
 "For each additional unit, enter its organization ID, UEVÇB ID and EIC on one"
@@ -3575,6 +3601,9 @@ msgstr "Enlem"
 
 msgid "Latitude (°)"
 msgstr "Enlem (°)"
+
+msgid "Law 5346, Schedule I"
+msgstr "5346 sayılı Kanun, I sayılı Cetvel"
 
 msgid "Layout"
 msgstr "Düzen"
@@ -4463,6 +4492,9 @@ msgstr ""
 "Silinmedi: bu e-posta artık taslak değil. Gidiş: %(time)s. Buradan "
 "durdurabilirsiniz."
 
+msgid "Not entered"
+msgstr "Girilmedi"
+
 msgid ""
 "Not every plant needs one. Without it nothing ends and nobody is told "
 "anything."
@@ -4880,6 +4912,9 @@ msgstr "Durdurulmuş resmî birimlerdeki açık olaylar"
 
 msgid "Open loss confirmed as ongoing"
 msgstr "Açık kaybın sürdüğü onaylandı"
+
+msgid "Open market rates"
+msgstr "Piyasa oranlarını aç"
 
 msgid "Open next"
 msgstr "Sıradakini aç"
@@ -6280,6 +6315,9 @@ msgstr "Kaydet"
 msgid "Save 1 to 2,000 values at a time."
 msgstr "Tek seferde 1 ile 2.000 arasında değer kaydedin."
 
+msgid "Save 13.3 US cents/kWh"
+msgstr "13,3 ABD cent/kWh olarak kaydet"
+
 msgid "Save call limits"
 msgstr "İstek sınırlarını kaydet"
 
@@ -6304,6 +6342,9 @@ msgstr "Açılış bakiyesini kaydet"
 
 msgid "Save recipients"
 msgstr "Alıcıları kaydet"
+
+msgid "Save support price"
+msgstr "Destek fiyatını kaydet"
 
 msgid "Save the answer"
 msgstr "Yanıtı kaydet"
@@ -6850,6 +6891,12 @@ msgstr "Yerini yenisi aldı"
 
 msgid "Support"
 msgstr "Destek"
+
+msgid "Support price"
+msgstr "Destek fiyatı"
+
+msgid "Support price saved."
+msgstr "Destek fiyatı kaydedildi."
 
 msgid "Support visit"
 msgstr "Destek ziyareti"
@@ -7598,6 +7645,9 @@ msgstr ""
 "Hepsi bugünkü yöntemle yeniden hesaplanır, eski tahminler kalıcı olarak "
 "silinir. Ekranlar dolu kalır, e-posta gitmez. Yaklaşık %(duration)s sürer; "
 "sabah 08:30 ile 10:00 arasında ara verir. Sonuç burada görünür."
+
+msgid "The price in the plant's contract, domestic parts included."
+msgstr "Sözleşmedeki destek fiyatı; yerli katkı dahil."
 
 #, python-format
 msgid "The price is between %(lowest)s and %(highest)s."
@@ -8441,6 +8491,9 @@ msgstr "Geri al"
 msgid "Unexpected fields in request."
 msgstr "İstekte beklenmeyen alanlar var."
 
+msgid "Unit"
+msgstr "Birim"
+
 msgid "Unit absent from catalogue"
 msgstr "Ünite katalogda yok"
 
@@ -8904,6 +8957,9 @@ msgstr "Ne zaman söylediler?"
 
 msgid "When should it leave?"
 msgstr "Ne zaman gitsin?"
+
+msgid "Where did you read it?"
+msgstr "Nereden okudunuz?"
 
 msgid "Which addresses?"
 msgstr "Hangi adresler?"

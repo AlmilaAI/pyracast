@@ -1,6 +1,7 @@
 from collections.abc import Callable
 from dataclasses import dataclass, replace
 from datetime import date, datetime
+from decimal import Decimal
 from typing import TYPE_CHECKING, Any, cast
 
 from django import forms
@@ -104,11 +105,15 @@ from pyracast.plants.models import (
     RegimeEvidenceKind,
     SchemeKind,
     SellerKind,
+    SupportPriceUnit,
     ValueSource,
 )
+from pyracast.plants.parameters import declaration
 from pyracast.plants.regime import (
+    FIXED_PRICE_SCHEMES,
     RegimeRow,
     correct_unlicensed_grid_level,
+    enter_support_price,
     plant_regime,
     record_regime_evidence,
     regime_warnings,
@@ -127,6 +132,7 @@ from pyracast.platform_admin.forms import (
     PlantResetForm,
     RegimeEvidenceForm,
     ReviewDecisionForm,
+    SupportPriceForm,
     UnlicensedGridLevelForm,
     add_refusal,
     form_data,
@@ -172,6 +178,11 @@ type Action = Callable[[HttpRequest, PlantPage], Notice | None]
 SETUP_REFUSED = gettext_lazy(
     "The setup could not be applied. Check the values or reload if the plant or account changed."
 )
+# Law 5346, Schedule I, without domestic parts, in US cents per kWh: what solar plants in operation
+# by 30 June 2021 (Decree 2949) are paid on the YEKDEM list. Only a person's act stores it.
+LAW_PRICE = Decimal("13.3")
+LAW_PRICE_LAST_START = date(2021, 6, 30)
+LAW_PRICE_SOURCE = gettext_lazy("Law 5346, Schedule I")
 RELOAD_PLANT = "reload_plant"
 DECLARATION_CHANGED_CODE = "declaration_changed"
 CHECKED_DOCUMENT = "checked_document"
@@ -207,6 +218,7 @@ class PlantPage:
     facts_form: ForecastDetailsForm | None
     regime_evidence_form: RegimeEvidenceForm
     grid_level_form: UnlicensedGridLevelForm
+    support_price_form: SupportPriceForm
     delivery_form: DeliveryEndForm
     reset_form: PlantResetForm | None
 
@@ -288,6 +300,7 @@ def _page(request: HttpRequest, region_id: int, action: str | None) -> PlantPage
         *PRODUCTION_ACTIONS,
         "record_regime_evidence",
         "correct_unlicensed_grid_level",
+        "enter_support_price",
         "turn_off_tonight",
         "reset_test_data",
     ) and not (saves_facts and facts_form is not None)
@@ -336,6 +349,10 @@ def _page(request: HttpRequest, region_id: int, action: str | None) -> PlantPage
         grid_level_form=UnlicensedGridLevelForm(
             data if action == "correct_unlicensed_grid_level" else None,
             prefix="grid_level",
+        ),
+        support_price_form=SupportPriceForm(
+            data if action == "enter_support_price" else None,
+            prefix="support",
         ),
         delivery_form=DeliveryEndForm(
             data if action == "turn_off_tonight" else None, prefix="delivery"
@@ -887,6 +904,32 @@ def save_unlicensed_grid_level(request: HttpRequest, page: PlantPage) -> Notice 
     return messages.INFO, _("Nothing changed.")
 
 
+def save_support_price(request: HttpRequest, page: PlantPage) -> Notice | None:
+    form = page.support_price_form
+    if page.plant is None:
+        unknown(request, page)
+        return None
+    if not form.is_valid():
+        return None
+    values = form.cleaned_data
+    try:
+        changed = enter_support_price(
+            Platform(_actor(request)),
+            page.plant.pk,
+            expected_revision=values["expected_revision"],
+            first_day=values["first_day"],
+            price=values["support_price"],
+            unit=values["support_price_unit"],
+            reference=values["reference"],
+        )
+    except ValidationError as refusal:
+        add_refusal(form, refusal)
+        return None
+    if changed:
+        return messages.SUCCESS, _("Support price saved.")
+    return messages.INFO, _("Nothing changed.")
+
+
 def end_delivery(request: HttpRequest, page: PlantPage) -> Notice | None:
     form = page.delivery_form
 
@@ -938,6 +981,7 @@ ACTIONS: dict[str, Action] = {
     "save_forecast_details": save_forecast_details,
     "record_regime_evidence": save_regime_evidence,
     "correct_unlicensed_grid_level": save_unlicensed_grid_level,
+    "enter_support_price": save_support_price,
     "turn_off_tonight": end_delivery,
     "turn_on_again": resume_delivery,
     "reset_test_data": reset_test_data,
@@ -979,6 +1023,8 @@ def _console_regime_row(
         "scheme": row.scheme,
         "scheme_label": str(SchemeKind(row.scheme).label) if row.scheme else None,
         "scheme_ends_on": row.scheme_ends_on,
+        "has_support_price": row.scheme in FIXED_PRICE_SCHEMES,
+        "support_price": None if row.support_price is None else _price_label(row),
         "purchase_start": row.purchase_start,
         "purchase_phase_label": phase_label,
         "grid_level": row.grid_level,
@@ -999,6 +1045,43 @@ def _console_regime_row(
             if row.licence_kind == LicenceKind.UNLICENSED
             else None
         ),
+    }
+
+
+def _price_label(row: RegimeRow) -> str:
+    amount = number_format(cast(Decimal, row.support_price).normalize(), force_grouping=True)
+    return f"{amount} {SupportPriceUnit(cast(str, row.support_price_unit)).label}"
+
+
+def _support_price_entry(
+    page: PlantPage, revision: int, rows: tuple[RegimeRow, ...], current: RegimeRow | None
+) -> dict[str, Any]:
+    supported = [row for row in rows if row.scheme in FIXED_PRICE_SCHEMES]
+    if page.plant is None or not supported:
+        return {}
+    row = current if current in supported else supported[-1]
+    form = page.support_price_form
+    form.initial.update(
+        expected_revision=revision,
+        first_day=row.first_day,
+        support_price=None if row.support_price is None else f"{row.support_price.normalize():f}",
+        support_price_unit=row.support_price_unit,
+    )
+    started = cast(PlantSubmission | PlantConfiguration, declaration(page.plant)).production_start
+    listed = row.scheme == SchemeKind.YEKDEM and started <= LAW_PRICE_LAST_START
+    offer = SupportPriceForm(
+        prefix="support",
+        auto_id="id_support_offer_%s",
+        initial={
+            **form.initial,
+            "support_price": LAW_PRICE,
+            "support_price_unit": SupportPriceUnit.US_CENT_KWH,
+            "reference": LAW_PRICE_SOURCE,
+        },
+    )
+    return {
+        "enters_support_price": True,
+        "law_price_offer": offer if listed and row.support_price is None else None,
     }
 
 
@@ -1272,6 +1355,7 @@ def _render(request: HttpRequest, site: PlatformAdminSite, page: PlantPage) -> T
         or page.epias_propose_form.errors
         or page.regime_evidence_form.errors
         or page.grid_level_form.errors
+        or page.support_price_form.errors
     )
     return TemplateResponse(
         request,
@@ -1329,6 +1413,7 @@ def _render(request: HttpRequest, site: PlatformAdminSite, page: PlantPage) -> T
             "plant": primary_plant,
             "approves_here": approves_here,
             **_regime_panel(primary_plant, regime_revision, regime_rows, current_regime, today),
+            **_support_price_entry(page, regime_revision, regime_rows, current_regime),
             **(
                 _approval_card(
                     page,
@@ -1343,6 +1428,7 @@ def _render(request: HttpRequest, site: PlatformAdminSite, page: PlantPage) -> T
             ),
             "regime_evidence_form": page.regime_evidence_form,
             "grid_level_form": page.grid_level_form,
+            "support_price_form": page.support_price_form,
             "delivery": _delivery(page, now)
             if approved or page.region.delivery_ends_at is not None
             else None,
@@ -1435,6 +1521,7 @@ def plant(request: HttpRequest, region_id: int, *, site: PlatformAdminSite) -> H
                 else page.facts_form,
                 regime_evidence_form=submitted.regime_evidence_form,
                 grid_level_form=submitted.grid_level_form,
+                support_price_form=submitted.support_price_form,
                 delivery_form=submitted.delivery_form,
                 reset_form=submitted.reset_form,
             )

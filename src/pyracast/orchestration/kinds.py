@@ -9,6 +9,7 @@ from dramatiq import Actor, Broker
 from pyracast.background.actor import job_actor
 from pyracast.background.deadlines import DISPATCH_RESERVATION
 from pyracast.background.lease import claimable
+from pyracast.market_rules.dollar_rates import deliver_dollar_rates
 from pyracast.metering.acquisition import deliver_meter_period
 from pyracast.metering.market_directory import deliver_market_directory
 from pyracast.metering.market_prices import deliver_market_price
@@ -204,6 +205,7 @@ COUNTRY_RUN = JobKind(
     partial(deliver_country_run, pause=country_run_pause),
     priority=95,
 )
+DOLLAR_RATES = JobKind("read_dollar_rates", BACKGROUND_QUEUE, deliver_dollar_rates, priority=90)
 STOP_JUDGEMENT = JobKind("judge_stops", "outages", deliver_stop_judgement, priority=55)
 OUTREACH_MAIL = JobKind("send_outreach_mail", "outreach", deliver_outreach_mail, priority=90)
 KINDS = (
@@ -222,6 +224,7 @@ KINDS = (
     STOP_JUDGEMENT,
     CENTRE_RUN,
     COUNTRY_RUN,
+    DOLLAR_RATES,
     OUTREACH_MAIL,
 )
 QUEUES = tuple(dict.fromkeys(kind.queue for kind in KINDS))

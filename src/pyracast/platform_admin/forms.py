@@ -15,7 +15,7 @@ from pyracast.errors import DomainError, ErrorCode
 from pyracast.method_forecasts.weather_history_operations import HISTORY_MAX_MONTHLY_CALLS
 from pyracast.notifications.models import MAX_RECIPIENT_LIMIT
 from pyracast.plants.approval import ReviewSnapshot
-from pyracast.plants.models import GridLevel, RegimeEvidenceKind
+from pyracast.plants.models import GridLevel, RegimeEvidenceKind, SupportPriceUnit
 from pyracast.regions.models import NAME_MAX_LENGTH, RegionStatus
 
 if TYPE_CHECKING:
@@ -269,7 +269,11 @@ class ReviewDecisionForm(forms.Form):
 class CheckedDocumentForm(forms.Form):
     kind = forms.ChoiceField(
         label=gettext_lazy("Evidence type"),
-        choices=RegimeEvidenceKind.choices,
+        choices=[
+            (kind.value, kind.label)
+            for kind in RegimeEvidenceKind
+            if kind is not RegimeEvidenceKind.SUPPORT_PRICE
+        ],
     )
     reference = forms.CharField(
         max_length=120,
@@ -322,4 +326,26 @@ class UnlicensedGridLevelForm(forms.Form):
     grid_level = forms.ChoiceField(
         label=gettext_lazy("Grid level"),
         choices=GridLevel.choices,
+    )
+
+
+class SupportPriceForm(forms.Form):
+    expected_revision = forms.IntegerField(min_value=1, widget=forms.HiddenInput)
+    first_day = forms.DateField(
+        label=gettext_lazy("Applies from"),
+        widget=forms.DateInput(format="%Y-%m-%d", attrs={"type": "date"}),
+    )
+    support_price = forms.DecimalField(
+        label=gettext_lazy("Support price"),
+        help_text=gettext_lazy("The price in the plant's contract, domestic parts included."),
+        max_digits=12,
+        decimal_places=6,
+        widget=forms.NumberInput(attrs={"step": "any", "autocomplete": "off"}),
+    )
+    support_price_unit = forms.ChoiceField(
+        label=gettext_lazy("Unit"), choices=SupportPriceUnit.choices
+    )
+    reference = forms.CharField(
+        max_length=120,
+        label=gettext_lazy("Where did you read it?"),
     )

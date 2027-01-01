@@ -20078,6 +20078,26 @@
                         "format": "date",
                         "nullable": true
                     },
+                    "support_price": {
+                        "type": "number",
+                        "format": "double",
+                        "maximum": 1000000,
+                        "minimum": -1000000,
+                        "exclusiveMaximum": true,
+                        "exclusiveMinimum": true,
+                        "nullable": true
+                    },
+                    "support_price_unit": {
+                        "nullable": true,
+                        "oneOf": [
+                            {
+                                "$ref": "#/components/schemas/SupportPriceUnitEnum"
+                            },
+                            {
+                                "$ref": "#/components/schemas/NullEnum"
+                            }
+                        ]
+                    },
                     "purchase_start": {
                         "type": "string",
                         "format": "date",
@@ -20165,6 +20185,22 @@
                         "format": "date",
                         "nullable": true
                     },
+                    "support_price": {
+                        "type": "number",
+                        "format": "double",
+                        "nullable": true
+                    },
+                    "support_price_unit": {
+                        "nullable": true,
+                        "oneOf": [
+                            {
+                                "$ref": "#/components/schemas/SupportPriceUnitEnum"
+                            },
+                            {
+                                "$ref": "#/components/schemas/NullEnum"
+                            }
+                        ]
+                    },
                     "purchase_start": {
                         "type": "string",
                         "format": "date",
@@ -20215,6 +20251,8 @@
                     "seller",
                     "seller_other",
                     "state",
+                    "support_price",
+                    "support_price_unit",
                     "warnings"
                 ]
             },
@@ -22384,6 +22422,11 @@
                     }
                 },
                 "required": ["editing"]
+            },
+            "SupportPriceUnitEnum": {
+                "enum": ["us_cent_kwh", "tl_mwh"],
+                "type": "string",
+                "description": "* `us_cent_kwh` - US cents/kWh\n* `tl_mwh` - TL/MWh"
             },
             "TenantInput": {
                 "type": "object",
