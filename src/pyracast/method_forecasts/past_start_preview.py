@@ -7,7 +7,11 @@ from zoneinfo import ZoneInfo
 
 from django.db.models import Min
 
-from pyracast.hosted_weather.plan import SINGLE_RUNS_FROM
+from pyracast.hosted_weather.plan import (
+    COPIED_RUNS_FROM,
+    SINGLE_RUNS_FROM,
+    TWO_DAYS_LEAD_FROM,
+)
 from pyracast.metering.collection_models import EpiasSourceKind, MeterSubscription
 from pyracast.plants.capacity import history_start
 from pyracast.plants.issued_forecasts import days_shown_live
@@ -21,12 +25,14 @@ from pyracast.plants.models import (
 )
 from pyracast.plants.past_start import (
     PRODUCTION_DAYS_NEEDED,
+    first_day_with_weather,
     first_past_day,
     learning_start,
     recorded_first_day,
 )
 from pyracast.plants.production import plant_today
 from pyracast.regions.models import RegionStatus
+from pyracast.weather_centres.country import COUNTRY_SOURCES
 from pyracast.weather_centres.models import CentreRun
 from pyracast.weather_centres.runs import CENTRE_SOURCES, HOSTED_SOURCES, Source
 
@@ -131,7 +137,13 @@ def first_days_with_data() -> Mapping[Source, date | None]:
         .annotate(first=Min("day"))
         .values_list("source", "first")
     )
-    return {
-        source: SINGLE_RUNS_FROM.date() if source in HOSTED_SOURCES else held.get(source)
-        for source in (*CENTRE_SOURCES, *HOSTED_SOURCES)
+    named = first_day_with_weather() >= SINGLE_RUNS_FROM.date()
+    hosted = {
+        source: SINGLE_RUNS_FROM.date()
+        if named
+        else COPIED_RUNS_FROM.date()
+        if source in COUNTRY_SOURCES
+        else TWO_DAYS_LEAD_FROM
+        for source in HOSTED_SOURCES
     }
+    return {source: held.get(source) for source in CENTRE_SOURCES} | hosted

@@ -12,6 +12,7 @@ from django.db.models import (
     Case,
     Exists,
     F,
+    Func,
     JSONField,
     Max,
     Min,
@@ -112,6 +113,13 @@ class PastRounds:
         if self.estimate is None:
             return next(rounds_before(self.reserves, closes), None)
         return self.estimate if self.estimate.slot_at < closes else None
+
+    @property
+    def has_look(self) -> bool:
+        return getattr(self.estimate, "intraday_at", None) is not None
+
+    def intraday(self) -> PastRounds:
+        return self if self.has_look else self.told()
 
     def told(self) -> PastRounds:
         """Without what no customer could open that day."""
@@ -582,6 +590,8 @@ def issue_options(
         )
     )
     if any(day < today for day in target_dates):
+        if include_retrospective:
+            annotations["intraday_at"] = KeyTransform("at", KeyTransform("intraday", "diagnostics"))
         annotations["may_count_losses"] = Q(stages__whole_plant__isnull=False) | Q(
             inputs__incident_revision_ids__0__isnull=False
         )
@@ -791,25 +801,29 @@ def recorded_version_inputs(
 
 
 def comparison_issues_by_id(
-    plant_id: int, ids: Collection[int], *, with_overlay_fields: bool = False
+    plant_id: int,
+    ids: Collection[int],
+    *,
+    with_overlay_fields: bool = False,
+    with_intraday: bool = False,
 ) -> dict[int, MethodIssue]:
     if not ids:
         return {}
     qs = MethodIssue.objects.customer_visible().filter(plant_id=plant_id)
+    fields: tuple[str, ...] = _COMPARISON_FIGURE_FIELDS
     if with_overlay_fields:
-        return cast(
-            dict[int, MethodIssue],
-            qs.select_related("configuration", "capacity")
-            .annotate(**overlay_annotations())
-            .only(
-                *_COMPARISON_FIGURE_FIELDS,
-                "steps",
-                "configuration",
-                "capacity",
-            )
-            .in_bulk(ids),
-        )
-    return qs.only(*_COMPARISON_FIGURE_FIELDS).in_bulk(ids)
+        qs = qs.select_related("configuration", "capacity").annotate(**overlay_annotations())
+        fields = (*fields, "steps", "configuration", "capacity")
+    qs = qs.only(*fields)
+    if with_intraday:
+        return qs.in_bulk(ids)
+    closing = Func(
+        "diagnostics", template="(%(expressions)s - 'intraday')", output_field=JSONField()
+    )
+    rows = qs.defer("diagnostics").annotate(closing=closing).in_bulk(ids)
+    for row in rows.values():
+        row.diagnostics = row.closing
+    return cast(dict[int, MethodIssue], rows)
 
 
 @dataclass(frozen=True, slots=True)

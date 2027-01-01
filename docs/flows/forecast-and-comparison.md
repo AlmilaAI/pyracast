@@ -12,9 +12,10 @@
    `src/pyracast/plants/standing_forecast.py` holds the gates: `plan` (D−1 15:30, the
    default), `sale` (D−1 12:30) and `intraday` (one hour before each hour). The last live
    round visible strictly before it stands, with outages and dated capacity as recorded
-   now. Without one a day holds its [estimate](retrospective-values.md), never in
-   `intraday`. [Sales reports](forecast-issuance.md) share the gate. Comparison offers the
-   others on filed days where they differ, `intraday` beside the KGÜP forecast.
+   now. A [past estimate](retrospective-values.md) with an intraday round also offers
+   GİP on filed days. Its closing forecast stands until the 06:35 round qualifies, from
+   08:00 Istanbul. Quarters share their hour's gate. [Sales reports](forecast-issuance.md)
+   share the clock. Comparison pairs GİP with the KGÜP forecast.
 3. **Outages** — apply full stops and replay compatible losses on the latest coherent
    committed refresh. Withhold uncertain intervals. Zero export limits zero daylight
    quarters. `src/pyracast/method_forecasts/other_figure.py` offers at most one

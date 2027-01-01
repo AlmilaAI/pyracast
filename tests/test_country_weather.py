@@ -40,6 +40,7 @@ from pyracast.weather_centres.archive import (
 )
 from pyracast.weather_centres.country_runs import (
     COPY_AFTER,
+    COUNTS_AS_MISSING_AFTER,
     FIRST_RETRY,
     LONGEST_RETRY,
     OLDER_WEATHER_UNREAD,
@@ -47,7 +48,9 @@ from pyracast.weather_centres.country_runs import (
     dispatch_country_run,
     held_items,
     held_steps,
+    lost_items,
     older_runs,
+    refuse_copied,
     wanted_runs,
 )
 from pyracast.weather_centres.models import CentreRun, CentreRunState, CountryRun, WeatherNextBox
@@ -314,6 +317,24 @@ def test_runs_are_filled_one_after_the_other_newest_first(
     assert (row.downloaded_bytes, row.next_ask_at) == (95_000_000, None)
     assert row.sha256 == digest(bytes(row.content or b""))
     assert _sent() == [second]
+
+
+@pytest.mark.django_db(transaction=True)
+def test_with_the_whole_archive_the_copy_goes_back_to_what_1_january_2026_reads(
+    centre: Centre, at: Callable[[datetime], None], settings: LazySettings
+) -> None:
+    settings.PYRACAST_WEATHERNEXT_PAST = "all"
+    wanted = wanted_runs(NOW)
+    assert wanted[-1] == Run(Source.AIFS, datetime(2025, 12, 30, tzinfo=UTC))
+    keep_the_whole_copy(NOW)
+    last = wanted[-3:]
+    for run in last:
+        CountryRun.objects.filter(source=run.source, starts_at=run.starts_at).delete()
+    for run in last:
+        assert _sent() == [run]
+        _deliver(run.job)
+    assert _sent() == []
+    assert older_runs(NOW).held == len(wanted)
 
 
 @pytest.mark.django_db(transaction=True)
@@ -600,6 +621,67 @@ def test_one_bad_run_among_good_ones_does_not_alarm(
 
 
 @pytest.mark.django_db(transaction=True)
+def test_a_run_that_fails_time_and_again_counts_as_missing_is_said_once_and_alarms(
+    centre: Centre,
+    at: Callable[[datetime], None],
+    monkeypatch: pytest.MonkeyPatch,
+    pyracast_logs: pytest.LogCaptureFixture,
+) -> None:
+    bad = wanted_runs(NOW)[0]
+    item = _item(Model.ECMWF_IFS025, bad.starts_at)
+    monkeypatch.setattr(country_runs, "archived_runs", lambda _now: [])
+    monkeypatch.setattr(country_runs, "rest_of_the_archive", lambda _now: [])
+
+    def read(run: Run, *asked: Any, **limits: Any) -> ReadRun:
+        if run == bad:
+            raise OpenMeteoError("provider_run_not_ready", retryable=True)
+        return centre(run, *asked, **limits)
+
+    monkeypatch.setattr(country_runs, "read_apart", read)
+    row = CountryRun.objects.filter(source=bad.source, starts_at=bad.starts_at)
+    now = NOW
+    tries: list[datetime] = []
+    while len(tries) < COUNTS_AS_MISSING_AFTER + 1:
+        assert lost_items(PLACE, [item]) == (
+            {item} if len(tries) == COUNTS_AS_MISSING_AFTER else set()
+        )
+        if _reads_next(at, now) == bad:
+            tries.append(now)
+        due = row.get().next_ask_at
+        assert due
+        now = due if row.get().failures > 1 else now + MINUTE
+    # Within a day, and then once in a while, as it may come yet.
+    assert tries[COUNTS_AS_MISSING_AFTER - 1] - tries[0] < DAY
+    assert pyracast_logs.text.count("country_run_counts_as_missing") == 1
+    # Others of its source are kept after it and leave its alarm.
+    assert _reads_next(at, now - MINUTE) != bad
+    assert alarm_count(OLDER_WEATHER_UNREAD, now + 3 * DAY) == 1
+
+    monkeypatch.setattr(country_runs, "read_apart", centre)
+    due = row.get().next_ask_at
+    assert due
+    # Those that became due since go first.
+    while _reads_next(at, due) != bad:
+        pass
+    assert not lost_items(PLACE, [item])
+    assert alarm_count(OLDER_WEATHER_UNREAD, due + 30 * DAY) == 0
+
+    # What was kept cannot be used: it is missing again, and that is said and alarms again.
+    refuse_copied(item)
+    assert row.get().failures > COUNTS_AS_MISSING_AFTER
+    assert lost_items(PLACE, [item]) == {item}
+    assert pyracast_logs.text.count("country_run_counts_as_missing") == 2
+    assert alarm_count(OLDER_WEATHER_UNREAD, due + 3 * DAY) == 1
+
+
+@pytest.mark.django_db
+def test_of_a_place_outside_the_country_the_copy_lacks_every_run() -> None:
+    items = [_item(Model.ECMWF_IFS025, JUNE)]
+    assert lost_items(Point(42.02, 35.15), items) == set(items)
+    assert not lost_items(Point(42, 35.15), items)
+
+
+@pytest.mark.django_db(transaction=True)
 def test_the_last_run_that_the_archive_lacks_alarms_as_long_as_it_is_wanted(
     centre: Centre, at: Callable[[datetime], None], monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -624,6 +706,8 @@ def test_the_last_run_that_the_archive_lacks_alarms_as_long_as_it_is_wanted(
     assert alarm_count(OLDER_WEATHER_UNREAD, datetime(2027, 4, 3, 12, tzinfo=UTC)) == 1
     assert alarm_count(OLDER_WEATHER_UNREAD, datetime(2027, 4, 4, 12, tzinfo=UTC)) == 0
     # Another worker kept it while the message was on its way.
+    near = weathernext_runs(now.date())[0]
+    CountryRun.objects.create(source=near.source, starts_at=near.starts_at, next_ask_at=now)
     _hold(last)
     _deliver(last.job)
     assert alarm_count(OLDER_WEATHER_UNREAD, now + 3 * DAY) == 0
@@ -1035,3 +1119,47 @@ def test_settings_say_how_much_of_the_copy_is_there(
     settings.PYRACAST_WEATHERNEXT_PAST = "all"
     page = client.get("/admin/settings/").content.decode()
     assert "Past days: 0 renewed · 0 waiting · 0 failed" in page
+
+
+@pytest.mark.django_db(transaction=True)
+def test_near_hours_follow_the_country_copy_and_retry_independently(
+    centre: Centre,
+    at: Callable[[datetime], None],
+    settings: LazySettings,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from pyracast.weather_centres.models import WeatherNextRenewal
+    from pyracast.weather_centres.reading.content import RenewalSlice
+
+    settings.PYRACAST_WEATHERNEXT_PAST = "all"
+    now = NOW + HOUR
+    at(now)
+    keep_the_whole_copy(now)
+    _hold(*missing_archived_runs(now), *rest_of_the_archive(now))
+    actor = MagicMock()
+    assert dispatch_country_run(actor, now=now, pause=lambda *_: timedelta()) == 1
+    job = actor.send.call_args.args[0]
+    run = Run.of_job(abs(job))
+    assert run.starts_at == (now - 2 * DAY).replace(hour=18)
+    assert not _sent(now)
+    day = run.day - DAY
+    content = np.zeros(BOX_SHAPE, "<f4").tobytes()
+
+    def read(*args: Any, **kw: Any) -> ReadRun:
+        assert kw["day"] == day
+        return replace(_answer(run), renewal=RenewalSlice(("v",) * 24, content))
+
+    monkeypatch.setattr(country_runs, "read_apart", read)
+    _deliver(job)
+    _deliver(job)
+    stored = WeatherNextRenewal.objects.get(day=day)
+    assert bytes(stored.content) == content
+    assert not CountryRun.objects.filter(starts_at=run.starts_at, source=run.source).exists()
+    assert dispatch_country_run(actor, now=now, pause=lambda *_: timedelta()) == 1
+    later = actor.send.call_args.args[0]
+    assert later != job
+    monkeypatch.setattr(country_runs, "read_apart", lambda *a, **kw: _answer(run))
+    _deliver(later)
+    assert CountryRun.objects.get(source=run.source).failures == 1
+    monkeypatch.setattr(country_runs, "_near_runs", lambda _: [run, Run.of_job(abs(later))])
+    assert dispatch_country_run(actor, now=now, pause=lambda *_: timedelta()) == 0

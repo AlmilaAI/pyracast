@@ -393,6 +393,9 @@ class WeatherPointSpend(WeatherPoint):
     extension_monthly_blocked_month = models.DateField(null=True)
     extension_repair_limit_month = models.DateField(null=True)
     extension_complete_at = models.DateTimeField(null=True)
+    # The same where that was written by a release that asks for all that the days since 1 January
+    # 2026 read; an earlier one leaves this as it was.
+    extension_whole_at = models.DateTimeField(null=True)
     entry_calls = models.PositiveIntegerField(default=0)
 
     class Meta(WeatherPoint.Meta):
@@ -1396,7 +1399,7 @@ class WeatherArchiveFloor(models.Model):
                 condition=models.Q(
                     mode__in=tuple(Mode),
                     model__in=tuple(Model),
-                    kind__in=("fixed_24h", "single_run"),
+                    kind__in=KINDS,
                 ),
                 name="%(class)s_product_chk",
             ),
@@ -1421,7 +1424,7 @@ class WeatherArchiveFloor(models.Model):
                     & ~models.Q(evidence_kind="")
                     & (
                         models.Q(kind="single_run", floor_utc__gte=date(2026, 4, 2))
-                        | models.Q(kind="fixed_24h", floor_utc__lte=date(2026, 4, 4))
+                        | models.Q(kind__in=tuple(LEAD_DAYS), floor_utc__lte=date(2026, 4, 4))
                     )
                 ),
                 name="%(class)s_state_chk",
@@ -1496,7 +1499,7 @@ class WeatherExtensionDay(WeatherPoint):
             *WeatherPoint.Meta.constraints,
             choices_check("status", WeatherExtensionDayStatus),
             models.CheckConstraint(
-                condition=models.Q(model__in=tuple(Model), kind__in=("fixed_24h", "single_run")),
+                condition=models.Q(model__in=tuple(Model), kind__in=KINDS),
                 name="%(class)s_product_chk",
             ),
             models.UniqueConstraint(

@@ -5,8 +5,10 @@ import logging
 import zlib
 from collections.abc import Callable, Collection
 from dataclasses import dataclass
-from datetime import UTC, datetime, time, timedelta
+from datetime import UTC, date, datetime, time, timedelta
+from math import prod
 
+from django.conf import settings
 from django.db import close_old_connections, transaction
 from django.db.models import DateTimeField, Exists, Max, Q, QuerySet, SmallIntegerField, Value
 from django.utils import timezone
@@ -18,13 +20,13 @@ from pyracast.background.failures import queue_full
 from pyracast.hosted_weather.plan import (
     NAMED_PURCHASE_CYCLES,
     NAMED_RUN_LOOKBACK,
-    SINGLE_RUNS_FROM,
     HistoryItem,
 )
 from pyracast.openmeteo.client import OpenMeteoError
 from pyracast.openmeteo.public_store.child import HeldSteps
 from pyracast.openmeteo.public_store.objects import unreadable
 from pyracast.openmeteo.series import Model, Point
+from pyracast.plants.past_start import first_day_with_weather
 from pyracast.update_clock import QUIET_BEFORE, past_days_rest
 
 from .archive import (
@@ -35,7 +37,7 @@ from .archive import (
 )
 from .collection import only_reading
 from .country import COUNTRY_ROADS, COUNTRY_SOURCES, in_country, steps_around
-from .models import CountryRun, WeatherNextBox
+from .models import CountryRun, WeatherNextBox, WeatherNextRenewal
 from .reading.child import MOST_SECONDS, ReadRun, read_apart
 from .reading.weathernext_files import BOX_SHAPE
 from .runs import (
@@ -46,6 +48,7 @@ from .runs import (
     Road,
     Run,
     Source,
+    weathernext_runs,
 )
 from .values import ValuesError, digest, unpacked
 
@@ -56,6 +59,9 @@ READ_SECONDS = 90.0
 LONGEST_READING = timedelta(seconds=MOST_SECONDS)
 FIRST_RETRY = timedelta(minutes=10)
 LONGEST_RETRY = timedelta(days=7)
+# 14 hours after the first, both archives asked each time: past days are then calculated without
+# the run, as without any other that is missing. It is still asked for, in case it comes.
+COUNTS_AS_MISSING_AFTER = 5
 OLDER_WEATHER_UNREAD = "older_weather_unread"
 # A bad run is followed by the next day's, and the store still has a run for ten days after its
 # turn.
@@ -72,7 +78,7 @@ def wanted_runs(now: datetime) -> list[Run]:
     """Those that a point opened now needs and the store will soon have lost, newest first."""
     last = (now - COPY_AFTER).astimezone(UTC).date()
     first = max(
-        SINGLE_RUNS_FROM.date(),
+        first_day_with_weather() - NAMED_RUN_LOOKBACK,
         now.astimezone(UTC).date()
         - (HISTORY_DAYS + days_beyond_a_year(now)) * DAY
         - NAMED_RUN_LOOKBACK,
@@ -93,14 +99,13 @@ def _unread(source: Source) -> dict[str, str | int]:
 
 def unread_for_days(now: datetime) -> Q:
     """The marks that have stood for days, while the source still has a run to give."""
-    due = [
-        (source, Q(starts_at__gte=runs[-1].starts_at))
-        for runs in (wanted_runs(now), archived_runs(now))
-        for source in {run.source for run in runs}
-    ]
-    rest = [run.starts_at for run in rest_of_the_archive(now)]
+    wanted = wanted_runs(now)
+    due = {source: Q(starts_at__gte=wanted[-1].starts_at) for source in {r.source for r in wanted}}
+    due[Source.WEATHERNEXT] = Q(
+        starts_at__in=[run.starts_at for run in archived_runs(now) + rest_of_the_archive(now)]
+    ) & ~Q(starts_at__in=WeatherNextBox.objects.values("starts_at"))
     alarm = Q(pk__in=[])
-    for source, starts in (*due, (Source.WEATHERNEXT, Q(starts_at__in=rest))):
+    for source, starts in due.items():
         lacking = CountryRun.objects.filter(starts, source=source, content__isnull=True)
         alarm |= Q(**_unread(source), updated_at__lte=now - _UNREAD_FOR) & Q(Exists(lacking))
     return alarm
@@ -127,31 +132,80 @@ def archive_kept(now: datetime) -> OlderRuns:
     return OlderRuns(len(wanted & held_boxes()), len(wanted))
 
 
-def _next_run(now: datetime, pause: Pause) -> Run | None:
+def ready_for_intraday(days: Collection[date], now: datetime) -> set[date]:
+    runs = {weathernext_runs(day + DAY)[0].starts_at: day for day in days}
+    kept = WeatherNextRenewal.objects.filter(
+        starts_at__in=runs, first_seen_at__lte=now
+    ).values_list("starts_at", "day")
+    missing = CountryRun.objects.filter(
+        source=Source.WEATHERNEXT, starts_at__in=runs, failures__gte=COUNTS_AS_MISSING_AFTER
+    ).values_list("starts_at", flat=True)
+    return (
+        {day for start, day in runs.items() if start < FIRST_WEATHERNEXT_FILE}
+        | {day for start, day in kept if runs[start] == day}
+        | {runs[start] for start in missing}
+    )
+
+
+def _near_runs(now: datetime) -> list[Run]:
+    # Yesterday is the last delivery day that the live collector has finished with.
+    today = now.astimezone(UTC).date()
+    return [
+        weathernext_runs(today - offset * DAY)[0]
+        for offset in range((today - FIRST_WEATHERNEXT_FILE.date()).days - 1)
+    ]
+
+
+def _next_run(now: datetime, pause: Pause) -> tuple[Run, bool] | None:
     """The run whose turn it is; none while one is on its way to a worker. WeatherNext's archive
     goes first, and ECMWF's runs use the time in which it may not be read."""
     wanted, rest = wanted_runs(now), rest_of_the_archive(now)
     columns = "source", "starts_at", "next_ask_at", "read_at"
-    since = FIRST_WEATHERNEXT_FILE
+    since = min(FIRST_WEATHERNEXT_FILE, wanted[-1].starts_at)
     never = Value(None, DateTimeField())
-    # A box counts as a run that is held.
     boxes = WeatherNextBox.objects.filter(starts_at__gte=since).annotate(
-        source=Value(int(Source.WEATHERNEXT), SmallIntegerField()),
+        source=Value(0, SmallIntegerField()),
         next_ask_at=never,
         read_at=never,
     )
+    renewals = WeatherNextRenewal.objects.annotate(
+        source=Value(-1, SmallIntegerField()), next_ask_at=never, read_at=never
+    )
     rows = CountryRun.objects.filter(starts_at__gte=since).values_list(*columns)
-    asked = {
-        Run(Source(source), starts_at): (due, read)
-        for source, starts_at, due, read in rows.union(boxes.values_list(*columns), all=True)
-    }
+    kept: set[datetime] = set()
+    held: set[datetime] = set()
+    asked: dict[Run, tuple[datetime | None, datetime | None]] = {}
+    for source, start, due, read in rows.union(
+        boxes.values_list(*columns), renewals.values_list(*columns), all=True
+    ):
+        if source > 0:
+            asked[Run(Source(source), start)] = due, read
+        elif source == 0:
+            held.add(start)
+        else:
+            kept.add(start)
     if any(due and due > now and read is None for due, read in asked.values()):
         return None
     last = max((read for _, read in asked.values() if read), default=None)
-    for runs in (archived_runs(now), rest, wanted):
-        due_runs = (r for r in runs if r not in asked or ((due := asked[r][0]) and due <= now))
-        if (run := next(due_runs, None)) and _has_its_turn(run, last, now, pause):
-            return run
+
+    def due_now(run: Run) -> bool:
+        if run not in asked:
+            return True
+        at = asked[run][0]
+        return at is not None and at <= now
+
+    archive = archived_runs(now) + rest
+    absent = {run for run in archive if run.starts_at not in held}
+    for runs in ((run for run in archive if run in absent), iter(wanted)):
+        run = next(filter(due_now, runs), None)
+        if run and _has_its_turn(run, last, now, pause):
+            return run, False
+    if settings.PYRACAST_WEATHERNEXT_PAST != "all" or _resting(Source.WEATHERNEXT, now):
+        return None
+    # Both slices share the run's retry row. Finish the older archive first.
+    for run in _near_runs(now):
+        if run not in absent and run.starts_at not in kept and due_now(run):
+            return (run, True) if _has_its_turn(run, last, now, pause) else None
     return None
 
 
@@ -184,8 +238,9 @@ def _dispatch(actor: Actor[[int], None], now: datetime, pause: Pause) -> int:
     # The one question of a cycle in which the copy is whole.
     if all(_resting(source, now) for source in (Source.IFS, Source.WEATHERNEXT)):
         return 0
-    if (run := _next_run(now, pause)) is None or queue_full(actor, logger):
+    if (choice := _next_run(now, pause)) is None or queue_full(actor, logger):
         return 0
+    run, near = choice
     CountryRun.objects.bulk_create(
         [CountryRun(source=run.source, starts_at=run.starts_at, next_ask_at=now)],
         ignore_conflicts=True,
@@ -197,7 +252,7 @@ def _dispatch(actor: Actor[[int], None], now: datetime, pause: Pause) -> int:
         .update(next_ask_at=now + DISPATCH_RESERVATION, read_at=None)
     )
     if reserved:
-        actor.send(run.job)
+        actor.send(-run.job if near else run.job)
     return reserved
 
 
@@ -210,12 +265,14 @@ def _missing(run: Run) -> QuerySet[CountryRun]:
 def deliver_country_run(job: int, *, pause: Pause) -> None:
     """Reads one run. What may go first is asked again here, as its message may have waited; a run
     put off for that has not failed. A second message for a run that failed does nothing."""
-    run = Run.of_job(job)
+    near = job < 0
+    run = Run.of_job(abs(job))
     archived = run.source == Source.WEATHERNEXT
     on_its_way = _missing(run).filter(read_at=None)
     with only_reading() as free:
         now = timezone.now()
-        if archived and WeatherNextBox.objects.filter(starts_at=run.starts_at).exists():
+        boxes = WeatherNextRenewal if near else WeatherNextBox
+        if archived and boxes.objects.filter(starts_at=run.starts_at).exists():
             _missing(run).delete()
             return
         if not on_its_way.exists():
@@ -228,7 +285,7 @@ def deliver_country_run(job: int, *, pause: Pause) -> None:
         ServiceCursor.objects.get_or_create(**_unread(run.source), defaults={"updated_at": now})
         for road in (Road.GOOGLE,) if archived else COUNTRY_ROADS:
             try:
-                answer = _read(run, road)
+                answer = _read(run, road, near=near)
             except OpenMeteoError as error:
                 logger.info(
                     "country_run_not_read source=%s run=%s road=%s reason=%s status=%s",
@@ -244,7 +301,12 @@ def deliver_country_run(job: int, *, pause: Pause) -> None:
         _ask_later(run)
 
 
-def _read(run: Run, road: Road) -> ReadRun:
+def _read(run: Run, road: Road, *, near: bool) -> ReadRun:
+    if near:
+        answer = read_apart(run, road, (), seconds=MOST_SECONDS, day=run.day - DAY)
+        if not answer.renewal or len(answer.renewal.values) != 4 * prod(BOX_SHAPE):
+            raise unreadable()
+        return answer
     if run.source != Source.WEATHERNEXT:
         return read_apart(run, road, (), seconds=READ_SECONDS)
     answer = read_apart(run, road, (), seconds=MOST_SECONDS)
@@ -258,7 +320,19 @@ def _read(run: Run, road: Road) -> ReadRun:
 @transaction.atomic
 def _keep(run: Run, road: Road, answer: ReadRun) -> None:
     # A run that is held is never replaced.
-    if run.source == Source.WEATHERNEXT:
+    if answer.renewal:
+        _, stored = WeatherNextRenewal.objects.get_or_create(
+            starts_at=run.starts_at,
+            day=run.day - DAY,
+            defaults={
+                "published_at": answer.published_at,
+                "first_seen_at": answer.first_seen_at,
+                "versions": answer.renewal.versions,
+                "content": answer.renewal.values,
+            },
+        )
+        _missing(run).delete()
+    elif run.source == Source.WEATHERNEXT:
         _, stored = WeatherNextBox.objects.get_or_create(
             starts_at=run.starts_at,
             defaults={
@@ -283,7 +357,11 @@ def _keep(run: Run, road: Road, answer: ReadRun) -> None:
         )
     if not stored:
         return
-    ServiceCursor.objects.filter(**_unread(run.source)).delete()
+    missing = CountryRun.objects.filter(
+        source=run.source, content__isnull=True, failures__gte=COUNTS_AS_MISSING_AFTER
+    )
+    if not missing.exists():
+        ServiceCursor.objects.filter(**_unread(run.source)).delete()
     logger.info(
         "country_run_kept source=%s run=%s road=%s bytes=%s",
         run.source.name,
@@ -295,9 +373,32 @@ def _keep(run: Run, road: Road, answer: ReadRun) -> None:
 
 def _ask_later(run: Run) -> None:
     for row in _missing(run):
-        wait = min(FIRST_RETRY * 4 ** min(row.failures, 6), LONGEST_RETRY)
         now = timezone.now()
-        _missing(run).update(failures=row.failures + 1, next_ask_at=now + wait, read_at=now)
+        _missing(run).update(
+            failures=row.failures + 1, next_ask_at=now + _wait(row.failures), read_at=now
+        )
+        _say_if_missing(row)
+
+
+def _wait(failures: int) -> timedelta:
+    wait: timedelta = FIRST_RETRY * 4 ** min(failures, 6)
+    return min(wait, LONGEST_RETRY)
+
+
+def _say_if_missing(failed: CountryRun) -> None:
+    """The alarm's mark stands as long as a run is missing. The log says it when one begins to be,
+    also after it was held."""
+    failures, was_held = failed.failures + 1, failed.next_ask_at is None
+    if failures < COUNTS_AS_MISSING_AFTER:
+        return
+    source = Source(failed.source)
+    ServiceCursor.objects.get_or_create(**_unread(source), defaults={"updated_at": timezone.now()})
+    if was_held or failures == COUNTS_AS_MISSING_AFTER:
+        logger.error(
+            "country_run_counts_as_missing source=%s run=%s",
+            source.name,
+            failed.starts_at.isoformat(),
+        )
 
 
 def _named(point: Point, items: Collection[HistoryItem]) -> dict[Run, HistoryItem]:
@@ -320,6 +421,19 @@ def held_items(point: Point, items: Collection[HistoryItem]) -> frozenset[Histor
         content__isnull=False, starts_at__gte=min(run.starts_at for run in named)
     ).values_list("source", "starts_at")
     return frozenset(named[run] for source, at in held if (run := Run(Source(source), at)) in named)
+
+
+def lost_items(point: Point, items: Collection[HistoryItem]) -> frozenset[HistoryItem]:
+    """Those that the country's copy will not hold: runs that it could not read, and every run of
+    a point outside the country."""
+    if not in_country(point.latitude, point.longitude):
+        return frozenset(items)
+    if not (named := _named(point, items)):
+        return frozenset()
+    lost = CountryRun.objects.filter(
+        content__isnull=True, failures__gte=COUNTS_AS_MISSING_AFTER
+    ).values_list("source", "starts_at")
+    return frozenset(named[run] for source, at in lost if (run := Run(Source(source), at)) in named)
 
 
 def held_steps(
@@ -349,8 +463,27 @@ def held_steps(
     return steps
 
 
+def refuse_copied(item: HistoryItem) -> None:
+    """No point can use what is held of the run, so it is read again like a damaged one."""
+    for row in CountryRun.objects.filter(
+        source=_SOURCES[item.model], starts_at=item.window.start, content__isnull=False
+    ).defer("content"):
+        logger.error("country_run_unusable id=%s", row.pk)
+        _give_up(row)
+
+
 def _give_up(damaged: CountryRun) -> None:
+    """Reads it again at once. What is no better then waits as after a failed reading."""
+    rest = _wait(damaged.failures - 1) if damaged.failures else timedelta()
     # Unless another reader did so and the run was read again meanwhile.
-    CountryRun.objects.filter(pk=damaged.pk, read_at=damaged.read_at, content__isnull=False).update(
-        content=None, sha256="", road="", failures=0, next_ask_at=timezone.now()
+    given_up = CountryRun.objects.filter(
+        pk=damaged.pk, read_at=damaged.read_at, content__isnull=False
+    ).update(
+        content=None,
+        sha256="",
+        road="",
+        failures=damaged.failures + 1,
+        next_ask_at=timezone.now() + rest,
     )
+    if given_up:
+        _say_if_missing(damaged)

@@ -1,6 +1,6 @@
 import logging
 from collections.abc import Iterable, Iterator
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from itertools import chain
 from zoneinfo import ZoneInfo
@@ -13,7 +13,9 @@ from psycopg.errors import LockNotAvailable
 from pyracast.background.failures import BACK_OFF, Deferrals, isolate
 from pyracast.db import violated_constraint
 from pyracast.incidents.models import IncidentRevision
+from pyracast.metering.official_schedules import OFFICIAL_PLAN_READ
 from pyracast.plants.capacity import capacity_rows, local_day
+from pyracast.plants.issue_choice import PlanDays
 from pyracast.plants.layout import forecast_rows, method_serves_rows
 from pyracast.plants.models import (
     MethodIssue,
@@ -28,6 +30,7 @@ from pyracast.plants.models import (
 from pyracast.regions.models import approved_at_current_revision
 from pyracast.regions.review import update_start
 from pyracast.update_clock import QUALIFIED_ZONES
+from pyracast.weather_centres.country_runs import ready_for_intraday
 
 from . import retrospective
 from .background_admission import CycleAdmission, QuietCheck, quiet_for_planning
@@ -231,7 +234,7 @@ def _replacement_work(
     candidates = [
         a
         for a in classify_slots(plant, facts, capacity, slots, now)
-        if a.state in (SlotState.STALE, SlotState.INVALID_EVIDENCE)
+        if a.needs_look or a.state in (SlotState.STALE, SlotState.INVALID_EVIDENCE)
     ]
     keys = Q(replacement_key__in=[a.replacement_key for a in candidates])
     found = retrospective.refusals(plant, now, keys)
@@ -259,7 +262,9 @@ def _next_work(
     for selection, stale in outdated:
         # A changed outage renews a corrected estimate too, however short its record became.
         edited = tuple(
-            item for item in stale if item.corrected_at is None or item.shown_with_other_outages
+            item
+            for item in stale
+            if not item.needs_look and (item.corrected_at is None or item.shown_with_other_outages)
         )
         if work := retrospective.edited_work(selection, edited):
             return work
@@ -268,6 +273,15 @@ def _next_work(
     for selection, stale in outdated:
         corrected = tuple(item for item in stale if item.corrected_at is not None)
         if work := retrospective.corrected_work(selection, corrected):
+            return work
+    plans = PlanDays(plant, now, OFFICIAL_PLAN_READ)
+    for selection, stale in outdated:
+        looks = [a for a in stale if a.needs_look and plans.filed(a.slot.target_date)]
+        ready = ready_for_intraday([a.slot.target_date for a in looks], now)
+        pending = tuple(
+            replace(a, state=SlotState.STALE) for a in looks if a.slot.target_date in ready
+        )
+        if work := retrospective.edited_work(selection, pending):
             return work
     return None
 

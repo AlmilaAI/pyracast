@@ -113,7 +113,7 @@ from pyracast.plants.models import (
     PlantEventAction,
 )
 from pyracast.plants.past_start import oldest_first_day
-from pyracast.plants.plan_source import OfficialPlanHour
+from pyracast.plants.plan_source import OfficialPlanHour, OfficialPlanRead
 from pyracast.regions.customer_order import region_ids, silent_by
 from pyracast.regions.models import Region
 
@@ -1325,3 +1325,8 @@ def official_schedule_hours(
             matches_meter,
         ) in hours
     ]
+
+
+OFFICIAL_PLAN_READ = OfficialPlanRead(
+    official_schedule_configured, official_schedule_hours, official_schedule_spans
+)

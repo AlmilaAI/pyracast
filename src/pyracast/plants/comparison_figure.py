@@ -140,6 +140,7 @@ def of_hours(parts: Sequence[tuple[Figure, frozenset[datetime] | None]]) -> Figu
         resolution_minutes=parts[0][0].resolution_minutes,
         has_unknown_outage=any(figure.has_unknown_outage for figure, _ in parts),
         awaiting=frozenset().union(*(figure.awaiting for figure, _ in parts)),
+        calculated_afterwards=any(figure.calculated_afterwards for figure, _ in parts),
         adjusted=any(figure.adjusted for figure, _ in parts),
     )
 

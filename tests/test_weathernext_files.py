@@ -648,3 +648,11 @@ def test_a_box_with_dark_reference_cells_is_refused_even_with_a_lit_point(
     with pytest.raises(OpenMeteoError) as caught:
         roads.read_run(RUN, Road.GOOGLE, [], seconds=60)
     assert caught.value.code == UNREADABLE
+
+
+def test_near_hours_can_be_kept_before_any_plant_asks(files: WeatherNextFiles) -> None:
+    for end in range(1, 25):
+        files.objects[f"{files._folder}/c/{end - 1}/0/0"] = files.objects[files.hour(end)]
+    content, _ = roads.read_run(RUN, Road.GOOGLE, [], seconds=60, day=RUN.day - timedelta(days=1))
+    assert content.renewal is not None
+    assert len(content.renewal.versions) == 24

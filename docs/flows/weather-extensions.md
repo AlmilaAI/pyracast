@@ -22,9 +22,15 @@ external plants and handling bad provider answers across ordinary and earlier wo
 2. **Discovery and expansion:** approval, fact corrections and periodic discovery expand
    admitted half-open intervals to UTC days and published named runs, deduplicating overlapping
    work, crediting compatible observations and leaving fixed slots immutable.
+   **Before named runs of all models** (until `FIXED_THROUGH`) an entry asks only for what is
+   learnt. With `PYRACAST_WEATHERNEXT_PAST=all` past days from 1 January 2026 also read ICON and
+   GFS at two days' lead (`fixed_48h`), which is out before the sale closes, and ECMWF's runs
+   from the [country copy](country-weather.md), all at once when it has every run that it can get;
+   no service is ever asked for those (`only_in_our_copy`). Runs that it cannot get hold nothing
+   back, nor does a place outside it wait.
 3. **Budgeting:** earlier work uses lifetime entry room after ordinary entry and point repair
    room for rechecks, always protecting ordinary entry, forward publication and fundable
-   repairs before spending shared monthly capacity.
+   repairs before spending shared monthly capacity. What the copy gives needs no room.
 
 ## Must hold
 
@@ -46,6 +52,6 @@ external plants and handling bad provider answers across ordinary and earlier wo
 1. On a migrated copy, run the ordinary rehearsal and
    `inventory_earlier_weather --username USER` (re-run with `--compare-before FILE` after
    acquisition).
-2. Named coverage starts at `SINGLE_RUNS_FROM` in `src/pyracast/hosted_weather/plan.py`; fixed
-   coverage starts unverified until audited and recorded with
+2. Named coverage starts at `SINGLE_RUNS_FROM`. Migrations record the fixed coverage that was
+   audited; more is recorded with
    `record_weather_archive_floor --username USER --model MODEL --kind fixed_24h --floor-utc YYYY-MM-DD --evidence-kind archive_audit --evidence-reference REFERENCE --expected-revision N`.

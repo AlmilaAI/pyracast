@@ -1,5 +1,6 @@
 from collections import defaultdict
 from collections.abc import Callable, Collection, Mapping
+from copy import copy
 from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
@@ -180,6 +181,11 @@ class Source:
 
     option: ForecastOption
     hours: frozenset[datetime] | None = None
+    intraday: bool = False
+
+    @property
+    def key(self) -> tuple[int, bool]:
+        return self.option.forecast_id, self.intraday
 
 
 @dataclass(frozen=True, slots=True)
@@ -195,10 +201,10 @@ class Judged:
         """The forecast of a day judged by a single one."""
         return self.sources[0].option if len(self.sources) == 1 else None
 
-    def option_of(self, hour: datetime) -> ForecastOption | None:
-        return next(
-            (row.option for row in self.sources if row.hours is None or hour in row.hours), None
-        )
+    def source_of(self, hour: datetime) -> Source | None:
+        if hour.minute:
+            hour = hour.astimezone(UTC).replace(minute=0)
+        return next((row for row in self.sources if row.hours is None or hour in row.hours), None)
 
 
 def judged_by(
@@ -214,13 +220,19 @@ def judged_by(
     hours_of: defaultdict[datetime, set[datetime]] = defaultdict(set)
     for hour in hours:
         hours_of[gate(hour)].add(hour)
-    stood: dict[int, tuple[Any, set[datetime]]] = {}
+    stood: dict[tuple[int, bool], tuple[Any, set[datetime]]] = {}
     for closes, closing in hours_of.items():
         if (row := rounds.standing(closes)) is not None:
-            stood.setdefault(row.pk, (row, set()))[1].update(closing)
+            at = getattr(row, "intraday_at", None)
+            look = at is not None and datetime.fromisoformat(at) < closes
+            stood.setdefault((row.pk, look), (row, set()))[1].update(closing)
     sources = tuple(
-        Source(option, None if len(judges) == len(hours) else frozenset(judges))
-        for row, judges in stood.values()
+        Source(
+            replace(option, slot_at=datetime.fromisoformat(row.intraday_at)) if look else option,
+            None if len(judges) == len(hours) else frozenset(judges),
+            look,
+        )
+        for (_, look), (row, judges) in stood.items()
         if (option := rounds.option(row)) is not None
     )
     return Judged(sources, damaged=bool(stood) and not sources)
@@ -271,7 +283,7 @@ def _judged_and_beside(
     hours = _hours(plant, day, production)
     if choice != "intraday":
         return judged_by(rounds, GATES[choice](day), hours), None
-    told = rounds.told() if rounds is not None else None
+    told = rounds.intraday() if rounds is not None else None
     return (
         judged_by(told, GATES["intraday"](day), hours),
         judged_by(told, GATES["plan"](day), hours),
@@ -284,10 +296,10 @@ def market_choices(
     """The market decisions whose forecasts can be told apart on these days, none where there is
     only one to show."""
     live = {
-        day: rounds.told()
+        day: rounds.intraday()
         for day in days
         if (rounds := found.rounds.get(day)) is not None
-        and any(row.issued_at < row.cutoff_at for row in rounds.live)
+        and (rounds.has_look or any(row.issued_at < row.cutoff_at for row in rounds.live))
         and plans.filed(day)
     }
     if not live:
@@ -351,6 +363,21 @@ class PastFigures(NamedTuple):
     issues: Mapping[int, MethodIssue]
 
 
+def _intraday_issue(parent: MethodIssue) -> MethodIssue:
+    look = parent.diagnostics["intraday"]
+    row = copy(parent)
+    row.slot_at = datetime.fromisoformat(look["at"])
+    row.payloads = look["payloads"]
+    row.steps = look["steps"]
+    row.stages = look["stages"]
+    row.__dict__.pop("whole_plant", None)
+    row.__dict__.pop("equipment_slices", None)
+    row.outage_scenarios = look["outage_scenarios"]
+    row.diagnostics = look["diagnostics"]
+    row.inputs = look["inputs"]
+    return row
+
+
 def past_figures(
     plant: Plant,
     past: Mapping[date, PastDay],
@@ -363,14 +390,15 @@ def past_figures(
 ) -> PastFigures:
     """The energy of what each day is judged by and set beside; each forecast is replayed once."""
     picks = {
-        source.option.forecast_id: (row, source.option)
+        source.key: (row, source.option)
         for row in past.values()
         for judged in (row.judged, row.beside or Judged())
         for source in judged.sources
     }
     issues = comparison_issues_by_id(
         plant.pk,
-        set(picks),
+        {pk for pk, _ in picks},
+        with_intraday=any(look for _, look in picks),
         with_overlay_fields=any(
             row.overlays or row.known.losses is not None for row, _ in picks.values()
         ),
@@ -384,13 +412,13 @@ def past_figures(
             plant.pk,
             (
                 version_of(option) or issues[issue_id]
-                for issue_id, (row, option) in picks.items()
+                for (issue_id, _), (row, option) in picks.items()
                 if row.known.losses is not None
             ),
         )
     figures = {
-        issue_id: comparison_figure(
-            issues[issue_id],
+        (issue_id, look): comparison_figure(
+            _intraday_issue(issues[issue_id]) if look else issues[issue_id],
             context=context,
             resolution_minutes=minutes_of(row),
             version=version_of(option),
@@ -400,11 +428,11 @@ def past_figures(
             losses=row.known.losses,
             replay=replay,
         )
-        for issue_id, (row, option) in picks.items()
+        for (issue_id, look), (row, option) in picks.items()
     }
 
     def composed(judged: Judged) -> Figure:
-        return of_hours([(figures[row.option.forecast_id], row.hours) for row in judged.sources])
+        return of_hours([(figures[row.key], row.hours) for row in judged.sources])
 
     return PastFigures(
         {day: composed(row.judged) for day, row in past.items() if row.judged.sources},

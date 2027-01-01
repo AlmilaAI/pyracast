@@ -8,6 +8,7 @@ from django.utils import timezone
 from pyracast.accounts.authorization import Platform
 from pyracast.errors import DomainError
 from pyracast.hosted_weather.models import ArchiveFloorEvidence, WeatherArchiveFloor
+from pyracast.hosted_weather.plan import KINDS
 from pyracast.openmeteo.series import Model
 from pyracast.operator_commands import operator
 
@@ -21,7 +22,7 @@ class Command(BaseCommand):
         parser.add_argument("--username", required=True)
         parser.add_argument("--mode", choices=["paid"], default="paid")
         parser.add_argument("--model", choices=list(Model), required=True)
-        parser.add_argument("--kind", choices=["fixed_24h", "single_run"], required=True)
+        parser.add_argument("--kind", choices=list(KINDS), required=True)
         parser.add_argument("--floor-utc", type=date.fromisoformat, required=True)
         parser.add_argument("--evidence-kind", choices=ArchiveFloorEvidence.values, required=True)
         parser.add_argument("--evidence-reference", required=True)

@@ -82,6 +82,7 @@ class SlotAssessment:
     has_other_rows: bool = False
     # Why the live forecast of a taken slot cannot be shown.
     refusal: str = ""
+    needs_look: bool = False
 
     @property
     def stands(self) -> bool:
@@ -138,6 +139,7 @@ class _Stored:
     fit: Any
     # Calculated for a closing of the market, not for the morning's first look.
     for_closing: bool = False
+    checked_look: bool = False
 
     @property
     def meter_known_by(self) -> datetime | None:
@@ -208,6 +210,7 @@ def _estimates(rows: QuerySet[MethodIssue]) -> QuerySet[MethodIssue, tuple[Any, 
             zeros=KeyTransform("false_zeros", "inputs"),
             fit=KeyTransform("fit", KeyTransform("calculation", "inputs")),
             for_closing=Q(inputs__has_key="weather_until"),
+            checked_look=Q(diagnostics__has_key="intraday"),
         )
         # The last of a day is the one readers show, unless one has the present morning's slot.
         .order_by("issued_at", "slot_at", "pk")
@@ -228,6 +231,7 @@ def _estimates(rows: QuerySet[MethodIssue]) -> QuerySet[MethodIssue, tuple[Any, 
             "version",
             "fit",
             "for_closing",
+            "checked_look",
         )
     )
 
@@ -475,6 +479,15 @@ def _classify_sources(
             "configuration_id": plant.current_configuration_id,
             "incident_revision_ids": invalid or current,
         }
+        needs_look = (
+            state == SlotState.CURRENT
+            and not invalid
+            and row.for_closing
+            and not row.checked_look
+            and settings.PYRACAST_WEATHERNEXT_PAST == "all"
+        )
+        if needs_look:
+            identity["intraday"] = True
         if explained:
             identity["answered_zeros"] = [
                 [first.isoformat(), last.isoformat()] for first, last in explained
@@ -495,6 +508,7 @@ def _classify_sources(
             corrected_at,
             previous != current and row.measurement_basis == corrections.measurement_basis,
             source_version=row.version,
+            needs_look=needs_look,
         )
     return results
 
@@ -516,6 +530,12 @@ def replacement_stop(
 ) -> tuple[UnitOutcome, str] | None:
     # A live forecast that took the slot since moves the day's work to the slot of its estimate.
     if assessment is not None and assessment.slot == Slot(unit.target_date, unit.slot_at):
+        if (
+            assessment.needs_look
+            and assessment.source_issue_id == unit.replaces_issue_id
+            and assessment.replacement_key == unit.replacement_key
+        ):
+            return None
         if assessment.ending is not None:
             return assessment.ending
         if (

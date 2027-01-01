@@ -5,7 +5,7 @@ from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime, timedelta
 from functools import cache, cached_property
 from hashlib import sha256
-from typing import TYPE_CHECKING, Any, Literal, Required, TypedDict, Unpack, cast
+from typing import TYPE_CHECKING, Any, Required, TypedDict, Unpack, cast
 
 from django.db.models import Exists, F, OuterRef, Q, QuerySet, Subquery, Value
 from django.db.models.functions import Coalesce
@@ -24,6 +24,7 @@ from pyracast.forecast_method.levels import METER_LAG_DAYS
 from pyracast.forecast_method.open_blend import in_force_on
 from pyracast.forecast_method.weather_selection import RunSummary
 from pyracast.hosted_weather.models import HostedRun
+from pyracast.hosted_weather.plan import Kind
 from pyracast.hosted_weather.points import (
     rounded_point,
 )
@@ -146,6 +147,11 @@ class WeatherSite:
     slot: datetime
     mode: Mode
     measurement_basis: str | None
+    round_at: datetime | None = None
+
+    @property
+    def calculation_time(self) -> datetime:
+        return self.round_at or self.slot
 
     @property
     def point(self) -> Point:
@@ -622,7 +628,7 @@ def read_weather(row: HostedRun) -> StoredWeather:
     return StoredWeather(
         row.pk,
         Member(row.model),
-        cast(Literal["single_run", "fixed_24h"], row.kind),
+        cast(Kind, row.kind),
         row.run_time,
         tuple(
             WeatherHour(row.first_hour + index * HOUR, ghi, dni, dhi, temperature, wind)
@@ -658,19 +664,29 @@ def oldest_visible_run(site: WeatherSite) -> datetime:
     )
 
 
+def target_day_start(site: WeatherSite) -> datetime:
+    """The first hour of the two days' lead that serves the day after the slot: the light of a day
+    in Türkiye lies within one UTC day."""
+    return cycle_at(horizons(site.slot, site.plant.timezone)[0], 0)
+
+
 def visible_weather_snapshot(
     site: WeatherSite,
     *,
     as_of: datetime,
     weather_ids: list[int] | None = None,
     withdrawal_as_of: datetime | None = None,
+    for_earlier_slots: bool = False,
 ) -> tuple[RunSummary, ...]:
+    oldest, target = oldest_visible_run(site), target_day_start(site)
     rows = at_point(
         admissible_runs(site.mode, as_of, earliest=withdrawal_as_of), site.point
     ).filter(
-        kind__in=("single_run", "fixed_24h"),
-        first_hour__gte=oldest_visible_run(site),
-        first_hour__lte=site.slot,
+        Q(kind__in=("single_run", "fixed_24h"), first_hour__range=(oldest, site.calculation_time))
+        | Q(
+            kind="fixed_48h",
+            first_hour__range=(oldest if for_earlier_slots else target, target),
+        )
     )
 
     if weather_ids is not None:
@@ -1317,12 +1333,10 @@ def _target_runs(
     for run, row in chosen:
         name, day = run.member.value, run.day.isoformat()
         arrivals[day] = max(arrivals.get(day, row.available_at), row.available_at)
-        runs[day][name] = {
-            "id": row.id,
-            "sha256": row.sha256,
-            "kind": row.kind,
-            "initialised_at": row.hours[0].start.isoformat(),
-        }
+        runs[day][name] = {"id": row.id, "sha256": row.sha256, "kind": row.kind}
+        # A fixed lead has a run of its own for each hour.
+        if run.initialised_at is not None:
+            runs[day][name]["initialised_at"] = run.initialised_at.isoformat()
         elevations[day][name] = row.elevation_m
     return _TargetRuns(runs, elevations, arrivals)
 
@@ -1494,7 +1508,10 @@ def _prepare_base(
         manifest["learns_price_stops"] = True
     if closing is not None:
         manifest |= closing.record()
-    return _PreparedBase(work, plant, slot, first, service, readings, meter, selection, manifest)
+    # Intraday uses the closing's morning for weather leads and the round time for calculation.
+    return _PreparedBase(
+        work, plant, site.calculation_time, first, service, readings, meter, selection, manifest
+    )
 
 
 def _shared_fields(

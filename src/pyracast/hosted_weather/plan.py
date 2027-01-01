@@ -10,10 +10,14 @@ from pyracast.update_clock import MORNING_UTC, catch_up_checks, check_deadline
 
 # The archive refused every earlier named run of these four models.
 SINGLE_RUNS_FROM = datetime(2026, 4, 2, tzinfo=UTC)
+# The earliest past day is 1 January 2026. ECMWF's own files hold the runs that it may read.
+TWO_DAYS_LEAD_FROM = date(2026, 1, 1)
+COPIED_RUNS_FROM = datetime(2025, 12, 30, tzinfo=UTC)
 DAY = timedelta(days=1)
 NAMED_RUN_LOOKBACK = 2 * DAY
 FIXED_THROUGH = SINGLE_RUNS_FROM.date() + 2 * DAY
 EVENING_MODELS = (Model.ECMWF_IFS025, Model.ECMWF_AIFS025_SINGLE)
+TWO_DAYS_LEAD_MODELS = (Model.ICON_GLOBAL, Model.GFS_GLOBAL)
 NAMED_PURCHASE_CYCLES = ((0, tuple(Model)), (18, EVENING_MODELS))
 type Kind = Literal["single_run", "fixed_24h", "fixed_48h"]
 KINDS: tuple[Kind, ...] = ("single_run", "fixed_24h", "fixed_48h")
@@ -92,6 +96,32 @@ def history_plan(first_day: date, zone: ZoneInfo, until: datetime) -> tuple[Hist
     return *fixed, *runs
 
 
+def only_in_our_copy(item: HistoryItem) -> bool:
+    """Whether no service gives the run: it is read from the country's copy or not at all."""
+    return item.run_time is not None and item.run_time < SINGLE_RUNS_FROM
+
+
+def _before_named_runs(first_day: date) -> tuple[HistoryItem, ...]:
+    """What past days read until all models have named runs: ICON and GFS at two days' lead, which
+    is out before the sale closes, and ECMWF's runs of our copy. No entry waits for them."""
+    first_lead = max(first_day, TWO_DAYS_LEAD_FROM)
+    first_run = max(first_day - NAMED_RUN_LOOKBACK, COPIED_RUNS_FROM.date())
+    last = SINGLE_RUNS_FROM.date()
+    leads = (
+        HistoryItem(model, "fixed_48h", None, HourWindow(start, start + DAY))
+        for offset in range((last - first_lead).days + 1)
+        for start in (datetime.combine(first_lead + offset * DAY, time.min, UTC),)
+        for model in TWO_DAYS_LEAD_MODELS
+    )
+    runs = (
+        item
+        for offset in range((last - first_run).days)
+        for item in _named_items(first_run + offset * DAY)
+        if item.model in EVENING_MODELS
+    )
+    return *leads, *runs
+
+
 def feed_entry_plan(
     first_day: date, end_day: date, zone: ZoneInfo, opened_at: datetime
 ) -> tuple[HistoryItem, ...]:
@@ -110,6 +140,8 @@ def feed_entry_plan(
 
 
 def ordinary_start(first_day: date, zone: ZoneInfo, kind: str) -> datetime:
+    if kind == "fixed_48h":
+        return SINGLE_RUNS_FROM + DAY
     first = _first_run_day(first_day) if kind == "single_run" else _first_fixed_day(first_day, zone)
     return datetime.combine(first, time.min, UTC)
 
@@ -123,7 +155,10 @@ def interval_plan(
     horizon = min(history_horizon(as_of), datetime.combine(end_day, time.min, UTC))
     return tuple(
         item
-        for item in history_plan(first_day, zone, horizon)
+        for item in (
+            *history_plan(first_day, zone, horizon),
+            *_before_named_runs(first_day),
+        )
         if (
             item.window.start < end
             if item.run_time is None

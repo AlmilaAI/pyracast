@@ -45,6 +45,7 @@ from .inputs import (
     SharedWork,
     WeatherSite,
     oldest_visible_run,
+    target_day_start,
     visible_weather_snapshot,
 )
 
@@ -155,8 +156,17 @@ class _Catalogue:
     def holds(self, oldest: datetime, slot: datetime) -> bool:
         return self.oldest <= oldest and slot <= self.slot
 
-    def between(self, oldest: datetime, slot: datetime) -> tuple[RunSummary, ...]:
-        return tuple(row for row in self.rows if oldest <= row.first_hour <= slot)
+    def seen_from(self, site: WeatherSite, oldest: datetime) -> tuple[RunSummary, ...]:
+        target = target_day_start(site)
+        return tuple(
+            row
+            for row in self.rows
+            if (
+                row.first_hour == target
+                if row.kind == "fixed_48h"
+                else oldest <= row.first_hour <= site.calculation_time
+            )
+        )
 
 
 type _DayChoices = dict[date, tuple[SelectedHistoryRun, ...]]
@@ -256,13 +266,14 @@ class PassWork(SharedWork):
         asked = (site.point, site.mode, as_of, weather_ids)
         oldest = oldest_visible_run(site)
         held = self._catalogue
-        if held is not None and held.asked == asked and held.holds(oldest, site.slot):
-            return held.between(oldest, site.slot)
-        rows = visible_weather_snapshot(site, as_of=as_of, weather_ids=weather_ids)
-        self._catalogue = _Catalogue(asked, oldest, site.slot, rows)
-        # The choices rest on these rows.
-        self._choices.clear()
-        return rows
+        if held is None or held.asked != asked or not held.holds(oldest, site.calculation_time):
+            rows = visible_weather_snapshot(
+                site, as_of=as_of, weather_ids=weather_ids, for_earlier_slots=True
+            )
+            held = self._catalogue = _Catalogue(asked, oldest, site.calculation_time, rows)
+            # The choices rest on these rows.
+            self._choices.clear()
+        return held.seen_from(site, oldest)
 
     def shared_weather(
         self, site: WeatherSite, *, as_of: datetime, weather_ids: list[int] | None = None

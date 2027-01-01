@@ -30,7 +30,7 @@ from pyracast.regions.models import (
 from ...assemble import canonical_json
 from ...inputs import latest_site_facts
 from ...weather_extension_budget import ordinary_commitments
-from ...weather_extension_discovery import Span, site_intervals
+from ...weather_extension_discovery import Span, before_the_entry, site_intervals
 from ...weather_extension_estimate import estimate_point_weather
 from ...weather_extension_planning import archive_floors, extension_plan
 from ...weather_feeds import PointFields, active_feeds, point_fields
@@ -191,15 +191,7 @@ def inventory(now: datetime) -> dict[str, Any]:
         point = result.point
         key = _point_digest(point)
         feed = active_feeds().filter(**point).first()
-        spans = (
-            tuple(
-                (a, min(b, feed.entry_first_day))
-                for a, b in result.spans
-                if a < feed.entry_first_day
-            )
-            if feed
-            else result.spans
-        )
+        spans = before_the_entry(feed, result.spans) if feed else result.spans
         if reason is None:
             grouped.setdefault(key, (point, []))[1].extend(spans)
         estimate = estimate_point_weather(

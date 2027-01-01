@@ -7,8 +7,16 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
+from pyracast.hosted_weather.plan import (
+    feed_entry_plan,
+    interval_plan,
+    only_in_our_copy,
+    ordinary_start,
+)
 from pyracast.openmeteo.series import Model
 from tests.support.hosted_weather import FIXTURES, refuse_socket
+
+ISTANBUL = ZoneInfo("Europe/Istanbul")
 
 
 @pytest.fixture(autouse=True)
@@ -213,3 +221,31 @@ def test_january_entry_excludes_the_new_local_day() -> None:
     assert len(items) == 366 * 4
     assert min(i.window.start for i in items) == datetime(2025, 1, 14, tzinfo=UTC)
     assert max(i.window.start for i in items) == datetime(2026, 1, 14, tzinfo=UTC)
+
+
+def test_earlier_weather_has_two_days_lead_and_our_copy_until_named_runs_begin() -> None:
+    first, april = date(2025, 11, 1), date(2026, 4, 4)
+    items = interval_plan(first, april, ISTANBUL, datetime(2027, 1, 1, tzinfo=UTC))
+
+    lead = [item for item in items if item.kind == "fixed_48h"]
+    assert {item.model for item in lead} == {Model.ICON_GLOBAL, Model.GFS_GLOBAL}
+    assert len(lead) == 2 * 92
+    assert min(item.window.start for item in lead) == datetime(2026, 1, 1, tzinfo=UTC)
+    assert max(item.window.start for item in lead) == datetime(2026, 4, 2, tzinfo=UTC)
+    copied = [item for item in items if only_in_our_copy(item)]
+    assert {item.model for item in copied} == {Model.ECMWF_IFS025, Model.ECMWF_AIFS025_SINGLE}
+    assert len(copied) == 372
+    assert min(item.window.start for item in copied) == datetime(2025, 12, 30, tzinfo=UTC)
+    assert max(item.window.start for item in copied) == datetime(2026, 4, 1, 18, tzinfo=UTC)
+    # Whatever day a point began with, its entry neither holds them nor waits for them.
+    assert all(item.window.start < ordinary_start(first, ISTANBUL, item.kind) for item in lead)
+    assert all(item.window.start < ordinary_start(first, ISTANBUL, item.kind) for item in copied)
+    entry = feed_entry_plan(first, april, ISTANBUL, datetime(2027, 1, 1, tzinfo=UTC))
+    assert not {*lead, *copied} & {*entry}
+
+
+def test_no_day_of_2025_asks_for_two_days_lead() -> None:
+    items = interval_plan(
+        date(2025, 11, 1), date(2025, 12, 30), ISTANBUL, datetime(2027, 1, 1, tzinfo=UTC)
+    )
+    assert {item.kind for item in items} == {"fixed_24h"}
