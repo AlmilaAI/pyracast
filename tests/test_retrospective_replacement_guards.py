@@ -436,8 +436,8 @@ def test_bad_replacement_provenance_or_unexpected_deletion_never_loses_the_sourc
     else:
         compute = retrospective_runtime.compute_retrospective
 
-        def damage(*args: Any) -> retrospective_runtime.RetrospectiveResult:
-            result = compute(*args)
+        def damage(*args: Any, **kwargs: Any) -> retrospective_runtime.RetrospectiveResult:
+            result = compute(*args, **kwargs)
             if failure == "weather":
                 result.rows[0].inputs["target_runs"] = {}
             else:

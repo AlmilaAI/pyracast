@@ -66,9 +66,11 @@ from pyracast.plants.measurements import (
 )
 from pyracast.plants.models import (
     MeasurementBasis,
+    MethodFactsOrigin,
     MethodIssue,
     Plant,
     PlantCapacity,
+    PlantCapacityRow,
     PlantConfiguration,
     PlantFactsValidity,
     PlantMethodFacts,
@@ -529,6 +531,47 @@ def automatic_retrospective_facts_queryset(
     return site_epoch_facts_queryset().filter(
         Q(effective_from__isnull=True) | Exists(adopted) | Q(pk=retained_id),
         recorded_at__lte=as_of,
+    )
+
+
+def facts_that_begin_too_late(learning_from: date) -> QuerySet[PlantMethodFacts]:
+    """Facts whose history begins at a production start or first capacity day that a person has
+    since corrected to an earlier one, or that no record explains and that is after the day from
+    which past days learn. Neither an added earlier capacity nor a history start that a person set
+    is such a correction."""
+    newest = valid_site_facts_queryset().filter(plant_id=OuterRef("plant_id")).order_by("-revision")
+    set_by_person = PlantMethodFacts.objects.filter(
+        plant_id=OuterRef("plant_id"),
+        history_from=OuterRef("history_from"),
+        origin=MethodFactsOrigin.PERSON,
+    )
+    typed_start = PlantConfiguration.objects.filter(
+        plant_id=OuterRef("plant_id"), production_start=OuterRef("history_from")
+    )
+    capacity = PlantCapacity.objects.filter(plant_id=OuterRef("plant_id")).order_by("-revision")
+    typed_day = PlantCapacityRow.objects.filter(
+        capacity__plant_id=OuterRef("capacity__plant_id"),
+        entry=OuterRef("entry"),
+        first_day=OuterRef(OuterRef("history_from")),
+    )
+    recorded_day = PlantCapacityRow.objects.filter(
+        capacity__plant_id=OuterRef("plant_id"), first_day=OuterRef("history_from")
+    )
+    earlier_rows = PlantCapacityRow.objects.filter(
+        capacity_id=OuterRef("capacity_id"), first_day__lt=OuterRef("history_from")
+    )
+    return PlantMethodFacts.objects.alias(
+        newest_id=Subquery(newest.values("pk")[:1]),
+        capacity_id=Subquery(capacity.values("pk")[:1]),
+    ).filter(
+        Exists(earlier_rows),
+        Exists(typed_start)
+        | Exists(earlier_rows.filter(Exists(typed_day)))
+        | Q(~Exists(recorded_day), history_from__gt=learning_from),
+        ~Exists(set_by_person),
+        pk=F("newest_id"),
+        origin=MethodFactsOrigin.SYSTEM,
+        plant__current_configuration__production_start__lt=F("history_from"),
     )
 
 

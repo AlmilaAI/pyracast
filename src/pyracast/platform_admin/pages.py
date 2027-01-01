@@ -253,7 +253,7 @@ def settings(request: HttpRequest, *, site: PlatformAdminSite) -> HttpResponse:
         collected_sources=collected_sources(now),
         older_runs=older_runs(now),
         archived_runs=archive_kept(now),
-        archived_past_days=archived_past_days(),
+        archived_past_days=archived_past_days(now),
         first_past_day=recorded_first_day(),
         weather_budget=budget,
         weather_calls_used=number_format(budget.calls_used, force_grouping=True),

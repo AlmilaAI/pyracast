@@ -64,6 +64,8 @@ class PastRuns:
 
     first_dawn: date
     others: frozenset[Run]
+    # Whether the switch asks for the whole archive and none of its runs is missing.
+    whole: bool = False
 
 
 def past_runs(now: datetime, *, boxes: Collection[datetime] | None = None) -> PastRuns:
@@ -81,5 +83,5 @@ def past_runs(now: datetime, *, boxes: Collection[datetime] | None = None) -> Pa
         first = _first_day_of_history(now)
         rest = [run for run in rest_of_the_archive(now) if run.day >= first]
         if all(run.starts_at in boxes for run in rest):
-            others |= frozenset(rest)
+            return PastRuns(FIRST_ARCHIVED_DAY, others.union(rest), whole=True)
     return PastRuns(FIRST_ARCHIVED_DAY, others)

@@ -124,7 +124,7 @@
         <p class="row-meta">{% blocktranslate with held=older_runs.held wanted=older_runs.wanted %}{{ held }} of {{ wanted }} runs kept{% endblocktranslate %}</p>
       </li>
       <li id="weather-archived-runs">
-        <strong>{% translate "WeatherNext runs until 28 August 2026" %}</strong>
+        <strong>{% translate "WeatherNext runs of 2026" %}</strong>
         <p class="row-meta">{% blocktranslate with held=archived_runs.held wanted=archived_runs.wanted %}{{ held }} of {{ wanted }} runs kept{% endblocktranslate %}</p>
         {% if archived_past_days %}<p class="row-meta">{% blocktranslate with renewed=archived_past_days.renewed waiting=archived_past_days.waiting failed=archived_past_days.failed %}Past days: {{ renewed }} renewed · {{ waiting }} waiting · {{ failed }} failed{% endblocktranslate %}</p>{% endif %}
       </li>

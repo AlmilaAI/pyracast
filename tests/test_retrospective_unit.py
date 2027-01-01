@@ -346,7 +346,7 @@ def test_transient_failures_retry_until_the_attempt_budget_is_spent(
         settings.PYRACAST_OPENMETEO_API_KEY = "bad key"
     elif failure == "database":
 
-        def unavailable(*args: object) -> None:
+        def unavailable(*args: object, **kwargs: object) -> None:
             raise OperationalError("Cannot read inputs")
 
         monkeypatch.setattr(retrospective_runtime, "compute_retrospective", unavailable)

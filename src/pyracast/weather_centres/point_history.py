@@ -10,6 +10,7 @@ from math import fsum, isfinite
 from django.db.models import Q
 from django.db.models.fields.json import KeyTextTransform
 
+from pyracast.plants.past_start import oldest_first_day
 from pyracast.update_clock import morning_of
 
 from .archive import PastRuns, days_beyond_a_year, past_runs
@@ -19,6 +20,7 @@ from .reading.weathernext_files import box_cell
 from .reads import CAME_IN_TIME, FOR_TODAY
 from .runs import (
     DAY,
+    FIRST_BID_DAY,
     FIRST_WEATHERNEXT_DAY,
     Road,
     Run,
@@ -69,16 +71,20 @@ class Coverage:
     last_part: int = -1
 
 
-def point_coverage(now: datetime, *, day: date | None = None) -> dict[Run, Coverage]:
-    primary, _ = collected_points(now, day=day)
+def point_coverage(
+    now: datetime, *, day: date | None = None, known_by: datetime | None = None
+) -> dict[Run, Coverage]:
+    primary, _ = collected_points(now, day=day, known_by=known_by)
     return primary
 
 
 def collected_points(
-    now: datetime, *, day: date | None = None
+    now: datetime, *, day: date | None = None, known_by: datetime | None = None
 ) -> tuple[dict[Run, Coverage], dict[Run, Coverage]]:
     """The usual forecast day and the earlier one must not fill each other's gaps."""
     base = CentreRun.objects.filter(~EMPTIED, source__in=POINT_SOURCES)
+    if known_by is not None:
+        base = base.filter(read_at__lte=known_by)
     if day is not None:
         base = base.filter(day=day)
     else:
@@ -145,8 +151,13 @@ def past_work(
         )
     if not points:
         return
+    # What is learnt reads no clouds: only a day that is forecast does.
+    first_clouds = oldest_first_day()
     for back in range(HISTORY_DAYS + days_beyond_a_year(now)):
-        yield from work_on_day(today - back * DAY, points, inside, held, runs, boxes=boxes)
+        day = today - back * DAY
+        yield from work_on_day(
+            day, points, inside, held, runs, boxes=boxes, clouds=day >= first_clouds
+        )
 
 
 def work_on_day(
@@ -214,3 +225,15 @@ def missing_history_points(now: datetime, points: set[WeatherPoint]) -> set[Weat
             if missing == points:
                 break
     return missing
+
+
+def points_with_the_archive(as_of: datetime, points: set[WeatherPoint]) -> set[WeatherPoint]:
+    """Those for which the whole archive was cut by then, so that none of it can change a past day
+    any more."""
+    if not points or not past_runs(as_of).whole:
+        return set()
+    missing: set[WeatherPoint] = set()
+    for run, uncovered in past_work(as_of, points, point_coverage(as_of, known_by=as_of)):
+        if run.source == Source.WEATHERNEXT and run.day < FIRST_BID_DAY:
+            missing |= uncovered
+    return points - missing

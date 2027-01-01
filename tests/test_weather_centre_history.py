@@ -815,6 +815,16 @@ def test_archive_keeps_a_run_finished_late_on_its_own_day(
     assert not history.runs
 
 
+def test_clouds_are_read_of_no_day_that_is_only_learnt_from(
+    monkeypatch: pytest.MonkeyPatch, settings: LazySettings
+) -> None:
+    monkeypatch.setattr(point_history, "HISTORY_DAYS", 365)
+    settings.PYRACAST_WEATHERNEXT_PAST = "all"
+    now = datetime(2026, 12, 8, 12, tzinfo=UTC)
+    work = [run for run, _ in point_history.past_work(now, {A}, {})]
+    assert min(run.day for run in work if run.source == Source.CLOUD_LAYERS) == date(2026, 1, 1)
+
+
 def test_archive_does_not_ask_for_weather_next_before_the_first_day(store: Store) -> None:
     approve(A)
     deliver(weathernext_runs(date(2026, 8, 28))[0])

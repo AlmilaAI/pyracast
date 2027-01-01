@@ -1,14 +1,13 @@
 """Past-day estimates follow what a person corrected in the plant's records."""
 
-from datetime import UTC, date, datetime, time
+from datetime import date
 
 import pytest
 from django.conf import LazySettings
 
 from pyracast.accounts.models import Tenant
-from pyracast.forecast_method.contract import Site
 from pyracast.local_time import local_day_bounds
-from pyracast.method_forecasts import retrospective_freshness
+from pyracast.method_forecasts import retrospective_runtime
 from pyracast.method_forecasts.models import RetrospectiveRequest, RetrospectiveUnit
 from pyracast.method_forecasts.retrospective import (
     read_selection,
@@ -25,11 +24,10 @@ from pyracast.plants.models import (
     ProductionObservation,
 )
 from pyracast.plants.past_start import PRODUCTION_DAYS_NEEDED
-from pyracast.weather_centres.models import CentreRun
-from pyracast.weather_centres.runs import Source, weathernext_runs
-from tests.support.centre_weather import stored_run
+from pyracast.weather_centres.runs import Run
 from tests.support.concurrency import committed_elsewhere
 from tests.support.incidents import incident
+from tests.support.kept_archive import boxes_arrive, cut_for, five_days_kept
 from tests.support.meter_periods import Meter
 from tests.support.metering import connect
 from tests.support.method_issues import (
@@ -74,64 +72,87 @@ def filled(site: Morning) -> None:
     site.now += HOUR
 
 
-def archived_run_arrives(site: Morning, day: date) -> None:
-    CentreRun.objects.filter(source=Source.WEATHERNEXT, day=day).delete()
-    place = Site(site.plant.region.latitude, site.plant.region.longitude, 0)
-    run = stored_run(place, weathernext_runs(day)[0], 0.5)
-    run.read_at = site.now
-    run.save()
+@pytest.fixture
+def archive(site: Morning, monkeypatch: pytest.MonkeyPatch, settings: LazySettings) -> list[Run]:
+    return five_days_kept(monkeypatch, settings, LAST, site.now)
 
 
-def test_a_run_from_before_the_archive_renews_no_day(
-    site: Morning, monkeypatch: pytest.MonkeyPatch, settings: LazySettings
+def closings(site: Morning) -> dict[date, str | None]:
+    """The market closing that each past day was calculated for."""
+    rows = MethodIssue.objects.filter(plant=site.plant, origin="retrospective")
+    return {row.target_date: row.inputs.get("weather_until") for row in rows}
+
+
+def test_past_days_are_renewed_for_the_closing_once_the_whole_archive_is_cut(
+    site: Morning, settings: LazySettings, archive: list[Run]
 ) -> None:
+    settings.PYRACAST_WEATHERNEXT_PAST = "read"
     filled(site)
+    last, *others = archive
+    boxes_arrive(site.now, *others)
+    cut_for(site.plant, site.now, *others)
+    plans_nothing(site)
     settings.PYRACAST_WEATHERNEXT_PAST = "all"
-    monkeypatch.setattr(
-        retrospective_freshness, "WEATHERNEXT_LIVE_FROM", datetime.combine(LAST, time(), UTC)
-    )
-    first = LAST - 10 * STEP
-    monkeypatch.setattr(retrospective_freshness, "FIRST_ARCHIVED_DAY", first)
-    archived_run_arrives(site, first - STEP)
     plans_nothing(site)
-    archived_run_arrives(site, first)
+    boxes_arrive(site.now, last)
+    plans_nothing(site)
+    settings.PYRACAST_WEATHERNEXT_PAST = "read"
+    cut_for(site.plant, site.now, last)
+    plans_nothing(site)
+    assert set(closings(site).values()) == {None}
+
+    settings.PYRACAST_WEATHERNEXT_PAST = "all"
     assert planned_days(site) == QUALIFYING
+    assert deliver(site) == [(day, "replaced", "") for day in QUALIFYING]
+    # Half past twelve in Istanbul, when the sale closes.
+    until = {day: f"{day - STEP}T09:30:00+00:00" for day in QUALIFYING}
+    assert closings(site) == until
+
+    site.now += HOUR
+    plans_nothing(site)
+    settings.PYRACAST_WEATHERNEXT_PAST = "read"
+    plans_nothing(site)
+    assert closings(site) == until
 
 
-def test_an_archived_weathernext_run_renews_its_day_once_all_are_in(
-    site: Morning, monkeypatch: pytest.MonkeyPatch, settings: LazySettings
+def test_a_day_calculated_while_the_archive_is_cut_keeps_the_morning_and_is_renewed_after_it(
+    site: Morning, archive: list[Run]
+) -> None:
+    weather_arrives(site)
+    production_arrives(site)
+    assert planned_days(site) == QUALIFYING
+    site.now += MINUTE
+    boxes_arrive(site.now, *archive)
+    cut_for(site.plant, site.now, *archive)
+    # Its weather is that of the request, which the archive came after.
+    assert {outcome for _, outcome, _ in deliver(site)} == {"computed"}
+    assert set(closings(site).values()) == {None}
+
+    site.now += HOUR
+    assert planned_days(site) == QUALIFYING
+    deliver(site)
+    assert None not in closings(site).values()
+
+
+def test_a_failed_renewal_for_the_closing_is_not_tried_again_at_once(
+    site: Morning, archive: list[Run], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     filled(site)
-    day = LAST - STEP
-    runs = CentreRun.objects.filter(source=Source.WEATHERNEXT)
-    archived_run_arrives(site, day)
-    # A run of the live days changes no estimate, nor does the archive before the switch.
-    settings.PYRACAST_WEATHERNEXT_PAST = "read"
-    plans_nothing(site)
-    settings.PYRACAST_WEATHERNEXT_PAST = ""
-    monkeypatch.setattr(
-        retrospective_freshness, "WEATHERNEXT_LIVE_FROM", datetime.combine(LAST, time(), UTC)
-    )
-    plans_nothing(site)
-    settings.PYRACAST_WEATHERNEXT_PAST = "read"
-    others = list(runs.filter(day=day - 40 * STEP))
-    runs.filter(day=day - 40 * STEP).delete()
-    plans_nothing(site)
-    CentreRun.objects.bulk_create(others)
+    boxes_arrive(site.now, *archive)
+    cut_for(site.plant, site.now, *archive)
+    planned_days(site)
 
-    # The next day learns from it.
-    assert planned_days(site) == [LAST, day]
-    assert deliver(site) == [(LAST, "replaced", ""), (day, "replaced", "")]
+    def refused(*_args: object, **_options: object) -> None:
+        raise ValueError
+
+    with monkeypatch.context() as broken:
+        broken.setattr(retrospective_runtime, "prepare", refused)
+        assert {outcome for _, outcome, _ in deliver(site)} == {"not_computed"}
+    assert estimated_days(site) == QUALIFYING
     site.now += HOUR
     plans_nothing(site)
-
-    # So does every day after a run that comes later, though it reads its own already.
-    archived_run_arrives(site, day - 2 * STEP)
-    renewed = [LAST, day, day - STEP]
-    assert planned_days(site) == renewed
-    assert deliver(site) == [(late, "replaced", "") for late in renewed]
-    site.now += HOUR
-    plans_nothing(site)
+    site.now += 2 * STEP
+    assert set(QUALIFYING) <= set(planned_days(site))
 
 
 def offered(site: Morning) -> int:

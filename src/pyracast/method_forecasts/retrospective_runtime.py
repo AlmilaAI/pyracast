@@ -37,12 +37,14 @@ from pyracast.plants.models import (
     PlantMethodFacts,
 )
 from pyracast.plants.past_start import first_past_day
+from pyracast.plants.plan_source import MarketGate, gate_window
 from pyracast.provider_retry import next_retry_at
 from pyracast.regions.models import RegionStatus
 from pyracast.stored_data import DamagedStoredDataError
 from pyracast.update_clock import past_days_rest
 
 from . import issue
+from .archived_weather import archive_is_cut
 from .background_admission import (
     BackgroundKind,
     Resource,
@@ -772,6 +774,11 @@ def compute_unit(
             return RetrospectiveResult([], None, reason)
         if shared is not None:
             shared.next_day()
+        until_closing = (archive_is_cut if shared is None else shared.archive_is_cut)(
+            plant.region, request.created_at
+        )
+        # One past forecast serves both decisions, the sale until 12:30 and the plan until 15:30:
+        # with weather published between the two it would flatter the sale.
         return compute_retrospective(
             plant,
             request.facts,
@@ -780,6 +787,9 @@ def compute_unit(
             request.created_at,
             lambda: monotonic() - started,
             shared,
+            weather_until=gate_window(MarketGate.SALE, unit.target_date).deadline
+            if until_closing
+            else None,
         )
     except (OpenMeteoError, OperationalError) as error:
         return error

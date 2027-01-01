@@ -12,7 +12,6 @@ from django.conf import settings
 from django.db.models import Max, Q, QuerySet
 from django.db.models.functions import TruncDate
 
-from pyracast.hosted_weather.points import rounded_point
 from pyracast.incidents.evidence import (
     IncidentInterval,
     false_zeros,
@@ -36,15 +35,14 @@ from pyracast.plants.models import (
     PlantMethodFacts,
     ProductionObservation,
 )
+from pyracast.plants.past_start import learning_start
 from pyracast.shared_correction.centre_version import CENTRE_VERSIONS
 from pyracast.stored_data import DamagedStoredDataError, log_fault
-from pyracast.weather_centres.point_history import missing_history_points
-from pyracast.weather_centres.reads import held_since
-from pyracast.weather_centres.runs import FIRST_ARCHIVED_DAY, WEATHERNEXT_LIVE_FROM, Source
 
+from .archived_weather import archive_is_cut
 from .assemble import canonical_json
 from .gate import horizons, slot_day
-from .inputs import recorded_left_out
+from .inputs import facts_that_begin_too_late, recorded_left_out
 from .models import RetrospectiveRefusalReason, RetrospectiveUnit, UnitOutcome
 from .part_out import WHOLE_PLANT
 
@@ -138,6 +136,8 @@ class _Stored:
     version: str
     # The digests of the fit that corrected it; None where its base stands alone.
     fit: Any
+    # Calculated for a closing of the market, not for the morning's first look.
+    for_closing: bool = False
 
     @property
     def meter_known_by(self) -> datetime | None:
@@ -207,6 +207,7 @@ def _estimates(rows: QuerySet[MethodIssue]) -> QuerySet[MethodIssue, tuple[Any, 
             incidents=KeyTransform("incident_revision_ids", "inputs"),
             zeros=KeyTransform("false_zeros", "inputs"),
             fit=KeyTransform("fit", KeyTransform("calculation", "inputs")),
+            for_closing=Q(inputs__has_key="weather_until"),
         )
         # The last of a day is the one readers show, unless one has the present morning's slot.
         .order_by("issued_at", "slot_at", "pk")
@@ -226,6 +227,7 @@ def _estimates(rows: QuerySet[MethodIssue]) -> QuerySet[MethodIssue, tuple[Any, 
             "configuration__measurement_basis",
             "version",
             "fit",
+            "for_closing",
         )
     )
 
@@ -365,36 +367,16 @@ def classify_slots(
     )
 
 
-def _archived_run_came(
-    plant: Plant, stored: Mapping[Slot, _Stored], now: datetime
-) -> dict[Slot, datetime]:
-    """When the last archived WeatherNext run that a day reads or learns from came to the plant,
-    for the days estimated before that."""
-    last = WEATHERNEXT_LIVE_FROM.date()
-    made = {
-        slot: made_at
-        for slot, row in stored.items()
-        if slot.target_date <= last and (made_at := _instant(row.as_of)) is not None
-    }
-    if not made or not settings.PYRACAST_WEATHERNEXT_PAST:
-        return {}
-    point = rounded_point(plant.region.latitude, plant.region.longitude)
-    held = held_since(Source.WEATHERNEXT, last, point)
-    came = {
-        slot: at
-        for slot, made_at in made.items()
-        if (
-            at := max(
-                (at for day, at in held.items() if FIRST_ARCHIVED_DAY <= day <= slot.target_date),
-                default=made_at,
-            )
-        )
-        > made_at
-    }
-    # No day is renewed before the last run is in, or it would be more than once.
-    if not came or missing_history_points(now, {(point.latitude, point.longitude)}):
-        return {}
-    return came
+def _renews_for_the_closing(
+    plant: Plant, facts: PlantMethodFacts, stored: Collection[_Stored], now: datetime
+) -> bool:
+    """Whether the estimates of a morning are due for the market's closing: once, with the whole
+    archive of weather and after the plant learns from as early as it can."""
+    return (
+        not all(row.for_closing for row in stored)
+        and archive_is_cut(plant.region, now)
+        and not facts_that_begin_too_late(learning_start()).filter(pk=facts.pk).exists()
+    )
 
 
 def _fit_since(row: _Stored, day: date) -> Mapping[str, str] | None:
@@ -452,7 +434,8 @@ def _classify_sources(
     whole_plant_ids = _whole_plant_issue_ids(
         plant.pk, {row.pk for slot, row in stored.items() if slot.target_date in partial_days}
     )
-    archived = _archived_run_came(plant, stored, now)
+    closing_due = _renews_for_the_closing(plant, facts, stored.values(), now)
+    present = present_version.PRESENT_VERSION
     results = {}
     for slot, row in stored.items():
         learnt_before = slot_day(slot.slot_at, zone)
@@ -470,7 +453,9 @@ def _classify_sources(
         fit = _fit_since(row, slot.target_date)
         fresh = previous == current and row.answered == explained and laid_over and fit is None
         corrected_at = corrections.made_after(row, learnt_before)
-        fresh = fresh and slot not in archived
+        # Another version's estimate is renewed by who renews versions, and then for the closing.
+        for_closing = closing_due and not row.for_closing and row.version == present
+        fresh = fresh and not for_closing
         state = _source_state(row, up_to_date=fresh and corrected_at is None)
         identity: dict[str, object] = {
             "source_issue_id": row.pk,
@@ -484,8 +469,8 @@ def _classify_sources(
             identity["answered_zeros"] = [
                 [first.isoformat(), last.isoformat()] for first, last in explained
             ]
-        if slot in archived:
-            identity["weathernext_since"] = archived[slot].isoformat()
+        if for_closing:
+            identity["for_closing"] = True
         if fit is not None:
             identity["fit"] = fit
         if corrected_at is not None:

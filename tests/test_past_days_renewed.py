@@ -885,8 +885,8 @@ def test_a_calculation_of_another_version_is_never_stored(
     unit = press(ready, LAST).units.get()
     compute = retrospective_runtime.compute_retrospective
 
-    def by_another(*args: Any) -> retrospective_runtime.RetrospectiveResult:
-        result = compute(*args)
+    def by_another(*args: Any, **options: Any) -> retrospective_runtime.RetrospectiveResult:
+        result = compute(*args, **options)
         result.rows[0].version = OPEN_BLEND_V6
         return result
 

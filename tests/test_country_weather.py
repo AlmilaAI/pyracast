@@ -1032,6 +1032,6 @@ def test_settings_say_how_much_of_the_copy_is_there(
     page = client.get("/admin/settings/").content.decode()
     assert f"4 of {len(archive) + len(rest)} runs kept" in page
     assert "Past days:" not in page
-    settings.PYRACAST_WEATHERNEXT_PAST = "read"
+    settings.PYRACAST_WEATHERNEXT_PAST = "all"
     page = client.get("/admin/settings/").content.decode()
     assert "Past days: 0 renewed · 0 waiting · 0 failed" in page

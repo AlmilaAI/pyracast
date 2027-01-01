@@ -691,7 +691,7 @@ def test_refusals_retain_the_estimate_until_inputs_change(
         settings.PYRACAST_OPENMETEO_API_KEY = ""
     else:
 
-        def unavailable(*args: object) -> None:
+        def unavailable(*args: object, **kwargs: object) -> None:
             raise OperationalError("unavailable")
 
         site.monkeypatch.setattr(retrospective_runtime, "compute_retrospective", unavailable)

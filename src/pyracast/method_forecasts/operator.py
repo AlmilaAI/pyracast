@@ -7,6 +7,7 @@ from math import isfinite
 from typing import Literal, cast
 from zoneinfo import ZoneInfo
 
+from django.conf import settings
 from django.contrib.auth.models import User
 from django.core.management.base import CommandError
 from django.db import OperationalError, transaction
@@ -50,9 +51,6 @@ from pyracast.plants.layout import layout_filters, with_latest_capacity_id
 from pyracast.plants.models import (
     MethodFactsOrigin,
     Plant,
-    PlantCapacity,
-    PlantCapacityRow,
-    PlantConfiguration,
     PlantFactsValidity,
     PlantMethodFacts,
 )
@@ -66,10 +64,13 @@ from pyracast.plants.production import plant_today, production_timezone
 from pyracast.regions.models import Region, approved_at_current_revision
 from pyracast.regions.review import update_start
 from pyracast.update_clock import QUALIFIED_ZONES, qualified_zone
+from pyracast.weather_centres.point_history import WeatherPoint, points_with_the_archive
 
+from .archived_weather import weather_point
 from .background_admission import CycleAdmission, quiet_for_planning
 from .inputs import (
     current_site_location_change_id,
+    facts_that_begin_too_late,
     latest_site_facts,
     site_epoch_facts_queryset,
     valid_site_facts_queryset,
@@ -434,47 +435,8 @@ class _FactsCandidate:
     region_revision: int
     expected_revision: int
     mode: Mode
-
-
-def facts_that_begin_too_late(learning_from: date) -> QuerySet[PlantMethodFacts]:
-    """Facts whose history begins at a production start or first capacity day that a person has
-    since corrected to an earlier one, or that no record explains and that is after the day from
-    which past days learn. Neither an added earlier capacity nor a history start that a person set
-    is such a correction."""
-    newest = valid_site_facts_queryset().filter(plant_id=OuterRef("plant_id")).order_by("-revision")
-    set_by_person = PlantMethodFacts.objects.filter(
-        plant_id=OuterRef("plant_id"),
-        history_from=OuterRef("history_from"),
-        origin=MethodFactsOrigin.PERSON,
-    )
-    typed_start = PlantConfiguration.objects.filter(
-        plant_id=OuterRef("plant_id"), production_start=OuterRef("history_from")
-    )
-    capacity = PlantCapacity.objects.filter(plant_id=OuterRef("plant_id")).order_by("-revision")
-    typed_day = PlantCapacityRow.objects.filter(
-        capacity__plant_id=OuterRef("capacity__plant_id"),
-        entry=OuterRef("entry"),
-        first_day=OuterRef(OuterRef("history_from")),
-    )
-    recorded_day = PlantCapacityRow.objects.filter(
-        capacity__plant_id=OuterRef("plant_id"), first_day=OuterRef("history_from")
-    )
-    earlier_rows = PlantCapacityRow.objects.filter(
-        capacity_id=OuterRef("capacity_id"), first_day__lt=OuterRef("history_from")
-    )
-    return PlantMethodFacts.objects.alias(
-        newest_id=Subquery(newest.values("pk")[:1]),
-        capacity_id=Subquery(capacity.values("pk")[:1]),
-    ).filter(
-        Exists(earlier_rows),
-        Exists(typed_start)
-        | Exists(earlier_rows.filter(Exists(typed_day)))
-        | Q(~Exists(recorded_day), history_from__gt=learning_from),
-        ~Exists(set_by_person),
-        pk=F("newest_id"),
-        origin=MethodFactsOrigin.SYSTEM,
-        plant__current_configuration__production_start__lt=F("history_from"),
-    )
+    # Where the plant has facts already, which now begin too late.
+    learns_earlier_at: WeatherPoint | None = None
 
 
 def _facts_candidates(now: datetime) -> list[_FactsCandidate]:
@@ -485,7 +447,12 @@ def _facts_candidates(now: datetime) -> list[_FactsCandidate]:
     found = _candidates_learning_from(earliest, now, mode)
     # The setting is read only where it can count.
     if found and (learning_from := learning_start()) > earliest:
-        return _candidates_learning_from(learning_from, now, mode)
+        found = _candidates_learning_from(learning_from, now, mode)
+    waiting = {at for row in found if (at := row.learns_earlier_at) is not None}
+    if waiting and settings.PYRACAST_WEATHERNEXT_PAST == "all":
+        # Earlier facts renew all past days of a plant, and so does the archive: both at once.
+        waiting -= points_with_the_archive(now, waiting)
+        found = [row for row in found if row.learns_earlier_at not in waiting]
     return found
 
 
@@ -520,7 +487,10 @@ def _candidates_learning_from(
             current_configuration__region_revision=F("region__revision"),
         )
         .exclude(pk__in=FACTS_DEFERRED.active(now))
-        .annotate(expected_revision=Coalesce(Subquery(latest_revision), Value(0)))
+        .annotate(
+            expected_revision=Coalesce(Subquery(latest_revision), Value(0)),
+            has_facts=Exists(site_facts),
+        )
         .order_by("pk")
         .values_list(
             "pk",
@@ -528,9 +498,23 @@ def _candidates_learning_from(
             "region__tenant_id",
             "region__revision",
             "expected_revision",
+            "has_facts",
+            "region__latitude",
+            "region__longitude",
         )
     )
-    return [_FactsCandidate(*row, mode) for row in rows]
+    return [
+        _FactsCandidate(
+            plant,
+            region,
+            tenant,
+            region_revision,
+            expected,
+            mode,
+            weather_point(latitude, longitude) if has_facts else None,
+        )
+        for plant, region, tenant, region_revision, expected, has_facts, latitude, longitude in rows
+    ]
 
 
 def active_facts_source(facts: PlantMethodFacts, at: datetime) -> int | None:

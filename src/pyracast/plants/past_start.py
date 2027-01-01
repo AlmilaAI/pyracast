@@ -2,6 +2,7 @@
 
 from datetime import date, timedelta
 
+from django.conf import settings
 from django.contrib.auth.models import User
 from django.db import connection, transaction
 from django.utils import timezone
@@ -43,16 +44,20 @@ def first_shown_day(today: date) -> date:
     return min(today - SHOWN_DAYS * DAY, oldest_first_day())
 
 
-def learning_start(first: date | None = None) -> date:
+def learning_start(setting: date | None = None) -> date:
     """From when production and weather are read, so that the first past day has enough before it:
     whole months, as the market settles production."""
-    first = first_past_day() if first is None else first
+    first = recorded_first_day() if setting is None else setting
+    # An earlier start renews every past day, as WeatherNext's whole archive does: one switch
+    # opens both, so that each day is renewed once.
+    if settings.PYRACAST_WEATHERNEXT_PAST != "all":
+        first = first_past_day(first)
     return (first - PRODUCTION_DAYS_NEEDED * DAY).replace(day=1)
 
 
 def earliest_learning_start() -> date:
     """That of any setting."""
-    return learning_start(FIRST_DAY_WITH_WEATHER)
+    return learning_start(oldest_first_day())
 
 
 def back_to_past_days(day: date) -> date:
