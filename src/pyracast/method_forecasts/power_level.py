@@ -26,6 +26,4 @@ def stored_level(diagnostics: object) -> StoredLevel | None:
 
 def warned_level(diagnostics: object) -> StoredLevel | None:
     level = stored_level(diagnostics)
-    if level is None or level.equipment_out is None or level.mean <= WARNED_LEVEL:
-        return None
-    return level
+    return level if level is not None and level.mean > WARNED_LEVEL else None

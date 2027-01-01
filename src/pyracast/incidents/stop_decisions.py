@@ -181,13 +181,13 @@ def stop_refused(card: OutageCandidate) -> None:
 
 
 def outage_record_changed(
-    plant_id: int, starts_at: datetime, now: datetime, *, loss_was_recorded: bool
+    plant_id: int, starts_at: datetime, now: datetime, *, back_from: datetime | None
 ) -> None:
-    """Judge decided stops again after a person recorded, changed or cancelled their hours. Those
-    of a recorded loss may hold a stop that was none beside it, which no decision tells."""
-    since = starts_at if loss_was_recorded else _first_decided_after(plant_id, starts_at)
-    if since is not None and since < now:
-        request_stop_judgement(plant_id, since, now)
+    """Judge decided stops again after a person recorded, changed or cancelled their hours. From
+    `back_from` on more of the plant counts as in service, where low readings may be a stop now."""
+    first = min(filter(None, (back_from, _first_decided_after(plant_id, starts_at))), default=now)
+    if first < now:
+        request_stop_judgement(plant_id, first, now)
 
 
 def capacity_behind_stops_changed(plant_id: int, since: datetime, now: datetime) -> None:

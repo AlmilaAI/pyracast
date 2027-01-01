@@ -17,6 +17,7 @@ from pyracast.method_forecasts.forecast_update_reconcile import reconcile_foreca
 from pyracast.method_forecasts.forecast_update_runtime import deliver_forecast_update
 from pyracast.method_forecasts.power_level import WARNED_LEVEL
 from pyracast.method_forecasts.readiness import plants_notices
+from pyracast.notifications.event_messages import missing_forecast_step
 from pyracast.notifications.jobs import process_notification
 from pyracast.plants.capacity import Row
 from pyracast.plants.models import ForecastUpdateState, MethodIssue, MethodIssueVersion
@@ -192,6 +193,26 @@ def test_a_loss_recorded_after_the_calculation_is_not_named(morning: Morning) ->
     morning.outage(SLOT - MINUTE, effect="reduced_capacity", kind="panels")
     morning.at(SLOT)
     assert _shown_codes(morning) == {"production_above_power"}
+
+
+def test_a_missing_forecast_that_does_not_know_whether_a_loss_ran_blames_nothing(
+    morning: Morning,
+) -> None:
+    _forecast_for_today_only(morning)
+    levels = {"method": _at_level(1.58)["method"]}
+    issue(
+        morning.facts,
+        TOMORROW,
+        SLOT - HOUR,
+        50,
+        status="facts_incomplete",
+        diagnostics=levels,
+    )
+    morning.at(SLOT)
+    page = _page(morning)
+    assert (page["result"], page["forecast_reasons"]) == (None, [])
+    assert _shown_codes(morning) == set()
+    assert missing_forecast_step(morning.facts.plant, TOMORROW, SLOT) is None
 
 
 def test_a_forecast_that_does_not_know_whether_a_loss_ran_says_nothing(morning: Morning) -> None:

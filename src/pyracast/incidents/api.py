@@ -230,7 +230,7 @@ class StillOpenInput(CancelInput):
         max_length=MOST_INVERTER_STATIONS,
         required=False,
     )
-    # Until when a loss that outlasted its stated end went on, null while it still does.
+    # When a loss whose stated end has passed did end, null while it still goes on.
     ends_at = AwareDateTime(allow_null=True, default=None)
 
 

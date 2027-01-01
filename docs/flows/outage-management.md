@@ -51,8 +51,7 @@ limits. Unrecorded full stops: [full-stops.md](full-stops.md).
   stale `expected_revision` (409) and closed outages (`INCIDENT_CLOSED`).
 - **A passed end:** stations or panels are asked about until a person answers, cancels or records
   the loss again; by daily email, never an update, when the end comes and every seventh day after.
-  Other records: that day and the next. "Still out" and another time touch only the stations
-  asked about.
+  Other records: that day and the next. An answer touches only the stations asked about.
 - **Open-loss answers and partial returns:** reporting `stations_back` splits an ended record
   for returned stations and leaves the rest open; a new panel total ends the record and begins
   another. "Still so" appends an `OpenLossAnswer` resting prompts without changing forecasts; any

@@ -409,16 +409,18 @@ def _gathering_history(state: PlantReadinessInput) -> ForecastReason:
     return reason
 
 
-def _above_power(level: StoredLevel) -> ForecastReason:
-    """Our rule: a recorded loss is doubted before the details of the plant. Only one that the
-    calculation saw counts: a mail must not wait for another look at the outages."""
-    return ForecastReason(
+def _above_power(level: StoredLevel) -> tuple[ForecastReason, ...]:
+    """Our rule: a recorded loss is doubted before the details of the plant. Only what the
+    calculation saw counts, since a mail must not wait for another look at the outages; where it
+    did not say, nothing is blamed."""
+    if level.equipment_out is None:
+        return ()
+    code = (
         ForecastWaitCode.PRODUCTION_ABOVE_OUTAGE
         if level.equipment_out
-        else ForecastWaitCode.PRODUCTION_ABOVE_POWER,
-        ForecastReasonActor.WORKSPACE_ADMIN,
-        mean_level=level.mean,
+        else ForecastWaitCode.PRODUCTION_ABOVE_POWER
     )
+    return (ForecastReason(code, ForecastReasonActor.WORKSPACE_ADMIN, mean_level=level.mean),)
 
 
 def shown_forecast_reasons(
@@ -426,7 +428,7 @@ def shown_forecast_reasons(
 ) -> tuple[ForecastReason, ...]:
     """What to check about a forecast that is shown or mailed."""
     level = warned_level((version or issue).diagnostics)
-    return () if level is None else (_above_power(level),)
+    return () if level is None else _above_power(level)
 
 
 def _unsorted_forecast_reasons(state: PlantReadinessInput) -> list[ForecastReason]:
@@ -441,7 +443,7 @@ def _unsorted_forecast_reasons(state: PlantReadinessInput) -> list[ForecastReaso
         return reasons
     if approved and state.refused_level is not None:
         # A layout row that begins on a later day leaves the earlier day's refusal standing.
-        return [*reasons, _above_power(state.refused_level)]
+        return [*reasons, *_above_power(state.refused_level)]
     if approved and refusal is None and state.has_ever_issued and state.stored_progress:
         return [_gathering_history(state)]
     if approved and not _approved_waiting(
@@ -477,8 +479,7 @@ def _notices_for_state(state: PlantReadinessInput) -> tuple[ForecastReason, ...]
         or any(reason.mean_level is not None for reason in reasons)
     ):
         return reasons
-    warning = _above_power(state.warned_level)
-    return tuple(sorted([*reasons, warning], key=_action_order))
+    return tuple(sorted([*reasons, *_above_power(state.warned_level)], key=_action_order))
 
 
 def registration_forecast_reasons(

@@ -261,6 +261,66 @@ def test_an_answer_touches_only_the_stations_that_the_question_named(
     assert questions(plant_day) == {rest.pk: "ran_over"}
 
 
+def _told_back(read: SeriesReads, row: PlantIncident, page: str) -> Any:
+    """ "No, it is back", as the page sends it, and as one opened before the release does."""
+    if page == "older":
+        return resolve(read, row, midnight(END))
+    return still_out(read, row, stations=[1], ends_at=midnight(END).isoformat())
+
+
+@pytest.mark.parametrize("page", ["present", "older"])
+def test_back_as_stated_confirms_only_the_stations_that_the_question_named(
+    plant_day: SeriesReads, monkeypatch: pytest.MonkeyPatch, page: str
+) -> None:
+    first, second = _asked_about_the_first_of_two(plant_day, monkeypatch)
+
+    answered = _told_back(plant_day, first, page)
+
+    assert answered.status_code == 200, answered.json()
+    assert questions(plant_day) == {}
+    plant_day.plant.refresh_from_db()
+    assert plant_day.plant.stops_unjudged_since is None
+    _cancelled(plant_day, second)
+    rest = PlantIncident.objects.exclude(pk__in=[first.pk, second.pk]).get()
+    assert (rest.stations_out, rest.ends_at) == ([2], midnight(END))
+    assert questions(plant_day) == {rest.pk: "ran_over"}
+    assert stations_out(plant_day, END - DAY) == {1, 2}
+    assert stations_out(plant_day, END) == set()
+    assert still_out(plant_day, rest, stations=[2]).status_code == 200
+    assert stations_out(plant_day, END) == {2}
+
+
+def test_stops_are_looked_for_from_the_hour_at_which_a_station_came_back(
+    plant_day: SeriesReads,
+) -> None:
+    row = out(plant_day, TODAY - 30 * DAY, 3, 4)
+    back_at = ELEVEN - 2 * HOUR
+    assert resolve(plant_day, row, back_at, stations_back=[3]).status_code == 200
+    plant_day.plant.refresh_from_db()
+    assert plant_day.plant.stops_unjudged_since == back_at
+
+
+def test_back_as_stated_leaves_a_station_that_was_let_go_meanwhile_in_question(
+    plant_day: SeriesReads, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    first, second = _asked_about_the_first_of_two(plant_day, monkeypatch)
+    _cancelled(plant_day, second)
+    assert _told_back(plant_day, first, "present").status_code == 200
+    rest = PlantIncident.objects.exclude(pk__in=[first.pk, second.pk]).get()
+    assert (rest.stations_out, questions(plant_day)) == ([2], {rest.pk: "ran_over"})
+
+
+def test_back_as_stated_confirms_a_whole_record_without_changing_it(
+    plant_day: SeriesReads, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    row = lost(plant_day, 1)
+    at(monkeypatch, ELEVEN + 20 * DAY)
+    assert _told_back(plant_day, row, "present").status_code == 200
+    row.refresh_from_db()
+    assert (row.revision, row.ends_at) == (1, midnight(END))
+    assert questions(plant_day) == {}
+
+
 @pytest.mark.parametrize("until", [None, midnight(END + 4 * DAY)])
 def test_an_answer_about_stations_that_another_record_holds_by_now_changes_nothing(
     plant_day: SeriesReads, monkeypatch: pytest.MonkeyPatch, until: datetime | None

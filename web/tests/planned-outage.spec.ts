@@ -972,8 +972,12 @@ test("a card asks only about the stations that no later record holds", async ({
     ).toBeVisible();
 });
 
-for (const taken of [true, false])
-    test(`another end goes to the stations the card names and ${taken ? "asks no more" : "shows what changed meanwhile"}`, async ({
+for (const [end, taken] of [
+    ["another", true],
+    ["another", false],
+    ["the stated", true],
+] as const)
+    test(`${end} end goes to the stations the card names and ${taken ? "asks no more" : "shows what changed meanwhile"}`, async ({
         page,
     }) => {
         await signIn(page);
@@ -1026,9 +1030,14 @@ for (const taken of [true, false])
         const question = card.getByText(/count as in service again since/);
         await expect(question).toContainText("Inverter stations 3, 9");
 
-        await card.getByRole("button", { name: "Change the time" }).click();
-        await moment(page, "End day and time").fill("2026-11-09T12:00");
-        await card.getByRole("button", { name: "Save", exact: true }).click();
+        if (end === "another") {
+            await card.getByRole("button", { name: "Change the time" }).click();
+            await moment(page, "End day and time").fill("2026-11-09T12:00");
+            await card
+                .getByRole("button", { name: "Save", exact: true })
+                .click();
+        } else
+            await card.getByRole("button", { name: "No, it is back" }).click();
 
         await expect(moment(page, "End day and time")).toHaveCount(0);
         if (taken) await expect(question).toHaveCount(0);
@@ -1043,7 +1052,10 @@ for (const taken of [true, false])
                     expected_revision: 1,
                     question: "ran_over",
                     stations: [3, 9],
-                    ends_at: "2026-11-09T09:00:00.000Z",
+                    ends_at:
+                        end === "another"
+                            ? "2026-11-09T09:00:00.000Z"
+                            : asked.ends_at,
                 },
             },
         ]);

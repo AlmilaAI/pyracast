@@ -2,6 +2,7 @@ from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import date, datetime, timedelta
 from decimal import Decimal
+from itertools import chain
 from math import isfinite
 from typing import Any, cast
 from uuid import UUID, uuid5
@@ -342,12 +343,14 @@ def _write(
     stated_at: datetime | None = None,
     wake: bool = True,
     price_call: PriceCall | None = None,
+    split_off: PlantIncident | None = None,
 ) -> PlantIncident:
+    """`split_off` is the record just written of the stations that left this one."""
     if actor is not None:
         row.automatic = row.read_by_learning = False
         _displace_price_calls(plant, row)
     previous = (
-        PlantIncident.objects.values_list(*FORECAST_AFFECTING_INCIDENT_FIELDS).get(
+        PlantIncident.objects.values_list(*FORECAST_AFFECTING_INCIDENT_FIELDS, named=True).get(
             pk=row.pk, plant_id=row.plant_id
         )
         if row.pk is not None
@@ -370,8 +373,8 @@ def _write(
     )
     starts, effects = {row.starts_at}, {row.effect}
     if previous is not None:
-        starts.add(previous[0])
-        effects.add(previous[3])
+        starts.add(previous.starts_at)
+        effects.add(previous.effect)
     partial_changed = forecast_changed and bool(effects.intersection(PARTIAL_EFFECTS))
     if forecast_changed and effects.intersection(EQUIPMENT_EFFECTS):
         # Losses are weighed together, so what is out in one record decides about the others too.
@@ -393,9 +396,29 @@ def _write(
         if wake and actor is not None:
             request_forward_forecast_update(plant.pk)
     if forecast_changed:
-        loss_was_recorded = previous is not None and bool(effects.intersection(EQUIPMENT_EFFECTS))
-        outage_record_changed(plant.pk, min(starts), now, loss_was_recorded=loss_was_recorded)
+        parts = [row] if split_off is None else [row, split_off]
+        back_from = None if previous is None else _capacity_back_from(previous, parts)
+        outage_record_changed(plant.pk, min(starts), now, back_from=back_from)
     return row
+
+
+def _capacity_back_from(previous: Any, parts: Sequence[PlantIncident]) -> datetime | None:
+    """From when what became of a record leaves more stations or panels in service than before."""
+    if previous.effect not in EQUIPMENT_EFFECTS:
+        return None
+    row, began = parts[0], cast(datetime, previous.starts_at)
+    if (
+        row.cancelled_at is not None
+        or row.effect != previous.effect
+        or row.starts_at > began
+        or not set(previous.stations_out).issubset(chain(*(part.stations_out for part in parts)))
+        or (row.available_dc_mw or 0) > (previous.available_dc_mw or 0)
+    ):
+        return began
+    first_end = min((part.ends_at for part in parts if part.ends_at is not None), default=None)
+    if first_end is None or (previous.ends_at is not None and first_end >= previous.ends_at):
+        return None
+    return max(first_end, began)
 
 
 def _replay(
@@ -915,28 +938,38 @@ def finish_incident(
 def _confirm_stated_end(
     actor: User, plant: Plant, incident_id: int, expected_revision: int, ends_at: datetime
 ) -> PlantIncident | None:
-    """The plant came back as it was stated: the record stays as it is and is not asked about."""
+    """The stated end, where a question about it stands; None where it is another report."""
     row = PlantIncident.objects.select_for_update().get(pk=incident_id, plant=plant)
     if (row.revision, row.ends_at) != (expected_revision, ends_at):
         return None
     asked = current_open_loss_state(plant, row, timezone.now())
     if asked is None or asked[1].kind != OpenLossQuestionKind.RAN_OVER:
         return None
-    _answer(plant, asked[0], actor)
+    return _back_as_stated(actor, plant, row, asked[1].stations_back)
+
+
+def _back_as_stated(
+    actor: User, plant: Plant, row: PlantIncident, answered: Collection[int]
+) -> PlantIncident:
+    """The record keeps its end and is not asked about again. Stations of it that were not
+    `answered` about, since another record held them, get one of their own."""
+    if set(row.stations_out).difference(answered):
+        row = _move_end(actor, plant, row, answered, row.ends_at, None)
+    _answer(plant, row.revisions.get(revision=row.revision), actor)
     # The meter may be comparing this end with its readings right now.
     open_loss_changed(plant.pk, timezone.now())
     return row
 
 
 def _answer(plant: Plant, revision: IncidentRevision, actor: User) -> OpenLossAnswer:
-    """The latest answer of a day stands for it: another loss may end, and ask again, in between."""
+    """The latest answer of a day stands for it: another loss may end, and ask again, in between.
+    A page that shows the earlier one, known by its id, is out of date."""
     now = timezone.now()
-    answer, _ = OpenLossAnswer.objects.update_or_create(
-        revision=revision,
-        answered_on=plant_today(plant, now),
-        defaults={"actor": actor, "answered_at": now},
+    today = plant_today(plant, now)
+    OpenLossAnswer.objects.filter(revision=revision, answered_on=today).delete()
+    return OpenLossAnswer.objects.create(
+        revision=revision, actor=actor, answered_at=now, answered_on=today
     )
-    return answer
 
 
 def return_stations(
@@ -964,7 +997,7 @@ def return_stations(
             check_impact(plant, (back, rest))
         # In this order no moment between the two revisions reads fewer stations out than were.
         _write(plant, back, actor, wake=False)
-        _write(plant, rest, actor)
+        _write(plant, rest, actor, split_off=back)
         if rest.ends_at is None:
             _answer(plant, rest.revisions.get(revision=rest.revision), actor)
         return rest
@@ -1082,7 +1115,7 @@ def _was_planned_until_reopened(row: PlantIncident) -> bool:
     return reopening.actor_id is None and any(revision.snapshot["planned"] for revision in stated)
 
 
-def _extend(
+def _move_end(
     actor: User,
     plant: Plant,
     row: PlantIncident,
@@ -1090,15 +1123,15 @@ def _extend(
     ends_at: datetime | None,
     check_impact: ImpactCheck | None,
 ) -> PlantIncident:
-    """The loss outlasts its stated end: until `ends_at`, or until its return is reported. Of its
-    stations only those `answered` about go on; the rest keeps its end, and its question if open."""
-    rest = set(row.stations_out).difference(answered)
+    """A passed end becomes `ends_at`, or none until the return is reported. Of its stations that
+    holds for those `answered` about; the rest keeps its end, and its question if open."""
+    rest, split_off = set(row.stations_out).difference(answered), None
     if rest and row.ends_at is not None:
         stated_at = first_stated_at(row)
-        ended, extended = _divide(actor, plant, row, rest, row.ends_at, rest_ends_at=ends_at)
-        _write(plant, ended, actor, stated_at=stated_at, wake=False)
+        split_off, moved = _divide(actor, plant, row, rest, row.ends_at, rest_ends_at=ends_at)
+        _write(plant, split_off, actor, stated_at=stated_at, wake=False)
     else:
-        extended = prepare_incident(
+        moved = prepare_incident(
             actor,
             plant,
             incident_id=row.pk,
@@ -1106,8 +1139,8 @@ def _extend(
             values={**_recorded_values(row), "ends_at": ends_at},
         )
     if check_impact is not None:
-        check_impact(plant, extended)
-    return _write(plant, extended, actor)
+        check_impact(plant, moved)
+    return _write(plant, moved, actor, split_off=split_off)
 
 
 @dataclass(frozen=True, slots=True)
@@ -1130,8 +1163,8 @@ def record_open_loss_answer(
     ends_at: datetime | None = None,
     check_impact: ImpactCheck | None = None,
 ) -> RecordedOpenLossAnswer:
-    """The loss goes on, or after its stated end went on until `ends_at`. `stations` are those the
-    question named; the answer is about the ones it still asks about."""
+    """The loss goes on, or ended at `ends_at`, which may be the end it was asked about. `stations`
+    are those the question named; the answer is about the ones it still asks about."""
     if not isinstance(question, str) or question not in OpenLossQuestionKind.values:
         raise DomainError(ErrorCode.INVALID_REQUEST, UNEXPECTED, field="question")
     question_kind = OpenLossQuestionKind(question)
@@ -1156,7 +1189,10 @@ def record_open_loss_answer(
         if stations is not None and not (answered := answered.intersection(stations)):
             raise StaleIncidentError(row)
         if question_kind == OpenLossQuestionKind.RAN_OVER:
-            row = _extend(actor, plant, row, answered, ends_at, check_impact)
+            if ends_at == row.ends_at:
+                row = _back_as_stated(actor, plant, row, answered)
+                return RecordedOpenLossAnswer(row, OpenLossQuestionState(None, None, None))
+            row = _move_end(actor, plant, row, answered, ends_at, check_impact)
             current_revision = row.revisions.get(revision=row.revision)
         if question_kind == OpenLossQuestionKind.METER_CONTRADICTION:
             PartialLossContradiction.objects.filter(incident=row, resolved_at__isnull=True).update(

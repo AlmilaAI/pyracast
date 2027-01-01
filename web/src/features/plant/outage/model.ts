@@ -9,6 +9,7 @@ type StatedStations = components["schemas"]["StatedStationsInput"];
 export type OutageRow = components["schemas"]["IncidentListOutput"];
 export type NamedOutage = Pick<Outage, "title" | "kind">;
 
+// `stations_asked` are those whose passed end was asked about: the answer leaves the rest of the record as it is.
 export type OutageChange =
     | {
           action: "create";
@@ -21,7 +22,6 @@ export type OutageChange =
           outage: Outage;
           values: OutageInput;
           stations?: StatedStations;
-          // The stations whose passed end was asked about: their new end leaves the rest of the record as it is.
           stations_asked?: number[];
       }
     | {
@@ -32,6 +32,7 @@ export type OutageChange =
           stations_back?: number[];
           // The new total of a record of panels, left out when all are back.
           available_dc_mw?: number;
+          stations_asked?: number[];
       }
     | { action: "cancel"; outage: Outage; reason: string };
 

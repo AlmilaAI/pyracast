@@ -10,7 +10,7 @@ from django.utils import timezone
 
 from pyracast.accounts.authorization import Member
 from pyracast.incidents.models import PlantIncident, StopDecision
-from pyracast.incidents.operations import finish_incident
+from pyracast.incidents.operations import finish_incident, save_incident
 from pyracast.method_forecasts.open_stop_runtime import check_open_stops
 from tests.support.outage_records import record_outage
 from tests.support.production_changes import edit, write
@@ -103,6 +103,67 @@ def test_the_hours_of_a_loss_that_is_taken_back_are_judged_again(
     plant.judge()
     [question] = plant.questions()
     assert question.starts_at == plant.at(LOST if settle == "cancel" else LOST + DAY, LIT[0])
+
+
+@pytest.mark.parametrize(
+    ("change", "judged_from"),
+    [
+        pytest.param({"ends_at": LOST + 3 * DAY}, None, id="longer"),
+        pytest.param({"starts_at": LOST - DAY}, None, id="from-earlier"),
+        pytest.param({"available_dc_mw": 5.0}, None, id="more-panels-out"),
+        pytest.param({"ends_at": LOST + DAY}, LOST + DAY, id="shorter"),
+        pytest.param({"starts_at": LOST + DAY}, LOST, id="from-later"),
+        pytest.param({"available_dc_mw": 60.0}, LOST, id="fewer-panels-out"),
+        pytest.param({"effect": "plant_stopped", "available_dc_mw": None}, LOST, id="other-loss"),
+    ],
+)
+def test_only_hours_that_a_changed_loss_gives_back_are_judged_and_by_the_light_already_kept(
+    plant: StandingPlant, change: dict[str, Any], judged_from: date | None
+) -> None:
+    loss = record_outage(
+        plant.system,
+        plant.plant,
+        plant.at(LOST, 0),
+        plant.at(LOST + 2 * DAY, 0),
+        "reduced_capacity",
+        panels_mw=13,
+    )
+    for offset in range(3):
+        measure(plant, LOST + offset * DAY, weak)
+    plant.sky(lambda _model, _start: 0.0)
+    plant.judge()
+    assert (plant.verdicts(), plant.marks()) == ([], (None, None))
+    requested = len(plant.requests)
+    values = {
+        "starts_at": LOST,
+        "ends_at": LOST + 2 * DAY,
+        "effect": "reduced_capacity",
+        "available_dc_mw": 13.0,
+        **change,
+    }
+
+    save_incident(
+        Member(plant.system.member),
+        plant.system.tenant.pk,
+        plant.system.region.pk,
+        plant.plant.pk,
+        incident_id=loss.pk,
+        expected_revision=1,
+        kind="fault",
+        title="",
+        notes="",
+        stations_out=[],
+        **{
+            name: plant.at(value, 0) if name.endswith("_at") else value
+            for name, value in values.items()
+        },
+    )
+
+    since, _ = plant.marks()
+    assert since == (None if judged_from is None else plant.at(judged_from, 0))
+    plant.judge()
+    assert plant.marks() == (None, None)
+    assert len(plant.requests) == requested
 
 
 def test_a_loss_that_had_not_begun_leaves_nothing_to_judge(plant: StandingPlant) -> None:

@@ -38,16 +38,16 @@ def shown(read: SeriesReads, row: PlantIncident) -> dict[str, Any]:
     return dict(listed[row.pk])
 
 
-def still_so(read: SeriesReads, row: PlantIncident) -> None:
-    answered = read.client.post(
+def _still_so(read: SeriesReads, row: PlantIncident, previous: int | None) -> Any:
+    return read.client.post(
         read.path(f"outages/{row.pk}/still-open"),
-        {
-            "expected_revision": row.revision,
-            "question": "still_so",
-            "previous_answer_id": shown(read, row)["open_loss_answer_id"],
-        },
+        {"expected_revision": row.revision, "question": "still_so", "previous_answer_id": previous},
         content_type="application/json",
     )
+
+
+def still_so(read: SeriesReads, row: PlantIncident) -> None:
+    answered = _still_so(read, row, shown(read, row)["open_loss_answer_id"])
     assert answered.status_code == 200, answered.json()
 
 
@@ -101,6 +101,7 @@ def test_the_second_answer_of_a_day_rests_the_question_from_its_own_time(
     morning = ELEVEN + DAY
     at(monkeypatch, morning)
     still_so(plant_day, panels)
+    first = shown(plant_day, panels)["open_loss_answer_id"]
     at(monkeypatch, morning + 4 * HOUR)
     assert resolve(plant_day, stations, morning + 3 * HOUR).status_code == 200
     assert shown(plant_day, panels)["open_loss_question"] == "still_so"
@@ -111,6 +112,14 @@ def test_the_second_answer_of_a_day_rests_the_question_from_its_own_time(
 
     answer = OpenLossAnswer.objects.get(revision__incident=panels)
     assert answer.answered_at == second
+    at(monkeypatch, second + HOUR)
+    another = out(plant_day, TODAY, 5)
+    assert resolve(plant_day, another, second + HOUR).status_code == 200
+    assert shown(plant_day, panels)["open_loss_question"] == "still_so"
+    before_the_second = _still_so(plant_day, panels, first)
+    assert before_the_second.status_code == 409
+    assert shown(plant_day, panels)["open_loss_question"] == "still_so"
+    still_so(plant_day, panels)
     assert shown(plant_day, panels)["open_loss_question"] is None
     at(monkeypatch, morning + 7 * DAY)
     assert shown(plant_day, panels)["open_loss_question"] == "still_so"

@@ -843,7 +843,12 @@ export function OpenLossCheck({
         question: OpenLossQuestion,
         confirmed?: { key: string },
     ) {
-        const change = { action: "resolve", outage: row, ends_at } as const;
+        const change: LossChange = {
+            action: "resolve",
+            outage: row,
+            ends_at,
+            stations_asked: row.open_loss_stations_back,
+        };
         const target: CheckTarget = {
             rowId: row.id,
             revision: row.revision,

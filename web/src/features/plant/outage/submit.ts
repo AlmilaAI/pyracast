@@ -69,7 +69,7 @@ export async function submitOutageChange(
     }
     const path = { ...scope, incident_id: change.outage.id };
     const expected_revision = change.outage.revision;
-    if (change.action === "update" && change.stations_asked?.length) {
+    if (change.action !== "cancel" && change.stations_asked?.length) {
         const incident = await api.post(
             "/api/tenants/{tenant_id}/regions/{region_id}/plants/{plant_id}/outages/{incident_id}/still-open/",
             {
@@ -78,7 +78,10 @@ export async function submitOutageChange(
                     expected_revision,
                     question: "ran_over",
                     stations: change.stations_asked,
-                    ends_at: change.values.ends_at,
+                    ends_at:
+                        change.action === "update"
+                            ? change.values.ends_at
+                            : change.ends_at,
                     ...confirm,
                 },
             },
