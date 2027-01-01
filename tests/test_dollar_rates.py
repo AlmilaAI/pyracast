@@ -297,7 +297,7 @@ def test_an_address_that_moved_is_no_endless_holiday(
     later = asked_every_hour(monkeypatch, later, 24)
     assert alarms(later)
     bank.issued = ISSUED
-    later = asked_every_hour(monkeypatch, later, 1)
+    asked_every_hour(monkeypatch, later, 1)
     assert DollarRate.objects.get(day=date(2026, 1, 12)).bulletin == "2026/7"
 
 
