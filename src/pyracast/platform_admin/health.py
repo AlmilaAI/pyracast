@@ -414,9 +414,9 @@ PRESENTATION: Mapping[str, Presentation] = {
     DOLLAR_RATE_UNREAD: Presentation(
         gettext_lazy("Dollar rates not read"),
         gettext_lazy(
-            "For a day the central bank's dollar rate could not be read. It is tried again every "
-            "hour; until then there is no TL price for plants that are paid in dollars. The server "
-            "log names the reason."
+            "For a day some of the central bank's dollar rates have not been read. They are asked "
+            "for again by themselves; until then plants paid in dollars have no TL price on those "
+            "days. The server log names what the bank answered."
         ),
         gettext_lazy("Open market rates"),
         "action",

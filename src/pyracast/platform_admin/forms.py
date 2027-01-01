@@ -337,7 +337,7 @@ class SupportPriceForm(forms.Form):
     )
     support_price = forms.DecimalField(
         label=gettext_lazy("Support price"),
-        help_text=gettext_lazy("The price in the plant's contract, domestic parts included."),
+        help_text=gettext_lazy("The support price the plant is paid, domestic parts included."),
         max_digits=12,
         decimal_places=6,
         widget=forms.NumberInput(attrs={"step": "any", "autocomplete": "off"}),

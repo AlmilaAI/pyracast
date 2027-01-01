@@ -13,7 +13,6 @@ from django.urls import reverse
 from psycopg.errors import CheckViolation
 
 from pyracast.accounts.authorization import Member
-from pyracast.accounts.models import ServiceCursor
 from pyracast.background.clock import Clock
 from pyracast.background.failures import Deferrals
 from pyracast.market_rules import dollar_rates
@@ -27,6 +26,7 @@ from pyracast.market_rules.dollar_rates import (
 )
 from pyracast.market_rules.models import DollarRate
 from pyracast.plants.capacity import Values
+from pyracast.plants.models import Plant, PlantRegime, PlantRegimeRow
 from pyracast.plants.operations import create_plant
 from pyracast.plants.parameters import PlantParameters
 from pyracast.plants.regime import InitialRegime
@@ -37,6 +37,8 @@ from tests.support.domain import make_system, plant_today
 pytestmark = pytest.mark.django_db(transaction=True)
 
 DAY = timedelta(days=1)
+HOUR = timedelta(hours=1)
+MINUTE = timedelta(minutes=1)
 NOON = datetime(2026, 1, 13, 9, tzinfo=UTC)
 # The bank's own answers for the turn of the year; the other days had no bulletin.
 ISSUED = {
@@ -111,17 +113,27 @@ def at(monkeypatch: pytest.MonkeyPatch, now: datetime) -> None:
     monkeypatch.setattr("pyracast.market_rules.dollar_rates.timezone.now", lambda: now)
 
 
-def unread() -> bool:
-    return ServiceCursor.objects.filter(scope=DOLLAR_RATE_UNREAD).exists()
+def asked_every_hour(monkeypatch: pytest.MonkeyPatch, first: datetime, hours: int) -> datetime:
+    """The dispatcher and a worker that takes each job at once; returns the next hour."""
+    worker = MagicMock()
+    worker.send.side_effect = deliver_dollar_rates
+    for after in range(hours):
+        at(monkeypatch, first + after * HOUR)
+        dispatch_dollar_rates(worker, now=first + after * HOUR)
+    return first + hours * HOUR
 
 
-def mark(now: datetime = NOON) -> None:
-    ServiceCursor.objects.create(scope=DOLLAR_RATE_UNREAD, updated_at=now)
+def alarms(now: datetime) -> bool:
+    return alarm_count(DOLLAR_RATE_UNREAD, now) == 1
 
 
-def supported_plant() -> None:
+def no_bulletin(_: httpx.Request) -> httpx.Response:
+    return httpx.Response(404)
+
+
+def supported_plant() -> Plant:
     system = make_system()
-    create_plant(
+    return create_plant(
         Member(system.member),
         system.tenant.pk,
         system.region.pk,
@@ -132,11 +144,11 @@ def supported_plant() -> None:
 
 
 def test_each_day_that_is_over_is_read_once(bank: Bank, monkeypatch: pytest.MonkeyPatch) -> None:
-    mark()
     deliver_dollar_rates(0)
 
     days = [FIRST_DAY + back * DAY for back in range(13)]
-    assert bank.asked == days
+    assert bank.asked[0] == days[-1]
+    assert sorted(bank.asked) == days
     assert {
         row.day: (row.bulletin, str(row.buying.quantize(Decimal("0.0001"))))
         for row in DollarRate.objects.filter(buying__isnull=False)
@@ -144,7 +156,6 @@ def test_each_day_that_is_over_is_read_once(bank: Bank, monkeypatch: pytest.Monk
     } == ISSUED
     empty = DollarRate.objects.filter(buying=None, bulletin=None)
     assert sorted(empty.values_list("day", flat=True)) == sorted(set(days) - ISSUED.keys())
-    assert not unread()
 
     # Until the day has ended in Istanbul its bulletin may still come, so 404 would say nothing.
     bank.asked.clear()
@@ -217,6 +228,10 @@ def broken_answers() -> dict[str, Callable[[httpx.Request], httpx.Response]]:
         "no number": said(bulletin(day, "", "42.9500")),
         "no dollar": said(good.replace(b'Kod="USD"', b'Kod="CAD"', 1)),
         "two dollars": said(good.replace(b'Kod="AUD"', b'Kod="USD"', 1)),
+        "two rates": said(good.replace(b"<Isim>", b"<ForexBuying>52</ForexBuying><Isim>", 1)),
+        "two units": said(good.replace(b"<Isim>", b"<Unit>1</Unit><Isim>", 1)),
+        "unknown encoding": said(good.replace(b"UTF-8", b"bank-9", 1)),
+        "unreadable encoding": said(good.replace(b"UTF-8", b"utf-7", 1)),
         "no rate": said(bulletin(day, "2026/3", "")),
         "nought": said(bulletin(day, "2026/3", "0.0000")),
         "a comma": said(bulletin(day, "2026/3", "42,9500")),
@@ -230,12 +245,10 @@ def test_an_answer_that_cannot_be_read_is_no_holiday_and_holds_up_no_other_day(
 ) -> None:
     day = date(2026, 1, 6)
     bank.broken[day] = broken_answers()[name]
-    mark()
     deliver_dollar_rates(0)
 
     assert not DollarRate.objects.filter(day=day).exists()
     assert rates_between(day, day + DAY) == {day + DAY: Decimal("42.96")}
-    assert unread()
     assert "dollar_rate_not_read day=2026-01-06" in caplog.text
 
     del bank.broken[day]
@@ -243,93 +256,186 @@ def test_an_answer_that_cannot_be_read_is_no_holiday_and_holds_up_no_other_day(
     deliver_dollar_rates(0)
     assert bank.asked == [day]
     assert rates_between(day, day) == {day: Decimal("42.95")}
-    assert not unread()
 
 
 def test_a_bank_that_answers_nothing_is_left_alone_after_three_days(bank: Bank) -> None:
     for day in (FIRST_DAY + back * DAY for back in range(13)):
         bank.broken[day] = lambda _: httpx.Response(500)
-    mark()
     deliver_dollar_rates(0)
     assert len(bank.asked) == 3
-    assert unread()
+
+
+@pytest.mark.parametrize("first", [date(2025, 12, 31), date(2026, 1, 5), date(2026, 1, 10)])
+def test_three_days_that_cannot_be_read_hold_up_no_other_day(
+    bank: Bank, monkeypatch: pytest.MonkeyPatch, first: date
+) -> None:
+    supported_plant()
+    lost = [first + after * DAY for after in range(3)]
+    bank.broken = {day: lambda _: httpx.Response(500) for day in lost}
+    asked_every_hour(monkeypatch, NOON, 12)
+    held = set(DollarRate.objects.values_list("day", flat=True))
+    assert held == {FIRST_DAY + back * DAY for back in range(13)} - set(lost)
 
 
 def test_a_reading_ends_while_its_worker_still_has_time(
     bank: Bank, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(Clock, "elapsed", lambda _: 0.0 if len(bank.asked) < 4 else 101.0)
-    mark()
     deliver_dollar_rates(0)
     assert DollarRate.objects.count() == len(bank.asked) == 4
-    # It could read the bank; the other days follow in the next hour.
-    assert not unread()
 
 
 def test_an_address_that_moved_is_no_endless_holiday(
     bank: Bank, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    bank.issued = {FIRST_DAY: ISSUED[FIRST_DAY]}
-    mark()
-    deliver_dollar_rates(0)
-    assert DollarRate.objects.latest("day").day == FIRST_DAY + 10 * DAY
-    assert unread()
-
-    DollarRate.objects.all().delete()
-    bank.issued = {}
-    deliver_dollar_rates(0)
-    assert not DollarRate.objects.exists()
-
-
-def test_a_missing_number_has_the_empty_days_before_it_asked_again(
-    bank: Bank, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    lost = date(2026, 1, 8)
-    bank.broken[lost] = lambda _: httpx.Response(404)
-    deliver_dollar_rates(0)
-    # The bank counted from 4 to 6, so the day between them had a bulletin.
-    assert not DollarRate.objects.filter(day=lost).exists()
-    assert DollarRate.objects.filter(day=date(2026, 1, 4)).exists()
-    assert lost not in rates_between(lost, lost)
-
-    bank.asked.clear()
-    deliver_dollar_rates(0)
-    assert bank.asked == [lost]
-    # An answer that stays the same is believed: the bank may pass over a number.
-    assert rates_between(lost, lost) == {lost: Decimal("42.96")}
-
-    DollarRate.objects.all().delete()
-    bank.broken = {date(2026, 1, 2): lambda _: httpx.Response(404)}
-    deliver_dollar_rates(0)
-    held = set(DollarRate.objects.values_list("day", flat=True))
-    assert not held & {date(2026, 1, day) for day in (1, 2, 3, 4)}
-
-
-def test_a_reading_is_sent_once_an_hour_and_marked_before_it_runs(
-    bank: Bank, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    actor = MagicMock()
-    # No plant is paid by a fixed price.
-    assert dispatch_dollar_rates(actor, now=NOON) == 0
-    assert not unread()
-
     supported_plant()
-    assert dispatch_dollar_rates(actor, now=NOON + timedelta(minutes=59)) == 0
-    sent_at = NOON + timedelta(hours=1)
-    assert dispatch_dollar_rates(actor, now=sent_at) == 1
-    assert dispatch_dollar_rates(actor, now=sent_at + timedelta(minutes=30)) == 0
-    actor.send.assert_called_once_with(0)
-    assert unread()
+    bank.issued = {FIRST_DAY: ISSUED[FIRST_DAY]}
+    later = asked_every_hour(monkeypatch, NOON, 1)
+    assert list(rates_between(FIRST_DAY, date(2026, 1, 12))) == [
+        FIRST_DAY + after * DAY for after in range(11)
+    ]
+    later = asked_every_hour(monkeypatch, later, 24)
+    assert alarms(later)
+    bank.issued = ISSUED
+    later = asked_every_hour(monkeypatch, later, 1)
+    assert DollarRate.objects.get(day=date(2026, 1, 12)).bulletin == "2026/7"
 
-    # A worker that never took the job leaves the mark, and another sending does not renew it.
-    assert dispatch_dollar_rates(actor, now=sent_at + timedelta(hours=23)) == 1
-    assert alarm_count(DOLLAR_RATE_UNREAD, sent_at + DAY - timedelta(minutes=1)) == 0
-    assert alarm_count(DOLLAR_RATE_UNREAD, sent_at + DAY) == 1
-    at(monkeypatch, sent_at + DAY)
-    deliver_dollar_rates(0)
-    assert alarm_count(DOLLAR_RATE_UNREAD, sent_at + DAY) == 0
-    assert dispatch_dollar_rates(actor, now=sent_at + timedelta(hours=25)) == 0
-    assert not unread()
+
+def test_a_day_that_the_numbers_skip_stays_unread_until_it_is_read(
+    bank: Bank, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    supported_plant()
+    lost = date(2026, 1, 8)
+    bank.broken[lost] = no_bulletin
+    later = asked_every_hour(monkeypatch, NOON, 1)
+    # The bank counted from 4 to 6; its weekends and holidays stay as they are.
+    assert rates_between(lost - DAY, lost + 2 * DAY).keys() == {
+        lost - DAY,
+        lost + DAY,
+        lost + 2 * DAY,
+    }
+    assert date(2026, 1, 4) in rates_between(date(2026, 1, 1), date(2026, 1, 6))
+    assert not alarms(later)
+
+    # The same answer settles nothing: once a day it is asked for again.
+    bank.asked.clear()
+    later = asked_every_hour(monkeypatch, later, 50)
+    assert bank.asked.count(lost) == 2
+    assert lost not in rates_between(lost, lost)
+    assert alarms(later)
+
+    bank.broken.clear()
+    later = asked_every_hour(monkeypatch, later, 26)
+    assert rates_between(lost, lost) == {lost: Decimal("42.97")}
+    assert not alarms(later)
+
+
+def test_a_number_that_never_comes_counts_as_passed_over_after_a_week(
+    bank: Bank, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    supported_plant()
+    lost = date(2026, 1, 8)
+    bank.broken[lost] = no_bulletin
+    later = asked_every_hour(monkeypatch, NOON, 7 * 24)
+    assert lost not in rates_between(lost, lost)
+    assert "dollar_rate_number_passed_over" not in caplog.text
+
+    later = asked_every_hour(monkeypatch, later, 24)
+    assert rates_between(lost, lost) == {lost: Decimal("42.96")}
+    assert caplog.text.count("dollar_rate_number_passed_over day=2026-01-08") == 1
+    bank.asked.clear()
+    asked_every_hour(monkeypatch, later, 48)
+    assert lost not in bank.asked
+    assert caplog.text.count("dollar_rate_number_passed_over") == 1
+
+
+def test_a_gap_is_read_from_the_days_held_also_after_a_restore(
+    bank: Bank, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    supported_plant()
+    day = date(2026, 1, 7)
+    DollarRate.objects.bulk_create(
+        DollarRate(day=held, read_at=NOON - 30 * DAY, buying=buying, bulletin=number)
+        for held, buying, number in (
+            (day, Decimal("42.96"), "2026/4"),
+            (day + DAY, None, None),
+            (day + 2 * DAY, Decimal("42.98"), "2026/6"),
+        )
+    )
+    assert list(rates_between(day, day + 2 * DAY)) == [day, day + 2 * DAY]
+    asked_every_hour(monkeypatch, NOON, 1)
+    assert day + DAY in bank.asked
+    assert rates_between(day + DAY, day + DAY) == {day + DAY: Decimal("42.97")}
+
+
+def test_rates_are_asked_for_once_an_hour_and_only_for_pay_that_still_stands(
+    bank: Bank, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    worker = MagicMock()
+    # No plant is paid by a fixed price.
+    assert dispatch_dollar_rates(worker, now=NOON) == 0
+    plant = supported_plant()
+    assert dispatch_dollar_rates(worker, now=NOON + 59 * MINUTE) == 0
+    assert dispatch_dollar_rates(worker, now=NOON + HOUR) == 1
+    assert dispatch_dollar_rates(worker, now=NOON + 90 * MINUTE) == 0
+    worker.send.assert_called_once_with(0)
+
+    # Its newest record says that it is paid by the market.
+    (row,) = PlantRegimeRow.objects.filter(plant=plant)
+    newest = PlantRegime.objects.create(
+        plant=plant, revision=2, recorded_at=NOON, actor=row.regime.actor, origin="workspace"
+    )
+    PlantRegimeRow.objects.create(
+        regime=newest,
+        plant=plant,
+        entry=1,
+        first_day=row.first_day,
+        licence_kind="licensed",
+        seller="self",
+        scheme="market",
+        field_sources=row.field_sources,
+    )
+    assert dispatch_dollar_rates(worker, now=NOON + 2 * HOUR) == 0
+    assert not alarms(NOON + 2 * DAY)
+
+
+def killed(_: int) -> None:
+    """A job that was sent and never ran."""
+
+
+def no_time(_: int) -> None:
+    """A job whose time was over before its first question."""
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(Clock, "elapsed", lambda _: 101.0)
+        deliver_dollar_rates(0)
+
+
+@pytest.mark.parametrize("job", [killed, no_time])
+def test_days_that_are_not_read_are_told_after_a_day_whatever_held_them_up(
+    bank: Bank, monkeypatch: pytest.MonkeyPatch, job: Callable[[int], None]
+) -> None:
+    supported_plant()
+    worker = MagicMock()
+    worker.send.side_effect = job
+    for after in range(24):
+        at(monkeypatch, NOON + after * HOUR)
+        dispatch_dollar_rates(worker, now=NOON + after * HOUR)
+    assert worker.send.call_count >= 20
+    assert not alarms(NOON + DAY - MINUTE)
+    assert alarms(NOON + DAY)
+
+    # Only the days themselves end it.
+    asked_every_hour(monkeypatch, NOON + DAY, 2)
+    assert not alarms(NOON + 2 * DAY)
+
+
+def test_days_are_told_too_while_the_queue_is_full(monkeypatch: pytest.MonkeyPatch) -> None:
+    supported_plant()
+    worker = MagicMock()
+    monkeypatch.setattr(dollar_rates, "queue_full", lambda *_: True)
+    for after in range(48):
+        assert dispatch_dollar_rates(worker, now=NOON + after * HOUR) == 0
+    assert alarms(NOON + DAY)
 
 
 def test_a_reading_waits_for_the_forecasts_and_for_a_full_queue(

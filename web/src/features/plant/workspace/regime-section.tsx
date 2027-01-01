@@ -159,8 +159,13 @@ function rowInForce(
     return match;
 }
 
-const paysSupport = (row: RegimeRow | null): boolean =>
-    row?.scheme === "yekdem" || row?.scheme === "yeka";
+/** Whether support runs on the first day of a period with the pay of `row`. */
+const paysSupport = (
+    row: RegimeRow | null,
+    firstDay = row?.first_day ?? "",
+): boolean =>
+    (row?.scheme === "yekdem" || row?.scheme === "yeka") &&
+    (!row.scheme_ends_on || firstDay <= row.scheme_ends_on);
 
 /** The day since when this price holds: a row added for another reason took the price over. */
 function priceHoldsSince(rows: readonly RegimeRow[], row: RegimeRow): string {
@@ -845,7 +850,9 @@ function RegimeEditor({
     const supportPriceText = useSupportPriceText();
 
     const form: RegimeDraft = { ...target, ...answersInForce(baseRow, own) };
-    const asksPrice = form.licence_kind === "licensed" && paysSupport(baseRow);
+    const asksPrice =
+        form.licence_kind === "licensed" &&
+        paysSupport(baseRow, form.first_day);
     const price = {
         amount:
             ownPrice.amount ?? format.editableDecimal(baseRow?.support_price),
@@ -997,10 +1004,12 @@ function RegimeEditor({
             fieldIssues.push(["seller_other", t("sellerOtherRequired")]);
         }
         const sentPrice = enteredPrice(fieldIssues);
-        if (fieldIssues.length > 0) {
+        const [firstIssue] = fieldIssues;
+        if (firstIssue) {
             const fields = Object.fromEntries(fieldIssues);
             setAlert({
-                error: new DisplayError(""),
+                // As the server's refusals do; the box lists it once, at its field.
+                error: new DisplayError(firstIssue[1]),
                 fields,
                 entries: fieldEntries(formRef.current, fields),
                 changes: [],

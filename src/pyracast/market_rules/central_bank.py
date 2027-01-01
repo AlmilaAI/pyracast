@@ -6,7 +6,6 @@ from decimal import Decimal
 from xml.etree.ElementTree import ParseError
 
 import httpx
-from defusedxml import DefusedXmlException
 from defusedxml.ElementTree import fromstring
 
 from pyracast.outbound import TIMEOUT, UnboundedResponseError, read_bounded
@@ -55,13 +54,16 @@ def read_bulletin(bank: httpx.Client, day: date) -> Bulletin | None:
 def parse_bulletin(body: bytes, day: date) -> Bulletin:
     try:
         root = fromstring(body, forbid_dtd=True)
-    except ParseError, DefusedXmlException:
+    except ParseError, LookupError, ValueError:
+        # Also an entity, and an encoding that is not known or cannot be read.
         raise BulletinError("not_xml") from None
     number = root.get("Bulten_No", "")
     if root.get("Tarih") != f"{day:%d.%m.%Y}" or not _NUMBER.fullmatch(number):
         raise BulletinError("another_bulletin")
-    dollars = root.findall("Currency[@Kod='USD']")
-    buying = dollars[0].findtext("ForexBuying", "") if len(dollars) == 1 else ""
-    if not _RATE.fullmatch(buying) or dollars[0].findtext("Unit") != "1":
+    units, rates = (
+        [found.text or "" for found in root.findall(f"Currency[@Kod='USD']/{name}")]
+        for name in ("Unit", "ForexBuying")
+    )
+    if units != ["1"] or len(rates) != 1 or not _RATE.fullmatch(rates[0]):
         raise BulletinError("no_dollar_rate")
-    return Bulletin(number, Decimal(buying))
+    return Bulletin(number, Decimal(rates[0]))

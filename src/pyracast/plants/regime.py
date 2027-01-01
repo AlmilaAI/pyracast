@@ -90,7 +90,7 @@ SELLER_REQUIRED = _("Choose who sells the electricity.")
 OTHER_SELLER_ONLY_FIELD = _("This field applies only when seller is Other.")
 SELLER_OTHER_REQUIRED = _("Describe who sells the electricity.")
 ENDING_SCHEME_ONLY_FIELD = _("This field applies only to YEKDEM, YEKA or Other schemes.")
-SUPPORT_PRICE_ONLY_FIELD = _("This field applies only to YEKDEM or YEKA.")
+SUPPORT_PRICE_ONLY_FIELD = _("This field applies only while YEKDEM or YEKA support runs.")
 SUPPORT_PRICE_UNIT_REQUIRED = _("Choose the unit of the price.")
 POSITIVE_NUMBER = _("Enter a value above 0.")
 NONNEGATIVE_NUMBER = _("Enter 0 or a higher value.")
@@ -319,6 +319,12 @@ def _inherit_unlicensed_grid_level(
     return default_unlicensed_grid_level()
 
 
+def _starts_with_support(row: RegimeRow) -> bool:
+    return row.scheme in FIXED_PRICE_SCHEMES and (
+        row.scheme_ends_on is None or row.first_day <= row.scheme_ends_on
+    )
+
+
 @dataclass(frozen=True)
 class FieldScope:
     applies: Callable[[RegimeRow], bool]
@@ -339,12 +345,9 @@ FIELD_SCOPES: Mapping[str, FieldScope] = {
     "scheme_ends_on": FieldScope(
         lambda row: row.scheme in ENDING_SCHEMES, ENDING_SCHEME_ONLY_FIELD
     ),
-    "support_price": FieldScope(
-        lambda row: row.scheme in FIXED_PRICE_SCHEMES, SUPPORT_PRICE_ONLY_FIELD
-    ),
-    "support_price_unit": FieldScope(
-        lambda row: row.scheme in FIXED_PRICE_SCHEMES, SUPPORT_PRICE_ONLY_FIELD
-    ),
+    # After `scheme_ends_on`, on which these two depend.
+    "support_price": FieldScope(_starts_with_support, SUPPORT_PRICE_ONLY_FIELD),
+    "support_price_unit": FieldScope(_starts_with_support, SUPPORT_PRICE_ONLY_FIELD),
 }
 
 
@@ -393,12 +396,11 @@ def _merge_omitted_fields(
     if provided & SUPPORT_PRICE_FIELDS:
         # An amount never takes over the unit of the one before, nor a unit its amount.
         provided |= SUPPORT_PRICE_FIELDS
-    scoped: dict[str, Any] = {
-        name: getattr(base, name) if scope.applies(merged) else None
-        for name, scope in FIELD_SCOPES.items()
-        if name not in provided
-    }
-    return replace(merged, **scoped)
+    for name, scope in FIELD_SCOPES.items():
+        if name not in provided:
+            omitted: dict[str, Any] = {name: getattr(base, name) if scope.applies(merged) else None}
+            merged = replace(merged, **omitted)
+    return merged
 
 
 def _check_workspace_seller_other(row: RegimeRow) -> None:
@@ -1088,7 +1090,7 @@ def enter_support_price(
     plant = Plant.objects.select_related("region").get(pk=plant_id)
     shown = PlantRegime.objects.filter(plant=plant, revision=expected_revision).first()
     row = in_force(regime_rows(shown), first_day) if shown else None
-    if row is None or row.scheme not in FIXED_PRICE_SCHEMES:
+    if row is None or not _starts_with_support(replace(row, first_day=first_day)):
         raise DomainError(ErrorCode.INVALID_REQUEST, NO_SUPPORT_ON_DAY, field="first_day")
     priced = replace(row, first_day=first_day, support_price=price, support_price_unit=unit)
     change = CorrectRegime if first_day == row.first_day else AddRegime

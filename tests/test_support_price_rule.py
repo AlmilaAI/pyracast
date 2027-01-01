@@ -63,10 +63,11 @@ def dollars(first_day: date, cents: str = "13.3", **values: Any) -> dict[str, An
 
 
 def rate(day: date, buying: str | None) -> None:
+    earlier = DollarRate.objects.exclude(bulletin=None).count()
     DollarRate.objects.create(
         day=day,
         buying=buying and Decimal(buying),
-        bulletin=buying and f"2026/{day:%j}".replace("/0", "/"),
+        bulletin=buying and f"2026/{earlier + 1}",
         read_at=READ_AT,
     )
 

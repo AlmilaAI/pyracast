@@ -8,7 +8,7 @@ against first-filed KGÜP plans ([MARKET.md](../MARKET.md)).
 - `src/pyracast/plants/error_cost_month.py` — `plant_month_error_cost` calculation.
 - `src/pyracast/plants/error_cost_workbook.py` — downloadable Excel error-cost workbook.
 - `src/pyracast/market_rules/support_prices.py` — what a supported plant is paid per MWh in an
-  hour, or why that is not known; `dollar_rates.py` keeps the central bank's rate of each day.
+  hour, or why not; `dollar_rates.py` keeps the central bank's daily rates.
 - `tests/fixtures/settlement_cases.json` — hours priced from the law, without our code. The server
   (`tests/test_settlement_cases.py`) and the public calculators
   (`web/tests/settlement-cases.spec.ts`) must both match every one; add new cases there.
@@ -32,7 +32,8 @@ against first-filed KGÜP plans ([MARKET.md](../MARKET.md)).
 - **Support price:** entered in Licence and sales or the console, never filled in by us, and shown
   to the workspace only. An unknown price is never read as zero, the market's or the law's. US cents
   count at the buying rate of the delivery day, or of the last bulletin up to ten days before.
-  Each ended day is asked for once; `dollar_rate_unread` alarms after a day without a full reading.
+  Ended days are asked for until read; one whose bulletin number is missing
+  counts as unread for a week. `dollar_rate_unread` alarms after a day.
 - **Unpriced hours and settlement guard:** missing output, first plan, price, direction or rate
   leaves the hour unpriced; only priced hours determine the output basis, and missing readings
   reduce coverage. Quarter-hour settlement stops both sums.

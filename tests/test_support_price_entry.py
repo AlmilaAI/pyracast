@@ -220,8 +220,8 @@ def test_rows_that_differ_only_in_price_are_two_rows() -> None:
         (
             {"scheme": "market", **DOLLARS},
             "support_price",
-            "This field applies only to YEKDEM or YEKA.",
-            "Bu alan yaln\u0131zca YEKDEM veya YEKA için geçerlidir.",
+            "This field applies only while YEKDEM or YEKA support runs.",
+            "Bu alan yaln\u0131zca YEKDEM veya YEKA desteği sürerken geçerlidir.",
         ),
     ],
     ids=["no unit", "no amount", "cents as lira", "lira as cents", "market"],
@@ -236,6 +236,34 @@ def test_a_price_that_cannot_be_right_is_refused_in_both_languages(
     assert settings.refused(**values) == {field: english}
     assert settings.refused(**values, language="tr") == {field: turkish}
     assert settings.revision == 2
+
+
+def test_no_price_begins_after_support_has_ended() -> None:
+    settings = Settings(make_system())
+    last_day = settings.first_day + timedelta(days=10)
+    settings.saved(**DOLLARS, scheme_ends_on=last_day.isoformat())
+    after = {"first_day": (last_day + timedelta(days=1)).isoformat()}
+
+    for operation in ("add", "correct"):
+        refused = settings.refused(operation=operation, **after, **DOLLARS)
+        assert refused == {
+            "support_price": "This field applies only while YEKDEM or YEKA support runs."
+        }
+    console = Console(settings.plant_id)
+    answer = console.enter(expected_revision=settings.revision, **after)
+    assert answer.status_code == 400
+    assert "no YEKDEM or YEKA support recorded on this day" in answer.content.decode()
+    assert not PlantRegimeEvidence.objects.exists()
+
+    # Another change after the end leaves the price with the days that were supported.
+    assert price(settings.saved("add", **after, seller="aggregator")) == NOT_KNOWN
+    first, later = settings.rows
+    assert (first.support_price, later.support_price) == (Decimal("13.3"), None)
+    assert "Support price" in console.page()
+    # Its last day is a day with support.
+    day = {"first_day": last_day.isoformat()}
+    kept = settings.saved("add", **day, support_price=14, support_price_unit="us_cent_kwh")
+    assert price(kept) == (14, "us_cent_kwh", "declared")
 
 
 def test_an_edit_on_an_older_revision_conflicts() -> None:

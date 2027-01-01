@@ -21,13 +21,16 @@ SOURCES = (
     '@.key == "feeds_consumer_at_connection_point") || @.value.type() != "string" || '
     '(@.value != "declared" && @.value != "derived" && @.value != "assumed"))'
 )
-# On the way back the columns are gone: what names them would break the checks of before.
-FORGET_PRICES = """
-ALTER TABLE plants_plantregimerow DISABLE TRIGGER plantregimerow_immutable;
-UPDATE plants_plantregimerow SET field_sources = field_sources - 'support_price'
-WHERE field_sources ? 'support_price';
-ALTER TABLE plants_plantregimerow ENABLE TRIGGER plantregimerow_immutable;
-DELETE FROM plants_plantregimeevidence WHERE kind = 'support_price';
+
+# Without their prices two dated rows can be equal, which the next edit refuses; and the checks
+# of before know neither this source nor this kind of evidence.
+REFUSE_WHILE_PRICED = """
+DO $$ BEGIN
+IF EXISTS (SELECT FROM plants_plantregimerow WHERE support_price IS NOT NULL)
+OR EXISTS (SELECT FROM plants_plantregimeevidence WHERE kind = 'support_price') THEN
+    RAISE EXCEPTION 'Support prices are recorded, so this step does not go back.';
+END IF;
+END $$;
 """
 
 
@@ -41,7 +44,6 @@ class Migration(migrations.Migration):
         migrations.RemoveConstraint(
             model_name="plantregimerow", name="plantregimerow_field_sources_chk"
         ),
-        migrations.RunSQL(migrations.RunSQL.noop, FORGET_PRICES),
         migrations.AddField(
             model_name="plantregimerow",
             name="support_price",
@@ -112,4 +114,5 @@ class Migration(migrations.Migration):
                 name="plantregimerow_field_sources_chk",
             ),
         ),
+        migrations.RunSQL(migrations.RunSQL.noop, REFUSE_WHILE_PRICED),
     ]

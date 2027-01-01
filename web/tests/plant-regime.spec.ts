@@ -2432,12 +2432,12 @@ for (const [lang, text] of [
             price: "Support price",
             unit: "Unit",
             cents: "US cents/kWh",
-            hint: "The support price in your contract, domestic parts included.",
+            hint: "The support price you are paid, domestic parts included.",
             lira: "When a TL price is updated, add the new one with the day it applies from.",
             missing: "Not set",
             saved: "13.3 US cents/kWh",
             tender: "1,180.5 TL/MWh (From 1 October 2026)",
-            noUnit: "Choose the unit of the price.",
+            noUnit: "Could not be saved.Unit: Choose the unit of the price.",
             noNumber: "Enter the price as a number, such as 13.3.",
             grouped: "Check the dot in 6.650: remove it for 6650 TL/MWh.",
             edit: "Fix this entry",
@@ -2452,12 +2452,12 @@ for (const [lang, text] of [
             price: "Destek fiyatı",
             unit: "Birim",
             cents: "ABD cent/kWh",
-            hint: "Sözleşmenizdeki destek fiyatı; yerli katkı dahil.",
+            hint: "Aldığınız destek fiyatı; yerli katkı dahil.",
             lira: "TL fiyat güncellendikçe yenisini, geçerli olduğu günle ekleyin.",
             missing: "Girilmedi",
             saved: "13,3 ABD cent/kWh",
             tender: "1.180,5 TL/MWh (1 Ekim 2026 tarihinden itibaren)",
-            noUnit: "Fiyatın birimini seçin.",
+            noUnit: "Kaydedilemedi.Birim: Fiyatın birimini seçin.",
             noNumber: "Fiyatı sayıyla girin. Örnek: 13,3.",
             grouped:
                 "6.650 içindeki noktayı kontrol edin: 6650 TL/MWh için noktayı kaldırın.",
@@ -2525,7 +2525,7 @@ for (const [lang, text] of [
         await edit.click();
         await price.fill(lang === "tr" ? "13,3" : "13.3");
         await save.click();
-        await expect(alert).toContainText(text.noUnit);
+        await expect(alert).toHaveText(text.noUnit);
         await unit.selectOption("tl_mwh");
         await expect(page.getByText(text.lira)).toBeVisible();
         await price.fill("6.650");
@@ -2575,6 +2575,7 @@ for (const [lang, text] of [
         const tender: MockRegimeRow = {
             ...licensedRow,
             scheme: "yeka",
+            scheme_ends_on: "2027-06-30",
             support_price: 1180.5,
             support_price_unit: "tl_mwh",
             warnings: [],
@@ -2630,9 +2631,11 @@ for (const [lang, text] of [
         await page.getByRole("button", { name: text.add }).click();
         const price = page.getByLabel(text.price, { exact: true });
         await expect(price).toHaveValue(lang === "tr" ? "1180,5" : "1180.5");
-        // Before the support began there is no price to enter.
-        await page.getByLabel(text.day).fill("2026-03-01");
-        await expect(price).toHaveCount(0);
+        // Before the support began and after it ended there is no price to enter.
+        for (const day of ["2026-03-01", "2027-07-01"]) {
+            await page.getByLabel(text.day).fill(day);
+            await expect(price).toHaveCount(0);
+        }
         await page.getByLabel(text.day).fill("2027-01-01");
         await price.fill(lang === "tr" ? "1242,755" : "1242.755");
         await page.getByRole("button", { name: text.save }).click();

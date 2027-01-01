@@ -1004,7 +1004,7 @@
         "supportScheme": "Support scheme",
         "schemeEndsOn": "Ends",
         "supportPrice": "Support price",
-        "supportPriceHint": "The support price in your contract, domestic parts included.",
+        "supportPriceHint": "The support price you are paid, domestic parts included.",
         "supportPriceUnit": "Unit",
         "chooseUnit": "Choose",
         "unitRequired": "Choose the unit of the price.",

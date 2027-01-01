@@ -1258,9 +1258,6 @@ msgid ""
 "This change was edited while you were editing. Check it and save again."
 msgstr "Bu değişiklik siz düzenlerken değişti. Kontrol edip yeniden kaydedin."
 
-msgid "This field applies only to YEKDEM or YEKA."
-msgstr "Bu alan yalnızca YEKDEM veya YEKA için geçerlidir."
-
 msgid "This field applies only to YEKDEM, YEKA or Other schemes."
 msgstr ""
 "Bu alan yalnızca YEKDEM, YEKA veya Diğer destek mekanizmaları için "
@@ -1274,6 +1271,9 @@ msgstr "Bu alan yalnızca lisanssız bir santral için geçerlidir."
 
 msgid "This field applies only when seller is Other."
 msgstr "Bu alan yalnızca satıcı Diğer seçildiğinde geçerlidir."
+
+msgid "This field applies only while YEKDEM or YEKA support runs."
+msgstr "Bu alan yalnızca YEKDEM veya YEKA desteği sürerken geçerlidir."
 
 msgid "This plant does not file a production plan for this day."
 msgstr "Bu santral için seçilen gün üretim planı bildirimi yapılmıyor."
