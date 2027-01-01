@@ -33,9 +33,11 @@ from pyracast.hosted_weather.models import (
 from pyracast.incidents.operations import finish_incident, save_incident
 from pyracast.local_time import local_day_bounds
 from pyracast.method_forecasts.assemble import canonical_json
+from pyracast.method_forecasts.stop_judgement_runtime import deliver_stop_judgement
 from pyracast.orchestration.dispatcher import dispatch_cycle
 from pyracast.orchestration.kinds import register_actors
 from pyracast.plants.models import MethodIssue, MethodIssueVersion
+from pyracast.plants.stop_checks import readings_arrived
 from tests.support.forecast_replay import (
     FIRST,
     HOUR,
@@ -54,6 +56,7 @@ from tests.support.method_issues import (
     sample_stages,
     weather_transport,
 )
+from tests.support.satellite import answer_satellite_requests, satellite_provider, steady
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -279,6 +282,16 @@ def _assert_stored_matches_timely(
     assert canonical_json(late_steps) == canonical_json(timely_issue.steps)
 
 
+def _judge_readings_as_they_came(rp: ReplayPlant, now: datetime) -> list[httpx.Request]:
+    """The product looks for stops in all readings that arrive, and keeps the light it asked for."""
+    requests: list[httpx.Request] = []
+    answer_satellite_requests(rp.monkeypatch, satellite_provider(steady(400, 400), requests))
+    readings_arrived(rp.plant.pk, _day_midnight(HISTORY_DAYS[0]), now)
+    deliver_stop_judgement(rp.plant.pk)
+    assert requests
+    return requests
+
+
 def _setup_plant(
     monkeypatch: pytest.MonkeyPatch,
     settings: LazySettings,
@@ -451,6 +464,7 @@ def test_late_or_edited_partial_outage_matches_independent_timely_control_byte_f
 
     late.morning(slot0)
     late.morning(slot1)
+    satellite_requests = _judge_readings_as_they_came(late, slot1)
 
     # Snapshot immutable as-issued MethodIssue payloads and spend ledger before the late edit.
     as_issued_before = {
@@ -461,7 +475,7 @@ def test_late_or_edited_partial_outage_matches_independent_timely_control_byte_f
         for row in MethodIssue.objects.filter(plant=late.plant)
     }
     _settle_steady_state_feeds(late_at + timedelta(days=5))
-    requests_before = len(provider_requests)
+    requests_before = len(provider_requests), len(satellite_requests)
     ledger_before = _spend_ledger_snapshot()
 
     # Apply the late record change at late_at.
@@ -546,9 +560,12 @@ def test_late_or_edited_partial_outage_matches_independent_timely_control_byte_f
     late.at(late_at + timedelta(minutes=1))
     _run_dispatch_until_idle(late_at + timedelta(minutes=1))
 
-    # Zero weather provider HTTP requests and unchanged spend ledger across the update cycle.
-    assert len(provider_requests) == requests_before
+    # Zero weather provider HTTP requests and unchanged spend ledger across the update cycle, in
+    # which the hours that the change gave back were judged by the light already kept.
+    assert (len(provider_requests), len(satellite_requests)) == requests_before
     assert _spend_ledger_snapshot() == ledger_before
+    late.plant.refresh_from_db()
+    assert late.plant.stop_judgement_due_at is None
 
     # Original live MethodIssue rows must remain byte-identical.
     as_issued_after = {

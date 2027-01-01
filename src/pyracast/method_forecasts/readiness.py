@@ -68,7 +68,7 @@ from pyracast.regions.models import RegionStatus
 from pyracast.update_clock import QUALIFIED_ZONES, qualified_zone
 
 from .inputs import valid_site_facts_queryset
-from .power_level import WARNED_LEVEL, mean_level, warned_level
+from .power_level import WARNED_LEVEL, StoredLevel, stored_level, warned_level
 from .weather_history_eligibility import (
     ANNUAL_WINDOW,
     MeterEvidenceWindow,
@@ -97,6 +97,7 @@ class ForecastWaitCode(TextChoices):
     WAITING_FOR_WEATHER_DATA = "waiting_for_weather_data"
     GATHERING_HISTORY = "gathering_history"
     PRODUCTION_ABOVE_POWER = "production_above_power"
+    PRODUCTION_ABOVE_OUTAGE = "production_above_outage"
 
 
 class ForecastReasonActor(TextChoices):
@@ -189,8 +190,8 @@ class PlantReadinessInput:
     has_ever_issued: bool = False
     has_facts_in_cell: bool = False
     stored_progress: StoredHistoryProgress | None = None
-    refused_level: float | None = None
-    warned_level: float | None = None
+    refused_level: StoredLevel | None = None
+    warned_level: StoredLevel | None = None
 
     @property
     def has_live_forecast(self) -> bool:
@@ -408,12 +409,18 @@ def _gathering_history(state: PlantReadinessInput) -> ForecastReason:
     return reason
 
 
-def _above_power(level: float) -> ForecastReason:
-    return ForecastReason(
-        ForecastWaitCode.PRODUCTION_ABOVE_POWER,
-        ForecastReasonActor.WORKSPACE_ADMIN,
-        mean_level=level,
+def _above_power(level: StoredLevel) -> tuple[ForecastReason, ...]:
+    """Our rule: a recorded loss is doubted before the details of the plant. Only what the
+    calculation saw counts, since a mail must not wait for another look at the outages; where it
+    did not say, nothing is blamed."""
+    if level.equipment_out is None:
+        return ()
+    code = (
+        ForecastWaitCode.PRODUCTION_ABOVE_OUTAGE
+        if level.equipment_out
+        else ForecastWaitCode.PRODUCTION_ABOVE_POWER
     )
+    return (ForecastReason(code, ForecastReasonActor.WORKSPACE_ADMIN, mean_level=level.mean),)
 
 
 def shown_forecast_reasons(
@@ -421,7 +428,7 @@ def shown_forecast_reasons(
 ) -> tuple[ForecastReason, ...]:
     """What to check about a forecast that is shown or mailed."""
     level = warned_level((version or issue).diagnostics)
-    return () if level is None else (_above_power(level),)
+    return () if level is None else _above_power(level)
 
 
 def _unsorted_forecast_reasons(state: PlantReadinessInput) -> list[ForecastReason]:
@@ -436,7 +443,7 @@ def _unsorted_forecast_reasons(state: PlantReadinessInput) -> list[ForecastReaso
         return reasons
     if approved and state.refused_level is not None:
         # A layout row that begins on a later day leaves the earlier day's refusal standing.
-        return [*reasons, _above_power(state.refused_level)]
+        return [*reasons, *_above_power(state.refused_level)]
     if approved and refusal is None and state.has_ever_issued and state.stored_progress:
         return [_gathering_history(state)]
     if approved and not _approved_waiting(
@@ -469,10 +476,10 @@ def _notices_for_state(state: PlantReadinessInput) -> tuple[ForecastReason, ...]
     if (
         state.warned_level is None
         or state.region_status != RegionStatus.APPROVED
-        or any(reason.code == ForecastWaitCode.PRODUCTION_ABOVE_POWER for reason in reasons)
+        or any(reason.mean_level is not None for reason in reasons)
     ):
         return reasons
-    return tuple(sorted([*reasons, _above_power(state.warned_level)], key=_action_order))
+    return tuple(sorted([*reasons, *_above_power(state.warned_level)], key=_action_order))
 
 
 def registration_forecast_reasons(
@@ -547,14 +554,14 @@ class _ShownFields(TypedDict):
 type _Check = WithAnnotations[MethodIssue, _ShownFields]
 
 
-def _refused_level(check: _Check) -> float | None:
-    """The mean level that kept a computed day from being issued."""
+def _refused_level(check: _Check) -> StoredLevel | None:
+    """The level that kept a computed day from being issued."""
     if check.status != MethodIssueStatus.FACTS_INCOMPLETE:
         return None
-    return mean_level(check.diagnostics)
+    return stored_level(check.diagnostics)
 
 
-def _warned_level(check: _Check) -> float | None:
+def _warned_level(check: _Check) -> StoredLevel | None:
     if check.status != MethodIssueStatus.ISSUED:
         return None
     return warned_level(check.shown_diagnostics)
@@ -871,5 +878,5 @@ def above_power_by_region(now: datetime) -> dict[int, ForecastReason]:
         plant.region_id: reason
         for plant in plants
         for reason in notices[plant.pk]
-        if reason.code == ForecastWaitCode.PRODUCTION_ABOVE_POWER
+        if reason.mean_level is not None
     }

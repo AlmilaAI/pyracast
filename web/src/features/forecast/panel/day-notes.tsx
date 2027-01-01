@@ -7,6 +7,7 @@ import { shiftDay } from "@/lib/format/time";
 import { sectionUnavailable } from "@/lib/on-demand";
 import { routes } from "@/lib/routes";
 import { AppLink } from "@/ui/app-link";
+import { saysTooHigh } from "@/features/plant/forecast-notice";
 import { useExportPlant } from "@/ui/export-plant";
 import { Notice } from "@/ui/ui";
 import { useWorkspaceCapabilities } from "@/ui/workspace-access";
@@ -185,9 +186,7 @@ function ForecastNotes({
                     />
                 )
             )}
-            {forecast.forecast_reasons?.some(
-                ({ code }) => code === "production_above_power",
-            ) && (
+            {forecast.forecast_reasons?.some(saysTooHigh) && (
                 <ProductionAbovePower
                     reasons={forecast.forecast_reasons}
                     surface="forecast"

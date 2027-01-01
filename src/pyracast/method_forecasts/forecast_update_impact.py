@@ -8,9 +8,8 @@ from zoneinfo import ZoneInfo
 from django.db import models
 from django.db.models.fields.json import KeyTextTransform, KeyTransform
 
-from pyracast.incidents.capacity_in_service import partial_outages
 from pyracast.incidents.capacity_timeline import CapacityInService, capacity_timeline
-from pyracast.incidents.evidence import IncidentEvidence, select_incidents
+from pyracast.incidents.evidence import IncidentEvidence, partial_outages, select_incidents
 from pyracast.incidents.models import OutageEffect, PlantIncident
 from pyracast.local_time import local_day_bounds
 from pyracast.plants.capacity import Row, capacity_rows, latest_capacity

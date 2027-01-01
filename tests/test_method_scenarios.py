@@ -545,8 +545,8 @@ def test_scenario_day_level_figures_match_across_resolutions_after_jsonb_round_t
         Member as WeatherMember,
     )
     from pyracast.forecast_method.method import DEFAULT_TRACKER
-    from pyracast.incidents.capacity_in_service import dated_facts_in_service, partial_outages
-    from pyracast.incidents.evidence import select_incidents
+    from pyracast.incidents.capacity_in_service import dated_facts_in_service
+    from pyracast.incidents.evidence import partial_outages, select_incidents
     from pyracast.method_forecasts.payloads import figures
     from pyracast.plants.method_outlook import method_outlook
     from pyracast.plants.models import MethodIssue, MethodIssueOrigin, MethodIssueStatus

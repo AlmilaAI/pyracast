@@ -260,6 +260,18 @@ def test_the_stored_forecast_leaves_once_while_the_outages_cannot_be_read(
     assert (row.gate, row.status, row.method_issue_id) == ("", "sent", issued.pk)
 
 
+def test_a_high_level_does_not_hold_the_email_while_the_outages_cannot_be_read(
+    morning: Morning,
+) -> None:
+    levels = {"icon_global": 1.3, "gfs_global": 1.3}
+    stored_again(
+        _publish(morning), diagnostics={"method": {"levels": levels}, "equipment_out": True}
+    )
+    with revoked(OUTAGES):
+        assert _dispatch(morning, SLOT, at("10:00"), 3 * MINUTE) == ["09:06"]
+    assert "Production is higher than the recorded outage allows." in str(mail.outbox[0].body)
+
+
 @pytest.mark.parametrize("updates", list(ForecastUpdates))
 def test_a_stop_entered_after_the_forecast_follows_as_an_update_once_it_can_be_read(
     morning: Morning, updates: str

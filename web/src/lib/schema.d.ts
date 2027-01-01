@@ -2768,6 +2768,7 @@ export interface components {
          *     * `waiting_for_weather_data` - Waiting For Weather Data
          *     * `gathering_history` - Gathering History
          *     * `production_above_power` - Production Above Power
+         *     * `production_above_outage` - Production Above Outage
          * @enum {string}
          */
         ForecastWaitCodeEnum:
@@ -2782,7 +2783,8 @@ export interface components {
             | "in_review"
             | "waiting_for_weather_data"
             | "gathering_history"
-            | "production_above_power";
+            | "production_above_power"
+            | "production_above_outage";
         /**
          * @description * `html` - html
          *     * `json` - json
@@ -5493,6 +5495,8 @@ export interface components {
             /** Format: date-time */
             ends_at: string;
             stations_back?: number[];
+            /** Format: double */
+            available_dc_mw?: number;
         };
         /**
          * @description * `trash_retention_expired` - Trash Retention Expired
@@ -5947,8 +5951,13 @@ export interface components {
         };
         StillOpenInput: {
             expected_revision: number;
+            /** @default false */
+            confirm_large_update?: boolean;
             question: components["schemas"]["OpenLossQuestionKindEnum"];
             previous_answer_id?: number | null;
+            stations?: number[];
+            /** Format: date-time */
+            ends_at?: string | null;
         };
         StillOpenOutput: {
             readonly id: number;

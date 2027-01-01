@@ -6,8 +6,7 @@ from typing import Any, cast
 from zoneinfo import ZoneInfo
 
 from pyracast.incidents.acknowledgements import ImpactEstimate, ImpactInputs
-from pyracast.incidents.capacity_in_service import partial_outages
-from pyracast.incidents.evidence import IncidentEvidence
+from pyracast.incidents.evidence import IncidentEvidence, partial_outages
 from pyracast.incidents.models import IncidentRevision, OutageEffect, PlantIncident
 from pyracast.local_time import local_day_bounds
 from pyracast.method_forecasts.other_figure import strict_forecast_under_outages

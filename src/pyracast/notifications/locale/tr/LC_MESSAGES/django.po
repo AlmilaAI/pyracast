@@ -519,6 +519,9 @@ msgstr ""
 "Üretim, santral bilgilerine göre fazla yüksek. Panel gücünü (DC), panel "
 "yönünü, ölçüm noktasını ve üretim değerlerinin birimini kontrol edin."
 
+msgid "Production is higher than the recorded outage allows."
+msgstr "Üretim, kayıtlı kesintiye göre fazla yüksek."
+
 msgid ""
 "Pyracast handed the workspace administrator role over to another member. You"
 " are now a member of the workspace."

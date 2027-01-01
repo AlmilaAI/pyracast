@@ -189,7 +189,12 @@ export function sufficientFileRequest(
 }
 
 type FirmAction =
-    "add_code" | "confirm_code" | "check_code" | "upload_file" | "open_details";
+    | "add_code"
+    | "confirm_code"
+    | "check_code"
+    | "upload_file"
+    | "open_details"
+    | "open_outages";
 
 const productionActions: Partial<
     Record<NonNullable<ForecastReason["remedy"]>, readonly FirmAction[]>
@@ -201,6 +206,10 @@ const productionActions: Partial<
     production_file_or_market_code: ["add_code", "upload_file"],
 };
 
+/** That the plant produces more than its details or a running record of a loss allow. */
+export const saysTooHigh = ({ code }: ForecastReason) =>
+    code === "production_above_power" || code === "production_above_outage";
+
 /** What the administrator of an approved plant can do about its missing forecast. */
 export function firmActionsFor({
     code,
@@ -209,6 +218,7 @@ export function firmActionsFor({
     after_approval,
 }: ForecastReason): readonly FirmAction[] {
     if (after_approval) return [];
+    if (code === "production_above_outage") return ["open_outages"];
     const asked =
         remedy ??
         (code === "no_production_data"

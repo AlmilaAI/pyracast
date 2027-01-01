@@ -43,6 +43,7 @@ from pyracast.notifications.first_email import (
 from pyracast.notifications.first_schedule import is_first_approval
 from pyracast.notifications.links import (
     approval_plant_url,
+    outages_url,
     plant_code_url,
     plant_url,
     production_url,
@@ -200,6 +201,11 @@ DETAILS_STEPS: dict[ForecastWaitCode, StepText] = {
         ),
         _("Check the plant's details"),
         technical_details_url,
+    ),
+    ForecastWaitCode.PRODUCTION_ABOVE_OUTAGE: (
+        _("Production is higher than the recorded outage allows."),
+        _("Update outages"),
+        outages_url,
     ),
 }
 CHOOSE_RECIPIENTS: StepText = (

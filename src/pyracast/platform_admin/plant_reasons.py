@@ -208,6 +208,11 @@ def console_reason_texts(reason: ForecastReason) -> tuple[str, ...]:
                 ),
             }[reason.remedy],
         )
+    if reason.code == ForecastWaitCode.PRODUCTION_ABOVE_OUTAGE and reason.mean_level is not None:
+        return (
+            _("Production is higher than the recorded outage allows: level %(level)s.")
+            % {"level": number_format(reason.mean_level, 2)},
+        )
     if reason.mean_level is not None:
         return (
             _(

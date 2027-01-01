@@ -41,7 +41,8 @@ def _today_actual_hours(
     if all(slot.effective is None for slot in day_row.slots):
         return ()
     runs = every_false_zeros(plant.pk, now)
-    day_row = without_false_zeros(plant, {day: day_row}, runs, {day: known.stops})[day]
+    overlays = {day: known.stops}
+    day_row = without_false_zeros(plant, {day: day_row}, runs, overlays, known.losses or ())[day]
     norm_slots = tuple(
         replace(
             slot,

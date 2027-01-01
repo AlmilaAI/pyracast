@@ -2315,7 +2315,11 @@ NOT_REFERENCES: Mapping[tuple[str, str, str], str] = {
         "POST",
         _body({"/expected_revision": VERSION, "/ends_at": TIME, "/stations_back/*": STATION}),
     ),
-    (OUTAGE + "still-open/", "POST", "body:/expected_revision"): VERSION,
+    **_noted(
+        OUTAGE + "still-open/",
+        "POST",
+        _body({"/expected_revision": VERSION, "/ends_at": TIME, "/stations/*": STATION}),
+    ),
     (OUTAGE + "acknowledge/", "POST", "body:/expected_revision"): VERSION,
     (PLANT + "export/", "GET", "query:start_date"): TIME,
     (PLANT + "export/", "GET", "query:end_date"): TIME,

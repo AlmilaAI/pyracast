@@ -14,9 +14,8 @@ from pyracast.change_requests.models import ChangeRequest
 from pyracast.change_requests.operations import submit_incident
 from pyracast.errors import ConflictError, DomainError, ErrorCode
 from pyracast.forecast_method.contract import Member
-from pyracast.incidents.capacity_in_service import partial_outages
 from pyracast.incidents.capacity_timeline import capacity_timeline
-from pyracast.incidents.evidence import select_incidents
+from pyracast.incidents.evidence import partial_outages, select_incidents
 from pyracast.incidents.models import OpenLossAnswer, PlantIncident
 from pyracast.incidents.open_losses import open_loss_prompts_known_at
 from pyracast.incidents.operations import finish_incident, return_stations

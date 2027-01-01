@@ -28,6 +28,7 @@ from pyracast.regions.operations import approve_location_change, request_locatio
 from tests.support.domain import System
 from tests.support.meter_periods import Meter, attach
 from tests.support.method_issues import capacity_of
+from tests.support.outage_records import record_outage
 from tests.support.plant_operations import replace_capacity_rows
 from tests.support.price_stops import DAY, HOUR, MONDAY, grid_fee, meter, prices, site
 from tests.support.price_stops import market_fixture as market_fixture
@@ -413,6 +414,19 @@ def test_running_below_the_fee_is_counted_in_hours_energy_and_money(clock: Clock
     assert ran(clock, plant, 1).loss == Loss(1, 5.0, 500)
     assert called(plant, 0) == [10, 11, 13]
     assert ran(clock, plant, 366).loss is None
+
+
+def test_the_rest_of_a_plant_with_a_loss_runs_at_a_low_price_too(clock: Clock) -> None:
+    published()
+    system, plant = site("rest")
+    priced(0, h10="0", h11="0")
+    decided(clock, 0)
+    assert called(plant, 0) == [10, 11]
+    clock(NEW_YEAR + 18 * HOUR)
+    # A tenth of the panels is in service: 1 % of the 10 MW shows that they run.
+    record_outage(system, plant, NEW_YEAR, None, "reduced_capacity", panels_mw=1.2)
+    upload(system, plant, [meter(FIRST, "0.1", 10), meter(FIRST, "0", 11)])
+    assert ran(clock, plant, 0).loss == Loss(1, 0.1, 22)
 
 
 def test_what_the_inverters_made_doubts_the_pay_and_is_no_loss(clock: Clock) -> None:

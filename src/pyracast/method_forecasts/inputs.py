@@ -3,7 +3,7 @@ from bisect import bisect_left
 from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime, timedelta
-from functools import cached_property
+from functools import cache, cached_property
 from hashlib import sha256
 from typing import TYPE_CHECKING, Any, Literal, Required, TypedDict, Unpack, cast
 
@@ -28,7 +28,7 @@ from pyracast.hosted_weather.points import (
     rounded_point,
 )
 from pyracast.hosted_weather.selection import admissible_runs, at_point, summaries, summary
-from pyracast.incidents.capacity_in_service import facts_on_timeline, partial_outages
+from pyracast.incidents.capacity_in_service import facts_on_timeline
 from pyracast.incidents.capacity_timeline import (
     CapacityPeriod,
     CapacityTimeline,
@@ -37,7 +37,9 @@ from pyracast.incidents.capacity_timeline import (
 from pyracast.incidents.evidence import (
     IncidentEvidence,
     false_zeros,
+    partial_outages,
     pinned_incidents,
+    producing_line,
     select_incidents,
 )
 from pyracast.local_time import local_day_bounds
@@ -73,6 +75,7 @@ from pyracast.plants.models import (
     PlantFactsValidity,
     PlantMethodFacts,
 )
+from pyracast.plants.standing import ProducingLine
 from pyracast.regions.models import LocationChangeStatus, Region, RegionLocationChangeRequest
 from pyracast.shared_correction.base_record import (
     BaseRecord,
@@ -337,6 +340,12 @@ class _Prepared:
                     continue
             periods.append(replace(period, capacity=replace(state, losses=equipment)))
         return tuple(periods)
+
+    @property
+    def equipment_out(self) -> bool:
+        """Whether the record had stations or panels out of service at the forecast's hour."""
+        begun = [period for period in self.capacity_periods if period.starts_at <= self.slot_at]
+        return bool(begun) and begun[-1].capacity.share_out > 0
 
     @property
     def panel_dc(self) -> tuple[PanelDcInService, ...]:
@@ -938,14 +947,19 @@ def _kept_from_the_meter(
 def _left_out(
     site: WeatherSite, window: MeterWindow, meter: Sequence[Measurement], known_at: datetime
 ) -> LeftOut:
+    if window.start >= window.end:
+        return LeftOut()
     plant_id, zone = site.facts.plant_id, site.plant.timezone
     rows, period = capacity_rows(site.capacity), (window.start, window.end, known_at)
+
+    @cache
+    def line() -> ProducingLine:
+        return producing_line(rows, select_incidents(plant_id, *period), zone)
+
     energy = {hour.starts_at: hour.energy_mwh for hour in meter}
     return LeftOut(
-        stood_hours(plant_id, rows, zone, meter, *period),
-        tuple(
-            explained_zeros(zeros, rows, zone, energy) for zeros in false_zeros(plant_id, *period)
-        ),
+        stood_hours(plant_id, rows, line, zone, meter, *period),
+        tuple(explained_zeros(zeros, line(), energy) for zeros in false_zeros(plant_id, *period)),
     )
 
 

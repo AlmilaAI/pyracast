@@ -6,6 +6,7 @@ from datetime import date, datetime, timedelta
 from itertools import pairwise
 from zoneinfo import ZoneInfo
 
+from pyracast.incidents.evidence import producing_line, select_incidents
 from pyracast.local_time import local_day_bounds
 from pyracast.metering.models import EpiasSnapshot
 from pyracast.outage_engine.stops import DAYLIGHT_DEGREES
@@ -19,7 +20,7 @@ from pyracast.plants.capacity import (
 from pyracast.plants.measurements import Measurement, select_production_measurements
 from pyracast.plants.models import Plant, PlantConfiguration, ProductionObservation
 from pyracast.plants.production import slot_value
-from pyracast.plants.standing import produced, within_standing_power
+from pyracast.plants.standing import ProducingLine, within_standing_power
 from pyracast.provider_readings import decode_provider_reading
 from pyracast.solar import daylight_window, sun_degrees
 
@@ -115,6 +116,7 @@ def daylight_hours(
         if row.quality != "invalid":
             readings[row.starts_at.astimezone(zone).date()].append(row)
     capacity = capacity_rows(current_capacity(plant.pk))
+    line = producing_line(capacity, select_incidents(plant.pk, since, now, now), zone.key)
     for offset in range((max(readings, default=first_day) - first_day).days + 1):
         day = first_day + timedelta(days=offset)
         installed = in_force(capacity, day)
@@ -123,7 +125,7 @@ def daylight_hours(
             yield from (DaylightHour(start, Output.UNKNOWN) for start in starts)
             continue
         rows = readings.get(day, [])
-        hours = [_measured_hour(rows, start, installed) for start in starts]
+        hours = [_measured_hour(rows, start, installed, line) for start in starts]
         if any(hour.output is Output.PRODUCING for hour in hours):
             corrected = _corrected_starts(plant, configuration, rows, metered)
             hours = [
@@ -159,14 +161,16 @@ def hours_in_daylight(configuration: PlantConfiguration, day: date) -> Iterator[
         start += _HOUR
 
 
-def _measured_hour(rows: list[Measurement], start: datetime, installed: Row) -> DaylightHour:
+def _measured_hour(
+    rows: list[Measurement], start: datetime, installed: Row, line: ProducingLine
+) -> DaylightHour:
     value = slot_value(rows, start, start + _HOUR)
     if value is None:
         return DaylightHour(start, Output.UNKNOWN)
     energy = value["energy_mwh"]
     if energy <= 0:
         return DaylightHour(start, Output.LITTLE, held_mwh=0.0)
-    if produced(energy, installed):
+    if line.produced(energy, start):
         return DaylightHour(start, Output.PRODUCING)
     intervals = {row.energy_mwh for row in rows if start <= row.starts_at < start + _HOUR}
     held = len(intervals) == 1 and within_standing_power(energy, installed)

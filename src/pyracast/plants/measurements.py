@@ -537,9 +537,8 @@ def _select_sources(
         if incident_revision_ids is None
         else pinned_incidents(plant_id, incident_revision_ids)
     )
-    if marks_outage is not None:
-        incidents = tuple(row for row in incidents if marks_outage(row))
-    outages = meter_outages(plant_id, incidents, cutoff, configurations[-1].timezone)
+    marked = incidents if marks_outage is None else tuple(filter(marks_outage, incidents))
+    outages = meter_outages(plant_id, marked, cutoff, configurations[-1].timezone, losses=incidents)
     return {
         row.pk: _combine(
             start,
@@ -875,6 +874,8 @@ def select_configuration_meter(
         if incident_revision_ids is None
         else pinned_incidents(plant_id, incident_revision_ids)
     )
+    # By the line of the whole plant inside a loss too: an issue is replayed with the hours it
+    # learnt from, and leaving out a weak hour of a planned stop costs the learning nothing.
     outages = meter_outages(
         plant_id,
         tuple(row for row in for_meter(incidents, active_basis) if excludes_meter_hours(row)),

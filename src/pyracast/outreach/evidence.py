@@ -7,9 +7,8 @@ from datetime import date, datetime, timedelta
 from decimal import Decimal
 
 from pyracast.db import limited_savepoint, no_query_after, read_snapshot
-from pyracast.incidents.capacity_in_service import partial_outages
 from pyracast.incidents.capacity_timeline import CapacityInService
-from pyracast.incidents.evidence import IncidentEvidence, pinned_incidents
+from pyracast.incidents.evidence import IncidentEvidence, partial_outages, pinned_incidents
 from pyracast.incidents.models import PARTIAL_EFFECTS
 from pyracast.local_time import local_day_bounds
 from pyracast.method_forecasts.as_issued_reads import (

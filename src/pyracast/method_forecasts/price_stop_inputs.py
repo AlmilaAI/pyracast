@@ -10,7 +10,7 @@ from django.db.models import F, Min
 from django.db.models.functions import TruncDate
 
 from pyracast.epias import TIMEZONE
-from pyracast.incidents.evidence import every_false_zeros, select_incidents
+from pyracast.incidents.evidence import every_false_zeros, producing_line, select_incidents
 from pyracast.incidents.models import IncidentKind, PriceStopSetting
 from pyracast.market_rules.grid_fees import GridFees, grid_fees
 from pyracast.market_rules.register import Entry, history
@@ -483,10 +483,9 @@ def reading_groups(
     if not data.rows or end <= fit_start:
         return
     plant_id = data.configurations[-1].plant_id
+    recorded = select_incidents(plant_id, start, end, as_of)
     physical = tuple(
-        r
-        for r in for_meter(select_incidents(plant_id, start, end, as_of), data.meter.basis)
-        if r.kind != IncidentKind.PRICE
+        r for r in for_meter(recorded, data.meter.basis) if r.kind != IncidentKind.PRICE
     )
     paired = PairedReadings(frozenset(c.pk for c in data.configurations))
     measured = _meter_hours(
@@ -501,16 +500,12 @@ def reading_groups(
         and (r.source, r.starts_at.astimezone(TIMEZONE).date()) not in paired.invalid
     ]
     zeros = every_false_zeros(plant_id, as_of)
+    line = producing_line(data.rows, recorded, data.configurations[-1].timezone)
     for group, mask in _clock_groups(data, paired, dates, as_of):
         reliable = [r for r in valid if not mask or not mask.excludes(r)]
         # A constrained plant can prove that production resumed without
         # supplying an unconstrained observation to the price rule.
-        false = false_zero_spans(
-            zeros,
-            data.rows,
-            data.configurations[-1].timezone,
-            {r.starts_at: r.energy_mwh for r in reliable},
-        )
+        false = false_zero_spans(zeros, line, {r.starts_at: r.energy_mwh for r in reliable})
         usable = [
             r
             for r in reliable

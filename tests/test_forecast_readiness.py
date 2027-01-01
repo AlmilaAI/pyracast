@@ -1074,7 +1074,7 @@ def test_latest_checks_windows_per_plant_and_respects_versions_in_one_query(
         target_date=today,
         reference_at=now - timedelta(hours=2),
         slot_at=now - timedelta(hours=2),
-        diagnostics={"method": {"levels": {"icon_global": 1.45}}},
+        diagnostics={"method": {"levels": {"icon_global": 1.45}}, "equipment_out": False},
     )
     a_last_win = add_issue(
         plant_a,
@@ -1084,7 +1084,7 @@ def test_latest_checks_windows_per_plant_and_respects_versions_in_one_query(
         target_date=today + timedelta(days=2),
         reference_at=now - timedelta(hours=2),
         slot_at=now - timedelta(hours=1),
-        diagnostics={"method": {"levels": {"icon_global": 1.35}}},
+        diagnostics={"method": {"levels": {"icon_global": 1.35}}, "equipment_out": False},
     )
     # Committed version with distinct capacity and empty diagnostics overrides a_today_win;
     # future version is ignored.
@@ -1112,7 +1112,7 @@ def test_latest_checks_windows_per_plant_and_respects_versions_in_one_query(
         reason=IssueVersionReason.CAPACITY_RECORD,
         calculated_at=now + timedelta(minutes=5),
         committed_at=now + timedelta(minutes=10),
-        diagnostics={"method": {"levels": {"icon_global": 1.9}}},
+        diagnostics={"method": {"levels": {"icon_global": 1.9}}, "equipment_out": False},
         payloads={},
         steps=[],
     )

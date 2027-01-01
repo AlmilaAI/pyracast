@@ -614,6 +614,58 @@ for (const language of ["en", "tr"] as const)
         await expect(page.locator(".notice.warning")).toHaveCount(0);
     });
 
+for (const { language, text, link } of [
+    {
+        language: "en",
+        text: "Production is higher than the recorded outage allows.",
+        link: "View in Outages",
+    },
+    {
+        language: "tr",
+        text: "Üretim, kayıtlı kesintiye göre fazla yüksek.",
+        link: "Kesintilerde gör",
+    },
+] as const)
+    test(`production above what a recorded outage allows leads to the outage in ${language}`, async ({
+        page,
+    }) => {
+        await page.setViewportSize({ width: 390, height: 844 });
+        await setupApp(page, { role: "admin", language });
+        const shown = forecastWithLatestProduction(
+            "2026-12-19",
+            "ac_generation",
+        );
+        let answer: object = shown;
+        await page.route(
+            `**/api/tenants/1/regions/${region.id}/plants/${plant.id}/forecast/**`,
+            (route) =>
+                route.fulfill({
+                    json: {
+                        ...answer,
+                        forecast_reasons: [
+                            reasonFor("production_above_outage", null, {
+                                actor: "workspace_admin",
+                            }),
+                        ],
+                    },
+                }),
+        );
+        for (const refused of [false, true]) {
+            if (refused)
+                answer = {
+                    ...shown,
+                    freshness: "missing",
+                    result: null,
+                    unavailable_reason: "forecast_unavailable",
+                };
+            await openForecast(page);
+            await expect(page.getByText(text)).toHaveCount(1);
+            await expect(
+                page.getByRole("link", { name: link }),
+            ).toHaveAttribute("href", `/app/w/1/plants/${region.id}/outages/`);
+        }
+    });
+
 test("a plant that uploads files sees no production warning before its record is old", async ({
     page,
 }) => {

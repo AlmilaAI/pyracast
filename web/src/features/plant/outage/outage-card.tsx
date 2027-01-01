@@ -434,9 +434,11 @@ function ResolveOutageForm({
     const losses = useTranslations("OpenLosses");
     const [openedAt] = useState(startOfCurrentMinute);
     const { timezone, direct } = form;
+    const { scale } = usePlantUnits();
     const partial = isPartial(outage.effect);
     const changeOf = (data: FormData): OutageChange => {
-        if (partial) return partialReturn(data, outage, timezone, losses, t);
+        if (partial)
+            return partialReturn(data, outage, timezone, scale, losses, t);
         const ends = pastInstant(data, timezone, t);
         if (!ends) throw new DisplayError(t("chooseEndTime"));
         if (Date.parse(ends) <= Date.parse(outage.starts_at))

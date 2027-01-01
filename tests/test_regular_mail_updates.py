@@ -25,8 +25,8 @@ from pyracast.accounts.authorization import Member as WorkspaceMember
 from pyracast.accounts.authorization import Platform
 from pyracast.accounts.operations import remove_workspace_member
 from pyracast.background.deadlines import HEARTBEAT_LAG
-from pyracast.incidents.capacity_in_service import dated_facts_in_service, partial_outages
-from pyracast.incidents.evidence import pinned_incidents
+from pyracast.incidents.capacity_in_service import dated_facts_in_service
+from pyracast.incidents.evidence import partial_outages, pinned_incidents
 from pyracast.incidents.models import PlantIncident
 from pyracast.incidents.operations import finish_incident, save_incident
 from pyracast.local_time import local_day_bounds

@@ -9,7 +9,7 @@ from django.utils import translation
 
 from pyracast.background.failures import log_failure
 from pyracast.incidents.evidence import IncidentEvidence
-from pyracast.incidents.models import IncidentKind, OutageEffect
+from pyracast.incidents.models import IncidentKind
 from pyracast.incidents.open_losses import (
     ContradictionEvidence,
     OpenLossPrompt,
@@ -79,10 +79,10 @@ def isolate_optional_part[T](
 
 
 def _is_asked_once(prompt: OpenLossPrompt) -> bool:
-    """The daily email asks whether a stop was one, or still stands past its stated end."""
-    return isinstance(prompt.question, StopQuestionKind) or (
-        prompt.effect == OutageEffect.PLANT_STOPPED
-        and prompt.question == OpenLossQuestionKind.RAN_OVER
+    """The daily email asks whether a stop was one, or a loss outlasted its stated end."""
+    return (
+        isinstance(prompt.question, StopQuestionKind)
+        or prompt.question == OpenLossQuestionKind.RAN_OVER
     )
 
 

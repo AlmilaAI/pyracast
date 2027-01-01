@@ -10,6 +10,7 @@ from pyracast.incidents.evidence import (
     IncidentEvidence,
     every_false_zeros,
     plant_incident_revisions,
+    producing_line,
     select_incidents,
     select_incidents_from_revisions,
 )
@@ -104,9 +105,8 @@ def span_truth(plant: Plant, first: date, last: date, now: datetime) -> SpanTrut
     configuration = plant.current_configuration
     location = configuration or plant.region
     meters = meter_hours_by_source(plant, start, end, now)
-    outages = meter_outages(
-        plant.pk, select_incidents(plant.pk, start, end, now), now, location.timezone
-    )
+    incidents = select_incidents(plant.pk, start, end, now)
+    outages = meter_outages(plant.pk, incidents, now, location.timezone)
     return SpanTruth(
         location=location,
         meters=meters,
@@ -124,18 +124,22 @@ def span_truth(plant: Plant, first: date, last: date, now: datetime) -> SpanTrut
             ).days
             for span in curtailed_hours(day.slots, local_day_bounds(day.date, location.timezone)[0])
         ],
-        false_zeros=_false_zeros(plant, meters, location.timezone, now),
+        false_zeros=_false_zeros(plant, meters, incidents, location.timezone, now),
     )
 
 
 def _false_zeros(
-    plant: Plant, meters: MeterHoursBySource, zone: str, now: datetime
+    plant: Plant,
+    meters: MeterHoursBySource,
+    incidents: Sequence[IncidentEvidence],
+    zone: str,
+    now: datetime,
 ) -> dict[Meter, Sequence[Span]]:
     if not (runs := every_false_zeros(plant.pk, now)):
         return {}
-    installations = plant_capacity(plant)[1]
+    line = producing_line(plant_capacity(plant)[1], incidents, zone)
     return {
-        meter: false_zero_spans(runs, installations, zone, readings)
+        meter: false_zero_spans(runs, line, readings)
         for meter, readings in _by_meter(meters).items()
     }
 

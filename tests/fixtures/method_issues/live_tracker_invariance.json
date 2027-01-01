@@ -167,6 +167,7 @@
           "gfs_global": 1147.0,
           "icon_global": 1147.0
         },
+        "equipment_out": false,
         "members": [
           "icon_global",
           "gfs_global"
@@ -1616,6 +1617,7 @@
           "gfs_global": 1147.0,
           "icon_global": 1147.0
         },
+        "equipment_out": false,
         "members": [
           "icon_global",
           "gfs_global"
@@ -3066,6 +3068,7 @@
           "gfs_global": 1147.0,
           "icon_global": 1147.0
         },
+        "equipment_out": false,
         "members": [
           "icon_global",
           "gfs_global"

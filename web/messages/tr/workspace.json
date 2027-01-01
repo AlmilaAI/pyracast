@@ -279,6 +279,8 @@
             "longer_file": "En az son üç haftanın üretim dosyasını yükleyin.",
             "longer_file_readonly": "Çalışma alanı yöneticisinin en az son üç haftanın üretim dosyasını yüklemesi gerekiyor.",
             "open_details": "Teknik bilgileri aç",
+            "open_outages": "Kesintilerde gör",
+            "production_above_outage": "Üretim, kayıtlı kesintiye göre fazla yüksek.",
             "production_above_power": "Üretim, santral bilgilerine göre fazla yüksek. Panel gücünü (DC), panel yönünü, ölçüm noktasını ve üretim değerlerinin birimini kontrol edin.",
             "production_above_power_readonly": "Üretim, santral bilgilerine göre fazla yüksek. Çalışma alanı yöneticisinin panel gücünü (DC), panel yönünü, ölçüm noktasını ve üretim değerlerinin birimini kontrol etmesi gerekiyor."
         },
@@ -1054,6 +1056,9 @@
         "backInServiceAt": "Devreye girdiği gün ve saat",
         "stationsBack": "Devreye giren istasyonlar",
         "stationsBackHelp": "Hâlâ devre dışı olanların işaretini kaldırın.",
+        "panelsNow": "Devredeki panel gücü şimdi ne kadar? ({unit})",
+        "panelsNowHelp": "Bütün paneller devredeyse boş bırakın.",
+        "panelsNotANumber": "Panel gücünü sayı olarak girin.",
         "chooseStationsBack": "Devreye giren istasyonları seçin.",
         "allStationsBack": "Kayıttaki istasyonların hepsi devreye girmiş sayılır. Bir kısmı devreye girdiyse yöneticinize bildirin.",
         "unconfirmed": "“{action}” yanıtının kaydedilip kaydedilmediği bilinmiyor. Yeniden göndermeden önce kontrol edin.",

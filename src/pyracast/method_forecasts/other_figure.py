@@ -11,9 +11,8 @@ from typing import Any, cast
 
 from pyracast.background.failures import log_failure
 from pyracast.forecast_method.contract import DatedFacts, PlantFacts, Site
-from pyracast.incidents.capacity_in_service import partial_outages
 from pyracast.incidents.capacity_timeline import PartialOutage, capacity_timeline
-from pyracast.incidents.evidence import IncidentEvidence
+from pyracast.incidents.evidence import IncidentEvidence, partial_outages
 from pyracast.incidents.models import PARTIAL_EFFECTS, IncidentKind, OutageEffect
 from pyracast.local_time import local_day_bounds
 from pyracast.plants.capacity import Row, in_force, plant_capacity
