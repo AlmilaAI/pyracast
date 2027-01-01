@@ -43,8 +43,8 @@
   learning until code removal).
 - **Contended locks:** claim-stage lock contention in `metering/jobs.py` uses
   [background-processing.md](background-processing.md).
-- **Automatic links** begin with the plant's production, skip days of other plants' links and
-  omit an "İç ihtiyaç" unit no organization lists.
+- **Automatic links** skip days of other plants' links and omit an "İç ihtiyaç" unit no
+  organization lists.
 - **Plan overrides:** dated manual links validate against dated catalogues and mask
   contradicted days until revoked; reconnects require fresh verification.
 
