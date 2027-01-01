@@ -23,6 +23,7 @@ class SourceAccount(models.Model):
     host = models.CharField(max_length=128)
     username = models.CharField(max_length=128)
     secret = models.BinaryField()
+    candidate = models.BinaryField(default=bytes)
     session = models.BinaryField(default=bytes)
     expires_at = models.DateTimeField(null=True)
     renewing = models.BooleanField(default=False)
@@ -32,7 +33,7 @@ class SourceAccount(models.Model):
     attempts = models.PositiveIntegerField(default=0)
     lease_token = models.UUIDField(null=True)
     lease_expires_at = models.DateTimeField(null=True)
-    due_at = models.DateTimeField(default=timezone.now, db_index=True)
+    due_at = models.DateTimeField(default=timezone.now, db_index=True, null=True)
     dispatched_at = models.DateTimeField(null=True)
     last_success = models.DateTimeField(null=True)
 
@@ -53,6 +54,7 @@ class SourceGrant(models.Model):
     granted_by = models.ForeignKey("accounts.Membership", on_delete=models.SET_NULL, null=True)
     granted_at = models.DateTimeField(default=timezone.now)
     revoked_at = models.DateTimeField(null=True)
+    refusal = models.CharField(max_length=32, blank=True)
     progress = models.JSONField(default=dict)
 
     class Meta:
@@ -61,11 +63,6 @@ class SourceGrant(models.Model):
                 fields=["account", "external_id"],
                 condition=Q(revoked_at=None),
                 name="sourcegrant_active_grant_uniq",
-            ),
-            models.UniqueConstraint(
-                fields=["account", "plant"],
-                condition=Q(revoked_at=None),
-                name="sourcegrant_active_plant_uniq",
             ),
         )
 
@@ -89,6 +86,8 @@ class Device(models.Model):
     point = models.CharField(max_length=32)
     sign = models.SmallIntegerField(null=True)
     scale = models.FloatField(null=True)
+    present_from = models.DateTimeField(null=True)
+    retired_at = models.DateTimeField(null=True)
     first_seen = models.DateTimeField()
     last_seen = models.DateTimeField()
     replaces = models.ForeignKey("self", on_delete=models.PROTECT, null=True)
@@ -100,8 +99,14 @@ class Device(models.Model):
 
     class Meta:
         constraints = (
-            models.UniqueConstraint(fields=["grant", "serial"], name="device_serial_uniq"),
-            models.UniqueConstraint(fields=["grant", "external_id"], name="device_address_uniq"),
+            models.UniqueConstraint(
+                fields=["grant", "serial"], condition=Q(retired_at=None), name="device_serial_uniq"
+            ),
+            models.UniqueConstraint(
+                fields=["grant", "external_id"],
+                condition=Q(retired_at=None),
+                name="device_address_uniq",
+            ),
         )
 
 
@@ -152,7 +157,8 @@ class LinkedHour(models.Model):
     class Meta:
         constraints = (
             models.UniqueConstraint(
-                fields=["grant", "basis", "start", "revision"], name="linkedhour_revision_uniq"
+                fields=["grant", "basis", "start", "minutes", "revision"],
+                name="linkedhour_revision_uniq",
             ),
             models.CheckConstraint(
                 condition=Q(mwh=None)

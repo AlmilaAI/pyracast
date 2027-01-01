@@ -24,7 +24,7 @@ def test_read_pages_live_history_and_totals(legacy: bool, monkeypatch: pytest.Mo
     sim = Simulator(legacy=legacy)
     with httpx.Client(transport=httpx.MockTransport(sim)) as client:
         api = reader("fusionsolar", HOST, "", client, lambda: None)
-        assert api.login("reader", "simulation")[1] == 1800
+        assert api.login("reader", "simulation").ttl == 1800
         sites, pages = api.plants(1)
         assert pages == 2
         assert sites[0].capacity_kwp == 1200
@@ -68,8 +68,8 @@ def test_simulator_expiry_caps_and_bad_requests(monkeypatch: pytest.MonkeyPatch)
         api = Adapter(HOST, "", client, lambda: None)
         with pytest.raises(RefusalError, match="login_refused"):
             api.login("reader", "wrong")
-        old = api.login("reader", "simulation")[0]
-        new = api.login("reader", "simulation")[0]
+        old = api.login("reader", "simulation").token
+        new = api.login("reader", "simulation").token
         assert new != old
         displaced = client.post("stations", json={}, headers={"xsrf-token": old})
         assert displaced.json()["failCode"] == 305
@@ -211,3 +211,63 @@ def test_station_counters_and_alarm_clock_are_distinct(monkeypatch: pytest.Monke
         ]
         api.logout()
         assert not api.token
+
+
+def test_history_keeps_only_readings_and_skips_empty_maps() -> None:
+    row = {
+        "devId": -1,
+        "stationCode": "NE=1",
+        "collectTime": NOON.timestamp() * 1000,
+        "dataItemMap": {"active_power": "32", "pv1": "x" * 3000000},
+    }
+    data = [row | {"dataItemMap": None}, row]
+
+    def reply(_: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json={"success": True, "failCode": 0, "data": data})
+
+    with httpx.Client(transport=httpx.MockTransport(reply)) as client:
+        api = Adapter(HOST, "", client, lambda: None)
+        readings = api.history("1", ["-1"], NOON, NOON + timedelta(hours=1))
+        assert len(readings) == 1
+        assert readings[0].raw["dataItemMap"] == {"active_power": "32"}
+        assert len(api.live("1", ["-1"])) == 1
+        assert len(api.hourly(["NE=1"], NOON)) == 1
+        data.extend([row] * 5)
+        with pytest.raises(RefusalError, match="unavailable"):
+            api.history("1", ["-1"], NOON, NOON + timedelta(hours=1))
+
+
+def test_rating_comes_from_the_type_and_login_may_renew_a_code() -> None:
+    from pyracast.links.makers.fusionsolar import instrument
+
+    base = {"stationCode": "NE=1", "devTypeId": 1, "id": -1, "ratedPower": 84200}
+    assert instrument(base | {"invType": "SUN2000-100KTL-M2"}).rated_kw == 100
+    assert instrument(base | {"invType": "SUN2000-3.68KTL-L1"}).rated_kw == 3.68
+    assert instrument(base).rated_kw is None
+    with httpx.Client(transport=httpx.MockTransport(Simulator())) as client:
+        assert Adapter(HOST, "", client, lambda: None).login("reader", "simulation").renewed is None
+
+
+def test_empty_rows_and_unrelated_fields_do_not_survive_intake() -> None:
+    base = {
+        "stationCode": "NE=1",
+        "collectTime": NOON.timestamp() * 1000,
+        "devId": -1,
+        "id": -1,
+        "devTypeId": 1,
+        "unused": 42,
+    }
+
+    def mixed(_: httpx.Request) -> httpx.Response:
+        payload = [
+            None,
+            {},
+            base | {"dataItemMap": {"active_power": "20", "inverter_power": "23", "extra": 14}},
+        ]
+        return httpx.Response(200, json={"success": True, "failCode": 0, "data": payload})
+
+    with httpx.Client(transport=httpx.MockTransport(mixed)) as client:
+        api = Adapter(HOST, "", client, lambda: None)
+        assert "unused" not in api.inventory(["NE=1"])[0].raw
+        assert "unused" not in api.live("1", ["-1"])[0].raw
+        assert api.hourly(["NE=1"], NOON)[0].raw["dataItemMap"] == {"inverter_power": "23"}

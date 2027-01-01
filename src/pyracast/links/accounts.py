@@ -1,7 +1,9 @@
 import re
 
 import httpx
+from django.conf import settings
 from django.db import transaction
+from django.db.models import QuerySet
 from django.utils import timezone
 from django.views.decorators.debug import sensitive_variables
 
@@ -18,16 +20,42 @@ from pyracast.plants.models import Plant
 def connect(
     maker: str, host: str, username: str, secret: str, grants: list[tuple[str, int, int]]
 ) -> SourceAccount:
-    if not secret or not username.strip() or len(username) > 128 or not grants:
+    username = username.strip()
+    host = host.strip().lower()
+    if not settings.DEBUG and host.startswith("127."):
+        raise ValueError
+    if not secret or not username or len(username) > 128 or not grants:
         raise ValueError
     with httpx.Client(trust_env=False) as client:
-        reader(maker, host, "", client, lambda: None)
+        host = reader(maker, host, "", client, lambda: None).account_host
     encrypted = secret_cipher(b"link-secret").encrypt(secret.encode())
     account, _ = SourceAccount.objects.select_for_update().get_or_create(
         maker=maker, host=host, username=username, defaults={"secret": encrypted}
     )
     if account.status == State.RUNNING:
         raise ValueError
+    if account.candidate:
+        raise ValueError
+    candidate = (
+        bool(account.secret)
+        and secret_cipher(b"link-secret").decrypt(bytes(account.secret)) != secret.encode()
+    )
+    _grant(account, grants, candidate)
+    if candidate:
+        account.candidate = encrypted
+        account.pace.setdefault("login", {})["blocked"] = account.status == State.BLOCKED
+    else:
+        account.secret = encrypted
+        account.refusal = ""
+        account.renewing = False
+    account.status = State.READY
+    account.due_at = timezone.now()
+    account.dispatched_at = None
+    account.save()
+    return account
+
+
+def _grant(account: SourceAccount, grants: list[tuple[str, int, int]], candidate: bool) -> None:
     owners = dict(
         Plant.objects.active()
         .filter(pk__in=[pk for _, pk, _ in grants])
@@ -41,23 +69,40 @@ def connect(
         membership = active_membership(user, owners[pk])
         if membership is None or membership.role != WorkspaceRole.ADMIN:
             raise ValueError
-        SourceGrant.objects.get_or_create(
+        grant, created = SourceGrant.objects.get_or_create(
             account=account,
             external_id=code,
             plant_id=pk,
             revoked_at=None,
-            defaults={"granted_by": membership},
+            defaults={"granted_by": membership, "granted_at": timezone.now()},
         )
-    account.secret = encrypted
-    account.session = b""
-    account.status = State.READY
-    account.renewing = False
-    account.refusal = ""
-    account.due_at = timezone.now()
-    account.dispatched_at = None
-    account.save()
-    return account
+        if created or grant.refusal:
+            grant.refusal = "pending" if candidate else ""
+            grant.save(update_fields=["refusal"])
+
+
+@transaction.atomic
+def revoke_grants(grants: QuerySet[SourceGrant]) -> None:
+    active = grants.filter(revoked_at=None)
+    accounts = list(
+        SourceAccount.objects.select_for_update()
+        .filter(pk__in=active.values("account_id"))
+        .order_by("pk")
+    )
+    active.update(revoked_at=timezone.now())
+    for account in accounts:
+        remaining = SourceGrant.objects.filter(account=account, revoked_at=None)
+        if not remaining.exists():
+            account.secret = b""
+            account.session = b""
+            account.candidate = b""
+            account.expires_at = None
+            account.due_at = None
+            account.status = State.READY
+            account.lease_token = None
+            account.lease_expires_at = None
+            account.save()
 
 
 def revoke(grant_id: int) -> None:
-    SourceGrant.objects.filter(pk=grant_id, revoked_at=None).update(revoked_at=timezone.now())
+    revoke_grants(SourceGrant.objects.filter(pk=grant_id))

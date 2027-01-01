@@ -55,7 +55,7 @@ Who enters an outage is often not who files the plan: name what each must do, an
 
 ## Maker accounts
 
-A dedicated [read account](flows/plant-links.md) can serve several workspaces. Ask the installer for a FusionSolar Northbound user and system code. Another login displaces the reader. Never accept portal passwords.
+A dedicated [read account](flows/plant-links.md) can serve several workspaces. Multiple stations can feed one plant. Ask the installer for a FusionSolar Northbound user and system code. Another login displaces the reader. Never accept portal passwords.
 
 ## Limits and units
 - The site engineer confirms the maximum left at the connection and the lifting time, and tells

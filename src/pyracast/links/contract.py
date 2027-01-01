@@ -58,7 +58,15 @@ class Total:
     raw: Row = field(repr=False)
 
 
+@dataclass(frozen=True)
+class Login:
+    token: str = field(repr=False)
+    ttl: int
+    renewed: str | None = field(default=None, repr=False)
+
+
 class Reader(Protocol):
+    account_host: str
     units: dict[str, str]
     current_hours: range
     lookback_days: int
@@ -68,7 +76,8 @@ class Reader(Protocol):
     history_step: int
     history_days: int
 
-    def login(self, username: str, secret: str) -> tuple[str, int]: ...
+    def allowance(self, endpoint: str, stations: int, counts: dict[str, int]) -> int: ...
+    def login(self, username: str, secret: str) -> Login: ...
     def plants(self, page: int) -> tuple[list[Site], int]: ...
     def inventory(self, codes: list[str]) -> list[Instrument]: ...
     def live(self, kind: str, addresses: list[str]) -> list[Sample]: ...

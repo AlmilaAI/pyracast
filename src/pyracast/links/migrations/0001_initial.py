@@ -11,7 +11,7 @@ class Migration(migrations.Migration):
 
     dependencies = (
         ("accounts", "0005_workspace_deletion"),
-        ("plants", "0006_past_days_start"),
+        ("plants", "0007_support_price"),
     )
 
     operations = (
@@ -28,6 +28,7 @@ class Migration(migrations.Migration):
                 ("host", models.CharField(max_length=128)),
                 ("username", models.CharField(max_length=128)),
                 ("secret", models.BinaryField()),
+                ("candidate", models.BinaryField(default=bytes)),
                 ("session", models.BinaryField(default=bytes)),
                 ("expires_at", models.DateTimeField(null=True)),
                 ("renewing", models.BooleanField(default=False)),
@@ -48,7 +49,12 @@ class Migration(migrations.Migration):
                 ("attempts", models.PositiveIntegerField(default=0)),
                 ("lease_token", models.UUIDField(null=True)),
                 ("lease_expires_at", models.DateTimeField(null=True)),
-                ("due_at", models.DateTimeField(db_index=True, default=django.utils.timezone.now)),
+                (
+                    "due_at",
+                    models.DateTimeField(
+                        db_index=True, default=django.utils.timezone.now, null=True
+                    ),
+                ),
                 ("dispatched_at", models.DateTimeField(null=True)),
                 ("last_success", models.DateTimeField(null=True)),
             ],
@@ -92,6 +98,7 @@ class Migration(migrations.Migration):
                 ("external_id", models.CharField(max_length=128)),
                 ("granted_at", models.DateTimeField(default=django.utils.timezone.now)),
                 ("revoked_at", models.DateTimeField(null=True)),
+                ("refusal", models.CharField(blank=True, max_length=32)),
                 ("progress", models.JSONField(default=dict)),
                 (
                     "account",
@@ -162,6 +169,8 @@ class Migration(migrations.Migration):
                 ("point", models.CharField(max_length=32)),
                 ("sign", models.SmallIntegerField(null=True)),
                 ("scale", models.FloatField(null=True)),
+                ("present_from", models.DateTimeField(null=True)),
+                ("retired_at", models.DateTimeField(null=True)),
                 ("first_seen", models.DateTimeField()),
                 ("last_seen", models.DateTimeField()),
                 ("polled_at", models.DateTimeField(null=True)),
@@ -269,17 +278,10 @@ class Migration(migrations.Migration):
             ),
         ),
         migrations.AddConstraint(
-            model_name="sourcegrant",
-            constraint=models.UniqueConstraint(
-                condition=models.Q(("revoked_at", None)),
-                fields=("account", "plant"),
-                name="sourcegrant_active_plant_uniq",
-            ),
-        ),
-        migrations.AddConstraint(
             model_name="linkedhour",
             constraint=models.UniqueConstraint(
-                fields=("grant", "basis", "start", "revision"), name="linkedhour_revision_uniq"
+                fields=("grant", "basis", "start", "minutes", "revision"),
+                name="linkedhour_revision_uniq",
             ),
         ),
         migrations.AddConstraint(
@@ -301,13 +303,17 @@ class Migration(migrations.Migration):
         migrations.AddConstraint(
             model_name="device",
             constraint=models.UniqueConstraint(
-                fields=("grant", "serial"), name="device_serial_uniq"
+                condition=models.Q(("retired_at", None)),
+                fields=("grant", "serial"),
+                name="device_serial_uniq",
             ),
         ),
         migrations.AddConstraint(
             model_name="device",
             constraint=models.UniqueConstraint(
-                fields=("grant", "external_id"), name="device_address_uniq"
+                condition=models.Q(("retired_at", None)),
+                fields=("grant", "external_id"),
+                name="device_address_uniq",
             ),
         ),
         migrations.RunSQL(

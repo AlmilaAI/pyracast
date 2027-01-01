@@ -8,10 +8,8 @@ from decimal import Decimal
 from typing import Any, ClassVar
 
 import httpx
-from django.conf import settings
-from django.views.decorators.debug import sensitive_variables
 
-from pyracast.links.contract import Instrument, RefusalError, Row, Sample, Site, Total
+from pyracast.links.contract import Instrument, Login, RefusalError, Row, Sample, Site, Total
 from pyracast.outbound import UnboundedResponseError, read_bounded
 
 HOSTS = {"openapi.monitor.energyorb.com"} | {
@@ -34,6 +32,7 @@ REFUSALS: dict[float, str] = {
     403: "busy",
     407: "throttle",
     429: "busy",
+    503: "unavailable",
     20001: "unknown_account",
     20002: "blocked",
     20003: "expired_account",
@@ -90,9 +89,15 @@ def identifier(value: object) -> str:
 
 
 def rows(data: Any) -> list[Row]:
-    if not isinstance(data, list) or not all(isinstance(item, dict) for item in data):
+    if not isinstance(data, list) or not all(
+        item is None or isinstance(item, dict) for item in data
+    ):
         raise RefusalError("schema")
-    return data
+    return [row for row in data if row]
+
+
+def keep(row: Row, *names: str) -> Row:
+    return {key: row[key] for key in names if key in row}
 
 
 def stamp(value: Any) -> datetime:
@@ -117,15 +122,17 @@ def site(row: Row, legacy: bool) -> Site:
 def instrument(row: Row) -> Instrument:
     kind = identifier(row.get("devTypeId"))
     address = identifier(row.get("id"))
+    model = str(row.get("invType") or "")[:128]
+    rating = re.search(r"-(\d+(?:\.\d+)?)K(?:TL|W)?(?:-|$)", model.upper())
     return Instrument(
         identifier(row.get("stationCode")),
         address,
         identifier(row.get("esnCode") or address),
         kind,
         POINTS.get(kind, "inventory"),
-        str(row.get("invType") or "")[:128],
-        number(row.get("ratedPower")),
-        row,
+        model,
+        number(rating[1]) if rating else None,
+        keep(row, "stationCode", "id", "esnCode", "devTypeId", "invType"),
     )
 
 
@@ -164,7 +171,8 @@ def sample(row: Row, kind: str) -> Sample:
         identifier(row["sn"]) if row.get("sn") else "",
         at,
         {key: number(data[name]) for key, name in keys.items() if name in data},
-        row,
+        keep(row, "stationCode", "devId", "sn", "collectTime")
+        | {"dataItemMap": keep(data, *keys.values())},
     )
 
 
@@ -179,12 +187,14 @@ def energy(data: Row, *names: str) -> Decimal | None:
 
 def total(row: Row) -> Total:
     data = items(row)
+    gross = ("inverter_power", "PVYield", "inverterYield")
     return Total(
         identifier(row.get("stationCode")),
         stamp(row.get("collectTime")),
-        energy(data, "inverter_power", "PVYield", "inverterYield"),
+        energy(data, *gross),
         energy(data, "ongrid_power"),
-        row,
+        keep(row, "stationCode", "collectTime")
+        | {"dataItemMap": keep(data, *gross, "ongrid_power")},
     )
 
 
@@ -192,7 +202,7 @@ class Adapter:
     # The small account allows 25 whole days per day. Keep seven for night repairs
     # and one for older history so the hourly reads last through sunset in Türkiye.
     current_hours = range(5, 22)
-    lookback_days = 365
+    lookback_days = 364
     live_limit = site_limit = 100
     history_limit = 10
     history_step = 5
@@ -212,12 +222,22 @@ class Adapter:
         "temperature": "°C",
     }
 
+    def allowance(self, endpoint: str, stations: int, counts: dict[str, int]) -> int:
+        if endpoint == "live":
+            return sum(math.ceil(n / self.live_limit) for n in counts.values())
+        if endpoint == "history":
+            return 24 + sum(math.ceil(n / self.history_limit) for n in counts.values())
+        return 24 + math.ceil(stations / self.site_limit)
+
     def __init__(
         self, host: str, token: str, client: httpx.Client, guard: Callable[[], None]
     ) -> None:
+        self.account_host = (
+            "eu5.fusionsolar.huawei.com" if host.endswith("eu5.fusionsolar.huawei.com") else host
+        )
         if host in HOSTS:
             self.base = "https://" + host
-        elif settings.DEBUG and host == "127.0.0.1:8765":
+        elif host == "127.0.0.1:8765":
             self.base = "http://" + host
         else:
             raise ValueError
@@ -225,7 +245,6 @@ class Adapter:
         self.client = client
         self.guard = guard
 
-    @sensitive_variables()
     def _post(self, op: str, body: Row) -> Any:
         self.guard()
         start = time.monotonic()
@@ -240,7 +259,7 @@ class Adapter:
             ) as response:
                 if response.status_code != 200:
                     raise RefusalError(REFUSALS.get(response.status_code, "unavailable"))
-                reply = json.loads(read_bounded(response, start))
+                reply = json.loads(read_bounded(response, start, limit=16 * 1024 * 1024))
         except ValueError, RecursionError, UnboundedResponseError, httpx.HTTPError:
             raise RefusalError("unavailable") from None
         if not isinstance(reply, dict) or ("data" not in reply and reply.get("success") is True):
@@ -254,10 +273,9 @@ class Adapter:
                 raise RefusalError("login_refused")
         return reply["data"]
 
-    @sensitive_variables()
-    def login(self, username: str, secret: str) -> tuple[str, int]:
+    def login(self, username: str, secret: str) -> Login:
         self._post("login", {"userName": username, "systemCode": secret})
-        return self.token, 30 * 60
+        return Login(self.token, 30 * 60)
 
     def _compatible(
         self, current: str, legacy: str, body: Row, **extra: object
@@ -290,12 +308,14 @@ class Adapter:
         data = rows(self._post("getDevRealKpi", body))
         if not data:
             data = rows(self._post("getDevRealKpi", body | {"devTypeId": kind}))
-        return [sample(row, kind) for row in data]
+        return [sample(row, kind) for row in data if row.get("dataItemMap", {}) is not None]
 
     def history(
         self, kind: str, addresses: list[str], start: datetime, end: datetime
     ) -> list[Sample]:
-        if len(addresses) > 10 or not timedelta(0) < end - start <= timedelta(days=3):
+        if len(addresses) > 10 or not timedelta(0) < end.astimezone(UTC) - start.astimezone(
+            UTC
+        ) <= timedelta(days=3):
             raise ValueError
         data, _ = self._compatible(
             "getDevHistoryKpi",
@@ -307,13 +327,13 @@ class Adapter:
                 "endTime": round(end.timestamp() * 1000),
             },
         )
-        return [sample(row, kind) for row in rows(data)]
+        return [sample(row, kind) for row in rows(data) if row.get("dataItemMap", {}) is not None]
 
     def _totals(self, op: str, codes: list[str], start: datetime) -> list[Total]:
         data = self._post(
             op, {"stationCodes": ",".join(codes), "collectTime": round(start.timestamp() * 1000)}
         )
-        return [total(row) for row in rows(data)]
+        return [total(row) for row in rows(data) if row.get("dataItemMap", {}) is not None]
 
     def hourly(self, codes: list[str], start: datetime) -> list[Total]:
         return self._totals("getKpiStationHour", codes, start)

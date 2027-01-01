@@ -18,7 +18,7 @@ INVENTORY = [
         "devTypeId": kind,
         "id": -(10 * i + n),
         "esnCode": f"S{i}{n}",
-        "ratedPower": 100,
+        "invType": "SUN2000-100KTL-M2" if kind == 1 else None,
     }
     for i, code in enumerate(SITES, 1)
     for n, kind in enumerate((1, 1, 17, 62), 1)
@@ -162,7 +162,7 @@ class Simulator:
         start = datetime.fromtimestamp(body["collectTime"] / 1000, ZONE).replace(
             hour=0, minute=0, second=0, microsecond=0
         )
-        if start < now - timedelta(days=366):
+        if start < now - timedelta(days=365):
             return _reply(code=20026)
         daily = op == "getKpiStationDay"
         step = timedelta(hours=24 if daily else 1)

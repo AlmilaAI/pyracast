@@ -1,7 +1,6 @@
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from functools import partial
 from uuid import UUID
-from zoneinfo import ZoneInfo
 
 import httpx
 from django.conf import settings
@@ -23,12 +22,11 @@ from pyracast.background.deadlines import (
 from pyracast.encryption import secret_cipher
 from pyracast.links.contract import Reader, RefusalError, reader
 from pyracast.links.models import Device, SourceAccount, SourceGrant, State
-from pyracast.links.schedule import DAY, Task, pending, route
+from pyracast.links.schedule import DAY, ZONE, Task, budget, plan, route
 from pyracast.links.storage import Answer, store
 from pyracast.outbound import TIMEOUT
 from pyracast.plants.models import active_plant
 from pyracast.regions.models import approved_at_current_revision
-from pyracast.regions.zones import ISTANBUL_ZONE
 
 ACTOR = "collect_plant_links"
 BLOCK = {"login_refused", "unknown_account", "blocked", "expired_account", "owner_disabled"}
@@ -40,6 +38,7 @@ def _grants(pk: int) -> QuerySet[SourceGrant]:
         approved_at_current_revision("plant__region__"),
         account_id=pk,
         revoked_at=None,
+        refusal__in=("", "pending"),
         plant__region__tenant__deleted_at=None,
     )
 
@@ -113,13 +112,10 @@ def _pace(account: SourceAccount, task: Task, reason: str, now: datetime) -> Non
         wait = max(wait, 300) + provider_retry.draw_jitter_seconds()
     until = now + timedelta(seconds=wait)
     if reason in {"daily_cap", "permission", "parameters", "window", "batch_size", "too_old"}:
-        until = (
-            now.astimezone(ZoneInfo(ISTANBUL_ZONE)).replace(
-                hour=0, minute=0, second=0, microsecond=0
-            )
-            + DAY
-        )
-    account.pace[endpoint] = {
+        until = now.astimezone(ZONE).replace(hour=0, minute=0, second=0, microsecond=0) + DAY
+    if reason == "daily_cap":
+        previous["cap"] = max(1, previous["used"] - 1)
+    account.pace[endpoint] = previous | {
         "until": until.timestamp(),
         "delay": delay,
         "learned": learned,
@@ -127,8 +123,42 @@ def _pace(account: SourceAccount, task: Task, reason: str, now: datetime) -> Non
     }
 
 
+def _login_failed(account: SourceAccount, reason: str, now: datetime) -> None:
+    login = account.pace["login"]
+    if reason in {"busy", "throttle", "unavailable", "daily_cap"}:
+        delay = min(86400, max(1800, 2 * login.get("delay", 0)))
+        login.update(delay=delay, until=now.timestamp() + delay)
+        account.refusal = reason
+    elif account.candidate:
+        account.candidate = b""
+        SourceGrant.objects.filter(account=account, refusal="pending", revoked_at=None).update(
+            refusal=reason
+        )
+        account.refusal = "candidate_refused"
+        if login.get("blocked"):
+            _block(account, reason)
+    else:
+        _block(account, reason)
+
+
+def _isolate(task: Task) -> None:
+    if len(task.grants) == 1:
+        SourceGrant.objects.filter(pk=task.grants[0].pk).update(refusal="owner_disabled")
+        return
+    middle = len(task.grants) // 2
+    for part in (task.grants[:middle], task.grants[middle:]):
+        for grant in part:
+            grant.progress["probe_" + task.endpoint] = str(part[0].pk)
+    SourceGrant.objects.bulk_update(task.grants, ["progress"])
+
+
 def _failure(account: SourceAccount, task: Task, reason: str, now: datetime) -> None:
-    if account.refusal == "login_pending" or reason in BLOCK:
+    if account.refusal == "login_pending":
+        _login_failed(account, reason, now)
+    elif reason == "owner_disabled":
+        _isolate(task)
+        _pace(account, task, "", now)
+    elif reason in BLOCK:
         _block(account, reason)
     elif reason == "expired":
         if account.renewing:
@@ -138,9 +168,9 @@ def _failure(account: SourceAccount, task: Task, reason: str, now: datetime) -> 
             account.session = b""
     else:
         if reason == "unsupported":
-            Device.objects.filter(pk__in=[d.pk for d in task.devices]).update(
-                repair={"unsupported": True}
-            )
+            for device in task.devices:
+                device.repair[task.endpoint] = True
+            Device.objects.bulk_update(task.devices, ["repair"])
         if reason == "inventory_changed":
             for grant in task.grants:
                 grant.progress.pop("inventory", None)
@@ -158,8 +188,6 @@ def _read(adapter: Reader, task: Task) -> Answer:
     codes = [grant.external_id for grant in task.grants]
     if task.endpoint == "inventory":
         return adapter.inventory(codes)
-    if route(task) == "daily":
-        return adapter.daily(codes, task.start)
     return adapter.hourly(codes, task.start)
 
 
@@ -179,6 +207,8 @@ def _scope(account: SourceAccount, task: Task, *, lock: bool) -> None:
         devices = Device.objects.filter(
             grant__account=account,
             grant__revoked_at=None,
+            grant__refusal="",
+            retired_at=None,
             external_id__in=[d.external_id for d in task.devices],
         )
         if lock:
@@ -199,14 +229,76 @@ def _owner(pk: int, token: UUID) -> SourceAccount:
 
 
 @transaction.atomic
-def _guard(pk: int, token: UUID, task: Task, deadline: datetime, *, login: bool) -> None:
+def _guard(pk: int, token: UUID, task: Task, deadline: datetime, limit: int) -> None:
     account = _owner(pk, token)
-    if timezone.now() >= deadline:
+    now = timezone.now()
+    if now >= deadline:
         raise FencedError
     _scope(account, task, lock=False)
-    if login:
+    endpoint = route(task)
+    if endpoint == "login":
+        login = account.pace.setdefault("login", {})
+        recent = [at for at in login.get("recent", []) if at >= now.timestamp() - 600]
+        if len(recent) >= 4 or login.get("until", 0) > now.timestamp():
+            raise FencedError
+        login["recent"] = [*recent, now.timestamp()]
         account.refusal = "login_pending"
-        account.save(update_fields=["refusal"])
+    else:
+        state = budget(account.pace.get(endpoint, {}), now, endpoint, limit)
+        if state["used"] >= state["limit"]:
+            raise FencedError
+        state["used"] += 1
+        if task.endpoint == "past":
+            state["past"] = state["day"]
+        if endpoint == "live":
+            state["recent"].append(now.timestamp())
+        account.pace[endpoint] = state
+    account.save(update_fields=["refusal", "pace"])
+
+
+@sensitive_variables()
+def _login(account: SourceAccount, token: UUID, task: Task, adapter: Reader) -> bool:
+    cipher = secret_cipher(b"link-secret")
+    secret = cipher.decrypt(bytes(account.candidate or account.secret)).decode()
+    result = adapter.login(account.username, secret)
+    with transaction.atomic():
+        account = _owner(account.pk, token)
+        try:
+            _scope(account, task, lock=True)
+        except FencedError:
+            # Login succeeded, so another grant can safely open a session of its own.
+            account.refusal = ""
+            if account.candidate:
+                _login_failed(account, "grant_changed", timezone.now())
+            account.save()
+            return False
+        if account.candidate:
+            account.secret = account.candidate
+            account.candidate = b""
+            SourceGrant.objects.filter(account=account, revoked_at=None, refusal="pending").update(
+                refusal=""
+            )
+        if result.renewed:
+            account.secret = cipher.encrypt(result.renewed.encode())
+        account.session = secret_cipher(b"link-session").encrypt(result.token.encode())
+        account.expires_at = timezone.now() + timedelta(seconds=result.ttl)
+        account.refusal = ""
+        account.pace["login"] = {"recent": account.pace["login"]["recent"]}
+        account.save()
+        return True
+
+
+@transaction.atomic
+def _commit(pk: int, token: UUID, task: Task, answer: Answer, adapter: Reader) -> None:
+    account = _owner(pk, token)
+    _scope(account, task, lock=True)
+    arrived = timezone.now()
+    if store(task, answer, arrived, adapter) and task.endpoint in {"hourly", "live"}:
+        account.last_success = arrived
+    account.renewing = False
+    _pace(account, task, "", arrived)
+    account.save()
+    _owner(pk, token)
 
 
 @sensitive_variables()
@@ -214,58 +306,51 @@ def _turn(pk: int, token: UUID, client: httpx.Client, deadline: datetime) -> boo
     account = SourceAccount.objects.get(pk=pk)
     now = timezone.now()
     grants = list(_grants(pk).select_related("plant__region").order_by("pk"))
-    devices = list(Device.objects.filter(grant__in=grants).order_by("pk"))
-    session = secret_cipher(b"link-session")
-    auth = (
-        session.decrypt(bytes(account.session)).decode()
-        if account.session and account.expires_at and account.expires_at > now
-        else ""
-    )
+    if not grants:
+        return False
+    auth = ""
+    if (
+        not account.candidate
+        and account.session
+        and account.expires_at
+        and account.expires_at > now
+    ):
+        auth = secret_cipher(b"link-session").decrypt(bytes(account.session)).decode()
     task: Task
     adapter = reader(
-        account.maker,
-        account.host,
-        auth,
-        client,
-        lambda: _guard(pk, token, task, deadline, login=not auth),
+        account.maker, account.host, auth, client, lambda: _guard(pk, token, task, deadline, limit)
     )
-    tasks = pending(grants, devices, now, adapter)
-    selected = next(
-        (t for t in tasks if account.pace.get(route(t), {}).get("until", 0) <= now.timestamp()),
-        None,
-    )
-    if selected is None:
-        return False
-    task = selected
+    limit = 0
+    if account.candidate:
+        task = Task("login", tuple(grants), now, "")
+    else:
+        devices = list(Device.objects.filter(grant__in=grants, retired_at=None).order_by("pk"))
+        selected = plan(account, grants, devices, now, adapter)
+        if not selected:
+            with transaction.atomic():
+                current = _owner(pk, token)
+                if current.pace != account.pace:
+                    current.pace = account.pace
+                    current.save(update_fields=["pace"])
+            return False
+        task = selected if auth else Task("login", selected.grants, now, "")
+        limit = account.pace[route(selected)]["limit"]
     try:
         if not auth:
-            secret = secret_cipher(b"link-secret").decrypt(bytes(account.secret)).decode()
-            auth, ttl = adapter.login(account.username, secret)
-            with transaction.atomic():
-                account = _owner(pk, token)
-                _scope(account, task, lock=True)
-                account.session = session.encrypt(auth.encode())
-                account.expires_at = now + timedelta(seconds=ttl)
-                account.refusal = ""
-                account.save()
-        answer = _read(adapter, task)
-        with transaction.atomic():
-            account = _owner(pk, token)
-            _scope(account, task, lock=True)
-            arrived = timezone.now()
-            store(task, answer, arrived, adapter)
-            account.renewing = False
-            account.last_success = arrived
-            _pace(account, task, "", arrived)
-            account.save()
-            _owner(pk, token)
+            return _login(account, token, task, adapter)
+        _commit(pk, token, task, _read(adapter, task), adapter)
     except RefusalError as error:
         with transaction.atomic():
             account = _owner(pk, token)
             _scope(account, task, lock=True)
             _failure(account, task, error.reason, timezone.now())
             account.save()
-            return account.status == State.RUNNING
+            return account.status == State.RUNNING and account.refusal not in {
+                "busy",
+                "throttle",
+                "unavailable",
+                "daily_cap",
+            }
     return True
 
 
@@ -287,5 +372,8 @@ def collect(pk: int, *, transport: httpx.BaseTransport | None = None) -> None:
         if lease.owns(account, token, State.RUNNING, timezone.now()):
             lease.release(account)
             account.status = State.READY
-            account.due_at = timezone.now() + timedelta(seconds=30)
+            account.due_at = max(
+                timezone.now() + timedelta(seconds=30),
+                datetime.fromtimestamp(account.pace.get("login", {}).get("until", 0), UTC),
+            )
             account.save()
