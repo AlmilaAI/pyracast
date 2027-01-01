@@ -3023,7 +3023,7 @@ test("both finders show permanent unlicensed signup link without popup or select
         await expect(page.locator("main h1 + p")).toHaveText(
             lang === "tr"
                 ? "Pyracast, Türkiye’deki güneş santrallerinin üretimini tahmin eder. Teklif ve KGÜP için saatlik tahmin gün boyu yenilenir."
-                : "Pyracast forecasts the output of solar plants in Türkiye: hourly, for your bid and KGÜP (production plan), updated throughout the day.",
+                : "Pyracast forecasts the output of solar plants in Türkiye. Hourly for your bid and KGÜP (production plan), updated all day.",
         );
         const strip = page.locator("[data-solar-strip]");
         await expect(strip.locator('[data-ghost-label="fixed"]')).toBeVisible();
