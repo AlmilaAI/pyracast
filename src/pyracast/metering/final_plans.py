@@ -5,7 +5,7 @@ from decimal import Decimal
 from typing import cast
 from uuid import UUID
 
-from django.db.models import Exists, OuterRef, Q, Subquery
+from django.db.models import Exists, OuterRef, Q, QuerySet, Subquery
 
 from pyracast.epias import FINAL_PLAN_BATCH, TIMEZONE
 from pyracast.metering.market_priority import provider_pause_ended
@@ -15,9 +15,10 @@ from pyracast.metering.models import (
     OfficialReceipt,
     OfficialRequest,
     OfficialScheduleMapping,
+    OfficialScheduleUnit,
 )
 from pyracast.metering.official_acquisition import Scope, demand, final_resume_at
-from pyracast.metering.official_evidence import UnitIdentity, as_day
+from pyracast.metering.official_evidence import FinalUnit, UnitIdentity, as_day
 from pyracast.metering.official_publication_models import CONTRACT, FINAL_CONTRACT
 from pyracast.metering.official_schedule_knowledge import (
     available_knowledge,
@@ -27,7 +28,6 @@ from pyracast.metering.official_schedule_knowledge import (
 from pyracast.metering.official_schedule_policy import DAY
 from pyracast.metering.official_schedule_precedence import preferred_schedule_days
 from pyracast.metering.official_subscriptions import (
-    eligible_collection_mappings,
     reconcile_subscriptions,
     streams,
 )
@@ -38,19 +38,23 @@ from pyracast.plants.models import MeasurementBasis, Plant
 from pyracast.plants.past_start import oldest_first_day, recorded_first_day
 
 
+def _known_links(plant: Plant | None = None) -> QuerySet[OfficialScheduleMapping]:
+    meter = (
+        available_knowledge(plant, None)
+        .filter(plant_id=OuterRef("plant_id"))
+        .order_by("-available_at", "-sequence", "-pk")
+        .values("comparison_eic")[:1]
+    )
+    return OfficialScheduleMapping.objects.filter(
+        pk__in=known_mappings(plant, None).values("mapping_id"),
+        plant_eic=Subquery(meter),
+    )
+
+
 def _links(
     first: date, last: date, plant: Plant | None = None
 ) -> dict[date, list[OfficialScheduleMapping]]:
-    if plant is None:
-        mappings = eligible_collection_mappings()
-    else:
-        known = available_knowledge(plant, None)
-        meter = known.order_by("-available_at", "-sequence", "-pk").values("comparison_eic")[:1]
-        mappings = OfficialScheduleMapping.objects.filter(
-            pk__in=known_mappings(plant, None).values("mapping_id"),
-            plant_eic=Subquery(meter),
-        )
-    mappings = mappings.filter(
+    mappings = _known_links(plant).filter(
         Q(ends_before=None) | Q(ends_before__gt=first),
         starts_on__lte=last,
     )
@@ -71,7 +75,14 @@ def seed_final_plans(now: datetime) -> None:
     if not links:
         return
     first = recorded_first_day()
-    reconcile_subscriptions(now, contract=FINAL_CONTRACT)
+    reconcile_subscriptions(
+        now,
+        contract=FINAL_CONTRACT,
+        mappings=_known_links().filter(
+            catalogue_contradicted_on__isnull=True,
+            pk__in={mapping.pk for day_links in links.values() for mapping in day_links},
+        ),
+    )
     resources = {r.uevcb_eic: r for r in streams(FINAL_CONTRACT).filter(state="active")}
     resume = final_resume_at(now)
     first_plan = OfficialEdition.objects.filter(
@@ -145,22 +156,26 @@ def _identities(first: date, last: date, eics: set[str]) -> dict[tuple[date, str
     }
 
 
-def final_units(day: date) -> dict[str, UnitIdentity]:
+def _final_unit(unit: OfficialScheduleUnit, dated: UnitIdentity | None) -> FinalUnit:
+    if dated is not None:
+        return FinalUnit(dated, dated_organization=True)
+    return FinalUnit(
+        UnitIdentity(unit.organization_id, unit.uevcb_id, unit.uevcb_eic),
+        dated_organization=False,
+    )
+
+
+def final_units(day: date) -> dict[str, FinalUnit]:
     return _dated_units(day, _links(day, day)[day])
 
 
-def _dated_units(day: date, links: list[OfficialScheduleMapping]) -> dict[str, UnitIdentity]:
-    units = {
-        u.uevcb_eic: UnitIdentity(u.organization_id, u.uevcb_id, u.uevcb_eic)
-        for link in links
-        for u in link.units.all()
-    }
-    for (_, eic), identity in _identities(day, day, set(units)).items():
-        units[eic] = identity
-    return units
+def _dated_units(day: date, links: list[OfficialScheduleMapping]) -> dict[str, FinalUnit]:
+    units = [u for link in links for u in link.units.all()]
+    dated = _identities(day, day, {u.uevcb_eic for u in units})
+    return {u.uevcb_eic: _final_unit(u, dated.get((day, u.uevcb_eic))) for u in units}
 
 
-def final_batch(day: date, now: datetime) -> list[tuple[OfficialRequest, UnitIdentity]]:
+def final_batch(day: date, now: datetime) -> list[tuple[OfficialRequest, FinalUnit]]:
     # A manual recheck or concurrent seed can arrive after the backlog was deferred.
     resume = final_resume_at(now)
     if resume > now:
@@ -287,16 +302,16 @@ def _complete_hours(
             mapping.measurement_basis,
         )
         units = {
-            u.uevcb_eic: dated.get(
-                (day, u.uevcb_eic), UnitIdentity(u.organization_id, u.uevcb_id, u.uevcb_eic)
-            )
-            for u in mapping.units.all()
+            u.uevcb_eic: _final_unit(u, dated.get((day, u.uevcb_eic))) for u in mapping.units.all()
         }
         for call in calls[day].values():
             if not units.keys() <= call.keys() or any(
-                (call[eic].edition.organization_id, call[eic].edition.uevcb_id)
-                != (unit.organization_id, unit.uevcb_id)
-                for eic, unit in units.items()
+                call[eic].edition.uevcb_id != target.unit.uevcb_id
+                or (
+                    target.dated_organization
+                    and call[eic].edition.organization_id != target.unit.organization_id
+                )
+                for eic, target in units.items()
             ):
                 continue
             by_unit = {eic: as_day(call[eic].edition).hours for eic in units}

@@ -605,6 +605,10 @@
             "none": "Kimse — tamamı tesiste tüketiliyor",
             "other": "Diğer"
         },
+        "SupportPriceUnit": {
+            "us_cent_kwh": "ABD cent/kWh",
+            "tl_mwh": "TL/MWh"
+        },
         "GridLevel": {
             "transmission": "İletim (TEİAŞ)",
             "distribution": "Dağıtım"

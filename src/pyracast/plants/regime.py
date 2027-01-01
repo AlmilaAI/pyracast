@@ -1,6 +1,7 @@
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field, fields, replace
 from datetime import date, datetime
+from decimal import Decimal
 from itertools import pairwise
 from math import isfinite
 from typing import TYPE_CHECKING, Any, Literal, TypedDict
@@ -9,8 +10,10 @@ from django.contrib.auth.models import User
 from django.contrib.postgres.expressions import ArraySubquery
 from django.db import models, transaction
 from django.db.models import F, Max, OuterRef, QuerySet, Subquery
-from django.db.models.functions import JSONObject
+from django.db.models.functions import Cast, JSONObject
 from django.utils import timezone
+from django.utils.formats import number_format
+from django.utils.translation import gettext
 from django.utils.translation import gettext_lazy as _
 
 from pyracast.accounts.authorization import (
@@ -20,7 +23,7 @@ from pyracast.accounts.authorization import (
     require_platform_admin,
 )
 from pyracast.accounts.models import WorkspaceRole
-from pyracast.errors import ConflictError, DomainError, ErrorCode
+from pyracast.errors import ENTER_A_VALUE, ConflictError, DomainError, ErrorCode
 from pyracast.plants.capacity import (
     DELETE_CURRENT,
     DUPLICATE_DAY,
@@ -44,6 +47,7 @@ from pyracast.plants.models import (
     RegimeOrigin,
     SchemeKind,
     SellerKind,
+    SupportPriceUnit,
     ValueSource,
 )
 from pyracast.plants.parameters import declaration, without_negative_zero
@@ -64,6 +68,12 @@ LICENSED_SCHEMES = frozenset(
 UNLICENSED_SCHEMES = frozenset({SchemeKind.UNLICENSED_PURCHASE, SchemeKind.OTHER})
 FIXED_PRICE_SCHEMES = frozenset({SchemeKind.YEKDEM, SchemeKind.YEKA})
 ENDING_SCHEMES = frozenset({SchemeKind.YEKDEM, SchemeKind.YEKA, SchemeKind.OTHER})
+SUPPORT_PRICE_FIELDS = frozenset({"support_price", "support_price_unit"})
+# Wide on purpose: they only catch an amount entered in the other unit, such as 13.3 TL/MWh.
+SUPPORT_PRICE_RANGES: Mapping[str, tuple[int, int]] = {
+    SupportPriceUnit.US_CENT_KWH: (1, 50),
+    SupportPriceUnit.TL_MWH: (100, 50_000),
+}
 
 LICENSED_SELLER_ERROR = _(
     "Choose the plant's own company, an aggregator or other for a licensed plant."
@@ -80,10 +90,13 @@ SELLER_REQUIRED = _("Choose who sells the electricity.")
 OTHER_SELLER_ONLY_FIELD = _("This field applies only when seller is Other.")
 SELLER_OTHER_REQUIRED = _("Describe who sells the electricity.")
 ENDING_SCHEME_ONLY_FIELD = _("This field applies only to YEKDEM, YEKA or Other schemes.")
+SUPPORT_PRICE_ONLY_FIELD = _("This field applies only while YEKDEM or YEKA support runs.")
+SUPPORT_PRICE_UNIT_REQUIRED = _("Choose the unit of the price.")
 POSITIVE_NUMBER = _("Enter a value above 0.")
 NONNEGATIVE_NUMBER = _("Enter 0 or a higher value.")
 EVIDENCE_REFERENCE_REQUIRED = _("Enter the document or registry reference you checked.")
 UNLICENSED_ROW_REQUIRED = _("Only an unlicensed regime row can have its grid level corrected.")
+NO_SUPPORT_ON_DAY = _("The plant has no YEKDEM or YEKA support recorded on this day.")
 PURCHASE_START_TOO_LATE = _("Choose a purchase period start date in 9989 or earlier.")
 
 
@@ -134,6 +147,8 @@ class RegimeRow:
     seller_other: str | None = None
     scheme: str | None = None
     scheme_ends_on: date | None = None
+    support_price: Decimal | None = None
+    support_price_unit: str | None = None
     purchase_start: date | None = None
     grid_level: str | None = None
     feeds_consumer_at_connection_point: bool | None = None
@@ -184,6 +199,8 @@ class RegimeRowJSON(TypedDict):
     seller_other: str | None
     scheme: str | None
     scheme_ends_on: str | None
+    support_price: str | None
+    support_price_unit: str | None
     purchase_start: str | None
     grid_level: str | None
     feeds_consumer_at_connection_point: bool | None
@@ -266,6 +283,7 @@ def build_row_sources(
         "seller_other",
         "scheme",
         "scheme_ends_on",
+        "support_price",
         "purchase_start",
         "feeds_consumer_at_connection_point",
     ):
@@ -301,6 +319,12 @@ def _inherit_unlicensed_grid_level(
     return default_unlicensed_grid_level()
 
 
+def _starts_with_support(row: RegimeRow) -> bool:
+    return row.scheme in FIXED_PRICE_SCHEMES and (
+        row.scheme_ends_on is None or row.first_day <= row.scheme_ends_on
+    )
+
+
 @dataclass(frozen=True)
 class FieldScope:
     applies: Callable[[RegimeRow], bool]
@@ -321,6 +345,9 @@ FIELD_SCOPES: Mapping[str, FieldScope] = {
     "scheme_ends_on": FieldScope(
         lambda row: row.scheme in ENDING_SCHEMES, ENDING_SCHEME_ONLY_FIELD
     ),
+    # After `scheme_ends_on`, on which these two depend.
+    "support_price": FieldScope(_starts_with_support, SUPPORT_PRICE_ONLY_FIELD),
+    "support_price_unit": FieldScope(_starts_with_support, SUPPORT_PRICE_ONLY_FIELD),
 }
 
 
@@ -365,13 +392,15 @@ def _merge_omitted_fields(
         row, **{name: value for name, value in inherited.items() if name not in provided}
     )
     if merged.scheme != base.scheme:
-        base = replace(base, scheme_ends_on=None)
-    scoped: dict[str, Any] = {
-        name: getattr(base, name) if scope.applies(merged) else None
-        for name, scope in FIELD_SCOPES.items()
-        if name not in provided
-    }
-    return replace(merged, **scoped)
+        base = replace(base, scheme_ends_on=None, support_price=None, support_price_unit=None)
+    if provided & SUPPORT_PRICE_FIELDS:
+        # An amount never takes over the unit of the one before, nor a unit its amount.
+        provided |= SUPPORT_PRICE_FIELDS
+    for name, scope in FIELD_SCOPES.items():
+        if name not in provided:
+            omitted: dict[str, Any] = {name: getattr(base, name) if scope.applies(merged) else None}
+            merged = replace(merged, **omitted)
+    return merged
 
 
 def _check_workspace_seller_other(row: RegimeRow) -> None:
@@ -417,6 +446,29 @@ def _check_positive_float(value: float | None, field_name: str) -> None:
 def _check_nonnegative_float(value: float | None, field_name: str) -> None:
     if value is not None and (isinstance(value, bool) or not isfinite(value) or value < 0):
         raise DomainError(ErrorCode.INVALID_REQUEST, NONNEGATIVE_NUMBER, field=field_name)
+
+
+def _check_support_price(price: Decimal | None, unit: str | None) -> None:
+    if price is None and unit is None:
+        return
+    if price is None:
+        raise DomainError(ErrorCode.INVALID_REQUEST, ENTER_A_VALUE, field="support_price")
+    if unit is None:
+        raise DomainError(
+            ErrorCode.INVALID_REQUEST, SUPPORT_PRICE_UNIT_REQUIRED, field="support_price_unit"
+        )
+    low, high = SUPPORT_PRICE_RANGES[unit]
+    if not low <= price <= high:
+        raise DomainError(
+            ErrorCode.INVALID_REQUEST,
+            gettext("Enter a price between %(low)s and %(high)s %(unit)s.")
+            % {
+                "low": low,
+                "high": number_format(high, force_grouping=True),
+                "unit": SupportPriceUnit(unit).label,
+            },
+            field="support_price",
+        )
 
 
 def check_initial_regime(initial: InitialRegime) -> None:
@@ -479,6 +531,7 @@ def _check_single_row(row: RegimeRow) -> None:
         )
     _check_positive_float(row.licence_power_mwe, "licence_power_mwe")
     _check_nonnegative_float(row.connection_power_mw, "connection_power_mw")
+    _check_support_price(row.support_price, row.support_price_unit)
     if row.grid_level is not None and row.grid_level not in GridLevel.values:
         raise DomainError(ErrorCode.INVALID_REQUEST, field="grid_level")
 
@@ -532,6 +585,9 @@ def regime_rows_subquery(regime_id: OuterRef) -> ArraySubquery:
                 seller_other=F("seller_other"),
                 scheme=F("scheme"),
                 scheme_ends_on=F("scheme_ends_on"),
+                # As text, since a JSON number would come back as a float.
+                support_price=Cast("support_price", models.TextField()),
+                support_price_unit=F("support_price_unit"),
                 purchase_start=F("purchase_start"),
                 grid_level=F("grid_level"),
                 feeds_consumer_at_connection_point=F("feeds_consumer_at_connection_point"),
@@ -568,6 +624,8 @@ def decode_regime_rows(rows: Sequence[RegimeRowJSON]) -> tuple[RegimeRow, ...]:
             seller_other=row["seller_other"],
             scheme=row["scheme"],
             scheme_ends_on=_opt_date(row["scheme_ends_on"]),
+            support_price=Decimal(price) if (price := row["support_price"]) is not None else None,
+            support_price_unit=row["support_price_unit"],
             purchase_start=_opt_date(row["purchase_start"]),
             grid_level=row["grid_level"],
             feeds_consumer_at_connection_point=row["feeds_consumer_at_connection_point"],
@@ -589,6 +647,8 @@ def regime_rows(regime: PlantRegime) -> tuple[RegimeRow, ...]:
             seller_other=row.seller_other,
             scheme=row.scheme,
             scheme_ends_on=row.scheme_ends_on,
+            support_price=row.support_price,
+            support_price_unit=row.support_price_unit,
             purchase_start=row.purchase_start,
             grid_level=row.grid_level,
             feeds_consumer_at_connection_point=row.feeds_consumer_at_connection_point,
@@ -635,6 +695,8 @@ def regime_details(row: RegimeRow) -> dict[str, object]:
         "seller_other": row.seller_other,
         "scheme": row.scheme,
         "scheme_ends_on": row.scheme_ends_on.isoformat() if row.scheme_ends_on else None,
+        "support_price": row.support_price,
+        "support_price_unit": row.support_price_unit,
         "purchase_start": row.purchase_start.isoformat() if row.purchase_start else None,
         "grid_level": row.grid_level,
         "feeds_consumer_at_connection_point": row.feeds_consumer_at_connection_point,
@@ -676,6 +738,8 @@ def record_regime(
                 seller_other=row.seller_other,
                 scheme=row.scheme,
                 scheme_ends_on=row.scheme_ends_on,
+                support_price=row.support_price,
+                support_price_unit=row.support_price_unit,
                 purchase_start=row.purchase_start,
                 grid_level=row.grid_level,
                 feeds_consumer_at_connection_point=row.feeds_consumer_at_connection_point,
@@ -1007,6 +1071,49 @@ def correct_unlicensed_grid_level(
                 "origin": RegimeOrigin.PLATFORM.value,
                 "row_count": len(new_rows),
             },
+        )
+    return True
+
+
+def enter_support_price(
+    access: Platform,
+    plant_id: int,
+    *,
+    expected_revision: int,
+    first_day: date,
+    price: Decimal,
+    unit: str,
+    reference: str,
+) -> bool:
+    """The price an operator read in a document, from `first_day` on, kept with that document."""
+    require_platform_admin(access.user)
+    plant = Plant.objects.select_related("region").get(pk=plant_id)
+    shown = PlantRegime.objects.filter(plant=plant, revision=expected_revision).first()
+    row = in_force(regime_rows(shown), first_day) if shown else None
+    if row is None or not _starts_with_support(replace(row, first_day=first_day)):
+        raise DomainError(ErrorCode.INVALID_REQUEST, NO_SUPPORT_ON_DAY, field="first_day")
+    priced = replace(row, first_day=first_day, support_price=price, support_price_unit=unit)
+    change = CorrectRegime if first_day == row.first_day else AddRegime
+    with transaction.atomic():
+        before = PlantRegime.objects.filter(plant=plant).aggregate(last=Max("revision"))["last"]
+        save_regime(
+            access,
+            plant.region.tenant_id,
+            plant.region_id,
+            plant.pk,
+            expected_revision,
+            change(priced, SUPPORT_PRICE_FIELDS),
+        )
+        after = PlantRegime.objects.filter(plant=plant).aggregate(last=Max("revision"))["last"]
+        source = (
+            PlantRegimeEvidence.objects.filter(plant=plant, kind=RegimeEvidenceKind.SUPPORT_PRICE)
+            .order_by("-pk")
+            .first()
+        )
+        if after == before and source is not None and source.reference == reference:
+            return False
+        record_regime_evidence(
+            access.user, plant.pk, kind=RegimeEvidenceKind.SUPPORT_PRICE, reference=reference
         )
     return True
 

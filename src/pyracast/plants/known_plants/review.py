@@ -7,6 +7,7 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass, replace
 from datetime import date
 from decimal import Decimal
+from itertools import groupby
 from typing import Literal
 
 from django.core.serializers.json import DjangoJSONEncoder
@@ -220,17 +221,15 @@ def _check_dc_power(k: KnownPlantFacts, s: _Submitted) -> ComparedFact:
 
 def _check_permitted_power(k: KnownPlantFacts, s: _Submitted) -> ComparedFact:
     export = s.row.export_limit_mw if s.row and len(s.capacity_rows) == 1 else None
-    licence = s.regime.licence_power_mwe if s.regime and len(s.regime_rows) == 1 else None
-    multi_licence = len(s.regime_rows) > 1 and any(
-        r.licence_power_mwe is not None for r in s.regime_rows
-    )
+    powers = {r.licence_power_mwe for r in s.regime_rows}
+    licence = s.regime.licence_power_mwe if s.regime and len(powers) == 1 else None
     if licence is not None and export is not None and not _close(licence, export):
         entry: object = {"licence_power_mwe": licence, "export_limit_mw": export}
     else:
         entry = licence if licence is not None else export
     ok = (
         len(s.capacity_rows) == 1
-        and not multi_licence
+        and len(powers) <= 1
         and (export is not None or licence is not None)
         and (export is None or _close(export, k.permitted_power_mw))
         and (licence is None or _close(licence, k.permitted_power_mw))
@@ -265,6 +264,12 @@ def _check_licence(k: KnownPlantFacts, s: _Submitted) -> ComparedFact:
         "scheme_ends_on": k.scheme_ends_on.isoformat() if k.scheme_ends_on else None,
     }
     r = s.regime
+    # A new support price or licence power is no new step here; the record states no price.
+    pay = [
+        (row.licence_kind, row.seller, row.seller_other, row.scheme, row.scheme_ends_on)
+        for row in s.regime_rows
+    ]
+    steps = len(list(groupby(pay)))
     entry = (
         {
             "licence_kind": r.licence_kind,
@@ -272,12 +277,12 @@ def _check_licence(k: KnownPlantFacts, s: _Submitted) -> ComparedFact:
             "seller_other": r.seller_other,
             "scheme": r.scheme,
             "scheme_ends_on": r.scheme_ends_on.isoformat() if r.scheme_ends_on else None,
-            **({"steps": len(s.regime_rows)} if len(s.regime_rows) > 1 else {}),
+            **({"steps": steps} if steps > 1 else {}),
         }
         if r is not None
         else None
     )
-    if r is None or len(s.regime_rows) != 1:
+    if r is None or steps != 1:
         return ComparedFact("licence", "differs", rec, entry)
     differs = (
         r.licence_kind != LicenceKind.LICENSED

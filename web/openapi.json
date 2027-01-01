@@ -12243,6 +12243,12 @@
             "DayErrorCostOutput": {
                 "type": "object",
                 "properties": {
+                    "support_loss": {
+                        "$ref": "#/components/schemas/SupportLossOutput"
+                    },
+                    "support_pending": {
+                        "type": "boolean"
+                    },
                     "compared_basis": {
                         "$ref": "#/components/schemas/ProductionBasisEnum"
                     },
@@ -12773,6 +12779,12 @@
             "ErrorCostOutput": {
                 "type": "object",
                 "properties": {
+                    "support_loss": {
+                        "$ref": "#/components/schemas/SupportLossOutput"
+                    },
+                    "support_pending": {
+                        "type": "boolean"
+                    },
                     "compared_basis": {
                         "$ref": "#/components/schemas/ProductionBasisEnum"
                     },
@@ -12910,6 +12922,12 @@
                     },
                     "has_fixed_support": {
                         "type": "boolean"
+                    },
+                    "support_billing": {
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/components/schemas/BillingSegmentOutput"
+                        }
                     },
                     "compared_plan_imbalance_open": {
                         "type": "boolean"
@@ -14023,6 +14041,9 @@
             "HourErrorCostOutput": {
                 "type": "object",
                 "properties": {
+                    "support_loss": {
+                        "$ref": "#/components/schemas/SupportLossOutput"
+                    },
                     "final_plan_mwh": {
                         "type": "number",
                         "format": "double",
@@ -20179,6 +20200,26 @@
                         "format": "date",
                         "nullable": true
                     },
+                    "support_price": {
+                        "type": "number",
+                        "format": "double",
+                        "maximum": 1000000,
+                        "minimum": -1000000,
+                        "exclusiveMaximum": true,
+                        "exclusiveMinimum": true,
+                        "nullable": true
+                    },
+                    "support_price_unit": {
+                        "nullable": true,
+                        "oneOf": [
+                            {
+                                "$ref": "#/components/schemas/SupportPriceUnitEnum"
+                            },
+                            {
+                                "$ref": "#/components/schemas/NullEnum"
+                            }
+                        ]
+                    },
                     "purchase_start": {
                         "type": "string",
                         "format": "date",
@@ -20266,6 +20307,22 @@
                         "format": "date",
                         "nullable": true
                     },
+                    "support_price": {
+                        "type": "number",
+                        "format": "double",
+                        "nullable": true
+                    },
+                    "support_price_unit": {
+                        "nullable": true,
+                        "oneOf": [
+                            {
+                                "$ref": "#/components/schemas/SupportPriceUnitEnum"
+                            },
+                            {
+                                "$ref": "#/components/schemas/NullEnum"
+                            }
+                        ]
+                    },
                     "purchase_start": {
                         "type": "string",
                         "format": "date",
@@ -20316,6 +20373,8 @@
                     "seller",
                     "seller_other",
                     "state",
+                    "support_price",
+                    "support_price_unit",
                     "warnings"
                 ]
             },
@@ -22485,6 +22544,82 @@
                     }
                 },
                 "required": ["editing"]
+            },
+            "SupportLossOutput": {
+                "type": "object",
+                "properties": {
+                    "total_tl": {
+                        "type": "string",
+                        "nullable": true
+                    },
+                    "priced_hours": {
+                        "type": "integer"
+                    },
+                    "plan_tl": {
+                        "type": "string",
+                        "nullable": true
+                    },
+                    "forecast_tl": {
+                        "type": "string",
+                        "nullable": true
+                    },
+                    "difference_tl": {
+                        "type": "string",
+                        "nullable": true
+                    },
+                    "hours": {
+                        "type": "integer"
+                    },
+                    "plan_only_hours": {
+                        "type": "integer"
+                    },
+                    "plan_only_tl": {
+                        "type": "string",
+                        "nullable": true
+                    },
+                    "plan_mwh": {
+                        "type": "number",
+                        "format": "double",
+                        "nullable": true
+                    },
+                    "candidate_mwh": {
+                        "type": "number",
+                        "format": "double",
+                        "nullable": true
+                    },
+                    "lower_bound": {
+                        "type": "boolean"
+                    },
+                    "provisional": {
+                        "type": "boolean"
+                    },
+                    "not_calculated_by_reason": {
+                        "type": "object",
+                        "additionalProperties": {
+                            "type": "integer"
+                        }
+                    }
+                },
+                "required": [
+                    "candidate_mwh",
+                    "difference_tl",
+                    "forecast_tl",
+                    "hours",
+                    "lower_bound",
+                    "not_calculated_by_reason",
+                    "plan_mwh",
+                    "plan_only_hours",
+                    "plan_only_tl",
+                    "plan_tl",
+                    "priced_hours",
+                    "provisional",
+                    "total_tl"
+                ]
+            },
+            "SupportPriceUnitEnum": {
+                "enum": ["us_cent_kwh", "tl_mwh"],
+                "type": "string",
+                "description": "* `us_cent_kwh` - US cents/kWh\n* `tl_mwh` - TL/MWh"
             },
             "TenantInput": {
                 "type": "object",

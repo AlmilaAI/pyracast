@@ -326,6 +326,7 @@ SPECTACULAR_SETTINGS = {
         "LicenceKindEnum": "pyracast.plants.models.LicenceKind",
         "SellerKindEnum": "pyracast.plants.models.SellerKind",
         "SchemeKindEnum": "pyracast.plants.models.SchemeKind",
+        "SupportPriceUnitEnum": "pyracast.plants.models.SupportPriceUnit",
         "GridLevelEnum": "pyracast.plants.models.GridLevel",
         "ValueSourceEnum": "pyracast.plants.models.ValueSource",
         "RegimeWarningEnum": "pyracast.plants.regime.RegimeWarning",

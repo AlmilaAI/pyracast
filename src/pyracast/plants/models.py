@@ -1579,6 +1579,11 @@ class SchemeKind(models.TextChoices):
     OTHER = "other", gettext_lazy("Other")
 
 
+class SupportPriceUnit(models.TextChoices):
+    US_CENT_KWH = "us_cent_kwh", gettext_lazy("US cents/kWh")
+    TL_MWH = "tl_mwh", gettext_lazy("TL/MWh")
+
+
 class GridLevel(models.TextChoices):
     TRANSMISSION = "transmission", gettext_lazy("Transmission")
     DISTRIBUTION = "distribution", gettext_lazy("Distribution")
@@ -1592,6 +1597,7 @@ class RegimeEvidenceKind(models.TextChoices):
     )
     SYSTEM_USAGE_AGREEMENT = "system_usage_agreement", gettext_lazy("System usage agreement")
     EPIAS_RECORD = "epias_record", gettext_lazy("EPİAŞ registration record")
+    SUPPORT_PRICE = "support_price", gettext_lazy("Source of the support price")
     OTHER = "other", gettext_lazy("Other")
 
 
@@ -1603,6 +1609,7 @@ REGIME_ROW_SOURCE_FIELDS = (
     "seller_other",
     "scheme",
     "scheme_ends_on",
+    "support_price",
     "purchase_start",
     "grid_level",
     "feeds_consumer_at_connection_point",
@@ -1637,6 +1644,9 @@ class PlantRegimeRow(models.Model):
     seller_other = models.CharField(max_length=200, null=True)
     scheme = models.CharField(max_length=24, choices=SchemeKind, null=True)
     scheme_ends_on = models.DateField(null=True)
+    # What the plant is paid, domestic parts included, in the unit beside it; empty is not known.
+    support_price = models.DecimalField(max_digits=12, decimal_places=6, null=True)
+    support_price_unit = models.CharField(max_length=12, choices=SupportPriceUnit, null=True)
     purchase_start = models.DateField(null=True)
     grid_level = models.CharField(max_length=16, choices=GridLevel, null=True)
     feeds_consumer_at_connection_point = models.BooleanField(null=True)
@@ -1728,6 +1738,26 @@ class PlantRegimeRow(models.Model):
                 )
                 | Q(scheme_ends_on__isnull=True),
                 name="plantregimerow_scheme_details_chk",
+            ),
+            choices_check("support_price_unit", SupportPriceUnit),
+            models.CheckConstraint(
+                condition=Q(
+                    support_price__isnull=True,
+                    support_price_unit__isnull=True,
+                    field_sources__support_price__isnull=True,
+                )
+                | Q(
+                    support_price__isnull=False,
+                    # Also refuses NaN, which PostgreSQL holds above every number.
+                    support_price__gt=0,
+                    support_price__lt=1_000_000,
+                    support_price_unit__isnull=False,
+                    field_sources__support_price__isnull=False,
+                    licence_kind=LicenceKind.LICENSED,
+                    scheme__isnull=False,
+                    scheme__in=[SchemeKind.YEKDEM, SchemeKind.YEKA],
+                ),
+                name="plantregimerow_support_price_chk",
             ),
             models.CheckConstraint(
                 condition=Q(seller_other__isnull=True) | ~Q(seller_other__regex=r"^\s*$"),

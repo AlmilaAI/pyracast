@@ -5,7 +5,14 @@ from decimal import Decimal
 from itertools import chain
 from typing import Literal
 
-from pyracast.error_cost import DeviationTerms, Direction, ImbalanceTerms, PriceLimits, PriceSteps
+from pyracast.error_cost import (
+    DeviationTerms,
+    Direction,
+    ImbalanceTerms,
+    PriceLimits,
+    PriceSteps,
+    SupportTerms,
+)
 from pyracast.market_rules.catalog import RULES
 from pyracast.market_rules.register import Entry, history, on_day, timeline
 
@@ -36,6 +43,7 @@ class DayRates:
     many_faults_threshold: int | None
     many_faults_coefficient: Decimal | None
     used_entries: Mapping[str, Entry]
+    support_terms: SupportTerms | None = None
 
     @property
     def complete(self) -> bool:
@@ -173,6 +181,15 @@ def day_rates(lines: dict[str, list[Entry]], day: date) -> DayRates:
     many_faults = int(many_faults_raw) if many_faults_raw is not None else None
     many_faults_coeff = _optional_number(rates, "kupst.coefficient.licensedManyFaults")
     used_codes: list[str] = []
+    try:
+        support: SupportTerms | None = SupportTerms(
+            _require_number(rates, "imbalance.lowPriceThreshold"),
+            _require_number(rates, "yekdem.solarJ"),
+            price_limits(rates),
+        )
+        used_codes.append("yekdem.solarJ")
+    except KeyError, ValueError:
+        support = None
     if imbalance is not None:
         used_codes.extend(imbalance[2])
     if deviation is not None:
@@ -183,6 +200,7 @@ def day_rates(lines: dict[str, list[Entry]], day: date) -> DayRates:
         used_codes.append("kupst.coefficient.licensedManyFaults")
     return DayRates(
         quarter_hour=False,
+        support_terms=support,
         formula=imbalance[0] if imbalance is not None else None,
         imbalance_terms=imbalance[1] if imbalance is not None else None,
         deviation_terms=deviation,
