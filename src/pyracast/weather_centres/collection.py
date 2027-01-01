@@ -63,7 +63,7 @@ from pyracast.stored_data import DamagedStoredDataError, decoding
 from pyracast.update_clock import in_morning_protection, morning_of
 
 from . import point_history
-from .archive import days_beyond_a_year, first_weathernext_day, rest_to_cut
+from .archive import PastRuns, days_beyond_a_year, past_runs
 from .boxes import cut_box, cut_renewal
 from .damaged_runs import EMPTIED, filled_again
 from .models import CentreRun, CentreRunState, Gap, WeatherNextBox, WeatherNextRenewal
@@ -805,7 +805,8 @@ def _due_runs_with_mode(
         first = today - (days - 1) * DAY
     since = datetime.combine(first - 2 * DAY, time(), UTC)
     boxes, states = load_boxes_and_states(since, now, now.astimezone(TIMEZONE).date())
-    first_weathernext = first if rest_to_cut(now) else first_weathernext_day(now, boxes=boxes)
+    runs = past_runs(now, boxes=boxes)
+    first_weathernext = min([runs.first_dawn, *(run.day for run in runs.others)])
     on_record, point_rows, earlier = _load_centre_runs(
         now, first, tomorrow, first_weathernext, states
     )
@@ -1172,13 +1173,10 @@ def _prepare_primary_work(
             return None
         points = sorted(demand.live) if run.source == Source.ICON else []
         return _PrimaryWork(points=points, part=0, past=past, box=None, gap=gap)
-    first_weathernext = FIRST_WEATHERNEXT_DAY
-    rest: Collection[Run] = ()
+    runs = PastRuns(FIRST_WEATHERNEXT_DAY, frozenset())
     if run.source == Source.WEATHERNEXT and past:
-        rest = rest_to_cut(now)
-    if run.source == Source.WEATHERNEXT and run.day < FIRST_WEATHERNEXT_DAY:
-        first_weathernext = first_weathernext_day(now)
-        if run.day < first_weathernext and run not in rest:
+        runs = past_runs(now)
+        if run.day < runs.first_dawn and run not in runs.others:
             return None
     tomorrow = now.astimezone(UTC).date() + DAY
     live = demand.live if run.day == tomorrow else set()
@@ -1208,11 +1206,10 @@ def _prepare_primary_work(
                 demand.history,
                 points_in_box(demand.history),
                 held,
+                runs,
                 boxes=boxes,
                 live=live,
                 refused=refusals,
-                first_weathernext=first_weathernext,
-                rest=rest,
             )
         )
         if run not in work:

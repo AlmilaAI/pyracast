@@ -32,7 +32,12 @@ from pyracast.openmeteo.public_store.objects import STORE_ADDRESS
 from pyracast.openmeteo.series import HourWindow, Model, Point
 from pyracast.orchestration.kinds import COUNTRY_RUN
 from pyracast.weather_centres import country, country_runs
-from pyracast.weather_centres.archive import missing_archived_runs, rest_of_the_archive
+from pyracast.weather_centres.archive import (
+    archived_runs,
+    held_boxes,
+    past_runs,
+    rest_of_the_archive,
+)
 from pyracast.weather_centres.country_runs import (
     COPY_AFTER,
     FIRST_RETRY,
@@ -89,6 +94,11 @@ PLACE = Point(38.81, 29.94)
 
 _dispatch = country_runs._dispatch
 _deliver = partial(deliver_country_run, pause=lambda *_: timedelta())
+
+
+def missing_archived_runs(now: datetime) -> list[Run]:
+    held = held_boxes()
+    return [run for run in archived_runs(now) if run.starts_at not in held]
 
 
 def _read(files: EcmwfFiles, monkeypatch: pytest.MonkeyPatch, road: Road = Road.GOOGLE) -> Any:
@@ -636,6 +646,20 @@ def test_the_rest_of_the_archive_is_what_the_first_past_days_need_beside_it() ->
     assert rest == sorted(rest, reverse=True)
     # A run whose day has not come is a live one.
     assert rest_of_the_archive(NOW)[0] == bid_run(NOW.date())
+
+
+@pytest.mark.django_db
+def test_the_rest_opens_without_the_runs_that_history_no_longer_reaches(
+    settings: LazySettings,
+) -> None:
+    settings.PYRACAST_WEATHERNEXT_PAST = "all"
+    now = datetime(2027, 9, 1, 12, tzinfo=UTC)
+    moved_to(date(2027, 8, 1))
+    reached = {run for run in rest_of_the_archive(now) if run.day >= date(2026, 9, 2)}
+    boxes = {run.starts_at for run in reached}
+    assert past_runs(now, boxes=boxes).others == reached
+    boxes.remove(min(boxes))
+    assert past_runs(now, boxes=boxes).others == set()
 
 
 @pytest.mark.django_db(transaction=True)

@@ -30,8 +30,7 @@ from pyracast.update_clock import QUIET_BEFORE, past_days_rest
 from .archive import (
     archived_runs,
     days_beyond_a_year,
-    missing_archived_runs,
-    missing_from_the_rest,
+    held_boxes,
     rest_of_the_archive,
 )
 from .collection import only_reading
@@ -124,9 +123,8 @@ def older_runs(now: datetime) -> OlderRuns:
 
 
 def archive_kept(now: datetime) -> OlderRuns:
-    wanted = len(archived_runs(now)) + len(rest_of_the_archive(now))
-    missing = len(missing_archived_runs(now)) + len(missing_from_the_rest(now))
-    return OlderRuns(wanted - missing, wanted)
+    wanted = {run.starts_at for run in archived_runs(now) + rest_of_the_archive(now)}
+    return OlderRuns(len(wanted & held_boxes()), len(wanted))
 
 
 def _next_run(now: datetime, pause: Pause) -> Run | None:

@@ -1,6 +1,7 @@
 """WeatherNext's runs from before its live ones: which are kept, and from when they are read."""
 
 from collections.abc import Collection
+from dataclasses import dataclass
 from datetime import UTC, date, datetime
 
 from django.conf import settings
@@ -28,27 +29,19 @@ def days_beyond_a_year(now: datetime) -> int:
     return (year - back_to_learning(year)).days
 
 
+def _first_day_of_history(now: datetime) -> date:
+    days = HISTORY_DAYS + days_beyond_a_year(now)
+    return now.astimezone(UTC).date() - (days - 1) * DAY
+
+
 def archived_runs(now: datetime) -> list[Run]:
     """The dawn runs, newest first, of the days that history still reaches."""
-    last = WEATHERNEXT_LIVE_FROM.date()
-    days = HISTORY_DAYS + days_beyond_a_year(now)
-    first = max(FIRST_ARCHIVED_DAY, now.astimezone(UTC).date() - (days - 1) * DAY)
+    last, first = WEATHERNEXT_LIVE_FROM.date(), max(FIRST_ARCHIVED_DAY, _first_day_of_history(now))
     return [weathernext_runs(last - back * DAY)[0] for back in range((last - first).days + 1)]
 
 
-def missing_archived_runs(now: datetime, *, boxes: Collection[datetime] | None = None) -> list[Run]:
-    return _without_a_box(archived_runs(now), boxes)
-
-
-def _without_a_box(runs: list[Run], boxes: Collection[datetime] | None = None) -> list[Run]:
-    """`boxes` are the starts of the ones that are held, where known."""
-    if boxes is None:
-        boxes = set(
-            WeatherNextBox.objects.filter(
-                starts_at__in=[run.starts_at for run in runs]
-            ).values_list("starts_at", flat=True)
-        )
-    return [run for run in runs if run.starts_at not in boxes]
+def held_boxes() -> set[datetime]:
+    return set(WeatherNextBox.objects.values_list("starts_at", flat=True))
 
 
 def rest_of_the_archive(now: datetime) -> list[Run]:
@@ -64,20 +57,29 @@ def rest_of_the_archive(now: datetime) -> list[Run]:
     ]
 
 
-def missing_from_the_rest(now: datetime) -> list[Run]:
-    return _without_a_box(rest_of_the_archive(now))
+@dataclass(frozen=True, slots=True)
+class PastRuns:
+    """What the past of a point may be cut from. `others` stand beside each day's dawn run and are
+    only ever cut from their boxes."""
+
+    first_dawn: date
+    others: frozenset[Run]
 
 
-def rest_to_cut(now: datetime) -> frozenset[Run]:
-    """The rest, once its own value of the switch is set and it is whole."""
-    if settings.PYRACAST_WEATHERNEXT_PAST != "all" or missing_from_the_rest(now):
-        return frozenset()
-    return frozenset(rest_of_the_archive(now))
-
-
-def first_weathernext_day(now: datetime, *, boxes: Collection[datetime] | None = None) -> date:
-    """The first day whose run forecasts read. The archive opens with its switch, and only whole:
-    a day calculated on a part of its history would keep that estimate."""
-    if settings.PYRACAST_WEATHERNEXT_PAST and not missing_archived_runs(now, boxes=boxes):
-        return FIRST_ARCHIVED_DAY
-    return FIRST_WEATHERNEXT_DAY
+def past_runs(now: datetime, *, boxes: Collection[datetime] | None = None) -> PastRuns:
+    """The archive opens with its switch, and each part only whole: a day calculated on a part of
+    its history would keep that estimate. `boxes` are the starts of the ones held, where known."""
+    days = (now.astimezone(UTC).date() - FIRST_BID_DAY).days + 1
+    switch = settings.PYRACAST_WEATHERNEXT_PAST
+    if boxes is None:
+        boxes = held_boxes() if switch or days > 0 else ()
+    read_live = (bid_run(FIRST_BID_DAY + n * DAY) for n in range(days))
+    others = frozenset(run for run in read_live if run.starts_at in boxes)
+    if not switch or any(run.starts_at not in boxes for run in archived_runs(now)):
+        return PastRuns(FIRST_WEATHERNEXT_DAY, others)
+    if switch == "all":
+        first = _first_day_of_history(now)
+        rest = [run for run in rest_of_the_archive(now) if run.day >= first]
+        if all(run.starts_at in boxes for run in rest):
+            others |= frozenset(rest)
+    return PastRuns(FIRST_ARCHIVED_DAY, others)
