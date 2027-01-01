@@ -1,5 +1,3 @@
-from concurrent.futures import ThreadPoolExecutor
-from contextlib import ExitStack
 from pathlib import Path
 from typing import Any
 
@@ -11,7 +9,6 @@ from pyracast.background.deadlines import DRAIN
 from pyracast.background.draining import DRAINING
 from pyracast.background.liveness_middleware import watch_threads
 from pyracast.orchestration.kinds import (
-    LINKS,
     QUEUES,
     WORKER_QUEUES,
     register_actors,
@@ -38,40 +35,24 @@ class Command(BaseCommand):
         with shutdown_control(options.get("stop_file")) as shutdown:
             if shutdown.requested:
                 return
-            queues = set(options["queues"])
-            groups = []
-            if LINKS.queue in queues:
-                queues.remove(LINKS.queue)
-                groups.append((1, {LINKS.queue}))
-            if queues:
-                groups.append((threads, queues))
-            with ExitStack() as stack:
-                stack.callback(DRAINING.clear)
-                workers = []
-                for count, selected in groups:
-                    broker = make_broker()
-                    stack.callback(broker.close)
-                    if (liveness_dir := options.get("liveness_dir")) is not None:
-                        watch_threads(broker, liveness_dir)
-                    register_actors(broker)
-                    # The Dramatiq CLI emits this; without it the TimeLimit middleware never runs.
-                    broker.emit_after("process_boot")
-                    workers.append(Worker(broker, worker_threads=count, queues=selected))
+            broker = make_broker()
+            try:
+                if (liveness_dir := options.get("liveness_dir")) is not None:
+                    watch_threads(broker, liveness_dir)
+                register_actors(broker)
+                # The Dramatiq CLI emits this; without it the TimeLimit middleware never runs.
+                broker.emit_after("process_boot")
+                worker = Worker(broker, worker_threads=threads, queues=set(options["queues"]))
                 try:
-                    for worker in workers:
-                        worker.start()
+                    worker.start()
                     shutdown.wait()
                 except KeyboardInterrupt:
                     pass
                 finally:
                     DRAINING.set()
-                    if len(workers) == 1:
-                        workers[0].stop(timeout=DRAIN_MILLISECONDS)
-                    else:
-                        with ThreadPoolExecutor(max_workers=2) as pool:
-                            stops = [
-                                pool.submit(worker.stop, timeout=DRAIN_MILLISECONDS)
-                                for worker in workers
-                            ]
-                            for stop in stops:
-                                stop.result()
+                    worker.stop(timeout=DRAIN_MILLISECONDS)
+            finally:
+                try:
+                    broker.close()
+                finally:
+                    DRAINING.clear()

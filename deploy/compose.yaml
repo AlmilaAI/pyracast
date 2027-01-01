@@ -208,12 +208,24 @@ services:
   # One thread for each place in method_forecasts/background_admission.py and one for weather_centres.
   background:
     <<: *process
-    command: [pyracast, worker, --threads, "6", --liveness-dir, /tmp/worker-liveness, --queues, retrospective, links]
+    command: [pyracast, worker, --threads, "6", --liveness-dir, /tmp/worker-liveness, --queues, retrospective]
     stop_grace_period: 660s
     mem_limit: 1024m
     cpus: 1.0
     # The readers of live and of past weather with their threads: test_operations_contracts.py.
     pids_limit: 300
+    healthcheck: *busy-thread-check
+    depends_on:
+      postgres: {condition: service_healthy}
+      rabbitmq: {condition: service_started}
+
+  links:
+    <<: *process
+    command: [pyracast, worker, --threads, "1", --liveness-dir, /tmp/worker-liveness, --queues, links]
+    stop_grace_period: 660s
+    mem_limit: 320m
+    cpus: 0.5
+    pids_limit: 100
     healthcheck: *busy-thread-check
     depends_on:
       postgres: {condition: service_healthy}

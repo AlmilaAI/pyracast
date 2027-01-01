@@ -36,7 +36,7 @@ from deploy.operations_log import access_token
 # behind the gateway, which keeps answering with the maintenance notice.
 STOP_ORDER = (
     ("660", ("dispatcher",)),
-    ("660", ("worker", "background", "notifications")),
+    ("660", ("worker", "background", "links", "notifications")),
     ("30", ("web",)),
     ("100", ("api",)),
 )

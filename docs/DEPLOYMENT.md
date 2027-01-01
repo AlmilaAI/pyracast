@@ -60,7 +60,7 @@ The VM reads pinned secret versions, never `latest`. Store an off-backup copy of
 - Before Docker restart, reboot or VM stop: `sudo systemctl stop pyracast` and wait.
 - `/var/lib/pyracast/release-blocked` blocks `pyracast.service` across reboots; remove only per [failed maintenance](#a-release-that-fails-during-maintenance).
 - Releases, backups, watchdog heals, DB resets, recovery and `pyracast.service` stop share `/var/lib/pyracast/release.lock`.
-- Manual app stop order: `dispatcher`, `worker`, `background`, `notifications`, `web`, `api` (leave `postgres`, `rabbitmq`, `gateway`, `maintenance` up).
+- Manual app stop order: `dispatcher`, `worker`, `background`, `links`, `notifications`, `web`, `api` (leave `postgres`, `rabbitmq`, `gateway`, `maintenance` up).
 - Redeploy `main`: **Actions → Release → Run workflow → main** (run CI on `main` first if images expired). On exit 3, follow [failed maintenance](#a-release-that-fails-during-maintenance).
 - Never run `migrate --fake` or automatic reverse migrations; never delete or prune a data volume (`postgres` and `rabbitmq` use persistent disk directories).
 - Rollback is a reviewed revert on `main` matching the current schema. Never revert [stopped plant delivery](flows/forecast-email.md#settings) (older code mails again). Manually stop/remove containers dropped from Compose.
