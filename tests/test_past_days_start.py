@@ -50,6 +50,7 @@ from pyracast.method_forecasts.weather_feeds import (
     point_fields,
 )
 from pyracast.method_forecasts.weather_history_eligibility import initial_history_start
+from pyracast.openmeteo.series import Model
 from pyracast.plants import past_start
 from pyracast.plants.history import has_forecasts
 from pyracast.plants.models import MethodIssue, PastDaysStart, Plant, PlantMethodFacts
@@ -85,7 +86,7 @@ from tests.support.past_days import (
 from tests.support.past_days import site as site
 from tests.support.past_start import administrator, moved_to
 from tests.support.retrospective import TIMES, held_issue, past_day_unit
-from tests.support.weather_loads import weather_feed
+from tests.support.weather_loads import WeatherKey, seed_held, weather_feed
 
 pytestmark = pytest.mark.django_db(transaction=True)
 JANUARY = date(2026, 1, 1)
@@ -648,6 +649,9 @@ def test_the_earliest_days_are_calculated_once_all_their_weather_is_in(
     # Named runs of all models begin in April.
     assert oldest() == (APRIL, APRIL)
     spend.update(extension_complete_at=site.now)
+    # So an earlier release calls a point that lacks the runs of our copy.
+    assert oldest() == (APRIL, APRIL)
+    seed_held(site.plant, [WeatherKey(Model.ECMWF_IFS025, datetime(2026, 1, 1, tzinfo=UTC))])
     # Calculated before the archive is cut, they would be renewed for the closing.
     assert oldest() == (JANUARY, APRIL)
     request = past_day_unit(site.plant, site.facts, day=JANUARY)

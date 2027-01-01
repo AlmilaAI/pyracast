@@ -13,11 +13,14 @@ from pyracast.hosted_weather.models import (
     WeatherPointSpend,
     WeatherService,
 )
+from pyracast.method_forecasts.renewal_inputs import earliest_weather_is_in
+from pyracast.method_forecasts.weather_extension_discovery import admit_extension_spans
 from pyracast.method_forecasts.weather_extension_estimate import estimate_point_weather
 from pyracast.method_forecasts.weather_feeds import point_fields
 from pyracast.openmeteo.client import OpenMeteoError
 from pyracast.openmeteo.public_store.child import NOT_READY, HeldSteps
 from pyracast.openmeteo.series import Model
+from pyracast.plants.models import PlantMethodFacts
 from pyracast.weather_centres.runs import Run, Source
 from tests.support.country_weather import keep_country_run
 from tests.support.weather_loads import (
@@ -143,6 +146,45 @@ def test_two_days_lead_is_asked_for_and_ecmwf_comes_from_our_copy_once_it_is_who
     assert set(steps) == _copied_runs()
     spend.refresh_from_db()
     assert spend.extension_complete_at
+
+
+def test_a_point_that_an_earlier_release_called_complete_asks_for_the_runs_of_our_copy(
+    weather: WeatherScenario, feed: WeatherFeed
+) -> None:
+    read_by_one_reader(weather.monkeypatch)
+    facts = PlantMethodFacts.objects.get()
+    spends = WeatherPointSpend.objects.all()
+    weather.reconcile()
+    weather.slice(feed.pk)
+    assert spends.get().extension_complete_at is None
+    # Installed again for a while, it knows nothing of them.
+    spends.update(extension_complete_at=weather.clock.now, extension_next_work_at=None)
+    assert not earliest_weather_is_in(facts, FIRST)
+
+    weather.reconcile()
+    spend = spends.get()
+    assert spend.extension_complete_at is None
+    assert spend.extension_next_work_at
+    for run in COPIED:
+        keep_country_run(run)
+    weather.clock.advance(HOUR)
+    weather.slice(feed.pk)
+    assert earliest_weather_is_in(facts, FIRST)
+    complete = spends.get()
+    weather.reconcile()
+    assert spends.get() == complete
+    assert spends.get().extension_revision == complete.extension_revision
+
+
+def test_a_complete_point_that_reads_no_run_of_our_copy_is_left_alone(
+    weather: WeatherScenario, feed: WeatherFeed
+) -> None:
+    point, spans = point_fields(feed), [(date(2025, 11, 1), date(2025, 12, 1))]
+    WeatherExtensionSpan.objects.all().delete()
+    assert admit_extension_spans(point, spans, AS_OF)
+    WeatherPointSpend.objects.update(extension_complete_at=AS_OF)
+    assert not admit_extension_spans(point, spans, AS_OF + DAY)
+    assert WeatherPointSpend.objects.get().extension_complete_at == AS_OF
 
 
 def test_a_run_that_cannot_be_read_from_our_copy_is_never_asked_of_a_service(

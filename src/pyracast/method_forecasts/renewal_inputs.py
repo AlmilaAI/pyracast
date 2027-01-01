@@ -6,8 +6,8 @@ from decimal import Decimal
 
 from django.db.models import Exists, OuterRef, Q
 
-from pyracast.hosted_weather.models import WeatherExtensionSpan, WeatherPointSpend
-from pyracast.hosted_weather.plan import FIXED_THROUGH
+from pyracast.hosted_weather.models import HostedRun, WeatherExtensionSpan, WeatherPointSpend
+from pyracast.hosted_weather.plan import FIXED_THROUGH, SINGLE_RUNS_FROM
 from pyracast.hosted_weather.points import coordinate_decimal, coordinate_decimal_sql
 from pyracast.openmeteo.access import Mode
 from pyracast.plants.models import (
@@ -89,8 +89,17 @@ def earliest_weather_is_in(facts: PlantMethodFacts, learnt_from: date) -> bool:
         first_day__lte=learnt_from,
         until_day__gte=FIXED_THROUGH,
     )
+    # A release that does not know the runs of our copy calls a point complete without them.
+    copied = HostedRun.objects.filter(
+        latitude=OuterRef("latitude"),
+        longitude=OuterRef("longitude"),
+        mode=OuterRef("mode"),
+        kind="single_run",
+        first_hour__lt=SINGLE_RUNS_FROM,
+    )
     return WeatherPointSpend.objects.filter(
         Exists(spans),
+        Exists(copied),
         latitude=coordinate_decimal(facts.latitude),
         longitude=coordinate_decimal(facts.longitude),
         mode=Mode.PAID,
