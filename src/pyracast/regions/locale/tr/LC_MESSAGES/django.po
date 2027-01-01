@@ -1259,6 +1259,10 @@ msgstr "Değişiklikler"
 msgid "Charges from grid"
 msgstr "Şebekeden şarj"
 
+msgid "Check account access, the last reading and calls waiting for quota."
+msgstr ""
+"Hesap erişimini, son okumayı ve kotayı bekleyen istekleri kontrol edin."
+
 msgid "Check again"
 msgstr "Yeniden kontrol et"
 
@@ -5337,6 +5341,9 @@ msgstr "Santral olayları"
 
 msgid "Plant in recycle bin"
 msgstr "Santral geri dönüşüm kutusunda"
+
+msgid "Plant links need attention"
+msgstr "Santral bağlantılarını kontrol edin"
 
 msgid "Plant list"
 msgstr "Santral listesi"

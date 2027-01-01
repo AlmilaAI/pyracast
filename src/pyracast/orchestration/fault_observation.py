@@ -21,6 +21,7 @@ from pyracast.orchestration.standing_faults import STILL_NEWS, Event, Observatio
 # Faults of the machinery itself, which no check counts.
 QUEUE_FAULTS = ("missing_queues", "unconsumed_queues", "dead_letters")
 MACHINERY: dict[str, Told] = {
+    "plant_link": Told.BOTH_ENDS,
     "dispatch": Told.BOTH_ENDS,
     "broker": Told.BOTH_ENDS,
     "missing_queues": Told.BOTH_ENDS,
@@ -46,6 +47,7 @@ def observation(report: HealthReport, window: Window) -> Observation:
     return Observation(
         states=[
             *_machinery(report),
+            *(State("plant_link", detail=str(pk)) for pk in report.link_issues),
             *(
                 state
                 for item in counted
@@ -65,8 +67,8 @@ def observation(report: HealthReport, window: Window) -> Observation:
         unread=_unread(report),
         told=[key for key, ends in told.items() if ends is not Told.NOTHING],
         told_ended=[key for key, ends in told.items() if ends is Told.BOTH_ENDS],
-        immediate=("weather_centre_silent",),
-        by_detail=("weather_centre_silent",),
+        immediate=("weather_centre_silent", "plant_link"),
+        by_detail=("weather_centre_silent", "plant_link"),
     )
 
 

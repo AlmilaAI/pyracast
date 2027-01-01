@@ -1,0 +1,179 @@
+import json
+import zlib
+from typing import TYPE_CHECKING, Any, cast
+
+from django.contrib.postgres.fields import ArrayField
+from django.db import models
+from django.db.backends.base.base import BaseDatabaseWrapper
+from django.db.models import Q
+from django.utils import timezone
+
+from pyracast.db import choices_check, lease_check
+from pyracast.encryption import secret_cipher
+
+
+class State(models.TextChoices):
+    READY = "ready"
+    RUNNING = "running"
+    BLOCKED = "blocked"
+
+
+class SourceAccount(models.Model):
+    maker = models.CharField(max_length=40)
+    host = models.CharField(max_length=128)
+    username = models.CharField(max_length=128)
+    secret = models.BinaryField()
+    candidate = models.BinaryField(default=bytes)
+    session = models.BinaryField(default=bytes)
+    expires_at = models.DateTimeField(null=True)
+    renewing = models.BooleanField(default=False)
+    pace = models.JSONField(default=dict)
+    status = models.CharField(max_length=10, choices=State, default=State.READY)
+    refusal = models.CharField(max_length=32, blank=True)
+    attempts = models.PositiveIntegerField(default=0)
+    lease_token = models.UUIDField(null=True)
+    lease_expires_at = models.DateTimeField(null=True)
+    due_at = models.DateTimeField(default=timezone.now, db_index=True, null=True)
+    dispatched_at = models.DateTimeField(null=True)
+    last_success = models.DateTimeField(null=True)
+
+    class Meta:
+        constraints = (
+            models.UniqueConstraint(
+                fields=["maker", "host", "username"], name="sourceaccount_login_uniq"
+            ),
+            lease_check([State.RUNNING]),
+            choices_check("status", State),
+        )
+
+
+class SourceGrant(models.Model):
+    account = models.ForeignKey(SourceAccount, on_delete=models.PROTECT)
+    external_id = models.CharField(max_length=128)
+    plant = models.ForeignKey("plants.Plant", on_delete=models.PROTECT)
+    granted_by = models.ForeignKey("accounts.Membership", on_delete=models.SET_NULL, null=True)
+    granted_at = models.DateTimeField(default=timezone.now)
+    revoked_at = models.DateTimeField(null=True)
+    refusal = models.CharField(max_length=32, blank=True)
+    progress = models.JSONField(default=dict)
+
+    class Meta:
+        constraints = (
+            models.UniqueConstraint(
+                fields=["account", "external_id"],
+                condition=Q(revoked_at=None),
+                name="sourcegrant_active_grant_uniq",
+            ),
+        )
+
+
+class SourceInvite(models.Model):
+    digest = models.CharField(max_length=64, unique=True)
+    plant = models.ForeignKey("plants.Plant", on_delete=models.PROTECT)
+    expires_at = models.DateTimeField()
+    used_at = models.DateTimeField(null=True)
+    revoked_at = models.DateTimeField(null=True)
+
+
+class Device(models.Model):
+    grant = models.ForeignKey(SourceGrant, on_delete=models.PROTECT)
+    external_id = models.CharField(max_length=128)
+    serial = models.CharField(max_length=128)
+    kind = models.CharField(max_length=32)
+    model = models.CharField(max_length=128)
+    rated_kw = models.FloatField(null=True)
+    group = models.CharField(max_length=128, blank=True)
+    point = models.CharField(max_length=32)
+    sign = models.SmallIntegerField(null=True)
+    scale = models.FloatField(null=True)
+    present_from = models.DateTimeField(null=True)
+    retired_at = models.DateTimeField(null=True)
+    first_seen = models.DateTimeField()
+    last_seen = models.DateTimeField()
+    replaces = models.ForeignKey("self", on_delete=models.PROTECT, null=True)
+    polled_at = models.DateTimeField(null=True)
+    sample_at = models.DateTimeField(null=True)
+    fresh = models.BooleanField(default=False)
+    latest = models.JSONField(default=dict)
+    repair = models.JSONField(default=dict)
+
+    class Meta:
+        constraints = (
+            models.UniqueConstraint(
+                fields=["grant", "serial"], condition=Q(retired_at=None), name="device_serial_uniq"
+            ),
+            models.UniqueConstraint(
+                fields=["grant", "external_id"],
+                condition=Q(retired_at=None),
+                name="device_address_uniq",
+            ),
+        )
+
+
+if TYPE_CHECKING:
+    RealBase = models.FloatField[float | int | None, float | None]
+else:
+    RealBase = models.FloatField
+
+
+class RealField(RealBase):
+    def db_type(self, connection: BaseDatabaseWrapper) -> str:
+        return "real"
+
+
+class DeviceDay(models.Model):
+    device = models.ForeignKey(Device, on_delete=models.PROTECT)
+    quantity = models.CharField(max_length=48)
+    unit = models.CharField(max_length=32)
+    day = models.DateField()
+    step = models.PositiveSmallIntegerField()
+    values = ArrayField(RealField(null=True))
+    arrived_at = models.DateTimeField()
+    revision = models.PositiveIntegerField(default=1)
+
+    class Meta:
+        constraints = (
+            models.UniqueConstraint(
+                fields=["device", "day", "step", "quantity"], name="deviceday_slot_uniq"
+            ),
+        )
+
+
+class LinkedHour(models.Model):
+    grant = models.ForeignKey(SourceGrant, on_delete=models.PROTECT)
+    basis = models.CharField(max_length=20)
+    start = models.DateTimeField()
+    minutes = models.PositiveSmallIntegerField(default=60)
+    stated_kwh = models.DecimalField(max_digits=18, decimal_places=6, null=True)
+    mwh = models.DecimalField(max_digits=18, decimal_places=9, null=True)
+    reported = models.PositiveIntegerField()
+    expected = models.PositiveIntegerField()
+    quality = models.CharField(max_length=24)
+    revision = models.PositiveIntegerField()
+    arrived_at = models.DateTimeField()
+    available_at = models.DateTimeField()
+    withdrawn_at = models.DateTimeField(null=True)
+
+    class Meta:
+        constraints = (
+            models.UniqueConstraint(
+                fields=["grant", "basis", "start", "minutes", "revision"],
+                name="linkedhour_revision_uniq",
+            ),
+            models.CheckConstraint(
+                condition=Q(mwh=None)
+                | Q(expected__gt=0, reported=models.F("expected"), mwh__gte=0, withdrawn_at=None),
+                name="linkedhour_complete_chk",
+            ),
+        )
+
+
+class SourceReply(models.Model):
+    grant = models.ForeignKey(SourceGrant, on_delete=models.PROTECT)
+    endpoint = models.CharField(max_length=32)
+    arrived_at = models.DateTimeField(db_index=True)
+    payload = models.BinaryField()
+
+    def rows(self) -> list[dict[str, Any]]:
+        compressed = secret_cipher(b"link-reply").decrypt(bytes(self.payload))
+        return cast(list[dict[str, Any]], json.loads(zlib.decompress(compressed)))

@@ -9,6 +9,7 @@ from functools import cached_property, partial, reduce
 from operator import or_
 from typing import Any, Literal
 
+from django.conf import settings
 from django.db import connection
 from django.db.backends.base.base import BaseDatabaseWrapper
 from django.db.models import (
@@ -40,6 +41,7 @@ from pyracast.background.deadlines import DISPATCH_POLL_SECONDS, HEARTBEAT_LAG, 
 from pyracast.background.failures import log_failure
 from pyracast.background.lease import claimable
 from pyracast.epias import TIMEZONE
+from pyracast.links.accounts import active_grants
 from pyracast.mail.errors import SENDER_FAILURES
 from pyracast.market_rules.dollar_rates import DOLLAR_RATE_UNREAD, UNREAD_FOR
 from pyracast.metering import jobs as metering_jobs
@@ -1163,6 +1165,39 @@ def read_broker() -> BrokerState:
         return BrokerState(False)
 
 
+def link_issues(now: datetime) -> tuple[int, ...]:
+    if not settings.PYRACAST_PLANT_LINKS:
+        return ()
+    grants = (
+        active_grants()
+        .filter(account__due_at__isnull=False)
+        .values_list(
+            "account_id",
+            "account__status",
+            "account__last_success",
+            "account__pace",
+            "granted_at",
+            "refusal",
+            "account__refusal",
+        )
+    )
+    return tuple(
+        sorted(
+            {
+                pk
+                for pk, status, last, pace, granted, refusal, reason in grants
+                if (
+                    status == "blocked"
+                    or (last or granted) < now - timedelta(days=1)
+                    or refusal not in {"", "pending"}
+                    or reason == "candidate_refused"
+                    or any(state.get("waiting") for state in pace.values())
+                )
+            }
+        )
+    )
+
+
 @dataclass(frozen=True)
 class HealthReport:
     checked_at: datetime
@@ -1176,6 +1211,7 @@ class HealthReport:
     silent_counts: Mapping[str, int] = field(default_factory=dict)
     # The part of the last hour's database time that one statement took, when it was too much.
     heavy_statement: float | None = None
+    link_issues: tuple[int, ...] = ()
     # When that database timing sample was recorded, shown in Operations diagnostics.
     heavy_statement_taken_at: datetime | None = None
     # When each fault that still stands was first seen.
@@ -1297,6 +1333,7 @@ def delivery_health(
         broker=broker,
         restore_hold=window.restore_hold,
         heavy_statement=heavy_statement,
+        link_issues=link_issues(now),
         heavy_statement_taken_at=heavy_taken_at,
         since=standing_since(),
         closed_weather_refusals=closed_weather_refusals,

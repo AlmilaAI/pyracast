@@ -151,7 +151,7 @@ resume_previous() {
 }
 stop_application() {
   "${compose[@]}" stop -t 660 dispatcher || stopped=0
-  "${compose[@]}" stop -t 660 worker background notifications || stopped=0
+  "${compose[@]}" stop -t 660 worker background links notifications || stopped=0
   "${compose[@]}" up -d --no-deps --wait --wait-timeout 180 maintenance gateway || noticed=0
   "${compose[@]}" stop -t 30 web || stopped=0
   "${compose[@]}" stop -t 100 api || stopped=0
@@ -302,7 +302,7 @@ release_lightly() {
   begin_maintenance
   "${compose[@]}" up -d --no-deps --wait --wait-timeout 180 maintenance
   # Forecasts and meter readings go on while the long jobs end, and mail until both are through.
-  "${compose[@]}" stop -t 660 background
+  "${compose[@]}" stop -t 660 background links
   "${compose[@]}" stop -t 660 worker
   "${compose[@]}" stop -t 660 dispatcher notifications
   "${compose[@]}" run --rm --no-deps dispatcher pyracast publish_market_rules
@@ -311,7 +311,7 @@ release_lightly() {
   "${compose[@]}" up -d --no-deps --wait --wait-timeout 180 worker notifications
   promote
   # Only the dispatcher publishes work: it starts last, so a previous release that returns meets none of this one's.
-  "${compose[@]}" up -d --no-deps --wait --wait-timeout 180 dispatcher background
+  "${compose[@]}" up -d --no-deps --wait --wait-timeout 180 dispatcher background links
 }
 release_in_full() {
   begin_maintenance
@@ -319,7 +319,7 @@ release_in_full() {
     if (( blocked_before == 0 )); then resumable=1; fi
     # Only the dispatcher publishes work, so the site keeps serving while it and the workers drain.
     "${old[@]}" stop -t 660 dispatcher
-    "${compose[@]}" stop -t 660 worker background notifications
+    "${compose[@]}" stop -t 660 worker background links notifications
     # This release's gateway answers with the notice once api and web stop.
     "${compose[@]}" up -d --no-deps --wait --wait-timeout 180 maintenance gateway
     if (( resumable == 1 )); then
@@ -352,12 +352,12 @@ release_in_full() {
     python3 "$release/deploy/release_record.py" /etc/pyracast/host.json serving
   fi
   # Until this release is current, the host recovers with the previous one, which may not know
-  # `background` and would leave it running.
-  "${compose[@]}" up -d --wait --wait-timeout 180 --scale background=0
+  # `background` or `links` and would leave them running.
+  "${compose[@]}" up -d --wait --wait-timeout 180 --scale background=0 --scale links=0
   ready
   if (( gated == 0 )); then edge_answers; fi
   promote
-  "${compose[@]}" up -d --no-deps --wait --wait-timeout 180 background
+  "${compose[@]}" up -d --no-deps --wait --wait-timeout 180 background links
 }
 trap cleanup EXIT
 

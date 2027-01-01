@@ -29,7 +29,7 @@ Workspaces, final deletions and their record: [console-deletion.md](console-dele
    Purge detaches [private comparisons](platform-console.md) without disabling released links.
 4. **Empty test plant (`plant_reset.py`):** deletes production, outages, forecasts and
    forecast emails in one transaction using `_delete_plant_records`, while preserving the
-   plant, facts, EIC connection, users, history and shared weather.
+   plant, facts, EIC and maker connections, users, history and shared weather.
 
 ## Must hold
 
