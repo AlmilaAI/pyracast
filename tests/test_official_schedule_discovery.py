@@ -36,7 +36,7 @@ from pyracast.metering.official_schedules import (
     official_schedule_hours,
     revoke_official_schedule,
 )
-from pyracast.plants.models import MeasurementBasis, Plant, PlantConfiguration
+from pyracast.plants.models import MeasurementBasis, Plant
 from tests.support.domain import NOW, System
 from tests.support.epias import PASSWORD, TICKET, USERNAME
 from tests.support.meter_periods import seed_activation, seed_revision
@@ -434,35 +434,6 @@ def test_a_plan_found_late_begins_when_its_units_left_another_plant(
         )
     assert mapping is not None
     assert mapping.starts_on == left_on
-
-
-def test_a_plan_found_late_leaves_the_days_before_its_plant_produced(
-    trusted: tuple[System, Plant, EpiasConnectionRevision],
-) -> None:
-    system, plant, revision = trusted
-    june = date(2026, 6, 1)
-    PlantConfiguration.objects.filter(plant=plant).update(production_start=june)
-    with httpx.Client(transport=httpx.MockTransport(CatalogServer().respond)) as http:
-        provider = EpiasClient(http, username=USERNAME, password=PASSWORD)
-        mapping = discover_official_schedule_mapping(
-            revision.connection_id, revision.revision, now=LATE, client=provider
-        )
-        assert mapping is not None
-        assert mapping.starts_on == june
-        # No day is asked for on which the unit could not be the plant's.
-        enqueue_official_schedule_jobs(LATE)
-        jobs = mapping.collection_jobs.order_by("target_date")
-        assert jobs.values_list("target_date", flat=True)[0] == june
-        # They are free for the plant that held the unit then.
-        earlier = configure_official_schedule(
-            sibling_plant(system).pk,
-            actor=system.admin,
-            starts_on=date(2026, 2, 1),
-            ends_before=june,
-            units=(OfficialScheduleUnitInput(502, 841, UNIT_EIC),),
-            client=provider,
-        )
-    assert (earlier.starts_on, earlier.ends_before) == (date(2026, 2, 1), june)
 
 
 def test_a_found_plan_ends_where_another_plant_takes_over_its_units(

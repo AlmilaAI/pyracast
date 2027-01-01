@@ -2,7 +2,7 @@ from collections.abc import Callable, Collection, Sequence, Set
 from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime, timedelta
 from time import monotonic
-from typing import TYPE_CHECKING, TypedDict, cast
+from typing import TYPE_CHECKING, TypedDict
 from uuid import UUID
 
 from django.contrib.auth.models import User
@@ -577,25 +577,17 @@ def _lock_plan_scope(plant: Plant) -> None:
 def _automatic_period(
     automatic: QuerySet[OfficialScheduleMapping],
     of_other_plants: QuerySet[OfficialScheduleUnit],
-    production_start: date,
     day: date,
 ) -> tuple[date, date | None]:
-    # A mapping never changes its first day, so it covers what any first past day may ask for.
-    # Before its production the plant has no forecast, and its units may be somebody else's.
-    first = max(
-        min(day - timedelta(days=AUTO_HISTORY_DAYS), oldest_first_day()),
-        min(production_start, day),
-    )
-    last = None
-    for starts_on, ends_before in (
+    links = (
         *automatic.values_list("starts_on", "ends_before"),
         *of_other_plants.values_list("mapping__starts_on", "mapping__ends_before"),
-    ):
-        if starts_on > day:
-            last = starts_on if last is None else min(last, starts_on)
-        elif ends_before is not None and ends_before <= day:
-            first = max(first, ends_before)
-    return first, last
+    )
+    # A mapping never changes its first day, so it covers what any first past day or an earlier
+    # production start may ask for.
+    first = min(day - timedelta(days=AUTO_HISTORY_DAYS), oldest_first_day())
+    first = max([first, *(end for _, end in links if end is not None and end <= day)])
+    return first, min((start for start, _ in links if start > day), default=None)
 
 
 @transaction.atomic
@@ -645,7 +637,6 @@ def _publish_discovery(
     first, last = _automatic_period(
         mappings.filter(source=OfficialScheduleSource.EPIAS_PMS),
         _units_of_other_plants(plant, units),
-        cast(PlantConfiguration, plant.current_configuration).production_start,
         day,
     )
     _reject_shared_units(plant, tuple(units), first, last)
