@@ -34,7 +34,7 @@ from pyracast.openmeteo.series import Point
 from pyracast.weather_centres.country_runs import held_items, lost_items
 
 from .weather_extension_budget import history_remaining_room, ordinary_commitments
-from .weather_extension_discovery import Span, admitted_spans
+from .weather_extension_discovery import Span, admitted_spans, days_before_named_runs_open
 from .weather_feed_planning import Work, classify_purchase
 from .weather_feeds import point_fields
 from .weather_history_spending import month_start, next_month_start
@@ -51,13 +51,23 @@ def archive_floors(mode: str, *, lock: bool = False) -> Floors:
     return {(row.model, row.kind): row for row in rows}
 
 
+def _items_between(
+    first: date, end: date, zone: ZoneInfo, now: datetime
+) -> tuple[HistoryItem, ...]:
+    """Of the days before named runs only what is learnt from them, until they are calculated."""
+    items = interval_plan(first, end, zone, now)
+    if days_before_named_runs_open():
+        return items
+    return tuple(item for item in items if item.kind != "fixed_48h" and not only_in_our_copy(item))
+
+
 def required_items(
     feed: WeatherFeed, spans: tuple[Span, ...], now: datetime
 ) -> dict[HistoryItem, tuple[date, ...]]:
     zone = ZoneInfo(feed.timezone)
     required: dict[HistoryItem, set[date]] = {}
     for first, end in spans:
-        for item in interval_plan(first, end, zone, now):
+        for item in _items_between(first, end, zone, now):
             if item.window.start < ordinary_start(feed.entry_first_day, zone, item.kind):
                 required.setdefault(item, set()).update(
                     day for day in candidate_days(item, zone) if first <= day < end
@@ -161,7 +171,7 @@ def extension_purchases(
             for day in candidate_days(item, zone)
             if any(first <= day < end for first, end in spans)
         )
-        if days and item in interval_plan(days[0], days[-1] + DAY, zone, now):
+        if days and item in _items_between(days[0], days[-1] + DAY, zone, now):
             wanted[item] = days
     works = (
         classify_purchase(feed, item, status, 4, now, own.get(item))
@@ -292,7 +302,8 @@ def refresh_extension_progress(feed: WeatherFeed, now: datetime) -> None:
         if plan.work or plan.unverified or plan.pending
         else (spend.extension_complete_at or now)
     )
-    spend.extension_whole_at = spend.extension_complete_at
+    if days_before_named_runs_open():
+        spend.extension_whole_at = spend.extension_complete_at
     wake = [
         status.publication_at
         for status in plan.held.values()

@@ -50,6 +50,7 @@ from pyracast.weather_centres.country_runs import (
     held_steps,
     lost_items,
     older_runs,
+    refuse_copied,
     wanted_runs,
 )
 from pyracast.weather_centres.models import CentreRun, CentreRunState, CountryRun, WeatherNextBox
@@ -664,6 +665,13 @@ def test_a_run_that_fails_time_and_again_counts_as_missing_is_said_once_and_alar
         pass
     assert not lost_items(PLACE, [item])
     assert alarm_count(OLDER_WEATHER_UNREAD, due + 30 * DAY) == 0
+
+    # What was kept cannot be used: it is missing again, and that is said and alarms again.
+    refuse_copied(item)
+    assert row.get().failures > COUNTS_AS_MISSING_AFTER
+    assert lost_items(PLACE, [item]) == {item}
+    assert pyracast_logs.text.count("country_run_counts_as_missing") == 2
+    assert alarm_count(OLDER_WEATHER_UNREAD, due + 3 * DAY) == 1
 
 
 @pytest.mark.django_db

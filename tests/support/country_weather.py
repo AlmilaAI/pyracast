@@ -34,10 +34,16 @@ def keep_country_run(
 
 
 def read_again(run: Run) -> None:
-    """The copy's next reading of a run that it gave up."""
+    """The copy's next reading of a run that it lacks."""
     content = country_numbers(run)
+    published_at = run.starts_at + timedelta(hours=7)
     CountryRun.objects.filter(source=run.source, starts_at=run.starts_at).update(
-        next_ask_at=None, road=Road.GOOGLE, sha256=digest(content), content=content
+        next_ask_at=None,
+        road=Road.GOOGLE,
+        published_at=published_at,
+        read_at=published_at,
+        sha256=digest(content),
+        content=content,
     )
 
 

@@ -36,7 +36,8 @@ external plants and handling bad provider answers across ordinary and earlier wo
 
 - **Point-union persistence:** each point retains the union of admitted intervals across plant
   departure, purge and contract changes without consumer identity. Adding weather leaves
-  existing forecasts, inputs and mail untouched and makes no estimate stale.
+  existing forecasts, inputs and mail untouched and makes no estimate stale, but for a run of
+  the country copy that [came late](retrospective-values.md).
 - **Lock and exposure guards:** approval and move previews lock the point when checking
   exposure; every purchase checks shared limits and archive floors under lock at reservation
   and before send.

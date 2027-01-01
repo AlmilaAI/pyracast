@@ -390,11 +390,13 @@ def arm_history(
                 and purchase.bucket == feed.pending_attempt_bucket
                 and purchase.version == attempt.target_version
                 and (
-                    purchase.bucket != ChargeBucket.ENTRY
+                    charge.service.mode in OPEN_FILES
+                    or purchase.bucket != ChargeBucket.ENTRY
                     or spend.entry_calls <= settings.calls_per_point_entry
                 )
                 and (
-                    purchase.bucket != ChargeBucket.REPAIR
+                    charge.service.mode in OPEN_FILES
+                    or purchase.bucket != ChargeBucket.REPAIR
                     or repair.calls <= settings.calls_per_point_repair_month
                 )
                 and (

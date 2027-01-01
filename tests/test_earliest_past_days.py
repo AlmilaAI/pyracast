@@ -6,6 +6,7 @@ from typing import Literal, cast
 import pytest
 from django.conf import LazySettings
 
+from pyracast.background.deadlines import LAST_REQUEST_START
 from pyracast.hosted_weather.models import (
     HISTORY_NO_DATA_THRESHOLD,
     HostedRun,
@@ -25,7 +26,12 @@ from pyracast.method_forecasts.weather_extension_discovery import admit_extensio
 from pyracast.method_forecasts.weather_extension_estimate import estimate_point_weather
 from pyracast.method_forecasts.weather_feeds import point_fields
 from pyracast.openmeteo.client import OpenMeteoError
-from pyracast.openmeteo.public_store.child import HELD_UNUSABLE, NOT_READY, HeldSteps
+from pyracast.openmeteo.public_store.child import (
+    HELD_UNUSABLE,
+    NOT_READY,
+    RUNS_SIDE_BY_SIDE,
+    HeldSteps,
+)
 from pyracast.openmeteo.series import Model, Point
 from pyracast.plants.models import Plant, PlantMethodFacts
 from pyracast.weather_centres.country_runs import COUNTS_AS_MISSING_AFTER
@@ -55,6 +61,11 @@ pytestmark = pytest.mark.django_db(transaction=True)
 FIRST = date(2026, 3, 30)
 NAMED = datetime(2026, 4, 2, tzinfo=UTC)
 LEAD_DAYS = [FIRST + offset * DAY for offset in range(4)]
+LEADS = [
+    WeatherKey(model, midnight(day), "fixed_48h")
+    for model in (Model.ICON_GLOBAL, Model.GFS_GLOBAL)
+    for day in LEAD_DAYS
+]
 COPIED = [
     Run(source, midnight(FIRST - 2 * DAY) + offset * DAY + hour * HOUR)
     for offset in range(5)
@@ -241,6 +252,16 @@ def test_a_run_that_our_copy_cannot_get_holds_nothing_back(
     weather.reconcile()
     assert WeatherPointSpend.objects.get().extension_revision == complete.extension_revision
 
+    # When our copy gets it after all, the whole point reads it, after the next day's new runs.
+    read_again(lacking)
+    weather.clock.advance(DAY)
+    weather.reconcile()
+    assert not earliest_weather_is_in(facts, FIRST)
+    weather.slice(feed.pk)
+    weather.slice(feed.pk)
+    assert len(_copied_runs()) == len(COPIED)
+    assert earliest_weather_is_in(facts, FIRST)
+
 
 @pytest.mark.parametrize("fault", ["refused", "incomplete"])
 def test_a_run_whose_copy_no_point_can_use_is_read_again_and_then_counts_as_missing(
@@ -286,12 +307,7 @@ def test_a_run_whose_copy_no_point_can_use_is_read_again_and_then_counts_as_miss
 def test_a_damaged_copy_is_given_to_no_reader_and_left_to_its_own_repair(
     weather: WeatherScenario, feed: WeatherFeed, damaged: int, *, trial: bool
 ) -> None:
-    keys = [
-        WeatherKey(model, midnight(day), "fixed_48h")
-        for model in (Model.ICON_GLOBAL, Model.GFS_GLOBAL)
-        for day in LEAD_DAYS
-    ]
-    seed_held(Plant.objects.get(), keys)
+    seed_held(Plant.objects.get(), LEADS)
     for run in COPIED:
         keep_country_run(run)
     bad = {row.pk for row in CountryRun.objects.order_by("-starts_at", "-source")[:damaged]}
@@ -355,6 +371,36 @@ def test_a_place_to_which_no_run_comes_has_failed_itself(
 
 
 @pytest.mark.parametrize("trial", [False, True])
+def test_a_turn_that_brings_no_weather_is_one_failure_also_when_its_time_is_over(
+    weather: WeatherScenario, feed: WeatherFeed, *, trial: bool
+) -> None:
+    seed_held(Plant.objects.get(), LEADS)
+    for run in COPIED:
+        keep_country_run(run)
+
+    def slow(*_: object) -> dict[str, object]:
+        weather.clock.sleep(LAST_REQUEST_START.total_seconds() / RUNS_SIDE_BY_SIDE)
+        raise OpenMeteoError(NOT_READY, retryable=True)
+
+    readers = read_by_one_reader(weather.monkeypatch, slow)
+    spends = WeatherPointSpend.objects.all()
+    weather.reconcile()
+    if trial:
+        spends.update(
+            extension_no_data_count=HISTORY_NO_DATA_THRESHOLD, extension_next_trial_at=AS_OF
+        )
+    for turn in range(1, MAX_FAILURES + 1):
+        assert spends.get().extension_status == "active"
+        weather.slice(feed.pk)
+        assert spends.get().extension_failures == turn
+        weather.clock.advance(2 * HOUR)
+    # Each turn was over before it had asked for all.
+    assert sum(map(len, readers)) == MAX_FAILURES * RUNS_SIDE_BY_SIDE
+    assert spends.get().extension_stop_reason == "provider_unavailable"
+    assert not weather.publish_weather()
+
+
+@pytest.mark.parametrize("trial", [False, True])
 def test_what_costs_no_call_is_read_when_the_point_has_none_left(
     weather: WeatherScenario, feed: WeatherFeed, *, trial: bool
 ) -> None:
@@ -370,6 +416,8 @@ def test_what_costs_no_call_is_read_when_the_point_has_none_left(
     # The days of the other model still cost a call, and none is left.
     assert len(weather.requests) == 1
     assert spends.get().extension_limit_reached
+    # Lowered since, below what the point has asked for.
+    WeatherHistorySettings.objects.update(calls_per_point_entry=limit - 1)
     keep_country_run(last)
     if trial:
         spends.update(
@@ -405,6 +453,34 @@ def test_before_the_whole_archive_a_point_asks_for_nothing_of_it(
     weather.reconcile()
     assert not WeatherExtensionSpan.objects.exists()
     assert not weather.publish_weather()
+
+
+@pytest.mark.parametrize("before", ["", "read"])
+def test_what_the_earliest_days_read_is_planned_only_while_the_whole_archive_is_asked_for(
+    weather: WeatherScenario, feed: WeatherFeed, settings: LazySettings, before: str
+) -> None:
+    for run in COPIED:
+        keep_country_run(run)
+    read_by_one_reader(weather.monkeypatch)
+    spends = WeatherPointSpend.objects.all()
+    weather.reconcile()
+    settings.PYRACAST_WEATHERNEXT_PAST = before
+    estimate = estimate_point_weather(point_fields(feed), AS_OF)
+    assert (estimate.marginal_calls, estimate.days_left) == (0, 0)
+    weather.clock.advance(HOUR)
+    weather.reconcile()
+    assert not weather.publish_weather()
+    spend = spends.get()
+    assert spend.extension_complete_at
+    assert spend.extension_whole_at is None
+
+    settings.PYRACAST_WEATHERNEXT_PAST = "all"
+    weather.clock.advance(HOUR)
+    weather.reconcile()
+    weather.slice(feed.pk)
+    assert len(_copied_runs()) == len(COPIED)
+    assert {request_key(request).kind for _, request in weather.requests} == {"fixed_48h"}
+    assert earliest_weather_is_in(PlantMethodFacts.objects.get(), FIRST)
 
 
 @pytest.mark.parametrize("road", ["free", "paid"])

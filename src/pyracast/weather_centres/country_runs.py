@@ -315,11 +315,14 @@ def _wait(failures: int) -> timedelta:
 
 
 def _say_if_missing(failed: CountryRun) -> None:
-    if failed.failures + 1 == COUNTS_AS_MISSING_AFTER:
-        source = Source(failed.source)
-        ServiceCursor.objects.get_or_create(
-            **_unread(source), defaults={"updated_at": timezone.now()}
-        )
+    """The alarm's mark stands as long as a run is missing. The log says it when one begins to be,
+    also after it was held."""
+    failures, was_held = failed.failures + 1, failed.next_ask_at is None
+    if failures < COUNTS_AS_MISSING_AFTER:
+        return
+    source = Source(failed.source)
+    ServiceCursor.objects.get_or_create(**_unread(source), defaults={"updated_at": timezone.now()})
+    if was_held or failures == COUNTS_AS_MISSING_AFTER:
         logger.error(
             "country_run_counts_as_missing source=%s run=%s",
             source.name,

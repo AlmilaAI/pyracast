@@ -110,10 +110,14 @@ def admitted_spans(point: PointFields) -> tuple[Span, ...]:
     )
 
 
+def days_before_named_runs_open() -> bool:
+    return first_day_with_weather() < FIXED_THROUGH
+
+
 def _entry_is_short_until() -> date:
     """Before named runs an entry asks for what is learnt alone, not for all that a past day
     reads. That counts once those days are calculated."""
-    return FIXED_THROUGH if first_day_with_weather() < FIXED_THROUGH else date.min
+    return FIXED_THROUGH if days_before_named_runs_open() else date.min
 
 
 def before_the_entry(feed: WeatherFeed, spans: Iterable[Span]) -> tuple[Span, ...]:
@@ -126,7 +130,7 @@ def _ended_by_an_earlier_release(spend: WeatherPointSpend, spans: Iterable[Span]
     """One that does not know what the days before named runs read besides what is learnt."""
     return (
         spend.extension_complete_at not in (None, spend.extension_whole_at)
-        and first_day_with_weather() < FIXED_THROUGH
+        and days_before_named_runs_open()
         and any(first < FIXED_THROUGH and until > TWO_DAYS_LEAD_FROM for first, until in spans)
     )
 

@@ -478,15 +478,10 @@ def _defer_store_only(lease: DeliveryLease, now: Callable[[], datetime]) -> None
     _defer(lease, now, lambda at: at + STORE_MISS_RETRY)
 
 
-def _end_without_the_store(
-    lease: DeliveryLease, now: Callable[[], datetime], *, failed: bool
-) -> None:
-    """No service gives what is left. A store that fails beside our own copy is asked ever less
-    often, until the point stops for a few hours."""
-    if failed:
-        _delivery_failed(lease, now, WeatherHistoryStop.PROVIDER_UNAVAILABLE)
-    else:
-        _defer_store_only(lease, now)
+def _copy_not_read(lease: DeliveryLease, now: Callable[[], datetime]) -> None:
+    """No run of our copy came to the point, and no other weather. That is one failure of the
+    point, also where the turn ran out of time: without it such turns would follow for ever."""
+    _delivery_failed(lease, now, WeatherHistoryStop.PROVIDER_UNAVAILABLE)
 
 
 def _defer_contended(lease: DeliveryLease, now: Callable[[], datetime]) -> None:
@@ -692,17 +687,21 @@ def _run_slice(  # noqa: C901
         if outcome is not DeliveryOutcome.NEW_VERSION_STORED:
             outcome = accepted
     else:
-        if not calls and store_missed and not busy:
-            _end_without_the_store(lease, now, failed=store_failed)
+        if not calls and store_missed and not store_failed and not busy:
+            _defer_store_only(lease, now)
             return
         if (
             not calls
+            and not store_failed
             and not busy
             and remaining is None
             and set(items).intersection(_items(lease, now()))
         ):
             _delivery_failed(lease, now, WeatherHistoryStop.PROCESSING_FAILED)
             return
+    if store_failed and not calls:
+        _copy_not_read(lease, now)
+        return
     _finish_slice(lease, now, answered=calls > 0)
 
 
@@ -794,7 +793,8 @@ class _SideBySideTurn:
         self._calls = 0
         self._busy = self._held_back = False
         self._store_missed = sum(map(len, self._waiting.values())) < len(items)
-        self._store_failed = False
+        # Whether a run of our copy did not come to the point, and whether any weather did.
+        self._store_failed = self._stored = False
         self._over = self._lost = False
 
     def run(self, within: Callable[[], bool], sleep: Callable[[float], None]) -> None:
@@ -990,6 +990,7 @@ class _SideBySideTurn:
 
     def _take(self, answer: Answer) -> None:
         call, attempt = answer.call, self._settle(answer)
+        self._stored |= attempt.stored_run_id is not None
         if answer.road == Road.STORE and attempt.stored_run_id is None:
             self._store_failed |= _point_failed(self._lease.feed, call.item, answer.response)
             self._fall_back(call.item)
@@ -1030,9 +1031,12 @@ class _SideBySideTurn:
             call, attempt = self._failed
             _apply_response(lease, now, call.item, attempt, self._outcome, beside=call)
             return
+        if self._store_failed and not self._stored:
+            _copy_not_read(lease, now)
+            return
         if not (self._calls or self._busy or self._held_back):
             if self._store_missed:
-                _end_without_the_store(lease, now, failed=self._store_failed)
+                _defer_store_only(lease, now)
                 return
             if set(self._items).intersection(_items(lease, now())):
                 _delivery_failed(lease, now, WeatherHistoryStop.PROCESSING_FAILED)

@@ -35,6 +35,7 @@ from pyracast.plants.models import (
     PlantMethodFacts,
     ProductionObservation,
 )
+from pyracast.plants.past_start import FIRST_DAY_WITH_WEATHER
 from pyracast.shared_correction.centre_version import CENTRE_VERSIONS
 from pyracast.stored_data import DamagedStoredDataError, log_fault
 
@@ -44,6 +45,7 @@ from .gate import horizons, slot_day
 from .inputs import recorded_left_out
 from .models import RetrospectiveRefusalReason, RetrospectiveUnit, UnitOutcome
 from .part_out import WHOLE_PLANT
+from .renewal_inputs import runs_that_came_late
 from .weather_history_eligibility import earlier_start
 
 
@@ -388,6 +390,24 @@ def _renews_for_the_closing(
     )
 
 
+def _late_runs(
+    facts: PlantMethodFacts,
+    capacity: PlantCapacity,
+    stored: dict[Slot, _Stored],
+    now: datetime,
+) -> dict[int, tuple[int, ...]]:
+    estimates = {
+        row.pk: as_of
+        for slot, row in stored.items()
+        if slot.target_date < FIRST_DAY_WITH_WEATHER
+        and row.for_closing
+        and row.version == present_version.PRESENT_VERSION
+        and (as_of := _instant(row.as_of)) is not None
+    }
+    learnt_from = history_start(facts.history_from, capacity)
+    return runs_that_came_late(facts, learnt_from, estimates, now)
+
+
 def _fit_since(row: _Stored, day: date) -> Mapping[str, str] | None:
     """The present fit of the day, where another one corrected the estimate."""
     present = present_version.PRESENT_VERSION
@@ -445,6 +465,7 @@ def _classify_sources(
         plant.pk, {row.pk for slot, row in stored.items() if slot.target_date in partial_days}
     )
     closing_due = _renews_for_the_closing(plant, facts, stored.values(), now, archive)
+    late_runs = _late_runs(facts, capacity, stored, now)
     present = present_version.PRESENT_VERSION
     results = {}
     for slot, row in stored.items():
@@ -465,7 +486,8 @@ def _classify_sources(
         corrected_at = corrections.made_after(row, learnt_before)
         # Another version's estimate is renewed by who renews versions, and then for the closing.
         for_closing = closing_due and not row.for_closing and row.version == present
-        fresh = fresh and not for_closing
+        late = late_runs.get(row.pk)
+        fresh = fresh and not for_closing and not late
         state = _source_state(row, up_to_date=fresh and corrected_at is None)
         identity: dict[str, object] = {
             "source_issue_id": row.pk,
@@ -481,6 +503,8 @@ def _classify_sources(
             ]
         if for_closing:
             identity["for_closing"] = True
+        if late:
+            identity["late_runs"] = late
         if fit is not None:
             identity["fit"] = fit
         if corrected_at is not None:
