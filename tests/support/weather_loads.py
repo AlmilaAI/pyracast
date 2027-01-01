@@ -499,10 +499,10 @@ def shorten_history(weather: WeatherScenario, first: date = ENTRY_START) -> None
     if window < HORIZON_DAYS * DAY:
         shorten_meter_history(weather.monkeypatch, days=window.days)
     weather.monkeypatch.setattr(readiness, "earliest_learning_start", lambda: first)
-    weather.monkeypatch.setattr(operator, "learning_start", lambda: first)
     for module in (weather_history_eligibility, operator):
-        weather.monkeypatch.setattr(module, "back_to_learning", lambda day: day)
-    for module in (weather_feeds, weather_history_eligibility, readiness, operator):
+        weather.monkeypatch.setattr(module, "learning_start", lambda: first)
+    weather.monkeypatch.setattr(weather_history_eligibility, "back_to_learning", lambda day: day)
+    for module in (weather_feeds, weather_history_eligibility, readiness):
         weather.monkeypatch.setattr(module, "ANNUAL_WINDOW", window)
 
 

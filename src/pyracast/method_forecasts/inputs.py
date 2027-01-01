@@ -584,6 +584,11 @@ def facts_that_begin_too_late(learning_from: date) -> QuerySet[PlantMethodFacts]
     )
 
 
+def facts_before_a_correction() -> QuerySet[PlantMethodFacts]:
+    """Those of them that a person's correction left behind, whatever the setting says."""
+    return facts_that_begin_too_late(date.max)
+
+
 def latest_site_facts(
     plant_id: int,
     region: Region,

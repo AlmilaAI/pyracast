@@ -132,11 +132,12 @@ def past_work(
     boxes: Collection[datetime] | None = None,
     live: Collection[WeatherPoint] = (),
     refused: Mapping[datetime, frozenset[WeatherPoint]] | None = None,
+    runs: PastRuns | None = None,
 ) -> Iterator[tuple[Run, set[WeatherPoint]]]:
     today = now.astimezone(UTC).date()
     tomorrow = today + DAY
     inside = points_in_box(points)
-    runs = past_runs(now, boxes=boxes)
+    runs = runs or past_runs(now, boxes=boxes)
     if boxes is not None and now >= last_look(tomorrow):
         yield from work_on_day(
             tomorrow,
@@ -231,10 +232,12 @@ def missing_history_points(now: datetime, points: set[WeatherPoint]) -> set[Weat
 def points_with_the_archive(as_of: datetime, points: set[WeatherPoint]) -> set[WeatherPoint]:
     """Those for which the whole archive was cut by then, so that none of it can change a past day
     any more."""
-    if not points or not past_runs(as_of).whole:
+    # Asked once: a box that is lost meanwhile would take its run out of the work as well.
+    if not points or not (runs := past_runs(as_of)).whole:
         return set()
     missing: set[WeatherPoint] = set()
-    for run, uncovered in past_work(as_of, points, point_coverage(as_of, known_by=as_of)):
+    held = point_coverage(as_of, known_by=as_of)
+    for run, uncovered in past_work(as_of, points, held, runs=runs):
         if run.source == Source.WEATHERNEXT and run.day < FIRST_BID_DAY:
             missing |= uncovered
     return points - missing

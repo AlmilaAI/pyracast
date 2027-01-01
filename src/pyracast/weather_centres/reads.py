@@ -21,10 +21,12 @@ from django.db import DatabaseError, connection, connections
 from django.db.backends.base.base import BaseDatabaseWrapper
 from django.db.models import (
     BooleanField,
+    Exists,
     Expression,
     F,
     IntegerField,
     Min,
+    OuterRef,
     Q,
     QuerySet,
     TextField,
@@ -145,7 +147,16 @@ def _target_condition(
     published_before: datetime | None = None,
 ) -> Q:
     if published_before is not None:
-        usually = _DATED_BY_READING & Q(starts_at__lt=published_before - _CLOUDS_TAKE)
+        # Another point's row of the same run may say that it was late.
+        late = CentreRun.objects.filter(
+            source=OuterRef("source"),
+            starts_at=OuterRef("starts_at"),
+            published_at__gte=published_before,
+            published_at__lt=F("starts_at") + GAP_AFTER,
+        )
+        usually = (
+            _DATED_BY_READING & Q(starts_at__lt=published_before - _CLOUDS_TAKE) & Q(~Exists(late))
+        )
         return Q(day=last) & (Q(published_at__lt=published_before) | usually)
     if include_today:
         return Q(day=last)

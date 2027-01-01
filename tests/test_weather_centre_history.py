@@ -4,6 +4,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
+from typing import Any
 from unittest.mock import MagicMock
 
 import httpx
@@ -72,7 +73,8 @@ from pyracast.weather_centres.runs import (
 )
 from pyracast.weather_centres.state import DISPATCH_COOL, claim_dispatch
 from pyracast.weather_centres.values import MISSING_LIGHT, packed
-from tests.support.centre_weather import keep, stored_run
+from tests.support.centre_weather import keep, keep_point_history_gaps, stored_run
+from tests.support.kept_archive import boxes_arrive, five_days_kept
 from tests.support.method_issues import open_point_feed
 from tests.support.past_start import moved_to
 from tests.support.plant_operations import make_plant, replace_capacity_rows
@@ -531,6 +533,30 @@ def test_the_rest_of_the_archive_is_cut_once_it_is_whole_and_has_its_own_switch(
         before: weathernext_runs(before)[0].starts_at,
         earlier: first.starts_at,
     }
+
+
+def test_a_box_lost_while_its_points_are_counted_leaves_them_without_the_archive(
+    monkeypatch: pytest.MonkeyPatch, settings: LazySettings
+) -> None:
+    now = datetime(2026, 12, 8, 10, tzinfo=UTC)
+    kept = five_days_kept(monkeypatch, settings, now.date() - ONE_DAY, now)
+    boxes_arrive(now, *kept)
+    keep_point_history_gaps(*A, now)
+    for run in kept:
+        row = stored_run(Site(*A, 0), run, 0.5)
+        row.read_at = now
+        row.save()
+    assert point_history.points_with_the_archive(now, {A}) == {A}
+    uncut = kept[0]
+    CentreRun.objects.filter(source=uncut.source, starts_at=uncut.starts_at).delete()
+    counted = point_history.point_coverage
+
+    def damaged_meanwhile(*asked: Any, **options: Any) -> Any:
+        WeatherNextBox.objects.filter(starts_at=uncut.starts_at).delete()
+        return counted(*asked, **options)
+
+    monkeypatch.setattr(point_history, "point_coverage", damaged_meanwhile)
+    assert point_history.points_with_the_archive(now, {A}) == set()
 
 
 def test_a_damaged_box_is_downloaded_again_and_buys_nothing(

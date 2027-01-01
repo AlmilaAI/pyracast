@@ -2,6 +2,7 @@
 
 import json
 from collections.abc import Iterator
+from dataclasses import replace
 from datetime import UTC, datetime, time, timedelta
 from hashlib import sha256
 
@@ -359,6 +360,22 @@ def test_an_archived_run_counts_from_its_usual_arrival_and_says_so() -> None:
         "published_at": dawn.published_at.isoformat(),
         "written_at": written_at,
     }
+
+
+def test_layers_read_later_are_late_where_another_point_saw_their_run_late() -> None:
+    (clouds,) = keep(SITE, cloud_run(TODAY))
+    again = SALE + 200 * DAY
+    CentreRun.objects.filter(pk=clouds.pk).update(published_at=again, read_at=again)
+    elsewhere = stored_run(replace(SITE, latitude=SITE.latitude + 1), cloud_run(TODAY), 0.5)
+    elsewhere.part = 1
+
+    def recorded(published_at: datetime) -> SourceReading:
+        elsewhere.published_at = published_at
+        elsewhere.save()
+        return _read(Source.CLOUD_LAYERS, known_at=again)
+
+    assert _starts(recorded(SALE - TICK)) == [clouds.starts_at]
+    assert recorded(SALE).runs == []
 
 
 def test_layers_dated_by_our_own_later_reading_count_from_their_usual_arrival() -> None:

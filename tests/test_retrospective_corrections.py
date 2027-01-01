@@ -1,14 +1,15 @@
 """Past-day estimates follow what a person corrected in the plant's records."""
 
-from datetime import date
+from datetime import date, datetime
 
 import pytest
 from django.conf import LazySettings
 
 from pyracast.accounts.models import Tenant
 from pyracast.local_time import local_day_bounds
-from pyracast.method_forecasts import retrospective_runtime
+from pyracast.method_forecasts import archived_weather, retrospective_runtime
 from pyracast.method_forecasts.models import RetrospectiveRequest, RetrospectiveUnit
+from pyracast.method_forecasts.past_days_pass import deliver_past_days
 from pyracast.method_forecasts.retrospective import (
     read_selection,
     retrospective_page,
@@ -24,6 +25,8 @@ from pyracast.plants.models import (
     ProductionObservation,
 )
 from pyracast.plants.past_start import PRODUCTION_DAYS_NEEDED
+from pyracast.weather_centres import point_history
+from pyracast.weather_centres.point_history import WeatherPoint
 from pyracast.weather_centres.runs import Run
 from tests.support.concurrency import committed_elsewhere
 from tests.support.incidents import incident
@@ -113,6 +116,28 @@ def test_past_days_are_renewed_for_the_closing_once_the_whole_archive_is_cut(
     settings.PYRACAST_WEATHERNEXT_PAST = "read"
     plans_nothing(site)
     assert closings(site) == until
+
+
+def test_one_job_asks_for_the_archive_once_however_many_days_it_renews(
+    site: Morning, monkeypatch: pytest.MonkeyPatch, archive: list[Run]
+) -> None:
+    filled(site)
+    boxes_arrive(site.now, *archive)
+    cut_for(site.plant, site.now, *archive)
+    assert planned_days(site) == QUALIFYING
+    asked: list[datetime] = []
+    answer = point_history.points_with_the_archive
+
+    def counted(as_of: datetime, points: set[WeatherPoint]) -> set[WeatherPoint]:
+        asked.append(as_of)
+        return answer(as_of, points)
+
+    monkeypatch.setattr(archived_weather, "points_with_the_archive", counted)
+    request = RetrospectiveRequest.objects.get(plant=site.plant, status="open")
+    deliver_past_days(request.units.latest("target_date").pk)
+    assert None not in closings(site).values()
+    # For the records of now, and for the weather of the request.
+    assert len(asked) == 2
 
 
 def test_a_day_calculated_while_the_archive_is_cut_keeps_the_morning_and_is_renewed_after_it(

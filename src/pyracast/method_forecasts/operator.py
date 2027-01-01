@@ -56,13 +56,11 @@ from pyracast.plants.models import (
 )
 from pyracast.plants.parameters import declaration
 from pyracast.plants.past_start import (
-    back_to_learning,
     earliest_learning_start,
     learning_start,
 )
 from pyracast.plants.production import plant_today, production_timezone
 from pyracast.regions.models import Region, approved_at_current_revision
-from pyracast.regions.review import update_start
 from pyracast.update_clock import QUALIFIED_ZONES, qualified_zone
 from pyracast.weather_centres.point_history import WeatherPoint, points_with_the_archive
 
@@ -70,6 +68,7 @@ from .archived_weather import weather_point
 from .background_admission import CycleAdmission, quiet_for_planning
 from .inputs import (
     current_site_location_change_id,
+    facts_before_a_correction,
     facts_that_begin_too_late,
     latest_site_facts,
     site_epoch_facts_queryset,
@@ -77,8 +76,8 @@ from .inputs import (
 )
 from .weather_extension_discovery import admit_plant
 from .weather_history_eligibility import (
-    ANNUAL_WINDOW,
-    history_capacity,
+    earlier_start,
+    first_learnt_day,
     method_served_at_approved_location,
 )
 
@@ -230,27 +229,6 @@ def _select_facts_source(
     return None
 
 
-def _initial_history_from(plant: Plant, today: date) -> date | None:
-    region = plant.region
-    start = update_start(region)
-    record = plant.current_configuration
-    if (
-        start is None
-        or record is None
-        or record.region_revision != region.revision
-        or record.timezone != region.timezone
-    ):
-        return None
-    capacity = history_capacity(plant, today, record)
-    if capacity is None:
-        return None
-    _, rows = capacity
-    approved = local_day(max(start, plant.created_at), region.timezone)
-    return max(
-        back_to_learning(approved - ANNUAL_WINDOW), record.production_start, rows[0].first_day
-    )
-
-
 def proposed_facts(
     plant: Plant, today: date, *, as_of: datetime, mode: Mode | None
 ) -> ProposedFacts:
@@ -286,7 +264,7 @@ def proposed_facts(
     return ProposedFacts(
         0,
         altitude,
-        _initial_history_from(plant, today),
+        first_learnt_day(plant, today),
         False,
         source_run_id,
         None,
@@ -435,7 +413,7 @@ class _FactsCandidate:
     region_revision: int
     expected_revision: int
     mode: Mode
-    # Where the plant has facts already, which now begin too late.
+    # Where the plant has facts already, which begin too late by the setting alone.
     learns_earlier_at: WeatherPoint | None = None
 
 
@@ -465,6 +443,7 @@ def _candidates_learning_from(
     )
     site_facts = valid_site_facts_queryset().filter(plant_id=OuterRef("pk"))
     too_late = facts_that_begin_too_late(learning_from).filter(plant_id=OuterRef("pk"))
+    corrected = facts_before_a_correction().filter(plant_id=OuterRef("pk"))
     # Learning from a day whose settled production is not even asked for would not wait for it.
     not_asked_for = begun_later(learning_from).filter(plant_id=OuterRef("pk"))
     latest_revision = (
@@ -489,7 +468,8 @@ def _candidates_learning_from(
         .exclude(pk__in=FACTS_DEFERRED.active(now))
         .annotate(
             expected_revision=Coalesce(Subquery(latest_revision), Value(0)),
-            has_facts=Exists(site_facts),
+            # A person's correction waits for nothing.
+            waits=Exists(site_facts) & ~Exists(corrected),
         )
         .order_by("pk")
         .values_list(
@@ -498,7 +478,7 @@ def _candidates_learning_from(
             "region__tenant_id",
             "region__revision",
             "expected_revision",
-            "has_facts",
+            "waits",
             "region__latitude",
             "region__longitude",
         )
@@ -511,9 +491,9 @@ def _candidates_learning_from(
             region_revision,
             expected,
             mode,
-            weather_point(latitude, longitude) if has_facts else None,
+            weather_point(latitude, longitude) if waits else None,
         )
-        for plant, region, tenant, region_revision, expected, has_facts, latitude, longitude in rows
+        for plant, region, tenant, region_revision, expected, waits, latitude, longitude in rows
     ]
 
 
@@ -561,12 +541,8 @@ def reassess_system_facts(
 def _record_earlier_start(
     plant: Plant, facts: PlantMethodFacts, revision: int, today: date, at: datetime
 ) -> PlantMethodFacts | None:
-    history_from = _initial_history_from(plant, today)
-    if (
-        history_from is None
-        or history_from >= facts.history_from
-        or not facts_that_begin_too_late(learning_start()).filter(pk=facts.pk).exists()
-    ):
+    history_from = earlier_start(plant, facts, today)
+    if history_from is None:
         return None
     earlier = PlantMethodFacts.objects.create(
         plant=plant,

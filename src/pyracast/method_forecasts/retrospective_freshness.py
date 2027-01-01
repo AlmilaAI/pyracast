@@ -35,16 +35,16 @@ from pyracast.plants.models import (
     PlantMethodFacts,
     ProductionObservation,
 )
-from pyracast.plants.past_start import learning_start
 from pyracast.shared_correction.centre_version import CENTRE_VERSIONS
 from pyracast.stored_data import DamagedStoredDataError, log_fault
 
-from .archived_weather import archive_is_cut
+from .archived_weather import ArchiveAsked, archive_is_cut
 from .assemble import canonical_json
 from .gate import horizons, slot_day
-from .inputs import facts_that_begin_too_late, recorded_left_out
+from .inputs import recorded_left_out
 from .models import RetrospectiveRefusalReason, RetrospectiveUnit, UnitOutcome
 from .part_out import WHOLE_PLANT
+from .weather_history_eligibility import earlier_start
 
 
 @dataclass(frozen=True, slots=True)
@@ -355,9 +355,14 @@ def classify_slots(
     capacity: PlantCapacity,
     slots: Sequence[Slot],
     now: datetime,
+    archive: ArchiveAsked = archive_is_cut,
 ) -> tuple[SlotAssessment, ...]:
     days = _stored(plant, slots, now)
-    assessed = _classify_sources(plant, facts, capacity, days.sources, now) if days.sources else {}
+    assessed = (
+        _classify_sources(plant, facts, capacity, days.sources, now, archive)
+        if days.sources
+        else {}
+    )
     return tuple(
         replace(
             assessed.get(slot) or days.without_source(slot),
@@ -368,14 +373,18 @@ def classify_slots(
 
 
 def _renews_for_the_closing(
-    plant: Plant, facts: PlantMethodFacts, stored: Collection[_Stored], now: datetime
+    plant: Plant,
+    facts: PlantMethodFacts,
+    stored: Collection[_Stored],
+    now: datetime,
+    archive: ArchiveAsked,
 ) -> bool:
     """Whether the estimates of a morning are due for the market's closing: once, with the whole
     archive of weather and after the plant learns from as early as it can."""
     return (
         not all(row.for_closing for row in stored)
-        and archive_is_cut(plant.region, now)
-        and not facts_that_begin_too_late(learning_start()).filter(pk=facts.pk).exists()
+        and earlier_start(plant, facts, slot_day(now, plant.region.timezone)) is None
+        and archive(plant.region, now)
     )
 
 
@@ -402,6 +411,7 @@ def _classify_sources(
     capacity: PlantCapacity,
     stored: dict[Slot, _Stored],
     now: datetime,
+    archive: ArchiveAsked,
 ) -> dict[Slot, SlotAssessment]:
     zone = plant.region.timezone
     start, _ = local_day_bounds(history_start(facts.history_from, capacity), zone)
@@ -434,7 +444,7 @@ def _classify_sources(
     whole_plant_ids = _whole_plant_issue_ids(
         plant.pk, {row.pk for slot, row in stored.items() if slot.target_date in partial_days}
     )
-    closing_due = _renews_for_the_closing(plant, facts, stored.values(), now)
+    closing_due = _renews_for_the_closing(plant, facts, stored.values(), now, archive)
     present = present_version.PRESENT_VERSION
     results = {}
     for slot, row in stored.items():
@@ -490,9 +500,14 @@ def _classify_sources(
 
 
 def classify_slot(
-    plant: Plant, facts: PlantMethodFacts, capacity: PlantCapacity, slot: Slot, now: datetime
+    plant: Plant,
+    facts: PlantMethodFacts,
+    capacity: PlantCapacity,
+    slot: Slot,
+    now: datetime,
+    archive: ArchiveAsked = archive_is_cut,
 ) -> SlotAssessment:
-    return classify_slots(plant, facts, capacity, (slot,), now)[0]
+    return classify_slots(plant, facts, capacity, (slot,), now, archive)[0]
 
 
 def replacement_stop(

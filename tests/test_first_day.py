@@ -34,7 +34,6 @@ from pyracast.metering import client as market_client
 from pyracast.metering.code_state import reviewed_market_code
 from pyracast.metering.models import EpiasConnection
 from pyracast.method_forecasts import (
-    operator,
     readiness,
     renewal_inputs,
     retrospective,
@@ -187,7 +186,7 @@ class FirstDay:
 def first_day(monkeypatch: pytest.MonkeyPatch, settings: LazySettings) -> FirstDay:
     solar_transport(monkeypatch, settings)
     install_fake_rabbitmq(monkeypatch)
-    for module in (weather_feeds, weather_history_eligibility, readiness, operator):
+    for module in (weather_feeds, weather_history_eligibility, readiness):
         monkeypatch.setattr(module, "ANNUAL_WINDOW", (RECORD_DAYS + 1) * DAY)
     day = FirstDay()
     monkeypatch.setattr(timezone, "now", lambda: day.now)

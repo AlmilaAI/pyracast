@@ -1,6 +1,7 @@
 """How far the past days are that WeatherNext's archive renews for the market's closing."""
 
 from collections import Counter
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime
 
@@ -34,6 +35,21 @@ def archive_is_cut(region: Region, as_of: datetime) -> bool:
     morning: with half of the archive it would have to be renewed."""
     point = weather_point(region.latitude, region.longitude)
     return point in points_with_the_archive(as_of, {point})
+
+
+type ArchiveAsked = Callable[[Region, datetime], bool]
+
+
+class ArchiveAnswer:
+    """One answer for all days of a plant that one job takes, as each asks twice."""
+
+    def __init__(self) -> None:
+        self._is_cut: bool | None = None
+
+    def __call__(self, region: Region, as_of: datetime) -> bool:
+        if self._is_cut is None:
+            self._is_cut = archive_is_cut(region, as_of)
+        return self._is_cut
 
 
 @dataclass(frozen=True, slots=True)
