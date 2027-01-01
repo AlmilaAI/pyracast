@@ -38,7 +38,7 @@ Hourly trading/settlement. 15-minute balancing from 2028-01-01 earliest [DEC5].
 
 [EPİAŞ](https://www.epias.com.tr/gun-oncesi-piyasasi/teklifler/) interpolates linearly. Up to 32 ascending sale levels including [CAP] bounds, 0.01 TL/MWh ticks, negative whole lots (0.1 MWh). Excess supply can [reduce floor fills](https://www.epias.com.tr/wp-content/uploads/2025/03/Gun-Oncesi-Elektrik-Piyasasi-PTF-Belirleme-Yontemi.pdf#page=4).
 
-[Guide p. 30](https://www.epias.com.tr/wp-content/uploads/2020/01/G%C3%96P-KULLANICI-KILAVUZU-KOP%C4%B0-1.pdf#page=31): importing automatically replaces the company’s entire hourly offer for that day and region. Latest version wins. Pasting checks column count only. Verify prices before saving.
+[Guide p. 30](https://www.epias.com.tr/wp-content/uploads/2020/01/G%C3%96P-KULLANICI-KILAVUZU-KOP%C4%B0-1.pdf#page=31): importing replaces the company’s entire hourly offer for that day and region. Latest version wins. Pasting checks column count only. Verify prices before saving.
 
 ## A temporary export limit
 Record confirmed connection limits in AC MW. YAT instructions can specify an
@@ -115,7 +115,7 @@ Distribution pooling and exemptions began 1 Nov 2026, others 1 Jan. Groups give 
 - Short pays max(V, PTF, SMF) × (1+k); at the day-ahead cap, cap × 1.05 × (1+k).
 - Surplus earns min(PTF, SMF) × (1−l); below V it pays B₀ × (1+l).
 
-Since 2027-01-01 only capped final PTF triggers 5%, never capped SMF [DUY31].
+Since 2027-01-01 capped final PTF, never SMF, triggers 5% [DUY31].
 
 V = 100 (150 until 31 October 2026), B₀ = 100 TL/MWh. Short k/l 0.06/0.03, long 0.03/0.06, balanced 0.03/0.03. Delivery limits (TL/MWh) [CAP]. Floor 0, ceilings PTF 7,500, balancing 6,000 since 2027-01-01 [15201] (earlier: 4,500 from 2026-04-04; 3,400 from 2025-04-05; 3,000 from 2024-07-01). Balanced SMF=min(final PTF, balancing ceiling) (109(1)(c)). Intraday ceiling=max(ceilings) × (1+min(k,l))=7,725 (66/C(6)) [DUY31].
 
@@ -125,7 +125,7 @@ Balance groups net opposite hourly errors up to 4.9% of each member’s volume [
 - PTF < YEK price + domestic-part price.
 - A reduction instruction applies, or system long with PTF or SMF < V.
 
-[YEK] 3(1)(ğ) defines KGÜP at balancing start. [DUY] 69(1) allows updates through H−30. EPİAŞ’s published November 2026 settlement shows cuts from 13 November, including YEKA. Across 14 hours with PTF ≤1,000 TL/MWh, hourly solar support loss RMSE was 0.26 MWh with the final plan versus 26.10 with the first.
+[YEK] 3(1)(ğ) defines KGÜP at balancing start. [DUY] 69(1) allows updates through H−30. EPİAŞ’s settlement shows cuts from 13 November 2026, including YEKA. Across 14 hours with PTF ≤1,000, solar RMSE was 0.26 MWh with the final plan, 26.10 with the first.
 Verify each price switch by contract or [issuer record](https://kap.org.tr/tr/api/file/download/4028328d9e2771a0019e5b04c87023c0#page=107). Tender-based dates can differ a day.
 
 ## Sources
