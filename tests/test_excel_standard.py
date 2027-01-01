@@ -72,6 +72,7 @@ from pyracast.plants.portfolio_types import (
 from pyracast.plants.portfolio_workbook import portfolio_workbook
 from pyracast.plants.refused_rows_workbook import refused_rows_workbook
 from pyracast.xlsx.blind_trial import trial_workbook
+from pyracast.xlsx.hourly_offer import hourly_offer_workbook
 from tests.support.comparison_result import synthetic_result
 from tests.support.domain import NOW
 from tests.support.excel_standard import (
@@ -634,6 +635,11 @@ def _build_server_trial_pack() -> bytes:
 
 
 SERVER_BUILDERS: dict[str, tuple[str, Callable[[], bytes], Profile]] = {
+    "server:hourly_offer": (
+        "src/pyracast/notifications/forecast_export.py",
+        lambda: hourly_offer_workbook([0, 273.61, 273.62, 7500], [[0, 0, -15, -15]] * 24),
+        Profile(header_sheets=frozenset(), repeat_header_sheets=frozenset()),
+    ),
     "server:comparison": (
         "src/pyracast/plants/comparison_workbook.py",
         _build_server_comparison,
@@ -714,7 +720,7 @@ def test_every_browser_fixture_and_server_writer_is_registered_in_the_gate() -> 
     assert {p.name for p in BROWSER_FIXTURES_DIR.glob("*.xlsx")} == {
         name for names in BROWSER_SAMPLES.values() for name in names
     }
-    writer_pattern = re.compile(r"\bWorkbook\(|import xlsxwriter\b")
+    writer_pattern = re.compile(r"\bWorkbook\(|import xlsxwriter\b|\bhourly_offer_workbook\(")
     found = {
         rel
         for p in (ROOT / "src" / "pyracast").rglob("*.py")

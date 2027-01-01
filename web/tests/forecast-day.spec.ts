@@ -631,3 +631,57 @@ test("a past day at a price of zero keeps the word of a fault and drops that of 
             page.getByRole("rowheader", { name, exact: true }),
         ).toBeVisible();
 });
+
+test("the day-ahead sale copies the 24 lot rows separately from the MWh plan", async ({
+    page,
+}) => {
+    const now = at(TODAY, 12);
+    const energy = [0.52, 2.33, 4.42, 5.84, 6.11, 5.26, 3.31, 1.14, 0.18];
+    const lots = Array.from({ length: 24 }, (_, hour) => {
+        const quantity = -(
+            [5, 23, 44, 58, 61, 53, 33, 11, 2][hour - FIRST_HOUR] ?? 0
+        );
+        return [0, 0, quantity, quantity];
+    });
+    await page
+        .context()
+        .grantPermissions(["clipboard-read", "clipboard-write"]);
+    await openDay(
+        page,
+        TOMORROW,
+        () =>
+            forecastDay(TOMORROW, now, energy, {
+                offer: {
+                    minimum: 273.62,
+                    levels: [0, 273.61, 273.62, 7500],
+                    lots,
+                },
+            }),
+        { now, runs: true },
+    );
+    const copy = page.getByRole("button", { name: "Teklifi kopyala (lot)" });
+    await expect(copy).toBeVisible();
+    await expect(
+        page.getByText("GÖP · En düşük fiyat 273,62 TL/MWh"),
+    ).toBeVisible();
+    await expect(
+        page.getByRole("rowheader", { name: "Teklif (lot)" }),
+    ).toBeVisible();
+    await page.setViewportSize({ width: 390, height: 844 });
+    await expect(
+        page.getByRole("columnheader", { name: "Teklif (lot)" }),
+    ).toBeVisible();
+    await expect(page.getByRole("row", { name: /09:00/ })).toContainText("-5");
+    await copyButton(page).click();
+    expect(
+        (await page.evaluate(() => navigator.clipboard.readText())).split(
+            "\n",
+        )[9],
+    ).toBe("0,520");
+    await copy.click();
+    expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(
+        lots.map((row) => row.join("\t")).join("\n"),
+    );
+    await page.clock.fastForward(31 * 60_000);
+    await expect(copy).toHaveCount(0);
+});

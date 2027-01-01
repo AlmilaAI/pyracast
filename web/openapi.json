@@ -5607,6 +5607,16 @@
                         }
                     },
                     {
+                        "in": "query",
+                        "name": "offer",
+                        "schema": {
+                            "type": "string",
+                            "format": "decimal",
+                            "pattern": "^-?\\d{0,10}(?:\\.\\d{0,2})?$"
+                        },
+                        "description": "Expected minimum in TL/MWh for a day-ahead offer upload."
+                    },
+                    {
                         "in": "path",
                         "name": "plant_id",
                         "schema": {
@@ -14100,6 +14110,32 @@
                 "type": "string",
                 "description": "* `quarter_hour` - quarter_hour\n* `rate_missing` - rate_missing\n* `curtailed` - curtailed\n* `grid_outage` - grid_outage\n* `missing_output` - missing_output\n* `missing_plan` - missing_plan\n* `price_out_of_range` - price_out_of_range\n* `missing_price` - missing_price"
             },
+            "HourlyOfferOutput": {
+                "type": "object",
+                "properties": {
+                    "minimum": {
+                        "type": "number",
+                        "format": "double"
+                    },
+                    "levels": {
+                        "type": "array",
+                        "items": {
+                            "type": "number",
+                            "format": "double"
+                        }
+                    },
+                    "lots": {
+                        "type": "array",
+                        "items": {
+                            "type": "array",
+                            "items": {
+                                "type": "integer"
+                            }
+                        }
+                    }
+                },
+                "required": ["levels", "lots", "minimum"]
+            },
             "ImportAnswersInput": {
                 "type": "object",
                 "properties": {
@@ -17079,6 +17115,11 @@
                         "type": "boolean",
                         "description": "Low prices are the only recorded outage of the hour."
                     },
+                    "rejected_price": {
+                        "type": "number",
+                        "format": "double",
+                        "description": "Final PTF below the offer minimum in TL/MWh."
+                    },
                     "zero_price": {
                         "type": "boolean",
                         "description": "The final day-ahead price that the plant is paid was zero or less."
@@ -17691,6 +17732,9 @@
                             }
                         ],
                         "nullable": true
+                    },
+                    "offer": {
+                        "$ref": "#/components/schemas/HourlyOfferOutput"
                     },
                     "kgup_eligible": {
                         "type": "boolean",

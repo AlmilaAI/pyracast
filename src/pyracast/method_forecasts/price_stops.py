@@ -2,7 +2,7 @@ from collections.abc import Collection, Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass, replace
 from datetime import date, datetime
-from decimal import Decimal
+from decimal import ROUND_CEILING, ROUND_FLOOR, Decimal
 from itertools import zip_longest
 
 from django.db import connection
@@ -11,6 +11,9 @@ from pyracast.db import read_snapshot
 from pyracast.epias import TIMEZONE
 from pyracast.market_rules.register import Entry, on_day, timeline
 from pyracast.plants.models import Plant
+from pyracast.plants.offer import TICK, Sale, SaleCurve
+from pyracast.plants.plan_source import MarketGate, gate_window
+from pyracast.plants.regime import paid_market_price, plant_regime
 from pyracast.solar import daylight_window
 
 from .price_stop_inputs import (
@@ -21,6 +24,8 @@ from .price_stop_inputs import (
     Payment,
     Price,
     Prices,
+    Register,
+    StaleSiteError,
     inputs,
     is_market_paid,
     prices,
@@ -38,11 +43,14 @@ from .price_stop_limits import (
 )
 from .price_stop_rule import (
     LAG,
+    Auto,
+    Basis,
     Decision,
     Evidence,
     History,
     Limit,
     Mode,
+    Off,
     is_called,
 )
 
@@ -260,3 +268,66 @@ def past_price_stops(plant: Plant, last: date, *, as_of: datetime) -> PastStops:
                         ),
                     )
         return PastStops(told, seen, data)
+
+
+def sale_curve(decision: Decision, bounds: tuple[Decimal, Decimal] | None) -> SaleCurve | None:
+    limit = decision.limit
+    if limit is None or bounds is None:
+        return None
+    floor, ceiling = bounds
+    # Only the fee permits running at equality. Adjacent ticks leave no cheaper
+    # price where linear interpolation could sell even part of the hour.
+    first = (
+        limit.quantize(TICK, rounding=ROUND_CEILING)
+        if decision.reason == Basis.FEE
+        else limit.quantize(TICK, rounding=ROUND_FLOOR) + TICK
+    )
+    first = max(floor, first)
+    levels = tuple(
+        sorted(p for p in {floor, first - TICK, first, ceiling} if floor <= p <= ceiling)
+    )
+    return SaleCurve(first, levels)
+
+
+def day_ahead_sales(plant: Plant, days: Collection[date], now: datetime) -> dict[date, Sale]:
+    regime = plant_regime(plant)
+    if not regime or not any(paid_market_price(regime[1], day) for day in days):
+        return {}
+    try:
+        data = inputs(plant, now)
+    except StaleSiteError:
+        return {}
+    terms: dict[date, Payment] = {}
+    modes: dict[date, Mode] = {}
+    for day in days:
+        term = term_on(data, day)
+        if term is None or not is_market_paid(term):
+            continue
+        gate = gate_window(MarketGate.SALE, day).deadline
+        choice = data.choice_before(min(now + datetime.resolution, gate))
+        mode = choice.mode if choice else Auto()
+        if not isinstance(mode, Off):
+            terms[day], modes[day] = term, mode
+    if not terms:
+        return {}
+    # Simulated offers also use the dated tariffs before live price stops began.
+    data = replace(data, register=Register(now, sale=True))
+    known, learned = learned_before(data, terms, now, modes)
+    sales = {}
+    for day, term in terms.items():
+        decision = decision_on(day, data, term, learned[day], modes[day])
+        bounds = _bounds(timeline(data.register.known_for(day)), day)
+        curve = sale_curve(decision, bounds)
+        if curve is not None:
+            final = known[day].hours
+            valid = all(curve.levels[0] <= p.value <= curve.levels[-1] for p in final)
+            sales[day] = Sale(curve, {p.start: p.value for p in final} if valid else {})
+    return sales
+
+
+def tomorrow_curve(plant: Plant, day: date, now: datetime) -> SaleCurve | None:
+    window = gate_window(MarketGate.SALE, day)
+    if not window.window_start <= now < window.deadline:
+        return None
+    sale = day_ahead_sales(plant, (day,), now).get(day)
+    return sale.curve if sale else None

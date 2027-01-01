@@ -46,7 +46,7 @@ from pyracast.plants.models import (
     PlantRegime,
 )
 from pyracast.plants.observations import select_manual_observations
-from pyracast.plants.plan_source import plan_submission_deadline
+from pyracast.plants.plan_source import MarketGate, gate_window, plan_submission_deadline
 from pyracast.plants.regime import RegimeRow, paid_market_price, regime_rows
 from pyracast.plants.standing import rated_power_mw
 from pyracast.regions.models import LocationChangeStatus, RegionLocationChangeRequest
@@ -114,7 +114,10 @@ def learning_cap(fees: GridFees) -> Decimal:
 class Register:
     """The market rules on record at a moment, read once and only when they are asked for."""
 
-    def __init__(self, as_of: datetime, untold: Collection[date] = ()) -> None:
+    def __init__(
+        self, as_of: datetime, untold: Collection[date] = (), *, sale: bool = False
+    ) -> None:
+        self._sale = sale
         self._as_of = as_of
         self._untold = untold
         self._fees: dict[date, GridFees] = {}
@@ -123,16 +126,24 @@ class Register:
     def entries(self) -> list[Entry]:
         return [entry for entry in history() if entry.decision.recorded_at <= self._as_of]
 
+    def known_for(self, day: date) -> list[Entry]:
+        if day < STARTS_ON:
+            return self.entries
+        cutoff = (
+            gate_window(MarketGate.SALE, day).deadline - datetime.resolution
+            if self._sale
+            else midnight(day)
+        )
+        return [entry for entry in self.entries if entry.decision.recorded_at <= cutoff]
+
     def fees(self, day: date) -> GridFees:
-        """As they stood when the day began: a later entry moves no limit of a day that has begun.
+        """As they stood at the sale deadline for offers or when the day began for stops.
         Before `STARTS_ON` none was on record: the `untold` days take the one in force, the others
         keep limits that knew no fee."""
-        if day < STARTS_ON and day not in self._untold:
+        if day < STARTS_ON and not self._sale and day not in self._untold:
             return {}
         if day not in self._fees:
-            known_by = self._as_of if day < STARTS_ON else midnight(day)
-            known = [entry for entry in self.entries if entry.decision.recorded_at <= known_by]
-            self._fees[day] = grid_fees(known, day)
+            self._fees[day] = grid_fees(self.known_for(day), day)
         return self._fees[day]
 
 

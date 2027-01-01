@@ -27,6 +27,7 @@ export function PlanCopy({
     date,
     description,
     primary = false,
+    offer = false,
 }: {
     plan: PlanColumn;
     held: boolean;
@@ -35,6 +36,7 @@ export function PlanCopy({
     date: string;
     description?: string;
     primary?: boolean;
+    offer?: boolean;
 }) {
     const t = useTranslations("Forecast");
     const format = useFormat();
@@ -46,6 +48,7 @@ export function PlanCopy({
     const [feedback, setFeedback] = useState<"idle" | "copied" | "failed">(
         "idle",
     );
+    if (busy && feedback !== "idle") setFeedback("idle");
     async function copy() {
         if (held || writing || plan.kind !== "ready") return;
         setWriting(true);
@@ -68,19 +71,23 @@ export function PlanCopy({
                 aria-describedby={description}
                 onClick={() => void copy()}
             >
-                {t(trial ? "copyTrialPlan" : "copyPlan")}
+                {t(offer ? "copyOffer" : trial ? "copyTrialPlan" : "copyPlan")}
             </button>
             <span aria-live="polite" aria-atomic="true">
                 {feedback !== "idle" && (
                     <span className="fine">
                         {feedback === "failed"
-                            ? `${t("copyPlanFailed")} ${t("priorPlan")}`
-                            : choice !== null
-                              ? t("trialPlanCopied", {
-                                    day: format.day(date),
-                                    choice,
-                                })
-                              : t("planCopied", { day: format.day(date) })}
+                            ? offer
+                                ? t("copyPlanFailed")
+                                : `${t("copyPlanFailed")} ${t("priorPlan")}`
+                            : offer
+                              ? t("offerCopied", { day: format.day(date) })
+                              : choice !== null
+                                ? t("trialPlanCopied", {
+                                      day: format.day(date),
+                                      choice,
+                                  })
+                                : t("planCopied", { day: format.day(date) })}
                     </span>
                 )}
             </span>

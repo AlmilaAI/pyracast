@@ -1,6 +1,6 @@
 # Turkish solar market deadlines and error costs
 
-Reviewed 1 January 2027. D = delivery day, H = hour start, Turkish time.
+Reviewed 2027-01-01. D=delivery day, H=hour start (Türkiye).
 [PLANTS.md](PLANTS.md) covers earnings, users and terminology.
 
 ## Responsibilities
@@ -29,10 +29,14 @@ Confirm unpublished aggregator deadlines before promising delivery.
 | **H − 30 min** | Last KGÜP update, trade or not; an instruction or constraint listing freezes it earlier | [DUY] 69(1), 71(3) |
 | Next month, 11th / 15th | Preliminary / final settlement (15th shifts on weekends/holidays) | [DUY] 132/A |
 
-Printed 11:30, 16:00, two-hour deadlines: superseded.
-Late TEİAŞ reserves (past 10:30) may move offers to 14:15, final prices to 15:45 (interim about 15:15, inferred); KGÜP stays 15:30 [DUY] 50(2).
+11:30, 16:00 and H−120 superseded.
+TEİAŞ reserves after 10:30 may delay offers until 14:15, final prices until 15:45 (interim ~15:15 inferred). KGÜP unchanged [DUY] 50(2).
 
-Trade and settlement are hourly; only balancing turns 15-minute, not before 1 Jan 2028 [DEC5].
+Hourly trade and settlement. Only balancing becomes 15-minute, earliest 2028-01-01 [DEC5].
+
+## Hourly offers
+
+[EPİAŞ](https://www.epias.com.tr/gun-oncesi-piyasasi/teklifler/) interpolates linearly. Up to 32 ascending sale levels including [CAP] bounds, 0.01 TL/MWh ticks, negative whole lots (0.1 MWh). Excess supply can [reduce floor fills](https://www.epias.com.tr/wp-content/uploads/2025/03/Gun-Oncesi-Elektrik-Piyasasi-PTF-Belirleme-Yontemi.pdf#page=4).
 
 ## A temporary export limit
 Sites record the confirmed maximum AC MW at the connection. YAT instructions can specify an
@@ -109,9 +113,9 @@ Distribution pooling and exemptions began 1 Nov 2026, others 1 Jan. Groups give 
 - Short pays max(V, PTF, SMF) × (1+k); at the day-ahead cap, cap × 1.05 × (1+k).
 - Surplus earns min(PTF, SMF) × (1−l); below V it pays B₀ × (1+l).
 
-From 1 January 2027 the 5% step needs final PTF at the day-ahead cap; SMF at its own cap brings none [DUY31].
+Since 2027-01-01 only capped final PTF triggers 5%, never capped SMF [DUY31].
 
-V = 100 (150 until 31 October 2026), B₀ = 100 TL/MWh. Short k/l 0.06/0.03, long 0.03/0.06, balanced 0.03/0.03. Offer limits by delivery day, TL/MWh [CAP]. Floor 0. Ceiling: PTF 7,500, balancing offers 6,000 since 2027-01-01 [15201] (earlier: 4,500 from 2026-04-04; 3,400 from 2025-04-05; 3,000 from 2024-07-01). Balanced SMF is the lower of final PTF and the balancing ceiling (109(1)(c)); the intraday ceiling is the higher limit × (1 + smaller of k, l) = 7,725 (66/C(6)) [DUY31].
+V = 100 (150 until 31 October 2026), B₀ = 100 TL/MWh. Short k/l 0.06/0.03, long 0.03/0.06, balanced 0.03/0.03. Delivery limits (TL/MWh) [CAP]. Floor 0, ceilings PTF 7,500, balancing 6,000 since 2027-01-01 [15201] (earlier: 4,500 from 2026-04-04; 3,400 from 2025-04-05; 3,000 from 2024-07-01). Balanced SMF=min(final PTF, balancing ceiling) (109(1)(c)). Intraday ceiling=max(ceilings) × (1+min(k,l))=7,725 (66/C(6)) [DUY31].
 
 Balance groups net opposite hourly errors up to 4.9% of each member’s volume [GRP] (5% through 2026; max of output/sales excluding purchases/withdrawals); parties settle remainders individually [DUY] 111(3)-(5). Aggregators excluded.
 

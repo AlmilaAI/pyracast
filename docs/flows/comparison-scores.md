@@ -30,7 +30,7 @@ rules turn its hours into figures. Screens and [workbooks](production-values.md)
   Round shares half up to 0.1 percentage point for API and Excel.
 - **Hours that earned nothing** say "0 TL" at their time on Forecast and in Comparison and stay
   in every sum: daylight hours with a final day-ahead price at or below zero, on days for which
-  the plant's own record says market pay (`src/pyracast/metering/hour_prices.py`). In a
+  the plant's own record says market pay (`src/pyracast/metering/hour_prices.py`). GÖP also marks the final price below the [offer minimum](low-price-stops.md#day-ahead-sales). In a
   [low-price stop](low-price-stops.md) the mark replaces the word of the outage; any other outage
   keeps its word, beside the mark or alone on the band of the chart. The Comparison workbook gives the price of every hour instead.
 - `day_ahead_accuracy` scores hourly misses at prior-day gates and marks recalculations missing.

@@ -2888,6 +2888,12 @@ export interface components {
             | "missing_plan"
             | "price_out_of_range"
             | "missing_price";
+        HourlyOfferOutput: {
+            /** Format: double */
+            minimum: number;
+            levels: number[];
+            lots: number[][];
+        };
         ImportAnswersInput: {
             review_version: number;
             column?: string;
@@ -4097,6 +4103,11 @@ export interface components {
             outage: boolean;
             /** @description Low prices are the only recorded outage of the hour. */
             price_stop?: boolean;
+            /**
+             * Format: double
+             * @description Final PTF below the offer minimum in TL/MWh.
+             */
+            rejected_price?: number;
             /** @description The final day-ahead price that the plant is paid was zero or less. */
             zero_price?: boolean;
             curtailed: boolean;
@@ -4346,6 +4357,7 @@ export interface components {
                   )
                 | null;
             selection: components["schemas"]["ForecastSelectionOutput"] | null;
+            offer?: components["schemas"]["HourlyOfferOutput"];
             /** @default false */
             kgup_eligible?: boolean;
             /** Format: double */
@@ -10306,6 +10318,8 @@ export interface operations {
                 date: string;
                 expected_stamp?: string;
                 forecast_id?: number;
+                /** @description Expected minimum in TL/MWh for a day-ahead offer upload. */
+                offer?: string;
                 /**
                  * @description * `15` - 15
                  *     * `60` - 60

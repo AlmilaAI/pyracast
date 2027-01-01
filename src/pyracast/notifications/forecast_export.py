@@ -1,5 +1,6 @@
 from collections.abc import Mapping
 from datetime import UTC, date, datetime, timedelta
+from decimal import Decimal
 from math import fsum
 from typing import Any, cast
 from zoneinfo import ZoneInfo
@@ -7,7 +8,7 @@ from zoneinfo import ZoneInfo
 from django.http import Http404
 from django.utils.translation import gettext as _
 
-from pyracast.errors import UNEXPECTED, DomainError, ErrorCode
+from pyracast.errors import UNEXPECTED, ConflictError, DomainError, ErrorCode
 from pyracast.incidents.evidence import IncidentEvidence
 from pyracast.local_time import local_day_bounds
 from pyracast.method_forecasts.other_figure import OpenOutageItem
@@ -28,6 +29,7 @@ from pyracast.plants.incident_forecasts import stands_for_price
 from pyracast.plants.intervals import DEFAULT_FORECAST_INTERVAL_MINUTES
 from pyracast.plants.models import Plant
 from pyracast.plants.report_identity import export_stem, mail_plant_name
+from pyracast.xlsx.hourly_offer import hourly_offer_workbook
 
 
 def _needs_plant_id(tenant_id: int, region_id: int, plant_name: str) -> bool:
@@ -56,7 +58,9 @@ def _update_status_for(outlook: Mapping[str, Any]) -> tuple[str, str | None]:
     return "", None
 
 
-def forecast_workbook(outlook: Mapping[str, Any]) -> tuple[bytes, str]:
+def forecast_workbook(
+    outlook: Mapping[str, Any], *, offer: Decimal | None = None
+) -> tuple[bytes, str]:
     """Build the forecast workbook for a single day using the same builder as the daily email."""
     normal = cast(dict[str, object] | None, outlook.get("result"))
     if normal is None:
@@ -95,6 +99,11 @@ def forecast_workbook(outlook: Mapping[str, Any]) -> tuple[bytes, str]:
         update_as_of=update_as_of,
         other=cast(dict[str, Any] | None, outlook.get("other_figure")),
     )
+    sale = outlook.get("offer")
+    if offer is not None and (not sale or offer != Decimal(str(sale["minimum"]))):
+        raise ConflictError(ErrorCode.CONFLICT)
+    if sale:
+        row["offer"] = sale
     if scenario is not None and stands_for_price(scenario):
         row["price_stop"] = True
     row["grid_limits"] = [
@@ -137,7 +146,10 @@ def forecast_workbook(outlook: Mapping[str, Any]) -> tuple[bytes, str]:
     )
     made_at = _made_at(outlook, update)
     stamp = f"-{made_at.astimezone(ZoneInfo(timezone_name)):%Y%m%dT%H%M}" if made_at else ""
-    filename = f"{export_stem(report)}-{target_date.isoformat()}{stamp}-{_('forecast')}.xlsx"
+    stem = f"{export_stem(report)}-{target_date.isoformat()}{stamp}"
+    if offer is not None and sale:
+        return hourly_offer_workbook(sale["levels"], sale["lots"]), f"{stem}-gop.xlsx"
+    filename = f"{stem}-{_('forecast')}.xlsx"
     return build_workbook(report), filename
 
 

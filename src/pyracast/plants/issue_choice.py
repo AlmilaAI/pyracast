@@ -48,7 +48,7 @@ from pyracast.plants.plan_source import (
     plan_submission_deadline,
 )
 from pyracast.plants.production import NativeProductionDay, native_production_days, plant_today
-from pyracast.plants.regime import RegimeRow, plant_regime
+from pyracast.plants.regime import RegimeRow, paid_market_price, plant_regime
 from pyracast.plants.standing_forecast import GATES, MARKET_CHOICES, Gate, MarketChoice
 
 
@@ -152,6 +152,9 @@ class PlanDays:
 
     def filed(self, day: date) -> bool:
         return is_plan_day(self.plant.region.timezone, self._regime, self._links, day)
+
+    def market_paid(self, day: date) -> bool:
+        return paid_market_price(self._regime, day) is True
 
     def deadline(self, day: date) -> datetime | None:
         return plan_submission_deadline(day) if self.filed(day) else None
@@ -290,14 +293,15 @@ def market_choices(
         and any(row.issued_at < row.cutoff_at for row in rounds.live)
         and plans.filed(day)
     }
+    priced = any(plans.market_paid(day) for day in days if day in found.rounds)
     if not live:
-        return ()
+        return ("sale", "plan") if priced else ()
 
     def standing(choice: MarketChoice, day: date) -> Any | None:
         start = local_day_bounds(day, plans.plant.region.timezone)[0]
         return live[day].standing(GATES[choice](day)(start))
 
-    apart = any(standing("sale", day) is not standing("plan", day) for day in live)
+    apart = priced or any(standing("sale", day) is not standing("plan", day) for day in live)
     return tuple(choice for choice in MARKET_CHOICES if apart or choice != "sale")
 
 

@@ -32,6 +32,7 @@ from pyracast.plants.method_outlook import (
     result_to_act_on,
 )
 from pyracast.plants.models import MethodIssueOrigin, MethodIssueStatus, Plant
+from pyracast.plants.offer import SaleCurve
 from pyracast.plants.past_start import first_shown_day
 from pyracast.plants.production import plant_today
 from pyracast.plants.regime import with_latest_regime
@@ -176,6 +177,7 @@ def plant_outlook(
     other_figure: OtherFigureReader | None = None,
     return_hours_available: ReturnHoursAvailableReader | None = None,
     day_outages: DayOutagesReader | None = None,
+    offer_curve: Callable[[Plant, date, datetime], SaleCurve | None] | None = None,
     zero_price_hours: Callable[[Plant, date], Sequence[datetime]] | None = None,
     return_hours: ReturnHoursReader | None = None,
     include_export_details: bool = False,
@@ -241,6 +243,13 @@ def plant_outlook(
             acted, outlook["figure_stamp"] = _display_figure(
                 chosen, outlook, requested, expected_stamp
             )
+            if (
+                offer_curve
+                and acted
+                and (curve := offer_curve(plant, target_date, now))
+                and (offer := curve.offer(target_date, acted))
+            ):
+                outlook["offer"] = offer
             if comparison is not None:
                 outlook.update(
                     comparison(
