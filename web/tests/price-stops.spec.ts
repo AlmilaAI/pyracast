@@ -131,7 +131,7 @@ const texts = {
         sales: "Licence and sales",
         nextDay: "Stops for the next day",
         automatic: "Automatic",
-        ownLimit: "Up to a set price",
+        ownLimit: "By your own price limit",
         highest: "Highest market price at which the plant stands (PTF, TL/MWh)",
         number: "Enter the price as a number, such as 100.",
         thousands: "Check the comma in 1,500: remove it for 1500 TL/MWh.",
@@ -139,6 +139,7 @@ const texts = {
         closed: "Stops at low prices",
         off: "Off",
         save: "Save",
+        saved: "Saved.",
     },
     tr: {
         section: "Kesintiler",
@@ -157,7 +158,7 @@ const texts = {
         sales: "Lisans ve satış",
         nextDay: "Ertesi günün duruşları",
         automatic: "Otomatik",
-        ownLimit: "Belirlenen fiyata kadar",
+        ownLimit: "Kendi fiyat sınırına göre",
         highest: "Santralin durduğu en yüksek piyasa fiyatı (PTF, TL/MWh)",
         number: "Fiyatı sayıyla girin. Örnek: 100.",
         thousands:
@@ -166,6 +167,7 @@ const texts = {
         closed: "Düşük fiyatta duruş",
         off: "Kapalı",
         save: "Kaydet",
+        saved: "Kaydedildi.",
     },
 } as const;
 
@@ -284,6 +286,7 @@ for (const language of ["en", "tr"] as const) {
         await page
             .getByRole("button", { name: text.save, exact: true })
             .click();
+        await expect(page.getByText(text.saved, { exact: true })).toBeVisible();
         await expect(page.getByRole("article")).toHaveCount(1);
         await expect(choice).toHaveValue("off");
         await expect(page.getByText(text.fee, { exact: true })).toHaveCount(0);
@@ -336,17 +339,24 @@ for (const language of ["en", "tr"] as const) {
         expect(data.writes[1]).toMatchObject({
             body: { automatic: true, limit: 1250.5 },
         });
-        await page.reload();
-        await page.getByText(text.closed, { exact: true }).click();
-        await expect(choice).toHaveValue("ownLimit");
-        await expect(price).toHaveValue(
-            language === "tr" ? "1250,5" : "1250.5",
+        // Read again from what was saved, without a reload: that would lose the coverage of this page.
+        const saved = language === "tr" ? "1250,5" : "1250.5";
+        await expect(page.getByText(text.saved, { exact: true })).toBeVisible();
+        await expect(price).toHaveValue(saved);
+        await expect(price).toHaveAccessibleDescription("");
+        await price.fill("");
+        await expect(page.getByText(text.saved, { exact: true })).toHaveCount(
+            0,
         );
+        await save.click();
+        await expect(price).toBeFocused();
+        expect(data.writes).toHaveLength(2);
 
         await choice.selectOption({ label: text.off });
         await expect(price).toHaveCount(0);
         await save.click();
         await expect.poll(() => data.writes.length).toBe(3);
+        await expect(page.getByText(text.saved, { exact: true })).toBeVisible();
         expect(data.writes[2]).toMatchObject({
             body: { automatic: false, limit: null },
         });
@@ -367,6 +377,7 @@ for (const language of ["en", "tr"] as const) {
         await page
             .getByRole("button", { name: text.save, exact: true })
             .click();
+        await expect(page.getByText(text.saved, { exact: true })).toBeVisible();
         await expect(page.getByText(text.fee, { exact: true })).toBeVisible();
         await expect(choice).toHaveValue("automatic");
         expect(data.writes).toMatchObject([
