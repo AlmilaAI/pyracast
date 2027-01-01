@@ -39,7 +39,7 @@ the days not yet settled are learnt as the settled meter would have shown them.
   correction.
 - **Missing stays missing:** a live hour without a reading fills no settled hour. A person's
   entries are learnt as entered.
-- **Settled days in the dark** teach nothing at any plant.
+- **Settled days in the dark** teach nothing at any plant, also where no live reading is held.
 - **A record replays itself:** the readings used stand in the forecast's inputs
   (`provisional_clock`). Neither switch nor verdict changes a stored forecast or renews one.
 
