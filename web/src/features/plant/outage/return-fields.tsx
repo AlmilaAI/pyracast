@@ -2,7 +2,11 @@
 import { useTranslations } from "next-intl";
 import { useState } from "react";
 import { ApiError, DisplayError } from "@/lib/api/errors";
+import { unscaleDecimal, type UnitScale } from "@/lib/format/number";
 import { isAhead } from "@/lib/outage-days";
+import { decimalValue } from "@/features/portfolio/decimal";
+import { Field, formText } from "@/ui/form";
+import { usePlantUnits } from "@/ui/plant-units";
 import type { Outage, OutageChange } from "./model";
 import {
     pastInstant,
@@ -18,6 +22,7 @@ export function partialReturn(
     data: FormData,
     outage: Outage,
     timezone: string,
+    scale: UnitScale,
     t: ReturnTranslate,
     outages: Translate,
 ): Extract<OutageChange, { action: "resolve" }> {
@@ -26,6 +31,14 @@ export function partialReturn(
     if (Date.parse(ends_at) <= Date.parse(outage.starts_at))
         throw new DisplayError(outages("resolutionAfterStart"));
     const change = { action: "resolve", outage, ends_at } as const;
+    const panels = decimalValue(formText(data, "available_dc_mw").trim());
+    if (panels !== undefined) {
+        if (!Number.isFinite(panels))
+            throw new ApiError(t("panelsNotANumber"), {
+                fields: { available_dc_mw: t("panelsNotANumber") },
+            });
+        return { ...change, available_dc_mw: unscaleDecimal(panels, scale) };
+    }
     if (!data.has("stations_offered")) return change;
     const stations_back = data.getAll("stations_back").map(Number);
     if (!stations_back.length)
@@ -49,6 +62,7 @@ export function PartialReturnFields({
     suggestedAt?: string | null;
 }) {
     const t = useTranslations("OpenLosses");
+    const units = usePlantUnits();
     const [{ filledFrom, stations }] = useState(() => ({
         filledFrom:
             suggestedAt &&
@@ -86,6 +100,14 @@ export function PartialReturnFields({
                 filledFrom={filledFrom}
                 after={outage.starts_at}
             />
+            {outage.effect === "reduced_capacity" && direct && (
+                <Field
+                    name="available_dc_mw"
+                    label={t("panelsNow", { unit: units.dc_power })}
+                    hint={t("panelsNowHelp")}
+                    inputMode="decimal"
+                />
+            )}
         </>
     );
 }

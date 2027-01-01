@@ -31,6 +31,7 @@ export function ForecastWait({
         view: "configuration",
     });
     const codePage = `${detailsPage}#plant-code`;
+    const outagesPage = routes.plant(tenantId, regionId, "outages");
     const filePage = `${routes.plant(tenantId, regionId, "production")}#production-import`;
     return reasonsToShow(reasons).map((reason) => (
         <Fragment key={reason.code}>
@@ -64,11 +65,13 @@ export function ForecastWait({
                             href={
                                 action === "upload_file"
                                     ? filePage
-                                    : action === "add_code" ||
-                                        action === "confirm_code" ||
-                                        action === "check_code"
-                                      ? codePage
-                                      : detailsPage
+                                    : action === "open_outages"
+                                      ? outagesPage
+                                      : action === "add_code" ||
+                                          action === "confirm_code" ||
+                                          action === "check_code"
+                                        ? codePage
+                                        : detailsPage
                             }
                         >
                             {config(`forecastNotice.${action}`)}

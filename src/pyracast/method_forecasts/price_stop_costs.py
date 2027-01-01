@@ -5,13 +5,12 @@ from datetime import date, datetime
 from decimal import ROUND_HALF_UP, Decimal
 
 from pyracast.epias import TIMEZONE
+from pyracast.incidents.evidence import producing_line, select_incidents
 from pyracast.incidents.models import PlantIncident
 from pyracast.incidents.price_calls import price_calls_of
 from pyracast.market_rules.grid_fees import fee_at, grid_fees
-from pyracast.plants.capacity import in_force
 from pyracast.plants.measurements import select_plant_meter
 from pyracast.plants.models import MeasurementBasis, Plant
-from pyracast.plants.standing import produced
 
 from .price_stop_inputs import (
     DAY,
@@ -78,7 +77,9 @@ def runs_at_low_prices(plant: Plant, now: datetime) -> RunsAtLowPrices | None:
     # What the inverters made may have been used on the site: it tells that the plant ran, but no
     # fee is owed for it.
     made = _read(plant, called, now, MeasurementBasis.AC_GENERATION) | fed_in
-    ran = {start: produced(mwh, in_force(data.rows, _day(start))) for start, mwh in made.items()}
+    recorded = select_incidents(plant.pk, now - COUNTED, now, now)
+    line = producing_line(data.rows, recorded, TIMEZONE.key)
+    ran = {start: line.produced(mwh, start) for start, mwh in made.items()}
     lost = {start: Decimal(str(mwh)) for start, mwh in fed_in.items() if ran[start]}
     return RunsAtLowPrices(
         fee_at(data.register.fees(tomorrow), ahead.grid_level),

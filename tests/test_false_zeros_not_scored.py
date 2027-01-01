@@ -32,6 +32,7 @@ from pyracast.plants.production import NativeProductionDay, NativeSlot
 from pyracast.plants.regime import with_latest_regime
 from tests.support.domain import NOW
 from tests.support.meter_periods import meter_source
+from tests.support.outage_records import record_outage
 from tests.support.provisional_measurements import acquisition
 from tests.support.series_reads import (
     HOUR,
@@ -221,6 +222,22 @@ def test_a_run_that_goes_on_reaches_later_days_until_the_plant_produces(
     assert read.compare(-2, -2) == [dark]
 
 
+def test_a_run_ends_where_the_rest_of_a_plant_with_a_loss_produces(
+    series_reads: SeriesReads,
+) -> None:
+    read = series_reads
+    # 0.7 MW of a plant of 76 MW with a tenth of its panels in service.
+    record_outage(read.system, read.plant, _at(read, -2, 0), None, "reduced_capacity", panels_mw=10)
+    read.meter(-2, 0)
+    read.meter(-1, 0.7, by_hour=dict.fromkeys(range(10), 0))
+    _issued(read, -1, time(9, 50))
+    _said_running(read, _at(read, -2, 8), _at(read, -2, 17), back=False)
+
+    [day] = read.compare(-1, -1)
+    measured = [hour["actual_energy_mwh"] for hour in _hours(day, range(8, 12))]
+    assert measured == [None, None, 0.7, 0.7]
+
+
 def test_a_recorded_outage_outweighs_the_answer(series_reads: SeriesReads) -> None:
     read = series_reads
     read.meter(-1, 70, by_hour=dict.fromkeys(ZEROS, 0))
@@ -252,7 +269,7 @@ def test_quarters_are_left_out_by_whole_hours_but_not_a_curtailed_one(
     production = NativeProductionDay(day, (), None, True, tuple(map(quarter, range(96))))
     run = FalseZeros((start + 42 * QUARTER, start + 48 * QUARTER), start + 48 * QUARTER, False)
 
-    kept = without_false_zeros(read.plant, {day: production}, [run], {})[day]
+    kept = without_false_zeros(read.plant, {day: production}, [run], {}, ())[day]
     qualities = [slot.effective["quality"] for slot in kept.slots if slot.effective]
     assert {index for index, quality in enumerate(qualities) if quality == "invalid"} == {
         *range(40, 45),

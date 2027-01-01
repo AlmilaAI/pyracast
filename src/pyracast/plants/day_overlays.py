@@ -12,6 +12,7 @@ from pyracast.plants.incident_forecasts import (
     KnownOutages,
     known_outages,
 )
+from pyracast.plants.incident_policy import producing_line
 from pyracast.plants.intervals import overlaps_any
 from pyracast.plants.meter_outages import meter_outages
 from pyracast.plants.models import ObservationQuality, Plant
@@ -73,7 +74,9 @@ def answered_outages(
     ):
         [current] = native_production_days(plant, today, today, known_at).days
         production = {**production, today: current}
-    stops = meter_outages(plant.pk, known.stops, known_at, zone).answered_by(
+    stops = meter_outages(
+        plant.pk, known.stops, known_at, zone, losses=known.losses or ()
+    ).answered_by(
         (
             (slot.starts_at, slot.ends_at, slot.effective["energy_mwh"])
             for day in production.values()
@@ -92,6 +95,7 @@ def without_false_zeros(
     production: Mapping[date, NativeProductionDay],
     runs: Collection[FalseZeros],
     overlays: Mapping[date, Overlays],
+    losses: Overlays,
 ) -> Mapping[date, NativeProductionDay]:
     """The days with every false zero marked invalid, by whole hours as the forecast leaves them
     out. A recorded outage and a curtailed mark outweigh the answer."""
@@ -104,7 +108,8 @@ def without_false_zeros(
         for hour in hours_of_day(day, zone)
         if (measured := actual_interval_decimal(row.slots, hour, hour + _HOUR)[0]) is not None
     }
-    spans = false_zero_spans(runs, plant_capacity(plant)[1], zone, energy)
+    line = producing_line(plant_capacity(plant)[1], losses, zone)
+    spans = false_zero_spans(runs, line, energy)
 
     def misread(day: date, slot: NativeSlot) -> bool:
         day_start, _ = local_day_bounds(day, zone)

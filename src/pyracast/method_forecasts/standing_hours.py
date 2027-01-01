@@ -1,6 +1,6 @@
 """Hours at zero that a plant's forecast does not learn from."""
 
-from collections.abc import Iterable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 
@@ -10,6 +10,7 @@ from pyracast.outage_engine.stops import Span
 from pyracast.plants.capacity import Row, in_force, local_day
 from pyracast.plants.false_zeros import ExplainedZeros, producing_hours, without_whole_hours
 from pyracast.plants.measurements import Measurement
+from pyracast.plants.standing import ProducingLine
 
 from .clock_evidence import ClockMask
 
@@ -46,6 +47,7 @@ class LeftOut:
 def stood_hours(
     plant_id: int,
     installations: Sequence[Row],
+    line: Callable[[], ProducingLine],
     zone: str,
     meter: Sequence[Measurement],
     start: datetime,
@@ -60,9 +62,7 @@ def stood_hours(
     ]
     if not stops:
         return ()
-    producing = producing_hours(
-        installations, zone, {hour.starts_at: hour.energy_mwh for hour in meter}
-    )
+    producing = producing_hours(line(), {hour.starts_at: hour.energy_mwh for hour in meter})
     since = producing[-1] if producing else None
     if _stands_since(since, stops, meter):
         # Without the older zeros too, a plant that stands for days is forecast far too high.

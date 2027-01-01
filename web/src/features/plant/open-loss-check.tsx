@@ -145,6 +145,7 @@ function LossForm({
     const t = useTranslations("OpenLosses");
     const outages = useTranslations("Outages");
     const proposals = useTranslations("ChangeRequests");
+    const { scale } = usePlantUnits();
     const partial = isPartial(row.effect);
     const [openedAt] = useState(startOfCurrentMinute);
     const attempt = useAttempt<ReturnType<typeof contentOf>>();
@@ -202,8 +203,13 @@ function LossForm({
                         timezone,
                     }),
                 },
+                stations_asked:
+                    direct && row.open_loss_question === "ran_over"
+                        ? row.open_loss_stations_back
+                        : [],
             };
-        if (partial) return partialReturn(data, row, timezone, t, outages);
+        if (partial)
+            return partialReturn(data, row, timezone, scale, t, outages);
         const time = pastInstant(data, timezone, outages);
         if (!time) throw new DisplayError(outages("chooseEndTime"));
         if (Date.parse(time) <= Date.parse(row.starts_at))
@@ -534,7 +540,9 @@ function ranOverQuestion(
     if (row.effect === "grid_limit") return t("gridEndQuestion", { time });
     if (row.effect === "reduced_capacity")
         return t("countedBackPanelsQuestion", { time });
-    return inline
+    // The card names the stations of the record; a later record may hold some of them.
+    return inline &&
+        row.open_loss_stations_back.length === row.stations_out.length
         ? t("countedBackQuestion", { time })
         : t("countedBackStationsQuestion", {
               numbers: row.open_loss_stations_back.join(", "),
@@ -784,6 +792,7 @@ export function OpenLossCheck({
         const retryError = failure?.rowId === row.id ? failure : undefined;
         start({ kind: "checking", ...target, retryError });
         const priorData = resource.data;
+        const asked = row.open_loss_stations_back;
         let saved: components["schemas"]["StillOpenOutput"];
         try {
             saved = await api.post(
@@ -794,6 +803,7 @@ export function OpenLossCheck({
                         expected_revision: row.revision,
                         question,
                         previous_answer_id: row.open_loss_answer_id,
+                        ...(asked.length ? { stations: asked } : {}),
                     },
                 },
             );
@@ -833,7 +843,12 @@ export function OpenLossCheck({
         question: OpenLossQuestion,
         confirmed?: { key: string },
     ) {
-        const change = { action: "resolve", outage: row, ends_at } as const;
+        const change: LossChange = {
+            action: "resolve",
+            outage: row,
+            ends_at,
+            stations_asked: row.open_loss_stations_back,
+        };
         const target: CheckTarget = {
             rowId: row.id,
             revision: row.revision,

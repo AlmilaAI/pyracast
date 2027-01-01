@@ -324,19 +324,28 @@ def _stated_end_text(prompt: OpenLossPrompt, timezone: str | None) -> str:
     return f"{since_day_text(end.date())} {end:%H:%M}"
 
 
-def _ran_over_partial_line(prompt: OpenLossPrompt, timezone: str | None) -> str:
+def _back_since(prompt: OpenLossPrompt, timezone: str | None, today: date | None) -> str | None:
+    """None for what is back since midnight, which the email calls "from today"."""
+    if prompt.stated_end is None:
+        return None
+    if not _ended_at_midnight(prompt, timezone):
+        return _stated_end_text(prompt, timezone)
+    ended_on = _stated_end(prompt, timezone).date()
+    return None if today in (None, ended_on) else since_day_text(ended_on)
+
+
+def _ran_over_partial_line(prompt: OpenLossPrompt, timezone: str | None, today: date | None) -> str:
     if prompt.effect == OutageEffect.GRID_LIMIT:
         return _("Has the grid limit been lifted?")
-    by_day = prompt.stated_end is None or _ended_at_midnight(prompt, timezone)
-    moment = "" if by_day else _stated_end_text(prompt, timezone)
+    moment = _back_since(prompt, timezone, today)
     if prompt.effect == OutageEffect.REDUCED_CAPACITY:
-        if by_day:
+        if moment is None:
             return _("All panels count as in service again from today. Still out?")
         return _("All panels count as in service again since %(moment)s. Still out?") % {
             "moment": moment
         }
     if prompt.stations_out:
-        if by_day:
+        if moment is None:
             return ngettext(
                 "Inverter station %(numbers)s counts as in service again from today. Still out?",
                 "Inverter stations %(numbers)s count as in service again from today. Still out?",
@@ -349,7 +358,7 @@ def _ran_over_partial_line(prompt: OpenLossPrompt, timezone: str | None) -> str:
         ) % {"numbers": _station_numbers(prompt.stations_out), "moment": moment}
     if prompt.stations_out_count is None:
         raise ValueError("Invalid ran-over open-loss prompt.")
-    if by_day:
+    if moment is None:
         return ngettext(
             "%(count)d inverter station counts as in service again from today. Still out?",
             "%(count)d inverter stations count as in service again from today. Still out?",
@@ -398,7 +407,7 @@ def _loss_line(
             "The plant is recorded as stopped since %(day)s %(time)s. Has production resumed?"
         ) % {"day": day, "time": prompt.since_clock}
     if prompt.question == OpenLossQuestionKind.RAN_OVER:
-        return _ran_over_partial_line(prompt, timezone)
+        return _ran_over_partial_line(prompt, timezone, today)
     since = f"{day}{NBSP}{prompt.since_clock}" if prompt.since_clock else day
     counted = None if tomorrow_state is None else tomorrow_state.counts_loss(prompt)
     if prompt.effect == OutageEffect.STATIONS_OUT and counted is not None:

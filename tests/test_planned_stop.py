@@ -15,7 +15,7 @@ from pyracast.accounts.models import Membership
 from pyracast.change_requests.operations import submit_incident
 from pyracast.change_requests.queries import request_detail
 from pyracast.errors import ForbiddenError
-from pyracast.incidents.evidence import IncidentEvidence, incident_evidence
+from pyracast.incidents.evidence import IncidentEvidence, incident_evidence, producing_line
 from pyracast.incidents.models import IncidentRevision, PlantIncident
 from pyracast.incidents.operations import create_incidents, finish_incident, save_incident
 from pyracast.local_time import local_day_bounds
@@ -37,7 +37,7 @@ from pyracast.plants.measurements import (
     select_measurements,
     select_plant_meter,
 )
-from pyracast.plants.meter_outages import MeterOutages
+from pyracast.plants.meter_outages import NO_OUTAGES, MeterOutages
 from pyracast.plants.models import MethodIssue, ProductionObservation
 from pyracast.regions.models import Region
 from pyracast.stored_data import DamagedStoredDataError
@@ -533,8 +533,10 @@ def test_a_planned_hour_that_produced_in_one_quarter_counts_as_a_whole(
     assert set(range(24)) - trained == {11, 12, 13}
 
 
+# The second is less than 2 % of the whole plant and 9 % of what the panels in service can give.
+@pytest.mark.parametrize("power_mw", [5, 0.7])
 def test_a_planned_hour_that_produced_during_a_partial_loss_is_scored(
-    series_reads: SeriesReads, at: Clock
+    series_reads: SeriesReads, at: Clock, power_mw: float
 ) -> None:
     from tests.support.invariants import stored_again
 
@@ -554,7 +556,7 @@ def test_a_planned_hour_that_produced_during_a_partial_loss_is_scored(
         stations_out=[],
         available_dc_mw=10,
     )
-    read.meter(-1, by_hour={10: 0}, energy_mwh=5)
+    read.meter(-1, by_hour={10: 0}, energy_mwh=power_mw)
     issue = read.issue(-1, issued_at=start - 10 * HOUR, power_mw=7)
     revision = IncidentRevision.objects.get(incident=panels).pk
     stored_again(issue, inputs={**issue.inputs, "incident_revision_ids": [revision]})
@@ -632,13 +634,14 @@ def test_the_capacity_of_its_own_day_tells_whether_a_planned_hour_produced(
     zone = ZoneInfo(series_reads.system.region.timezone)
     small, large = Row(1, date(2020, 1, 1), 10, 12), Row(2, local_day(2), 50, 60)
 
-    [still] = MeterOutages((stop,), (small, large), zone).answered_by(readings)
+    def judged_by(*rows: Row) -> MeterOutages:
+        return MeterOutages((stop,), producing_line(rows, (), zone.key), zone)
+
+    [still] = judged_by(small, large).answered_by(readings)
     assert (still.starts_at, still.ends_at) == (start + HOUR, start + 2 * HOUR)
-    [enlarged] = MeterOutages((stop,), (replace(large, first_day=local_day(1)),), zone).answered_by(
-        readings
-    )
+    [enlarged] = judged_by(replace(large, first_day=local_day(1))).answered_by(readings)
     assert enlarged.starts_at == start
-    assert MeterOutages((stop,), (), zone).answered_by(readings) == ()
+    assert judged_by().answered_by(readings) == ()
 
 
 def test_undoing_one_quarter_judges_its_planned_hour_by_the_other_quarters(
@@ -646,7 +649,9 @@ def test_undoing_one_quarter_judges_its_planned_hour_by_the_other_quarters(
 ) -> None:
     start = day_start(series_reads, 1) + 10 * HOUR
     stop = planned_evidence(series_reads, start, start + HOUR)
-    outages = MeterOutages((stop,), (), ZoneInfo(series_reads.system.region.timezone))
+    outages = replace(
+        NO_OUTAGES, incidents=(stop,), zone=ZoneInfo(series_reads.system.region.timezone)
+    )
     quarter = 15 * MINUTE
     entered = [
         ProductionObservation(

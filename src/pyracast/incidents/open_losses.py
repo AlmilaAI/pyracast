@@ -1,5 +1,5 @@
 import re
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import date, datetime, time, timedelta
 from functools import cache
@@ -7,7 +7,7 @@ from typing import Any, Literal
 from zoneinfo import ZoneInfo
 
 from django.db import models
-from django.db.models import Q, QuerySet
+from django.db.models import Max, Q, QuerySet
 
 from pyracast.incidents.capacity_timeline import in_force
 from pyracast.incidents.evidence import (
@@ -24,6 +24,7 @@ from pyracast.incidents.evidence import (
     select_incidents_from_revisions,
 )
 from pyracast.incidents.models import (
+    EQUIPMENT_EFFECTS,
     OPEN_LOSS_EFFECTS,
     IncidentKind,
     IncidentRevision,
@@ -46,6 +47,9 @@ type RecordedOutage = PlantIncident | IncidentEvidence
 REST_DAYS = timedelta(days=7)
 # A later end is no longer news to the plant, and its readings have long arrived.
 END_WATCHED_FOR = timedelta(days=7)
+# Stations or panels whose stated end passed before this day are not asked about any more: the
+# question lasted two days then.
+ENDS_ASKED_FROM = date(2026, 12, 25)
 _ISO_DAY = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 
 
@@ -148,32 +152,56 @@ def _foretold(suffix: Sequence[IncidentRevision], ends_at: datetime, *, planned:
     return _stated_at(suffix[-1]) < ends_at or (planned and suffix[-1].revision == 1)
 
 
-def _asked_since(now: datetime, zone: ZoneInfo) -> datetime:
-    """An end is asked about on its last day and the next, so that a morning email carries it."""
-    yesterday = now.astimezone(zone).date() - timedelta(days=1)
-    return local_day_bounds(yesterday, zone.key)[0]
+def _yesterday(now: datetime, zone: ZoneInfo) -> datetime:
+    return local_day_bounds(now.astimezone(zone).date() - timedelta(days=1), zone.key)[0]
+
+
+def _asked_since(effect: str, now: datetime, zone: ZoneInfo) -> datetime:
+    """An end is asked about on its last day and the next, so that a morning email carries it; one
+    of stations or panels until somebody answers, since no meter shows that they are still out."""
+    yesterday = _yesterday(now, zone)
+    if effect not in EQUIPMENT_EFFECTS:
+        return yesterday
+    return min(yesterday, local_day_bounds(ENDS_ASKED_FROM, zone.key)[0])
+
+
+def _mailed_today(ends_at: datetime, now: datetime, zone: ZoneInfo) -> bool:
+    """Our rule: the email repeats an unanswered question every seventh day after the end."""
+    passed = now.astimezone(zone).date() - ends_at.astimezone(zone).date()
+    return ends_at > _yesterday(now, zone) or passed % REST_DAYS == timedelta()
+
+
+def _unsettled(now: datetime, zones: Collection[ZoneInfo]) -> Q:
+    """The losses that run and those whose passed end may still be asked about."""
+    unsettled = Q(ends_at__isnull=True)
+    for effect in OPEN_LOSS_EFFECTS:
+        since = min(_asked_since(effect, now, zone) for zone in zones)
+        unsettled |= Q(effect=effect, ends_at__gt=since)
+    return unsettled
 
 
 def _concerned(
     rows: Sequence[PlantIncident], now: datetime, zones: Mapping[int, ZoneInfo]
 ) -> dict[int, tuple[PlantIncident, frozenset[int]]]:
-    """Of plants' begun outages, those that still run and those whose end has just passed, by id,
+    """Of plants' begun outages, those that still run and those whose end is asked about, by id,
     each with the stations it gave back. Nobody is asked about a stop that the system entered."""
     rows = [row for row in rows if not row.automatic]
-    since = {pk: _asked_since(now, zone) for pk, zone in zones.items()}
-    ended = {
-        row.pk
-        for row in rows
-        if row.cancelled_at is None
-        and row.ends_at is not None
-        and since[row.plant_id] < row.ends_at <= now
-        and (row.planned or not stops_plant(row))
-    }
+    ended: set[int] = set()
+    first_end: dict[int, datetime] = {}
+    for row in rows:
+        if (
+            row.cancelled_at is None
+            and row.ends_at is not None
+            and _asked_since(row.effect, now, zones[row.plant_id]) < row.ends_at <= now
+            and (row.planned or not stops_plant(row))
+        ):
+            ended.add(row.pk)
+            first_end[row.plant_id] = min(row.ends_at, first_end.get(row.plant_id, now))
     lately_by_plant: dict[int, list[PlantIncident]] = {}
     if ended:
         plant_filter = Q()
-        for pk in {row.plant_id for row in rows if row.pk in ended}:
-            plant_filter |= Q(plant_id=pk) & (Q(ends_at__isnull=True) | Q(ends_at__gt=since[pk]))
+        for pk, end in first_end.items():
+            plant_filter |= Q(plant_id=pk) & (Q(ends_at__isnull=True) | Q(ends_at__gt=end))
         for item in PlantIncident.objects.filter(
             plant_filter,
             cancelled_at__isnull=True,
@@ -282,12 +310,14 @@ def latest_answer(answers: Iterable[OpenLossAnswer]) -> OpenLossAnswer | None:
 
 
 def evaluate_open_loss_question(
-    latest: OpenLossAnswer | None, today: date
+    latest: OpenLossAnswer | None, today: date, other_ended_at: datetime | None = None
 ) -> OpenLossQuestionState:
     if latest is None:
         return OpenLossQuestionState(OpenLossQuestionKind.STILL_SO, None, None)
     resume_on = latest.answered_on + REST_DAYS
-    rests = today < resume_on
+    # Once another loss has ended, an answer about the panels left by both is out of date.
+    outdated = other_ended_at is not None and other_ended_at > latest.answered_at
+    rests = today < resume_on and not outdated
     return OpenLossQuestionState(
         kind=None if rests else OpenLossQuestionKind.STILL_SO,
         next_ask_on=resume_on if rests else None,
@@ -362,11 +392,12 @@ def _question_state(
     now: datetime,
     zone: ZoneInfo,
     contradiction: tuple[int, ContradictionEvidence] | None = None,
+    other_ended_at: datetime | None = None,
 ) -> OpenLossQuestionState | None:
     """None for a loss whose end somebody has reported or confirmed."""
     today, suffix = now.astimezone(zone).date(), history.suffix
     if ends_at is None:
-        state = evaluate_open_loss_question(latest_answer(history.answers), today)
+        state = evaluate_open_loss_question(latest_answer(history.answers), today, other_ended_at)
     elif history.answers or not _foretold(suffix, ends_at, planned=planned):
         return None
     else:
@@ -440,16 +471,46 @@ def _load_histories(
     }
 
 
+def _other_ends(rows: Iterable[PlantIncident], now: datetime) -> dict[int, datetime]:
+    """By running record of panels, whose total counts in what else is out, when another loss of
+    stations or panels last ended."""
+    panels = {
+        row.pk: row.plant_id
+        for row in rows
+        if row.effect == OutageEffect.REDUCED_CAPACITY and row.ends_at is None
+    }
+    if not panels:
+        return {}
+    ended = dict(
+        PlantIncident.objects.filter(
+            plant_id__in=panels.values(),
+            effect__in=EQUIPMENT_EFFECTS,
+            cancelled_at__isnull=True,
+            ends_at__lte=now,
+        )
+        .order_by()
+        .values_list("plant_id")
+        .annotate(Max("ends_at"))
+    )
+    return {pk: ended[plant_id] for pk, plant_id in panels.items() if plant_id in ended}
+
+
 def _history(row: PlantIncident) -> _History:
     revisions = IncidentRevision.objects.filter(incident=row, revision__lte=row.revision)
     return _load_histories({row.pk: list(revisions.order_by("-revision"))})[row.pk]
+
+
+def first_stated_at(row: PlantIncident) -> datetime:
+    """When the loss was first stated as it is recorded now."""
+    return _stated_at(_history(row).suffix[-1])
 
 
 def current_open_loss_state(
     plant: Plant, row: PlantIncident, now: datetime
 ) -> tuple[IncidentRevision, OpenLossQuestionState] | None:
     zone = ZoneInfo(plant.region.timezone)
-    if not _concerned([row], now, {plant.pk: zone}):
+    concerned = _concerned([row], now, {plant.pk: zone}).get(row.pk)
+    if concerned is None:
         return None
     history = _history(row)
     state = _question_state(
@@ -459,8 +520,11 @@ def current_open_loss_state(
         now=now,
         zone=zone,
         contradiction=open_contradictions_by_incident([row.pk]).get(row.pk),
+        other_ended_at=_other_ends([row], now).get(row.pk),
     )
-    return None if state is None else (history.suffix[0], state)
+    if state is None:
+        return None
+    return history.suffix[0], replace(state, stations_back=tuple(sorted(concerned[1])))
 
 
 def latest_open_loss_answer_id(plant: Plant, incident_id: int) -> int | None:
@@ -484,8 +548,12 @@ def _open_loss_states(
     contradictions = open_contradictions_by_incident(
         [pk for pk, (row, _) in concerned.items() if return_is_awaited(row, now)]
     )
+    histories = _load_histories(by_incident)
+    other_ends = _other_ends(
+        (concerned[pk][0] for pk, told in histories.items() if told.answers), now
+    )
     states: dict[int, OpenLossQuestionState] = {}
-    for incident_id, history in _load_histories(by_incident).items():
+    for incident_id, history in histories.items():
         row, back = concerned[incident_id]
         state = _question_state(
             history,
@@ -494,6 +562,7 @@ def _open_loss_states(
             now=now,
             zone=zones[row.plant_id],
             contradiction=contradictions.get(incident_id),
+            other_ended_at=other_ends.get(incident_id),
         )
         if state is not None:
             states[incident_id] = replace(state, stations_back=tuple(sorted(back)))
@@ -513,7 +582,7 @@ def ongoing_or_asked(
     zone = ZoneInfo(plant.region.timezone)
     losses = list(
         rows.filter(
-            Q(ends_at__isnull=True) | Q(ends_at__gt=_asked_since(now, zone)),
+            _unsettled(now, [zone]),
             cancelled_at__isnull=True,
             starts_at__lte=now,
             effect__in=OPEN_LOSS_EFFECTS,
@@ -552,10 +621,9 @@ def site_questions(
     }
     if not remaining:
         return questions
-    since = min(_asked_since(now, zone) for zone in remaining.values())
     rows = list(
         PlantIncident.objects.filter(
-            Q(ends_at__isnull=True) | Q(ends_at__gt=since),
+            _unsettled(now, remaining.values()),
             plant_id__in=remaining,
             cancelled_at__isnull=True,
             starts_at__lte=now,
@@ -686,21 +754,23 @@ def _recorded_loss_prompts(
     *,
     contradictions: Mapping[int, tuple[int, ContradictionEvidence]] | None = None,
 ) -> tuple[OpenLossPrompt, ...]:
-    asked_since = _asked_since(known_at, zone)
     revisions = _newest_revisions(plant_id, known_at).select_related("incident")
 
     @cache
     def lately() -> tuple[IncidentEvidence, ...]:
         newest = {revision.incident_id: (revision,) for revision in revisions}
+        since = min(_asked_since(effect, known_at, zone) for effect in OPEN_LOSS_EFFECTS)
         until = known_at + timedelta.resolution
-        return select_incidents_from_revisions(newest, asked_since, until, known_at)
+        return select_incidents_from_revisions(newest, since, until, known_at)
 
     def concerns(loss: _StatedLoss) -> bool:
         if loss.starts_at > known_at:
             return False
         if loss.ends_at is None or loss.ends_at > known_at:
             return True
-        if loss.ends_at <= asked_since:
+        if loss.ends_at <= _asked_since(loss.effect, known_at, zone):
+            return False
+        if not _mailed_today(loss.ends_at, known_at, zone):
             return False
         if loss.effect == OutageEffect.REDUCED_CAPACITY:
             return _panels_back(lately(), loss.ends_at)
@@ -709,16 +779,18 @@ def _recorded_loss_prompts(
             and _may_still_stand(loss.starts_at, loss.ends_at, loss.recorded_at, lately())
         )
 
-    losses = sorted(
-        (
-            loss
-            for revision in revisions
-            if (loss := _stated_loss(revision)) is not None and concerns(loss)
-        ),
-        key=lambda loss: (loss.starts_at, loss.incident_id),
-    )
+    stated = [loss for revision in revisions if (loss := _stated_loss(revision)) is not None]
+    losses = sorted(filter(concerns, stated), key=lambda loss: (loss.starts_at, loss.incident_id))
     if not losses:
         return ()
+    other_ended_at = max(
+        (
+            loss.ends_at
+            for loss in stated
+            if loss.effect in EQUIPMENT_EFFECTS and loss.ends_at and loss.ends_at <= known_at
+        ),
+        default=None,
+    )
     by_incident: dict[int, list[IncidentRevision]] = {loss.incident_id: [] for loss in losses}
     for revision in IncidentRevision.objects.filter(
         incident_id__in=by_incident, created_at__lte=known_at
@@ -740,6 +812,9 @@ def _recorded_loss_prompts(
             now=known_at,
             zone=zone,
             contradiction=contradictions.get(loss.incident_id),
+            other_ended_at=(
+                other_ended_at if loss.effect == OutageEffect.REDUCED_CAPACITY else None
+            ),
         )
         if state is None or state.kind is None:
             continue

@@ -17,7 +17,12 @@ from pyracast.accounts.support import has_live_support_visit
 from pyracast.db import limited_savepoint, no_query_after, read_snapshot
 from pyracast.epias import TIMEZONE as MARKET_ZONE
 from pyracast.errors import DomainError, ErrorCode, ForbiddenError
-from pyracast.incidents.evidence import IncidentEvidence, every_false_zeros, select_incidents
+from pyracast.incidents.evidence import (
+    IncidentEvidence,
+    every_false_zeros,
+    producing_line,
+    select_incidents,
+)
 from pyracast.local_time import local_day_bounds
 from pyracast.metering.official_schedules import official_schedule_hours
 from pyracast.method_forecasts.as_issued_reads import daylight_hours
@@ -187,7 +192,8 @@ def _meter_and_exclusion_state(
     zone = configuration.timezone
     meters = meter_hours_by_source(plant, start, end, now)
     incidents = select_incidents(plant.pk, start, end, now)
-    outages = MeterOutages(tuple(incidents), tuple(capacity_rows), ZoneInfo(zone))
+    line = producing_line(capacity_rows, incidents, zone)
+    outages = MeterOutages(tuple(incidents), line, ZoneInfo(zone))
     outages_by_source: dict[MeterSource, tuple[IncidentEvidence, ...]] = {
         "settlement": outages.answered_by(
             (hour, hour + _HOUR, energy) for hour, energy in meters.settlement.items()
@@ -207,12 +213,12 @@ def _meter_and_exclusion_state(
     false_zero_runs = every_false_zeros(plant.pk, now)
     false_zeros_by_source: dict[MeterSource, tuple[Span, ...]] = {
         "settlement": (
-            tuple(false_zero_spans(false_zero_runs, capacity_rows, zone, meters.settlement))
+            tuple(false_zero_spans(false_zero_runs, line, meters.settlement))
             if false_zero_runs
             else ()
         ),
         "provisional": (
-            tuple(false_zero_spans(false_zero_runs, capacity_rows, zone, meters.provisional))
+            tuple(false_zero_spans(false_zero_runs, line, meters.provisional))
             if false_zero_runs
             else ()
         ),

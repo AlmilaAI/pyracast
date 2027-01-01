@@ -1,13 +1,12 @@
 """Zeros of the meter of which a person said that the plant was running."""
 
-from collections.abc import Iterable, Iterator, Mapping, Sequence
+from collections.abc import Iterable, Iterator, Mapping
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 
-from pyracast.plants.capacity import Row, in_force, local_day
 from pyracast.plants.incident_forecasts import FalseZeros
 from pyracast.plants.intervals import Span, merge_spans
-from pyracast.plants.standing import produced
+from pyracast.plants.standing import ProducingLine
 
 _HOUR = timedelta(hours=1)
 
@@ -21,10 +20,10 @@ class ExplainedZeros:
 
 
 def explained_zeros(
-    zeros: FalseZeros, installations: Sequence[Row], zone: str, energy_mwh: Mapping[datetime, float]
+    zeros: FalseZeros, line: ProducingLine, energy_mwh: Mapping[datetime, float]
 ) -> ExplainedZeros:
     """What the run leaves out of the metered hours, whether the plant has produced since or not."""
-    producing = producing_hours(installations, zone, energy_mwh)
+    producing = producing_hours(line, energy_mwh)
     left_out = list(without_whole_hours((zeros.asked[0], zeros.until), producing))
     if zeros.going_on and energy_mwh:
         back = next((hour for hour in producing if hour >= zeros.until), None)
@@ -35,26 +34,15 @@ def explained_zeros(
 
 
 def false_zero_spans(
-    runs: Iterable[FalseZeros],
-    installations: Sequence[Row],
-    zone: str,
-    energy_mwh: Mapping[datetime, float],
+    runs: Iterable[FalseZeros], line: ProducingLine, energy_mwh: Mapping[datetime, float]
 ) -> list[Span]:
     return merge_spans(
-        span
-        for zeros in runs
-        for span in explained_zeros(zeros, installations, zone, energy_mwh).left_out
+        span for zeros in runs for span in explained_zeros(zeros, line, energy_mwh).left_out
     )
 
 
-def producing_hours(
-    installations: Sequence[Row], zone: str, energy_mwh: Mapping[datetime, float]
-) -> list[datetime]:
-    return [
-        hour
-        for hour, energy in sorted(energy_mwh.items())
-        if produced(energy, in_force(installations, local_day(hour, zone)))
-    ]
+def producing_hours(line: ProducingLine, energy_mwh: Mapping[datetime, float]) -> list[datetime]:
+    return [hour for hour, energy in sorted(energy_mwh.items()) if line.produced(energy, hour)]
 
 
 def without_whole_hours(span: Span, hours: Iterable[datetime]) -> Iterator[Span]:

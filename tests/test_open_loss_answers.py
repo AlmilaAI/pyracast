@@ -21,8 +21,9 @@ from pyracast.change_requests.operations import (
     withdraw_request,
 )
 from pyracast.errors import DomainError, ErrorCode
-from pyracast.incidents.capacity_in_service import dated_facts_in_service, partial_outages
+from pyracast.incidents.capacity_in_service import dated_facts_in_service
 from pyracast.incidents.evidence import (
+    partial_outages,
     pinned_incidents,
     select_incidents,
 )

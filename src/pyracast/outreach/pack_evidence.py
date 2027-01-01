@@ -10,9 +10,13 @@ from decimal import Decimal
 from django.db.models import Max
 
 from pyracast.epias import TIMEZONE as MARKET_ZONE
-from pyracast.incidents.capacity_in_service import partial_outages
 from pyracast.incidents.capacity_timeline import CapacityInService
-from pyracast.incidents.evidence import IncidentEvidence, proven_stops, select_incidents
+from pyracast.incidents.evidence import (
+    IncidentEvidence,
+    partial_outages,
+    proven_stops,
+    select_incidents,
+)
 from pyracast.incidents.models import IncidentKind
 from pyracast.local_time import local_day_bounds
 from pyracast.metering.models import (

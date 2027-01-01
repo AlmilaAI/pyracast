@@ -24,6 +24,7 @@ from pyracast.plants.operations import create_plant
 from pyracast.plants.parameters import PlantParameters
 from pyracast.plants.regime import InitialRegime
 from tests.support.domain import System, make_system
+from tests.support.outage_records import record_outage
 from tests.support.price_stops import DAY, HOUR, MONDAY, grid_fee, meter, prices, site
 from tests.support.price_stops import market_fixture as market_fixture
 from tests.support.production_history import upload
@@ -157,6 +158,27 @@ def test_price_incident_needs_meter_and_does_not_hide_correction_or_physical_los
     loss("grid")
     assert check(now + 2 * HOUR) == (1, 0)
     assert check(now) == (2, 1)
+
+
+def test_what_runs_or_stands_during_a_loss_does_not_teach_the_limit(
+    market: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    owner, plant = site("remainder")
+    now = MONDAY + 6 * DAY
+    monkeypatch.setattr(timezone, "now", lambda: now)
+    # From the third day on a tenth of the panels gives 1 % of the plant's power: it runs.
+    output = {-2: "1", 0: "0", 1: "0", 2: "0.1", 3: "0.1", 4: "0"}
+    upload(owner, plant, [meter(day, value) for day, value in output.items()])
+    for day in range(6):
+        prices(day, now, 1, **{str(h): "0" if h == 12 and day != 2 else "150" for h in range(24)})
+    lost = MONDAY + 2 * DAY
+    loss = record_outage(owner, plant, lost, None, "reduced_capacity", panels_mw=1.2)
+    (during,) = calls(plant, [on(5)], as_of=now)
+    assert (during.evidence.cheap_count, during.evidence.stop_dates) == (2, (on(0), on(1)))
+    assert during.decision.limit == 0
+    # The plant is still expected to stand at the prices at which it stood before the loss.
+    assert hours(during) == (12,)
+    assert loss.ends_at is None
 
 
 def test_empty_fixed_spell_resets_history_and_late_payment_revision_is_pinned(

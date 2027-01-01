@@ -1,9 +1,16 @@
 from collections.abc import Iterable
 from typing import Protocol
 
-from pyracast.incidents.evidence import (
-    IncidentEvidence as IncidentEvidence,
-)
+from pyracast.incidents.evidence import IncidentEvidence, producing_line
+
+__all__ = [
+    "IncidentEvidence",
+    "excludes_meter_hours",
+    "for_meter",
+    "hides_detection_hours",
+    "impact_unknown",
+    "producing_line",
+]
 
 
 class _WithGridLimit(Protocol):

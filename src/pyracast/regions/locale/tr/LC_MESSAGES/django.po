@@ -2467,6 +2467,9 @@ msgstr "Tam sayı girin."
 msgid "Enter an axis direction from 0 to under 360 degrees."
 msgstr "0 ile 360 derece arasında bir eksen yönü girin."
 
+msgid "Enter another panel capacity than the recorded one."
+msgstr "Kayıtlı değerden farklı bir panel gücü girin."
+
 msgid "Enter at least one change."
 msgstr "En az bir değişiklik girin."
 
@@ -5559,6 +5562,10 @@ msgstr ""
 "Üretim, santral bilgilerine göre fazla yüksek: seviye %(level)s. Panel "
 "gücünü (DC), panel yönünü, ölçüm noktasını ve üretim değerlerinin birimini "
 "kontrol edin."
+
+#, python-format
+msgid "Production is higher than the recorded outage allows: level %(level)s."
+msgstr "Üretim, kayıtlı kesintiye göre fazla yüksek: seviye %(level)s."
 
 msgid "Production plan import processed"
 msgstr "Üretim planı içe aktarma işlemi tamamlandı"

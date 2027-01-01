@@ -20,7 +20,7 @@ from django.db.models import (
 )
 
 from pyracast.forecast_method.levels import METER_LAG_DAYS
-from pyracast.incidents.capacity_in_service import dated_facts_in_service, partial_outages
+from pyracast.incidents.capacity_in_service import dated_facts_in_service
 from pyracast.incidents.capacity_timeline import (
     CapacityInService,
     CapacityTimeline,
@@ -30,6 +30,7 @@ from pyracast.incidents.evidence import (
     IncidentEvidence,
     false_zeros,
     incident_evidence,
+    partial_outages,
     plant_incident_revisions,
     select_incidents_from_revisions,
 )

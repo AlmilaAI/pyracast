@@ -879,6 +879,7 @@ for (const [language, section, question, still, tell] of [
             starts_at: "2026-11-08T21:00:00Z",
             ends_at: "2026-11-09T21:00:00Z",
             open_loss_question: "ran_over",
+            open_loss_stations_back: stationJob.stations_out,
         } as const;
         const reopened = {
             ...ended,
@@ -932,6 +933,130 @@ for (const [language, section, question, still, tell] of [
                 expected_revision: 1,
                 question: "ran_over",
                 previous_answer_id: null,
+                stations: stationJob.stations_out,
+            },
+        ]);
+    });
+
+test("a card asks only about the stations that no later record holds", async ({
+    page,
+}) => {
+    await signIn(page);
+    await countStations(page);
+    await page.route("**/plants/21/outages/**", (route) =>
+        route.fulfill({
+            json: answer("IncidentPage", {
+                ...paged([
+                    {
+                        ...stationJob,
+                        status: "resolved",
+                        starts_at: "2026-10-08T21:00:00Z",
+                        ends_at: "2026-10-09T21:00:00Z",
+                        open_loss_question: "ran_over",
+                        open_loss_stations_back: [3, 9],
+                    },
+                ]),
+                can_propose: false,
+                proposal_unavailable_reason: "admin_edits_directly",
+            }),
+        }),
+    );
+    await openPlant(page, "Outages");
+    await expect(
+        page
+            .getByRole("article")
+            .getByText(
+                "Inverter stations 3, 9 count as in service again since 10 Oct 2026, 00:00. Still out?",
+                { exact: true },
+            ),
+    ).toBeVisible();
+});
+
+for (const [end, taken] of [
+    ["another", true],
+    ["another", false],
+    ["the stated", true],
+] as const)
+    test(`${end} end goes to the stations the card names and ${taken ? "asks no more" : "shows what changed meanwhile"}`, async ({
+        page,
+    }) => {
+        await signIn(page);
+        await countStations(page);
+        const asked = {
+            ...stationJob,
+            status: "resolved",
+            starts_at: "2026-10-08T21:00:00Z",
+            ends_at: "2026-10-09T21:00:00Z",
+            open_loss_question: "ran_over",
+            open_loss_stations_back: [3, 9],
+        } satisfies typeof activeOutage;
+        const moved = {
+            ...asked,
+            revision: 2,
+            stations_out: [3, 9],
+            ends_at: "2026-11-09T09:00:00Z",
+            open_loss_question: null,
+            open_loss_stations_back: [],
+        } satisfies typeof activeOutage;
+        const now = taken ? moved : { ...asked, open_loss_stations_back: [4] };
+        const sent: { path: string; body: unknown }[] = [];
+        await page.route("**/plants/21/outages/**", (route) => {
+            const request = route.request();
+            if (request.method() === "GET")
+                return route.fulfill({
+                    json: answer("IncidentPage", {
+                        ...paged([sent.length ? now : asked]),
+                        can_propose: false,
+                        proposal_unavailable_reason: "admin_edits_directly",
+                    }),
+                });
+            sent.push({
+                path: new URL(request.url()).pathname,
+                body: request.postDataJSON(),
+            });
+            return taken
+                ? route.fulfill({ json: now })
+                : route.fulfill({
+                      status: 409,
+                      json: {
+                          code: "incident_revision_changed",
+                          message: "Changed",
+                          current: now,
+                      },
+                  });
+        });
+        await openPlant(page, "Outages");
+        const card = page.getByRole("article");
+        const question = card.getByText(/count as in service again since/);
+        await expect(question).toContainText("Inverter stations 3, 9");
+
+        if (end === "another") {
+            await card.getByRole("button", { name: "Change the time" }).click();
+            await moment(page, "End day and time").fill("2026-11-09T12:00");
+            await card
+                .getByRole("button", { name: "Save", exact: true })
+                .click();
+        } else
+            await card.getByRole("button", { name: "No, it is back" }).click();
+
+        await expect(moment(page, "End day and time")).toHaveCount(0);
+        if (taken) await expect(question).toHaveCount(0);
+        else
+            await expect(
+                card.getByText(/Inverter station 4 counts as in service again/),
+            ).toBeVisible();
+        expect(sent).toEqual([
+            {
+                path: "/api/tenants/1/regions/11/plants/21/outages/51/still-open/",
+                body: {
+                    expected_revision: 1,
+                    question: "ran_over",
+                    stations: [3, 9],
+                    ends_at:
+                        end === "another"
+                            ? "2026-11-09T09:00:00.000Z"
+                            : asked.ends_at,
+                },
             },
         ]);
     });
