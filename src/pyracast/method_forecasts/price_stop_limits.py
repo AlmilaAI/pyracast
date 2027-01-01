@@ -2,11 +2,12 @@ from collections.abc import Collection, Mapping
 from datetime import date, datetime
 from math import isfinite
 
-from pyracast.incidents.models import PriceStopSetting
 from pyracast.market_rules.grid_fees import fee_at
 from pyracast.plants.models import Plant
+from pyracast.plants.plan_source import plan_submission_deadline
 
 from .price_stop_inputs import (
+    Choice,
     Inputs,
     Payment,
     Prices,
@@ -14,6 +15,7 @@ from .price_stop_inputs import (
     inputs,
     is_market_paid,
     learning_cap,
+    midnight,
     prices,
     reading_groups,
     with_past_fees,
@@ -27,20 +29,11 @@ from .price_stop_rule import (
     History,
     Limit,
     Mode,
-    Off,
     Pay,
     decide,
 )
 
 DEFAULT = Auto()
-
-
-def chosen_mode(setting: PriceStopSetting | None) -> Mode:
-    if setting is None:
-        return DEFAULT
-    if not setting.automatic:
-        return Off()
-    return DEFAULT if setting.own_limit is None else Limit(setting.own_limit)
 
 
 def expects_stops(mode: Mode, paid_by_market: bool | None) -> bool:
@@ -49,9 +42,17 @@ def expects_stops(mode: Mode, paid_by_market: bool | None) -> bool:
 
 
 def mode_on(data: Inputs, day: date) -> Mode:
-    """The firm's own limit holds from the day after its entry on."""
-    firm = data.firm_limit
-    return DEFAULT if firm is None or day <= firm.stated_on else Limit(firm.tl_per_mwh)
+    """By what the firm had chosen when the day began."""
+    return _mode(data.choice_before(midnight(day)))
+
+
+def mode_at_filing(data: Inputs, day: date) -> Mode:
+    """By what the firm had chosen when the plan of the day could still be filed."""
+    return _mode(data.choice_before(plan_submission_deadline(day)))
+
+
+def _mode(choice: Choice | None) -> Mode:
+    return DEFAULT if choice is None else choice.mode
 
 
 def term_on(data: Inputs, day: date) -> Payment | None:
@@ -109,13 +110,12 @@ def days_with_limit(plant: Plant, days: Collection[date], *, as_of: datetime) ->
         data = inputs(plant, as_of)
     except StaleSiteError:
         return frozenset()
-    firm = data.firm_limit
-    # On the day of an entry the limit before it may still hold, of which nothing is on record.
-    stated = frozenset(day for day in days if firm is not None and day >= firm.stated_on)
+    modes = {day: mode_on(data, day) for day in days}
+    stated = frozenset(day for day, mode in modes.items() if isinstance(mode, Limit))
     terms = {
         day: term
-        for day in set(days) - stated
-        if (term := term_on(data, day)) and is_market_paid(term)
+        for day, mode in modes.items()
+        if isinstance(mode, Auto) and (term := term_on(data, day)) and is_market_paid(term)
     }
     if not terms:
         return stated

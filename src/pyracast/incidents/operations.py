@@ -50,12 +50,7 @@ from pyracast.incidents.open_losses import (
     meter_may_move,
     return_is_awaited,
 )
-from pyracast.incidents.price_calls import (
-    FIRM_LIMIT,
-    PriceCall,
-    hours_people_decided,
-    price_calls_of,
-)
+from pyracast.incidents.price_calls import PriceCall, hours_people_decided, price_calls_of
 from pyracast.incidents.stop_decisions import whole_plant_record_changed
 from pyracast.local_time import local_day_bounds
 from pyracast.plants.capacity import (
@@ -631,20 +626,17 @@ class PastPriceStops:
     seen: Sequence[PriceCall]
     # The days that show a live forecast, which keep what was told of them then.
     live: Collection[date]
-    # The first day without such stops after a day, by the plant's pay.
+    # The first day without such stops after a day, by the plant's pay and the firm's choice.
     until: Callable[[date], datetime | None]
 
 
 def settle_past_price_calls(plant: Plant, period: Span, past: PastPriceStops) -> None:
     """Make the system's price stops of past days those of `past`. A stop that was entered before
-    its hours was told and stays, and so do what a person's plan left of it and every stop by a
-    limit of the firm. Hours that a person recorded are left alone. The caller holds the plant
-    lock."""
+    its hours was told and stays, and so does what a person's plan left of it. Hours that a person
+    recorded are left alone. The caller holds the plant lock."""
     zone = ZoneInfo(plant.region.timezone)
     held = _held_price_calls(plant, *period)
-    # Only the firm's latest limit is on record, so a stop by one it replaced cannot be told again.
-    by_firm = {row.pk for row, call in held if call.basis == FIRM_LIMIT}
-    was_told = by_firm | {
+    was_told = {
         row.pk
         for row, _ in held
         if row.planned
@@ -670,8 +662,6 @@ def settle_past_price_calls(plant: Plant, period: Span, past: PastPriceStops) ->
         for run in call.runs(settled)
     }
     for row, call in held:
-        if row.pk in by_firm:
-            continue
         if row.pk in was_told:
             run: PriceCall | None = replace(
                 call, until=past.until(row.starts_at.astimezone(zone).date())
@@ -719,14 +709,12 @@ def set_price_stops(
         paid = market_pays(plant, today + timedelta(days=1)) is True
         # Business rule: where the market does not pay, "off" takes back the firm's limit alone.
         # From its first market day on the plant is called like any other that never chose.
-        PriceStopSetting.objects.update_or_create(
+        PriceStopSetting.objects.create(
             plant=plant,
-            defaults={
-                "automatic": automatic or not paid,
-                "own_limit": own_limit,
-                "changed_at": now,
-                "changed_by": actor,
-            },
+            automatic=automatic or not paid,
+            own_limit=own_limit,
+            changed_at=now,
+            changed_by=actor,
         )
         if own_limit is None and not (automatic and paid):
             _, midnight = local_day_bounds(today, plant.region.timezone)

@@ -1,8 +1,9 @@
-from collections.abc import Collection, Iterator, Mapping, Sequence
+from collections.abc import Collection, Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass, replace
 from datetime import date, datetime
 from decimal import Decimal
+from itertools import zip_longest
 
 from django.db import connection
 
@@ -27,7 +28,14 @@ from .price_stop_inputs import (
     reading_groups,
     with_past_fees,
 )
-from .price_stop_limits import decision_on, learned_before, mode_on, term_on
+from .price_stop_limits import (
+    decision_on,
+    expects_stops,
+    learned_before,
+    mode_at_filing,
+    mode_on,
+    term_on,
+)
 from .price_stop_rule import (
     LAG,
     Decision,
@@ -53,20 +61,28 @@ class Call:
     prices: Prices
     decision: Decision
     hours: tuple[Price, ...]
-    # The first day after it on which the plant's pay lets no stop be expected.
+    # The first day after it on which the plant's pay and the firm's choice let no stop be expected.
     until: date | None
 
 
-def paid_until(terms: Sequence[Payment], day: date) -> date | None:
-    """The first day, not before this one's term, that the market does not pay."""
-    return next(
-        (
-            term.effective
-            for term in terms
-            if (term.until is None or term.until > day) and not is_market_paid(term)
-        ),
-        None,
-    )
+def stops_until(data: Inputs, day: date, as_of: datetime) -> date | None:
+    """The first day, not before what held on this one, from which no stop is expected. A gap that
+    is over by the day after `as_of` does not count: the plant is called again."""
+    tomorrow = as_of.astimezone(TIMEZONE).date() + DAY
+    entered = {row.entered_at.astimezone(TIMEZONE).date() + DAY for row in data.choices}
+    starts = sorted({term.effective for term in data.terms} | entered)
+    ends: date | None = None
+    for start, following in zip_longest(starts, starts[1:]):
+        if following is not None and following <= day:
+            continue
+        term = term_on(data, start)
+        if not expects_stops(mode_on(data, start), term is not None and is_market_paid(term)):
+            ends = ends or start
+        elif ends is None or start <= tomorrow:
+            ends = None
+        else:
+            break
+    return ends
 
 
 def _bounds(lines: dict[str, list[Entry]], day: date) -> tuple[Decimal, Decimal] | None:
@@ -132,8 +148,7 @@ def _call(
                 ),
             )
         ),
-        # The firm's own limit outlives a change of pay.
-        None if isinstance(mode, Limit) else paid_until(data.terms, day),
+        stops_until(data, day, as_of),
     )
 
 
@@ -183,11 +198,12 @@ def price_stop_calls(
 @dataclass(frozen=True, slots=True)
 class PastStops:
     """The stops for the price of past days by the rule: `told` with what was known the afternoon
-    before, `seen` with the readings of the day too and only where the plant stood."""
+    before, also of the firm's choice, `seen` with the readings of the day too and only where the
+    plant stood."""
 
     told: Mapping[date, Call]
     seen: Mapping[date, Call]
-    terms: tuple[Payment, ...]
+    data: Inputs
 
 
 def past_price_stops(plant: Plant, last: date, *, as_of: datetime) -> PastStops:
@@ -206,7 +222,7 @@ def past_price_stops(plant: Plant, last: date, *, as_of: datetime) -> PastStops:
         told: dict[date, Call] = {}
         seen: dict[date, Call] = {}
         if not terms:
-            return PastStops(told, seen, data.terms)
+            return PastStops(told, seen, data)
         data = with_past_fees(plant, data, terms, as_of)
         begun = min(term.start for term in terms.values())
         ptf = prices(begun, set(terms), as_of)
@@ -221,9 +237,17 @@ def past_price_stops(plant: Plant, last: date, *, as_of: datetime) -> PastStops:
             for day in group:
                 if term := terms.get(after := day + LAG):
                     evidence = before.through(day, term.start)
-                    told[after] = _call(
-                        data, term, evidence, after, in_time[after], as_of, mode_on(data, after)
+                    # One choice on all but the days with a late change. What the firm took back
+                    # before the day began was not told either.
+                    modes = dict.fromkeys((mode_at_filing(data, after), mode_on(data, after)))
+                    filed, *begins = (
+                        _call(data, term, evidence, after, in_time[after], as_of, mode)
+                        for mode in modes
                     )
+                    for call in begins:
+                        kept = tuple(price for price in filed.hours if price in call.hours)
+                        filed = replace(filed, hours=kept)
+                    told[after] = filed
                 if term := terms.get(day):
                     evidence = through.through(day, term.start)
                     call = _call(data, term, evidence, day, final[day], as_of, mode_on(data, day))
@@ -235,4 +259,4 @@ def past_price_stops(plant: Plant, last: date, *, as_of: datetime) -> PastStops:
                             if (day, price.start.astimezone(TIMEZONE).hour) in stood
                         ),
                     )
-        return PastStops(told, seen, data.terms)
+        return PastStops(told, seen, data)

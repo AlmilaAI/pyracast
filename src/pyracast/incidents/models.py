@@ -156,9 +156,10 @@ class PlantIncident(models.Model):
 
 
 class PriceStopSetting(models.Model):
-    """Whether the system enters a plant's stops at low prices; it does without a row."""
+    """What a firm chose about the stops at low prices that the system enters for a plant; it
+    enters them without a row. Each row holds from the day after its entry until the next one."""
 
-    plant = models.OneToOneField("plants.Plant", primary_key=True, on_delete=models.PROTECT)
+    plant = models.ForeignKey("plants.Plant", on_delete=models.PROTECT, db_index=False)
     automatic = models.BooleanField()
     # TL/MWh. The highest price at which the firm says that the plant stands.
     own_limit = models.DecimalField(max_digits=8, decimal_places=2, null=True)
@@ -168,6 +169,7 @@ class PriceStopSetting(models.Model):
     )
 
     class Meta:
+        indexes = (models.Index(fields=("plant", "-id"), name="pricestopsetting_latest_idx"),)
         constraints = (
             models.CheckConstraint(
                 condition=Q(own_limit__isnull=True) | Q(automatic=True, own_limit__gt=0),

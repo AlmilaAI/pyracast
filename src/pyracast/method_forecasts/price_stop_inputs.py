@@ -53,7 +53,7 @@ from pyracast.regions.models import LocationChangeStatus, RegionLocationChangeRe
 from pyracast.solar import sun_degrees
 
 from .clock_evidence import ClockMask, Sun, clock_mask
-from .price_stop_rule import STARTS_ON, Pay, Reading, highest_limit
+from .price_stop_rule import STARTS_ON, Auto, Limit, Mode, Off, Pay, Reading, highest_limit
 from .price_support import Support, match_support
 
 DAY = timedelta(days=1)
@@ -254,19 +254,23 @@ class Meter:
 
 
 @dataclass(frozen=True, slots=True)
-class FirmLimit:
-    """The latest one that the firm stated; those before it are not on record."""
-
-    tl_per_mwh: Decimal
-    stated_on: date
+class Choice:
+    entered_at: datetime
+    mode: Mode
 
 
-def _firm_limit(plant_id: int) -> FirmLimit | None:
-    # Whatever the cutoff of the readings: it is an order for the days to come.
-    setting = PriceStopSetting.objects.filter(plant_id=plant_id).first()
-    if setting is None or setting.own_limit is None:
-        return None
-    return FirmLimit(setting.own_limit, setting.changed_at.astimezone(TIMEZONE).date())
+def chosen_mode(setting: PriceStopSetting | None) -> Mode:
+    if setting is None:
+        return Auto()
+    if not setting.automatic:
+        return Off()
+    return Auto() if setting.own_limit is None else Limit(setting.own_limit)
+
+
+def _choices(plant_id: int) -> tuple[Choice, ...]:
+    # Whatever the cutoff of the readings: each is an order for the days after it.
+    rows = PriceStopSetting.objects.filter(plant_id=plant_id).order_by("pk")
+    return tuple(Choice(row.changed_at, chosen_mode(row)) for row in rows)
 
 
 @dataclass(frozen=True)
@@ -278,7 +282,11 @@ class Inputs:
     rows: tuple[Row, ...]
     terms: tuple[Payment, ...]
     register: Register
-    firm_limit: FirmLimit | None
+    # What the firm chose about the stops, the latest last.
+    choices: tuple[Choice, ...]
+
+    def choice_before(self, moment: datetime) -> Choice | None:
+        return next((row for row in reversed(self.choices) if row.entered_at < moment), None)
 
     def ac(self, day: date) -> float | None:
         row = in_force(self.rows, day)
@@ -401,7 +409,7 @@ def inputs(plant: Plant, as_of: datetime) -> Inputs:
         capacity_rows(capacity) if capacity else (),
         payments(regime_rows(regime) if regime else (), spells, since.astimezone(TIMEZONE).date()),
         Register(as_of),
-        _firm_limit(plant.pk),
+        _choices(plant.pk),
     )
 
 

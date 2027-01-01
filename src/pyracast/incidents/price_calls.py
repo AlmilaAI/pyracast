@@ -4,7 +4,7 @@ from datetime import datetime, timedelta
 from decimal import Decimal
 from typing import Any, Self
 
-from django.db.models import F, Q
+from django.db.models import F, Q, QuerySet
 
 from pyracast.incidents.evidence import (
     PRICE_CALL,
@@ -25,7 +25,6 @@ from pyracast.stored_data import decoding
 _HOUR = timedelta(hours=1)
 # The basis of every stop of the first rule, which did not name it.
 LEARNED_LIMIT = "learned limit"
-FIRM_LIMIT = "firm limit"
 
 
 @dataclass(frozen=True, slots=True)
@@ -99,8 +98,13 @@ def price_calls_of(rows: Iterable[PlantIncident]) -> dict[int, PriceCall]:
 
 
 def price_stop_setting(plant_id: int) -> PriceStopSetting | None:
-    """What a person of the firm chose."""
-    return PriceStopSetting.objects.filter(plant_id=plant_id).first()
+    """What a person of the firm chose last."""
+    return PriceStopSetting.objects.filter(plant_id=plant_id).order_by("-pk").first()
+
+
+def latest_price_stop_settings() -> QuerySet[PriceStopSetting]:
+    """What was chosen last for each plant."""
+    return PriceStopSetting.objects.order_by("plant_id", "-pk").distinct("plant_id")
 
 
 def hours_people_decided(

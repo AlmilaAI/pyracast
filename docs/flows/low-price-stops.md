@@ -20,7 +20,7 @@ enters tomorrow's stop as a planned outage once final prices are out.
 1. From complete final prices until midnight, each eligible plant is decided for tomorrow: hours
    up to its limit with the sun above ten degrees.
    - **The firm's own:** the price it entered (`own_limit`) goes first at any pay, in all daylight
-     hours, from the next day on.
+     hours.
    - **Grid fee:** prices below the fee of its grid level (unknown: the lower) from the first
      market day, even if it runs; live days before `STARTS_ON` have none.
    - **Learned:** a higher limit, at most `highest_limit`, from hours that stood (2 % of
@@ -33,20 +33,20 @@ enters tomorrow's stop as a planned outage once final prices are out.
 4. The Forecast shows `price_awaited` until tomorrow's prices arrive.
 5. **Past days** (`price_stop_past.py`; `PYRACAST_PRICE_STOP_PAST` empty, `measured` or `all`):
    nightly, and before a plant's first forecast, days without a live round get the stops the
-   rule would have told (planned, `stated_at` the afternoon before) unless their prices came after
-   the plan deadline. Hours that stood untold only teach (`ONLY_SEEN`).
-6. Where the rule may call without an own limit, the group names the fee and last year's loss,
+   rule would have told (planned, `stated_at`) unless their prices or the
+   firm's choice came after the plan deadline. Hours that stood untold only teach (`ONLY_SEEN`).
+6. Where it may call without an own limit, the group names the fee and last year's loss,
    fed-in MWh × (fee − price) as known now, and doubts the pay after ten fully read days without
    a stop.
 
 ## Must hold
 
-- **Fees known then:** a day keeps those on record when it began. Before `STARTS_ON` past days
-  take the one in force.
+- **Known then:** a day keeps the fees and the firm's choice on record when it began; choices
+  (`PriceStopSetting`) are only added. Before `STARTS_ON` past days take the fee in force.
 - **Who:** without an own limit the plant's pay record must say market pay that day; the public
   support register can only speak against it. Else "off" only withdraws the own limit.
-- **A person wins:** a person's change makes the record the firm's own (`automatic=False`); hours
-  a person planned, changed or removed are left alone.
+- **A person wins:** hours a person planned, changed or removed are left alone; their record
+  is the firm's (`automatic=False`).
 - **Origin:** `created_by` is null, `IncidentEvidence.called` true and
   `IncidentRevision.snapshot["price_call"]` holds rule version, limit, `basis`, pay and prices.
 - **Wrong stops stay:** a passed day shows and scores the hours as told.

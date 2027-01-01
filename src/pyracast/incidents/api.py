@@ -68,7 +68,8 @@ from pyracast.method_forecasts.forecast_update_impact import (
     incidents_impact_for_write,
     tomorrow_forecast,
 )
-from pyracast.method_forecasts.price_stop_limits import chosen_mode, expects_stops
+from pyracast.method_forecasts.price_stop_inputs import chosen_mode
+from pyracast.method_forecasts.price_stop_limits import expects_stops
 from pyracast.method_forecasts.price_stop_rule import Limit
 from pyracast.notifications.change_follow_up import NextEmail, change_follow_up
 from pyracast.plants.api import ScopedView

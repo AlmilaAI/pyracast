@@ -6,7 +6,7 @@ from decimal import Decimal
 from functools import partial
 
 from django.db import transaction
-from django.db.models import Exists, Max, Min, OuterRef, QuerySet, Subquery
+from django.db.models import Exists, Max, Min, OuterRef, Prefetch, QuerySet, Subquery
 from django.utils import timezone
 
 from pyracast.background.claims import claim_unless_contended
@@ -14,7 +14,11 @@ from pyracast.background.failures import BACK_OFF, Deferrals, isolate, run_steps
 from pyracast.epias import TIMEZONE
 from pyracast.incidents.models import IncidentRevision, PlantIncident, PriceStopSetting
 from pyracast.incidents.operations import hide_price_calls, settle_price_calls
-from pyracast.incidents.price_calls import PriceCall, price_stop_setting
+from pyracast.incidents.price_calls import (
+    PriceCall,
+    latest_price_stop_settings,
+    price_stop_setting,
+)
 from pyracast.market_rules.register import revision
 from pyracast.metering.market_price_models import MarketPrice, PriceSeries
 from pyracast.plants.models import (
@@ -36,12 +40,13 @@ from .price_stop_inputs import (
     DAY,
     Register,
     StaleSiteError,
+    chosen_mode,
     is_market_paid,
     learning_cap,
     midnight,
     prices,
 )
-from .price_stop_limits import chosen_mode, expects_stops
+from .price_stop_limits import expects_stops
 from .price_stop_rule import HIGHEST_LIMIT, RULE_VERSION, Basis, Mode
 from .price_stops import Call, price_stop_calls
 from .runtime import lock_plant_for_forecast
@@ -64,7 +69,7 @@ class _Facts:
     capacity: int | None
     regime: int | None
     records: int | None
-    setting: datetime | None
+    setting: int | None
     # Paid the market price that day and not switched off, or below the firm's own limit.
     called_for: bool
 
@@ -151,9 +156,7 @@ def _wrongly_hidden_or_read(day: date) -> list[int]:
     rows = PlantIncident.objects.filter(automatic=True, cancelled_at__isnull=True)
     own = rows.filter(plant=OuterRef("pk"))
     plants = with_latest_regime(
-        Plant.objects.filter(eligible_update_plant(), pk__in=rows.values("plant")).select_related(
-            "pricestopsetting"
-        )
+        _with_setting(Plant.objects.filter(eligible_update_plant(), pk__in=rows.values("plant")))
     ).annotate(
         some_hidden=Exists(own.filter(read_by_learning=False)),
         some_read=Exists(own.filter(read_by_learning=True)),
@@ -162,14 +165,22 @@ def _wrongly_hidden_or_read(day: date) -> list[int]:
         plant.pk
         for plant in plants
         if vars(plant)[
-            "some_read" if _stops_stay_hidden(plant, day, _mode(plant)) else "some_hidden"
+            "some_read"
+            if _stops_stay_hidden(plant, day, chosen_mode(_setting(plant)))
+            else "some_hidden"
         ]
     ]
 
 
-def _mode(plant: Plant) -> Mode:
-    """Of a plant read together with its setting."""
-    return chosen_mode(getattr(plant, "pricestopsetting", None))
+def _with_setting(plants: QuerySet[Plant]) -> QuerySet[Plant]:
+    return plants.prefetch_related(
+        Prefetch("pricestopsetting_set", latest_price_stop_settings(), to_attr="latest_settings")
+    )
+
+
+def _setting(plant: Plant) -> PriceStopSetting | None:
+    """The latest one of a plant that was read together with it."""
+    return next(iter(vars(plant)["latest_settings"]), None)
 
 
 def _hide(plant_id: int) -> None:
@@ -229,8 +240,8 @@ def _newest_price(day: date) -> int | None:
 def _highest_call(day: date) -> Decimal:
     """The price in TL/MWh above which the system calls no plant on a day."""
     fees = Register(timezone.now()).fees(day)
-    firms = PriceStopSetting.objects.aggregate(highest=Max("own_limit"))["highest"]
-    return max([learning_cap(fees), *fees.values(), firms or Decimal(0)])
+    firms = (row.own_limit or Decimal(0) for row in latest_price_stop_settings())
+    return max([learning_cap(fees), *fees.values(), *firms])
 
 
 def plants_to_decide(day: date) -> QuerySet[Plant]:
@@ -250,22 +261,21 @@ def _facts(day: date, newest_price: int, plant_id: int | None = None) -> dict[in
     if plant_id is not None:
         plants = plants.filter(pk=plant_id)
     own = OuterRef("pk")
-    rows = with_latest_regime(plants.select_related("region", "pricestopsetting")).annotate(
+    rows = with_latest_regime(_with_setting(plants.select_related("region"))).annotate(
         capacity_id=Subquery(
             PlantCapacity.objects.filter(plant=own).order_by("-revision").values("pk")[:1]
         ),
         record_id=Subquery(
             IncidentRevision.objects.filter(incident__plant=own).order_by("-pk").values("pk")[:1]
         ),
-        switched_at=Subquery(PriceStopSetting.objects.filter(plant=own).values("changed_at")),
         holds_stop=Exists(_standing(day).filter(plant=own)),
     )
     facts = {}
     rules = revision()
     for plant in rows:
-        regime = plant_regime(plant)
+        regime, setting = plant_regime(plant), _setting(plant)
         paid = None if regime is None else paid_market_price(regime[1], day)
-        called_for = expects_stops(_mode(plant), paid)
+        called_for = expects_stops(chosen_mode(setting), paid)
         if not called_for and not vars(plant)["holds_stop"]:
             continue
         facts[plant.pk] = _Facts(
@@ -277,7 +287,7 @@ def _facts(day: date, newest_price: int, plant_id: int | None = None) -> dict[in
             vars(plant)["capacity_id"],
             regime[0] if regime else None,
             vars(plant)["record_id"],
-            vars(plant)["switched_at"],
+            setting.pk if setting else None,
             called_for=called_for,
         )
     return facts
