@@ -1,4 +1,5 @@
 import re
+from collections import Counter
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime, timedelta
@@ -6,6 +7,7 @@ from decimal import Decimal
 from itertools import count
 from threading import Barrier, BrokenBarrierError, Event, Lock, Thread
 from time import sleep
+from types import SimpleNamespace
 from typing import Any
 from uuid import uuid4
 
@@ -18,6 +20,7 @@ from dramatiq import Message
 from dramatiq.middleware import TimeLimitExceeded
 from psycopg.errors import LockNotAvailable
 
+from pyracast import outbound
 from pyracast.background.deadlines import LAST_REQUEST_START
 from pyracast.hosted_weather import capacity
 from pyracast.hosted_weather.accounting import ARMED_CLAIM_TTL
@@ -53,7 +56,7 @@ from pyracast.method_forecasts.weather_history_reservations import (
     arm_weather_calls,
 )
 from pyracast.method_forecasts.weather_lanes import WeatherLanes
-from pyracast.openmeteo import fetch
+from pyracast.openmeteo import client, fetch
 from pyracast.openmeteo.access import Road, configured_access
 from pyracast.openmeteo.client import OpenMeteoError
 from pyracast.openmeteo.public_store.child import NOT_READY, RUNS_SIDE_BY_SIDE, HeldSteps
@@ -201,6 +204,10 @@ def test_a_full_minute_is_waited_for_within_the_turn(
     load = free_road(_fixed_leads(7))
     # Four requests of history a minute.
     weather.monkeypatch.setattr(capacity, "FREE_ROAD_SHARE", Decimal("0.0085"))
+    # The time that an answer may take runs by the same clock: no part of the wait counts.
+    elapsed = SimpleNamespace(monotonic=lambda: weather.clock.seconds)
+    weather.monkeypatch.setattr(outbound, "time", elapsed)
+    weather.monkeypatch.setattr(client, "monotonic", elapsed.monotonic)
     weather.slice(load.pk)
 
     assert [at - AS_OF for at, _ in weather.requests] == [timedelta()] * 4 + [61 * SECOND] * 3
@@ -335,7 +342,7 @@ def test_a_call_asks_for_two_weeks_at_most(
     )
 
 
-def test_after_a_failure_each_day_is_asked_alone(
+def test_after_a_failure_each_day_of_its_call_is_asked_alone(
     weather: WeatherScenario, free_road: Callable[..., WeatherFeed]
 ) -> None:
     load = free_road(_following_days())
@@ -351,11 +358,12 @@ def test_after_a_failure_each_day_is_asked_alone(
     weather.clock.advance(timedelta(minutes=10))
     weather.slice(load.pk)
     load.refresh_from_db()
-    assert {
+    hours = [
         datetime.fromisoformat(last) - datetime.fromisoformat(first)
         for _, first, last in _asked_days(weather)
-    } == {timedelta(hours=23)}
-    assert (len(weather.requests), load.failures, load.entry_remaining_items) == (20, 0, 0)
+    ]
+    assert Counter(hours) == {timedelta(hours=23): 5, timedelta(hours=5 * 24 - 1): 3}
+    assert (load.failures, load.entry_remaining_items) == (0, 0)
 
 
 def _first_day_only(request: httpx.Request) -> httpx.Response:

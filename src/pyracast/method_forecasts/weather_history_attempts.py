@@ -1,6 +1,8 @@
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 
+from django.db.models import F
+
 from pyracast import provider_retry
 from pyracast.hosted_weather.answers import physical_runs, usable_run
 from pyracast.hosted_weather.models import (
@@ -8,6 +10,7 @@ from pyracast.hosted_weather.models import (
     HISTORY_NO_DATA_THRESHOLD,
     UNSENT,
     AttemptOutcome,
+    HostedRunRecheck,
     WeatherExtensionStatus,
     WeatherFeed,
     WeatherHistoryStop,
@@ -24,6 +27,7 @@ from pyracast.hosted_weather.rechecks import (
     next_history_trial_at,
 )
 from pyracast.hosted_weather.roads import HISTORY_ENDPOINT, next_open_road
+from pyracast.hosted_weather.selection import active_contracts
 from pyracast.hosted_weather.withdrawals import coverage_without
 from pyracast.openmeteo.access import Mode, Road
 
@@ -75,6 +79,19 @@ def pending_attempt(feed: WeatherFeed) -> WeatherPurchaseAttempt | None:
     return WeatherPurchaseAttempt.objects.select_related("item", "stored_run__evidence").get(
         token=feed.pending_attempt_token
     )
+
+
+def items_that_failed(feed: WeatherFeed) -> set[tuple[str, str, datetime]]:
+    """Model, kind and first hour of what the last request failed for or brought no readable
+    weather of. A refusal for too many requests says nothing about its days."""
+    rows = WeatherPurchaseAttempt.objects.filter(
+        item__in=HostedRunRecheck.objects.filter(
+            active_contracts(Mode(feed.mode), ""), **point_fields(feed)
+        ),
+        generation=F("item__next_generation") - 1,
+        outcome__in=(AttemptOutcome.MALFORMED_RESPONSE, AttemptOutcome.TRANSIENT_FAILURE),
+    )
+    return set(rows.values_list("item__model", "item__kind", "item__first_hour"))
 
 
 def stop_extension(spend: WeatherPointSpend, reason: WeatherHistoryStop, now: datetime) -> None:

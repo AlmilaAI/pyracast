@@ -329,10 +329,17 @@ def _exchange(
     if key:
         params["apikey"] = key
 
-    with _wire_key.set(key):
+    started = monotonic()
+
+    def leaves(_: httpx.Request) -> None:
+        # The hooks before this one may wait for a place, which is no part of the answer's time.
+        nonlocal started
         started = monotonic()
+
+    with _wire_key.set(key):
         status: int | None = None
         retry_after = None
+        client.event_hooks["request"].append(leaves)
         try:
             with client.stream(
                 "GET", f"https://{record.host}{record.path}", params=params
@@ -357,6 +364,8 @@ def _exchange(
             if isinstance(error, httpx.DecodingError):
                 return OpenMeteoError("invalid_provider_schema", retryable=False)
             return OpenMeteoError("provider_request_failed", retryable=True)
+        finally:
+            client.event_hooks["request"].remove(leaves)
 
     return _response_body(body, status, retry_after, key, expected)
 

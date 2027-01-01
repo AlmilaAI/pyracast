@@ -1,9 +1,12 @@
 import json
+from collections import Counter
 from collections.abc import Callable
 from datetime import date, datetime, timedelta
 from decimal import Decimal
 from io import StringIO
+from itertools import count
 from pathlib import Path
+from typing import Any
 from unittest.mock import MagicMock
 
 import httpx
@@ -20,22 +23,27 @@ from pyracast.hosted_weather.models import (
     HostedRun,
     HostedRunRecheck,
     WeatherFeed,
+    WeatherHistoryStop,
     WeatherIncident,
     WeatherPointRepairAllowance,
     WeatherPointSpend,
     WeatherService,
 )
 from pyracast.hosted_weather.plan import HistoryItem
+from pyracast.method_forecasts import weather_history_delivery as delivery
+from pyracast.method_forecasts import weather_history_spending, weather_lanes
 from pyracast.method_forecasts.background_admission import Resource
 from pyracast.method_forecasts.background_candidates import ranked_background_candidates
 from pyracast.method_forecasts.models import RetrospectiveRequest, RetrospectiveUnit
 from pyracast.method_forecasts.operator import store_facts
 from pyracast.method_forecasts.weather_feed_planning import delivery_items
 from pyracast.method_forecasts.weather_feeds import point_fields
+from pyracast.method_forecasts.weather_history_attempts import stop_extension
 from pyracast.method_forecasts.weather_history_delivery import DeliveryLease
 from pyracast.method_forecasts.weather_history_eligibility import history_site
 from pyracast.method_forecasts.weather_history_progress import weather_history_progress
 from pyracast.method_forecasts.weather_history_reservations import ReservedCall, arm_history
+from pyracast.openmeteo.series import Model
 from pyracast.plants.models import Plant, PlantMethodFacts
 from pyracast.regions.operations import request_location_change
 from tests.support.concurrency import (
@@ -2228,3 +2236,215 @@ def test_ordinary_work_ready_matches_ordinary_commitments_and_short_circuits(
     )
     assert ordinary_work_ready(AS_OF, settings) is False
     assert ordinary_commitments(None, AS_OF, settings).ready is False
+
+
+def _lacks_earlier_days(weather: WeatherScenario, days: int, *, calls: int = 0) -> WeatherFeed:
+    """A point that lacks so many earlier days of each model, with the free service alone."""
+    plant = weather.plant()
+    feed = _ready(plant, calls)
+    _facts(weather, plant, ANNUAL_FLOOR - days * DAY)
+    _verified(weather)
+    weather.reconcile()
+    WeatherService.objects.filter(mode="paid").update(in_use=False)
+    weather.monkeypatch.setattr(weather_lanes, "FREE_HISTORY_AT_ONCE", 1)
+    return feed
+
+
+def _days_asked(weather: WeatherScenario) -> list[int]:
+    """Of how many days each request asked for the weather."""
+    asked = [request.url.params for _, request in weather.requests]
+    ends = [
+        [datetime.fromisoformat(params[name]) for name in ("start_hour", "end_hour")]
+        for params in asked
+    ]
+    return [(last - first + HOUR) // DAY for first, last in ends]
+
+
+def _earlier_days(feed: WeatherFeed) -> Counter[str]:
+    rows = history_rows("WeatherExtensionDay").filter(**point_fields(feed))
+    return Counter(rows.values_list("status", flat=True))
+
+
+def test_earlier_days_share_their_calls_and_are_kept_one_by_one(
+    weather: WeatherScenario,
+) -> None:
+    feed = _lacks_earlier_days(weather, 16, calls=2000)
+    weather.slice(feed.pk)
+    assert sorted(_days_asked(weather)) == [2, 2, 2, 2, 14, 14, 14, 14]
+    spend = WeatherPointSpend.objects.get()
+    assert (spend.entry_calls, spend.extension_failures) == (2008, 0)
+    assert spend.extension_complete_at
+    assert HostedRun.objects.filter(kind="fixed_24h").count() == 4 * 16
+    assert set(_earlier_days(feed)) == {"resolved"}
+    feed.refresh_from_db()
+    assert (feed.status, feed.lease_token, feed.pending_attempt_token) == ("active", None, None)
+
+
+@pytest.mark.parametrize(
+    ("status", "asked"),
+    [(503, [5, 1, 1, 1, 1, 1, 5, 5, 5]), (429, [5, 5, 5, 5, 5])],
+    ids=["failed", "too_many"],
+)
+def test_only_the_days_of_a_failed_call_are_asked_alone_and_by_the_next_turn(
+    weather: WeatherScenario, status: int, asked: list[int]
+) -> None:
+    feed = _lacks_earlier_days(weather, 5)
+    weather.answer = lambda _: httpx.Response(status)
+    weather.slice(feed.pk)
+    spend = WeatherPointSpend.objects.get()
+    assert (spend.extension_failures, spend.entry_calls) == (1, 1)
+    assert _earlier_days(feed)["transient_failure"] >= 5
+
+    weather.answer = weather_answer
+    weather.clock.advance(timedelta(minutes=30))
+    weather.slice(feed.pk)
+    assert sorted(_days_asked(weather)) == sorted(asked)
+    spend.refresh_from_db()
+    assert (spend.extension_failures, spend.entry_calls) == (0, len(asked))
+    assert spend.extension_complete_at
+    feed.refresh_from_db()
+    assert (feed.failures, feed.next_attempt_at) == (0, None)
+
+
+def test_weather_of_a_turn_ends_the_failures_before_it(weather: WeatherScenario) -> None:
+    feed = _lacks_earlier_days(weather, 5)
+    WeatherPointSpend.objects.update(extension_failures=4)
+    weather.answer = lambda request: (
+        httpx.Response(503) if len(weather.requests) > 1 else weather_answer(request)
+    )
+    weather.slice(feed.pk)
+    assert _days_asked(weather) == [5, 5]
+    spend = WeatherPointSpend.objects.get()
+    assert (spend.extension_status, spend.extension_failures) == ("active", 1)
+
+
+def test_the_first_weather_of_a_turn_ends_the_failures_before_it(weather: WeatherScenario) -> None:
+    feed = _lacks_earlier_days(weather, 5)
+    WeatherPointSpend.objects.update(extension_failures=5)
+    start, started = weather_lanes.WeatherLanes.start, count(1)
+
+    def once(*args: Any) -> None:
+        if next(started) > 1:
+            raise RuntimeError("no thread can start")
+        start(*args)
+
+    weather.monkeypatch.setattr(weather_lanes.WeatherLanes, "start", once)
+    weather.slice(feed.pk)
+    assert _days_asked(weather) == [5]
+    assert HostedRun.objects.filter(kind="fixed_24h").count() == 5
+    spend = WeatherPointSpend.objects.get()
+    assert (spend.extension_status, spend.extension_failures) == ("active", 1)
+
+
+def test_days_that_failed_under_an_earlier_contract_share_their_call(
+    weather: WeatherScenario,
+) -> None:
+    feed = _lacks_earlier_days(weather, 5)
+    weather.answer = lambda _: httpx.Response(503)
+    weather.slice(feed.pk)
+    HostedRunRecheck.objects.filter(kind="fixed_24h").update(contract_sha256="0" * 64)
+
+    weather.answer = weather_answer
+    weather.clock.advance(timedelta(minutes=30))
+    weather.slice(feed.pk)
+    assert _days_asked(weather) == [5] * 5
+    assert WeatherPointSpend.objects.get().extension_complete_at
+
+
+def test_a_wrong_answer_for_earlier_days_is_judged_day_by_day(weather: WeatherScenario) -> None:
+    feed = _lacks_earlier_days(weather, 3)
+    bad = f"{ANNUAL_FLOOR - 2 * DAY}T12:00"
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        reply = weather_answer(request).json()
+        hourly = reply["hourly"]
+        hourly["shortwave_radiation_previous_day1"] = [
+            5000.0 if hour == bad and request.url.params["models"].startswith("gfs") else 15.0
+            for hour in hourly["time"]
+        ]
+        return httpx.Response(200, json=reply)
+
+    weather.answer = answer
+    weather.slice(feed.pk)
+    assert 1 in _days_asked(weather)
+    spend = WeatherPointSpend.objects.get()
+    assert (spend.extension_status, spend.extension_failures) == ("active", 1)
+    assert spend.entry_calls == len(weather.requests)
+    held = HostedRun.objects.filter(kind="fixed_24h", model=Model.GFS_GLOBAL)
+    assert midnight(ANNUAL_FLOOR - 2 * DAY) not in held.values_list("first_hour", flat=True)
+    assert held.count() == 2
+
+
+def test_earlier_days_stop_at_the_last_call_of_their_point(weather: WeatherScenario) -> None:
+    feed = _lacks_earlier_days(weather, 5, calls=2498)
+    weather.slice(feed.pk)
+    assert _days_asked(weather) == [5, 5]
+    spend = WeatherPointSpend.objects.get()
+    assert (spend.entry_calls, spend.extension_limit_reached) == (2500, True)
+    assert (spend.extension_complete_at, spend.extension_next_work_at) == (None, None)
+
+
+def test_ordinary_weather_that_falls_due_ends_a_turn_for_earlier_days(
+    weather: WeatherScenario,
+) -> None:
+    feed = _lacks_earlier_days(weather, 5)
+    _ready(weather.plant("Second", longitude=36))
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        # From the thread of the request, which has a connection of its own.
+        WeatherFeed.objects.exclude(pk=feed.pk).update(next_work_at=AS_OF)
+        connection.close()
+        return weather_answer(request)
+
+    weather.answer = answer
+    weather.slice(feed.pk)
+    assert _days_asked(weather) == [5]
+    spend = WeatherPointSpend.objects.get(longitude=feed.longitude)
+    assert (spend.entry_calls, spend.extension_failures) == (1, 0)
+    assert spend.extension_next_work_at
+
+
+def test_earlier_weather_that_is_stopped_meanwhile_asks_for_no_more(
+    weather: WeatherScenario,
+) -> None:
+    feed = _lacks_earlier_days(weather, 5)
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        spend = WeatherPointSpend.objects.get()
+        stop_extension(spend, WeatherHistoryStop.PROCESSING_FAILED, AS_OF)
+        spend.save()
+        connection.close()
+        return weather_answer(request)
+
+    weather.answer = answer
+    weather.slice(feed.pk)
+    assert _days_asked(weather) == [5]
+    spend = WeatherPointSpend.objects.get()
+    assert (spend.extension_status, spend.extension_next_work_at) == ("stopped", None)
+    # What was under way is kept.
+    assert HostedRun.objects.filter(kind="fixed_24h").count() == 5
+
+
+def test_weather_clears_the_count_of_empty_earlier_days(
+    weather: WeatherScenario,
+) -> None:
+    feed = _lacks_earlier_days(weather, 3)
+    WeatherPointSpend.objects.update(extension_no_data_count=19)
+    weather.slice(feed.pk)
+    assert WeatherPointSpend.objects.get().extension_no_data_count == 0
+
+
+def test_earlier_runs_that_the_store_lacks_hold_back_no_ordinary_weather(
+    weather: WeatherScenario,
+) -> None:
+    feed = _lacks_earlier_days(weather, 3)
+    for module in (delivery, weather_history_spending):
+        weather.monkeypatch.setattr(module, "open_file_items", lambda _, items, __: set(items))
+    WeatherService.objects.filter(mode="free").update(rate_limited_until=AS_OF + 3 * HOUR)
+    ordinary = WeatherFeed.objects.values("next_attempt_at", "next_work_at", "failures")
+    before = ordinary.get()
+    weather.slice(feed.pk)
+    assert not weather.requests
+    assert ordinary.get() == before
+    spend = WeatherPointSpend.objects.get()
+    assert spend.extension_next_attempt_at == AS_OF + delivery.STORE_MISS_RETRY

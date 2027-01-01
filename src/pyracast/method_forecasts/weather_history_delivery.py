@@ -69,6 +69,7 @@ from .weather_history_attempts import (
     another_history_road_open,
     fail_extension,
     failed_attempt,
+    items_that_failed,
     pending_attempt,
     reconcile_pending_feed_attempt,
     stop_extension,
@@ -113,8 +114,16 @@ UNSENT_REST = timedelta(seconds=10)
 class DeliveryLease:
     feed: WeatherFeed
     token: UUID
-    extension: bool = False
-    extension_failures: int = 0
+    # Where the turn is for earlier days: what it stood at when it was taken.
+    earlier: WeatherPointSpend | None = None
+
+    @property
+    def extension(self) -> bool:
+        return self.earlier is not None
+
+    @property
+    def failures(self) -> int:
+        return self.earlier.extension_failures if self.earlier else self.feed.failures
 
 
 def _claim_after_expiry(feed_id: int, now: Callable[[], datetime]) -> DeliveryLease | None:
@@ -206,9 +215,7 @@ def _claim(
                 "next_attempt_at",
             )
         )
-        return DeliveryLease(
-            feed, token, spend is not None, spend.extension_failures if spend else 0
-        )
+        return DeliveryLease(feed, token, spend)
 
 
 @contextmanager
@@ -325,7 +332,7 @@ def _refuse_access(lease: DeliveryLease, now: Callable[[], datetime]) -> None:
 def _finish_feed(
     lease: DeliveryLease, feed: WeatherFeed, now: Callable[[], datetime], *, answered: bool
 ) -> None:
-    if lease.extension and lease.extension_failures and answered:
+    if lease.extension and lease.failures and answered:
         WeatherPointSpend.objects.filter(**point_fields(feed)).update(extension_failures=0)
     if not lease.extension:
         refresh_progress(feed, sampled := now())
@@ -366,6 +373,7 @@ def _apply_response(
         if beside:
             feed.pending_attempt_token = beside.token
             feed.pending_attempt_recheck = beside.recheck
+            feed.pending_attempt_is_extension = lease.extension
         if feed.pending_attempt_token != attempt.token:
             return None
         trial = feed.pending_attempt_trial
@@ -449,28 +457,28 @@ def _from_open_files(
     return open_file_items(lease.feed, items, now - STORE_HISTORY_DAYS)
 
 
-def _defer_store_only(lease: DeliveryLease, now: Callable[[], datetime]) -> None:
-    with _leased_feed(lease, now) as locked:
-        if locked:
-            feed, sampled = locked
-            _complete(
-                feed, sampled, status=WeatherFeedStatus.ACTIVE, retry_at=sampled + STORE_MISS_RETRY
-            )
-
-
-def _defer_contended(lease: DeliveryLease, now: Callable[[], datetime]) -> None:
+def _defer(
+    lease: DeliveryLease, now: Callable[[], datetime], retry_at: Callable[[datetime], datetime]
+) -> None:
     with _leased_feed(lease, now) as locked:
         if locked is None:
             return
         feed, sampled = locked
-        retry_at = provider_retry.next_retry_at(sampled, 0)
         if lease.extension:
             WeatherPointSpend.objects.filter(**point_fields(feed)).update(
-                extension_next_attempt_at=retry_at
+                extension_next_attempt_at=retry_at(sampled)
             )
             _release_extension(feed)
             return
-        _complete(feed, sampled, status=WeatherFeedStatus.ACTIVE, retry_at=retry_at)
+        _complete(feed, sampled, status=WeatherFeedStatus.ACTIVE, retry_at=retry_at(sampled))
+
+
+def _defer_store_only(lease: DeliveryLease, now: Callable[[], datetime]) -> None:
+    _defer(lease, now, lambda at: at + STORE_MISS_RETRY)
+
+
+def _defer_contended(lease: DeliveryLease, now: Callable[[], datetime]) -> None:
+    _defer(lease, now, lambda at: provider_retry.next_retry_at(at, 0))
 
 
 def _read_from_store(
@@ -541,7 +549,7 @@ def _unnamed_backoff(
     if error.status_code != 429 or error.retry_after_seconds is not None:
         return None
     failure = failed_attempt(
-        lease.extension_failures if lease.extension else lease.feed.failures,
+        lease.failures,
         reset=outcome is DeliveryOutcome.NEW_VERSION_STORED,
     )
     return failure.retry_at(now(), jitter_seconds=provider_retry.draw_jitter_seconds())
@@ -656,15 +664,11 @@ def _run_slice(  # noqa: C901
 
 
 def _runs_beside(lease: DeliveryLease, access: Access) -> bool:
-    """An earlier layer's days and a trial ask one request after the other, each recorded on the
-    feed before it is sent; so does the paid road, whose places are shared by several points."""
-    feed = lease.feed
-    return (
-        access.road == Road.FREE
-        and not lease.extension
-        and feed.next_trial_at is None
-        and feed.pending_attempt_token is None
-    )
+    """A trial asks one request after the other, each recorded on the feed before it is sent; so
+    does the paid road, whose places are shared by several points."""
+    feed, earlier = lease.feed, lease.earlier
+    trial = earlier.extension_next_trial_at if earlier else feed.next_trial_at
+    return access.road == Road.FREE and trial is None and feed.pending_attempt_token is None
 
 
 # Each of these gives the point back, with a stop or a next attempt; after any other it asks on.
@@ -726,10 +730,19 @@ class _SideBySideTurn:
         }
         self._outcome = DeliveryOutcome.NEUTRAL
         self._failed: tuple[ArmedCall, WeatherPurchaseAttempt] | None = None
-        # Days that a request for several brought no weather of.
-        self._alone: set[HistoryItem] = set()
-        # Whether the feed may hold a count of answers without weather, which weather clears.
-        self._misses = lease.feed.no_data_count > 0
+        # Days that a request for several brought no weather of, in this turn or the one before.
+        failed = items_that_failed(lease.feed)
+        self._alone = {
+            item for item in items if (item.model, item.kind, item.window.start) in failed
+        }
+        # Whether a count may stand that weather clears: of answers without any, and of an
+        # extension's failures.
+        earlier = lease.earlier
+        self._misses = bool(
+            earlier.extension_no_data_count or earlier.extension_failures
+            if earlier
+            else lease.feed.no_data_count
+        )
         self._arrived: deque[Answer] = deque()
         # Requests at the wire that found no place on their road.
         self._ready: list[Departure] = []
@@ -793,12 +806,11 @@ class _SideBySideTurn:
 
     def _next_request(self) -> tuple[HistoryItem, ...]:
         """What the next call of the free service asks for: many days of a fixed lead cost no more
-        than one. After a failure or a wrong answer each is asked alone, so that one holds back no
+        than one. Those of a failure or a wrong answer are asked alone, so that one holds back no
         other."""
         waiting = self._waiting[Road.FREE]
         days = [waiting.popleft()]
-        together = days[0].run_time is None and not self._lease.feed.failures
-        if together and days[0] not in self._alone:
+        if days[0].run_time is None and days[0] not in self._alone:
             # The newest wait first, so the days before are what follows.
             for item in tuple(waiting):
                 if len(days) == DAYS_A_REQUEST:
@@ -851,6 +863,7 @@ class _SideBySideTurn:
             requests,
             now=self._now,
             road=road,
+            extension=self._lease.extension,
             within_actor_time=within,
         )
         self._busy |= armed.busy
@@ -991,8 +1004,7 @@ def _work(
     mode = Mode(lease.feed.mode)
     items = _items(lease, now)
     first = open_road(mode, HISTORY_ENDPOINT, now)
-    failures = lease.extension_failures if lease.extension else lease.feed.failures
-    if failures % 2 and (other := next_open_road(mode, first, HISTORY_ENDPOINT, now)):
+    if lease.failures % 2 and (other := next_open_road(mode, first, HISTORY_ENDPOINT, now)):
         other_allowance = background_allowance(now, road=other)
         if other_allowance.endpoints and (eligible := other_allowance.eligible(lease.feed, items)):
             return other, other_allowance, eligible
