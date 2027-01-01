@@ -113,14 +113,6 @@ export function Guide({ account, act, hosts }: Task & { hosts: string[] }) {
             title: t("paste"),
             help: t("password"),
             fields: <Credentials account={account} />,
-            aside: (
-                <>
-                    <strong>{t("username")}</strong>
-                    <code>{account.username}</code>
-                    <strong>{t("code")}</strong>
-                    <code>••••••••••••</code>
-                </>
-            ),
         },
         {
             title: t("scope"),
@@ -192,9 +184,11 @@ export function Guide({ account, act, hosts }: Task & { hosts: string[] }) {
                     <p>{stages.help}</p>
                     {stages.fields}
                 </div>
-                <div className="link-example" aria-hidden={step !== 1}>
-                    {stages.aside}
-                </div>
+                {stages.aside && (
+                    <div className="link-example" aria-hidden={step !== 1}>
+                        {stages.aside}
+                    </div>
+                )}
             </div>
             <div className="link-actions">
                 {step > 1 && (
@@ -346,34 +340,110 @@ export function Repair({ account, act, hosts }: Task & { hosts: string[] }) {
     );
 }
 
+type Station = Account["stations"][number];
+
+function initialMatches(account: Account, eligible: Set<number>) {
+    const existing = new Map(account.plants.map((p) => [p.code, p.plant]));
+    const proposed = Map.groupBy(
+        account.stations,
+        (s) => existing.get(s.code) ?? s.proposal,
+    );
+    const matches = new Map<string, number>();
+    for (const [id, sites] of proposed) {
+        if (id === null || !eligible.has(id)) continue;
+        for (const site of sites) {
+            if (sites.length === 1 || existing.has(site.code))
+                matches.set(site.code, id);
+        }
+    }
+    return matches;
+}
+
+function PlantPairs({
+    sites,
+    plants,
+    choice,
+    onChange,
+}: Pick<Dashboard, "plants"> & {
+    sites: Station[];
+    choice: (site: Station) => number;
+    onChange: (code: string, id: number) => void;
+}) {
+    const format = useFormat();
+    const t = useTranslations("Connections");
+    const options = plants.map((p) => (
+        <option key={p.id} value={p.id} disabled={p.restricted}>
+            {p.name} · {format.plantSize(p.capacity_kwp / 1000)}
+        </option>
+    ));
+    return (
+        <>
+            <div className="link-columns" aria-hidden="true">
+                <span>FusionSolar</span>
+                <span>Pyracast</span>
+            </div>
+            {sites.map((site) => (
+                <label className="link-pair" key={site.code}>
+                    <span>
+                        <span className="link-source">FusionSolar</span>
+                        {site.name}
+                        {site.capacity_kwp !== null && (
+                            <span className="fine">
+                                {" "}
+                                · {format.plantSize(site.capacity_kwp / 1000)}
+                            </span>
+                        )}
+                    </span>
+                    <span className="link-source">Pyracast</span>
+                    <select
+                        value={choice(site)}
+                        aria-label={`FusionSolar ${site.name} → Pyracast`}
+                        onChange={(e) =>
+                            onChange(site.code, Number(e.target.value))
+                        }
+                    >
+                        <option value={0}>{t("skip")}</option>
+                        {options}
+                    </select>
+                </label>
+            ))}
+        </>
+    );
+}
+
 export function Choose({
     account,
     act,
     plants,
 }: Task & Pick<Dashboard, "plants">) {
     const t = useTranslations("Connections");
-    const format = useFormat();
     const eligible = new Set(
         plants.filter((p) => !p.restricted).map((p) => p.id),
     );
-    const [choices, setChoices] = useState<Record<string, number>>(() =>
-        Object.fromEntries(
-            account.stations.map((s) => [
-                s.code,
-                account.plants.find(
-                    (p) => p.code === s.code && eligible.has(p.plant),
-                )?.plant ??
-                    s.proposal ??
-                    0,
-            ]),
-        ),
-    );
-    const selected = Object.entries(choices).filter(([, id]) =>
-        eligible.has(id),
+    const matches = initialMatches(account, eligible);
+    const [edits, setEdits] = useState(new Map<string, number>());
+    const [expanded, setExpanded] = useState(false);
+    const choice = (s: Station) => {
+        const id = edits.get(s.code) ?? matches.get(s.code) ?? 0;
+        return eligible.has(id) ? id : 0;
+    };
+    const selected = account.stations.flatMap((s) => {
+        const plant = choice(s);
+        return plant ? [{ code: s.code, plant }] : [];
+    });
+    const manual = account.stations.filter((s) => !matches.has(s.code));
+    const matched = account.stations.filter((s) => matches.has(s.code));
+    const skipped = matched.filter((s) => !choice(s)).length;
+    const pairs = (sites: Station[]) => (
+        <PlantPairs
+            sites={sites}
+            plants={plants}
+            choice={choice}
+            onChange={(code, id) => setEdits(new Map(edits).set(code, id))}
+        />
     );
     return (
         <section className="panel">
-            <h2>{t("choose")}</h2>
             {account.plants
                 .filter((p) => p.missing)
                 .map((p) => (
@@ -381,88 +451,57 @@ export function Choose({
                         {p.name} · {t("missing")}
                     </Notice>
                 ))}
-            {account.plants.length > 0 && (
-                <button
-                    className="button secondary"
-                    onClick={() => act({ action: "cancel" })}
-                >
-                    {t("cancel")}
-                </button>
-            )}
-            {!account.stations.length ? (
+            {!account.stations.length && <p>{t("none")}</p>}
+            {manual.length > 0 && (
                 <>
-                    <p>{t("none")}</p>
+                    <h2>{t("manualMatch", { count: manual.length })}</h2>
+                    {plants.some((p) => p.restricted) && (
+                        <Notice>{t("restricted")}</Notice>
+                    )}
+                    {pairs(manual)}
+                </>
+            )}
+            {matched.length > 0 && (
+                <details
+                    className="link-matches"
+                    onToggle={(e) => setExpanded(e.currentTarget.open)}
+                >
+                    <summary>
+                        {t("matched", { count: matched.length - skipped })}
+                        {skipped > 0 &&
+                            " · " + t("skipped", { count: skipped })}
+                    </summary>
+                    {expanded && pairs(matched)}
+                </details>
+            )}
+            <div className="link-actions link-confirm">
+                {account.plants.length > 0 && (
+                    <button
+                        className="button secondary"
+                        onClick={() => act({ action: "cancel" })}
+                    >
+                        {t("cancel")}
+                    </button>
+                )}
+                {account.stations.length ? (
+                    <button
+                        className="button"
+                        disabled={!selected.length}
+                        onClick={() =>
+                            act({ action: "choose", choices: selected })
+                        }
+                    >
+                        {t("confirm", { count: selected.length })}
+                    </button>
+                ) : (
                     <button
                         className="button"
                         onClick={() => act({ action: "check" })}
                     >
                         {t("refresh")}
                     </button>
-                </>
-            ) : (
-                <>
-                    <p>{t("verify")}</p>
-                    {plants.some((p) => p.restricted) && (
-                        <Notice>{t("restricted")}</Notice>
-                    )}
-                    {account.stations.map((site) => (
-                        <label className="link-pair" key={site.code}>
-                            <span>
-                                {site.name}
-                                {site.capacity_kwp !== null && (
-                                    <span className="fine">
-                                        {" "}
-                                        ·{" "}
-                                        {format.plantSize(
-                                            site.capacity_kwp / 1000,
-                                        )}
-                                    </span>
-                                )}
-                            </span>
-                            <select
-                                value={choices[site.code]}
-                                onChange={(e) =>
-                                    setChoices({
-                                        ...choices,
-                                        [site.code]: Number(e.target.value),
-                                    })
-                                }
-                            >
-                                <option value={0}>{t("skip")}</option>
-                                {plants.map((p) => (
-                                    <option
-                                        key={p.id}
-                                        value={p.id}
-                                        disabled={p.restricted}
-                                    >
-                                        {p.name} ·{" "}
-                                        {format.plantSize(
-                                            p.capacity_kwp / 1000,
-                                        )}
-                                    </option>
-                                ))}
-                            </select>
-                        </label>
-                    ))}
-                    <div className="link-actions">
-                        <button
-                            className="button"
-                            disabled={!selected.length}
-                            onClick={() =>
-                                act({
-                                    action: "choose",
-                                    choices: selected.map(([code, plant]) => ({
-                                        code,
-                                        plant,
-                                    })),
-                                })
-                            }
-                        >
-                            {t("confirm", { count: selected.length })}
-                        </button>
-                    </div>
-                </>
-            )}
+                )}
+            </div>
         </section>
     );
 }

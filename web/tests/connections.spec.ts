@@ -38,6 +38,7 @@ async function setup(
     page: Page,
     rows: object[],
     role: "admin" | "viewer" = "admin",
+    plants?: object[],
 ) {
     const user = await mockApi(page);
     user.current = accountWith({ language_preference: "tr" });
@@ -58,7 +59,7 @@ async function setup(
             json: {
                 accounts: rows,
                 hosts: [account.host, "other.example"],
-                plants: [
+                plants: plants ?? [
                     {
                         id: 1,
                         name: "NE=1",
@@ -210,10 +211,15 @@ test("a guided connection saves each step and requires explicit consent", async 
     await expect(page.locator(".link-guide h2")).toBeFocused();
     await page.locator("select[name=host]").selectOption("other.example");
     const next = button(page, "Sonraki adım");
-    await next.click();
+    await next.press("Enter");
     await expect(
         page.getByRole("heading", { name: /sistem kodunu/ }),
     ).toBeFocused();
+    await expect(page.locator(".link-guide h2")).toHaveCSS(
+        "outline-style",
+        "none",
+    );
+    await expect(page.locator(".link-guide code")).toHaveCount(2);
     await button(page, "Kopyala").first().click();
     await expect(button(page, "Kopyalandı")).toBeVisible();
     await button(page, "Kopyala").click();
@@ -230,7 +236,11 @@ test("a guided connection saves each step and requires explicit consent", async 
         page.getByText(/FusionSolar girişi kabul etmedi/),
     ).toBeVisible();
     await button(page, "Tekrar dene").click();
-    await expect(page.locator(".link-pair").first()).toContainText("2,01 MWp");
+    await expect(
+        page.getByRole("combobox", { name: /FusionSolar B/ }),
+    ).toBeVisible();
+    await page.getByText("1 santral eşleşti", { exact: true }).click();
+    await expect(page.locator(".link-pair").last()).toContainText("2,01 MWp");
     await expect(
         page.locator(".link-pair option[value='2']").first(),
     ).toBeDisabled();
@@ -276,7 +286,9 @@ test("a missing plant remains visible through cancellation and can be unlinked",
     await expect(
         page.getByText(/NE=1 · FusionSolar listesinde yok/),
     ).toBeVisible();
-    await expect(page.locator(".link-pair")).toHaveCount(1);
+    await expect(
+        page.getByText("1 santral eşleşti", { exact: true }),
+    ).toBeVisible();
     await button(page, "Vazgeç").click();
     await button(page, "Bu santralin bağlantısını kaldır").click();
     await expect(page).toHaveURL(new RegExp(path + "$"));
@@ -382,23 +394,31 @@ test("retry a failed read without resetting a match when a later poll fails", as
     page,
 }) => {
     await setup(page, [{ ...account, phase: "choose", stations: [station] }]);
-    let reads = 0;
+    let unavailable = true;
     await page.route(api, (route) =>
-        ++reads % 2
+        unavailable
             ? route.fulfill({ status: 400, json: {} })
             : route.fallback(),
     );
     await page.clock.install({ time: new Date("2027-01-05T11:00:00Z") });
     await page.goto(detail);
-    await button(page, "Tekrar dene").click();
+    const retry = button(page, "Tekrar dene");
+    await expect(retry).toBeVisible();
+    unavailable = false;
+    await retry.click();
+    await page.getByText("1 santral eşleşti", { exact: true }).click();
     const select = page.locator(".link-pair select");
     await expect(select).toHaveValue("1");
     await select.selectOption("0");
+    unavailable = true;
     await page.clock.fastForward(31000);
-    await button(page, "Tekrar dene").click();
+    await expect(retry).toBeVisible();
+    unavailable = false;
+    const refresh = page.waitForResponse(api);
+    await retry.click();
+    expect((await refresh).ok()).toBe(true);
     await expect(page.getByText("Bilgiler alınamadı.")).toHaveCount(0);
     await expect(select).toHaveValue("0");
-    await expect.poll(() => reads).toBe(4);
 });
 
 const silent = { ...plant.link, state: "silent", last: "2027-01-04T07:10:00Z" };
@@ -565,24 +585,23 @@ for (const status of [200, 400]) {
             ]);
             const poll = Promise.withResolvers<void>();
             const write = Promise.withResolvers<void>();
-            let reads = 0;
-            await page.route(api, async (route) => {
-                if (route.request().method() === "POST") {
-                    await write.promise;
-                    return route.fulfill({ status: 400, json: {} });
-                }
-                if (++reads === 1) return route.fallback();
-                await poll.promise;
-                return route.fulfill({ status, json: { accounts: [account] } });
-            });
             await page.clock.install({
                 time: new Date("2027-01-05T11:00:00Z"),
             });
             await page.goto(detail);
             const save = button(page, "Seçimi onayla (1)");
             await expect(save).toBeEnabled();
+            await page.route(api, async (route) => {
+                if (route.request().method() === "POST") {
+                    await write.promise;
+                    return route.fulfill({ status: 400, json: {} });
+                }
+                await poll.promise;
+                return route.fulfill({ status, json: { accounts: [account] } });
+            });
+            const polling = page.waitForRequest(api);
             await page.clock.fastForward(31000);
-            await expect.poll(() => reads).toBe(2);
+            await polling;
             await save.click();
             await expect(save).toBeDisabled();
             const response = page.waitForResponse(api);
@@ -606,4 +625,129 @@ test("absence of the link field hides the entire card", async ({ page }) => {
     await expect(
         page.getByRole("link", { name: "Veri bağlantısı kur" }),
     ).toHaveCount(0);
+});
+
+const fleet = Array.from({ length: 50 }, (_, i) => ({
+    id: i + 1,
+    name: "NE=" + (i + 1),
+    capacity_kwp: 1200,
+    restricted: false,
+}));
+const stations = fleet.map((p) => ({
+    code: p.name,
+    name: p.name,
+    capacity_kwp: p.capacity_kwp,
+    proposal: p.id,
+}));
+
+test("fifty matches take one confirmation and remain editable", async ({
+    page,
+}) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await setup(
+        page,
+        [{ ...draft, phase: "choose", stations }],
+        "admin",
+        fleet,
+    );
+    await page.goto(detail);
+    const summary = page.getByText("50 santral eşleşti", { exact: true });
+    await expect(summary).toBeVisible();
+    await expect(button(page, "Seçimi onayla (50)")).toBeInViewport();
+    await expect(page.locator(".link-task").getByRole("combobox")).toHaveCount(
+        0,
+    );
+    await summary.click();
+    const first = page.locator(".link-pair").first();
+    await expect(first.getByText("FusionSolar", { exact: true })).toBeVisible();
+    await expect(first.getByText("Pyracast", { exact: true })).toBeVisible();
+    await first.getByRole("combobox").selectOption("0");
+    const confirm = button(page, "Seçimi onayla (49)");
+    await expect(confirm).toBeInViewport();
+    await page
+        .locator("summary")
+        .filter({ hasText: /eşleşti/ })
+        .click();
+    const payload = page.waitForRequest(
+        (r) => r.method() === "POST" && r.url().endsWith("/links/"),
+    );
+    await confirm.click();
+    expect((await payload).postDataJSON()).toMatchObject({
+        choices: stations
+            .slice(1)
+            .map((s) => ({ code: s.code, plant: s.proposal })),
+    });
+});
+
+test("uncertain pairs lead, existing consent and missing plants stay visible", async ({
+    page,
+}) => {
+    await page.setViewportSize({ width: 1280, height: 900 });
+    await setup(
+        page,
+        [
+            {
+                ...account,
+                phase: "choose",
+                plants: [
+                    plant,
+                    {
+                        ...plant,
+                        plant: 51,
+                        code: "NE=51",
+                        name: "NE=51",
+                        missing: true,
+                    },
+                ],
+                stations: stations.map((s) =>
+                    s.proposal === 1 || s.proposal > 48
+                        ? { ...s, proposal: null }
+                        : s,
+                ),
+            },
+        ],
+        "admin",
+        fleet,
+    );
+    await page.goto(detail);
+    await expect(
+        page.getByText(/NE=51 · FusionSolar listesinde yok/),
+    ).toBeVisible();
+    await expect(
+        page.getByText("48 santral eşleşti", { exact: true }),
+    ).toBeVisible();
+    const selects = page.locator(".link-task").getByRole("combobox");
+    await expect(selects).toHaveCount(2);
+    await expect(selects.first()).toHaveAccessibleName(/NE=49/);
+    await expect(selects.last()).toHaveAccessibleName(/NE=50/);
+    await expect(
+        page.locator(".link-columns").getByText("FusionSolar", { exact: true }),
+    ).toBeVisible();
+    await expect(
+        page.locator(".link-columns").getByText("Pyracast", { exact: true }),
+    ).toBeVisible();
+    await selects.first().selectOption("49");
+    await expect(selects.first()).toHaveValue("49");
+    await expect(
+        page.locator(".link-actions").getByText("Vazgeç"),
+    ).toBeVisible();
+    await expect(button(page, "Seçimi onayla (49)")).toBeInViewport();
+});
+
+test("two stations proposed for a single plant need a decision", async ({
+    page,
+}) => {
+    await setup(page, [
+        {
+            ...draft,
+            phase: "choose",
+            stations: [station, { ...station, code: "other" }],
+        },
+    ]);
+    await page.goto(detail);
+    const pairs = page.locator(".link-task").getByRole("combobox");
+    await expect(pairs).toHaveCount(2);
+    await expect(pairs.first()).toHaveValue("0");
+    await expect(pairs.last()).toHaveValue("0");
+    await expect(button(page, "Seçimi onayla (0)")).toBeDisabled();
 });
