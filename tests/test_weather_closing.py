@@ -32,6 +32,7 @@ from pyracast.weather_centres.runs import (
     Run,
     Source,
     bid_run,
+    cloud_run,
     ensemble_run,
     evening_run,
     last_look,
@@ -358,3 +359,30 @@ def test_an_archived_run_counts_from_its_usual_arrival_and_says_so() -> None:
         "published_at": dawn.published_at.isoformat(),
         "written_at": written_at,
     }
+
+
+def test_layers_dated_by_our_own_later_reading_count_from_their_usual_arrival() -> None:
+    """Cut for the past, they carry the time at which we read them and no publication."""
+    (clouds,) = keep(SITE, cloud_run(TODAY))
+    again = SALE + 200 * DAY
+
+    def dated(published_at: datetime) -> SourceReading:
+        CentreRun.objects.filter(pk=clouds.pk).update(published_at=published_at, read_at=again)
+        return _read(Source.CLOUD_LAYERS, known_at=again)
+
+    # Hours late is late; no source publishes days late.
+    assert dated(SALE).runs == []
+
+    reading = dated(again)
+    assert _starts(reading) == [clouds.starts_at]
+    assert TODAY in reading.by_day
+    # The point is known by now, and the row is chosen again before it is unpacked.
+    warm = _read(Source.CLOUD_LAYERS, known_at=again)
+    CentreRun.objects.filter(pk=clouds.pk).update(seconds=1)
+    assert TODAY in warm.by_day
+
+    target = pins_of([reading], TODAY, with_publication=True)["target"]
+    assert isinstance(target, dict)
+    pin = target["cloud_layers"]
+    assert clouds.starts_at < datetime.fromisoformat(pin["published_at"]) < SALE
+    assert pin["written_at"] == again.isoformat()
