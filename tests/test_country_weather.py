@@ -32,7 +32,12 @@ from pyracast.openmeteo.public_store.objects import STORE_ADDRESS
 from pyracast.openmeteo.series import HourWindow, Model, Point
 from pyracast.orchestration.kinds import COUNTRY_RUN
 from pyracast.weather_centres import country, country_runs
-from pyracast.weather_centres.archive import missing_archived_runs
+from pyracast.weather_centres.archive import (
+    archived_runs,
+    held_boxes,
+    past_runs,
+    rest_of_the_archive,
+)
 from pyracast.weather_centres.country_runs import (
     COPY_AFTER,
     FIRST_RETRY,
@@ -51,7 +56,14 @@ from pyracast.weather_centres.reading.child import MOST_SECONDS, ReadRun
 from pyracast.weather_centres.reading.light import RefusedLightError
 from pyracast.weather_centres.reading.order import answered
 from pyracast.weather_centres.reading.weathernext_files import BOX_SHAPE
-from pyracast.weather_centres.runs import FIRST_ARCHIVED_DAY, Road, Run, Source, weathernext_runs
+from pyracast.weather_centres.runs import (
+    FIRST_ARCHIVED_DAY,
+    Road,
+    Run,
+    Source,
+    bid_run,
+    weathernext_runs,
+)
 from pyracast.weather_centres.values import digest, packed
 from tests.support.api import verified_admin
 from tests.support.country_weather import (
@@ -68,6 +80,7 @@ from tests.support.ecmwf_files import (
     temperature,
     wind,
 )
+from tests.support.past_start import moved_to
 from tests.support.retrospective import past_day_unit, retrospective_plant
 
 JUNE = datetime(2026, 6, 20, 18, tzinfo=UTC)
@@ -81,6 +94,11 @@ PLACE = Point(38.81, 29.94)
 
 _dispatch = country_runs._dispatch
 _deliver = partial(deliver_country_run, pause=lambda *_: timedelta())
+
+
+def missing_archived_runs(now: datetime) -> list[Run]:
+    held = held_boxes()
+    return [run for run in archived_runs(now) if run.starts_at not in held]
 
 
 def _read(files: EcmwfFiles, monkeypatch: pytest.MonkeyPatch, road: Road = Road.GOOGLE) -> Any:
@@ -253,6 +271,7 @@ def _sent(now: datetime = NOW, pause: timedelta | None = timedelta()) -> list[Ru
     return sent
 
 
+@pytest.mark.django_db
 def test_only_runs_that_the_store_will_soon_have_lost_are_wanted() -> None:
     wanted = wanted_runs(NOW)
     last = (NOW - COPY_AFTER).replace(hour=0)
@@ -267,7 +286,12 @@ def test_only_runs_that_the_store_will_soon_have_lost_are_wanted() -> None:
     # The provider's archive of named runs begins on 2 April.
     assert wanted[-1] == Run(Source.AIFS, datetime(2026, 4, 2, tzinfo=UTC))
     assert len(wanted) == len(set(wanted)) == 4 * ((last - wanted[-1].starts_at).days + 1)
+    # Later the first past day decides, and a year where that is shorter.
     later = datetime(2027, 12, 23, 12, tzinfo=UTC)
+    assert wanted_runs(later)[-1] == wanted[-1]
+    moved_to(date(2026, 11, 1))
+    assert wanted_runs(later)[-1].starts_at == datetime(2026, 8, 29, tzinfo=UTC)
+    moved_to(date(2027, 11, 1))
     assert wanted_runs(later)[-1].starts_at == datetime(2026, 12, 21, tzinfo=UTC)
 
 
@@ -332,7 +356,7 @@ def test_the_second_road_is_asked_and_a_run_that_none_has_waits_longer_each_time
     assert centre.asked == [(first, Road.GOOGLE), (first, Road.AWS)] * 2
     assert "country_run_not_read source=IFS" in pyracast_logs.text
 
-    _hold(*missing_archived_runs(now))
+    _hold(*missing_archived_runs(now), *rest_of_the_archive(now))
     CountryRun.objects.filter(source=first.source).update(failures=30)
     at(now)
     assert _sent(now) == [first]
@@ -498,7 +522,8 @@ def _reads_next(at: Callable[[datetime], None], now: datetime) -> Run:
 def test_a_source_whose_older_runs_fail_for_days_alarms_until_one_is_kept(
     centre: Centre, at: Callable[[datetime], None], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(country_runs, "archived_runs", lambda _now: [])
+    for of_the_archive in ("archived_runs", "rest_of_the_archive"):
+        monkeypatch.setattr(country_runs, of_the_archive, lambda _now: [])
     refused = OpenMeteoError("provider_request_failed", retryable=True)
     centre.answers = dict.fromkeys(Road, refused)
     assert {_reads_next(at, NOW).source for _ in range(2)} == {Source.IFS, Source.AIFS}
@@ -592,13 +617,84 @@ def test_the_last_run_that_the_archive_lacks_alarms_as_long_as_it_is_wanted(
         _reads_next(at, now)
     assert CountryRun.objects.get(starts_at=last.starts_at).failures == 0
     assert alarm_count(OLDER_WEATHER_UNREAD, now + 3 * DAY) == 1
-    # A year of history reaches its day until 3 April 2027.
+    # The learning for the first past day reads it, whatever the year.
+    assert alarm_count(OLDER_WEATHER_UNREAD, datetime(2028, 4, 4, 12, tzinfo=UTC)) == 1
+    # For a later one a year of history reaches its day until 3 April 2027.
+    moved_to(date(2026, 8, 1))
     assert alarm_count(OLDER_WEATHER_UNREAD, datetime(2027, 4, 3, 12, tzinfo=UTC)) == 1
     assert alarm_count(OLDER_WEATHER_UNREAD, datetime(2027, 4, 4, 12, tzinfo=UTC)) == 0
     # Another worker kept it while the message was on its way.
     _hold(last)
     _deliver(last.job)
     assert alarm_count(OLDER_WEATHER_UNREAD, now + 3 * DAY) == 0
+
+
+def test_the_rest_of_the_archive_is_what_the_first_past_days_need_beside_it() -> None:
+    rest = rest_of_the_archive(datetime(2027, 1, 1, 12, tzinfo=UTC))
+    # The 00 UTC runs until the first live one, for the day after them.
+    midnight = {run.starts_at.date() for run in rest if run.starts_at.hour == 0}
+    assert (min(midnight), max(midnight), len(midnight)) == (
+        date(2026, 1, 1),
+        date(2026, 12, 25),
+        359,
+    )
+    # The runs of 18 UTC before those that are kept already.
+    evening = {run.starts_at for run in rest if run.starts_at.hour == 18}
+    assert (min(evening), len(evening)) == (datetime(2026, 1, 1, 18, tzinfo=UTC), 91)
+    assert max(evening) == weathernext_runs(FIRST_ARCHIVED_DAY)[0].starts_at - DAY
+    assert len(rest) == 450
+    assert rest == sorted(rest, reverse=True)
+    # A run whose day has not come is a live one.
+    assert rest_of_the_archive(NOW)[0] == bid_run(NOW.date())
+
+
+@pytest.mark.django_db
+def test_the_rest_opens_without_the_runs_that_history_no_longer_reaches(
+    settings: LazySettings,
+) -> None:
+    settings.PYRACAST_WEATHERNEXT_PAST = "all"
+    now = datetime(2027, 9, 1, 12, tzinfo=UTC)
+    moved_to(date(2027, 8, 1))
+    reached = {run for run in rest_of_the_archive(now) if run.day >= date(2026, 9, 2)}
+    boxes = {run.starts_at for run in reached}
+    assert past_runs(now, boxes=boxes).others == reached
+    boxes.remove(min(boxes))
+    assert past_runs(now, boxes=boxes).others == set()
+
+
+@pytest.mark.django_db(transaction=True)
+def test_the_rest_of_the_archive_is_read_after_it_and_before_the_centres_runs(
+    centre: Centre, at: Callable[[datetime], None]
+) -> None:
+    *held, last = missing_archived_runs(NOW)
+    _hold(*held)
+    now = NOW + HOUR
+    at(now)
+    assert _sent(now) == [last]
+    _deliver(last.job)
+    rest = rest_of_the_archive(now)
+    assert _sent(now) == [rest[0]]
+    _deliver(rest[0].job)
+    assert WeatherNextBox.objects.filter(starts_at=rest[0].starts_at).exists()
+    _hold(*rest[1:])
+    assert _sent(now) == [wanted_runs(now)[0]]
+
+
+@pytest.mark.django_db(transaction=True)
+def test_a_run_that_the_rest_of_the_archive_lacks_alarms(
+    centre: Centre, at: Callable[[datetime], None]
+) -> None:
+    now = datetime(2026, 12, 27, 13, tzinfo=UTC)
+    _hold(*missing_archived_runs(now))
+    lacking, *others = rest_of_the_archive(now)
+    _hold(*others)
+    centre.answers = {Road.GOOGLE: OpenMeteoError("provider_unavailable", retryable=True)}
+    assert _reads_next(at, now) == lacking
+    later = now + 3 * DAY
+    assert alarm_count(OLDER_WEATHER_UNREAD, later) == 1
+    centre.answers = {}
+    assert _reads_next(at, later) == lacking
+    assert alarm_count(OLDER_WEATHER_UNREAD, later) == 0
 
 
 @pytest.mark.django_db
@@ -610,8 +706,11 @@ def test_an_archived_run_that_is_held_is_neither_asked_for_nor_replaced(
     assert len(runs) == (date(2026, 8, 28) - FIRST_ARCHIVED_DAY).days + 1
     _hold(*runs[1:])
     assert missing_archived_runs(NOW) == runs[:1]
-    # The past of a point goes back a year.
-    assert missing_archived_runs(datetime(2027, 8, 28, tzinfo=UTC)) == []
+    # The past of a point goes back a year, and as far as the first past day needs.
+    later = datetime(2027, 8, 28, tzinfo=UTC)
+    assert missing_archived_runs(later) == runs[:1]
+    moved_to(date(2027, 8, 1))
+    assert missing_archived_runs(later) == []
 
     CountryRun.objects.create(
         source=Source.WEATHERNEXT, starts_at=runs[0].starts_at, next_ask_at=NOW
@@ -751,7 +850,7 @@ def test_the_dispatchers_question_stays_the_same_as_the_copy_grows(
     centre: Centre, django_assert_num_queries: DjangoAssertNumQueries
 ) -> None:
     keep_the_whole_copy(NOW)
-    _hold(*missing_archived_runs(NOW))
+    _hold(*missing_archived_runs(NOW), *rest_of_the_archive(NOW))
     # The archive rests at the first of these hours and not at the second.
     for now in (NOW, NOW + HOUR):
         with django_assert_num_queries(1):
@@ -927,11 +1026,11 @@ def test_settings_say_how_much_of_the_copy_is_there(
     )
     page = client.get("/admin/settings/").content.decode()
     assert f"2 of {len(wanted)} runs kept" in page
-    archive = missing_archived_runs(NOW)
-    assert f"0 of {len(archive)} runs kept" in page
-    _hold(*archive[:3])
+    archive, rest = missing_archived_runs(NOW), rest_of_the_archive(NOW)
+    assert f"0 of {len(archive) + len(rest)} runs kept" in page
+    _hold(*archive[:3], rest[0])
     page = client.get("/admin/settings/").content.decode()
-    assert f"3 of {len(archive)} runs kept" in page
+    assert f"4 of {len(archive) + len(rest)} runs kept" in page
     assert "Past days:" not in page
     settings.PYRACAST_WEATHERNEXT_PAST = "read"
     page = client.get("/admin/settings/").content.decode()

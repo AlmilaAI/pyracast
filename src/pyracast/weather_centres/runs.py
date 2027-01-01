@@ -21,6 +21,10 @@ WEATHERNEXT_TAKES = timedelta(hours=8)
 FIRST_WEATHERNEXT_DAY = date(2026, 8, 29)
 # The archived runs are kept from the first past day that has a forecast (`country_runs.py`).
 FIRST_ARCHIVED_DAY = date(2026, 4, 4)
+# The files of 2026 begin with this run; those of the years before are laid out otherwise.
+FIRST_WEATHERNEXT_FILE = datetime(2026, 1, 1, tzinfo=UTC)
+# The first day whose run of 00 UTC, the last before the bid, was read live.
+FIRST_BID_DAY = date(2026, 12, 27)
 # A run is in time for a day when it lay at the source at the last look of the morning before.
 LAST_LOOK_UTC = time(5, 50)
 LAST_LOOK_BEFORE_DAY = DAY - timedelta(hours=LAST_LOOK_UTC.hour, minutes=LAST_LOOK_UTC.minute)

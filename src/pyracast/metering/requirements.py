@@ -400,13 +400,13 @@ def _resume_publication_checks(feed: MeterCollection, now: datetime, end: dateti
     )
 
 
-def reopen_collection(feed: MeterCollection, now: datetime) -> None:
+def reopen_collection(feed: MeterCollection, now: datetime, *, first: date | None = None) -> None:
     feed.status = CollectionState.ACTIVE
     feed.stopped_at = None
     feed.stopped_reason = ""
     feed.state_version += 1
     feed.save()
-    seed_collection(feed, now, reopen=True)
+    seed_collection(feed, now, first=first, reopen=True)
 
 
 def _latest_withdrawals(

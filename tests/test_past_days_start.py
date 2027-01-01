@@ -2,7 +2,7 @@
 
 from datetime import UTC, date, datetime, time, timedelta
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 
 import pytest
 from django.conf import LazySettings
@@ -17,11 +17,15 @@ from pyracast.errors import ForbiddenError
 from pyracast.hosted_weather.models import WeatherExtensionSpan, WeatherPointSpend
 from pyracast.hosted_weather.plan import SINGLE_RUNS_FROM
 from pyracast.incidents.operations import finish_incident
-from pyracast.metering import scheduler
-from pyracast.metering.collection_models import MeterRequirement, MeterSubscription
+from pyracast.metering import scheduler, subscriptions
+from pyracast.metering.collection_models import (
+    MeterCollection,
+    MeterRequirement,
+    MeterSubscription,
+)
 from pyracast.metering.models import EpiasCollectionJob
 from pyracast.metering.official_schedule_policy import first_plan_day
-from pyracast.metering.requirements import planned_nights
+from pyracast.metering.requirements import planned_nights, seed_collection
 from pyracast.metering.scheduler import enqueue_due_epias_jobs, follow_the_first_past_day
 from pyracast.metering.subscriptions import read_from
 from pyracast.method_forecasts import operator, retrospective_runtime
@@ -462,6 +466,25 @@ def test_a_setting_moved_during_the_sweep_leaves_no_month_out(
         read_from(first, feed_id, now)
 
     monkeypatch.setattr(scheduler, "read_from", moved_meanwhile)
+    follow_the_first_past_day(site.now)
+    settled = EpiasCollectionJob.objects.filter(source_kind="settlement_injection")
+    assert settled.filter(target_date=date(2025, 11, 1)).exists()
+
+
+def test_a_setting_moved_while_a_plant_connects_leaves_no_month_out(
+    site: Morning, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(past_start, "FIRST_DAY_WITH_WEATHER", JANUARY)
+    moved_to(date(2026, 10, 1))
+
+    def moved_meanwhile(feed: MeterCollection, now: datetime, **asked: Any) -> None:
+        seed_collection(feed, now, **asked)
+        if feed.source_kind == "settlement_injection":
+            moved_to(JANUARY)
+
+    with monkeypatch.context() as connecting:
+        connecting.setattr(subscriptions, "seed_collection", moved_meanwhile)
+        connect(site.plant, site.system.admin, Meter(settlement=77))
     follow_the_first_past_day(site.now)
     settled = EpiasCollectionJob.objects.filter(source_kind="settlement_injection")
     assert settled.filter(target_date=date(2025, 11, 1)).exists()
