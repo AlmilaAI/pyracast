@@ -189,6 +189,9 @@ test("one missing or wrong value makes the accuracy file a wrong file", () => {
         { ...file, calculated_on: "2099-13-01" },
         { ...file, calculated_on: "2099-06-31" },
         { ...file, total: { ...file.total, last_day: "2099-05-30" } },
+        { ...file, output_in_the_dark: { plants: 0, days: 1 } },
+        { ...file, output_in_the_dark: { plants: 1, days: 0 } },
+        { ...file, output_in_the_dark: { plants: 2, days: 1 } },
         inTotal({ plants: 4 }),
         inTotal({ model_closer: 4.5 }),
         inTotal({ model_closer: 6 }),
@@ -390,11 +393,38 @@ for (const name of [fixture, published].filter((name) => existsSync(name)))
                         }
                     }
                     const compared = plantsOf(file.total, "all");
-                    await expect(result).toContainText(
+                    const scope = result
+                        .locator("div", {
+                            has: page.locator("dt", {
+                                hasText:
+                                    language === "tr" ? "Santraller" : "Plants",
+                            }),
+                        })
+                        .locator("dd");
+                    await expect(scope).toContainText(
                         language === "tr"
                             ? `${file.plants_with_public_output} lisanslı güneş santralinin ${compared} tanesi`
                             : `${compared} of the ${file.plants_with_public_output} licensed solar plants`,
                     );
+                    const { plants: darkPlants, days: darkDays } =
+                        file.output_in_the_dark;
+                    if (darkDays > 0) {
+                        const sentence =
+                            language === "tr"
+                                ? `${darkPlants === 1 ? "Bir" : darkPlants} santralde ${darkDays} gün sayılmadı: yayımlanan üretim gece saatlerine kaymıştı.`
+                                : `${darkDays} days at ${darkPlants === 1 ? "one plant" : `${darkPlants} plants`} were not counted: the published output had slipped into the night.`;
+                        expect(await scope.textContent()).toMatch(
+                            new RegExp(
+                                ` ${sentence.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`,
+                            ),
+                        );
+                    } else {
+                        await expect(scope).not.toContainText(
+                            language === "tr"
+                                ? "gece saatlerine"
+                                : "slipped into the night",
+                        );
+                    }
                 }
             },
             { PYRACAST_KGUP_ACCURACY: name },
@@ -476,6 +506,10 @@ const flagged = {
         tr: "Bazı hava tahminlerinin ne zaman ulaştığı doğrulanamadı.",
         en: "We could not verify when some of the weather forecasts arrived.",
     },
+    output_in_the_dark: {
+        tr: "Bir santralde 77 gün sayılmadı: yayımlanan üretim gece saatlerine kaymıştı.",
+        en: "77 days at one plant were not counted: the published output had slipped into the night.",
+    },
 };
 
 for (const holds of [true, false])
@@ -489,6 +523,9 @@ for (const holds of [true, false])
             learned_from_settled_output: holds,
             recorded_outages: holds,
             weather_arrival_proven: !holds,
+            output_in_the_dark: holds
+                ? { plants: 1, days: 77 }
+                : { plants: 0, days: 0 },
         };
         await withAccuracyFile(facts, async (origin) => {
             for (const language of languages) {
@@ -531,6 +568,36 @@ for (const holds of [true, false])
             }
         });
     });
+
+test("days left out at several plants use the plural form in both languages", async ({
+    page,
+}) => {
+    const file: AccuracyFile = {
+        ...readFile(fixture),
+        output_in_the_dark: { plants: 2, days: 77 },
+    };
+    await withAccuracyFile(file, async (origin) => {
+        for (const language of languages) {
+            await page.goto(origin + paths[language]);
+            const scope = page
+                .locator('section[aria-labelledby="accuracy-result"] div', {
+                    has: page.locator("dt", {
+                        hasText: language === "tr" ? "Santraller" : "Plants",
+                    }),
+                })
+                .locator("dd");
+            const expected =
+                language === "tr"
+                    ? "2 santralde 77 gün sayılmadı: yayımlanan üretim gece saatlerine kaymıştı."
+                    : "77 days at 2 plants were not counted: the published output had slipped into the night.";
+            expect(await scope.textContent()).toMatch(
+                new RegExp(
+                    ` ${expected.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`,
+                ),
+            );
+        }
+    });
+});
 
 test("the accuracy page works without scripts, by keyboard, on a phone, enlarged and on paper", async ({
     browser,

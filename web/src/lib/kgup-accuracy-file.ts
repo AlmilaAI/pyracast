@@ -27,6 +27,10 @@ export type AccuracyFile = {
     weather_arrival_proven: boolean;
     yek_list_year: number;
     plants_with_public_output: number;
+    output_in_the_dark: {
+        plants: number;
+        days: number;
+    };
     total: Period<AccuracySums & { model_closer: number }>;
     months: (Period<AccuracySums> & { month: string })[];
 };
@@ -78,6 +82,10 @@ const complete = has<AccuracyFile>({
     weather_arrival_proven: flag,
     yek_list_year: whole,
     plants_with_public_output: whole,
+    output_in_the_dark: has<AccuracyFile["output_in_the_dark"]>({
+        plants: whole,
+        days: whole,
+    }),
     total: has<AccuracyFile["total"]>({
         ...period,
         yekdem: totalSums,
@@ -94,11 +102,18 @@ const plausibleSums = ({ plants, ...sums }: AccuracySums) =>
     );
 
 /** What no true file breaks; that its sums agree is up to the script that writes it. */
-function plausible({ calculated_on, total, months }: AccuracyFile): boolean {
+function plausible({
+    calculated_on,
+    output_in_the_dark,
+    total,
+    months,
+}: AccuracyFile): boolean {
     const ends = months.flatMap((part) => [part.first_day, part.last_day]);
     const days = [total.first_day, ...ends, total.last_day, calculated_on];
     return (
         months.length > 0 &&
+        (output_in_the_dark.plants === 0) === (output_in_the_dark.days === 0) &&
+        output_in_the_dark.days >= output_in_the_dark.plants &&
         days.every((day, index) => index === 0 || days[index - 1]! <= day) &&
         months.every((part) => part.first_day.startsWith(part.month)) &&
         [total, ...months]
