@@ -36,11 +36,12 @@ How requests traverse Cloudflare and the single Traefik TLS gateway to Django an
   Next.js sets page CSP (why CSP pages render dynamically: [STACK.md](../STACK.md)), cache and
   robots headers; Django sets its own CSP. A test pins this split. No `X-XSS-Protection`:
   browsers dropped it and the CSP does its work.
-- **Mail policy** (`public/.well-known/mta-sts.txt`): under `enforce` a sender refuses every
-  server that is not listed. Before the MX records change, publish old and new servers together,
-  renew the id in `_mta-sts` and wait `max_age`. To withdraw, serve `mode: none` the same way.
-  Deploy from the Worker's folder with `npm install && npm test && npm run deploy`. Report
-  summaries stay 90 days in its KV store; they are unsigned.
+- **Mail policy** (`infra/cloudflare/mail-policy/public/.well-known/mta-sts.txt`): under
+  `enforce` a sender refuses every server that is not listed. Before the MX records change,
+  publish old and new servers together, renew the id in `_mta-sts` and wait `max_age`. To
+  withdraw, serve `mode: none` the same way. Deploy in the Worker's folder with
+  `npm i --no-save --no-package-lock cf@1.4.0 @cloudflare/vite-plugin@2.2.3 && npx cf deploy`.
+  Report summaries stay 90 days in its KV store; they are unsigned.
 - **Cloudflare allowlist:** port 443 admits only [Cloudflare's IP ranges](https://www.cloudflare.com/ips/)
   maintained in both `deploy/compose.yaml` and `infra/terraform/main.tf` (update both together;
   tests compare IPv4). Port 80 remains open for Let's Encrypt HTTP-01 challenges.
