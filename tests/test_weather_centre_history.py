@@ -445,6 +445,34 @@ def test_a_cell_that_an_archived_box_lacks_stays_missing_and_nothing_is_download
     assert point_history.missing_history_points(now, {A}) == set()
 
 
+def test_a_plant_that_comes_later_gets_the_runs_before_the_bid_that_are_kept(
+    store: Store, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    now = datetime(2026, 12, 30, 12, tzinfo=UTC)
+    monkeypatch.setattr(timezone, "now", lambda: now)
+    for module in (point_history, collection):
+        monkeypatch.setattr(module, "HISTORY_DAYS", 2)
+    approve(A)
+    today, before = now.date(), now.date() - ONE_DAY
+    # No run of 00 UTC was read for the day before.
+    for run in (weathernext_runs(today)[0], weathernext_runs(before)[0], bid_run(today)):
+        _kept_box(run, run.starts_at + 6 * HOUR)
+    for run in _due(now) - {bid_run(today)}:
+        if run.source in point_history.POINT_SOURCES and run.day <= today:
+            deliver(run)
+    assert point_history.missing_history_points(now, {A}) == {A}
+    assert bid_run(before) not in _due(now)
+
+    deliver(bid_run(today))
+    assert not {run for run in store.asked if run.source == Source.WEATHERNEXT}
+    assert point_history.missing_history_points(now, {A}) == set()
+    closing = datetime(2026, 12, 29, 9, 30, tzinfo=UTC)
+    chosen = runs_by_day(
+        Source.WEATHERNEXT, today, today, now, published_before=closing, place=Point(*A)
+    )
+    assert chosen[today].starts_at == bid_run(today).starts_at
+
+
 def test_the_rest_of_the_archive_is_cut_once_it_is_whole_and_has_its_own_switch(
     store: Store, monkeypatch: pytest.MonkeyPatch, settings: LazySettings
 ) -> None:
@@ -467,7 +495,14 @@ def test_the_rest_of_the_archive_is_cut_once_it_is_whole_and_has_its_own_switch(
     settings.PYRACAST_WEATHERNEXT_PAST = "read"
     assert not _due(now) & rest
     settings.PYRACAST_WEATHERNEXT_PAST = "all"
-    assert _due(now) & rest == rest
+    # Nor do forecasts read it beside a hole in the days that were opened first.
+    WeatherNextBox.objects.get(starts_at=dawn.starts_at).delete()
+    assert not _due(now) & rest
+    _kept_box(dawn, written)
+    with CaptureQueriesContext(connection) as queries:
+        assert _due(now) & rest == rest
+    asked = [query for query in queries if WeatherNextBox._meta.db_table in query["sql"]]
+    assert len(asked) == 1
     for run in _due(now):
         if run.source in (Source.WEATHERNEXT, Source.CLOUD_LAYERS) and run.day <= dawn.day:
             deliver(run)
