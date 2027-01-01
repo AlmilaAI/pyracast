@@ -50,8 +50,8 @@ enters tomorrow's stop as a planned outage once final prices are out.
 - **Origin:** `created_by` is null, `IncidentEvidence.called` true and
   `IncidentRevision.snapshot["price_call"]` holds rule version, limit, `basis`, pay and prices.
 - **Wrong stops stay:** a passed day shows and scores the hours as told.
-- **Hidden only while called:** the learning skips standing hours only where a call protects the
-  day. It reads them when off or the pay unknown (`read_by_learning`), from `price_call.until` on
-  (fixed pay) and for days without a limit (`learns_price_stops`).
+- The call excludes standing hours only while it protects the day. When off or pay is unknown
+  (`read_by_learning`), from `price_call.until` (fixed pay) or without a limit (`learns_price_stops`),
+  those readings face the usual [learning rules](full-stops.md#repeated-midday-zeros).
 - **No questions:** they need no receipt and explain a proven stop around them unless one of its
   hours cost more than 500 TL/MWh.

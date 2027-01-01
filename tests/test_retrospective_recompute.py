@@ -75,6 +75,7 @@ from tests.support.past_days import (
     correct_meter_point,
     inverters_at_the_export_limit,
 )
+from tests.support.production_changes import edit, write
 from tests.support.retrospective import (
     DAY,
     NOW,
@@ -271,6 +272,41 @@ def training(site: Morning, first: date, last: date) -> None:
         day = first + offset * STEP
         weather(day, NOW)
         site.meter_day(day, energy_mwh=12)
+
+
+def test_only_estimates_that_could_learn_the_return_are_renewed_once(site: Morning) -> None:
+    training(site, DAY - 12 * STEP, DAY - 6 * STEP)
+    for offset in range(-5, 1):
+        weather(DAY + offset * STEP, NOW)
+    for offset in (-5, -4, -3):
+        start = midnight(DAY + offset * STEP)
+        write(
+            site.system,
+            site.plant,
+            [edit(start + h * HOUR, 0 if 10 <= h < 15 else 12) for h in range(9, 16)],
+        )
+    site.meter_day(DAY - 2 * STEP, energy_mwh=50)
+    start = midnight(DAY - 12 * STEP)
+    outage_record = incident(site.system, site.plant, start, start + HOUR)
+    stamp = site.now.isoformat()
+    pins: dict[str, object] = {
+        "as_of": stamp,
+        "meter_known_by": stamp,
+        "incident_revision_ids": [outage_record.revisions.get().pk],
+        "meter_sha256": "a" * 64,
+        "stood_hours": [],
+    }
+    earlier = estimate(site, DAY - STEP, pins=pins)
+    old = estimate(site, DAY, pins=pins)
+    site.now = EDIT
+    request = queue(site)
+    assert request.units.get().replaces_issue_id == old.pk
+    replace_all(request)
+    earlier.refresh_from_db()
+    row = MethodIssue.objects.get(plant=site.plant, target_date=DAY)
+    assert len(row.inputs["stood_hours"]) == 3
+    reconcile(site.now)
+    assert RetrospectiveRequest.objects.count() == 1
 
 
 def test_late_outages_replace_only_days_that_read_them(site: Morning) -> None:
