@@ -1,4 +1,5 @@
 import re
+from collections import Counter
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime, timedelta
@@ -335,7 +336,7 @@ def test_a_call_asks_for_two_weeks_at_most(
     )
 
 
-def test_after_a_failure_each_day_is_asked_alone(
+def test_after_a_failure_each_day_of_its_call_is_asked_alone(
     weather: WeatherScenario, free_road: Callable[..., WeatherFeed]
 ) -> None:
     load = free_road(_following_days())
@@ -351,11 +352,12 @@ def test_after_a_failure_each_day_is_asked_alone(
     weather.clock.advance(timedelta(minutes=10))
     weather.slice(load.pk)
     load.refresh_from_db()
-    assert {
+    hours = [
         datetime.fromisoformat(last) - datetime.fromisoformat(first)
         for _, first, last in _asked_days(weather)
-    } == {timedelta(hours=23)}
-    assert (len(weather.requests), load.failures, load.entry_remaining_items) == (20, 0, 0)
+    ]
+    assert Counter(hours) == {timedelta(hours=23): 5, timedelta(hours=5 * 24 - 1): 3}
+    assert (load.failures, load.entry_remaining_items) == (0, 0)
 
 
 def _first_day_only(request: httpx.Request) -> httpx.Response:

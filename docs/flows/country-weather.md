@@ -24,8 +24,8 @@ the 00 UTC runs and earlier dawn runs.
    the public store, which still gives ground and grid heights. They cost no call. A run that
    the copy lacks is asked from the free host.
 3. **Still from the free host:** older ICON and GFS runs, and the days before April 2026 at a
-   fixed lead: up to `DAYS_A_REQUEST` consecutive days a call, each judged and stored alone, and
-   asked alone after a failure.
+   fixed lead: up to `DAYS_A_REQUEST` consecutive days a call, each judged and stored alone;
+   those of a failed call are asked alone. [Earlier days](weather-extensions.md) too.
 4. **Past days wait** for the plant's whole weather history, not for this morning's checks
    (`past_days_may_begin`).
 5. **WeatherNext's archive** goes first, into `WeatherNextBox`, but never between 08:20 and 15:30

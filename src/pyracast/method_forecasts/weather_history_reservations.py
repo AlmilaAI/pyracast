@@ -1,4 +1,4 @@
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date, datetime
 from enum import Enum, auto
@@ -51,8 +51,13 @@ from pyracast.openmeteo.series import Point
 from pyracast.update_clock import in_update_window
 
 from .retrospective_throttle import live_priority_beside_requests
-from .weather_extension_budget import history_remaining_room, ordinary_commitments
-from .weather_extension_planning import archive_floors, extension_purchase
+from .weather_extension_budget import Commitments, history_remaining_room, ordinary_commitments
+from .weather_extension_planning import (
+    Floors,
+    archive_floors,
+    extension_purchase,
+    extension_purchases,
+)
 from .weather_feed_planning import Work, opportunity, pending_purchase, pending_purchases
 from .weather_feeds import active_feeds, point_fields
 from .weather_history_attempts import (
@@ -64,6 +69,8 @@ from .weather_history_spending import in_month_end_guard, month_start
 from .weather_history_state import PENDING_FIELDS
 
 MINIMUM_REQUEST_LEASE = ARMED_CLAIM_TTL
+
+type _Booking = tuple[WeatherPurchaseAttempt, WeatherReceipt, ArmedCall]
 
 
 @dataclass(frozen=True)
@@ -185,12 +192,12 @@ def _extension_limit(
     spend: WeatherPointSpend,
     repair: WeatherPointRepairAllowance,
     settings: WeatherHistorySettings,
+    ordinary: Commitments,
     now: datetime,
     bucket: ChargeBucket,
     *,
     reserved: bool = False,
 ) -> ReservationDecision | None:
-    ordinary = ordinary_commitments(feed, now, settings)
     if ordinary.ready:
         return ReservationDecision.PAUSE
     extra = 0 if reserved else 1
@@ -282,10 +289,11 @@ def _reserve(  # noqa: C901
     if receipt.active_claim_token:
         active = WeatherPurchaseAttempt.objects.get(token=receipt.active_claim_token)
         return active if active.claim_expires_at <= now() else BusyItem(active.claim_expires_at)
-    if extension and (
-        limit := _extension_limit(feed, spend, repair, settings, now(), purchase.bucket)
-    ):
-        return limit
+    if extension:
+        ordinary = ordinary_commitments(feed, now(), settings)
+        limit = _extension_limit(feed, spend, repair, settings, ordinary, now(), purchase.bucket)
+        if limit:
+            return limit
     sampled = now()
     if _request_closed(feed, sampled, within_actor_time, state):
         return ReservationDecision.PAUSE
@@ -392,6 +400,7 @@ def arm_history(
                             spend,
                             repair,
                             settings,
+                            ordinary_commitments(feed, now(), settings),
                             now(),
                             purchase.bucket,
                             reserved=True,
@@ -450,6 +459,7 @@ def arm_weather_calls(
     *,
     now: Callable[[], datetime],
     road: Road,
+    extension: bool = False,
     within_actor_time: Callable[[], bool],
 ) -> ArmedCalls:
     """Calls by a road without an account that stand ready to leave: one transaction takes their
@@ -459,7 +469,7 @@ def arm_weather_calls(
     if live_priority_beside_requests(now()):
         return ArmedCalls(end=ReservationDecision.PAUSE)
     with transaction.atomic(durable=True):
-        return _arm_calls(feed_id, token, requests, now, road, within_actor_time)
+        return _arm_calls(feed_id, token, requests, now, road, extension, within_actor_time)
 
 
 def _arm_calls(
@@ -468,6 +478,7 @@ def _arm_calls(
     requests: Sequence[tuple[HistoryItem, ...]],
     now: Callable[[], datetime],
     road: Road,
+    extension: bool,
     within_actor_time: Callable[[], bool],
 ) -> ArmedCalls:
     items = tuple(item for together in requests for item in together)
@@ -475,16 +486,28 @@ def _arm_calls(
     started = now()
     if feed is None or not owns(feed, token, WeatherFeedStatus.COLLECTING, started):
         return ArmedCalls(end=ReservationDecision.LOST)
-    # Asked before the service is locked, for which others wait; only these items get a row.
-    wanted = pending_purchases(feed, items, started, own={})
     spend, repair = _lock_counters(feed, month_start(started))
+
+    def to_buy(
+        items: tuple[HistoryItem, ...], floors: Floors, own: Mapping[HistoryItem, UUID | None]
+    ) -> dict[HistoryItem, Work]:
+        if extension:
+            return extension_purchases(feed, spend, items, now(), floors, own=own)
+        return pending_purchases(feed, items, now(), own=own)
+
+    # Asked before the service is locked, for which others wait; only these items get a row.
+    wanted = to_buy(items, archive_floors(feed.mode) if extension else {}, {})
     service = lock_service(road)
     settings = WeatherHistorySettings.objects.select_for_update().get(pk=1)
+    floors = archive_floors(feed.mode, lock=True) if extension else {}
     rows = lock_items(Point(float(feed.latitude), float(feed.longitude)), feed.mode, wanted)
     own = {item: row.active_claim_token for item, row in rows.items()}
-    works = pending_purchases(feed, tuple(rows), now(), own=own)
+    works = to_buy(tuple(rows), floors, own)
     sampled = now()
-    booked: list[tuple[WeatherPurchaseAttempt, WeatherReceipt, ArmedCall]] = []
+    ordinary = ordinary_commitments(feed, sampled, settings) if extension else None
+    if ordinary and ordinary.ready:
+        return ArmedCalls(end=ReservationDecision.PAUSE)
+    booked: list[_Booking] = []
     paid: dict[int, WeatherReceipt] = {}
     seen, busy, end = 0, False, None
     for request, item in ((at, item) for at, group in enumerate(requests) for item in group):
@@ -493,7 +516,12 @@ def _arm_calls(
                 # The sweep of each cycle ends a claim whose worker died.
                 busy = True
             else:
-                booking = _book(
+                booking: _Booking | ReservationDecision | None = None
+                if ordinary and request not in paid and road not in OPEN_FILES:
+                    booking = _extension_limit(
+                        feed, spend, repair, settings, ordinary, sampled, work.bucket
+                    )
+                booking = booking or _book(
                     feed,
                     service,
                     spend,
@@ -513,7 +541,7 @@ def _arm_calls(
     final = now()
     if (
         final.date() != started.date()
-        or _request_closed(feed, final, within_actor_time)
+        or _request_closed(feed, final, within_actor_time, spend if extension else None)
         or not all(
             arm_attempt(attempt, final, receipt=receipt, allowed=True)
             for attempt, receipt, _ in booked
@@ -534,7 +562,7 @@ def _book(
     work: Work,
     now: datetime,
     paid: WeatherReceipt | None,
-) -> tuple[WeatherPurchaseAttempt, WeatherReceipt, ArmedCall] | ReservationDecision:
+) -> _Booking | ReservationDecision:
     """`paid` is the receipt of the request of which the item is a further part."""
     road = Road(service.mode)
     usage, spec = Usage("history_" + work.bucket), item_spec(work.item.kind)

@@ -1,3 +1,4 @@
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from datetime import date, datetime
 from uuid import UUID
@@ -110,6 +111,44 @@ def extension_plan(
     return ExtensionPlan(held, tuple(work), unknown, excluded, gaps, pending)
 
 
+def extension_purchases(
+    feed: WeatherFeed,
+    spend: WeatherPointSpend,
+    items: Iterable[HistoryItem],
+    now: datetime,
+    floors: Floors,
+    *,
+    own: Mapping[HistoryItem, UUID | None],
+) -> dict[HistoryItem, Work]:
+    """Those of the items of earlier days that are still to be bought now."""
+    if spend.extension_status != WeatherExtensionStatus.ACTIVE:
+        return {}
+    zone = ZoneInfo(feed.timezone)
+    spans = admitted_spans(point_fields(feed))
+    wanted: dict[HistoryItem, tuple[date, ...]] = {}
+    for item in items:
+        floor = floors.get((item.model, item.kind))
+        if (
+            not floor
+            or not floor.floor_utc
+            or item.window.start.date() < floor.floor_utc
+            or item.window.start >= ordinary_start(feed.entry_first_day, zone, item.kind)
+        ):
+            continue
+        days = tuple(
+            day
+            for day in candidate_days(item, zone)
+            if any(first <= day < end for first, end in spans)
+        )
+        if days and item in interval_plan(days[0], days[-1] + DAY, zone, now):
+            wanted[item] = days
+    works = (
+        classify_purchase(feed, item, status, 4, now, own.get(item))
+        for item, status in _held(feed, wanted, now).items()
+    )
+    return {work.item: work for work in works if work and work.due and work.due <= now}
+
+
 def extension_purchase(
     feed: WeatherFeed,
     spend: WeatherPointSpend,
@@ -119,26 +158,7 @@ def extension_purchase(
     *,
     own: UUID | None = None,
 ) -> Work | None:
-    floor = floors.get((item.model, item.kind))
-    if (
-        spend.extension_status != WeatherExtensionStatus.ACTIVE
-        or not floor
-        or not floor.floor_utc
-        or item.window.start.date() < floor.floor_utc
-    ):
-        return None
-    zone = ZoneInfo(feed.timezone)
-    if item.window.start >= ordinary_start(feed.entry_first_day, zone, item.kind):
-        return None
-    spans = admitted_spans(point_fields(feed))
-    days = tuple(
-        day for day in candidate_days(item, zone) if any(first <= day < end for first, end in spans)
-    )
-    if not days or item not in interval_plan(days[0], days[-1] + DAY, zone, now):
-        return None
-    status = _held(feed, {item: days}, now)[item]
-    work = classify_purchase(feed, item, status, 4, now, own)
-    return work if work and work.due and work.due <= now else None
+    return extension_purchases(feed, spend, (item,), now, floors, own={item: own}).get(item)
 
 
 def extension_delivery_items(feed: WeatherFeed, now: datetime) -> tuple[HistoryItem, ...]:

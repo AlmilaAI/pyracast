@@ -536,7 +536,7 @@ def test_old_runs_fixed_leads_and_paid_road_skip_the_store(
     assert [req.url.host.startswith("customer-") for _, req in scenario.requests] == [True]
 
     # Older than retention or fixed_24h never asks the store even on the free road.
-    lease = DeliveryLease(load, load.lease_token or uuid4(), False)
+    lease = DeliveryLease(load, load.lease_token or uuid4())
     free = configured_access().by(Road.FREE)
     now = scenario.clock.now
     old_start = (now - STORE_HISTORY_DAYS - DAY).replace(minute=0, second=0, microsecond=0)
