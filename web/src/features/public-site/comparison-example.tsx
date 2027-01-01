@@ -26,8 +26,8 @@ const MISS_IDX = atHour(MISS_HOUR);
 const OUTAGE_IDX = atHour(OUTAGE_HOUR);
 const REVISION_IDX = atHour(SCHEDULE_GATE_HOUR);
 const INTRADAY_IDX = atHour(INTRADAY_GATE_HOUR);
-// Until the visitor picks an hour, each day opens where the forecast helps most.
-const OPENS_AT = [DIP_IDX, DIP_IDX, OUTAGE_IDX] as const;
+// Until the visitor picks an hour, the cloudy day opens where the forecast helps most.
+const OPENS_AT = [MISS_IDX, DIP_IDX, OUTAGE_IDX] as const;
 
 const pad = (values: readonly number[]) => [0, ...values];
 const clear = pad(clearDay);
