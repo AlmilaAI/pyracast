@@ -1,7 +1,11 @@
 """A plant under invented clouds, whose sky stays inside what the versions learnt."""
 
+from collections.abc import Iterator
+from contextlib import contextmanager
+from dataclasses import replace
 from datetime import date, datetime
 from types import MappingProxyType
+from unittest.mock import patch
 
 import pytest
 from django.conf import LazySettings
@@ -9,10 +13,13 @@ from django.contrib.auth.models import User
 from django.utils import timezone
 
 from pyracast.forecast_method.contract import Site
+from pyracast.method_forecasts import calculation
 from pyracast.method_forecasts import forecast_update_runtime as updates
 from pyracast.method_forecasts.forecast_update_scope import DueCall
 from pyracast.method_forecasts.inputs import prepared_together
 from pyracast.plants.models import MethodIssue, Plant, PlantCapacity
+from pyracast.shared_correction import centre_version
+from pyracast.shared_correction.centre_version import CENTRE_VERSIONS
 from tests.support import morning_history
 from tests.support.centre_weather import cloud_of, keep_history, weather_hour
 from tests.support.morning_history import (
@@ -91,3 +98,14 @@ def updated(
             group, due, "Europe/Istanbul", known_at=REFERENCE + HOUR, started=0.0
         )
     return again
+
+
+@contextmanager
+def by_the_release_before() -> Iterator[None]:
+    """Which gave a plant with fewer panels over its cap than the fits learnt the base alone."""
+    former = {name: replace(held, least_dcac=None) for name, held in CENTRE_VERSIONS.items()}
+    with (
+        patch.object(centre_version, "CENTRE_VERSIONS", former),
+        patch.object(calculation, "CENTRE_VERSIONS", former),
+    ):
+        yield

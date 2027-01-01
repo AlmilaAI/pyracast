@@ -87,6 +87,7 @@ export function accuracyFrom(file: AccuracyFile) {
         yekListYear: file.yek_list_year,
         plantsWithPublicOutput: file.plants_with_public_output,
         plantsCompared: total.yekdem.plants + total.other.plants,
+        outputInTheDark: file.output_in_the_dark,
         totals,
         monthly,
         /** One scale for every group, in percent of AC power. */

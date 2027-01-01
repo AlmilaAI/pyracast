@@ -717,8 +717,10 @@ def test_results_are_ordered_by_newest_day_and_latest_reference_time(
     assert html.count("Some hours could not be calculated") == 4
     assert html.index("Not calculated (3)") < html.index("All results (45)")
     for markup in (html, client.get(fragment, query).content.decode()):
+        # The random form token can spell a unit.
+        shown = re.sub(r'(?<=name="csrfmiddlewaretoken" value=")[^"]+', "", markup)
         for marker in ("MWh", " MW", "86243.125", "energy_mwh"):
-            assert marker not in markup
+            assert marker not in shown
 
 
 def test_a_run_without_failures_carries_only_the_link_to_open_results(

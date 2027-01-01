@@ -195,6 +195,7 @@ function Result({ language, accuracy }: Shown) {
         yekListYear,
         plantsCompared,
         plantsWithPublicOutput,
+        outputInTheDark,
     } = accuracy;
     return (
         <section className={styles.result} aria-labelledby="accuracy-result">
@@ -234,6 +235,11 @@ function Result({ language, accuracy }: Shown) {
                             plantsWithPublicOutput,
                         ),
                         copy.groupMeaning(yekListYear),
+                        outputInTheDark.days > 0 &&
+                            copy.outputInTheDark(
+                                outputInTheDark.plants,
+                                outputInTheDark.days,
+                            ),
                     ]}
                 />
                 <Meaning
