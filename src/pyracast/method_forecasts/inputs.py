@@ -147,6 +147,11 @@ class WeatherSite:
     slot: datetime
     mode: Mode
     measurement_basis: str | None
+    round_at: datetime | None = None
+
+    @property
+    def calculation_time(self) -> datetime:
+        return self.round_at or self.slot
 
     @property
     def point(self) -> Point:
@@ -677,7 +682,7 @@ def visible_weather_snapshot(
     rows = at_point(
         admissible_runs(site.mode, as_of, earliest=withdrawal_as_of), site.point
     ).filter(
-        Q(kind__in=("single_run", "fixed_24h"), first_hour__range=(oldest, site.slot))
+        Q(kind__in=("single_run", "fixed_24h"), first_hour__range=(oldest, site.calculation_time))
         | Q(
             kind="fixed_48h",
             first_hour__range=(oldest if for_earlier_slots else target, target),
@@ -1490,7 +1495,10 @@ def _prepare_base(
         manifest["learns_price_stops"] = True
     if closing is not None:
         manifest |= closing.record()
-    return _PreparedBase(work, plant, slot, first, service, readings, meter, selection, manifest)
+    # A retrospective round keeps the closing's morning for weather leads, but may read yesterday.
+    return _PreparedBase(
+        work, plant, site.calculation_time, first, service, readings, meter, selection, manifest
+    )
 
 
 def _shared_fields(
@@ -1849,6 +1857,7 @@ def recorded_call(
             row.reference_at,
             Mode(row.mode),
             row.configuration.measurement_basis if row.configuration is not None else None,
+            row.slot_at if source.get("weather_until") == row.slot_at.isoformat() else None,
         ),
         datetime.fromisoformat(source["as_of"]),
         pinned_ids(source["meter_snapshot_ids"])

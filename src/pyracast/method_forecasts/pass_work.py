@@ -164,7 +164,7 @@ class _Catalogue:
             if (
                 row.first_hour == target
                 if row.kind == "fixed_48h"
-                else oldest <= row.first_hour <= site.slot
+                else oldest <= row.first_hour <= site.calculation_time
             )
         )
 
@@ -266,11 +266,11 @@ class PassWork(SharedWork):
         asked = (site.point, site.mode, as_of, weather_ids)
         oldest = oldest_visible_run(site)
         held = self._catalogue
-        if held is None or held.asked != asked or not held.holds(oldest, site.slot):
+        if held is None or held.asked != asked or not held.holds(oldest, site.calculation_time):
             rows = visible_weather_snapshot(
                 site, as_of=as_of, weather_ids=weather_ids, for_earlier_slots=True
             )
-            held = self._catalogue = _Catalogue(asked, oldest, site.slot, rows)
+            held = self._catalogue = _Catalogue(asked, oldest, site.calculation_time, rows)
             # The choices rest on these rows.
             self._choices.clear()
         return held.seen_from(site, oldest)

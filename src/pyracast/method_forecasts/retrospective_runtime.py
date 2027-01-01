@@ -43,7 +43,7 @@ from pyracast.regions.models import RegionStatus
 from pyracast.stored_data import DamagedStoredDataError
 from pyracast.update_clock import past_days_rest
 
-from . import issue
+from . import intraday, issue
 from .archived_weather import ArchiveAnswer, archive_is_cut
 from .background_admission import (
     BackgroundKind,
@@ -248,6 +248,7 @@ class UnitLease:
     token: UUID
     region_revision: int
     expires_at: datetime
+    look_only: bool = False
 
 
 def _present(unit: RetrospectiveUnit) -> SlotAssessment:
@@ -343,7 +344,9 @@ def _day_was_filled(present: SlotAssessment) -> tuple[UnitOutcome, str] | None:
     return present.ending or (UnitOutcome.ALREADY_THERE, "")
 
 
-def _stop_before_lease(unit: RetrospectiveUnit, now: datetime, scope: UnitScope) -> bool:
+def _stop_before_lease(
+    unit: RetrospectiveUnit, now: datetime, scope: UnitScope
+) -> SlotAssessment | None:
     assessment: SlotAssessment | None
     if unit.replaces_issue_id is None:
         assessment = present = _present(unit)
@@ -355,7 +358,7 @@ def _stop_before_lease(unit: RetrospectiveUnit, now: datetime, scope: UnitScope)
         assessment = _replacement(unit, now, scope.archive)
         stop = replacement_stop(unit, assessment)
     if stop is None:
-        return False
+        return assessment
     try:
         with transaction.atomic():
             _stop(unit, now, assessment, stop, scope.forget_mails)
@@ -364,7 +367,7 @@ def _stop_before_lease(unit: RetrospectiveUnit, now: datetime, scope: UnitScope)
         log_failure(logger, "past_day_not_cleared", error, plant_id=unit.request.plant_id)
         unit.attempts += 1
         _retry(unit, next_retry_at(now, unit.attempts))
-    return True
+    return None
 
 
 def _claim(scope: UnitScope) -> UnitLease | None:
@@ -396,7 +399,7 @@ def _claim(scope: UnitScope) -> UnitLease | None:
         if RETROSPECTIVE_UNIT.exhausted(unit.attempts):
             _done(unit, now, UnitOutcome.NOT_COMPUTED, MethodIssueStatus.ATTEMPTS_EXHAUSTED)
             return None
-        if _stop_before_lease(unit, now, scope):
+        if (assessment := _stop_before_lease(unit, now, scope)) is None:
             return None
         admitted = may_claim_background(timezone.now(), BackgroundKind.PAST_DAY, unit.pk)
         now = timezone.now()
@@ -421,6 +424,7 @@ def _claim(scope: UnitScope) -> UnitLease | None:
             token,
             unit.request.plant.region.revision,
             cast(datetime, unit.lease_expires_at),
+            assessment.needs_look,
         )
 
 
@@ -518,6 +522,11 @@ def _finish_replacement(
         or (assessment.source_mode == Mode.PAID and new.mode != Mode.PAID)
     ):
         _done(unit, now, UnitOutcome.NOT_COMPUTED, MethodIssueStatus.METHOD_ERROR)
+    elif lease.look_only:
+        # Issued rows are immutable. Put back the same closing, including its identity and clock.
+        MethodIssue.objects.filter(plant=plant, pk=new.pk).delete()
+        MethodIssue.objects.bulk_create([new])
+        _done(unit, now, UnitOutcome.REPLACED)
     elif reason := _swap(unit, new, forget_mails):
         _done(unit, now, UnitOutcome.NOT_COMPUTED, reason)
     else:
@@ -526,7 +535,11 @@ def _finish_replacement(
 
 def _withdrawn_inputs(unit: RetrospectiveUnit, row: MethodIssue, now: datetime) -> bool:
     if HostedRunWithdrawal.objects.filter(
-        run_id__in=row.inputs.get("weather_ids", ()), withdrawn_at__lte=now
+        run_id__in=(
+            *row.inputs.get("weather_ids", ()),
+            *row.diagnostics.get("intraday", {}).get("inputs", {}).get("weather_ids", ()),
+        ),
+        withdrawn_at__lte=now,
     ).exists():
         return True
     # Replacements validate their own historical or prospective facts under the swap lock.
@@ -760,6 +773,35 @@ def claim_unit(scope: UnitScope) -> UnitLease | None:
     return claim_unless_contended("retrospective", scope.unit_id, partial(_claim, scope))
 
 
+def _add_look(
+    unit: RetrospectiveUnit, elapsed: Callable[[], float], shared: PassWork | None
+) -> RetrospectiveResult:
+    request = unit.request
+    parent = (
+        MethodIssue.objects.select_related("configuration")
+        .filter(
+            pk__in=[unit.replaces_issue_id],
+            plant=request.plant,
+            origin=MethodIssueOrigin.RETROSPECTIVE,
+        )
+        .first()
+    )
+    if parent is None or parent.configuration is None:
+        return RetrospectiveResult([], None, RetrospectiveRefusalReason.SUPERSEDED_INPUTS)
+    site = past_weather_site(
+        request.plant,
+        request.facts,
+        request.capacity if shared is None else shared.capacity(request.capacity),
+        unit.slot_at,
+        Mode(parent.mode),
+        parent.configuration.measurement_basis,
+    )
+    parent.diagnostics["intraday"] = intraday.calculate(
+        parent, site, request.created_at, elapsed, shared
+    )
+    return RetrospectiveResult([parent], None, None)
+
+
 def compute_unit(
     lease: UnitLease, monotonic: Callable[[], float], shared: PassWork | None = None
 ) -> RetrospectiveResult | OpenMeteoError | OperationalError:
@@ -779,6 +821,8 @@ def compute_unit(
             return RetrospectiveResult([], None, reason)
         if shared is not None:
             shared.next_day()
+        if lease.look_only:
+            return _add_look(unit, lambda: monotonic() - started, shared)
         until_closing = (archive_is_cut if shared is None else shared.archive_is_cut)(
             plant.region, request.created_at
         )

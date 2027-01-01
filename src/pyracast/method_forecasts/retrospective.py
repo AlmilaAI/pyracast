@@ -12,6 +12,7 @@ from django.db.models import Case, Count, Exists, F, Max, Min, OuterRef, Q, Quer
 from django.db.models.functions import Coalesce, ExtractHour, ExtractMinute
 
 from pyracast.accounts.authorization import require_platform_admin
+from pyracast.accounts.models import ServiceCursor
 from pyracast.background.lease import claimable
 from pyracast.db import violated_constraint
 from pyracast.errors import ConflictError, DomainError, ErrorCode
@@ -889,16 +890,54 @@ def _requests(region_id: int) -> QuerySet[RetrospectiveRequest]:
     ).order_by("-created_at", "-pk")
 
 
+_OPENED = "opened_past_forecast"
+
+
+def prioritize_opened_day(tenant_id: int, plant_id: int, day: date, now: datetime) -> None:
+    # A visit can precede the arrival of the weather and hence the automatic request.
+    parent = (
+        MethodIssue.objects.filter(
+            plant_id=plant_id,
+            plant__region__tenant_id=tenant_id,
+            target_date=day,
+            origin=MethodIssueOrigin.RETROSPECTIVE,
+            inputs__has_key="weather_until",
+        )
+        .exclude(diagnostics__has_key="intraday")
+        .order_by("-issued_at")
+        .values_list("pk", flat=True)
+        .first()
+    )
+    if parent is not None:
+        ServiceCursor.objects.update_or_create(
+            scope=_OPENED,
+            workspace_id=tenant_id,
+            defaults={"last_item_id": parent, "updated_at": now},
+        )
+
+
 def due_units(now: datetime) -> QuerySet[RetrospectiveUnit]:
     if past_days_rest(now):
         return RetrospectiveUnit.objects.none()
-    return RetrospectiveUnit.objects.filter(
-        active_plant("request__plant__"),
-        Q(status__in=(UnitStatus.PENDING, UnitStatus.RETRY), available_at__lte=now)
-        | claimable(UnitStatus.RUNNING, now),
-        request__status=RequestStatus.OPEN,
-        request__plant__region__status=RegionStatus.APPROVED,
-    ).order_by("request__created_at", "request_id", "-target_date", "-slot_at", "pk")
+    return (
+        RetrospectiveUnit.objects.filter(
+            active_plant("request__plant__"),
+            Q(status__in=(UnitStatus.PENDING, UnitStatus.RETRY), available_at__lte=now)
+            | claimable(UnitStatus.RUNNING, now),
+            request__status=RequestStatus.OPEN,
+            request__plant__region__status=RegionStatus.APPROVED,
+        )
+        .alias(
+            opened=Exists(
+                ServiceCursor.objects.filter(
+                    scope=_OPENED,
+                    workspace_id=OuterRef("request__plant__region__tenant_id"),
+                    last_item_id=OuterRef("replaces_issue_id"),
+                )
+            )
+        )
+        .order_by("request__created_at", "request_id", "-opened", "-target_date", "-slot_at", "pk")
+    )
 
 
 def _with_counts(

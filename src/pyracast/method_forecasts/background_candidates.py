@@ -226,6 +226,7 @@ def past_day_candidates(now: datetime) -> QuerySet[RetrospectiveUnit]:
             "request__plant_id",
             "request__created_at",
             "request_id",
+            F("opened").desc(),
             "-target_date",
             "-slot_at",
             "pk",

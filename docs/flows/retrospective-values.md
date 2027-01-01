@@ -1,7 +1,5 @@
 # Past-day forecast estimates
 
-Estimating past days without a live forecast, and renewing older versions.
-
 ## Where
 
 - `src/pyracast/method_forecasts/retrospective.py` (`missing_work`), `retrospective_freshness.py`,
@@ -14,11 +12,9 @@ Estimating past days without a live forecast, and renewing older versions.
 
 ## How it works
 
-1. **Issued live:** no calculation deletes, detaches or replaces a live issue, reserves included
-   (record edits append `MethodIssueVersion`, [forecast-issuance.md](forecast-issuance.md)). A day
-   needs no estimate where readers show a live issue (`days_shown_live`), or its forecasts were
-   [deleted](deleted-days.md). A live issue that cannot be shown but holds the estimate's slot
-   (`day_ahead_slot`) leaves the day empty, with its reason.
+1. Live issues and reserves stay. Skip live days (`days_shown_live`) and
+   [deleted days](deleted-days.md). An unshowable live issue holding the slot leaves
+   its refusal.
 2. **Missing and stale work:** automatic planning queues missing days newest-first after
    stale-edit renewals once [weather history](weather-centres.md) completes, no production file
    is saving, no market reading older than the meter lag is owed (`covered_by_settlement`), and
@@ -31,21 +27,23 @@ Estimating past days without a live forecast, and renewing older versions.
    `PYRACAST_FITS_PAST=renew`, estimates whose fit is not their day's renew too; with
    `PYRACAST_WEATHERNEXT_PAST=all`, those as of the morning once, when the plant has the
    [whole archive](country-weather.md) and its earliest learning.
-4. **Atomic swap:** each calculation uses the present meter point,
-   records stored by request time, weather published by the original D−1 slot and
-   [tomorrow's version](../FORECAST_METHOD.md#versions) — never calling providers. With that
-   archive, runs published until the sale closes count (`Closing`), by usual lag where none is
-   recorded; the one estimate serves sale and plan. One transaction a day removes older versions
-   (`MethodIssueQuerySet.replaceable`) and stores the estimate. Emails,
-   [filed plans](forecast-and-comparison.md) and updates name live issues only; an old email that names a removed estimate lets it go
-   (`forget_forecasts`); anything else that names it ends the day's tries. A slot
-   a live issue took since is planned again; no day keeps older versions
-   (`only_to_clear`).
+4. **Atomic swap** uses request-time records, the present meter point and
+   [tomorrow's version](../FORECAST_METHOD.md#versions). No provider calls. Weather stops
+   at the original morning, or with the archive strictly before sale (`Closing`, usual
+   lag without recorded publication). Sale and plan share that estimate. Replace older
+   versions together. Release old mail links (`forget_forecasts`), refuse other references
+   and replan slots taken live.
 5. **First day** (`src/pyracast/plants/past_start.py`): one dated console setting. Days before
    4 April 2026 open with `all` and wait, plant by plant, for
    [their weather](weather-extensions.md) and the archive (`_has_weather`), so that each is
    calculated once. Moved earlier, settled meters ask for the months before it, then facts,
    weather and estimates follow. Moved later, waiting days are dropped; calculated ones stay.
+
+6. **GİP** follows renewals and [near hours](country-weather.md). The last day opened goes
+   first within the request. `intraday.py` keeps the closing and adds one 06:35 Istanbul round
+   under `diagnostics` only with newer evening weather. Keep its training through D−2 unless
+   yesterday's readings arrived before the round and pass live checks. An empty object
+   records no usable round. Deleting or replacing the closing removes both.
 
 ## Must hold
 

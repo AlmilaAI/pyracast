@@ -463,3 +463,69 @@ def test_edits_beside_a_corrected_meter_point_wait_for_its_production(
     assert planned_days(site) == QUALIFYING
     assert {outcome for _, outcome, _ in deliver(site)} == {"replaced"}
     plans_nothing(site)
+
+
+def test_only_ready_closings_gain_an_intraday_forecast(
+    site: Morning,
+    archive: list[Run],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from datetime import UTC, time
+
+    from pyracast.forecast_method.contract import Member
+    from pyracast.weather_centres.country_runs import COUNTS_AS_MISSING_AFTER
+    from pyracast.weather_centres.models import CountryRun
+    from pyracast.weather_centres.runs import Source
+    from tests.support.retrospective import held_run
+
+    boxes_arrive(site.now, *archive)
+    cut_for(site.plant, site.now, *archive)
+    filled(site)
+    rows = MethodIssue.objects.filter(plant=site.plant, origin="retrospective")
+    before = {r.pk: (r.inputs, r.payloads, r.issued_at) for r in rows}
+    plans_nothing(site)
+    latest, empty, waiting = QUALIFYING
+    evening = datetime.combine(latest - STEP, time(18), UTC)
+    held_run(evening, fetched_at=site.now, member=Member.IFS025)
+    for back in range(2):
+        CountryRun.objects.create(
+            source=Source.WEATHERNEXT,
+            starts_at=evening - back * STEP,
+            failures=COUNTS_AS_MISSING_AFTER,
+            next_ask_at=site.now + STEP,
+            read_at=site.now,
+        )
+    assert planned_days(site) == [latest, empty]
+    from pyracast.method_forecasts import retrospective
+    from pyracast.method_forecasts.background_candidates import past_day_candidates
+
+    retrospective.prioritize_opened_day(site.plant.region.tenant_id, site.plant.pk, empty, site.now)
+    for queue in (past_day_candidates, retrospective.due_units):
+        assert list(queue(site.now).values_list("target_date", flat=True)) == [empty, latest]
+    calculations = fake_version(monkeypatch)
+    assert deliver(site) == [(day, "replaced", "") for day in (latest, empty)]
+    assert {r.pk: (r.inputs, r.payloads, r.issued_at) for r in rows.all()} == before
+    look = rows.get(target_date=latest).diagnostics["intraday"]
+    assert look["inputs"]["target_runs"][Member.IFS025]["initialised_at"] == evening.isoformat()
+    assert look["inputs"]["weather_until"] == f"{latest}T03:35:00+00:00"
+    assert rows.get(target_date=empty).diagnostics["intraday"] == {}
+    assert "intraday" not in rows.get(target_date=waiting).diagnostics
+    assert all(c.target_days != (waiting,) for c in calculations)
+    plans_nothing(site)
+
+    CountryRun.objects.create(
+        source=Source.WEATHERNEXT,
+        starts_at=evening - 2 * STEP,
+        failures=COUNTS_AS_MISSING_AFTER,
+        next_ask_at=site.now + STEP,
+        read_at=site.now,
+    )
+    assert planned_days(site) == [waiting]
+    scope = retrospective_runtime.unit_scope(RetrospectiveUnit.objects.get(status="pending").pk)
+    assert scope
+    lease = retrospective_runtime.claim_unit(scope)
+    assert lease
+    committed_elsewhere(lambda: rows.filter(target_date=waiting).delete())
+    result = retrospective_runtime.compute_unit(lease, lambda: 0)
+    retrospective_runtime.finish_unit(scope, lease, result, deadline=60)
+    assert not rows.filter(target_date=waiting).exists()

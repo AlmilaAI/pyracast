@@ -491,3 +491,139 @@ def test_layers_dated_by_our_own_later_reading_count_from_their_usual_arrival() 
     pin = target["cloud_layers"]
     assert clouds.starts_at < datetime.fromisoformat(pin["published_at"]) < SALE
     assert pin["written_at"] == again.isoformat()
+
+
+@pytest.mark.parametrize("delay", [-TICK, timedelta()])
+def test_intraday_reads_the_near_hours_only_before_its_closing(
+    plant: Plant, delay: timedelta
+) -> None:
+    import numpy as np
+
+    from pyracast.method_forecasts import intraday
+    from pyracast.method_forecasts.retrospective_runtime import past_weather_site
+    from pyracast.openmeteo.access import Mode
+    from pyracast.weather_centres.models import WeatherNextRenewal
+    from pyracast.weather_centres.reading.weathernext_files import BOX_SHAPE
+    from tests.support.centre_weather import weathernext_light
+
+    closing = MIDNIGHT + DAY + timedelta(hours=3, minutes=35)
+    evening = MIDNIGHT + 18 * HOUR
+    light = weathernext_light(SITE, TODAY, 0.6).astype("<f4")
+    WeatherNextRenewal.objects.create(
+        starts_at=evening,
+        day=TODAY,
+        published_at=closing + delay,
+        first_seen_at=REFERENCE,
+        versions=["v"] * 24,
+        content=np.broadcast_to(light[:, None, None], BOX_SHAPE).tobytes(),
+    )
+    shared = PassWork(plant.pk)
+    parent = _calculated(plant, SALE, shared)
+    assert parent.configuration
+    site = past_weather_site(
+        plant,
+        parent.facts,
+        parent.capacity,
+        MORNING,
+        Mode.PAID,
+        parent.configuration.measurement_basis,
+    )
+    look = intraday.calculate(parent, site, REFERENCE, lambda: 0, shared)
+    if delay:
+        assert (
+            look["inputs"]["centre_runs"]["target"]["weathernext"]["starts_at"]
+            == evening.isoformat()
+        )
+        assert look["inputs"]["meter_known_by"] == parent.inputs["meter_known_by"]
+    else:
+        assert look == {}
+    _hosted_run(Member.AIFS025, evening)
+    _hosted_run(Member.IFS025, evening)
+    CentreRunState.objects.create(source=Source.IFS, starts_at=evening, first_seen_at=closing)
+    newer = intraday.calculate(parent, site, REFERENCE, lambda: 0, PassWork(plant.pk))
+    assert newer["inputs"]["target_runs"][Member.AIFS025]["initialised_at"] == evening.isoformat()
+    assert newer["inputs"]["target_runs"][Member.IFS025]["initialised_at"] == MIDNIGHT.isoformat()
+    assert (
+        len(CentreRun.objects.filter(day=TODAY, source=Source.WEATHERNEXT, starts_at=evening)) == 1
+    )
+
+
+@pytest.mark.parametrize("gap", ["complete", "late", "zero"])
+def test_a_look_takes_only_complete_yesterday_already_on_file(
+    monkeypatch: pytest.MonkeyPatch, settings: LazySettings, gap: str
+) -> None:
+    from pyracast.method_forecasts import intraday
+    from pyracast.method_forecasts.retrospective_runtime import past_weather_site
+    from pyracast.openmeteo.access import Mode
+    from pyracast.plants import present_version
+    from tests.support import clouded_morning
+
+    closing = MIDNIGHT + DAY + timedelta(hours=3, minutes=35)
+    monkeypatch.setattr(clouded_morning, "REFERENCE", closing + HOUR - TICK)
+    monkeypatch.setattr(present_version, "TODAY_KNOWS_YESTERDAY", True)
+    owner, held = clouded_plant(monkeypatch, settings, 65, last_read=TODAY - 2 * DAY)
+    monkeypatch.setattr(timezone, "now", lambda: closing if gap == "late" else closing - TICK)
+    morning_history.seed_meter_days(
+        held,
+        owner,
+        TODAY - DAY,
+        TODAY,
+        share=lambda at: (
+            0 if gap == "zero" and at.hour == 10 else clouded_morning.share_of_light(at)
+        ),
+    )
+    monkeypatch.setattr(timezone, "now", lambda: REFERENCE)
+    keep(SITE, evening_run(TODAY), *weathernext_runs(TODAY))
+    for member in Member:
+        _hosted_run(member, MIDNIGHT)
+    _hosted_run(Member.IFS025, MIDNIGHT + 18 * HOUR)
+    parent = _calculated(held, SALE)
+    assert parent.configuration
+    site = past_weather_site(
+        held,
+        parent.facts,
+        parent.capacity,
+        MORNING,
+        Mode.PAID,
+        parent.configuration.measurement_basis,
+    )
+    inputs = intraday.calculate(parent, site, REFERENCE, lambda: 0, None)["inputs"]
+    assert inputs["calculation"].get("read_through") == (
+        (TODAY - DAY).isoformat() if gap == "complete" else None
+    )
+    if gap == "complete":
+        assert inputs["meter_known_by"] == (closing - TICK).isoformat()
+
+
+def test_a_plant_joining_later_takes_only_readable_near_light_at_its_point() -> None:
+    import numpy as np
+
+    from pyracast.weather_centres.collection import keep_past_renewal
+    from pyracast.weather_centres.models import WeatherNextRenewal
+    from pyracast.weather_centres.reading.weathernext_files import BOX_SHAPE
+    from tests.support.centre_weather import weathernext_light
+
+    day = date(2026, 1, 2)
+    start = datetime(2026, 1, 1, 18, tzinfo=UTC)
+    written = datetime(2026, 8, 26, tzinfo=UTC)
+    near = WeatherNextRenewal.objects.create(
+        starts_at=start,
+        day=day,
+        published_at=written,
+        first_seen_at=REFERENCE,
+        versions=["v"] * 24,
+        content=b"bad",
+    )
+    point = (SITE.latitude, SITE.longitude)
+    keep_past_renewal(day, point, REFERENCE)
+    near.content = np.zeros(BOX_SHAPE, "<f4").tobytes()
+    near.save()
+    keep_past_renewal(day, point, REFERENCE)
+    assert not CentreRun.objects.exists()
+    light = weathernext_light(SITE, day, 0.6).astype("<f4")
+    near.content = np.broadcast_to(light[:, None, None], BOX_SHAPE).tobytes()
+    near.save()
+    keep_past_renewal(day, point, REFERENCE)
+    row = CentreRun.objects.get()
+    assert row.published_at == start + 8 * HOUR
+    assert row.layout["written_at"] == written.isoformat()
