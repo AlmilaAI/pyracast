@@ -1101,9 +1101,8 @@ def _build_compared_day(
                     scored=scored,
                     settled_production=measured.settled,
                     forecast_slot_at=(
-                        option.slot_at
-                        if (option := day.judged.option_of(key[0]))
-                        and option.forecast_id not in lacking
+                        source.option.slot_at
+                        if (source := day.judged.source_of(key[0])) and source.key not in lacking
                         else None
                     ),
                 )
@@ -1176,30 +1175,32 @@ def _build_compared_day(
 
 def _lacking_an_hour(
     judged: Judged, energies: Mapping[IntervalKey, Decimal | None], due: Collection[IntervalKey]
-) -> set[int]:
+) -> set[tuple[int, bool]]:
     """The forecasts without an energy for an hour they are compared on. Such a forecast is not
     compared at all: its other hours alone would flatter it."""
     return {
-        option.forecast_id
+        source.key
         for key in due
-        if energies.get(key) is None and (option := judged.option_of(key[0])) is not None
+        if energies.get(key) is None and (source := judged.source_of(key[0])) is not None
     }
 
 
 def _without(
-    lacking: Collection[int], judged: Judged, energies: Mapping[IntervalKey, Decimal | None]
+    lacking: Collection[tuple[int, bool]],
+    judged: Judged,
+    energies: Mapping[IntervalKey, Decimal | None],
 ) -> Mapping[IntervalKey, Decimal | None]:
     if not lacking:
         return energies
     return {
         key: energy
         for key, energy in energies.items()
-        if (option := judged.option_of(key[0])) is not None and option.forecast_id not in lacking
+        if (source := judged.source_of(key[0])) is not None and source.key not in lacking
     }
 
 
 def _forecast_name(day: PastDay, figure: Figure | None, choice: MarketChoice) -> ForecastName:
-    if figure is not None and figure.calculated_afterwards:
+    if choice != "intraday" and figure is not None and figure.calculated_afterwards:
         return "model"
     return choice if day.plan_day or choice != "plan" else "forecast"
 

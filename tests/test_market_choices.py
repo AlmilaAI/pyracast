@@ -25,6 +25,7 @@ from pyracast.plants.performance import production_comparison
 from pyracast.plants.regime import InitialRegime, declare_initial_regime
 from pyracast.plants.standing_forecast import GATES, MarketChoice
 from tests.support.domain import NOW
+from tests.support.invariants import stored_again
 from tests.support.plant_operations import make_plant
 from tests.support.series_reads import SeriesReads, local_day, official_day, official_mapping
 from tests.support.series_reads import series_reads_fixture as series_reads_fixture
@@ -236,13 +237,36 @@ def test_the_latest_day_keeps_a_chosen_market_that_only_an_older_day_tells_apart
     assert compared(read, gate="sale")["gates"] == ["plan", "intraday"]
 
 
+def calculated_day(read: SeriesReads) -> MethodIssue:
+    read.meter(-1, 0, by_hour=OUTPUT)
+    parent = read.retrospective(-1, time(8, 40), power_mw=10)
+    assert not compared(read)["gates"]
+    look = read.retrospective(-1, time(9), power_mw=8)
+    parent.diagnostics["intraday"] = {
+        "at": at(-1, 6, 35).isoformat(),
+        "payloads": look.payloads,
+        "steps": look.steps,
+        "stages": look.stages,
+        "inputs": look.inputs,
+        "diagnostics": look.diagnostics,
+        "outage_scenarios": look.outage_scenarios,
+    }
+    look.delete()
+    stored_again(parent)
+    return parent
+
+
+@pytest.mark.parametrize("calculated", [False, True])
 def test_outages_change_every_figure_of_a_day_and_never_its_rounds(
-    series_reads: SeriesReads,
+    series_reads: SeriesReads, calculated: bool
 ) -> None:
     read = series_reads
     mapping = licensed(read)
     official_day(read, mapping, -1, energy=PLAN)
-    market_day(read)
+    if calculated:
+        calculated_day(read)
+    else:
+        market_day(read)
     scope = (
         WorkspaceMember(read.system.member),
         read.system.tenant.pk,
@@ -281,7 +305,11 @@ def test_outages_change_every_figure_of_a_day_and_never_its_rounds(
         for gate, field, energies in (
             ("plan", "forecast_energy_mwh", [10] * 9),
             ("intraday", "planned_energy_mwh", [10] * 9),
-            ("intraday", "forecast_energy_mwh", [8, 8, 8, 9, 9, 6, 6, 6, 6]),
+            (
+                "intraday",
+                "forecast_energy_mwh",
+                [8] * 9 if calculated else [8, 8, 8, 9, 9, 6, 6, 6, 6],
+            ),
         ):
             assert column(stopped[gate], field) == [
                 energy * runs for energy, runs in zip(energies, lit, strict=True)
@@ -526,3 +554,59 @@ def test_many_days_of_many_rounds_cost_no_more_queries_than_one(
         counts.append(len(captured))
     # A plant with a filed plan reads its links and its hours besides what every plant reads.
     assert counts[0] == counts[1] <= 9
+
+
+def test_a_calculated_look_stands_beside_its_own_plan(series_reads: SeriesReads) -> None:
+    read = series_reads
+    mapping = licensed(read)
+    official_day(read, mapping, -1, energy=PLAN)
+    parent = calculated_day(read)
+    assert compared(read)["gates"] == ["plan", "intraday"]
+    shown = compared(read, gate="intraday")
+    assert shown["days"][0]["forecast_calculated_afterwards"]
+    assert shown["forecast_name"] == "intraday"
+    assert column(shown, "forecast_energy_mwh") == [8] * 9
+    assert column(shown, "planned_energy_mwh") == [10] * 9
+    assert shown["forecast_error_total_mwh"] == 10 + 8
+    hours = shown["days"][0]["hours"]
+    assert [h["forecast_energy_mwh"] for h in hours][:2] == [10, 8]
+    day = local_day(-1).isoformat()
+    export = read.client.get(
+        read.path("performance/export"), {"start_date": day, "end_date": day, "gate": "intraday"}
+    )
+    workbook = load_workbook(BytesIO(export.content))
+    try:
+        title, first, second, *_ = workbook["Hours"].iter_rows(values_only=True)
+        assert (
+            first[title.index("Forecast time")]
+            == second[title.index("Forecast time")]
+            == "Model forecast"
+        )
+        assert [row[4] for row in workbook["Hours"].iter_rows(min_row=2, values_only=True)] == [
+            h["forecast_energy_mwh"] for h in hours
+        ]
+    finally:
+        workbook.close()
+    assert column(compared(read), "forecast_energy_mwh") == [10] * 9
+    parent.delete()
+    assert not compared(read)["gates"]
+
+
+@pytest.mark.parametrize(("month", "day", "hour", "fold"), [(3, 29, 3, 0), (10, 25, 2, 1)])
+def test_intraday_gate_counts_elapsed_hours(month: int, day: int, hour: int, fold: int) -> None:
+    start = datetime(2026, month, day, hour, tzinfo=ZoneInfo("Europe/Berlin"), fold=fold)
+    assert GATES["intraday"](start.date())(start).timestamp() == start.timestamp() - 3600
+
+
+def test_all_quarters_take_the_decision_of_their_hour() -> None:
+    from pyracast.plants.forecast_selection import ForecastOption
+    from pyracast.plants.issue_choice import Judged, Source
+
+    seven = at(-1, 7).astimezone(UTC)
+    eight = seven + timedelta(hours=1)
+    old = ForecastOption(1, at(-2, 12, 30))
+    new = ForecastOption(1, at(-1, 6, 35))
+    judged = Judged((Source(old, frozenset({seven})), Source(new, frozenset({eight}), True)))
+    for minute in (0, 15, 30, 45):
+        assert judged.source_of(seven + timedelta(minutes=minute)) == judged.sources[0]
+        assert judged.source_of(eight + timedelta(minutes=minute)) == judged.sources[1]

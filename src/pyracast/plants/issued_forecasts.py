@@ -113,6 +113,13 @@ class PastRounds:
             return next(rounds_before(self.reserves, closes), None)
         return self.estimate if self.estimate.slot_at < closes else None
 
+    @property
+    def has_look(self) -> bool:
+        return getattr(self.estimate, "intraday_at", None) is not None
+
+    def intraday(self) -> PastRounds:
+        return self if self.has_look else self.told()
+
     def told(self) -> PastRounds:
         """Without what no customer could open that day."""
         return replace(self, reserves=(), estimate=None)
@@ -582,6 +589,8 @@ def issue_options(
         )
     )
     if any(day < today for day in target_dates):
+        if include_retrospective:
+            annotations["intraday_at"] = KeyTransform("at", KeyTransform("intraday", "diagnostics"))
         annotations["may_count_losses"] = Q(stages__whole_plant__isnull=False) | Q(
             inputs__incident_revision_ids__0__isnull=False
         )

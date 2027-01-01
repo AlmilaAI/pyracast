@@ -64,6 +64,7 @@ from pyracast.method_forecasts.outlook_readings import outlook_readings
 from pyracast.method_forecasts.price_stop_runtime import price_awaited
 from pyracast.method_forecasts.readiness import plants_notices, with_readiness
 from pyracast.method_forecasts.refresh_status import day_refresh_state
+from pyracast.method_forecasts.retrospective import prioritize_opened_day
 from pyracast.method_forecasts.retrospective_reconcile import failed_replacements
 from pyracast.notifications.forecast_export import (
     forecast_return_hour_trial,
@@ -377,6 +378,14 @@ class PerformanceView(ScopedView[Plant]):
             prices=zero_prices,
             **data.validated_data,
         )
+        if (
+            len(result.days) == 1
+            and result.days[0].forecast_calculated_afterwards
+            and not result.gates
+        ):
+            prioritize_opened_day(
+                result.tenant_id, result.plant_id, result.days[0].date, result.evaluated_at
+            )
         return Response(PerformanceOutput(comparison_payload(result)).data)
 
 

@@ -1,7 +1,7 @@
 """Which forecast stood when a market decision closed: by the clock alone, never by its result."""
 
 from collections.abc import Callable, Iterable, Iterator, Mapping
-from datetime import date, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from typing import Literal, get_args
 
 from pyracast.epias import TIMEZONE as MARKET_ZONE
@@ -28,7 +28,7 @@ def _day_ahead(gate: MarketGate) -> Callable[[date], Gate]:
 GATES: Mapping[MarketChoice, Callable[[date], Gate]] = {
     "sale": _day_ahead(MarketGate.SALE),
     "plan": _day_ahead(MarketGate.PLAN),
-    "intraday": lambda _day: lambda hour: hour - INTRADAY_LEAD,
+    "intraday": lambda _day: lambda hour: hour.astimezone(UTC) - INTRADAY_LEAD,
 }
 
 
