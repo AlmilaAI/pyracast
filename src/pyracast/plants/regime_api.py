@@ -4,7 +4,7 @@ from django.utils import timezone
 from django.utils.translation import gettext_lazy as _
 from rest_framework import serializers
 
-from pyracast.api.serializers import FiniteFloat, InputSerializer
+from pyracast.api.serializers import FiniteDecimal, FiniteFloat, InputSerializer
 from pyracast.errors import ENTER_A_VALUE, UNEXPECTED
 from pyracast.plants.capacity import in_force, local_day, row_state
 from pyracast.plants.models import (
@@ -13,6 +13,7 @@ from pyracast.plants.models import (
     Plant,
     SchemeKind,
     SellerKind,
+    SupportPriceUnit,
     ValueSource,
 )
 from pyracast.plants.regime import (
@@ -49,6 +50,12 @@ class RegimeOperationInput(InputSerializer):
         choices=SchemeKind.choices, required=False, allow_null=True, default=None
     )
     scheme_ends_on = serializers.DateField(required=False, allow_null=True, default=None)
+    support_price = FiniteDecimal(
+        max_digits=12, decimal_places=6, required=False, allow_null=True, default=None
+    )
+    support_price_unit = serializers.ChoiceField(
+        choices=SupportPriceUnit.choices, required=False, allow_null=True, default=None
+    )
     purchase_start = serializers.DateField(required=False, allow_null=True, default=None)
     grid_level = serializers.ChoiceField(
         choices=GridLevel.choices, required=False, allow_null=True, default=None
@@ -104,6 +111,8 @@ class RegimeOperationInput(InputSerializer):
             seller_other=data.get("seller_other"),
             scheme=data.get("scheme"),
             scheme_ends_on=data.get("scheme_ends_on"),
+            support_price=data.get("support_price"),
+            support_price_unit=data.get("support_price_unit"),
             purchase_start=data.get("purchase_start"),
             grid_level=data.get("grid_level"),
             feeds_consumer_at_connection_point=data.get("feeds_consumer_at_connection_point"),
@@ -127,6 +136,8 @@ class RegimeRowOutput(serializers.Serializer[dict[str, Any]]):
     seller_other = serializers.CharField(allow_null=True)
     scheme = serializers.ChoiceField(choices=SchemeKind.choices, allow_null=True)
     scheme_ends_on = serializers.DateField(allow_null=True)
+    support_price = serializers.FloatField(allow_null=True)
+    support_price_unit = serializers.ChoiceField(choices=SupportPriceUnit.choices, allow_null=True)
     purchase_start = serializers.DateField(allow_null=True)
     grid_level = serializers.ChoiceField(choices=GridLevel.choices, allow_null=True)
     feeds_consumer_at_connection_point = serializers.BooleanField(allow_null=True)

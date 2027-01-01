@@ -1,9 +1,9 @@
 import { useLocale, useTranslations } from "next-intl";
 import { shiftDay } from "@/lib/format/time";
-import { MISSING } from "@/lib/format/number";
 import { useFormat } from "@/lib/format/use-format";
 import { usePlantUnits } from "@/ui/plant-units";
 import type { ComparisonDayData, Performance } from "./comparison-figures";
+import { MissingCell } from "./missing-cell";
 import { useComparisonNames } from "./comparison-names";
 
 type Month = Performance["months"][number];
@@ -19,16 +19,6 @@ type ErrorSource = Shares &
         | "forecast_error_total_mwh"
         | "plan_error_total_mwh"
     >;
-
-export function MissingCell() {
-    const interval = useTranslations("ForecastIntervals");
-    return (
-        <>
-            <span aria-hidden="true">{MISSING}</span>
-            <span className="sr-only">{interval("data_unavailable")}</span>
-        </>
-    );
-}
 
 export function ErrorCard({
     headingLevel: Heading,

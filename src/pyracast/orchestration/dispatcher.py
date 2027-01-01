@@ -26,6 +26,7 @@ from pyracast.background.failures import (
 )
 from pyracast.incidents.stop_decisions import settle_unseen_stop_questions
 from pyracast.log_context import scoped_context
+from pyracast.market_rules.dollar_rates import dispatch_dollar_rates
 from pyracast.market_rules.months import MonthRefresh
 from pyracast.market_rules.publication import publish as publish_market_rules
 from pyracast.metering.directory_reconcile import (
@@ -77,6 +78,7 @@ from pyracast.orchestration.background import (
 from pyracast.orchestration.kinds import (
     CENTRE_RUN,
     COUNTRY_RUN,
+    DOLLAR_RATES,
     FORECAST_UPDATE,
     FORECAST_UPDATE_FORWARD,
     KEPT_PAST,
@@ -315,7 +317,7 @@ def _background_actors(actors: Mapping[str, Actor[[int], None]]) -> BackgroundAc
 def _background(
     actors: Mapping[str, Actor[[int], None]], admission: CycleAdmission, now: datetime
 ) -> PhaseOutcome:
-    """Each part goes on although another one fails; the weather comes in by the last."""
+    """Each part goes on although another one fails."""
 
     def forward_updates() -> int:
         if admission.ready_forward_updates is False:
@@ -340,6 +342,7 @@ def _background(
         ("kept_pasts", kept_pasts),
         ("work", partial(dispatch_background, _background_actors(actors), admission=admission)),
         ("weather_runs", weather_runs),
+        ("dollar_rates", partial(dispatch_dollar_rates, actors[DOLLAR_RATES.actor], now=now)),
     ):
         try:
             published += part()

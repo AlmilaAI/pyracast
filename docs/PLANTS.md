@@ -6,7 +6,7 @@ Read before designing screens, records or mails. Hours, duties and the cost of a
 | Way of selling | One more MWh earns | Incentive to stop |
 |---|---|---|
 | Market, also after support ends | PTF if sold, imbalance price otherwise, less variable grid fee | Below the fee, even if sold |
-| YEKDEM, chosen by 30 November for a whole year; check participation in the [final list for that year](https://epdk.gov.tr/Detay/Icerik/4-16511/2027-yili-nihai-yek-listesi-yayinlanmistir) | The fixed YEK price + 2 % of PTF: it sells at PTF, pays 0.98 × PTF back and gets the YEK price, except above the plan in some hours: [MARKET.md](MARKET.md) [YEK] 4, 5, 18, 23, [7667] | No |
+| YEKDEM, chosen by 30 November for a whole year; see that year's [final list](https://epdk.gov.tr/Detay/Icerik/4-16511/2027-yili-nihai-yek-listesi-yayinlanmistir) | The YEK price in US cents (at that day's central bank buying rate [YEK] 3) + 2 % of PTF: it sells at PTF, pays 0.98 × PTF back and gets the YEK price, except above the plan in some hours: [MARKET.md](MARKET.md) [YEK] 4, 5, 18, 23, [7667] | No |
 | YEKA tender | GES-4: PTF without a floor in a chosen market window, then the bid price, indexed quarterly, for 23 GWh per MW; since 2024 PTF with a floor for 60 months, then the bid price for 20 years [YEKA] | Only in a GES-4 window, as Market |
 | Private contract | By contract; hourly amounts are notified | If tied to PTF |
 | Through an aggregator | As its own scheme; how they share it is private | As its scheme |
@@ -25,10 +25,10 @@ Read before designing screens, records or mails. Hours, duties and the cost of a
 |---|---|---|
 | Trader or market operations, at the owner or an aggregator | Offers, plan, bilateral notices, intraday trades | 24 hourly MWh well before 12:30, again before 15:30, the rest of today as it changes; to paste or pull |
 | Operations engineer, site manager | What stops when; who is told | An outage entered in a minute that lowers the forecast at once; expected against actual output |
-| Technical manager of the owner | Repairs, contracts, monthly | Output against expectation, in money |
-| Energy manager or maintenance chief of an unlicensed site | Which loads run in tomorrow's sun | Tomorrow's hourly kWh on a phone by mid-afternoon; a plain alert when something is broken |
+| Owner's technical manager | Repairs, contracts, monthly | Output against expectation, in money |
+| Energy manager or maintenance chief of an unlicensed site | Which loads run in tomorrow's sun | Tomorrow's hourly kWh on a phone by mid-afternoon; a plain alert when something breaks |
 
-The person who enters an outage is often not the one who files the plan: name what each must do, and by when.
+Who enters an outage is often not who files the plan: name what each must do, and by when.
 
 ## Asking for the facts of a plant
 | Fact | Ask | Often unknown |

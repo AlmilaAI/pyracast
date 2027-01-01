@@ -38,7 +38,7 @@ Hourly trading/settlement. 15-minute balancing from 2028-01-01 earliest [DEC5].
 
 [EPİAŞ](https://www.epias.com.tr/gun-oncesi-piyasasi/teklifler/) interpolates linearly. Up to 32 ascending sale levels including [CAP] bounds, 0.01 TL/MWh ticks, negative whole lots (0.1 MWh). Excess supply can [reduce floor fills](https://www.epias.com.tr/wp-content/uploads/2025/03/Gun-Oncesi-Elektrik-Piyasasi-PTF-Belirleme-Yontemi.pdf#page=4).
 
-[Guide p. 30](https://www.epias.com.tr/wp-content/uploads/2020/01/G%C3%96P-KULLANICI-KILAVUZU-KOP%C4%B0-1.pdf#page=31): importing replaces the company’s entire hourly offer for that day and region. Latest version wins. Pasting checks column count only. Verify prices before saving.
+[Guide p. 30](https://www.epias.com.tr/wp-content/uploads/2020/01/G%C3%96P-KULLANICI-KILAVUZU-KOP%C4%B0-1.pdf#page=31): importing replaces the company’s entire hourly offer for that day and region. Latest version wins. Pasting checks column count only. Check before saving.
 
 ## A temporary export limit
 Record confirmed connection limits in AC MW. YAT instructions can specify an
@@ -88,16 +88,16 @@ No known forecast or weather filing duty. Systematic balance breaches [DUY] 6(4)
 | Data | Route | Delay | Limits |
 |---|---|---|---|
 | First and final KGÜP, EAK, plan after intraday (KUDÜP), hourly | EPİAŞ Transparency REST: `dpp-first-version`, `dpp`/`dpp-bulk`, `aic`, `sbfgp` | D-1; changes in `dpp` within the hour, in KUDÜP after it | Own account; ticket lasts 2 h [API]. Plant's sum unless asked by unit |
-| Output per plant | `realtime-generation` | Latest eligible date: yesterday (today returns HTTP 400, [single-plant API](https://seffaflik.epias.com.tr/electricity-service/technical/en/index.html) §5.80; no yesterday guarantee; bulk §5.81 unspecified) | Licensed list only |
+| Output per plant | `realtime-generation` | Yesterday latest (today HTTP 400, [single-plant API](https://seffaflik.epias.com.tr/electricity-service/technical/en/index.html) §5.80; no yesterday guarantee; bulk §5.81 unspecified) | Licensed list only |
 | Settled injection per plant | `injection-quantity` | Next month | Licensed only |
 | Prices, system direction | `mcp`, `system-marginal-price`, `system-direction` | `mcp` D-1 | Public |
 | Fault and maintenance notices | DBP, `iip-service/v1/message/list` ([API](https://dahilibilgi.epias.com.tr/iip-service/technical/tr/index.html)) | As filed | Own account; lost MW per plant. Replaces the Transparency service |
 | Unlicensed plant's hourly injection and use | Owner asks network operator | 5 working days | No interface found [NET] |
 
-The 2027 [LIST] specifies “per plant” only for D output. No published TPYS/DBP filing API. TPYS requires SMS.
+2027 [LIST] limits “per plant” to D output. No published TPYS/DBP filing API. TPYS requires SMS.
 
 ## What an error costs
-Hourly. A = injection. Only licensed plants subtract offtake from 1 Nov 2026. B = final plan adjusted for instructions/reserves.
+Hourly. A = injection. Licensed only: subtract offtake since November 2026. B = final plan adjusted for instructions/reserves.
 
 **Deviation (KÜPST)**, output against the **plan** = max(0, |A − B| − m × B) × max(750 TL, PTF, SMF) × n [DEV] [DUY] 110
 
@@ -122,11 +122,12 @@ V = 100 (150 until 31 October 2026), B₀ = 100 TL/MWh. Short k/l 0.06/0.03, lon
 Balance groups net opposite hourly errors up to 4.9% of each member’s volume [GRP] (5% through 2026; max of output/sales excluding purchases/withdrawals); parties settle remainders individually [DUY] 111(3)-(5). Aggregators excluded.
 
 **YEKDEM and YEKA** since 19 Oct 2026 [YEK] 23(6)-(7). Per UEVÇB, output above final KGÜP (zero if unfiled), adjusted for instructions/reserves, loses support when both hold:
-- PTF < YEK price + domestic-part price.
-- A reduction instruction applies, or system long with PTF or SMF < V.
+- PTF < support including domestic parts.
+- Reduction instruction, or system long with PTF or SMF < V.
 
-[YEK] 3(1)(ğ) defines KGÜP at balancing start. [DUY] 69(1) allows updates through H−30. EPİAŞ’s settlement shows cuts from 13 November 2026, including YEKA. Across 14 hours with PTF ≤1,000, solar RMSE was 0.26 MWh with the final plan, 26.10 with the first.
-Verify each price switch by contract or [issuer record](https://kap.org.tr/tr/api/file/download/4028328d9e2771a0019e5b04c87023c0#page=107). Tender-based dates can differ a day.
+[YEK] 3(1)(ğ) defines KGÜP at balancing start. [DUY] 69(1) allows updates through H−30. EPİAŞ’s settlement shows cuts from 13 November 2026, including YEKA. Solar RMSE (14 hours, PTF ≤1,000): final 0.26 MWh, first 26.10.
+Lost TL = excess MWh × (support − j × PTF) [YEK] 18, 23. 23(7) exempts only aggregator groups failing an instruction.
+Verify switches by contract or [issuer](https://kap.org.tr/tr/api/file/download/4028328d9e2771a0019e5b04c87023c0#page=107). Tender dates can differ a day.
 
 ## Sources
 RG = resmigazete.gov.tr/eskiler/; M = mevzuat.gov.tr consolidated text, by number.

@@ -165,16 +165,22 @@ def record_mapping_state(
         values.save(force_insert=True)
 
 
-def available_knowledge(plant: Plant, known_by: datetime | None) -> QuerySet[ScheduleKnowledge]:
-    rows = ScheduleKnowledge.objects.filter(plant=plant, available_at__isnull=False)
+def available_knowledge(
+    plant: Plant | None, known_by: datetime | None
+) -> QuerySet[ScheduleKnowledge]:
+    rows = ScheduleKnowledge.objects.filter(available_at__isnull=False)
+    if plant is not None:
+        rows = rows.filter(plant=plant)
     if known_by is not None:
         rows = rows.filter(available_at__lte=known_by)
     return rows
 
 
-def known_mappings(plant: Plant, known_by: datetime | None) -> QuerySet[ScheduleState]:
-    history = ScheduleKnowledge.objects.filter(plant=plant)
-    states = ScheduleState.objects.filter(mapping__plant=plant)
+def known_mappings(plant: Plant | None, known_by: datetime | None) -> QuerySet[ScheduleState]:
+    history = ScheduleKnowledge.objects.filter(plant_id=OuterRef("mapping__plant_id"))
+    states = ScheduleState.objects.all()
+    if plant is not None:
+        states = states.filter(mapping__plant=plant)
     if known_by is None:
         blocked = history.filter(available_at=None)
     else:

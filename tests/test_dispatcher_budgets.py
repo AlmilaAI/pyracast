@@ -1336,6 +1336,7 @@ def test_delivery_health_counts_match_listed_across_all_checks_and_boundaries(
         "market_account",
         "market_acquisitions",
         "market_prices",
+        "dollar_rates",
         "outreach",
         "outreach_refusals",
         "forecast_past",

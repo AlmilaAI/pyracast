@@ -28,6 +28,8 @@ type MockRegimeRow = {
     scheme:
         "market" | "yekdem" | "yeka" | "unlicensed_purchase" | "other" | null;
     scheme_ends_on: string | null;
+    support_price: number | null;
+    support_price_unit: "us_cent_kwh" | "tl_mwh" | null;
     purchase_start: string | null;
     grid_level: "transmission" | "distribution" | null;
     feeds_consumer_at_connection_point: boolean | null;
@@ -46,6 +48,8 @@ const licensedRow: MockRegimeRow = {
     seller_other: null,
     scheme: "yekdem",
     scheme_ends_on: "2034-12-31",
+    support_price: null,
+    support_price_unit: null,
     purchase_start: null,
     grid_level: "transmission",
     feeds_consumer_at_connection_point: null,
@@ -72,6 +76,8 @@ const unlicensedRow: MockRegimeRow = {
     seller_other: null,
     scheme: "unlicensed_purchase",
     scheme_ends_on: null,
+    support_price: null,
+    support_price_unit: null,
     purchase_start: "2024-06-01",
     grid_level: "distribution",
     feeds_consumer_at_connection_point: true,
@@ -2416,5 +2422,229 @@ for (const lang of ["tr", "en"] as const) {
             expect("scheme" in body).toBe(false);
             expect("scheme_ends_on" in body).toBe(false);
         }
+    });
+}
+
+for (const [lang, text] of [
+    [
+        "en",
+        {
+            price: "Support price",
+            unit: "Unit",
+            cents: "US cents/kWh",
+            hint: "The support price you are paid, domestic parts included.",
+            lira: "When a TL price is updated, add the new one with the day it applies from.",
+            missing: "Not set",
+            saved: "13.3 US cents/kWh",
+            tender: "1,180.5 TL/MWh (From 1 October 2026)",
+            noUnit: "Could not be saved.Unit: Choose the unit of the price.",
+            noNumber: "Enter the price as a number, such as 13.3.",
+            grouped: "Check the dot in 6.650: remove it for 6650 TL/MWh.",
+            edit: "Fix this entry",
+            add: "Add dated change",
+            day: "Applies from",
+            save: "Save licence and sales",
+        },
+    ],
+    [
+        "tr",
+        {
+            price: "Destek fiyatı",
+            unit: "Birim",
+            cents: "ABD cent/kWh",
+            hint: "Aldığınız destek fiyatı; yerli katkı dahil.",
+            lira: "TL fiyat güncellendikçe yenisini, geçerli olduğu günle ekleyin.",
+            missing: "Girilmedi",
+            saved: "13,3 ABD cent/kWh",
+            tender: "1.180,5 TL/MWh (1 Ekim 2026 tarihinden itibaren)",
+            noUnit: "Kaydedilemedi.Birim: Fiyatın birimini seçin.",
+            noNumber: "Fiyatı sayıyla girin. Örnek: 13,3.",
+            grouped:
+                "6.650 içindeki noktayı kontrol edin: 6650 TL/MWh için noktayı kaldırın.",
+            edit: "Bu kaydı düzelt",
+            add: "Tarihli değişiklik ekle",
+            day: "Geçerlilik başlangıcı",
+            save: "Lisans ve satış bilgilerini kaydet",
+        },
+    ],
+] as const) {
+    test(`a supported plant's price is entered beside its scheme (${lang})`, async ({
+        page,
+    }) => {
+        await page.clock.setFixedTime(new Date("2026-12-20T09:00:00Z"));
+        const row: MockRegimeRow = { ...licensedRow, warnings: [] };
+        const state = await setupWorkspace(page, {
+            language: lang,
+            regime: { revision: 1, rows: [row] },
+        });
+        const posted: Record<string, unknown>[] = [];
+        await page.route("**/plants/21/regime/", (route) => {
+            const body = route.request().postDataJSON() as MockRegimeRow;
+            posted.push({ ...body });
+            const saved = {
+                ...state.getPlant(),
+                regime: {
+                    revision: posted.length + 1,
+                    rows: [
+                        {
+                            ...row,
+                            ...("support_price" in body
+                                ? {
+                                      support_price: body.support_price,
+                                      support_price_unit:
+                                          body.support_price_unit,
+                                  }
+                                : {}),
+                        },
+                    ],
+                },
+            };
+            state.setPlant(saved);
+            return route.fulfill({ json: saved });
+        });
+        await page.goto(SALES_URL);
+        const price = page.getByLabel(text.price, { exact: true });
+        const unit = page.getByLabel(text.unit, { exact: true });
+        const save = page.getByRole("button", { name: text.save });
+        const alert = page.locator("main").getByRole("alert");
+        const shown = page
+            .locator("article.capacity-layout dl > div")
+            .filter({ hasText: text.price });
+        const edit = page.getByRole("button", { name: text.edit, exact: true });
+
+        await expect(shown).toHaveText(`${text.price}${text.missing}`);
+        await edit.click();
+        await expect(page.getByText(text.hint)).toBeVisible();
+        expect(await accessibilityViolations(page)).toEqual([]);
+
+        // Left empty, it is not sent and stays unknown.
+        await save.click();
+        await expect.poll(() => posted.length).toBe(1);
+        expect(posted[0]).not.toHaveProperty("support_price");
+
+        await edit.click();
+        await price.fill(lang === "tr" ? "13,3" : "13.3");
+        await save.click();
+        await expect(alert).toHaveText(text.noUnit);
+        await unit.selectOption("tl_mwh");
+        await expect(page.getByText(text.lira)).toBeVisible();
+        await price.fill("6.650");
+        await save.click();
+        await expect(alert).toContainText(text.grouped);
+        await unit.selectOption({ label: text.cents });
+        await expect(page.getByText(text.lira)).toHaveCount(0);
+        await price.fill("abc");
+        await save.click();
+        await expect(alert).toContainText(text.noNumber);
+        expect(posted).toHaveLength(1);
+
+        await price.fill(lang === "tr" ? "13,3" : "13.3");
+        await save.click();
+        await expect(shown).toHaveText(`${text.price}${text.saved}`);
+        expect(posted[1]).toMatchObject({
+            support_price: 13.3,
+            support_price_unit: "us_cent_kwh",
+        });
+        expect(posted[1]).not.toHaveProperty("scheme");
+
+        // Another unit takes the amount shown with it, and an emptied price is not known again.
+        await edit.click();
+        await expect(price).toHaveValue(lang === "tr" ? "13,3" : "13.3");
+        await unit.selectOption("tl_mwh");
+        await price.fill("6650");
+        await save.click();
+        await expect.poll(() => posted.length).toBe(3);
+        expect(posted[2]).toMatchObject({
+            support_price: 6650,
+            support_price_unit: "tl_mwh",
+        });
+        await edit.click();
+        await price.fill("");
+        await save.click();
+        await expect(shown).toHaveText(`${text.price}${text.missing}`);
+        expect(posted[3]).toMatchObject({
+            support_price: null,
+            support_price_unit: null,
+        });
+    });
+
+    test(`a price in lira shows since when it holds and a dated change starts from it (${lang})`, async ({
+        page,
+    }) => {
+        await page.clock.setFixedTime(new Date("2026-12-20T09:00:00Z"));
+        const tender: MockRegimeRow = {
+            ...licensedRow,
+            scheme: "yeka",
+            scheme_ends_on: "2027-06-30",
+            support_price: 1180.5,
+            support_price_unit: "tl_mwh",
+            warnings: [],
+        };
+        await setupWorkspace(page, {
+            language: lang,
+            regime: {
+                revision: 4,
+                rows: [
+                    {
+                        ...tender,
+                        entry: 4,
+                        first_day: "2026-12-01",
+                        seller: "self",
+                    },
+                    {
+                        ...tender,
+                        entry: 3,
+                        first_day: "2026-10-01",
+                        state: "past",
+                    },
+                    {
+                        ...tender,
+                        entry: 2,
+                        first_day: "2026-07-01",
+                        support_price: 1100,
+                        state: "past",
+                    },
+                    {
+                        ...tender,
+                        entry: 1,
+                        first_day: "2026-01-01",
+                        scheme: "market",
+                        support_price: null,
+                        support_price_unit: null,
+                        state: "past",
+                    },
+                ],
+            },
+        });
+        const posted: Record<string, unknown>[] = [];
+        await page.route("**/plants/21/regime/", (route) => {
+            posted.push(route.request().postDataJSON());
+            return route.fulfill({ json: plant });
+        });
+        await page.goto(SALES_URL);
+        const cards = page.locator("article.capacity-layout");
+        await expect(cards.nth(0)).toContainText(text.tender);
+        await expect(cards.nth(1)).toContainText(text.tender);
+        await expect(cards.nth(2)).not.toContainText(text.tender);
+        await expect(cards.nth(3)).not.toContainText(text.price);
+
+        await page.getByRole("button", { name: text.add }).click();
+        const price = page.getByLabel(text.price, { exact: true });
+        await expect(price).toHaveValue(lang === "tr" ? "1180,5" : "1180.5");
+        // Before the support began and after it ended there is no price to enter.
+        for (const day of ["2026-03-01", "2027-07-01"]) {
+            await page.getByLabel(text.day).fill(day);
+            await expect(price).toHaveCount(0);
+        }
+        await page.getByLabel(text.day).fill("2027-01-01");
+        await price.fill(lang === "tr" ? "1242,755" : "1242.755");
+        await page.getByRole("button", { name: text.save }).click();
+        await expect.poll(() => posted.length).toBe(1);
+        expect(posted[0]).toMatchObject({
+            operation: "add",
+            first_day: "2027-01-01",
+            support_price: 1242.755,
+            support_price_unit: "tl_mwh",
+        });
     });
 }

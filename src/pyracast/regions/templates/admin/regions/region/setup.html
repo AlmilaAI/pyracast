@@ -18,7 +18,7 @@
   </dl>
 {% endblock %}
 {% block content %}
-  {% if action_form.errors or checked_document_form.errors or epias_form.errors or epias_version_form.errors or epias_propose_form.errors or facts_form.errors or regime_evidence_form.errors or grid_level_form.errors or delivery_form.errors or reset_form.errors %}
+  {% if action_form.errors or checked_document_form.errors or epias_form.errors or epias_version_form.errors or epias_propose_form.errors or facts_form.errors or regime_evidence_form.errors or grid_level_form.errors or support_price_form.errors or delivery_form.errors or reset_form.errors %}
     <section class="notice notice--error" role="alert" tabindex="-1" data-error-summary aria-labelledby="errors-title">
       <h2 id="errors-title">{% translate "Review the changes" %}</h2>
       {% if action_form.errors %}{% include "admin/workspace/form_errors.html" with form=action_form %}{% endif %}
@@ -38,6 +38,7 @@
       {% if epias_form.errors or epias_version_form.errors or epias_propose_form.errors %}<p><a href="#production-data-title">{% translate "Check the EPİAŞ identifiers and message below." %}</a></p>{% endif %}
       {% if regime_evidence_form.errors %}{% include "admin/workspace/form_errors.html" with form=regime_evidence_form %}{% endif %}
       {% if grid_level_form.errors %}{% include "admin/workspace/form_errors.html" with form=grid_level_form %}{% endif %}
+      {% if support_price_form.errors %}{% include "admin/workspace/form_errors.html" with form=support_price_form %}{% endif %}
       {% if delivery_form.errors %}{% include "admin/workspace/form_errors.html" with form=delivery_form %}{% endif %}
       {% if reset_form.errors %}{% include "admin/workspace/form_errors.html" with form=reset_form %}{% endif %}
     </section>
@@ -133,6 +134,7 @@
               {% if row.seller_other %}<div><dt>{% translate "Seller details" %}</dt><dd>{{ row.seller_other }}</dd></div>{% endif %}
               {% if row.scheme_label %}<div><dt>{% translate "Support scheme" %}</dt><dd>{{ row.scheme_label }}</dd></div>{% endif %}
               {% if row.scheme_ends_on %}<div><dt>{% translate "Scheme ends on" %}</dt><dd>{{ row.scheme_ends_on|date:"j F Y" }}</dd></div>{% endif %}
+              {% if row.has_support_price %}<div><dt>{% translate "Support price" %}</dt><dd>{% if row.support_price %}{{ row.support_price }}{% else %}<span class="muted">{% translate "Not entered" %}</span>{% endif %}</dd></div>{% endif %}
               {% if row.licence_kind == "unlicensed" %}
                 {% if row.purchase_start %}<div><dt>{% translate "Purchase start" %}</dt><dd>{{ row.purchase_start|date:"j F Y" }}{% if row.purchase_phase_label %} · {{ row.purchase_phase_label }}{% endif %}</dd></div>{% endif %}
                 <div><dt>{% translate "Feeds a consumer at the same connection point?" %}</dt><dd>{% if row.feeds_consumer_at_connection_point is True %}{% translate "Yes" %}{% elif row.feeds_consumer_at_connection_point is False %}{% translate "No" %}{% else %}{% translate "Not set" %}{% endif %}</dd></div>
@@ -156,6 +158,30 @@
     {% else %}
       <p class="empty">{% translate "Not declared yet." %}</p>
     {% endif %}
+    {% if law_price_offer %}
+      <form method="post" class="callout">
+        {% csrf_token %}
+        <input type="hidden" name="action" value="enter_support_price">
+        {% for field in law_price_offer %}{{ field.as_hidden }}{% endfor %}
+        <p>{% translate "A solar plant on the YEKDEM list that ran by 30 June 2021 is paid 13.3 US cents/kWh, before domestic parts (Law 5346, Schedule I)." %}</p>
+        <button type="submit" class="btn btn--quiet">{% translate "Save 13.3 US cents/kWh" %}</button>
+      </form>
+    {% endif %}
+    {% if enters_support_price %}<details class="disclosure"{% if support_price_form.errors %} open{% endif %}>
+      <summary>{% translate "Enter support price" %}</summary>
+      <form method="post" class="form">
+        {% csrf_token %}
+        <input type="hidden" name="action" value="enter_support_price">
+        {{ support_price_form.expected_revision }}
+        <div class="field-grid">
+          {% include "admin/workspace/field.html" with field=support_price_form.first_day %}
+          {% include "admin/workspace/field.html" with field=support_price_form.support_price %}
+          {% include "admin/workspace/field.html" with field=support_price_form.support_price_unit %}
+          {% include "admin/workspace/field.html" with field=support_price_form.reference %}
+        </div>
+        <div class="form-actions"><button type="submit" class="btn btn--quiet">{% translate "Save support price" %}</button></div>
+      </form>
+    </details>{% endif %}
 
     <h3>{% translate "Licence and connection evidence" %}</h3>
     {% if regime_evidences %}

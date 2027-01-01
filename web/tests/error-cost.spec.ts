@@ -341,7 +341,7 @@ test("month and day views render cleanly at 390 px and 1280 px in Turkish and En
         .evaluateAll((nodes) =>
             nodes.map((node) => node.getBoundingClientRect().toJSON()),
         );
-    expect(lines.length).toBeGreaterThanOrEqual(4);
+    expect(lines).toHaveLength(3);
     for (let i = 1; i < lines.length; i++)
         expect(lines[i].top).toBeGreaterThanOrEqual(lines[i - 1].bottom);
     await page.setViewportSize({ width: 390, height: 844 });
@@ -638,6 +638,8 @@ test("error-cost view is hidden for unlicensed and storage plants", async ({
                     seller_other: null,
                     scheme: "unlicensed_purchase",
                     scheme_ends_on: null,
+                    support_price: null,
+                    support_price_unit: null,
                     purchase_start: "2020-01-01",
                     grid_level: "distribution",
                     feeds_consumer_at_connection_point: true,
@@ -1290,8 +1292,8 @@ for (const language of ["en", "tr"] as const) {
         );
         await page.goto(errorCostUrl.replace("2026-11", "2027-01"));
         const warning = tr
-            ? "Bu dönem için plan yayımlanmıyor."
-            : "Per-plant plans are not published for this period.";
+            ? "Bu dönem için ilk plan yayımlanmıyor."
+            : "First plans are not published for this period.";
         const excluded = page.locator(".error-cost-excluded-list");
         const check = async () => {
             await expect(
@@ -1440,3 +1442,367 @@ test("a first plan alone keeps imbalance while last KGÜP is pending", async ({
         "Not calculated",
     );
 });
+
+function supportedMonth(loss: components["schemas"]["SupportLossOutput"]) {
+    const day = makeDay("2026-11-30", {
+        compared_hours: 1,
+        forecast_calculated_afterwards: false,
+        forecast_slot_at: "2026-11-29T12:15:00Z",
+        compared_plan: planCosts(1, "1212", "14"),
+        compared_forecast: { imbalance_tl: "1212", kupst_tl: "54" },
+        compared_difference: { imbalance_tl: "0", kupst_tl: "40" },
+        support_loss: loss,
+        hours: [
+            makeHour(12, {
+                actual_energy_mwh: 9,
+                planned_energy_mwh: 7,
+                final_plan_mwh: loss.not_calculated_by_reason.missing_final
+                    ? null
+                    : 8,
+                forecast_energy_mwh: 7,
+                ptf: "500.00",
+                smf: "0.00",
+                direction: "surplus",
+                plan_imbalance_tl: "1212",
+                forecast_imbalance_tl: "1212",
+                plan_kupst_tl: "14",
+                forecast_kupst_tl: "54",
+                support_loss: loss,
+            }),
+        ],
+    });
+    return baseErrorCost({
+        kupst_plan: "last",
+        compared_hours: 1,
+        compared_days: 1,
+        calculated_afterwards_days: 0,
+        no_forecast_hours: 0,
+        no_forecast_plan: null,
+        compared_basis: "settled",
+        compared_plan: day.compared_plan,
+        compared_forecast: day.compared_forecast,
+        compared_difference: day.compared_difference,
+        support_billing: baseErrorCost().compared_billing,
+        support_loss: loss,
+        days: [day],
+    });
+}
+
+const loss = {
+    total_tl: "5510",
+    priced_hours: 1,
+    hours: 1,
+    plan_tl: "5510",
+    forecast_tl: "11020",
+    difference_tl: "5510",
+    plan_only_hours: 0,
+    plan_only_tl: null,
+    plan_mwh: 1,
+    candidate_mwh: null,
+    lower_bound: false,
+    provisional: false,
+    not_calculated_by_reason: {},
+};
+
+for (const language of ["tr", "en"] as const) {
+    test(`lost support keeps the larger forecast at both widths in ${language}`, async ({
+        page,
+    }) => {
+        const tr = language === "tr";
+        const label = tr ? "Kaybedilen destek" : "Lost support";
+        const more = tr ? "5.510 TL daha fazla" : "5,510 TL more";
+        await serveMonth(page, supportedMonth(loss), language);
+        await page.goto(errorCostUrl);
+        for (const width of [1280, 390]) {
+            await page.setViewportSize({ width, height: 900 });
+            const amounts = page
+                .locator(".error-cost-figures")
+                .filter({ hasText: label });
+            await expect(amounts).toContainText(more);
+            await expect(amounts).toContainText(tr ? "11.020 TL" : "11,020 TL");
+            await page
+                .getByRole("button", { name: label, exact: true })
+                .click();
+            const row = page.getByRole("button", {
+                name: tr ? /30 Kasım/ : /November 30/,
+            });
+            await expect(row).toContainText(more);
+            expect(
+                await page.evaluate(() => document.documentElement.scrollWidth),
+            ).toBe(width);
+            await row.click();
+            await expect(
+                page.getByRole("heading", { level: 2, name: /2026/ }),
+            ).toBeVisible();
+            await expect(amounts).toContainText(more);
+            const hours = page.locator(
+                width === 390
+                    ? ".error-cost-mobile-hours"
+                    : ".error-cost-desktop-hours",
+            );
+            await expect(hours).toContainText(more);
+            expect(
+                await page.evaluate(() => document.documentElement.scrollWidth),
+            ).toBe(width);
+            await page
+                .getByRole("button", { name: tr ? "Aya dön" : "Back to month" })
+                .click();
+        }
+    });
+}
+
+test("an editor can enter the price for potential excess", async ({ page }) => {
+    await serveMonth(
+        page,
+        supportedMonth({
+            ...loss,
+            hours: 0,
+            total_tl: null,
+            priced_hours: 0,
+            plan_tl: null,
+            forecast_tl: null,
+            difference_tl: null,
+            plan_mwh: null,
+            candidate_mwh: 1.5,
+            not_calculated_by_reason: { missing_support_price: 1 },
+        }),
+    );
+    await page.goto(errorCostUrl);
+    await expect(
+        page.getByRole("link", { name: "Destek fiyatını girin" }),
+    ).toHaveAttribute("href", /settings.*sales/);
+    await expect(page.getByText(/1,5 MWh/)).toBeVisible();
+    await page.route("**/api/tenants/", (route) =>
+        route.fulfill({
+            json: paged([
+                tenantRow({ id: 1, name: "Workspace", role: "viewer" }),
+            ]),
+        }),
+    );
+    await page.reload();
+    await expect(page.getByText(/1,5 MWh/)).toBeVisible();
+    await expect(
+        page.getByRole("link", { name: "Destek fiyatını girin" }),
+    ).toHaveCount(0);
+});
+
+test("pooled support shows only the lower bound in Turkish", async ({
+    page,
+}) => {
+    const data = supportedMonth({
+        ...loss,
+        lower_bound: true,
+        forecast_tl: null,
+        difference_tl: null,
+    });
+    await serveMonth(page, data);
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto(errorCostUrl);
+    const support = page.locator(".error-cost-support");
+    await expect(support).toContainText("En az 5.510 TL");
+    await expect(support).not.toContainText("Tahmini fark");
+    await expect(support).not.toContainText("15.30 tahmini");
+    await page.getByRole("button", { name: "Kaybedilen destek" }).click();
+    await expect(page.getByRole("button", { name: /30 Kasım/ })).toContainText(
+        "En az 5.510 TL",
+    );
+});
+
+test("the first plan never prices missing final hours", async ({ page }) => {
+    const data = supportedMonth({
+        ...loss,
+        hours: 0,
+        total_tl: null,
+        priced_hours: 0,
+        plan_tl: null,
+        forecast_tl: null,
+        difference_tl: null,
+        plan_mwh: null,
+        not_calculated_by_reason: { missing_final: 1 },
+    });
+    data.kupst_plan = "first";
+    await serveMonth(page, data);
+    await page.goto(errorCostUrl);
+    const support = page.locator(".error-cost-support");
+    await expect(support).toContainText("Hesaplanmadı");
+    await expect(support).toContainText("Son KGÜP eksik · 1 saat");
+    await expect(support).not.toContainText(" TL");
+});
+
+function mixedCoverage(priced: boolean) {
+    const unknown = {
+        ...loss,
+        hours: 0,
+        priced_hours: 0,
+        total_tl: null,
+        plan_tl: null,
+        forecast_tl: null,
+        difference_tl: null,
+        plan_mwh: null,
+        candidate_mwh: 1,
+        not_calculated_by_reason: { missing_support_price: 1 },
+    };
+    const data = supportedMonth(priced ? loss : unknown);
+    const day = data.days[0];
+    if (!day) throw new Error("Expected one day");
+    const zero = {
+        ...loss,
+        plan_tl: "0",
+        forecast_tl: "0",
+        difference_tl: "0",
+        total_tl: "0",
+        plan_mwh: 0,
+    };
+    day.hours.push(
+        makeHour(13, {
+            planned_energy_mwh: 9,
+            final_plan_mwh: 9,
+            forecast_energy_mwh: 9,
+            plan_imbalance_tl: "0",
+            plan_kupst_tl: "0",
+            forecast_imbalance_tl: "0",
+            forecast_kupst_tl: "0",
+            support_loss: priced ? zero : { ...unknown, candidate_mwh: 0 },
+        }),
+    );
+    day.compared_hours = data.compared_hours = 2;
+    day.compared_plan = data.compared_plan = planCosts(2, "1212", "14");
+    day.support_loss = priced
+        ? { ...loss, hours: 2, priced_hours: 2 }
+        : {
+              ...unknown,
+              not_calculated_by_reason: { missing_support_price: 2 },
+          };
+    const alone = priced
+        ? {
+              ...loss,
+              hours: 0,
+              priced_hours: 1,
+              plan_only_hours: 1,
+              plan_only_tl: "16530",
+              total_tl: "16530",
+              plan_mwh: 3,
+              plan_tl: null,
+              forecast_tl: null,
+              difference_tl: null,
+          }
+        : { ...unknown, candidate_mwh: 3 };
+    data.days.unshift(
+        makeDay("2026-11-12", { support_pending: true }),
+        makeDay("2026-11-13", {
+            compared_hours: 0,
+            compared_plan: null,
+            compared_forecast: null,
+            compared_difference: null,
+            no_forecast_hours: 1,
+            no_forecast_plan: planCosts(1, "365", "54"),
+            excluded_basis: "settled",
+            support_loss: alone,
+            hours: [
+                makeHour(12, {
+                    start: "2026-11-13T09:00:00Z",
+                    end: "2026-11-13T10:00:00Z",
+                    group: "no_forecast",
+                    final_plan_mwh: 6,
+                    forecast_energy_mwh: null,
+                    forecast_kupst_tl: null,
+                    forecast_imbalance_tl: null,
+                    support_loss: alone,
+                    ptf: "500",
+                    smf: "0",
+                    direction: "surplus",
+                }),
+            ],
+        }),
+    );
+    data.support_loss = priced
+        ? {
+              ...loss,
+              hours: 2,
+              priced_hours: 3,
+              plan_only_hours: 1,
+              plan_only_tl: "16530",
+              total_tl: "22040",
+              plan_mwh: 4,
+          }
+        : {
+              ...unknown,
+              candidate_mwh: 4,
+              not_calculated_by_reason: { missing_support_price: 3 },
+          };
+    data.no_forecast_hours = 1;
+    data.no_forecast_plan = planCosts(1, "365", "54");
+    data.excluded_basis = "settled";
+    return data;
+}
+
+for (const priced of [true, false]) {
+    test(`support totals and daily coverage with price ${priced}`, async ({
+        page,
+    }) => {
+        await serveMonth(page, mixedCoverage(priced));
+        await page.goto(errorCostUrl);
+        const card = page.locator(".error-cost-support");
+        await expect(card).toBeVisible();
+        await page.getByRole("button", { name: "Kaybedilen destek" }).click();
+        for (const width of [1280, 390]) {
+            await page.setViewportSize({ width, height: 900 });
+            await expect(card.getByRole("heading").first()).toContainText(
+                /13.*30 Kasım/,
+            );
+            await expect(page.getByText(/toplayıcınız/)).toHaveCount(1);
+            await expect(page.getByText(/Uzlaştırma üretimiyle/)).toHaveCount(
+                1,
+            );
+            await expect(
+                page.getByRole("button", { name: /12 Kasım/ }),
+            ).toHaveCount(0);
+            const alone = page.getByRole("button", { name: /13 Kasım/ });
+            await expect(alone).not.toContainText(
+                /Tahmin yok|Karşılaştırılan 0 saat/,
+            );
+            if (priced) {
+                await expect(
+                    card.locator(".error-cost-support-total"),
+                ).toContainText(/22.040 TL.*4 MWh.*3 saat/);
+                await expect(card).toContainText(
+                    /Karşılaştırılan 2 saat.*5.510 TL.*Tahmin.*11.020 TL/,
+                );
+                await expect(card).not.toContainText(/15.30|16.530 TL/);
+                await expect(
+                    alone.locator(".error-cost-day-val"),
+                ).toContainText("16.530 TL");
+            } else {
+                await expect(card).toContainText(
+                    "Desteği kesilen üretim · 4 MWh",
+                );
+                await expect(
+                    card.getByRole("link", { name: "Destek fiyatını girin" }),
+                ).toBeVisible();
+                await expect(
+                    page.locator(".error-cost-days-header"),
+                ).not.toContainText("Tahmini fark");
+                await expect(alone).toContainText("3 MWh");
+            }
+            expect(
+                await page.evaluate(() => document.documentElement.scrollWidth),
+            ).toBe(width);
+            await page.getByRole("button", { name: /30 Kasım/ }).click();
+            const hours = page.locator(
+                width === 390
+                    ? ".error-cost-mobile-hours"
+                    : ".error-cost-desktop-hours",
+            );
+            await expect(hours).toContainText("Desteği kesilen · 1 MWh");
+            await expect(
+                page.getByText("30 Kasım 2026", { exact: true }),
+            ).toHaveCount(1);
+            if (priced) {
+                await expect(
+                    hours.locator(".error-cost-hour-support").last(),
+                ).toHaveText("0 TL");
+            }
+            await page.getByRole("button", { name: "Aya dön" }).click();
+        }
+    });
+}

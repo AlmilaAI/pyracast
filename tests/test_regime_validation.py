@@ -609,6 +609,7 @@ def test_evidence_kinds_match_confirmed_vocabulary() -> None:
         "call_letter_or_connection",
         "system_usage_agreement",
         "epias_record",
+        "support_price",
         "other",
     ]
     system = make_system(label="evidence-kinds")

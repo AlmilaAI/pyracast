@@ -1973,6 +1973,8 @@ def test_a_saved_licence_and_sales_row_keeps_every_field_it_was_given() -> None:
         "seller_other": "Sister company",
         "scheme": "other",
         "scheme_ends_on": date(2036, 1, 1),
+        "support_price": Decimal("13.3"),
+        "support_price_unit": "us_cent_kwh",
         "purchase_start": date(2025, 7, 1),
         "grid_level": "transmission",
         "feeds_consumer_at_connection_point": True,
@@ -1988,7 +1990,7 @@ def test_a_saved_licence_and_sales_row_keeps_every_field_it_was_given() -> None:
     for name in names - {"entry", "field_sources"}:
         assert getattr(saved, name) == given[name], name
     assert saved.field_sources == dict.fromkeys(
-        names - {"entry", "first_day", "field_sources"}, "declared"
+        names - {"entry", "first_day", "support_price_unit", "field_sources"}, "declared"
     )
     assert len(saved.values) == len(names) - 2
 

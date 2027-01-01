@@ -33,6 +33,7 @@
       {% endfor %}
     </section>
   {% endfor %}
+  <p>{% translate "Central bank, US dollar buying rate" %} · {% if dollar %}<b>{{ dollar.buying|floatformat:"4g" }} TL</b> · {{ dollar.day|date:"j M Y" }} · {{ dollar.bulletin }}{% else %}{% translate "Not read yet" %}{% endif %}</p>
   <p>{% if published %}{% translate "Published" %} · {{ published|date:"j M Y H:i" }}{% else %}{% translate "Waiting for publication" %}{% endif %}</p>
 {% elif mode == "history" %}
   {% for item in decisions %}

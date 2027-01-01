@@ -1,0 +1,11 @@
+[
+  ["PTF below K", 500, 0, "surplus", 6000, 9, 8, 1, "5510.00"],
+  ["Zero PTF and zero plan", 0, 0, "surplus", 6000, 1, 0, 1, "6000.00"],
+  ["PTF at V with lower SMF", 100, 99, "surplus", 6000, 9, 8, 1, "5902.00"],
+  ["Both at V", 100, 100, "surplus", 6000, 9, 8, 0, "0.00"],
+  ["PTF at K", 500, 0, "surplus", 500, 9, 8, 0, "0.00"],
+  ["One kurus below K", 499.99, 0, "surplus", 500, 9, 8, 1, "10.01"],
+  ["Balanced", 50, 50, "balanced", 6000, 9, 8, 0, "0.00"],
+  ["Short", 0, 10, "short", 6000, 9, 8, 0, "0.00"],
+  ["Below plan", 500, 0, "surplus", 6000, 7, 8, 0, "0.00"]
+]

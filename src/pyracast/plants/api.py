@@ -33,6 +33,7 @@ from pyracast.change_requests.queries import with_own_pending_requests
 from pyracast.epias import TIMEZONE
 from pyracast.incidents.models import ONLY_SEEN, IncidentStatus, PlantIncident
 from pyracast.market_rules.error_cost_reads import read_day_rates, read_market_prices
+from pyracast.market_rules.support_prices import support_prices
 from pyracast.metering.code_state import is_operator_hold
 from pyracast.metering.final_plans import deviation_plans
 from pyracast.metering.hour_prices import market_prices, zero_price_hours, zero_prices
@@ -436,6 +437,7 @@ class ErrorCostView(ScopedView[Plant]):
             replay=current_outage_figure,
             market_prices_read=read_market_prices,
             day_rates_read=read_day_rates,
+            support_prices_read=support_prices,
             plan_publication_read=_read_plan_publication,
             final_plan_read=deviation_plans,
         )
@@ -459,6 +461,7 @@ class ErrorCostExportView(ScopedView[Plant]):
             replay=current_outage_figure,
             market_prices_read=read_market_prices,
             day_rates_read=read_day_rates,
+            support_prices_read=support_prices,
             plan_publication_read=_read_plan_publication,
             final_plan_read=deviation_plans,
         )
