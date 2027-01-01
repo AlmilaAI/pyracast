@@ -8,7 +8,6 @@ from typing import cast
 from uuid import UUID
 from zoneinfo import ZoneInfo
 
-import numpy as np
 from django.db import OperationalError, connection, transaction
 from django.db.models import Q
 from django.utils import timezone
@@ -27,9 +26,9 @@ from pyracast.forecast_method.contract import DayForecast
 from pyracast.hosted_weather.models import HostedRun, HostedRunWithdrawal
 from pyracast.incidents.evidence import pinned_incidents
 from pyracast.local_time import local_day_bounds
-from pyracast.plants.capacity import Row, begun_by, capacity_rows, covering, history_start
+from pyracast.plants.capacity import Row, begun_by, capacity_rows, history_start
 from pyracast.plants.forecast_update_wakes import wake_next_forward_forecast_update
-from pyracast.plants.layout import layout_refusal, method_cap_mw
+from pyracast.plants.layout import layout_refusal
 from pyracast.plants.models import (
     ForecastUpdateLane,
     ForecastUpdateRefusalReason,
@@ -45,7 +44,6 @@ from pyracast.plants.models import (
     plant_is_update_eligible,
 )
 from pyracast.regions.customer_order import plant_rank
-from pyracast.shared_correction import centre_version
 from pyracast.shared_correction.centre_version import (
     CENTRE_VERSIONS,
     OPEN_BLEND_V7,
@@ -734,22 +732,6 @@ class _Recalculated:
     values: dict[str, object]
 
 
-def _outside_all_dcac_limits(day: date, rows: Sequence[Row], basis: str) -> bool:
-    # A refusal can cover a group. Check the whole plant on this day, before outage losses.
-    target = covering(rows, day)
-    ratio = np.float32(target.dc_capacity_mw / method_cap_mw(target, basis))
-    corrections = [calc for calc in issue.SERVED if calc.corrected]
-    for calculation in corrections:
-        try:
-            inputs = centre_version.centre_net(calculation.fit_on(day)).inputs
-        except DamagedCorrectionFileError, WithheldError:
-            return False
-        rule = next((item for item in inputs if item.name == "dcac"), None)
-        if rule is None or np.float32(rule.low) <= ratio <= np.float32(rule.high):
-            return False
-    return bool(corrections)
-
-
 def _uncorrected(
     row: MethodIssue, answer: _Answer, rows: Sequence[Row], basis: str
 ) -> dict[str, object]:
@@ -764,7 +746,7 @@ def _uncorrected(
         # The new layout allows corrections, but this issue pinned only the base.
         reason = "no_correction_served"
     elif dcac_withheld(reason):
-        if not _outside_all_dcac_limits(row.target_date, rows, basis):
+        if not issue.no_correction_for_dcac(row.target_date, rows, basis):
             reason = "no_correction_served"
         elif answer.withheld is None:
             reason = DCAC_WITHHELD

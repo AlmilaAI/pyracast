@@ -1,7 +1,7 @@
 import json
 from collections import defaultdict
 from collections.abc import Collection, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date, datetime, timedelta
 from hashlib import sha256
 
@@ -30,7 +30,11 @@ from pyracast.metering.models import (
 )
 from pyracast.openmeteo.access import Mode
 from pyracast.openmeteo.series import Point
-from pyracast.plants.capacity import usable_history_start
+from pyracast.plants.capacity import (
+    capacity_rows,
+    capacity_rows_subquery,
+    usable_history_start,
+)
 from pyracast.plants.measurements import (
     current_meter_publications,
     rank_meter_snapshots,
@@ -66,8 +70,18 @@ from .centre_weather import sources_of
 from .first_rounds import first_inputs, shown_forecasts, without_a_morning
 from .gate import target_candidates
 from .inputs import valid_site_facts_queryset
+from .issue import no_correction_for_dcac
 from .models import MethodSlotJob
-from .refresh import CLOCK_KEY, DAY, RefreshPlan, Run, Shown, newer_for_day, refresh_paused
+from .refresh import (
+    CLOCK_KEY,
+    DAY,
+    RefreshPlan,
+    Run,
+    Shown,
+    dcac_withheld,
+    newer_for_day,
+    refresh_paused,
+)
 
 OPEN_STATUSES = (SlotStatus.PENDING, SlotStatus.RETRY, SlotStatus.RUNNING)
 # The market corrects a reading within days. An older one that comes by itself waits for the next
@@ -765,9 +779,20 @@ def refresh_plans(
             bid_known = bool(run.gap or held)
         if not run.gap and held:
             centres[run.day].append(run)
+    refused = {pk for (pk, _), row in shown.items() if dcac_withheld(row.correction_withheld)}
+    capacities = {
+        capacity.plant_id: capacity
+        for capacity in PlantCapacity.objects.filter(
+            pk__in=[sites[pk].cap for pk in refused]
+        ).annotate(snapshot_rows=capacity_rows_subquery(OuterRef("pk")))
+    }
     for (pk, day), row in shown.items():
         p, point, plan, meter = sites[pk], points[pk], plans[pk], meters[pk]
         try:
+            if dcac_withheld(row.correction_withheld) and not no_correction_for_dcac(
+                day, capacity_rows(capacities[pk]), p.basis
+            ):
+                row = replace(row, correction_withheld=None)
             stored_hours = row.inputs.get("daylight")
             daylight = (
                 frozenset(map(datetime.fromisoformat, stored_hours))

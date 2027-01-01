@@ -21,6 +21,7 @@ from pyracast.forecast_method.levels import (
 from pyracast.forecast_method.weather_selection import daylight_starts, hours_on
 from pyracast.local_time import local_day_bounds
 from pyracast.plants.capacity import Row, capacity_rows, covering
+from pyracast.plants.layout import method_cap_mw
 from pyracast.plants.models import (
     CORRECTION,
     FAILED_VERSIONS,
@@ -39,6 +40,7 @@ from pyracast.shared_correction.centre_version import (
     WithheldError,
     centre_forecast,
 )
+from pyracast.shared_correction.correction_file import DamagedCorrectionFileError
 from pyracast.shared_correction.old_readings import old_readings
 from pyracast.shared_correction.version import (
     BasedDay,
@@ -105,6 +107,21 @@ def served_after(calculation: Calculation) -> tuple[Calculation, ...]:
     """All for a version that is not served."""
     served = calculation.unpinned
     return SERVED[SERVED.index(served) + 1 :] if served in SERVED else SERVED
+
+
+def no_correction_for_dcac(day: date, rows: Sequence[Row], basis: str) -> bool:
+    """Whether every correction refuses the day for the whole plant's panels over its cap. Not read
+    from a stored refusal, which can be of an outage, of another capacity or of an earlier release.
+    """
+    row = covering(rows, day)
+    dcac = row.dc_capacity_mw / method_cap_mw(row, basis)
+    corrections = [calculation for calculation in SERVED if calculation.corrected]
+    try:
+        return bool(corrections) and not any(
+            calculation.answers_for_dcac(day, dcac) for calculation in corrections
+        )
+    except DamagedCorrectionFileError, WithheldError:
+        return False
 
 
 def stands_above_level(day: DayForecast) -> bool:
