@@ -8,7 +8,8 @@ const access = {
 };
 
 // We want assistants to find, cite and learn the public pages. "*" says nothing about training
-// (draft-kelley-aipref-training-preference-signal), and Gemini asks for Google-Extended by name.
+// (draft-kelley-aipref-training-preference-signal). Google lists sites that "specifically allow"
+// Google-Extended as eligible for Gemini and leaves open whether "*" is enough.
 const assistants = [
     "OAI-SearchBot",
     "GPTBot",
