@@ -377,6 +377,8 @@ async function workspace(
             return;
         } else if (path.endsWith("/outage-acknowledgements/")) {
             data = paged([]);
+        } else if (path.endsWith("/unreachable-addresses/")) {
+            data = { addresses: [] };
         } else if (path === "/api/auth/browser/v1/config") {
             data = { status: 200, data: { socialaccount: { providers: [] } } };
         } else throw new Error(`Unmocked ${method} ${path}`);

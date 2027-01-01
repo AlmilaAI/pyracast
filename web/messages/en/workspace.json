@@ -446,8 +446,8 @@
         "siteUnavailable": "This plant is not available."
     },
     "Reminders": {
-        "stoppedRecipients": "Stopped by recipients",
-        "resumeHint": "Resume only if the recipient asks. The recipient list will be hidden until reviewed again.",
+        "stoppedRecipients": "Addresses we no longer send to",
+        "resumeHint": "If the recipient stopped it, resume only at their request. The recipient list will be hidden until reviewed again.",
         "resumeAddress": "Resume sending to {address}",
         "resumeSending": "Resume sending",
         "emailRecipients": "Recipients",
@@ -531,7 +531,13 @@
             "unknown": "It is not known whether it was saved.",
             "lost": "Could not be saved. You are no longer the workspace administrator."
         },
-        "editsKept": "Your edits are kept."
+        "editsKept": "Your edits are kept.",
+        "notReached": "{count, plural, one {did not reach # address} other {did not reach # addresses}}",
+        "returns": {
+            "gone": "{address}: no such mailbox",
+            "refused": "{address}: the receiving server refused our email",
+            "full": "{address}: the mailbox is full or slow"
+        }
     },
     "Outages": {
         "questionGone": "This question no longer needs an answer.",
@@ -1314,5 +1320,29 @@
         "setupStep2": "Choose Basic authentication, enter pyracast as the username, and paste the token as the password.",
         "setupStep3": "Never put the token in the URL. Workbook feed is also at {xlsxUrl}.",
         "close": "Done"
+    },
+    "UnreachableAddresses": {
+        "title": "No email reaches {address}",
+        "domainTitle": "No email reaches any address of {address}",
+        "several": "No email reaches {count, number} addresses",
+        "decide": "Decide under Members",
+        "gone": "On {day} the receiving server answered that this mailbox does not exist.",
+        "refused": "On {day} the receiving server refused our email.",
+        "changed": "This person changed their address to {address}.",
+        "paused": "We have paused sending to this address. The other recipients keep receiving the forecast.",
+        "nobody": "The forecast of {plants} reaches nobody at the moment.",
+        "askMember": "This person can still open your workspace. If they have left the company, remove them.",
+        "askTyped": "If the address is no longer used, take it off the forecast list.",
+        "askDomain": "Ask your IT team.",
+        "allow": "If the address is in use, ask your IT team to allow {contact}.",
+        "works": "Still works here",
+        "retry": "Try again",
+        "solved": "It is solved",
+        "unlist": "Take off the list",
+        "unlistMember": "Only take off the email list",
+        "accessStays": "Access to the workspace stays.",
+        "unlisted": "{address} was taken off the forecast list.",
+        "sending": "We keep sending to {address}.",
+        "mark": "No email arrives"
     }
 }

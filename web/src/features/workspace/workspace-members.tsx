@@ -6,6 +6,7 @@ import { usePageTitle } from "@/ui/page-title";
 import { InviteMember } from "./members/invite-member";
 import { MemberList } from "./members/member-list";
 import { PendingInvitations } from "./members/pending-invitations";
+import { UnreachableAddresses } from "./members/unreachable-addresses";
 
 export function WorkspaceMembers({
     tenant,
@@ -26,6 +27,7 @@ export function WorkspaceMembers({
                     <h1>{t("title")}</h1>
                 </div>
             </div>
+            <UnreachableAddresses tenantId={tenant.id} />
             {manage && <InviteMember tenantId={tenant.id} />}
             <MemberList tenantId={tenant.id} userId={userId} />
             <PendingInvitations tenantId={tenant.id} />

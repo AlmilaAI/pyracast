@@ -1,23 +1,15 @@
 "use client";
 import { useTranslations } from "next-intl";
-import { useRef, useState } from "react";
-import { api } from "@/lib/api/client";
-import { useApiQuery, useRefresh } from "@/lib/api/query";
-import type { components } from "@/lib/schema";
-import { ConfirmAction } from "@/ui/action";
-import { useErrorMessage } from "@/ui/form";
+import { useRef } from "react";
+import { useApiQuery } from "@/lib/api/query";
 import { Resource } from "@/ui/resource";
-import { Notice } from "@/ui/ui";
 import { useLabel } from "@/ui/vocabulary";
 import { useCanManageWorkspace } from "@/ui/workspace-access";
-
-type Member = components["schemas"]["WorkspaceMemberOutput"];
-
-type Removal =
-    | { status: "idle" }
-    | { status: "confirming" | "pending"; member: Member }
-    | { status: "success"; email: string }
-    | { status: "error"; message: string };
+import {
+    RemovalOutcome,
+    RemovalQuestion,
+    useMemberRemoval,
+} from "./member-removal";
 
 export function MemberList({
     tenantId,
@@ -28,46 +20,18 @@ export function MemberList({
 }) {
     const t = useTranslations("WorkspaceMembers");
     const canManage = useCanManageWorkspace();
-    const refresh = useRefresh();
     const label = useLabel();
-    const errorMessage = useErrorMessage();
-    const [removal, setRemoval] = useState<Removal>({ status: "idle" });
-    const removing = useRef(false);
     const heading = useRef<HTMLHeadingElement>(null);
+    const removal = useMemberRemoval(tenantId, heading);
     const members = useApiQuery("/api/tenants/{tenant_id}/members/", {
         path: { tenant_id: tenantId },
     });
-    async function remove(member: Member) {
-        if (removing.current) return;
-        removing.current = true;
-        setRemoval({ status: "pending", member });
-        try {
-            await api.delete("/api/tenants/{tenant_id}/members/{user_id}/", {
-                path: { tenant_id: tenantId, user_id: member.id },
-            });
-            setRemoval({ status: "success", email: member.email });
-        } catch (failure) {
-            setRemoval({
-                status: "error",
-                message: errorMessage(failure),
-            });
-        } finally {
-            removing.current = false;
-            await refresh.workspace(tenantId);
-            heading.current?.focus();
-        }
-    }
     return (
         <section className="panel narrow">
             <h2 ref={heading} tabIndex={-1}>
                 {t("members")}
             </h2>
-            {removal.status === "success" && (
-                <Notice>{t("removed", { email: removal.email })}</Notice>
-            )}
-            {removal.status === "error" && (
-                <Notice error>{removal.message}</Notice>
-            )}
+            <RemovalOutcome removal={removal} />
             <Resource resource={members} loading={t("loading")}>
                 {(data) => (
                     <ul className="member-list">
@@ -86,17 +50,13 @@ export function MemberList({
                                             type="button"
                                             className="text-button member-remove"
                                             disabled={
-                                                removal.status === "pending"
+                                                removal.removal.status ===
+                                                "pending"
                                             }
                                             aria-label={t("removeNamed", {
                                                 email: member.email,
                                             })}
-                                            onClick={() =>
-                                                setRemoval({
-                                                    status: "confirming",
-                                                    member,
-                                                })
-                                            }
+                                            onClick={() => removal.ask(member)}
                                         >
                                             {t("remove")}
                                         </button>
@@ -106,28 +66,7 @@ export function MemberList({
                     </ul>
                 )}
             </Resource>
-            {(removal.status === "confirming" ||
-                removal.status === "pending") && (
-                <ConfirmAction
-                    key={removal.member.id}
-                    label={t("confirmRemoval")}
-                    cancel={t("keepMember")}
-                    confirm={t("remove")}
-                    confirming={t("removing")}
-                    pending={removal.status === "pending"}
-                    onCancel={() => {
-                        setRemoval({ status: "idle" });
-                        heading.current?.focus();
-                    }}
-                    onConfirm={() => void remove(removal.member)}
-                >
-                    <p className="member-removal-question">
-                        {t("removeQuestion")}
-                    </p>
-                    <p>{removal.member.email}</p>
-                    <p>{t("removeHelp")}</p>
-                </ConfirmAction>
-            )}
+            <RemovalQuestion removal={removal} />
         </section>
     );
 }

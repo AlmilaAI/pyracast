@@ -446,8 +446,8 @@
         "siteUnavailable": "Bu santral kullanılamıyor."
     },
     "Reminders": {
-        "stoppedRecipients": "Alıcıların durdurduğu adresler",
-        "resumeHint": "Yalnızca alıcı isterse yeniden başlatın. Alıcı listesi yeniden incelenene kadar gizlenir.",
+        "stoppedRecipients": "Gönderimi durdurulan adresler",
+        "resumeHint": "Alıcı kendisi durdurduysa yalnızca isteği üzerine yeniden başlatın. Alıcı listesi yeniden incelenene kadar gizlenir.",
         "resumeAddress": "{address} adresine gönderimi başlat",
         "resumeSending": "Gönderimi başlat",
         "emailRecipients": "Alıcılar",
@@ -531,7 +531,13 @@
             "unknown": "Kaydedilip kaydedilmediği bilinmiyor.",
             "lost": "Kaydedilemedi. Artık çalışma alanı yöneticisi değilsiniz."
         },
-        "editsKept": "Düzenlemeleriniz duruyor."
+        "editsKept": "Düzenlemeleriniz duruyor.",
+        "notReached": "{count, number} adrese ulaşmadı",
+        "returns": {
+            "gone": "{address}: böyle bir posta kutusu yok",
+            "refused": "{address}: karşı sunucu e-postamızı geri çevirdi",
+            "full": "{address}: posta kutusu dolu veya yavaş"
+        }
     },
     "Outages": {
         "questionGone": "Bu soru artık yanıt beklemiyor.",
@@ -1314,5 +1320,29 @@
         "setupStep2": "Temel (Basic) kimlik doğrulamayı seçin, kullanıcı adına pyracast ve parolaya bu anahtarı yapıştırın.",
         "setupStep3": "Anahtarı asla URL içine yazmayın. Excel kitabı beslemesi de {xlsxUrl} adresindedir.",
         "close": "Tamam"
+    },
+    "UnreachableAddresses": {
+        "title": "{address} adresine e-posta ulaşmıyor",
+        "domainTitle": "{address} adreslerinin hiçbirine e-posta ulaşmıyor",
+        "several": "{count, number} adrese e-posta ulaşmıyor",
+        "decide": "Üyeler sayfasında karar verin",
+        "gone": "Karşı sunucu {day} günü böyle bir posta kutusu olmadığını bildirdi.",
+        "refused": "Karşı sunucu {day} günü e-postamızı geri çevirdi.",
+        "changed": "Bu kişi adresini {address} olarak değiştirdi.",
+        "paused": "Bu adrese gönderimi durdurduk. Diğer alıcılara gönderim sürüyor.",
+        "nobody": "{plants} tahmini şu anda kimseye ulaşmıyor.",
+        "askMember": "Bu kişi çalışma alanınıza hâlâ girebilir. Şirketten ayrıldıysa çıkarın.",
+        "askTyped": "Artık kullanılmıyorsa tahmin listesinden çıkarın.",
+        "askDomain": "Bilgi işlem ekibinize sorun.",
+        "allow": "Adres kullanılıyorsa bilgi işlem ekibiniz {contact} adresine izin versin.",
+        "works": "Hâlâ çalışıyor",
+        "retry": "Yeniden dene",
+        "solved": "Sorun çözüldü",
+        "unlist": "Listeden çıkar",
+        "unlistMember": "Yalnızca e-posta listesinden çıkar",
+        "accessStays": "Çalışma alanına erişimi sürer.",
+        "unlisted": "{address} tahmin listesinden çıkarıldı.",
+        "sending": "{address} için gönderim sürüyor.",
+        "mark": "E-posta ulaşmıyor"
     }
 }

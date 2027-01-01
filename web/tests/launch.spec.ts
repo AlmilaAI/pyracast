@@ -228,6 +228,7 @@ test("a signed-in launch reaches the plants through one navigation behind the la
         [
             "sent GET /api/tenants/1/outage-acknowledgements/",
             "sent GET /api/tenants/1/sites/",
+            "sent GET /api/tenants/1/unreachable-addresses/",
             `sent GET ${tomorrowRead}`,
         ].sort(),
     );
@@ -507,6 +508,7 @@ test("a start address opened with a cached workspace list chooses from the list 
         [
             "sent GET /api/tenants/1/outage-acknowledgements/",
             "sent GET /api/tenants/1/sites/",
+            "sent GET /api/tenants/1/unreachable-addresses/",
             `sent GET ${tomorrowRead}`,
         ].sort(),
     );

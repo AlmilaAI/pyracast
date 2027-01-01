@@ -1557,7 +1557,7 @@ test("a recipient who stopped the emails is named once, not also as a row that a
     });
     await openReminders(page);
     await expect(
-        page.getByRole("region", { name: "Stopped by recipients" }),
+        page.getByRole("region", { name: "Addresses we no longer send to" }),
     ).toContainText("left@example.test");
     await expect(page.getByText("adds no recipient")).toHaveCount(0);
 });

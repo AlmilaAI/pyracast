@@ -16,6 +16,7 @@ import { PlantList } from "./plant-list";
 import { PendingOutagesStrip } from "./pending-outages";
 import { matchesSearch } from "./portfolio-search";
 import { useTomorrow } from "./tomorrow";
+import { UnreachableLine } from "./unreachable-line";
 
 import "./portfolio-exports.css";
 import {
@@ -248,6 +249,7 @@ export function Portfolio() {
                     )}
                 </div>
             </div>
+            {canManage && <UnreachableLine tenantId={tenant.id} />}
             <PendingOutagesStrip key={tenant.id} tenantId={tenant.id} />
             {!creating && exportsOpen && (
                 <section

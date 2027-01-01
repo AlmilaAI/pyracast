@@ -778,6 +778,8 @@ export async function mockApi(
             });
         else if (path.endsWith("/outage-acknowledgements/") && method === "GET")
             data = answer("WorkspaceOutageAcknowledgementPage", paged([]));
+        else if (path.endsWith("/unreachable-addresses/") && method === "GET")
+            data = answer("UnreachableAddressesOutput", { addresses: [] });
         else if (path.endsWith("/panel-care/") && method === "GET")
             data = answer("PanelCare", {
                 parameters_revision: 1,
@@ -1113,6 +1115,7 @@ const BASE_DELIVERY: Delivery = {
     last_error: "",
     forecast_status: null,
     forecast_complete: null,
+    returned: null,
 };
 
 function reminderAnswer(
