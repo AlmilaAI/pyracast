@@ -10,6 +10,7 @@ from pyracast.metering.market_calls import EpiasJobStatus, OfficialScheduleCall,
 PROVIDER = "epias"
 MARKET_ZONE = "TR1"
 CONTRACT = "dpp_first_v1"
+FINAL_CONTRACT = "dpp_final_v1"
 OPEN_REQUESTS = ("pending", "running", "awaiting_publication")
 CONTROL_REASON_MAX_LENGTH = 500
 

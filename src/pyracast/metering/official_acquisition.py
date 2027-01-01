@@ -1,4 +1,5 @@
 import logging
+from collections import Counter
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import date, datetime, time, timedelta
@@ -20,6 +21,7 @@ from pyracast.epias import (
     RESPONSE_CHANGED_CODES,
     TIMEZONE,
     EpiasCall,
+    EpiasClient,
     EpiasCredentialsError,
     EpiasError,
     publication_digest,
@@ -36,9 +38,10 @@ from pyracast.metering.market_admission import (
     refused_call,
 )
 from pyracast.metering.market_priority import PUBLICATION
-from pyracast.metering.official_evidence import Evidence, UnitIdentity
+from pyracast.metering.official_evidence import Evidence, UnitIdentity, unit_evidence
 from pyracast.metering.official_publication_models import (
     CONTRACT,
+    FINAL_CONTRACT,
     MARKET_ZONE,
     OPEN_REQUESTS,
     PROVIDER,
@@ -92,16 +95,19 @@ class Scope:
     day: date
     params: dict[str, Any]
     resource_id: int | None = None
+    contract: str = CONTRACT
 
     @property
     def key(self) -> str:
         return publication_digest(
-            [PROVIDER, MARKET_ZONE, CONTRACT, self.product, self.day, self.params]
+            [PROVIDER, MARKET_ZONE, self.contract, self.product, self.day, self.params]
         )
 
     @classmethod
     def plan(cls, resource: OfficialResource, day: date) -> Scope:
-        return cls("plan", day, {"uevcb_eic": resource.uevcb_eic}, resource.pk)
+        return cls(
+            "plan", day, {"uevcb_eic": resource.uevcb_eic}, resource.pk, resource.contract_version
+        )
 
 
 def _locked_resource(resource_id: int | None) -> OfficialResource | None:
@@ -216,6 +222,7 @@ def demand(
         scope_key=scope.key,
         defaults={
             "resource": resource,
+            "contract_version": scope.contract,
             "product": scope.product,
             "target_date": scope.day,
             "scope_params": scope.params,
@@ -325,7 +332,7 @@ def _store(
     editions = OfficialEdition.objects.filter(scope_key=row.scope_key)
     latest = editions.order_by("-edition_number").first()
     digest = evidence.content_hash
-    contract = CONTRACT if resource is not None else CATALOGUE_CONTRACT
+    contract = resource.contract_version if resource is not None else CATALOGUE_CONTRACT
     if (
         evidence.revision
         and editions.filter(provider_revision_token=evidence.revision)
@@ -377,6 +384,10 @@ def _store(
 
 
 def _retry(row: OfficialRequest, now: datetime, gap: bool) -> bool:
+    if row.contract_version == FINAL_CONTRACT:
+        pause = RETURN_PAUSES[min(row.attempts - 1, len(RETURN_PAUSES) - 1)]
+        row.available_at = job_retry_at(now, 0, row.provider_pause_until, minimum=pause)
+        return True
     if row.purpose == "recheck":
         return False
     deadline = row.retry_until
@@ -448,6 +459,8 @@ def _failure(attempt: OfficialAttempt, error: EpiasError, now: datetime) -> None
         _incident(attempt, "response_changed", now)
     elif code in (IDENTITY, "epias_schedule_discovery_ambiguous"):
         _incident(attempt, "identity_broken", now)
+    elif row.contract_version == FINAL_CONTRACT and (code in GAPS or error.retryable):
+        _collection_failed(attempt, now)
     elif code in GAPS or (
         row.retry_until
         and now < row.retry_until
@@ -614,3 +627,49 @@ class Acquisition:
             raise EpiasError(CONFLICT, retryable=False)
         self._remember_catalogue_request(request)
         return edition
+
+
+def acquire_final_batch(
+    rows: list[tuple[OfficialRequest, UnitIdentity]],
+    provider: EpiasClient,
+    token: UUID,
+    clock: Clock,
+    deadline: float,
+    current: Callable[[], dict[str, UnitIdentity]],
+) -> set[int]:
+    day = rows[0][0].target_date
+    with transaction.atomic():
+        attempts = [
+            (_begin(row, token, clock.now(), unit, row.purpose), unit) for row, unit in rows
+        ]
+    counts = Counter(unit.uevcb_id for _, unit in attempts)
+    owners = {
+        unit.uevcb_id: unit.organization_id for _, unit in attempts if counts[unit.uevcb_id] == 1
+    }
+    try:
+        answers = provider.final_kgup(owners, day, deadline=deadline) if owners else {}
+    except EpiasError as failure:
+        with transaction.atomic():
+            for attempt, _ in attempts:
+                _finish(attempt, clock.now(), None, failure, standalone=False)
+        raise
+    accepted = set()
+    with transaction.atomic():
+        valid = current()
+        for attempt, unit in attempts:
+            answer = answers.get(unit.uevcb_id)
+            error = None
+            evidence = None
+            if valid.get(unit.uevcb_eic) != unit:
+                error = _cancelled()
+            elif answer is None:
+                error = EpiasError(IDENTITY, retryable=False)
+            elif isinstance(answer, EpiasError):
+                error = answer
+            else:
+                evidence = unit_evidence(answer, unit, day)
+                if evidence is None:
+                    error = EpiasError("unpublished_data")
+            if _finish(attempt, clock.now(), evidence, error, standalone=False):
+                accepted.add(attempt.request_id)
+    return accepted

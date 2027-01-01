@@ -165,6 +165,7 @@ def recheck_official_incident(
             "resource": resource,
             "target_date": incident.target_date,
             "scope_params": previous.scope_params,
+            "contract_version": previous.contract_version,
             "purpose": "recheck",
             "available_at": now,
         },

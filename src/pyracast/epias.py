@@ -34,6 +34,7 @@ PMS_URL = f"{SERVICE_URL}/markets/data"
 DAY_AHEAD_URL = f"{SERVICE_URL}/markets/dam/data"
 BALANCING_URL = f"{SERVICE_URL}/markets/bpm/data"
 SCHEDULE_ORG_BATCH = 500
+FINAL_PLAN_BATCH = 1000
 MAX_SCHEDULE_ORGANIZATIONS = 10_000
 TIMEZONE = ZoneInfo("Europe/Istanbul")
 FIRST_KGUP_ENDPOINT = "dpp-first-version"
@@ -1182,6 +1183,44 @@ class EpiasClient:
                     raise EpiasError("epias_schedule_identity_mismatch")
                 result.append((organization_id, _catalog_unit(row)))
         return tuple(result)
+
+    def final_kgup(
+        self, owners: Mapping[int, int], target_date: date, *, deadline: float | None = None
+    ) -> dict[int, OfficialKgupDay | EpiasError]:
+        if not 1 <= len(owners) <= FINAL_PLAN_BATCH:
+            raise EpiasError("invalid_epias_schedule_identity", retryable=False)
+        body: dict[str, object] = {
+            "date": kgup_day_bounds(target_date)[0].isoformat(),
+            "region": "TR1",
+            "uevcbIds": sorted(_schedule_id(unit) for unit in owners),
+        }
+        payload = self._data("dpp-bulk", body, deadline, call=EpiasCall.PLAN)
+        rows: dict[int, list[object]] = {unit: [] for unit in owners}
+        with _answer(EpiasCall.PLAN):
+            for item in _catalog_rows(payload):
+                row = _object(item)
+                unit = _schedule_id(row.get("uevcbId"))
+                if unit not in owners:
+                    raise EpiasError("epias_schedule_identity_mismatch")
+                if "orgId" in row:
+                    row = {"organizationId": row["orgId"], **row}
+                    if row["organizationId"] != row["orgId"]:
+                        raise EpiasError("epias_schedule_identity_mismatch")
+                rows[unit].append(row)
+        digest = publication_digest(payload)
+        result: dict[int, OfficialKgupDay | EpiasError] = {}
+        for unit, items in rows.items():
+            try:
+                if len(items) > 24:
+                    raise EpiasError(
+                        "duplicate_epias_timestamps", call=EpiasCall.PLAN, received=True
+                    )
+                result[unit] = _kgup_day(
+                    (PlanPage(items, digest),), owners[unit], unit, target_date
+                )
+            except EpiasError as error:
+                result[unit] = error
+        return result
 
     def first_kgup(
         self,
