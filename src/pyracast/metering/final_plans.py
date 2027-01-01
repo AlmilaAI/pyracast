@@ -28,6 +28,7 @@ from pyracast.metering.official_subscriptions import (
     reconcile_subscriptions,
     streams,
 )
+from pyracast.plants.error_cost_month import DeviationPlans
 from pyracast.plants.models import MeasurementBasis, Plant
 from pyracast.plants.past_start import oldest_first_day, recorded_first_day
 
@@ -213,7 +214,24 @@ class FinalPlanHour:
 
 def final_plan_hours(plant: Plant, first: date, last: date) -> list[FinalPlanHour]:
     """Inclusive Istanbul days. Omit a plant-day without one complete bulk observation."""
+    return _complete_hours(plant, first, last, _links(first, last, plant))
+
+
+def deviation_plans(plant: Plant, first: date, last: date) -> DeviationPlans:
     links = _links(first, last, plant)
+    hours = _complete_hours(plant, first, last, links)
+    pooled = frozenset(day for day, (link,) in links.items() if len(link.units.all()) > 1)
+    totals: dict[datetime, Decimal] = defaultdict(Decimal)
+    config = plant.current_configuration
+    for hour in hours:
+        if config is not None and hour.measurement_basis == config.measurement_basis:
+            totals[hour.interval_start] += hour.planned_mwh
+    return DeviationPlans(totals if hours else None, pooled)
+
+
+def _complete_hours(
+    plant: Plant, first: date, last: date, links: dict[date, list[OfficialScheduleMapping]]
+) -> list[FinalPlanHour]:
     eics = {u.uevcb_eic for mappings in links.values() for m in mappings for u in m.units.all()}
     dated = _identities(first, last, eics)
     reads = (

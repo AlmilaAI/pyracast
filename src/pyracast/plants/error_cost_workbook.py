@@ -208,6 +208,8 @@ def _day_columns(*, show_plan: bool, show_open: bool) -> tuple[Column, ...]:
     )
     nofc_plan = (
         (
+            Column(_("No-forecast imbalance hours"), ColumnKind.NUMBER),
+            Column(_("No-forecast KÜPST hours"), ColumnKind.NUMBER),
             Column(_("No-forecast plan imbalance (TL)"), ColumnKind.NUMBER, decimals=2),
             Column(_("No-forecast plan KÜPST (TL)"), ColumnKind.NUMBER, decimals=2),
         )
@@ -217,6 +219,14 @@ def _day_columns(*, show_plan: bool, show_open: bool) -> tuple[Column, ...]:
     return (
         Column(_("Date"), ColumnKind.DAY),
         Column(_("Compared hours"), ColumnKind.NUMBER),
+        *(
+            (
+                Column(_("Imbalance hours"), ColumnKind.NUMBER),
+                Column(_("KÜPST hours"), ColumnKind.NUMBER),
+            )
+            if show_plan
+            else ()
+        ),
         *plan_cmp,
         Column(_("Forecast imbalance (TL)"), ColumnKind.NUMBER, decimals=2),
         *diff_imb,
@@ -252,12 +262,19 @@ def _day_rows(
         )
         plan_kupst = (_tl(cmp_p.kupst_tl if cmp_p else None),) if show_plan else ()
         diff_kupst = (
-            (_tl_diff(cmp_p.kupst_tl if cmp_p else None, cmp_f.kupst_tl if cmp_f else None),)
+            (
+                _tl_diff(
+                    cmp_p.kupst_tl if cmp_p and not cmp_p.kupst_lower_bound else None,
+                    cmp_f.kupst_tl if cmp_f else None,
+                ),
+            )
             if show_plan
             else ()
         )
         nofc_cells = (
             (
+                integer(nofc_p.imbalance_hours if nofc_p else 0),
+                integer(nofc_p.kupst_hours if nofc_p else 0),
                 _tl(nofc_p.imbalance_tl if nofc_p else None),
                 _tl(nofc_p.kupst_tl if nofc_p else None),
             )
@@ -267,6 +284,14 @@ def _day_rows(
         yield (
             day(row.date),
             integer(row.compared_hours),
+            *(
+                (
+                    integer(cmp_p.imbalance_hours if cmp_p else 0),
+                    integer(cmp_p.kupst_hours if cmp_p else 0),
+                )
+                if show_plan
+                else ()
+            ),
             *plan_cmp,
             _tl(cmp_f.imbalance_tl if cmp_f else None),
             *diff_imb,
@@ -297,7 +322,10 @@ def _hour_columns(units: DisplayUnits, *, show_plan: bool, show_open: bool) -> t
     energy_unit = {"unit": units.energy}
     decimals = units.hourly_decimals
     plan_energy = (
-        (Column(_("KGÜP (%(unit)s)") % energy_unit, ColumnKind.NUMBER, decimals=decimals),)
+        (
+            Column(_("First KGÜP (%(unit)s)") % energy_unit, ColumnKind.NUMBER, decimals=decimals),
+            Column(_("Last KGÜP (%(unit)s)") % energy_unit, ColumnKind.NUMBER, decimals=decimals),
+        )
         if show_plan
         else ()
     )
@@ -338,7 +366,11 @@ def _hour_rows(
             start = hour.start.astimezone(zone)
             end = hour.end.astimezone(zone)
             crosses_transition = start.utcoffset() != end.utcoffset()
-            plan_energy = (_scaled_energy(units, hour.plan_mwh),) if show_plan else ()
+            plan_energy = (
+                (_scaled_energy(units, hour.plan_mwh), _scaled_energy(units, hour.final_plan_mwh))
+                if show_plan
+                else ()
+            )
             plan_costs = (_tl(hour.plan_imbalance_tl), _tl(hour.plan_kupst_tl)) if show_plan else ()
             yield (
                 day(day_row.date),
@@ -393,6 +425,8 @@ def _compared_about_facts(data: MonthErrorCost, *, show_plan: bool) -> list[Fact
     if data.compared_plan_imbalance_open or data.compared_forecast_imbalance_open:
         rows.append(FactRow(_("Imbalance"), _open_cell(True)))
     if plan is not None:
+        rows.append(FactRow(_("Imbalance hours"), integer(plan.imbalance_hours)))
+        rows.append(FactRow(_("KÜPST hours"), integer(plan.kupst_hours)))
         rows.append(FactRow(_("KGÜP imbalance (TL)"), _tl(plan.imbalance_tl)))
     rows.append(FactRow(_("Forecast imbalance (TL)"), _tl(forecast.imbalance_tl)))
     if plan is not None:
@@ -404,7 +438,7 @@ def _compared_about_facts(data: MonthErrorCost, *, show_plan: bool) -> list[Fact
         )
         rows.append(FactRow(_("KGÜP KÜPST (TL)"), _tl(plan.kupst_tl)))
     rows.append(FactRow(_("Forecast KÜPST (TL)"), _tl(forecast.kupst_tl)))
-    if plan is not None:
+    if plan is not None and not plan.kupst_lower_bound:
         rows.append(
             FactRow(
                 _("KÜPST difference (TL)"),
@@ -442,6 +476,8 @@ def _excluded_about_facts(data: MonthErrorCost) -> list[FactRow]:
             )
             if data.no_forecast_imbalance_open:
                 rows.append(FactRow(_("No-forecast imbalance"), _open_cell(True)))
+            rows.append(FactRow(_("No-forecast imbalance hours"), integer(plan.imbalance_hours)))
+            rows.append(FactRow(_("No-forecast KÜPST hours"), integer(plan.kupst_hours)))
             rows.append(FactRow(_("No-forecast plan imbalance (TL)"), _tl(plan.imbalance_tl)))
             rows.append(FactRow(_("No-forecast plan KÜPST (TL)"), _tl(plan.kupst_tl)))
     if data.not_calculated_hours > 0:
@@ -489,7 +525,7 @@ def _about_facts(data: MonthErrorCost, zone: ZoneInfo) -> tuple[FactRow, ...]:
         plan_note = (
             _("Per-plant plans are not published for this period.")
             if data.plan_mode == "unpublished_2027"
-            else _("KGÜP was used in place of actual sales.")
+            else _("First KGÜP was used in place of actual sales.")
         )
         rows.append(
             FactRow(
@@ -497,6 +533,14 @@ def _about_facts(data: MonthErrorCost, zone: ZoneInfo) -> tuple[FactRow, ...]:
                 text(f"{basis_text} {plan_note} " + _("Past forecasts include recorded outages.")),
             )
         )
+        if data.plan_mode == "paired":
+            reference = _("Last KGÜP") if data.kupst_plan == "last" else _("First KGÜP")
+            if any(
+                pair and pair.kupst_lower_bound
+                for pair in (data.compared_plan, data.no_forecast_plan)
+            ):
+                reference += " · " + _("Multiple units, plan charge shown as at least this amount.")
+            rows.append(FactRow(_("KÜPST plan"), text(reference)))
         if data.compared_hours > 0:
             rows.extend(_compared_about_facts(data, show_plan=show_plan))
         rows.extend(_excluded_about_facts(data))

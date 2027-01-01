@@ -1,7 +1,6 @@
 from dataclasses import replace
 from datetime import date, timedelta
 from decimal import Decimal
-from typing import Any
 
 import pytest
 
@@ -50,7 +49,7 @@ from tests.support.domain import NOW, System
 from tests.support.job_states import await_official_schedule_publication
 from tests.support.mixed_plants import internal
 from tests.support.official_schedule import automatic_mapping
-from tests.support.official_schedule_jobs import MOVED_UNIT, TODAY, UNIT, JobProvider, refused
+from tests.support.official_schedule_jobs import MOVED_UNIT, TODAY, UNIT, Bulk, JobProvider, refused
 from tests.support.plant_operations import make_plant
 from tests.support.series_reads import SeriesReads, local_day, official_day, official_mapping
 from tests.support.series_reads import series_reads_fixture as series_reads_fixture
@@ -84,53 +83,6 @@ def test_final_arriving_first_cannot_answer_a_first_plan_request() -> None:
 DAY = timedelta(days=1)
 YESTERDAY = TODAY - DAY
 FINAL = "dpp_final_v1"
-
-
-class Bulk(JobProvider):
-    def __init__(self) -> None:
-        super().__init__()
-        self.known_units = (UNIT, MOVED_UNIT)
-        self.sent: list[dict[str, Any]] = []
-        self.count = 24
-        self.value = 9
-        self.org: int | None = 31
-        self.change: dict[str, object] = {}
-        self.truncated = False
-        self.empty = False
-
-    def _data(
-        self,
-        endpoint: str,
-        body: dict[str, Any] | None = None,
-        deadline: float | None = None,
-        *,
-        call: EpiasCall,
-        base: str = "",
-        evidence: list[Any] | None = None,
-    ) -> dict[str, object]:
-        assert endpoint == "dpp-bulk"
-        assert body
-        self.sent.append(body)
-        self.before_reply()
-        if self.error:
-            raise self.error
-        items = [
-            {
-                **({"orgId": self.org} if self.org else {}),
-                "uevcbId": unit,
-                "uevcbName": f"Solar {unit}",
-                "ruzgar": 0,
-                "time": f"{hour:02}:00",
-                "date": body["date"],
-                "toplam": None if self.empty else self.value if hour else 0,
-                "gunes": None if self.empty else self.value if hour else 0,
-            }
-            for unit in body["uevcbIds"]
-            for hour in range(self.count if unit == UNIT.uevcb_id else 24)
-        ]
-        if items:
-            items[0].update(self.change)
-        return {"items": items, "page": {"total": len(items) + 1} if self.truncated else None}
 
 
 def _link(
@@ -345,7 +297,7 @@ def test_final_recovery_honors_live_work_rate_limit_lease_and_revocation(
     assert not OfficialEdition.objects.filter(contract_version=FINAL).exists()
 
 
-def test_final_keeps_forecast_comparison_cost_sale_and_mail_plan_inputs_byte_equal(
+def test_final_keeps_forecast_comparison_sale_and_mail_plan_inputs_byte_equal(
     series_reads: SeriesReads,
 ) -> None:
     read = series_reads
@@ -360,7 +312,6 @@ def test_final_keeps_forecast_comparison_cost_sale_and_mail_plan_inputs_byte_equ
         for route, query in (
             ("forecast", {"date": day, "resolution_minutes": "60"}),
             ("performance", {"start_date": day, "end_date": day}),
-            ("error-cost", {"month": day[:7]}),
         ):
             response = read.client.get(read.path(route), query)
             assert response.status_code == 200, response.content

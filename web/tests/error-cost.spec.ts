@@ -51,6 +51,16 @@ function makeHour(
     };
 }
 
+function planCosts(hours: number, imbalance_tl: string, kupst_tl: string) {
+    return {
+        imbalance_tl,
+        kupst_tl,
+        imbalance_hours: hours,
+        kupst_hours: hours,
+        kupst_lower_bound: false,
+    };
+}
+
 function makeDay(
     date: string,
     overrides: Partial<ErrorCostDay> = {},
@@ -64,7 +74,7 @@ function makeDay(
         no_forecast_hours: 0,
         not_calculated_hours: 0,
         not_calculated_by_reason: {},
-        compared_plan: { imbalance_tl: "3208.00", kupst_tl: "540.00" },
+        compared_plan: planCosts(10, "3208.00", "540.00"),
         compared_forecast: { imbalance_tl: "2322.00", kupst_tl: "410.00" },
         compared_difference: { imbalance_tl: "-886.00", kupst_tl: "-130.00" },
         no_forecast_plan: null,
@@ -123,6 +133,7 @@ function baseErrorCost(
         quarter_hour_unsupported: false,
         rates_missing_all: false,
         plan_mode: "paired",
+        kupst_plan: "first",
         production_basis: "provisional",
         compared_basis: "provisional",
         excluded_basis: "provisional",
@@ -145,7 +156,7 @@ function baseErrorCost(
         compared_hours: 226,
         compared_days: 20,
         calculated_afterwards_days: 20,
-        compared_plan: { imbalance_tl: "99860.00", kupst_tl: "22972.00" },
+        compared_plan: planCosts(226, "99860.00", "22972.00"),
         compared_forecast: { imbalance_tl: "79337.00", kupst_tl: "18050.00" },
         compared_difference: {
             imbalance_tl: "-20523.00",
@@ -153,7 +164,7 @@ function baseErrorCost(
         },
         outage_hours: 0,
         no_forecast_hours: 120,
-        no_forecast_plan: { imbalance_tl: "86155.00", kupst_tl: "15457.00" },
+        no_forecast_plan: planCosts(120, "86155.00", "15457.00"),
         not_calculated_hours: 0,
         not_calculated_by_reason: {},
         billing_segments: [
@@ -195,7 +206,7 @@ function baseErrorCost(
         ],
         days: [
             makeDay("2026-11-27", {
-                compared_plan: { imbalance_tl: "5130.00", kupst_tl: "820.00" },
+                compared_plan: planCosts(10, "5130.00", "820.00"),
                 compared_forecast: {
                     imbalance_tl: "6813.00",
                     kupst_tl: "950.00",
@@ -302,7 +313,8 @@ test("month and day views render cleanly at 390 px and 1280 px in Turkish and En
         "226 saat",
         "Geçici üretim",
         "Model tahmini.",
-        "Satış yerine KGÜP",
+        "Satış yerine ilk KGÜP",
+        "KÜPST · İlk KGÜP",
         "toplayıcınız",
         "20.523 TL daha az",
         "4.922 TL daha az",
@@ -382,10 +394,7 @@ test("outage marks never double the plan-only charge", async ({ page }) => {
                 compared_plan_imbalance_open: false,
                 compared_forecast_imbalance_open: false,
                 no_forecast_imbalance_open: false,
-                no_forecast_plan: {
-                    imbalance_tl: "6500.00",
-                    kupst_tl: "500.00",
-                },
+                no_forecast_plan: planCosts(10, "6500.00", "500.00"),
                 forecast_slot_at: null,
                 forecast_calculated_afterwards: false,
                 provisional_production: false,
@@ -432,10 +441,7 @@ test("ours dearer, nothing to compare, and no plan states render without false s
                     compared_hours: 286,
                     compared_days: 26,
                     calculated_afterwards_days: 0,
-                    compared_plan: {
-                        imbalance_tl: "239129.00",
-                        kupst_tl: "39589.00",
-                    },
+                    compared_plan: planCosts(286, "239129.00", "39589.00"),
                     compared_forecast: {
                         imbalance_tl: "287735.00",
                         kupst_tl: "42609.00",
@@ -456,10 +462,7 @@ test("ours dearer, nothing to compare, and no plan states render without false s
                     ],
                     days: [
                         makeDay("2026-12-26", {
-                            compared_plan: {
-                                imbalance_tl: "9100.00",
-                                kupst_tl: "1400.00",
-                            },
+                            compared_plan: planCosts(10, "9100.00", "1400.00"),
                             compared_forecast: {
                                 imbalance_tl: "11200.00",
                                 kupst_tl: "1620.00",
@@ -681,7 +684,7 @@ test("excel download, month and day navigation, metric switch, and day edge hour
         days: [
             makeDay("2026-11-28", {
                 compared_hours: 1,
-                compared_plan: { imbalance_tl: "80.50", kupst_tl: "20.00" },
+                compared_plan: planCosts(1, "80.50", "20.00"),
                 compared_forecast: { imbalance_tl: "80.49", kupst_tl: "20.00" },
                 compared_difference: {
                     imbalance_tl: "-0.01",
@@ -712,13 +715,13 @@ test("excel download, month and day navigation, metric switch, and day edge hour
                 no_forecast_hours: 1,
                 not_calculated_hours: 2,
                 not_calculated_by_reason: { curtailed: 1, missing_price: 1 },
-                compared_plan: { imbalance_tl: "650.00", kupst_tl: "25.00" },
+                compared_plan: planCosts(1, "650.00", "25.00"),
                 compared_forecast: { imbalance_tl: "325.00", kupst_tl: "0.00" },
                 compared_difference: {
                     imbalance_tl: "-325.00",
                     kupst_tl: "-25.00",
                 },
-                no_forecast_plan: { imbalance_tl: "500.00", kupst_tl: "50.00" },
+                no_forecast_plan: planCosts(1, "500.00", "50.00"),
                 hours: [
                     makeHour(10),
                     makeHour(11, {
@@ -1152,7 +1155,7 @@ test("a January open hour keeps the published prices and marks its amounts", asy
         compared_hours: 2,
         compared_plan_imbalance_open: false,
         compared_forecast_imbalance_open: true,
-        compared_plan: { imbalance_tl: "1860.00", kupst_tl: "75.00" },
+        compared_plan: planCosts(2, "1860.00", "75.00"),
         compared_forecast: { imbalance_tl: "5580.00", kupst_tl: "885.00" },
         compared_difference: { imbalance_tl: "3720.00", kupst_tl: "810.00" },
     };
@@ -1311,3 +1314,126 @@ for (const language of ["en", "tr"] as const) {
         await check();
     });
 }
+
+for (const lang of ["tr", "en"] as const) {
+    test(`last KGÜP shows partial hours and pooled charges in ${lang}`, async ({
+        page,
+    }) => {
+        const tr = lang === "tr";
+        const data = baseErrorCost({
+            kupst_plan: "last",
+            compared_plan: {
+                ...planCosts(226, "99860.00", "22972.00"),
+                kupst_hours: 94,
+                kupst_lower_bound: true,
+            },
+            compared_difference: { imbalance_tl: "-20523.00", kupst_tl: null },
+            no_forecast_plan: {
+                ...planCosts(120, "86155.00", "0.00"),
+                kupst_hours: 0,
+                kupst_tl: null,
+            },
+            days: [
+                makeDay("2026-11-30", {
+                    compared_plan: {
+                        ...planCosts(10, "3208.00", "540.00"),
+                        kupst_lower_bound: true,
+                    },
+                    compared_difference: {
+                        imbalance_tl: "-886.00",
+                        kupst_tl: null,
+                    },
+                    hours: [makeHour(10, { final_plan_mwh: 0 })],
+                }),
+            ],
+        });
+        await serveMonth(page, data, lang);
+        await page.goto(errorCostUrl);
+        for (const width of [1280, 390]) {
+            await page.setViewportSize({ width, height: 844 });
+            const card = page
+                .locator(".error-cost-figures")
+                .filter({ hasText: "KÜPST" });
+            await expect(card).toContainText(tr ? "Son KGÜP" : "Last KGÜP");
+            await expect(card).toContainText(
+                tr ? "94 / 226 saat" : "94 / 226 hours",
+            );
+            await expect(card).toContainText(
+                tr ? "En az 22.972 TL" : "At least 22,972 TL",
+            );
+            await expect(card.locator(".error-cost-row-diff")).toHaveCount(0);
+            await expect(
+                page.locator(".error-cost-excluded-list"),
+            ).not.toContainText(/\b0 TL/);
+            expect(
+                await page.evaluate(() => document.documentElement.scrollWidth),
+            ).toBe(width);
+        }
+        await page.getByRole("button", { name: "KÜPST", exact: true }).click();
+        const day = page.locator(".error-cost-day-row");
+        await expect(day).toContainText(
+            tr ? "En az 540 TL" : "At least 540 TL",
+        );
+        await day.click();
+        await page.locator(".error-cost-hour-summary").click();
+        await expect(page.locator(".error-cost-hour-details")).toContainText(
+            tr ? "Son KGÜP" : "Last KGÜP",
+        );
+    });
+}
+
+test("a first plan alone keeps imbalance while last KGÜP is pending", async ({
+    page,
+}) => {
+    const priced = {
+        compared_hours: 10,
+        compared_plan_imbalance_open: true,
+        compared_plan: {
+            ...planCosts(10, "3208", "0"),
+            kupst_tl: null,
+            kupst_hours: 0,
+        },
+        compared_forecast: { imbalance_tl: "2322", kupst_tl: null },
+        compared_difference: { imbalance_tl: "-886", kupst_tl: null },
+        no_forecast_hours: 1,
+        no_forecast_imbalance_open: true,
+        no_forecast_plan: {
+            ...planCosts(1, "611", "0"),
+            kupst_tl: null,
+            kupst_hours: 0,
+        },
+    };
+    await serveMonth(
+        page,
+        baseErrorCost({
+            ...priced,
+            month: "2027-01",
+            start_date: "2027-01-01",
+            end_date: "2027-01-02",
+            month_end: "2027-01-31",
+            is_partial_month: true,
+            kupst_plan: "last",
+            compared_days: 1,
+            calculated_afterwards_days: 1,
+            days: [makeDay("2027-01-02", { ...priced, hours: [] })],
+        }),
+        "en",
+    );
+    await page.goto(errorCostUrl.replace("2026-11", "2027-01"));
+    await expect(
+        page.locator(".error-cost-day-coverage .error-cost-open"),
+    ).toBeVisible();
+    await expect(
+        page.locator(".error-cost-excluded .error-cost-open"),
+    ).toBeVisible();
+    const card = page
+        .locator(".error-cost-figures")
+        .filter({ hasText: "KÜPST" });
+    await expect(card).toContainText("0 / 10 hours");
+    await expect(card).not.toContainText("TL");
+    await expect(page.locator(".error-cost-card")).toContainText("3,208 TL");
+    await page.getByRole("button", { name: "KÜPST", exact: true }).click();
+    await expect(page.locator(".error-cost-day-row")).toContainText(
+        "0 compared hours",
+    );
+});

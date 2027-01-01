@@ -44,8 +44,43 @@ export function DifferenceText({
     return <span className="error-cost-diff">{t("diff_same")}</span>;
 }
 
+export function CostAmount({
+    value,
+    lowerBound,
+}: {
+    value: string | null;
+    lowerBound?: boolean;
+}) {
+    const t = useTranslations("ErrorCost");
+    const locale = useLocale();
+    if (value == null) return <MissingCell />;
+    const amount = formatWholeTl(wholeTl(value), locale);
+    return lowerBound ? t("at_least", { amount }) : amount;
+}
+
+function Coverage({ count, total }: { count: number; total: number }) {
+    const t = useTranslations("ErrorCost");
+    return (
+        <small className="fine">
+            {count === total
+                ? t("counted_hours", { count })
+                : t("partial_hours", { count, total })}
+        </small>
+    );
+}
+
+function KupstTitle({ data }: { data: ErrorCostData }) {
+    const t = useTranslations("ErrorCost");
+    return data.plan_mode === "paired"
+        ? t(data.kupst_plan === "last" ? "kupst_last" : "kupst_first")
+        : t("kupst_title");
+}
+
 function CostFigures({
     title,
+    hours,
+    total,
+    lowerBound,
     plan,
     forecast,
     difference,
@@ -54,11 +89,14 @@ function CostFigures({
     planOpen,
     forecastOpen,
 }: {
-    title: string;
+    title: React.ReactNode;
+    hours?: number;
+    total: number;
+    lowerBound?: boolean;
     planOpen?: boolean;
     forecastOpen?: boolean;
     plan: string | null;
-    forecast: string;
+    forecast: string | null;
     difference?: string | null;
     locale: string;
     showPlan: boolean;
@@ -66,37 +104,45 @@ function CostFigures({
     const t = useTranslations("ErrorCost");
     return (
         <section className="error-cost-figures">
-            <h3>{title}</h3>
-            <dl className="error-cost-rows">
-                {showPlan && plan != null && (
+            <h3>
+                {title}{" "}
+                {hours != null && <Coverage count={hours} total={total} />}
+            </h3>
+            {forecast != null && (
+                <dl className="error-cost-rows">
+                    {showPlan && plan != null && (
+                        <div className="error-cost-row">
+                            <dt>{t("plan_short")}</dt>
+                            <dd className="error-cost-num">
+                                <CostAmount
+                                    value={plan}
+                                    lowerBound={lowerBound}
+                                />
+                                {planOpen && <OpenTag />}
+                            </dd>
+                        </div>
+                    )}
                     <div className="error-cost-row">
-                        <dt>{t("plan_short")}</dt>
+                        <dt>{t("forecast_short")}</dt>
                         <dd className="error-cost-num">
-                            {formatWholeTl(wholeTl(plan), locale)}
-                            {planOpen && <OpenTag />}
+                            {formatWholeTl(wholeTl(forecast), locale)}
+                            {forecastOpen && <OpenTag />}
                         </dd>
                     </div>
-                )}
-                <div className="error-cost-row">
-                    <dt>{t("forecast_short")}</dt>
-                    <dd className="error-cost-num">
-                        {formatWholeTl(wholeTl(forecast), locale)}
-                        {forecastOpen && <OpenTag />}
-                    </dd>
-                </div>
-                {showPlan && plan != null && (
-                    <div className="error-cost-row error-cost-row-diff">
-                        <dt>{t("with_forecast")}</dt>
-                        <dd className="error-cost-num">
-                            <DifferenceText
-                                difference={difference}
-                                locale={locale}
-                            />
-                            {(planOpen || forecastOpen) && <OpenTag />}
-                        </dd>
-                    </div>
-                )}
-            </dl>
+                    {showPlan && difference != null && (
+                        <div className="error-cost-row error-cost-row-diff">
+                            <dt>{t("with_forecast")}</dt>
+                            <dd className="error-cost-num">
+                                <DifferenceText
+                                    difference={difference}
+                                    locale={locale}
+                                />
+                                {(planOpen || forecastOpen) && <OpenTag />}
+                            </dd>
+                        </div>
+                    )}
+                </dl>
+            )}
         </section>
     );
 }
@@ -168,12 +214,12 @@ const NOT_CALCULATED_ORDER = [
 function ExcludedHoursSection({
     loaded,
     billing,
-    locale,
+    data,
     showPlan,
 }: {
     loaded: ErrorCostData | ErrorCostDay;
     billing: BillingSegment[];
-    locale: string;
+    data: ErrorCostData;
     showPlan: boolean;
 }) {
     const t = useTranslations("ErrorCost");
@@ -182,12 +228,6 @@ function ExcludedHoursSection({
     if (!hasNonCompared) return null;
 
     const plan = showPlan ? loaded.no_forecast_plan : null;
-    const formatPair = (pair: { imbalance_tl: string; kupst_tl: string }) =>
-        t("excluded_amounts", {
-            imbalance: formatWholeTl(wholeTl(pair.imbalance_tl), locale),
-            kupst: formatWholeTl(wholeTl(pair.kupst_tl), locale),
-        });
-
     return (
         <section className="error-cost-excluded">
             <h3>{showPlan ? t("excluded_title_plan") : t("excluded_title")}</h3>
@@ -212,10 +252,27 @@ function ExcludedHoursSection({
                                     showPlan
                                 />
                                 <span className="error-cost-num">
-                                    {formatPair(plan)}
+                                    {t("imbalance_short")} ·{" "}
+                                    <Coverage
+                                        count={plan.imbalance_hours}
+                                        total={loaded.no_forecast_hours}
+                                    />{" "}
+                                    · <CostAmount value={plan.imbalance_tl} />
                                     {loaded.no_forecast_imbalance_open && (
                                         <OpenTag />
                                     )}
+                                </span>
+                                <span className="error-cost-num">
+                                    <KupstTitle data={data} /> ·{" "}
+                                    <Coverage
+                                        count={plan.kupst_hours}
+                                        total={loaded.no_forecast_hours}
+                                    />{" "}
+                                    ·{" "}
+                                    <CostAmount
+                                        value={plan.kupst_tl}
+                                        lowerBound={plan.kupst_lower_bound}
+                                    />
                                 </span>
                             </>
                         )}
@@ -292,6 +349,8 @@ export function CostEstimate({
                     <div className="error-cost-cards">
                         <CostFigures
                             title={t("imbalance_title")}
+                            hours={loaded.compared_plan?.imbalance_hours}
+                            total={loaded.compared_hours}
                             plan={loaded.compared_plan?.imbalance_tl ?? null}
                             forecast={loaded.compared_forecast.imbalance_tl}
                             difference={
@@ -305,7 +364,10 @@ export function CostEstimate({
                             }
                         />
                         <CostFigures
-                            title={t("kupst_title")}
+                            title={<KupstTitle data={data} />}
+                            hours={loaded.compared_plan?.kupst_hours}
+                            total={loaded.compared_hours}
+                            lowerBound={loaded.compared_plan?.kupst_lower_bound}
                             plan={loaded.compared_plan?.kupst_tl ?? null}
                             forecast={loaded.compared_forecast.kupst_tl}
                             difference={
@@ -332,7 +394,7 @@ export function CostEstimate({
             <ExcludedHoursSection
                 loaded={loaded}
                 billing={sellers ?? data.excluded_billing}
-                locale={locale}
+                data={data}
                 showPlan={showPlan}
             />
         </>

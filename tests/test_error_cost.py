@@ -29,13 +29,15 @@ from pyracast.incidents.operations import create_incident, finish_incident, save
 from pyracast.local_time import local_day_bounds
 from pyracast.market_rules.models import MarketDecision
 from pyracast.market_rules.register import Entry, record, revision
+from pyracast.metering.final_plans import deviation_plans, seed_final_plans
 from pyracast.metering.market_price_models import (
     BalanceDirection,
     MarketPrice,
     PriceSeries,
     SystemDirection,
 )
-from pyracast.metering.models import EpiasSourceKind
+from pyracast.metering.models import EpiasSourceKind, OfficialRequest, OfficialScheduleUnit
+from pyracast.metering.official_publication_runtime import run_official_publication
 from pyracast.plants.capacity import Row as CapacityRow
 from pyracast.plants.capacity import StorageSpec
 from pyracast.plants.error_cost_month import (
@@ -58,6 +60,7 @@ from pyracast.plants.performance import ComparedInterval
 from pyracast.plants.regime import RegimeRow
 from tests.support.domain import NOW, make_system
 from tests.support.method_issues import enrol_capacity
+from tests.support.official_schedule_jobs import Bulk
 from tests.support.production_changes import provider
 from tests.support.provisional_measurements import acquisition
 from tests.support.series_reads import (
@@ -630,6 +633,8 @@ def test_query_count_same_for_one_day_and_full_month_and_route_is_fast(
         lambda: datetime(2026, 11, 2, 10, tzinfo=UTC),
     )
     # Warm up session/cache once before comparing exact query counts for 1 day vs 31 days.
+    _publish_final(nov1, 9)
+    _publish_final(date(2026, 10, 31), 9)
     assert read.client.get(read.path("error-cost"), {"month": "2026-11"}).status_code == 200
     with CaptureQueriesContext(connection) as one_day_queries:
         res_one = read.client.get(read.path("error-cost"), {"month": "2026-11"})
@@ -855,6 +860,11 @@ def test_2027_non_final_unpublished_plan_and_2028_quarter_hour(
         finally:
             book.close()
 
+    _publish_final(jan1, 8, fake_2027)
+    assert (
+        read.client.get(read.path("error-cost"), {"month": "2027-01"}).content == res_2027.content
+    )
+
     # Published 2027 plan with incompatible measurement basis must NOT claim unpublished!
     official_day(read, bad_mapping, (jan1 - local_day(0)).days, energy=dict.fromkeys(range(24), 10))
     mismatched = read.client.get(read.path("error-cost"), {"month": "2027-01"})
@@ -917,6 +927,7 @@ def test_clock_change_hours_keyed_by_utc_start_do_not_collide() -> None:
         day_rates=day_rates,
         market_price=prices[first_02],
         standalone_2027=False,
+        final_mwh={first_02: Decimal(0), second_02: Decimal(8)},
     )
     row_b = _classify_hour(
         ComparedInterval(
@@ -937,8 +948,11 @@ def test_clock_change_hours_keyed_by_utc_start_do_not_collide() -> None:
         day_rates=day_rates,
         market_price=prices[second_02],
         standalone_2027=False,
+        final_mwh={first_02: Decimal(0), second_02: Decimal(8)},
     )
     assert row_a.start != row_b.start
+    assert row_a.plan_kupst_tl == Decimal("1125")
+    assert row_b.plan_kupst_tl == Decimal("27")
     assert row_a.plan_imbalance_tl == Decimal("650")
     assert row_b.plan_imbalance_tl == Decimal("590")
 
@@ -1221,6 +1235,7 @@ def test_non_turkey_timezone_refused_and_workbook_variants(
         read.plant.pk,
         month="2027-01",
         official_plan_read=OFFICIAL_PLAN_READ,
+        final_plan_read=deviation_plans,
         pending_calls=due_call_keys,
         market_prices_read=read_market_prices,
         day_rates_read=read_day_rates,
@@ -1734,3 +1749,126 @@ def test_billing_spans_follow_seller_changes_across_unpriced_dates(
             assert f"{last}\u2013{last}" not in billing
         finally:
             book.close()
+
+
+def _publish_final(day: date, value: int, now: datetime = NOW) -> None:
+    seed_final_plans(now)
+    request = OfficialRequest.objects.filter(
+        contract_version="dpp_final_v1", target_date=day, status="pending"
+    ).earliest("pk")
+    client = Bulk()
+    client.org = 17
+    client.value = value
+    assert run_official_publication(request.pk, now=now, client=client)
+
+
+def test_last_plan_reprices_only_deviation_and_never_fills_gaps(series_reads: SeriesReads) -> None:
+    read = series_reads
+    _seed_licensed_regime(read, seller=SellerKind.AGGREGATOR)
+    mapping = official_mapping(read, MeasurementBasis.NET_EXPORT, first_offset=-4)
+    for offset in range(-4, 0):
+        _seed_day_data(
+            read,
+            mapping,
+            offset,
+            skip_plan=offset in (-3, -2),
+            forecast_mwh=None if offset == -3 else 10,
+        )
+    old = read.read("error-cost", month="2026-11")
+    _publish_final(local_day(-4), 0)
+    partial = read.read("error-cost", month="2026-11")
+    first, _, _, latest = partial["days"][-4:]
+    count = len(first["hours"])
+    assert first["hours"][0]["plan_kupst_tl"] == "1125.00"
+    assert old["kupst_plan"] == "first"
+    assert partial["kupst_plan"] == "last"
+    assert first["hours"][0]["final_plan_mwh"] == 0
+    assert latest["hours"][0]["final_plan_mwh"] is None
+    assert latest["compared_plan"]["kupst_tl"] is None
+    assert latest["compared_forecast"]["kupst_tl"] is None
+    assert latest["compared_difference"]["kupst_tl"] is None
+    assert partial["compared_plan"]["imbalance_tl"] == old["compared_plan"]["imbalance_tl"]
+    assert partial["compared_plan"]["kupst_hours"] == count
+    assert partial["compared_plan"]["imbalance_hours"] == count + len(latest["hours"])
+    assert Decimal(partial["compared_difference"]["kupst_tl"]) == -1100 * count
+    _publish_final(local_day(-2), 9)
+    _publish_final(local_day(-3), 8)
+    updated = read.read("error-cost", month="2026-11")
+    only, last = updated["days"][-3:-1]
+    assert last["compared_plan"]["imbalance_tl"] is None
+    assert last["compared_forecast"]["imbalance_tl"] is None
+    assert last["compared_plan"]["kupst_tl"] == "0.00"
+    assert updated["compared_plan"]["kupst_hours"] == count + len(last["hours"])
+    assert only["no_forecast_plan"]["imbalance_tl"] is None
+    assert updated["no_forecast_plan"]["kupst_hours"] == len(only["hours"])
+    assert Decimal(updated["no_forecast_plan"]["kupst_tl"]) == 45 * len(only["hours"])
+    assert updated["excluded_basis"] == "provisional"
+    assert updated["excluded_billing"][0]["seller"] == "aggregator"
+    response = read.client.get(read.path("error-cost/export"), {"month": "2026-11"})
+    book = load_workbook(BytesIO(response.content))
+    facts = {row[0]: row[1] for row in book.worksheets[-1].values}
+    assert facts["KÜPST plan"] == "Last KGÜP"
+    assert facts["KÜPST hours"] == count + len(last["hours"])
+    assert facts["KGÜP KÜPST (TL)"] == 1125 * count
+    assert facts["No-forecast KÜPST hours"] == len(only["hours"])
+    assert "Last KGÜP (MWh)" in next(book.worksheets[1].values)
+
+
+def test_pooled_last_plan_without_first_is_a_lower_bound(series_reads: SeriesReads) -> None:
+    read = series_reads
+    _seed_licensed_regime(read)
+    mapping = official_mapping(read, MeasurementBasis.NET_EXPORT, first_offset=-1)
+    OfficialScheduleUnit.objects.create(
+        mapping=mapping, organization_id=17, uevcb_id=30, uevcb_eic="40W0123456789ABD"
+    )
+    day = _seed_day_data(read, mapping, -1, skip_plan=True)
+    _publish_final(day, 4)
+    result = read.read("error-cost", month="2026-11")
+    assert result["plan_mode"] == "paired"
+    row = result["days"][-1]
+    assert row["hours"][0]["final_plan_mwh"] == 8
+    assert row["hours"][0]["plan_kupst_tl"] == "45.00"
+    for group in (row, result):
+        assert group["compared_plan"]["kupst_lower_bound"]
+        assert group["compared_plan"]["imbalance_hours"] == 0
+        assert group["compared_difference"]["kupst_tl"] is None
+    book = load_workbook(
+        BytesIO(read.client.get(read.path("error-cost/export"), {"month": "2026-11"}).content)
+    )
+    facts = {row[0]: row[1] for row in book.worksheets[-1].values}
+    assert "at least" in str(facts["KÜPST plan"])
+    assert "KÜPST difference (TL)" not in facts
+
+
+def test_incompatible_final_does_not_substitute_the_first_plan(series_reads: SeriesReads) -> None:
+    read = series_reads
+    _seed_licensed_regime(read)
+    mapping = official_mapping(read, MeasurementBasis.AC_GENERATION, first_offset=-1)
+    day = _seed_day_data(read, mapping, -1)
+    _publish_final(day, 9)
+    result = read.read("error-cost", month="2026-11")
+    assert result["plan_mode"] == "no_plan"
+    assert result["compared_plan"] is None
+    assert result["days"][-1]["not_calculated_by_reason"]["missing_plan"] > 0
+
+
+def test_earlier_month_and_late_zero_correction_use_separate_references(
+    series_reads: SeriesReads,
+) -> None:
+    read = series_reads
+    _seed_licensed_regime(read)
+    offset = (date(2025, 12, 31) - local_day(0)).days
+    mapping = official_mapping(read, MeasurementBasis.NET_EXPORT, first_offset=offset)
+    _seed_day_data(read, mapping, offset, forecast_mwh=None)
+    yesterday = _seed_day_data(read, mapping, -1)
+    _publish_final(yesterday, 9)
+    before = read.read("error-cost", month="2026-11")
+    assert before["compared_plan"]["kupst_tl"] == "0.00"
+    _publish_final(yesterday, 0, NOW + timedelta(days=1))
+    after = read.read("error-cost", month="2026-11")
+    assert after["days"][-1]["hours"][0]["plan_kupst_tl"] == "1125.00"
+    assert after["compared_plan"]["imbalance_tl"] == before["compared_plan"]["imbalance_tl"]
+    older = read.read("error-cost", month="2025-12")
+    assert older["kupst_plan"] == "first"
+    assert older["days"][-1]["hours"][0]["final_plan_mwh"] is None
+    assert older["no_forecast_plan"]["kupst_hours"] == older["no_forecast_hours"] > 0

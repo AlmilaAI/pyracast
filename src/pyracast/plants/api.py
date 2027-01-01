@@ -34,6 +34,7 @@ from pyracast.epias import TIMEZONE
 from pyracast.incidents.models import ONLY_SEEN, IncidentStatus, PlantIncident
 from pyracast.market_rules.error_cost_reads import read_day_rates, read_market_prices
 from pyracast.metering.code_state import is_operator_hold
+from pyracast.metering.final_plans import deviation_plans
 from pyracast.metering.hour_prices import market_prices, zero_price_hours, zero_prices
 from pyracast.metering.market_calls import EpiasJobError, EpiasJobStatus
 from pyracast.metering.models import EpiasConnection, OfficialScheduleJob
@@ -436,6 +437,7 @@ class ErrorCostView(ScopedView[Plant]):
             market_prices_read=read_market_prices,
             day_rates_read=read_day_rates,
             plan_publication_read=_read_plan_publication,
+            final_plan_read=deviation_plans,
         )
         payload = error_cost_payload(result, whole_tl=query.validated_data["whole_tl"])
         return Response(ErrorCostOutput(payload).data)
@@ -458,6 +460,7 @@ class ErrorCostExportView(ScopedView[Plant]):
             market_prices_read=read_market_prices,
             day_rates_read=read_day_rates,
             plan_publication_read=_read_plan_publication,
+            final_plan_read=deviation_plans,
         )
         return HttpResponse(
             error_cost_workbook(result),
