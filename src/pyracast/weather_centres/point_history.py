@@ -179,11 +179,12 @@ def work_on_day(
         if not cover.archive_gap and (missing := points - cover.points - cover.gaps):
             yield run, missing
 
-    # These are only cut from their boxes. A cell that one lacks stays missing.
+    # These are only cut from their boxes, also where the run was missing on its day. A cell that
+    # one lacks stays missing.
     for run in (bid_run(day), weathernext_runs(day)[0]):
         cover = held.get(run, empty)
         uncovered = inside - cover.points - cover.gaps
-        if run in runs.others and uncovered and not cover.archive_gap:
+        if run in runs.others and uncovered:
             yield run, uncovered
 
     archive = boxes if inside else None

@@ -486,7 +486,15 @@ def test_the_rest_of_the_archive_is_cut_once_it_is_whole_and_has_its_own_switch(
     rest = {first, *(bid_run(day) for day in (earlier, before, dawn.day))}
     assert set(archive.rest_of_the_archive(now)) == rest
     written, last = datetime(2026, 8, 27, 20, tzinfo=UTC), bid_run(earlier)
-    for run in {dawn, weathernext_runs(before)[0], *rest} - {last}:
+    # A plant that was live on this day found no run of 00 UTC then.
+    gone = bid_run(dawn.day)
+    CentreRun.objects.create(
+        source=gone.source, starts_at=gone.starts_at, day=gone.day, gap="missing", read_at=now
+    )
+    lacking, values = bid_run(before), np.full(BOX_SHAPE, 80.0)
+    values[:, 32, 154] = MISSING_LIGHT
+    _kept_box(lacking, written, packed(values, 1))
+    for run in {dawn, weathernext_runs(before)[0], *rest} - {last, lacking}:
         _kept_box(run, written)
 
     settings.PYRACAST_WEATHERNEXT_PAST = "all"
@@ -507,6 +515,7 @@ def test_the_rest_of_the_archive_is_cut_once_it_is_whole_and_has_its_own_switch(
         if run.source in (Source.WEATHERNEXT, Source.CLOUD_LAYERS) and run.day <= dawn.day:
             deliver(run)
     assert not {run for run in store.asked if run.source == Source.WEATHERNEXT}
+    assert CentreRun.objects.get(starts_at=lacking.starts_at).gap == "missing"
     assert not _due(now) & rest
     assert point_history.missing_history_points(now, {A}) == set()
 
