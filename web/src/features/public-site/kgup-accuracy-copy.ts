@@ -1,22 +1,26 @@
 import type { Language } from "@/i18n/language";
+import { inPartOf, partOf } from "@/lib/format/turkish-number";
 
 const tr = {
     audience: "Lisanslı güneş santrali işleten şirketler için",
-    heading: "Model tahmini ve ilk KGÜP",
-    headingAccent: "üretime ne kadar yakın?",
+    heading: (closer: number, plants: number) =>
+        `Modelimiz ${plants} santralin ${inPartOf(closer)}`,
+    headingAccent: "üretime ilk KGÜP'ten daha yakın.",
     resultHeading: "Gündüz saatlerinde ortalama hata",
+    inBrief:
+        "lisanslı güneş santralinde bugünkü modelimiz üretime ilk KGÜP'ten daha yakın.",
+    results: (period: string) => `${period} sonuçları`,
     model: "Model tahmini",
     modelMeaning:
-        "Bugünkü modelimiz o gün çalışsaydı ne tahmin ederdi? Bir gün önceki hava tahminleriyle hesaplandı.",
+        "Bugünkü modelimiz o gün çalışsaydı ne tahmin ederdi? Bir gün önceki hava tahminleri ve önceki günlerin üretimiyle hesaplandı.",
     lastBeforePlan: "KGÜP'ün son saatinden önceki son tahmin.",
-    settledLearning: "Model, sonradan kesinleşen üretim kayıtlarıyla öğrendi.",
-    weatherArrival: "Bazı hava tahminlerinin ne zaman ulaştığı doğrulanamadı.",
     recordedOutages: "Kayıtlı kesintiler hesaba katıldı.",
     plan: "İlk KGÜP",
     planMeaning:
-        "Santral için bildirilen ilk üretim programı. Sonradan güncellenebilir; güncellemeleri saymadık.",
+        "Santral için bildirilen ilk üretim programı. Sonraki güncellemeler sayılmadı.",
     groups: { yekdem: "YEKDEM", other: "Diğer", all: "Tümü" },
     closer: "Model daha yakın",
+    errorChange: "KGÜP'e göre hata",
     ofAcPower: "AC güce oranla",
     ofAcPowerTotal: "AC güce oranla, santrallerin ortalaması",
     perHour: (megawatts: number) =>
@@ -25,17 +29,16 @@ const tr = {
     ofOutputTotal: "Toplam üretime oranla",
     lowPriceStops: "Düşük fiyatta duruş",
     lowPriceStopsMeaning:
-        "Modelimiz, piyasa fiyatından satan santralin geçmişte hangi fiyatta durduğunu öğreniyor. Ertesi günün kesin fiyatı bu düzeye inerse o saatleri sıfır tahmin ediyor. Karşılaştırılan dönemde bu fiyat piyasa takvimine göre 14:00'te, KGÜP saatinden önce açıklanıyordu.",
+        "Modelimiz, piyasa fiyatından satan santralin hangi fiyatta durduğunu öğrenir. KGÜP saatinden önce açıklanan kesin fiyat bu düzeye inerse o saatleri sıfır tahmin eder.",
     scope: "Santraller",
     scopeMeaning: (compared: number, all: number) =>
-        `Saatlik üretimi yayımlanan ${all} lisanslı güneş santralinin ${compared} tanesi, toplayıcıların bildirdiği KGÜP'ler dahil. Kalan ${all - compared} santralde gerekli bilgi eksikti, inşaat sürüyordu ya da ilk KGÜP yoktu.`,
+        `Saatlik üretimi yayımlanan ${all} lisanslı güneş santralinden verisi ve ilk KGÜP'ü karşılaştırmaya yeten ${partOf(compared)}, toplayıcıların bildirdiği KGÜP'ler dahil.`,
     groupMeaning: (year: number) =>
         `YEKDEM: EPDK'nın ${year} nihai YEK listesindekiler. Diğer: listede olmayanlar.`,
-    outputInTheDark: (plants: number, days: number) =>
-        `${plants === 1 ? "Bir" : plants} santralde ${days} gün sayılmadı: yayımlanan üretim gece saatlerine kaymıştı.`,
     source: "Kaynak",
     sourceMeaning: (day: string) =>
         `Veri: EPİAŞ Şeffaflık Platformu. Hesap: Pyracast, ${day}.`,
+    method: "Nasıl ölçüyoruz",
     action: "Kendi santraliniz için görün",
     monthly: "Aylara göre",
     chooseGroup: "Santraller",
@@ -47,23 +50,24 @@ const tr = {
 
 const en: typeof tr = {
     audience: "For companies operating licensed solar plants in Türkiye",
-    heading: "Model forecast and first KGÜP:",
-    headingAccent: "how close to output?",
+    heading: (closer, plants) =>
+        `At ${closer} of ${plants} plants, our model is`,
+    headingAccent: "closer to output than the first KGÜP.",
     resultHeading: "Average error in daylight hours",
+    inBrief:
+        "licensed solar plants in Türkiye where our current model is closer to output than the first KGÜP.",
+    results: (period) => `Results, ${period}`,
     model: "Model forecast",
     modelMeaning:
-        "What would our current model have forecast had it been running that day? Calculated from the previous day's weather forecasts.",
+        "What would our current model have forecast had it been running that day? Calculated from the previous day's weather forecasts and the output of earlier days.",
     lastBeforePlan: "The last forecast before the KGÜP deadline.",
-    settledLearning:
-        "The model learned from output records that were settled later.",
-    weatherArrival:
-        "We could not verify when some of the weather forecasts arrived.",
     recordedOutages: "Recorded outages were taken into account.",
     plan: "First KGÜP",
     planMeaning:
-        "The first production plan filed for the plant. It can be updated later; we did not count the updates.",
+        "The first production plan filed for the plant. Later updates were not counted.",
     groups: { yekdem: "YEKDEM", other: "Other", all: "All" },
     closer: "Model closer",
+    errorChange: "Error vs KGÜP",
     ofAcPower: "Of AC power",
     ofAcPowerTotal: "Of AC power, average of the plants",
     perHour: (megawatts) => `MWh: per hour at a ${megawatts} MW plant`,
@@ -71,17 +75,16 @@ const en: typeof tr = {
     ofOutputTotal: "Of total output",
     lowPriceStops: "Stops at low prices",
     lowPriceStopsMeaning:
-        "For a plant that sells at the market price, our model learns at which price it stopped in the past. If the next day's final prices fall to that level, it forecasts zero for those hours. In the compared period, the market's timetable had these prices out at 14:00, before the KGÜP deadline.",
+        "For a plant that sells at the market price, our model learns at which price it stops. When the final price is out before the KGÜP deadline and falls to that level, it forecasts zero for those hours.",
     scope: "Plants",
     scopeMeaning: (compared, all) =>
-        `${compared} of the ${all} licensed solar plants with published hourly output, including plans filed by aggregators. The other ${all - compared} lacked necessary information, were under construction or had no first KGÜP.`,
+        `The ${compared} of the ${all} licensed solar plants with published hourly output whose data and first KGÜP allow a comparison, including plans filed by aggregators.`,
     groupMeaning: (year) =>
         `YEKDEM: on EPDK's final ${year} list for the renewable support scheme. Other: not on it.`,
-    outputInTheDark: (plants, days) =>
-        `${days === 1 ? "1 day" : `${days} days`} at ${plants === 1 ? "one plant" : `${plants} plants`} ${days === 1 ? "was" : "were"} not counted: the published output had slipped into the night.`,
     source: "Source",
     sourceMeaning: (day) =>
         `Data: EPİAŞ Transparency Platform. Calculation: Pyracast, ${day}.`,
+    method: "How we measure",
     action: "See it for your own plant",
     monthly: "By month",
     chooseGroup: "Plants",

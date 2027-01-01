@@ -81,7 +81,7 @@ async function assertMarkersClearCurvesAndCard(page: Page) {
     expect(overlaps).toEqual([]);
 }
 
-test("cloudy default opens at 13:00 with 10 MW label, 15-hour step curves, MWh axis, and visible focused handle", async ({
+test("cloudy default opens on the 10:00 dip with 10 MW label, 15-hour step curves, MWh axis, and visible focused handle", async ({
     page,
 }) => {
     await page.setViewportSize({ width: 1440, height: 900 });
@@ -103,11 +103,11 @@ test("cloudy default opens at 13:00 with 10 MW label, 15-hour step curves, MWh a
     ).toHaveAttribute("aria-pressed", "true");
 
     await expect(section.locator("section > div > strong")).toHaveText(
-        "13:00–14:00",
+        "10:00–11:00",
     );
-    await expect(readingRow(page, "KGÜP tahmini")).toHaveText("6,9 MWh");
-    await expect(readingRow(page, "Üretim")).toHaveText("2,1 MWh");
-    await expect(readingRow(page, "KGÜP")).toHaveText("7,4 MWh");
+    await expect(readingRow(page, "KGÜP tahmini")).toHaveText("2,4 MWh");
+    await expect(readingRow(page, "Üretim")).toHaveText("2,2 MWh");
+    await expect(readingRow(page, "KGÜP")).toHaveText("3,4 MWh");
     await expect(section.locator("figure u")).toHaveCount(1);
     await expect(
         section.locator("figure > p", {
@@ -119,7 +119,7 @@ test("cloudy default opens at 13:00 with 10 MW label, 15-hour step curves, MWh a
     await expect(section.getByText("13:00", { exact: true })).toBeVisible();
     await expect(
         section.getByText(
-            "10:00’daki düşüş tahminde var. 13:00’te bulut beklenenden yoğun; üretim tahminin 4,8 MWh altında.",
+            "10:00’daki düşüş tahminde var. 13:00’te bulut beklenenden yoğun, üretim 2,1 MWh.",
             { exact: true },
         ),
     ).toBeVisible();
@@ -172,10 +172,10 @@ test("cloudy default opens at 13:00 with 10 MW label, 15-hour step curves, MWh a
 
     const slider = section.getByRole("slider", { name: "Karşılaştırma saati" });
     await expect(slider).toHaveCSS("opacity", "1");
-    await expect(slider).toHaveValue("8");
+    await expect(slider).toHaveValue("5");
     await expect(slider).toHaveAttribute(
         "aria-valuetext",
-        "13:00–14:00, KGÜP tahmini 6,9 MWh, Üretim 2,1 MWh, KGÜP 7,4 MWh",
+        "10:00–11:00, KGÜP tahmini 2,4 MWh, Üretim 2,2 MWh, KGÜP 3,4 MWh",
     );
     const sliderRect = (await slider.boundingBox())!;
     expect(sliderRect.height).toBeGreaterThanOrEqual(44);
@@ -184,9 +184,9 @@ test("cloudy default opens at 13:00 with 10 MW label, 15-hour step curves, MWh a
     // and selected hour band must paint behind SVG curves.
     await slider.focus();
     await slider.press("ArrowLeft");
-    await expect(slider).toHaveValue("7");
+    await expect(slider).toHaveValue("4");
     await slider.press("ArrowRight");
-    await expect(slider).toHaveValue("8");
+    await expect(slider).toHaveValue("5");
     const focusCheck = await slider.evaluate((el) => ({
         focusVisible: el.matches(":focus-visible"),
         appearance: getComputedStyle(el).appearance,
@@ -211,9 +211,9 @@ test("cloudy default opens at 13:00 with 10 MW label, 15-hour step curves, MWh a
     expect(stacking.svgZ).toBeGreaterThanOrEqual(1);
     expect(stacking.bandZ).toBe("auto");
 
-    await expect(readingRow(page, "KGÜP tahmini")).toHaveText("6,9 MWh");
-    await expect(readingRow(page, "Üretim")).toHaveText("2,1 MWh");
-    await expect(readingRow(page, "KGÜP")).toHaveText("7,4 MWh");
+    await expect(readingRow(page, "KGÜP tahmini")).toHaveText("2,4 MWh");
+    await expect(readingRow(page, "Üretim")).toHaveText("2,2 MWh");
+    await expect(readingRow(page, "KGÜP")).toHaveText("3,4 MWh");
     expect(
         Math.abs((await panel.boundingBox())!.height - initialPanelHeight),
     ).toBeLessThanOrEqual(2);
@@ -372,7 +372,7 @@ test("English comparison renders cutoff rule, methodology link, genuine pointer 
     ).toBeVisible();
     await expect(
         section.getByText(
-            "The 10:00 dip is in the forecast. At 13:00 cloud is heavier than expected, and output is 4.8 MWh below forecast.",
+            "The 10:00 dip is in the forecast. At 13:00 cloud is heavier than expected, and output is 2.1 MWh.",
             { exact: true },
         ),
     ).toBeVisible();
@@ -400,16 +400,16 @@ test("English comparison renders cutoff rule, methodology link, genuine pointer 
     const hourX = (index: number) => 8 + ((box.width - 16) * index) / 14;
     const midY = box.y + box.height / 2;
 
-    // Genuine multi-step pointer drag from 13:00 (index 8) to 10:00 (index 5)
-    await page.mouse.move(box.x + hourX(8), midY);
+    // Genuine multi-step pointer drag from 10:00 (index 5) to 13:00 (index 8)
+    await page.mouse.move(box.x + hourX(5), midY);
     await page.mouse.down();
-    await expect(readingRow(page, "KGÜP forecast")).toHaveText("6.9 MWh");
-    await page.mouse.move(box.x + hourX(5), midY, { steps: 6 });
     await expect(readingRow(page, "KGÜP forecast")).toHaveText("2.4 MWh");
+    await page.mouse.move(box.x + hourX(8), midY, { steps: 6 });
+    await expect(readingRow(page, "KGÜP forecast")).toHaveText("6.9 MWh");
     await page.mouse.up();
     await expect(slider).toHaveAttribute(
         "aria-valuetext",
-        "10:00–11:00, KGÜP forecast 2.4 MWh, Output 2.2 MWh, KGÜP (production plan) 3.4 MWh",
+        "13:00–14:00, KGÜP forecast 6.9 MWh, Output 2.1 MWh, KGÜP (production plan) 7.4 MWh",
     );
     await expect
         .poll(() =>
@@ -446,7 +446,7 @@ test("English comparison renders cutoff rule, methodology link, genuine pointer 
     ).toBe(countBefore);
 });
 
-test("scripting disabled hides interactive tabs, slider, and drag hint while keeping chart and 13:00 hourly readings visible", async ({
+test("scripting disabled hides interactive tabs, slider, and drag hint while keeping chart and 10:00 hourly readings visible", async ({
     browser,
 }) => {
     const context = await browser.newContext({
@@ -469,11 +469,11 @@ test("scripting disabled hides interactive tabs, slider, and drag hint while kee
         ).toBeHidden();
         await expect(section.locator("figure u")).toBeVisible();
         await expect(section.locator("section > div > strong")).toHaveText(
-            "13:00–14:00",
+            "10:00–11:00",
         );
-        await expect(readingRow(page, "KGÜP tahmini")).toHaveText("6,9 MWh");
-        await expect(readingRow(page, "Üretim")).toHaveText("2,1 MWh");
-        await expect(readingRow(page, "KGÜP")).toHaveText("7,4 MWh");
+        await expect(readingRow(page, "KGÜP tahmini")).toHaveText("2,4 MWh");
+        await expect(readingRow(page, "Üretim")).toHaveText("2,2 MWh");
+        await expect(readingRow(page, "KGÜP")).toHaveText("3,4 MWh");
     } finally {
         await context.close();
     }

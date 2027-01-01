@@ -480,12 +480,23 @@
 .pHead h2 {
     max-width: 17em;
 }
+.record p {
+    color: var(--ink);
+}
+.record strong {
+    display: block;
+    font-size: clamp(2.2rem, 3.75vw, 4.1rem);
+    font-weight: 500;
+    line-height: 1.06;
+    letter-spacing: -0.049em;
+}
 .proofRequest {
     display: flex;
     flex-wrap: wrap;
     gap: var(--space-1) var(--space-6);
     margin-top: var(--space-5);
 }
+.record a,
 .proofRequest a {
     display: inline-flex;
     align-items: center;
