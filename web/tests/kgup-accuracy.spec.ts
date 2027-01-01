@@ -248,6 +248,19 @@ test("one setting opens both languages, their search entries and the method link
                 expect(html).toContain(
                     `<link rel="canonical" href="https://pyracast.app${address}"`,
                 );
+                const [, data] =
+                    html.match(
+                        /<script type="application\/ld\+json"[^>]*>(.*?)<\/script>/s,
+                    ) ?? [];
+                const { total } = readFile(fixture);
+                expect(JSON.parse(data!)).toMatchObject({
+                    "@type": "Dataset",
+                    description: expect.stringContaining("Pyracast"),
+                    url: `https://pyracast.app${address}`,
+                    temporalCoverage: `${total.first_day}/${total.last_day}`,
+                    spatialCoverage: { "@type": "Place", name: "Türkiye" },
+                    creator: { name: "Pyracast" },
+                });
                 for (const [code, target] of [
                     ["tr", paths.tr],
                     ["en", paths.en],
