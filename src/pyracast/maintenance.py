@@ -1,9 +1,14 @@
 import json
-import socket
+import os
 from http.cookies import SimpleCookie
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from typing import TYPE_CHECKING
+
+from whitenoise import WhiteNoise  # type: ignore[import-untyped]
 
 from pyracast.languages import LANGUAGE_COOKIE, Language, negotiated_language
+
+if TYPE_CHECKING:
+    from _typeshed.wsgi import StartResponse, WSGIEnvironment
 
 PORT = 8080
 RETRY_AFTER_SECONDS = 60
@@ -70,41 +75,50 @@ def cookie_language(header: str) -> str | None:
     return language
 
 
-class Notice(BaseHTTPRequestHandler):
-    def answer(self, status: int, content_type: str, body: bytes) -> None:
-        self.send_response(status)
-        self.send_header("Content-Type", content_type)
-        self.send_header("Content-Length", str(len(body)))
-        self.send_header("Cache-Control", "no-store")
-        if status == 503:
-            self.send_header("Retry-After", str(RETRY_AFTER_SECONDS))
-        self.end_headers()
-        self.wfile.write(body)
+def notice(environ: WSGIEnvironment, start_response: StartResponse) -> list[bytes]:
+    path = environ["PATH_INFO"]
+    if path == "/health":
+        start_response("200 OK", [("Content-Type", "text/plain")])
+        return [b"ok"]
 
-    def language(self) -> Language:
-        return negotiated_language(
-            cookie_language(self.headers.get("Cookie", "")),
-            self.headers.get("Accept-Language", ""),
-            self.headers.get("CF-IPCountry"),
-        )
-
-    # Traefik's errors middleware always asks with GET: /page for frontend, /api for backend
-    # routes, /api/413 for an API body over the gateway's limit.
-    def do_GET(self) -> None:
-        if self.path == "/health":
-            self.answer(200, "text/plain", b"ok")
-        elif self.path == "/api/413":
-            self.answer(413, "application/json", too_large_body(self.language()))
-        elif self.path == "/api" and "text/html" not in self.headers.get("Accept", ""):
-            self.answer(503, "application/json", api_body(self.language()))
+    language = negotiated_language(
+        cookie_language(environ.get("HTTP_COOKIE", "")),
+        environ.get("HTTP_ACCEPT_LANGUAGE", ""),
+        environ.get("HTTP_CF_IPCOUNTRY"),
+    )
+    status = "503 Service Unavailable"
+    headers = [("Cache-Control", "no-store")]
+    content_type = "application/json"
+    if path == "/api/413" and environ["REQUEST_METHOD"] == "GET":
+        status = "413 Content Too Large"
+        body = too_large_body(language)
+    else:
+        headers.append(("Retry-After", str(RETRY_AFTER_SECONDS)))
+        # A lost upstream answer also produces a notice, but Traefik fetches it with GET.
+        # Only a write received here directly is known never to have reached the API.
+        if environ["REQUEST_METHOD"] not in {"GET", "HEAD"}:
+            headers.append(("X-Pyracast-Write", "refused"))
+        if (
+            path == "/page"
+            or path.split("/", 2)[1] in {"app", "admin"}
+            or "text/html" in environ.get("HTTP_ACCEPT", "")
+        ):
+            content_type = "text/html; charset=utf-8"
+            body = PAGE
         else:
-            self.answer(503, "text/html; charset=utf-8", PAGE)
+            body = api_body(language)
+    start_response(
+        status, [*headers, ("Content-Type", content_type), ("Content-Length", str(len(body)))]
+    )
+    return [body]
 
 
-def server(host: str, port: int) -> ThreadingHTTPServer:
-    return ThreadingHTTPServer((host, port), Notice)
-
-
-def main(port: int = PORT) -> None:
-    with server(socket.gethostbyname(socket.gethostname()), port) as notice:
-        notice.serve_forever()
+# The backend image holds collectstatic's files even when Django is stopped.
+static_root = os.environ.get("PYRACAST_STATIC_ROOT", "")
+application = WhiteNoise(
+    notice,
+    root=static_root if os.path.isdir(static_root) else None,
+    prefix="static/",
+    max_age=60,
+    immutable_file_test=r"\.[0-9a-f]{12}\.",
+)

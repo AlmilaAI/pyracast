@@ -92,6 +92,7 @@ switched=0
 recorded=0
 promoted=0
 gated=0
+notice_dir=/var/lib/pyracast/gateway-maintenance
 
 # A new PostgreSQL major starts on its own empty data directory, so the site would serve without its data.
 require_running_postgres_major() {
@@ -137,7 +138,7 @@ ready() {
   [[ $response == ok ]]
 }
 # Sets the runtime role's password to the release's staged runtime secret, the version host.json
-# names. Only while no API or web container runs: their next connections would use another one.
+# names. All users of that role must have stopped before their next connections need it.
 switch_runtime() {
   python3 "$release/deploy/bootstrap_database.py" switch-runtime "$release" "$secrets"
 }
@@ -146,6 +147,7 @@ switch_runtime() {
 resume_previous() {
   python3 "$release/deploy/release_record.py" /etc/pyracast/host.json serving \
     && python3 /opt/pyracast/current/deploy/runtime_secrets.py /etc/pyracast/host.json \
+    && rm -f "$notice_dir/notice.yml" \
     && "${old[@]}" up -d --wait --wait-timeout 180 && ready \
     && rm -f /var/lib/pyracast/release-blocked && sync -f /var/lib/pyracast
 }
@@ -313,6 +315,22 @@ release_lightly() {
   # Only the dispatcher publishes work: it starts last, so a previous release that returns meets none of this one's.
   "${compose[@]}" up -d --no-deps --wait --wait-timeout 180 dispatcher background links
 }
+# Wait for the gateway to load the route before stopping api. An atomic rename keeps
+# the watcher from reading a partial rule. Only the container stops protect the database.
+show_maintenance() {
+  local status
+  install -m 0644 "$release/deploy/notice.yml" "$notice_dir/notice.next"
+  mv -T "$notice_dir/notice.next" "$notice_dir/notice.yml"
+  for _ in {1..10}; do
+    status=$(curl --silent --show-error --noproxy '*' --max-time 2 --output /dev/null \
+      --write-out '%{http_code}' --resolve "$site_address:8443:127.0.0.1" \
+      "https://$site_address:8443/app/") || status=
+    if [[ $status == 503 ]]; then return 0; fi
+    sleep 0.5
+  done
+  echo 'The gateway did not show the maintenance notice.' >&2
+  return 1
+}
 release_in_full() {
   begin_maintenance
   if [[ -L /opt/pyracast/current ]]; then
@@ -320,13 +338,12 @@ release_in_full() {
     # Only the dispatcher publishes work, so the site keeps serving while it and the workers drain.
     "${old[@]}" stop -t 660 dispatcher
     "${compose[@]}" stop -t 660 worker background links notifications
-    # This release's gateway answers with the notice once api and web stop.
     "${compose[@]}" up -d --no-deps --wait --wait-timeout 180 maintenance gateway
     if (( resumable == 1 )); then
       edge_answers
       gated=1
     fi
-    "${compose[@]}" stop -t 30 web
+    show_maintenance
     "${compose[@]}" stop -t 100 api
   fi
   switch_runtime
@@ -350,6 +367,11 @@ release_in_full() {
   # From here an application may send, so a restore of the recorded dump must hold until lifted.
   if (( recorded == 1 )); then
     python3 "$release/deploy/release_record.py" /etc/pyracast/host.json serving
+  fi
+  # Reopen as soon as the HTTP services are healthy, while the workers start.
+  if [[ -n $previous ]]; then
+    "${compose[@]}" up -d --no-deps --wait --wait-timeout 180 api web
+    rm -f "$notice_dir/notice.yml"
   fi
   # Until this release is current, the host recovers with the previous one, which may not know
   # `background` or `links` and would leave them running.
@@ -392,7 +414,10 @@ if [[ $previous == "$release" ]]; then
 fi
 secrets="/run/pyracast/releases/${release##*/}"
 mkdir -p "$release"
-install -d -o root -g root -m 0755 /var/lib/pyracast/content
+install -d -o root -g root -m 0755 /var/lib/pyracast/content "$notice_dir"
+# Docker needs the file mount point inside the read-only directory watched by Traefik.
+touch "$notice_dir/routes.yml"
+if (( blocked_before == 0 )); then rm -f "$notice_dir/notice.yml"; fi
 install -d -o 65532 -g 65532 -m 0755 /var/lib/pyracast/market-rules
 cp -a "$bundle/deploy" "$release/"
 chown -R root:root "$release"

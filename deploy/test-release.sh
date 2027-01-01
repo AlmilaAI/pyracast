@@ -26,7 +26,7 @@ cp /source/__init__.py /source/backup.py /source/host.py /source/operations_log.
   /source/reset_database.py /source/install-units.sh /source/release_record.py \
   /source/release_state.py /source/release_environment.py /source/host_contract.py \
   /source/edge_gate.py /source/needrestart-pyracast.conf \
-  /source/release_recovery.py /source/one-off.sh /source/routes.yml /source/origin-pull-off.pem \
+  /source/release_recovery.py /source/one-off.sh /source/notice.yml /source/routes.yml /source/origin-pull-off.pem \
   /fixture/deploy/
 cp -R /source/systemd /source/gateway /source/postgres /source/rabbitmq /fixture/deploy/
 export LIGHT='Light release: only the application containers are replaced.'
@@ -35,7 +35,7 @@ export ONE_OFF_SCAN='ps --filter label=com.docker.compose.project=pyracast --fil
 units=(pyracast-backup.service pyracast-backup.timer pyracast-content.service pyracast-content.timer pyracast-rehearsal.service pyracast-rehearsal.timer pyracast-release-recovery.service pyracast-release-recovery.timer pyracast-watchdog.service pyracast-watchdog.timer)
 # State model: host.json names the runtime secret "new-runtime"; the serving release staged the
 # earlier "old-runtime". /role holds the secret the runtime role's password was last set to, and
-# /app-running exists while API and web containers run.
+# /app-running exists while the API runs.
 cat >/mock-bin/python3 <<'SH'
 #!/bin/bash
 if [[ ${1:-} == */runtime_secrets.py ]]; then
@@ -130,6 +130,13 @@ cat >/mock-bin/curl <<'SH'
 if [[ "$*" == *metadata.google.internal* ]]; then
   printf '{"access_token":"fixture-token"}\n'
 else
+  if [[ "$*" == *'https://example.com:8443/app/'* ]]; then
+    cmp /var/lib/pyracast/gateway-maintenance/notice.yml /source/notice.yml || exit 94
+    echo notice >>/calls
+    echo 503
+    exit 0
+  fi
+  [[ ! -f /var/lib/pyracast/gateway-maintenance/notice.yml ]] || exit 95
   printf 'curl %s\n' "$*" >>/calls
   [[ "$*" == *'--resolve example.com:8443:127.0.0.1'* ]] || exit 91
   [[ "$*" == *'https://example.com:8443/health/ready/'* ]] || exit 92
@@ -369,7 +376,11 @@ case "$*" in
     touch /app-running
     ;;
   *' up -d --wait --wait-timeout 180 --scale background=0 --scale links=0') connects "$RELEASE_SECRETS"; touch /app-running ;;
-  *' up -d --no-deps --wait --wait-timeout 180 api web') connects "$RELEASE_SECRETS"; touch /app-running ;;
+  *' up -d --no-deps --wait --wait-timeout 180 api web')
+    if [[ -e /support-changed && ! -f /var/lib/pyracast/gateway-maintenance/notice.yml ]]; then exit 95; fi
+    connects "$RELEASE_SECRETS"
+    touch /app-running
+    ;;
   *' config --hash '*) printf '%s %s\n' "${!#}" "$(service_hash "${!#}")" ;;
   *' ps --quiet postgres' | *' ps --quiet rabbitmq' | *' ps --quiet gateway') printf '%s-container\n' "${!#}" ;;
   'inspect --format {{.State.Health.Status}} '*)
@@ -1751,7 +1762,7 @@ PY
         [[ "$result" == 1 ]]
         [[ "$(readlink /opt/pyracast/current)" == "$new_release" ]]
         [[ ! -e /var/lib/pyracast/release-blocked ]]
-        [[ "$(grep -c ' stop -t ' /calls)" == 4 ]]
+        [[ "$(grep -c ' stop -t ' /calls)" == 3 ]]
         grep -Fxq "$host_finishes" /result
         units_installed
         grep -Fq '"phase": "starting"' /var/lib/pyracast/release-recovery.json
@@ -1791,7 +1802,7 @@ PY
           if [[ $MODE == origin-pull ]]; then
             edge=$(grep -n ' up -d --no-deps --wait --wait-timeout 180 maintenance gateway$' /calls | cut -d: -f1)
             [[ "${gates[0]}" -gt "$edge" ]]
-            [[ "${gates[0]}" -lt "$(grep -n ' stop -t 30 web$' /calls | cut -d: -f1)" ]]
+            [[ "${gates[0]}" -lt "$(grep -n '^notice$' /calls | cut -d: -f1)" ]]
           else
             [[ "${gates[0]}" -gt "$readiness" ]]
             [[ "${gates[0]}" -lt "$(grep -n '^systemctl enable --now ' /calls | cut -d: -f1)" ]]
@@ -1861,7 +1872,8 @@ PY
           / stop -t 660 dispatcher$/ { if (!verified || !reset) exit 1; producer=NR }
           / stop -t 660 worker background links notifications$/ { if (!producer) exit 1; workers=NR }
           / up -d --no-deps --wait --wait-timeout 180 maintenance gateway$/ { if (!workers) exit 1; edge=NR }
-          / stop -t 30 web$/ { if (!edge) exit 1; site=NR }
+          / stop -t 30 web$/ { exit 1 }
+          /^notice$/ { if (!edge || first) exit 1; site=NR }
           / stop -t 100 api$/ { if (!site) exit 1; drained=NR }
           /169\.254\.169\.254/ { if (!verified) exit 1; guarded=NR }
           /bootstrap_database\.py converge / {

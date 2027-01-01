@@ -284,7 +284,11 @@ def test_abort_starts_the_previous_release_and_clears_the_marker(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     prepared(host, uploads)
+    routes = host.marker.parent / "gateway-maintenance" / "notice.yml"
+    routes.parent.mkdir()
+    routes.touch()
     reset_database.abort(host)
+    assert not routes.exists()
     assert not host.marker.exists()
     assert commands.running == APPLICATION | EDGE | SUPPORT
     # The previous release renders its own secrets: the failed release may have changed them.

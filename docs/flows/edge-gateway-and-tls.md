@@ -14,9 +14,15 @@ How requests traverse Cloudflare and the single Traefik TLS gateway to Django an
 
 1. Traffic passes Cloudflare to Traefik, which terminates TLS and routes `/api`, `/admin`,
    `/static/` and `/health/` to Django and everything else to Next.js.
-2. The applications never return 502 or 413; the gateway translates them into the maintenance
-   notice and coded too-large response.
-3. Request buffering, `tmpfs` and `GOMEMLIMIT` are sized in `deploy/compose.yaml` so the
+2. The applications never return 502 or 413. Traefik fetches the maintenance or oversized
+   body response with GET. A write may have committed before a 502.
+3. Full upgrades atomically install `deploy/notice.yml` in the watched directory before
+   stopping the API. It routes app pages (including proof), admin, API and health to
+   `maintenance`, which also serves collected files with WhiteNoise. Only a write received
+   directly there carries `X-Pyracast-Write: refused`, so open forms can show maintenance
+   without claiming a lost answer was refused. The installer checks the switch via
+   `/app/` and its removal via `/health/ready/`.
+4. Request buffering, `tmpfs` and `GOMEMLIMIT` are sized in `deploy/compose.yaml` so the
    gateway memory limit holds buffers, Go heap and the binary pages after reboot (checked by
    the smoke test).
 

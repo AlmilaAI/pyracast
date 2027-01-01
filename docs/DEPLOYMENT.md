@@ -139,7 +139,7 @@ Run `python3 /opt/pyracast/current/deploy/reset_database.py /etc/pyracast/host.j
 
 ### A release that fails during maintenance
 
-Releases refused before maintenance, or leaving the previous release serving, need only a fix and new release. Otherwise the site stays down (including exit 3): check [Host recovery states](#host-recovery-states), then:
+If refused before maintenance or resumed, fix and redeploy. Otherwise (including exit 3) check [Host recovery states](#host-recovery-states). Public pages can still work during maintenance.
 
 1. **Quiesce**: stop enqueueing PRs, cancel every queued/running Release run and wait for all to stop. Run `systemctl stop pyracast-release-recovery.timer` and wait until both `systemctl list-jobs 'pyracast-release-[0-9a-f]*.service' pyracast-release-recovery.service` and `systemctl list-units --state=activating,active,deactivating 'pyracast-release-[0-9a-f]*.service' pyracast-release-recovery.service` return empty. Act alone, start no release, and run `systemctl start pyracast-release-recovery.timer` when finished.
 2. **Inspect state**:
@@ -155,7 +155,7 @@ Releases refused before maintenance, or leaving the previous release serving, ne
    - **No branch applies or condition unmet**: stop and keep the marker so production stays intact until evidence is reviewed.
 4. **Exception**: run `python3 /opt/pyracast/current/deploy/reset_database.py /etc/pyracast/host.json abort` or `python3 /opt/pyracast/current/deploy/reset_database.py /etc/pyracast/host.json restore --confirm OBJECT` only when **all** hold:
    - Step 3 reached default or a claim for its own `restore`;
-   - `docker ps` shows no app or `migrate` container;
+   - `docker ps` shows no app or `migrate` container (stop a lone `web` first);
    - Runtime role matches `/etc/pyracast/host.json`:
      `R=$(readlink -f /opt/pyracast/current); python3 $R/deploy/runtime_secrets.py /etc/pyracast/host.json && docker compose --env-file $R/deploy/release.env -f $R/deploy/compose.yaml up -d --no-recreate --wait --wait-timeout 180 postgres && python3 $R/deploy/bootstrap_database.py switch-runtime $R /run/pyracast/releases/${R##*/}`;
    - Recovery's last report is not `unreadable`, and any session matches the marker;
