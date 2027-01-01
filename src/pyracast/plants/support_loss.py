@@ -13,7 +13,8 @@ FIRST_CUT = date(2026, 11, 13)
 
 
 class SupportPrices(Protocol):
-    def on(self, day: date) -> Decimal | NoSupportPrice: ...
+    def on(self, day: date) -> Decimal | NoSupportPrice:
+        """TL per MWh paid for what is delivered on that day."""
 
 
 @dataclass(frozen=True, slots=True)
