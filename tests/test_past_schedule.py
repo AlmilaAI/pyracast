@@ -15,10 +15,14 @@ from pyracast.method_forecasts.background_candidates import (
 from pyracast.method_forecasts.models import KeptPast
 from pyracast.plants.models import Plant, PlantConfiguration
 from pyracast.regions.models import Region
+from pyracast.weather_centres.models import CentreRun
+from pyracast.weather_centres.runs import morning_run
+from tests.support.centre_weather import light_for_today, stored_run
 from tests.support.morning import REFERENCE, TICK, Morning, morning_version
 from tests.support.morning import morning as morning
 from tests.support.refused_tables import application_role as application_role
 from tests.support.refused_tables import locked, revoked
+from tests.support.shared_correction import SITE
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -245,3 +249,23 @@ def test_tomorrow_is_prepared_before_past_days_and_after_files(
     ]
     alone = background_candidates._with_kept_past(REFERENCE, work[:1])
     assert [one.kind for one in alone][-1] == BackgroundKind.KEPT_PAST
+
+
+def test_light_that_only_renewed_its_day_wakes_no_past(morning: Morning) -> None:
+    early = REFERENCE.replace(hour=2, minute=0)
+    minute = timedelta(minutes=1)
+    run = morning_run(early.date())
+    past_schedule.fleet_look(early, None)
+    KeptPast.objects.update(due_at=None)
+    morning.monkeypatch.setattr(timezone, "now", lambda: early + minute)
+
+    def stored(row: CentreRun) -> None:
+        row.published_at = row.read_at = early + minute
+        row.save()
+
+    stored(light_for_today(SITE, run, 0.5))
+    past_schedule.fleet_look(early + minute, early)
+    assert KeptPast.objects.get(plant=morning.plant).due_at is None
+    stored(stored_run(SITE, run, 0.5))
+    past_schedule.fleet_look(early + minute, early)
+    assert KeptPast.objects.get(plant=morning.plant).due_at == early + minute

@@ -1,19 +1,57 @@
 "use client";
 import { useTranslations } from "next-intl";
 import { useState, type ReactNode } from "react";
+import { decimalValue } from "@/features/portfolio/decimal";
 import type { PlantScope } from "@/lib/api";
 import { api } from "@/lib/api/client";
+import { ApiError } from "@/lib/api/errors";
+import { ambiguousThousandsDot } from "@/lib/format/number";
 import { useFormat } from "@/lib/format/use-format";
 import { MS_PER_HOUR } from "@/lib/outage-days";
 import { routes } from "@/lib/routes";
 import type { components } from "@/lib/schema";
 import { AppLink } from "@/ui/app-link";
-import { ActionForm, formText, Select } from "@/ui/form";
+import { ActionForm, Field, formText, Select } from "@/ui/form";
 import { usePlantUnits } from "@/ui/plant-units";
+import { thousandsDotText } from "@/ui/thousands-dot-warning";
 import { useWorkspaceCapabilities } from "@/ui/workspace-access";
 import type { OutageRow } from "./model";
 
 type Setting = components["schemas"]["ListedPriceStopsOutput"];
+
+/** Reads a price in TL/MWh. It has at most two decimals, so three digits after a dot or a comma are thousands in
+ * either language. */
+function useEnteredPrice() {
+    const t = useTranslations("PriceStops");
+    const numbers = useTranslations("PlantConfiguration");
+    const format = useFormat();
+    return (text: string) => {
+        const refuse = (message: string) =>
+            new ApiError(message, { fields: { limit: message } });
+        const thousands = ambiguousThousandsDot(
+            text,
+            1000,
+            undefined,
+            null,
+            "en",
+        );
+        if (thousands)
+            throw refuse(
+                thousandsDotText(
+                    thousands,
+                    "TL/MWh",
+                    format,
+                    numbers,
+                    undefined,
+                    false,
+                ),
+            );
+        const price = decimalValue(text);
+        if (price === undefined || Number.isNaN(price))
+            throw refuse(t("enterPrice"));
+        return price;
+    };
+}
 
 function PriceStopsSetting({
     setting,
@@ -27,26 +65,38 @@ function PriceStopsSetting({
     const t = useTranslations("PriceStops");
     const common = useTranslations("Outages");
     const { manage } = useWorkspaceCapabilities();
+    const format = useFormat();
+    const enteredPrice = useEnteredPrice();
     const [chosen, setChosen] = useState<string>();
-    const saved = setting.automatic ? "automatic" : "off";
+    const { limit } = setting;
+    const saved =
+        limit !== null ? "ownLimit" : setting.automatic ? "automatic" : "off";
     if (!manage)
         return (
             <p>
-                {t("nextDay")}: {t(saved)}
+                {t("nextDay")}:{" "}
+                {limit === null
+                    ? t(saved)
+                    : t("upTo", { limit: format.recorded(limit) })}
             </p>
         );
+    const choice = chosen ?? saved;
     return (
         <ActionForm
             submit={common("save")}
             variant="secondary"
             onSubmit={async (data) => {
+                const entered = formText(data, "price_stops");
                 await api.put(
                     "/api/tenants/{tenant_id}/regions/{region_id}/plants/{plant_id}/outages/price-stops/",
                     {
                         path: scope,
                         body: {
-                            automatic:
-                                formText(data, "price_stops") === "automatic",
+                            automatic: entered !== "off",
+                            limit:
+                                entered === "ownLimit"
+                                    ? enteredPrice(formText(data, "limit"))
+                                    : null,
                         },
                     },
                 );
@@ -59,12 +109,25 @@ function PriceStopsSetting({
             <Select
                 label={t("nextDay")}
                 name="price_stops"
-                value={chosen ?? saved}
+                value={choice}
                 onChange={(event) => setChosen(event.target.value)}
             >
-                <option value="automatic">{t("automatic")}</option>
+                {setting.market_paid && (
+                    <option value="automatic">{t("automatic")}</option>
+                )}
+                <option value="ownLimit">{t("ownLimit")}</option>
                 <option value="off">{t("off")}</option>
             </Select>
+            {choice === "ownLimit" && (
+                <Field
+                    key={limit}
+                    name="limit"
+                    label={t("highestPrice")}
+                    inputMode="decimal"
+                    required
+                    defaultValue={format.editableDecimal(limit)}
+                />
+            )}
         </ActionForm>
     );
 }

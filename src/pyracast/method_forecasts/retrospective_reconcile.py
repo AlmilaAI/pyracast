@@ -257,7 +257,10 @@ def _next_work(
     if not _records_have_rested(chain.from_iterable(stale for _, stale in outdated), now):
         return None
     for selection, stale in outdated:
-        edited = tuple(item for item in stale if item.corrected_at is None)
+        # A changed outage renews a corrected estimate too, however short its record became.
+        edited = tuple(
+            item for item in stale if item.corrected_at is None or item.shown_with_other_outages
+        )
         if work := retrospective.edited_work(selection, edited):
             return work
     if missing := retrospective.missing_work(plant, now):

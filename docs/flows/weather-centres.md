@@ -1,14 +1,13 @@
 # Runs of the weather centres
 
-Collecting public ICON, ECMWF ensemble/cloud layers, Met Office, WeatherNext and live
-open-store IFS/AIFS/GFS runs for [FORECAST_METHOD.md](../FORECAST_METHOD.md#versions).
+Collecting public ICON, ECMWF ensemble/cloud layers, Met Office, WeatherNext and
+IFS/AIFS/GFS runs for [the forecast](../FORECAST_METHOD.md#versions).
 
 ## Where
 
 - `src/pyracast/weather_centres/collection.py`, `reads.py`, `runs.py` (`LAST_LOOK_UTC`),
   `state.py`, `schedule.py` — collection, persistent retries/refusals and arrival cadence.
-- `src/pyracast/weather_centres/reading/`, `src/pyracast/weather_centres/reading/roads.py` —
-  decoders and road routing.
+- `src/pyracast/weather_centres/reading/` — decoders and road routing (`roads.py`).
 - `src/pyracast/weather_centres/point_history.py` — new-point history.
 - `src/pyracast/method_forecasts/centre_weather.py` — forecast selection and replay pinning.
 
@@ -19,12 +18,14 @@ open-store IFS/AIFS/GFS runs for [FORECAST_METHOD.md](../FORECAST_METHOD.md#vers
    history. WeatherNext requires live demand even on the free route.
 2. **Collection and decoding:** lost messages leave runs eligible; `state.py` persists retries,
    road waits and per-point refusals. `schedule.py` learns cadence from recent arrivals per
-   source and cycle; in the morning email window only the mail's runs start. History starts no
-   run while a live one waits. Each decoder runs in a limited lowest-priority subprocess.
+   source and cycle; the morning mail's runs go first, history last. Each decoder runs in a
+   limited lowest-priority subprocess.
 3. **Storage and pinning:** runs belong to the day after `LAST_LOOK_UTC`. Cloud layers and
    WeatherNext append immutable parts for new points; `centre_weather.py` selects the newest
-   eligible run and pins the lowest-numbered usable part for replay. Live open-store IFS/AIFS
-   and GFS runs store into [hosted weather](hosted-weather.md).
+   eligible run and pins the lowest-numbered usable part for replay. IFS/AIFS/GFS runs
+   store into [hosted weather](hosted-weather.md). Met Office's runs also give the light of the
+   day before their own (`younger_runs`): its forecast takes the newest whole one, past
+   and fits never (`FOR_TODAY`).
 4. **New locations (`point_history.py`):** a new location's retrospective past waits until
    cloud/WeatherNext history has values or recorded gaps and hosted history completes (a stalled
    archive blocks no past).
@@ -33,7 +34,7 @@ open-store IFS/AIFS/GFS runs for [FORECAST_METHOD.md](../FORECAST_METHOD.md#vers
 
 - **Intake validation:** cap each interval at top-of-atmosphere beam and compare daily energy
   against horizontal reference (ensemble darkness uses member mean); refused points leave gaps.
-  Met Office's `light_is` tells hourly means from instants. Slow reads fall back to base.
+  Met Office's `light_is` tells hourly means from instants.
 - **Damaged rows (`damaged_runs.py`):** a row that misses its digest is emptied
   (`centre_run_damaged`) and read again; only the same numbers fill it. Until then forecasts
   naming it lose the versions that read its source.
@@ -43,16 +44,16 @@ open-store IFS/AIFS/GFS runs for [FORECAST_METHOD.md](../FORECAST_METHOD.md#vers
   count from their usual arrival (`weathernext_arrival`). Hosted reserves lack
   `init_time`, so metadata must match the requested run before and after fetch and shared
   points must differ from other runs that day.
-- **Cycle ordering and retries:** after Istanbul midnight, yesterday's 18 UTC commits today
-  before tomorrow; 00 UTC reads tomorrow first and renews today only at points supplied by
-  public files; 12 UTC reads day+2 first for correction history. Re-checking refused points
-  downloads only changed strong object tags; repeated refusals settle a gap across restarts.
+- **WeatherNext's order and retries:** after Istanbul midnight, yesterday's 18 UTC commits today
+  before tomorrow; 00 UTC reads tomorrow first and renews today only at points from public
+  files; 12 UTC reads day+2 first for correction history. Re-checking refused points downloads
+  only changed object tags; repeated refusals settle a gap.
 - **Gaps:** a whole ensemble, Met Office or WeatherNext run without values is asked for again
   each time its age doubles; only values published in time replace the gap.
 - **Silence monitoring (`weather_centre_silent`):** watches from `WATCH_FROM`, alerting once
   per source at the earlier of decision deadline or learned delay bound
-  ([fault-mails.md](fault-mails.md)). Only DWD establishes ICON timing (hosted ICON may clear
-  silence); point availability alone never clears silence.
+  ([fault-mails.md](fault-mails.md)). Only DWD establishes ICON timing, though hosted ICON may
+  clear silence; point availability never does.
 - **Retiring a source:** keep its enum number, migration and rows (for ICON, remove `Road.DWD`
   from `ROADS` in `src/pyracast/openmeteo/access.py`). Compare hourly accuracy across upstream
   [ECMWF](https://www.ecmwf.int/en/forecasts/documentation-and-support/changes-ecmwf-model)

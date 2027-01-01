@@ -106,6 +106,7 @@ from .morning_schedule import morning_opportunity_open, opportunity
 from .refresh import DAY, RefreshPlan, newer_for_day, recorded, refresh_paused
 from .refresh_reads import (
     Meter,
+    lost_centres,
     meter_states,
     newest_shown_issues,
     refresh_open,
@@ -964,6 +965,7 @@ def _publish(
                 row.inputs["meter_state"],
                 calculated={**row.inputs, "capacity_id": row.capacity_id},
                 withdrawn=withdrawn,
+                lost=lost_centres(prior) if plan else (),
                 morning=None if plan else job.slot_at,
             )
             if plan and not refresh_open(

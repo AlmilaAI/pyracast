@@ -196,6 +196,20 @@ class CentreStores:
             body = held.read(0, held.size).replace(old, new)
             self.objects[key] = replace(whole(body), changed=held.changed)
 
+    def reach_the_day_of_the_start(self) -> None:
+        """Met Office's run as if it had written the same light a day earlier too."""
+        stamp, earlier = (
+            int((MET_OFFICE_RUN.starts_at + timedelta(hours=lead)).timestamp()).to_bytes(
+                8, "little"
+            )
+            for lead in (29, 5)
+        )
+        for key in [key for key in self.objects if "/20261219T0500Z-PT0029H00M-" in key]:
+            held = self.objects[key]
+            body = held.read(0, held.size).replace(stamp, earlier)
+            name = key.replace("20261219T0500Z-PT0029H00M", "20261218T0500Z-PT0005H00M")
+            self.objects[name] = replace(whole(body), changed=held.changed)
+
     def publish(self, at: datetime) -> None:
         self.change("", changed=format_datetime(at.astimezone(UTC), usegmt=True))
 

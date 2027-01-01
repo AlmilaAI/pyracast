@@ -498,7 +498,7 @@ def test_half_run_refused_content_provider_rewrite_412_429_and_withdrawn_repeat(
 def test_hosted_mail_protection_gfs_skip_store_off_and_crash_restart(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """08:30-09:20 blocks 00 UTC; missing 18 UTC stops at 08:40; GFS 18 skipped when GFS 00 held;
+    """08:30-08:50 blocks 00 UTC; missing 18 UTC stops at 08:40; GFS 18 skipped when GFS 00 held;
     store off skips all hosted runs; crash mid-read backs off cleanly and next worker succeeds."""
     day = date(2026, 12, 25)
     live_point_feed(
@@ -520,16 +520,16 @@ def test_hosted_mail_protection_gfs_skip_store_off_and_crash_restart(
     assert ifs_runs(day)[1] not in found_before
     assert aifs_runs(day)[1] not in found_before
 
-    # 08:40 Istanbul (05:40 UTC) through 09:20 Istanbul (06:20 UTC): NO hosted run may start.
+    # 08:40 to 08:50 Istanbul, while the morning's Met Office run is awaited: NO hosted run starts.
     for moment in (
         datetime(2026, 12, 24, 5, 40, tzinfo=UTC),
         datetime(2026, 12, 24, 5, 46, tzinfo=UTC),
-        datetime(2026, 12, 24, 6, 19, tzinfo=UTC),
+        datetime(2026, 12, 24, 5, 49, tzinfo=UTC),
     ):
         assert not any(r.source in HOSTED_MODELS for r in _wanted_at(moment))
 
-    # 09:21 Istanbul (06:21 UTC): IFS 00 & AIFS 00 are now eligible!
-    after_mail = datetime(2026, 12, 24, 6, 21, tzinfo=UTC)
+    # 08:50 Istanbul (05:50 UTC): IFS 00 & AIFS 00 are now eligible, with that run or without it.
+    after_mail = datetime(2026, 12, 24, 5, 50, tzinfo=UTC)
     found_after = _wanted_at(after_mail)
     assert ifs_runs(day)[1] in found_after
     assert aifs_runs(day)[1] in found_after

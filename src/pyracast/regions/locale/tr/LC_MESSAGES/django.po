@@ -2420,6 +2420,10 @@ msgstr "En fazla 200 karakterlik bir santral adı girin."
 msgid "Enter a positive EPİAŞ plant ID and the plant's EIC."
 msgstr "Pozitif bir EPİAŞ santral kimliği ve santralin EIC kodunu girin."
 
+#, python-format
+msgid "Enter a price above 0, at most %(highest)s TL/MWh."
+msgstr "Sıfırdan büyük, en fazla %(highest)s TL/MWh bir fiyat girin."
+
 msgid "Enter a reason before continuing."
 msgstr "Devam etmeden önce bir gerekçe girin."
 

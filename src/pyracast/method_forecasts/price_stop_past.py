@@ -32,9 +32,9 @@ from pyracast.plants.regime import (
 )
 from pyracast.regions.customer_order import customer_regions
 
-from .price_stop_inputs import DAY, StaleSiteError, midnight
+from .price_stop_inputs import DAY, Inputs, StaleSiteError, midnight
 from .price_stop_runtime import LOOK_AGAIN, price_call
-from .price_stops import Call, PastStops, paid_until, past_price_stops
+from .price_stops import Call, PastStops, past_price_stops, stops_until
 from .runtime import lock_plant_for_forecast
 
 # Yesterday's readings are in and the first forecasts of the morning are not yet made.
@@ -61,6 +61,7 @@ class _Facts:
     capacity: int | None
     regime: int | None
     imported: int | None
+    setting: int | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -105,8 +106,8 @@ def _plants(scope: Scope, now: datetime, plant_id: int | None = None) -> dict[in
     local = now.astimezone(TIMEZONE)
     through = local.date() - (DAY if local.time() >= NIGHT else 2 * DAY)
     own = OuterRef("pk")
+    settings_of = PriceStopSetting.objects.filter(plant=own).order_by("-pk")
     plants = Plant.objects.filter(
-        ~Exists(PriceStopSetting.objects.filter(plant=own, automatic=False)),
         eligible_update_plant(),
         current_configuration__timezone=str(TIMEZONE),
     )
@@ -123,12 +124,22 @@ def _plants(scope: Scope, now: datetime, plant_id: int | None = None) -> dict[in
         ),
         has_stops=Exists(PlantIncident.objects.filter(plant=own, automatic=True)),
         has_forecast=Exists(MethodIssue.objects.filter(plant=own)),
+        setting_id=Subquery(settings_of.values("pk")[:1]),
+        automatic=Subquery(settings_of.values("automatic")[:1]),
+        had_limit=Exists(settings_of.filter(own_limit__isnull=False)),
     )
     found = {}
     for plant in rows:
         regime = plant_regime(plant)
         read = vars(plant)
-        if read["has_stops"] or (regime and _was_market_paid(regime[1], through)):
+        # Switched off, nothing is entered any more, nor for days before.
+        if read["automatic"] is False:
+            continue
+        if (
+            read["has_stops"]
+            or read["had_limit"]
+            or (regime and _was_market_paid(regime[1], through))
+        ):
             found[plant.pk] = _Due(
                 _Facts(
                     through,
@@ -137,6 +148,7 @@ def _plants(scope: Scope, now: datetime, plant_id: int | None = None) -> dict[in
                     read["capacity_id"],
                     regime[0] if regime else None,
                     read["import_id"],
+                    read["setting_id"],
                 ),
                 awaits_first_forecast=not read["has_forecast"],
             )
@@ -169,7 +181,7 @@ def _settle(plant_id: int, scope: Scope, facts: _Facts) -> None:
         # What changed while the readings were compared is decided on in the next cycle.
         if plant is None or current is None or current.facts != facts:
             return
-        first = min((term.effective for term in past.terms), default=facts.through)
+        first = min((term.effective for term in past.data.terms), default=facts.through)
         settle_past_price_calls(
             plant, (midnight(first), midnight(facts.through + DAY)), _as_calls(plant, past, now)
         )
@@ -181,11 +193,11 @@ def _as_calls(plant: Plant, past: PastStops, now: datetime) -> PastPriceStops:
     live = days_with_live_rounds(plant.pk, past.told.keys(), now)
 
     def until(day: date) -> datetime | None:
-        ends = paid_until(past.terms, day)
+        ends = stops_until(past.data, day, now)
         return None if ends is None else midnight(ends)
 
     told = [
-        (call, _stated_at(day, known))
+        (call, _stated_at(day, known, past.data))
         for day, known in past.told.items()
         if day not in live and (call := price_call(known)) is not None
     ]
@@ -199,8 +211,11 @@ def _seen(past: PastStops, told: list[tuple[PriceCall, datetime]]) -> Iterator[P
             yield from call.runs(expected)
 
 
-def _stated_at(day: date, call: Call) -> datetime:
+def _stated_at(day: date, call: Call, data: Inputs) -> datetime:
+    """Once its prices were stored and what the firm had chosen by then was entered."""
+    filed = plan_submission_deadline(day)
     stored = max(price.first_seen_at for price in call.prices.hours)
-    if stored < plan_submission_deadline(day):
-        return stored
-    return datetime.combine(day - timedelta(days=1), PRICES_OUT, TIMEZONE)
+    if stored >= filed:
+        stored = datetime.combine(day - timedelta(days=1), PRICES_OUT, TIMEZONE)
+    choice = data.choice_before(filed)
+    return max(stored, choice.entered_at) if choice else stored

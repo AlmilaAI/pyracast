@@ -43,9 +43,10 @@
   learning until code removal).
 - **Contended locks:** claim-stage lock contention in `metering/jobs.py` uses
   [background-processing.md](background-processing.md).
-- **Own-need units:** automatic links omit an "İç ihtiyaç" unit no organization lists.
+- **Automatic links** skip days of other plants' links and omit an "İç ihtiyaç" unit no
+  organization lists.
 - **Plan overrides:** dated manual links validate against dated catalogues and mask
-  contradicted days until revoked; reconnects require fresh verification even with overrides.
+  contradicted days until revoked; reconnects require fresh verification.
 
 ## Check
 
@@ -53,8 +54,8 @@
 run read-only, yielding to due work.
 
 After live reads, settlement and recent repairs, `balancing_history.py` scans backward
-(≤31 days, ≤744 hours) to 1 January 2025 or an earlier plan on a connected plant’s
-unrevoked mapping. Unsuccessful reviews and incomplete repairs retry hourly without blocking history.
+(≤31 days, ≤744 hours) to 1 January 2025 or an earlier plan of a connected plant.
+Failures retry hourly without blocking history.
 
 Alarms start at the earliest of the contiguous tail, first eligible live pair at creation
 or previous month at initialization. It stays fixed. Coverage and `market_history_range`

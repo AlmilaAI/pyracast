@@ -10,11 +10,17 @@ CATCH_UP_CHECKS_UTC = tuple(
 )
 QUIET_BEFORE = timedelta(minutes=10)
 QUIET_AFTER = timedelta(minutes=30)
-# Extra forecast rounds never start or overlap 08:30-09:20 Istanbul (05:30-06:20 UTC).
-ROUND_PROTECT_AFTER = timedelta(minutes=40)
-# Refresh arrivals gather for 90 s of quiet, at most 3 min from the first arrival.
+# Market prices, past days and collected history rest from 08:30 to 09:20 Istanbul, and extra
+# forecast rounds while the morning's own is under way.
+MORNING_PROTECT_AFTER = timedelta(minutes=40)
+# Arrivals gather for the first time of quiet, at most the second from the first arrival.
 GATHER_QUIET = timedelta(seconds=90)
 GATHER_MAX = timedelta(minutes=3)
+# Around 02:30 to 02:50 Istanbul the evening's runs of GFS, AIFS and the Met Office arrive, hours
+# before a light hour can be traded: one round, not three.
+NIGHT_GATHER_QUIET = timedelta(minutes=15)
+NIGHT_GATHER_MAX = timedelta(minutes=20)
+NIGHT_UTC = (time(23, tzinfo=UTC), time(0, 30, tzinfo=UTC))
 # Pre-bid round: pauses 12:10-12:25 Istanbul (before the 12:25 sale mail cutoff), accepts late runs
 # through 14:40 Istanbul, and keeps priority over ordinary refreshes until 15:10 Istanbul.
 BID_SALE_QUIET_START_UTC = time(9, 10, tzinfo=UTC)
@@ -104,7 +110,7 @@ def update_windows(
 
 
 def in_morning_protection(now: datetime, horizon: timedelta = timedelta()) -> bool:
-    return bool(update_windows(now, horizon, after=ROUND_PROTECT_AFTER))
+    return bool(update_windows(now, horizon, after=MORNING_PROTECT_AFTER))
 
 
 def bid_sale_quiet_start(morning: datetime) -> datetime:
@@ -126,8 +132,20 @@ def in_bid_closing_quiet(now: datetime, horizon: timedelta = timedelta()) -> boo
     )
 
 
+def rounds_rest(now: datetime, horizon: timedelta = timedelta()) -> bool:
+    """Extra forecast rounds run neither into a morning nor into the mails before the sale."""
+    return bool(update_windows(now, horizon, after=timedelta())) or in_bid_closing_quiet(
+        now, horizon
+    )
+
+
+def gathering(now: datetime) -> tuple[timedelta, timedelta]:
+    starts, ends = NIGHT_UTC
+    clock = now.astimezone(UTC).timetz()
+    if clock >= starts or clock < ends:
+        return NIGHT_GATHER_QUIET, NIGHT_GATHER_MAX
+    return GATHER_QUIET, GATHER_MAX
+
+
 def is_refresh_slot(slot: datetime) -> bool:
-    if slot < ONE_REFERENCE_FROM or is_morning(slot):
-        return False
-    morning = morning_reference(slot)
-    return slot >= morning + ROUND_PROTECT_AFTER
+    return slot >= ONE_REFERENCE_FROM and not is_morning(slot)

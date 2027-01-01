@@ -12,7 +12,7 @@ from django.db.models.fields.json import KeyTextTransform
 
 from pyracast.update_clock import morning_of
 
-from .archive import first_weathernext_day
+from .archive import PastRuns, days_beyond_a_year, past_runs
 from .damaged_runs import EMPTIED
 from .models import CentreRun
 from .reading.weathernext_files import box_cell
@@ -78,11 +78,12 @@ def collected_points(
     now: datetime, *, day: date | None = None
 ) -> tuple[dict[Run, Coverage], dict[Run, Coverage]]:
     """The usual forecast day and the earlier one must not fill each other's gaps."""
-    first = now.astimezone(UTC).date() - (HISTORY_DAYS - 1) * DAY
     base = CentreRun.objects.filter(~EMPTIED, source__in=POINT_SOURCES)
     if day is not None:
         base = base.filter(day=day)
     else:
+        days = HISTORY_DAYS + days_beyond_a_year(now)
+        first = now.astimezone(UTC).date() - (days - 1) * DAY
         base = base.filter(~FOR_TODAY | Q(day__gte=morning_of(now).date()), day__gte=first)
     rows = base.annotate(
         in_time=CAME_IN_TIME, raw_points=KeyTextTransform("points", "layout")
@@ -129,25 +130,23 @@ def past_work(
     today = now.astimezone(UTC).date()
     tomorrow = today + DAY
     inside = points_in_box(points)
-    first = first_weathernext_day(now, boxes=boxes)
+    runs = past_runs(now, boxes=boxes)
     if boxes is not None and now >= last_look(tomorrow):
         yield from work_on_day(
             tomorrow,
             points,
             inside,
             held,
+            runs,
             boxes=boxes,
-            first_weathernext=first,
             clouds=False,
             live=live,
             refused=refused,
         )
     if not points:
         return
-    for back in range(HISTORY_DAYS):
-        yield from work_on_day(
-            today - back * DAY, points, inside, held, boxes=boxes, first_weathernext=first
-        )
+    for back in range(HISTORY_DAYS + days_beyond_a_year(now)):
+        yield from work_on_day(today - back * DAY, points, inside, held, runs, boxes=boxes)
 
 
 def work_on_day(
@@ -155,9 +154,9 @@ def work_on_day(
     points: set[WeatherPoint],
     inside: set[WeatherPoint],
     held: Mapping[Run, Coverage],
+    runs: PastRuns,
     *,
     boxes: Collection[datetime] | None,
-    first_weathernext: date,
     clouds: bool = True,
     live: Collection[WeatherPoint] = (),
     refused: Mapping[datetime, frozenset[WeatherPoint]] | None = None,
@@ -169,13 +168,19 @@ def work_on_day(
         if not cover.archive_gap and (missing := points - cover.points - cover.gaps):
             yield run, missing
 
+    # These are only cut from their boxes. A cell that one lacks stays missing.
+    for run in (bid_run(day), weathernext_runs(day)[0]):
+        cover = held.get(run, empty)
+        uncovered = inside - cover.points - cover.gaps
+        if run in runs.others and uncovered and not cover.archive_gap:
+            yield run, uncovered
+
     archive = boxes if inside else None
-    if day < first_weathernext or not (inside or live):
+    if day < runs.first_dawn or not (inside or live):
         return
     dawn, evening = weathernext_runs(day)
     early, reserve = held.get(dawn, empty), held.get(evening, empty)
     if day < FIRST_WEATHERNEXT_DAY:
-        # The archive is only cut from its boxes. A cell that one lacks stays missing.
         if not early.archive_gap and (uncovered := inside - early.points - early.gaps):
             yield dawn, uncovered
         return

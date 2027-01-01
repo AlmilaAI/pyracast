@@ -130,6 +130,16 @@ def keep(site: Site, *runs: Run, share: Share = cloud_of) -> list[CentreRun]:
     return CentreRun.objects.bulk_create([stored_run(site, run, share(run.day)) for run in runs])
 
 
+def light_for_today(site: Site, run: Run, share: float) -> CentreRun:
+    """What a run of Met Office says of the day before its own."""
+    row = stored_run(site, Run(run.source, run.starts_at - DAY), share)
+    row.starts_at = run.starts_at
+    row.published_at = run.starts_at + FIRST_DELAY[run.source]
+    row.first_seen_at = row.published_at + timedelta(minutes=1)
+    row.read_at = row.published_at + timedelta(minutes=2)
+    return row
+
+
 def keep_history(site: Site, first: date, last: date) -> None:
     """Both sources of light for every day and the clouds of the last."""
     days = [first + offset * DAY for offset in range((last - first).days + 1)]

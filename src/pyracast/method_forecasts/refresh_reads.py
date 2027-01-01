@@ -80,6 +80,14 @@ def withdrawn_runs(ids: Collection[int], now: datetime) -> set[int]:
     return set(rows.values_list("run_id", flat=True))
 
 
+def lost_centres(shown: Shown) -> set[str]:
+    """Those whose run the forecast read for its day and whose numbers are no longer stored."""
+    pins = (shown.inputs.get("centre_runs") or {}).get("target") or {}
+    whole = CentreRun.objects.filter(~EMPTIED, pk__in=[pin["id"] for pin in pins.values()])
+    stored = set(whole.values_list("pk", flat=True))
+    return {source for source, pin in pins.items() if pin["id"] not in stored}
+
+
 _NEWEST_SHOWN_SQL = sql.SQL(
     """
     WITH chosen AS MATERIALIZED (
@@ -826,20 +834,43 @@ def _night_rank(morning: datetime, today: date, now: datetime) -> db.Case:
     )
 
 
+def _regimes(plant_ids: Collection[int], day: date) -> dict[int, PlantRegimeRow]:
+    latest = PlantRegime.objects.filter(plant_id=OuterRef("plant_id")).order_by("-revision")
+    rows = (
+        PlantRegimeRow.objects.filter(
+            plant_id__in=plant_ids,
+            regime_id=db.Subquery(latest.values("pk")[:1]),
+            first_day__lte=day,
+        )
+        .order_by("plant_id", "-first_day")
+        .distinct("plant_id")
+    )
+    return {row.plant_id: row for row in rows}
+
+
 def round_rank(morning: datetime, now: datetime) -> db.Case:
     today = now.astimezone(MARKET_ZONE).date()
     if today > morning.date() and not refresh_paused(now):
         return _night_rank(morning, today, now)
     bid: set[int] = set()
-    first: set[int] = set()
+    filing: set[int] = set()
+    new: set[int] = set()
     tomorrow = morning.date() + DAY
-    if now < bid_finish_end(morning):
+    sale, plan, last = (gate_window(gate, tomorrow).deadline for gate in MarketGate)
+    if now < last:
         pending = jobs(morning).filter(status__in=OPEN_STATUSES)
         zones = dict(pending.values_list("plant_id", "plant__region__timezone"))
-        # Only the bid's run makes a plan a bid's; the plans read every meter history. A plant's
-        # first forecast waits behind the bids of the others.
+        # A plant without a forecast has nothing to lose at a gate, those that run have.
+        begun = shown_forecasts().filter(
+            plant_id__in=zones,
+            target_date__gte=today,
+            reference_at__gte=beginning("plant__region__", now),
+        )
+        new = zones.keys() - set(begun.values_list("plant_id", flat=True))
+        # Only the bid's run makes a plan a bid's; the plans read every meter history.
         if (
             zones
+            and now < bid_finish_end(morning)
             and CentreRun.objects.filter(
                 source=Source.WEATHERNEXT, starts_at=bid_run(tomorrow).starts_at, day=tomorrow
             ).exists()
@@ -849,22 +880,15 @@ def round_rank(morning: datetime, now: datetime) -> db.Case:
                 for pk, p in refresh_plans(morning, now, zones.keys()).items()
                 if any(c.bid for day, c in p.pending.items() if day not in p.first)
             }
-    if bid and now < gate_window(MarketGate.SALE, tomorrow).deadline:
-        latest = PlantRegime.objects.filter(plant_id=OuterRef("plant_id")).order_by("-revision")
-        rows = (
-            PlantRegimeRow.objects.filter(
-                plant_id__in=bid,
-                regime_id=db.Subquery(latest.values("pk")[:1]),
-                first_day__lte=tomorrow,
-            )
-            .order_by("plant_id", "-first_day")
-            .distinct("plant_id")
-        )
-        regimes = {row.plant_id: row for row in rows}
-        first = {pk for pk in bid if files_plan(zones[pk], regimes.get(pk))}
+        if now < plan:
+            # Who files a plan goes first: until the sale with the bid, then with any forecast.
+            waiting = bid if now < sale else zones.keys() - new
+            regimes = _regimes(waiting, tomorrow)
+            filing = {pk for pk in waiting if files_plan(zones[pk], regimes.get(pk))}
     return db.Case(
         db.When(~at_a_refresh_slot(), then=0),
-        db.When(plant_id__in=first, then=1),
+        db.When(plant_id__in=filing, then=1),
         db.When(plant_id__in=bid, then=2),
+        db.When(plant_id__in=new, then=4),
         default=3,
     )

@@ -2,7 +2,7 @@
 
 import io
 from concurrent.futures import ThreadPoolExecutor
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 
 import numpy as np
 import numpy.typing as npt
@@ -74,14 +74,13 @@ class _RemoteFile(io.RawIOBase):
         return joined[start - first * _PAGE : end - first * _PAGE]
 
 
-def _path(run: Run, folder: str, hour: int, name: str) -> str:
-    lead = run.hours_to(hour)
+def _path(run: Run, folder: str, lead: int, name: str) -> str:
     at = run.starts_at + timedelta(hours=lead)
     return f"{folder}/{run.starts_at:%Y%m%dT%H00Z}/{at:%Y%m%dT%H00Z}-PT{lead:04}H00M-{name}.nc"
 
 
 def _field(
-    objects: StoreObjects, run: Run, path: str, hour: int, field: str
+    objects: StoreObjects, run: Run, path: str, lead: int, field: str
 ) -> tuple[npt.NDArray[np.float32], str]:
     remote = _RemoteFile(objects, path)
     try:
@@ -101,7 +100,7 @@ def _field(
     except Exception as error:
         # Damaged bytes surface in the reader as nearly any exception.
         raise unreadable() from error
-    stamp = run.starts_at + timedelta(hours=run.hours_to(hour))
+    stamp = run.starts_at + timedelta(hours=lead)
     if said != (_GRID, b"W m-2", int(run.starts_at.timestamp()), int(stamp.timestamp())):
         raise unreadable()
     expected = (
@@ -113,12 +112,16 @@ def _field(
     return box, version
 
 
-def read_met_office(objects: StoreObjects, run: Run, folder: str) -> Content:
+def read_met_office(
+    objects: StoreObjects, run: Run, folder: str, *, day: date | None = None
+) -> Content:
+    """The light of the run's own day, or of an earlier one that it reaches too."""
     wanted = [(hour, *names) for names in FIELDS.values() for hour in HOURS]
 
     def read(item: tuple[int, str, str]) -> tuple[npt.NDArray[np.float32], str]:
         hour, name, field = item
-        return _field(objects, run, _path(run, folder, hour, name), hour, field)
+        lead = run.hours_to(hour, day=day)
+        return _field(objects, run, _path(run, folder, lead, name), lead, field)
 
     last = wanted.pop()
     # The last file first: it comes last, so a run that is not whole yet costs one question.

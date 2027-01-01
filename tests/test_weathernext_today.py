@@ -104,6 +104,11 @@ DAWN_TIME = datetime.combine(TODAY, time(1, 20), UTC)
 REFRESH_TIME = datetime.combine(TODAY, time(6, 25), UTC)
 
 
+@pytest.fixture(autouse=True)
+def only_weathernext_brings_two_days(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(collection, "_younger_light", lambda *_: [])
+
+
 def _both_day_files(
     monkeypatch: pytest.MonkeyPatch,
     run: Run,

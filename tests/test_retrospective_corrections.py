@@ -74,20 +74,37 @@ def filled(site: Morning) -> None:
     site.now += HOUR
 
 
+def archived_run_arrives(site: Morning, day: date) -> None:
+    CentreRun.objects.filter(source=Source.WEATHERNEXT, day=day).delete()
+    place = Site(site.plant.region.latitude, site.plant.region.longitude, 0)
+    run = stored_run(place, weathernext_runs(day)[0], 0.5)
+    run.read_at = site.now
+    run.save()
+
+
+def test_a_run_from_before_the_archive_renews_no_day(
+    site: Morning, monkeypatch: pytest.MonkeyPatch, settings: LazySettings
+) -> None:
+    filled(site)
+    settings.PYRACAST_WEATHERNEXT_PAST = "all"
+    monkeypatch.setattr(
+        retrospective_freshness, "WEATHERNEXT_LIVE_FROM", datetime.combine(LAST, time(), UTC)
+    )
+    first = LAST - 10 * STEP
+    monkeypatch.setattr(retrospective_freshness, "FIRST_ARCHIVED_DAY", first)
+    archived_run_arrives(site, first - STEP)
+    plans_nothing(site)
+    archived_run_arrives(site, first)
+    assert planned_days(site) == QUALIFYING
+
+
 def test_an_archived_weathernext_run_renews_its_day_once_all_are_in(
     site: Morning, monkeypatch: pytest.MonkeyPatch, settings: LazySettings
 ) -> None:
     filled(site)
-    day, region = LAST - STEP, site.plant.region
+    day = LAST - STEP
     runs = CentreRun.objects.filter(source=Source.WEATHERNEXT)
-
-    def arrives(day: date) -> None:
-        runs.filter(day=day).delete()
-        run = stored_run(Site(region.latitude, region.longitude, 0), weathernext_runs(day)[0], 0.5)
-        run.read_at = site.now
-        run.save()
-
-    arrives(day)
+    archived_run_arrives(site, day)
     # A run of the live days changes no estimate, nor does the archive before the switch.
     settings.PYRACAST_WEATHERNEXT_PAST = "read"
     plans_nothing(site)
@@ -109,7 +126,7 @@ def test_an_archived_weathernext_run_renews_its_day_once_all_are_in(
     plans_nothing(site)
 
     # So does every day after a run that comes later, though it reads its own already.
-    arrives(day - 2 * STEP)
+    archived_run_arrives(site, day - 2 * STEP)
     renewed = [LAST, day, day - STEP]
     assert planned_days(site) == renewed
     assert deliver(site) == [(late, "replaced", "") for late in renewed]
@@ -164,15 +181,34 @@ def test_only_estimates_that_learnt_from_the_corrected_day_are_renewed(site: Mor
     assert planned_days(site) == [LAST]
 
 
-def test_withdrawn_production_renews_the_estimates(site: Morning) -> None:
-    production_arrives(site, first=PRODUCTION_FROM - STEP, last=PRODUCTION_FROM)
-    filled(site)
-    for row in readings(site, PRODUCTION_FROM):
+def withdraw(site: Morning, day: date) -> None:
+    for row in readings(site, day):
         ProductionObservation.objects.filter(pk=row.pk).update(is_current=False)
         row.pk, row.supersedes_id, row.is_reverted = None, row.pk, True
         row.save(force_insert=True)
+
+
+def test_withdrawn_production_renews_the_estimates(site: Morning) -> None:
+    production_arrives(site, first=PRODUCTION_FROM - STEP, last=PRODUCTION_FROM)
+    filled(site)
+    withdraw(site, PRODUCTION_FROM)
     site.now += HOUR
     assert planned_days(site) == QUALIFYING
+
+
+def test_an_outage_edit_renews_estimates_that_a_correction_left_with_a_short_record(
+    site: Morning,
+) -> None:
+    filled(site)
+    for offset in range(20):
+        withdraw(site, PRODUCTION_FROM + offset * STEP)
+    site.now += HOUR
+    plans_nothing(site)
+    starts_at = local_day_bounds(PRODUCTION_FROM + 30 * STEP, site.system.region.timezone)[0]
+    incident(site.system, site.plant, starts_at, starts_at + HOUR)
+    assert planned_days(site) == QUALIFYING
+    assert {outcome for _, outcome, _ in deliver(site)} == {"replaced"}
+    plans_nothing(site)
 
 
 def test_a_file_sent_again_and_market_readings_renew_nothing(site: Morning) -> None:
@@ -359,13 +395,15 @@ def test_estimates_follow_a_corrected_meter_point_once_its_production_is_in(
     plans_nothing(site)
 
 
-def test_a_capacity_edit_beside_a_corrected_meter_point_waits_for_its_production(
+def test_edits_beside_a_corrected_meter_point_wait_for_its_production(
     site: Morning,
 ) -> None:
     inverters_at_the_export_limit(site)
     filled(site)
     correct_meter_point(site)
     count_stations(site.plant, site.system.admin, site.now, 30)
+    starts_at = local_day_bounds(PRODUCTION_FROM + STEP, site.system.region.timezone)[0]
+    incident(site.system, site.plant, starts_at, starts_at + HOUR)
     plans_nothing(site)
     site.now += HOUR
     plans_nothing(site)
