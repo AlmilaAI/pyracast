@@ -65,6 +65,7 @@ class Meter:
         stood_days: int = 1,
         scale: float = 1,
         scale_back_on: date | None = None,
+        live_from: date = date.min,
     ) -> None:
         """`stood` are hours without output on the days before the last."""
         system, plant = neutral_plant(monkeypatch)
@@ -99,7 +100,8 @@ class Meter:
         if broken_days:
             live[-broken_days:] = np.roll(self.truth, -LATE, axis=1)[-broken_days:]
         for row, day in enumerate(self.days):
-            acquisition(self.source, day=day, values=list(map(str, live[row])))
+            if day >= live_from:
+                acquisition(self.source, day=day, values=list(map(str, live[row])))
             if day <= LAST_SETTLED:
                 self.settle(day)
 
@@ -379,10 +381,7 @@ def test_a_past_day_before_the_first_settled_one_stays_as_it_is(
     assert "provisional_clock" not in on.manifest
 
 
-def test_days_settled_in_the_dark_are_not_learnt(
-    monkeypatch: pytest.MonkeyPatch, switched_on: None
-) -> None:
-    meter = Meter(monkeypatch, 24)
+def _settle_in_the_dark(meter: Meter) -> list[date]:
     dark = [meter.first + n * DAY for n in (3, 4)]
     for day in dark:
         shifted = np.roll(meter.truth[meter.days.index(day)], 12)
@@ -393,6 +392,14 @@ def test_days_settled_in_the_dark_are_not_learnt(
             minute=5,
             values=list(map(str, shifted)),
         )
+    return dark
+
+
+def test_days_settled_in_the_dark_are_not_learnt(
+    monkeypatch: pytest.MonkeyPatch, switched_on: None
+) -> None:
+    meter = Meter(monkeypatch, 24)
+    dark = _settle_in_the_dark(meter)
     on = prepare(meter.site, SLOT, {})
     learnt = {hour.start.astimezone(TIMEZONE).date() for hour in on.meter}
     assert set(meter.days) - learnt == set(dark)
@@ -402,6 +409,20 @@ def test_days_settled_in_the_dark_are_not_learnt(
     assert "provisional_clock" not in before.manifest
     assert len(before.meter) - len(on.meter) == 2 * 24
     assert ordinary_history(on).meter == before.meter
+
+
+def test_days_settled_in_the_dark_are_not_learnt_before_the_first_live_reading(
+    monkeypatch: pytest.MonkeyPatch, switched_on: None
+) -> None:
+    meter = Meter(monkeypatch, 24, live_from=LAST_SETTLED)
+    past = replace(meter.site, slot=datetime.combine(LAST_SETTLED - DAY, SLOT.time(), UTC))
+    before = prepare(past, SLOT, {}, meter_known_by=SLOT)
+    assert "provisional_clock" not in before.manifest
+    dark = _settle_in_the_dark(meter)
+    on = prepare(past, SLOT, {}, meter_known_by=SLOT)
+    learnt = {hour.start.astimezone(TIMEZONE).date() for hour in before.meter}
+    assert {hour.start.astimezone(TIMEZONE).date() for hour in on.meter} == learnt - set(dark)
+    assert _pin(on)["settled_in_the_dark"] == [day.isoformat() for day in dark]
 
 
 def test_two_settled_months_that_were_worse_switch_it_off_until_two_are_not(

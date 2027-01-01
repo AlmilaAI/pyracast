@@ -61,10 +61,14 @@ class MeterAtPlant:
 
     @property
     def identity(self) -> MeterIdentity | None:
-        """None where the two readings of the plant cannot be compared."""
+        """None where the sun over the plant or its meter is not known."""
         placed = -90 <= self.site.latitude <= 90 and -180 <= self.site.longitude <= 180
-        both = self.paired.hours.get(_LIVE) and self.paired.hours.get(_SETTLED)
-        return self.paired.identity if placed and both else None
+        return self.paired.identity if placed else None
+
+    @property
+    def is_read_twice(self) -> bool:
+        """Whether there are both live and settled readings to compare."""
+        return bool(self.paired.hours.get(_LIVE) and self.paired.hours.get(_SETTLED))
 
     def panels_alone(self, day: date) -> bool:
         return panels_alone(in_force(self.installations, day))
@@ -97,7 +101,7 @@ class MeterAtPlant:
         return np.array([sun or (np.nan, np.nan) for sun in found], dtype=np.float64)
 
     def days_of(self, kind: str) -> set[date]:
-        return {start.astimezone(TIMEZONE).date() for start in self.paired.hours[kind]}
+        return {start.astimezone(TIMEZONE).date() for start in self.paired.hours.get(kind, ())}
 
 
 def _days_between(first: date, last: date) -> tuple[date, ...]:
@@ -251,7 +255,7 @@ def learning_mask(
     mask = None
     # Business rule: live readings teach as the settled meter would have read them, wherever that
     # can be told. At some plants they run early, late or at another scale and bend the forecast.
-    if is_on and asked != LiveReadings.AS_READ:
+    if is_on and asked != LiveReadings.AS_READ and meter.is_read_twice:
         mask = _settled_terms_mask(meter, identity, through, cutoff, asked=asked)
     if mask is None:
         mask = clock_mask(
