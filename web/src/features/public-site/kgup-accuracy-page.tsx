@@ -327,7 +327,7 @@ function AccuracyData({
                 url: siteOrigin + kgupAccuracyPath(language),
                 inLanguage: language,
                 temporalCoverage: `${file.total.first_day}/${file.total.last_day}`,
-                spatialCoverage: "Türkiye",
+                spatialCoverage: { "@type": "Place", name: "Türkiye" },
                 dateModified: file.calculated_on,
                 isAccessibleForFree: true,
                 isBasedOn: "https://seffaflik.epias.com.tr/",

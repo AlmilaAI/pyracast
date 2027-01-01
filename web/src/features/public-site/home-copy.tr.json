@@ -13,7 +13,7 @@
     "how": "Nasıl çalışır",
     "title": "Güneş santralinizin yarınki üretimi,",
     "accent": "saat saat.",
-    "intro": "Pyracast, Türkiye'deki güneş santrallerinin üretimini tahmin eder. Teklif ve KGÜP için saatlik, gün boyu güncel.",
+    "intro": "Pyracast, Türkiye’deki güneş santrallerinin üretimini tahmin eder. Teklif ve KGÜP için saatlik tahmin gün boyu yenilenir.",
     "comparison": "Tahminimizi kendi santralinizin geçmişinde görün.",
     "process": "Tekliften üretim sonrasına",
     "steps": [

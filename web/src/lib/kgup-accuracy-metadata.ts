@@ -28,7 +28,7 @@ const texts = {
     tr: {
         title: "KGÜP tahmini doğruluğu: model tahmini ve ilk KGÜP",
         description: (closer: number, plants: number) =>
-            `Pyracast'ın bugünkü modeli ${plants} lisanslı güneş santralinin ${inPartOf(closer)} üretime ilk KGÜP'ten daha yakın. YEKDEM ve diğer santraller için ay ay sonuçlar.`,
+            `Pyracast'in bugünkü modeli ${plants} lisanslı güneş santralinin ${inPartOf(closer)} üretime ilk KGÜP'ten daha yakın. YEKDEM ve diğer santraller için ay ay sonuçlar.`,
     },
     en: {
         title: "KGÜP forecast accuracy: model forecast and first KGÜP",

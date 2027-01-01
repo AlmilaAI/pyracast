@@ -3022,7 +3022,7 @@ test("both finders show permanent unlicensed signup link without popup or select
         // Hero intro, dashed curve label switching, and delivery table
         await expect(page.locator("main h1 + p")).toHaveText(
             lang === "tr"
-                ? "Pyracast, Türkiye'deki güneş santrallerinin üretimini tahmin eder. Teklif ve KGÜP için saatlik, gün boyu güncel."
+                ? "Pyracast, Türkiye’deki güneş santrallerinin üretimini tahmin eder. Teklif ve KGÜP için saatlik tahmin gün boyu yenilenir."
                 : "Pyracast forecasts the output of solar plants in Türkiye: hourly, for your bid and KGÜP (production plan), updated throughout the day.",
         );
         const strip = page.locator("[data-solar-strip]");

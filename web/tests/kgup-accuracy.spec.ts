@@ -258,6 +258,7 @@ test("one setting opens both languages, their search entries and the method link
                     description: expect.stringContaining("Pyracast"),
                     url: `https://pyracast.app${address}`,
                     temporalCoverage: `${total.first_day}/${total.last_day}`,
+                    spatialCoverage: { "@type": "Place", name: "Türkiye" },
                     creator: { name: "Pyracast" },
                 });
                 for (const [code, target] of [
