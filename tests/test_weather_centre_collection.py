@@ -2,6 +2,7 @@ from collections.abc import Callable, Iterator, Sequence
 from datetime import UTC, date, datetime, time, timedelta
 from typing import Any
 from unittest.mock import MagicMock
+from uuid import uuid4
 
 import numpy as np
 import psycopg
@@ -15,13 +16,17 @@ from pytest_django import DjangoAssertNumQueries
 from pyracast.hosted_weather.contracts import CONTRACT_VERSION, contract_sha256
 from pyracast.hosted_weather.models import HostedRun, HostedRunAvailability, HostedRunEvidence
 from pyracast.hosted_weather.points import coordinate_decimal
+from pyracast.method_forecasts.models import MethodSlotJob, SlotStatus
+from pyracast.method_forecasts.weather_requests import centre_run_meter
 from pyracast.openmeteo.access import Mode
 from pyracast.openmeteo.client import OpenMeteoError
 from pyracast.openmeteo.public_store.child import NOT_READY
 from pyracast.openmeteo.series import Point
+from pyracast.plants.models import Plant
+from pyracast.update_clock import morning_of
 from pyracast.weather_centres import collection, point_history, reads
 from pyracast.weather_centres.damaged_runs import empty_damaged_run
-from pyracast.weather_centres.models import CentreRun
+from pyracast.weather_centres.models import CentreRun, CentreRunState
 from pyracast.weather_centres.reading import content
 from pyracast.weather_centres.reading.child import MOST_ICON_SECONDS, MOST_SECONDS, ReadRun
 from pyracast.weather_centres.runs import (
@@ -56,6 +61,7 @@ from tests.support.weather_centres import (
 pytestmark = pytest.mark.django_db
 
 DAY = date(2026, 12, 25)
+TODAY = date(2026, 12, 24)
 MORNING = datetime(2026, 12, 24, 5, 46, tzinfo=UTC)
 EVENING = datetime(2026, 12, 23, 21, 0, tzinfo=UTC)
 NIGHT = datetime(2026, 12, 24, 1, 0, tzinfo=UTC)
@@ -100,6 +106,8 @@ class Roads:
 
     def __init__(self, said: dict[Road, Said]) -> None:
         self.said = said
+        # What each says of the day before the run's own, where that differs.
+        self.today: Said | Callable[[], ReadRun] | None = None
         self.asked: list[tuple[Road, float, bool]] = []
         self.points: list[tuple[float, float]] = []
 
@@ -115,10 +123,10 @@ class Roads:
     ) -> ReadRun:
         self.asked.append((road, round(seconds), wait))
         self.points = points
-        said = self.said[road]
+        said = self.today if day and self.today else self.said[road]
         if isinstance(said, str):
             raise OpenMeteoError(said, retryable=True)
-        return said
+        return said() if callable(said) else said
 
 
 @pytest.fixture
@@ -185,6 +193,13 @@ def keep(run: Run, *, gap: str = "", before_look: timedelta = 5 * MINUTE) -> Non
     row.save()
 
 
+def keep_younger(run: Run) -> None:
+    """What the run says of the day before its own."""
+    row = collection._row(run, Road.AWS, answer(run), day=run.day - timedelta(days=1))
+    row.read_at = timezone.now()
+    row.save()
+
+
 def runs_from(now: datetime) -> list[Run]:
     found: list[Run] = []
     while run := collection.next_run(now, without=tuple(run.job for run in found)):
@@ -198,7 +213,7 @@ def test_night_collects_the_day_ahead_first_and_then_the_days_before() -> None:
 
     found = runs_from(NIGHT)
 
-    assert found[:9] == [
+    assert found[:10] == [
         ifs_runs(DAY)[0],
         aifs_runs(DAY)[0],
         gfs_evening_run(DAY),
@@ -208,8 +223,9 @@ def test_night_collects_the_day_ahead_first_and_then_the_days_before() -> None:
         weathernext_runs(DAY)[0],
         weathernext_runs(DAY)[1],
         Run(Source.WEATHERNEXT, datetime(2026, 12, 23, 6, tzinfo=UTC)),
+        Run(Source.MET_OFFICE, datetime(2026, 12, 23, 6, tzinfo=UTC)),
     ]
-    assert found[9:12] == [morning_run(before), ensemble_run(before), evening_run(before)]
+    assert found[10:13] == [morning_run(before), ensemble_run(before), evening_run(before)]
     assert {run.day for run in found} == {DAY - timedelta(days=back) for back in range(4)}
     assert [run.source for run in found].count(Source.CLOUD_LAYERS) == 4
     assert [run.source for run in found].count(Source.WEATHERNEXT) == 6
@@ -243,6 +259,7 @@ def test_runs_that_fail_do_not_keep_the_older_ones_from_their_turn(
             keep(run)
     for run in (morning_run(DAY), icon_run(DAY)):
         keep(run)
+    keep_younger(evening_run(DAY))
     roads(
         azure=NOT_READY,
         google=NOT_READY,
@@ -265,7 +282,7 @@ def test_runs_that_fail_do_not_keep_the_older_ones_from_their_turn(
 @pytest.mark.usefixtures("feed")
 @pytest.mark.parametrize(
     ("moment", "expected"),
-    [("05:45:00", 1), ("05:46:00", 1), ("05:49:50", 0), ("05:50:00", 0), ("06:19:00", 0)],
+    [("05:45:00", 1), ("05:46:00", 1), ("05:49:50", 0), ("05:50:00", 1), ("06:19:00", 1)],
 )
 def test_dispatcher_asks_the_database_only_while_a_run_may_start(
     moment: str, expected: int
@@ -288,12 +305,12 @@ def test_dispatcher_asks_the_database_only_while_a_run_may_start(
         ((5, 45), "mail"),
         ((5, 46), "morning"),
         ((5, 49), "morning"),
-        ((5, 50), ""),
-        ((6, 20), ""),
+        ((5, 50), "live"),
+        ((6, 20), "live"),
         ((6, 21), "all"),
     ],
 )
-def test_minutes_before_the_mail_belong_to_the_run_of_the_morning(
+def test_minutes_around_the_mail_belong_to_its_runs_and_then_to_newer_ones(
     clock: tuple[int, int], expected: str
 ) -> None:
     found = runs_from(MORNING.replace(hour=clock[0], minute=clock[1]))
@@ -304,10 +321,13 @@ def test_minutes_before_the_mail_belong_to_the_run_of_the_morning(
         assert found
         assert all(run.day == DAY for run in found)
         assert morning_run(DAY) in found
-    elif expected == "all":
-        assert any(run.day < DAY for run in found)
+    elif expected == "live":
+        assert morning_run(DAY) in found
+        assert aifs_runs(DAY)[1] in found
+        assert min(run.day for run in found) == DAY
+        assert weathernext_runs(DAY)[0] not in found
     else:
-        assert found == []
+        assert any(run.day < DAY for run in found)
 
 
 def test_nothing_is_collected_before_a_plant_has_weather() -> None:
@@ -350,6 +370,7 @@ def test_old_run_that_was_not_read_rests_an_hour(
 ) -> None:
     old = morning_run(DAY - timedelta(days=3))
     monkeypatch.setattr(collection, "_wanted", lambda *_: iter([old]))
+    monkeypatch.setattr(collection, "_younger_light", lambda *_: [])
     monkeypatch.setattr(point_history, "HISTORY_DAYS", 0)
     roads(aws="provider_request_failed", azure=NOT_READY)
 
@@ -382,6 +403,277 @@ def elsewhere() -> Iterator[None]:
     ) as other:
         other.execute("SELECT pg_advisory_lock(%s)", [collection._READING_LOCK])
         yield
+
+
+def renewals(now: datetime) -> list[Run]:
+    """Of Met Office, for the light of the day before their own."""
+    due = collection._due_runs_with_mode(now)
+    return [item.run for item in due if item.renewal and item.run.source == Source.MET_OFFICE]
+
+
+def deliver_younger(run: Run) -> None:
+    collection.deliver_centre_run(-run.job, paid_meter=centre_run_meter)
+
+
+def rows_of(run: Run) -> list[CentreRun]:
+    return list(CentreRun.objects.filter(source=run.source, starts_at=run.starts_at))
+
+
+def work(now: datetime, at: Callable[[datetime], None]) -> int:
+    """One turn of the dispatcher and of the worker that gets its message."""
+    actor = MagicMock()
+    at(now)
+    assert collection.dispatch_centre_run(actor, now=now) == 1
+    job: int = actor.send.call_args.args[0]
+    collection.deliver_centre_run(job, paid_meter=centre_run_meter)
+    return job
+
+
+@pytest.fixture
+def only_met_office(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Nothing else is due, nor a day before tomorrow."""
+    wanted = collection._wanted
+    monkeypatch.setattr(
+        collection,
+        "_wanted",
+        lambda *args: (
+            run for run in wanted(*args) if run.source == Source.MET_OFFICE and run.day == DAY
+        ),
+    )
+    monkeypatch.setattr(collection, "past_work", lambda *_, **__: iter(()))
+
+
+@pytest.mark.usefixtures("feed", "only_met_office")
+def test_a_run_of_met_office_brings_tomorrow_and_then_today_and_only_once(
+    at: Callable[[datetime], None], roads: Callable[..., Roads]
+) -> None:
+    run, light = morning_run(DAY), answer(morning_run(DAY), (300, 400))
+    asked = roads(aws=answer(run))
+    asked.today = light
+
+    assert [work(MORNING + tick * MINUTE / 6, at) for tick in range(2)] == [run.job, -run.job]
+    assert not collection.dispatch_centre_run(MagicMock(), now=MORNING + MINUTE / 3)
+
+    rows = {row.day: row for row in rows_of(run)}
+    assert bytes(rows[DAY].content or b"") == answer(run).content
+    assert bytes(rows[TODAY].content or b"") == light.content
+    assert (rows[TODAY].part, rows[TODAY].read_at) == (0, MORNING + MINUTE / 6)
+    assert [wait for *_, wait in asked.asked] == [True, False]
+    # The same messages again, and the dispatcher at any later look.
+    at(MORNING + MINUTE)
+    deliver(run)
+    deliver_younger(run)
+    assert len(asked.asked) == 2
+    assert run not in runs_from(MORNING.replace(hour=7))
+    assert len(rows_of(run)) == 2
+
+
+@pytest.mark.usefixtures("feed", "only_met_office")
+def test_today_gets_its_light_while_tomorrow_still_lacks_the_run(
+    at: Callable[[datetime], None], roads: Callable[..., Roads]
+) -> None:
+    run, now = morning_run(DAY), MORNING.replace(hour=6, minute=30)
+    keep(evening_run(DAY))
+    roads(aws=NOT_READY, azure=NOT_READY).today = answer(run)
+
+    assert [work(now + tick * MINUTE / 6, at) for tick in range(2)] == [run.job, -run.job]
+
+    assert [row.day for row in rows_of(run)] == [TODAY]
+    # Tomorrow keeps its own tries.
+    assert run in runs_from(now + 5 * MINUTE)
+    assert run not in renewals(now + 5 * MINUTE)
+
+
+@pytest.mark.usefixtures("feed", "only_met_office")
+def test_the_evening_run_serves_today_when_only_tomorrow_has_the_one_of_the_morning(
+    at: Callable[[datetime], None], roads: Callable[..., Roads]
+) -> None:
+    midnight, evening, now = morning_run(DAY), evening_run(DAY), MORNING.replace(hour=7)
+    keep(midnight)
+    asked = roads(aws=answer(evening), azure=answer(evening))
+    asked.today = NOT_READY
+    assert work(now, at) == -midnight.job
+    asked.today = answer(evening)
+    asked.asked.clear()
+
+    assert work(now + MINUTE / 6, at) == -evening.job
+
+    assert [row.day for row in rows_of(evening)] == [TODAY]
+    assert len(asked.asked) == 1
+    # The newest is asked for on, the one before the evening's no more.
+    assert renewals(now + 10 * MINUTE) == [midnight]
+
+
+@pytest.mark.usefixtures("feed")
+@pytest.mark.parametrize(
+    "status", [SlotStatus.PENDING, SlotStatus.RETRY, SlotStatus.RUNNING], ids=str
+)
+def test_nothing_newer_is_read_while_a_customer_waits_for_the_morning(status: SlotStatus) -> None:
+    now = MORNING + 2 * MINUTE
+    keep(morning_run(DAY))
+    lease = {"lease_token": uuid4(), "lease_expires_at": now + 5 * MINUTE}
+    job = MethodSlotJob.objects.create(
+        plant=Plant.objects.get(),
+        slot_at=morning_of(now),
+        status=status,
+        available_at=MORNING + 4 * MINUTE,
+        **(lease if status == SlotStatus.RUNNING else {}),
+    )
+
+    assert set(runs_from(now)) == {
+        ensemble_run(DAY),
+        cloud_run(DAY),
+        icon_run(DAY),
+        *weathernext_runs(DAY),
+    }
+
+    MethodSlotJob.objects.filter(pk=job.pk).update(
+        status=SlotStatus.SUCCEEDED, lease_token=None, lease_expires_at=None
+    )
+    assert runs_from(now)[0] == ensemble_run(DAY)
+    assert {morning_run(DAY), aifs_runs(DAY)[1]} <= set(runs_from(now))
+
+
+@pytest.mark.usefixtures("feed")
+def test_a_run_with_a_gap_in_todays_light_is_asked_again_until_it_is_whole(
+    at: Callable[[datetime], None], roads: Callable[..., Roads]
+) -> None:
+    run = morning_run(DAY)
+    asked = roads(aws=answer(run), azure=answer(run))
+    asked.today = "invalid_provider_schema"
+    at(MORNING)
+    deliver(run)
+    deliver_younger(run)
+
+    # Tomorrow has the run, and today goes on with the one it has.
+    assert CentreRun.objects.get().day == DAY
+    state = CentreRunState.objects.get()
+    assert (state.next_ask_at, state.renewal_next_ask_at) == (None, MORNING + MINUTE)
+    questions = len(asked.asked)
+    deliver_younger(run)
+    assert len(asked.asked) == questions
+
+    later = MORNING.replace(hour=7)
+    assert run in renewals(later)
+    at(later)
+    light = answer(run, (300, 400))
+    asked.today = light
+    deliver_younger(run)
+    assert CentreRun.objects.get(day=TODAY).content == light.content
+    assert run not in renewals(later)
+
+
+@pytest.mark.usefixtures("feed")
+def test_a_run_that_stays_away_for_days_leaves_no_gap_and_no_question_behind(
+    at: Callable[[datetime], None], roads: Callable[..., Roads]
+) -> None:
+    run = Run(Source.MET_OFFICE, datetime(2026, 12, 24, 6, tzinfo=UTC))
+    asked = roads(aws=NOT_READY, azure=NOT_READY)
+    moments = [run.starts_at + timedelta(hours=hours) for hours in (6, 12, 24, 30)]
+    for moment in moments:
+        assert run in runs_from(moment)
+        at(moment)
+        deliver_younger(run)
+    assert len(asked.asked) == 2 * len(moments)
+
+    # Its day is over, and with it the last plan that could still change.
+    over = datetime(2026, 12, 25, 21, tzinfo=UTC)
+    assert run not in runs_from(over)
+    at(over + timedelta(days=3))
+    deliver_younger(run)
+    assert len(asked.asked) == 2 * len(moments)
+    assert not CentreRun.objects.exists()
+
+
+@pytest.mark.usefixtures("feed")
+def test_a_day_waits_only_for_runs_newer_than_the_one_it_has(
+    at: Callable[[datetime], None],
+) -> None:
+    midnight, evening = morning_run(DAY), evening_run(DAY)
+    dawn, next_dawn = (
+        Run(Source.MET_OFFICE, datetime(2026, 12, day, 6, tzinfo=UTC)) for day in (23, 24)
+    )
+    at(NIGHT)
+    keep(evening)
+    assert set(renewals(NIGHT)) == {evening, dawn}
+    keep_younger(evening)
+    assert renewals(NIGHT) == []
+
+    now = MORNING.replace(hour=11, minute=50)
+    at(now)
+    keep(midnight)
+    assert set(renewals(now)) == {midnight, next_dawn}
+    keep_younger(next_dawn)
+    assert renewals(now) == [midnight]
+    # Nothing can be traded or planned for today any more.
+    assert renewals(now.replace(hour=17)) == []
+
+
+@pytest.mark.usefixtures("feed")
+def test_two_workers_store_todays_light_once(
+    at: Callable[[datetime], None], roads: Callable[..., Roads]
+) -> None:
+    run = morning_run(DAY)
+
+    def while_another_stores_it() -> ReadRun:
+        keep_younger(run)
+        return answer(run)
+
+    roads(aws=answer(run)).today = while_another_stores_it
+    at(MORNING)
+    deliver(run)
+
+    deliver_younger(run)
+
+    assert CentreRun.objects.filter(day=TODAY).count() == 1
+    assert run not in runs_from(MORNING.replace(hour=7))
+
+
+@pytest.mark.usefixtures("feed")
+def test_damaged_light_of_today_is_read_again_into_the_same_row(
+    at: Callable[[datetime], None], roads: Callable[..., Roads]
+) -> None:
+    run = morning_run(DAY)
+    asked = roads(aws=answer(run), azure=answer(run))
+    at(MORNING)
+    deliver(run)
+    deliver_younger(run)
+    row = CentreRun.objects.get(day=TODAY)
+    CentreRun.objects.filter(pk=row.pk).update(content=b"damaged")
+    empty_damaged_run(row.pk)
+    later = MORNING.replace(hour=7)
+    at(later)
+
+    assert run in renewals(later)
+    deliver_younger(run)
+
+    again = CentreRun.objects.get(day=TODAY)
+    assert (again.pk, again.content) == (row.pk, answer(run).content)
+    assert len(asked.asked) == 3
+
+
+@pytest.mark.usefixtures("feed")
+def test_the_new_year_begins_with_the_runs_of_the_old_one(
+    at: Callable[[datetime], None], roads: Callable[..., Roads]
+) -> None:
+    new_year = date(2027, 1, 1)
+    dawn = Run(Source.MET_OFFICE, datetime(2026, 12, 31, 6, tzinfo=UTC))
+    # 01:47 in Istanbul on the first of January.
+    now = datetime(2026, 12, 31, 23, 47, tzinfo=UTC)
+    midnight, evening = morning_run(new_year), evening_run(new_year + timedelta(days=1))
+    keep(midnight)
+    keep_younger(dawn)
+    roads(aws=answer(evening))
+    at(now)
+
+    assert evening in runs_from(now)
+    deliver(evening)
+    deliver_younger(evening)
+
+    days = CentreRun.objects.filter(starts_at=evening.starts_at).values_list("day", flat=True)
+    assert set(days) == {new_year, new_year + timedelta(days=1)}
+    reading = CentreRun.objects.filter(reads.FOR_TODAY, day=new_year).latest("starts_at")
+    assert reading.starts_at == evening.starts_at
 
 
 @pytest.mark.usefixtures("feed", "elsewhere")
@@ -538,6 +830,7 @@ def gap(
     run = ensemble_run(DAY)
     live_point_feed(38.81, 29.94, "Europe/Istanbul", MORNING)
     monkeypatch.setattr(collection, "_wanted", lambda *_: iter([run]))
+    monkeypatch.setattr(collection, "_younger_light", lambda *_: [])
     monkeypatch.setattr(collection, "past_work", lambda *_, **__: iter(()))
     monkeypatch.setattr(collection, "HISTORY_DAYS", 40)
     at(run.starts_at + GAP_AFTER)
@@ -609,6 +902,7 @@ def test_a_damaged_run_is_filled_with_the_same_numbers_only(
     run = ensemble_run(DAY)
     live_point_feed(38.81, 29.94, "Europe/Istanbul", MORNING)
     monkeypatch.setattr(collection, "_wanted", lambda *_: iter([run]))
+    monkeypatch.setattr(collection, "_younger_light", lambda *_: [])
     monkeypatch.setattr(collection, "past_work", lambda *_, **__: iter(()))
     now = run.starts_at + GAP_AFTER
     at(now)
@@ -706,7 +1000,6 @@ def test_morning_waits_on_one_road_and_ends_at_the_last_look(
     ("run", "moment"),
     [
         (morning_run(DAY), MORNING.replace(minute=49, second=50)),
-        (morning_run(DAY), MORNING.replace(minute=51)),
         (ensemble_run(DAY), MORNING),
         (ensemble_run(DAY - timedelta(days=1)), MORNING.replace(minute=29)),
     ],

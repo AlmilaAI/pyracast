@@ -86,8 +86,10 @@ pytestmark = pytest.mark.django_db(transaction=True)
 
 
 @pytest.fixture(autouse=True)
-def silent_weather_centres() -> None:
-    """Override conftest's no-op dispatcher so this module exercises real dispatch."""
+def silent_weather_centres(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Override conftest's no-op dispatcher so this module exercises real dispatch; what Met Office
+    says of the day before a run's own is asked in `test_weather_centre_collection.py`."""
+    monkeypatch.setattr(collection, "_younger_light", lambda *_: [])
 
 
 DAY = date(2026, 12, 25)
@@ -146,6 +148,7 @@ def _simulate_run(
         *,
         seconds: float,
         wait: bool = False,
+        day: date | None = None,
     ) -> ReadRun:
         nonlocal asks
         if road == Road.AZURE:
@@ -229,6 +232,7 @@ def test_broken_backoff_grows_across_restarts_and_never_holds_up_other_runs(
         *,
         seconds: float,
         wait: bool = False,
+        day: date | None = None,
     ) -> ReadRun:
         if run == broken_run:
             raise OpenMeteoError("provider_request_failed", retryable=True)
@@ -308,6 +312,7 @@ def test_http_429_and_503_retry_after_is_kept_by_run_and_road_across_restarts(
         *,
         seconds: float,
         wait: bool = False,
+        day: date | None = None,
     ) -> ReadRun:
         asked.append((clock[0], road))
         if road == Road.AZURE:
@@ -1595,8 +1600,10 @@ def test_mail_guard_refuses_superseded_evening_met_office_when_morning_is_held(
     ):
         keep(SITE, other)
 
-    actor = MagicMock()
-    assert collection.dispatch_centre_run(actor, now=now) == 0
+    # The hosted runs of the bid may start: the mail has all that it waited for.
+    sent = [due.run for due in collection._due_runs_with_mode(now)]
+    assert evening not in sent
+    assert aifs_runs(DAY)[1] in sent
     monkeypatch.setattr(collection, "read_apart", pytest.fail)
     deliver(evening)
 

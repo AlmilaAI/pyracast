@@ -32,11 +32,13 @@ from pyracast.method_forecasts.runtime import plant_facts
 from pyracast.openmeteo.access import Mode
 from pyracast.plants.models import PlantEvent, PlantEventAction, ProductionObservation
 from pyracast.shared_correction.version import BasedDay
-from tests.support.centre_weather import keep_history
+from pyracast.weather_centres.runs import morning_run
+from tests.support.centre_weather import keep_history, light_for_today, stored_run
 from tests.support.meter_periods import job_for, meter_source, snapshot_of
 from tests.support.method_issues import capacity_of
 from tests.support.morning import AFTER, REFERENCE, TODAY, TOMORROW, Morning, hold_run
 from tests.support.morning import morning as morning
+from tests.support.shared_correction import SITE
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -980,3 +982,15 @@ def test_centrerun_layout_sha256_tracks_edits_and_eliminates_toast_hits(morning:
     assert scans_after_question - scans_before_question == 0
     assert scans_after_toasted - scans_before_toasted >= 1
     assert toasted_buffers - question_buffers >= 4
+
+
+def test_light_that_only_renewed_its_day_leaves_the_past_as_it_is(morning: Morning) -> None:
+    site = _site(morning)
+    run = morning_run(TODAY - timedelta(days=3))
+    before = fingerprints(site, (TOMORROW,), REFERENCE, REFERENCE)
+
+    light_for_today(SITE, run, 0.5).save()
+    assert fingerprints(site, (TOMORROW,), REFERENCE, REFERENCE) == before
+
+    stored_run(SITE, run, 0.5).save()
+    assert fingerprints(site, (TOMORROW,), REFERENCE, REFERENCE) != before

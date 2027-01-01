@@ -73,7 +73,9 @@ def screen(run: Run, content: Content, *, day: date | None = None) -> Content:
     if good.all():
         return replace(content, values=np.maximum(values, 0))
     summary = refusal_summary(reasons)
-    if not good.any():
+    # The older run that stands for the day meanwhile has all its light.
+    renews_with_gaps = run.source == Source.MET_OFFICE and day is not None
+    if renews_with_gaps or not good.any():
         raise RefusedLightError(summary)
     if "points" in layout:
         for key in ("points", "cells"):

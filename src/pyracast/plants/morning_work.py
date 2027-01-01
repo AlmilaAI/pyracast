@@ -11,9 +11,9 @@ from pyracast.regions.models import approved_at_current_revision
 from pyracast.update_clock import (
     ONE_REFERENCE_FROM,
     QUALIFIED_ZONES,
-    in_bid_closing_quiet,
     in_morning_protection,
     morning_of,
+    rounds_rest,
 )
 
 
@@ -45,7 +45,7 @@ def at_a_refresh_slot(path: str = "") -> Q:
 
 
 def live_slot(at: datetime, path: str = "") -> Q:
-    if in_morning_protection(at, LEASE) or in_bid_closing_quiet(at, LEASE):
+    if rounds_rest(at, LEASE):
         return ~at_a_refresh_slot(path)
     return ~at_a_refresh_slot(path) | Q(**{f"{path}slot_at__gte": morning_of(at)})
 
@@ -62,6 +62,22 @@ def available_slots(at: datetime, path: str = "") -> Q:
     pending = Q(**{f"{path}status__in": (SlotStatus.PENDING, SlotStatus.RETRY)})
     expired = Q(**{f"{path}status": SlotStatus.RUNNING, f"{path}lease_expires_at__lte": at})
     return (pending | expired) & Q(**{f"{path}available_at__lte": at})
+
+
+def customers_await_morning(now: datetime) -> bool:
+    """Whether a customer's plant waits for the morning's own forecast, also between two tries:
+    its mail goes before every newer forecast. One in trouble holds back the others' newer weather
+    no longer than the morning's protection; from then on its tries only go first in the queue."""
+    return (
+        in_morning_protection(now)
+        and Plant.objects.filter(
+            issuable_plant(),
+            morning_phase("methodslotjob__"),
+            methodslotjob__slot_at=morning_of(now),
+            methodslotjob__status__in=(SlotStatus.PENDING, SlotStatus.RETRY, SlotStatus.RUNNING),
+            region__tenant__is_internal=False,
+        ).exists()
+    )
 
 
 def method_work_due(now: datetime, lookahead: datetime) -> bool:
