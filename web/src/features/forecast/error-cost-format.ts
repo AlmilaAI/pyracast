@@ -3,7 +3,6 @@ import type { components } from "@/lib/schema";
 export type ErrorCostData = components["schemas"]["ErrorCostOutput"];
 export type ErrorCostDay = components["schemas"]["DayErrorCostOutput"];
 export type ErrorCostHour = components["schemas"]["HourErrorCostOutput"];
-export type ErrorCostPair = components["schemas"]["ErrorCostPairOutput"];
 export type BillingSegment = components["schemas"]["BillingSegmentOutput"];
 export type MonthRateNote = components["schemas"]["MonthRateNoteOutput"];
 export type CostMetric = "imbalance" | "kupst";
@@ -106,8 +105,4 @@ export function formatDayWithYear(isoDate: string, locale: string): string {
 
 export function dayNumber(isoDate: string): number {
     return Number(isoDate.slice(8, 10));
-}
-
-export function metricValue(pair: ErrorCostPair, metric: CostMetric): string {
-    return metric === "imbalance" ? pair.imbalance_tl : pair.kupst_tl;
 }

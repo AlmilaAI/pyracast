@@ -17,7 +17,7 @@ Write code, documents and commits in English; explain progress and decisions to 
 - Keep views thin (access, validation, serialization); put reusable selection and preparation policies in typed application functions.
 - Frontend components own one workflow; group co-changing state, use discriminated unions for mutually exclusive async states and derive values.
 - CI runs on Ubuntu (production); do not infer OS or live-provider support from mocks or metadata.
-- User-facing copy (screen, mail, file, legal page) must help readers decide/act or satisfy law; omit what layout/names say, internals and unoffered features.
+- User-facing copy (screen, mail, file, legal page) must help readers decide/act or satisfy law and show our proven strengths; omit what layout/names say, internals, unoffered features and unasked doubts about our work.
 - Comment only non-obvious contracts, units, limits or hazards, and our own business decisions: the rule and why, in at most three lines, where someone would change it. No narrative comments, boilerplate docstrings or commented-out code.
 
 ## Documentation

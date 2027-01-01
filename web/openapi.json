@@ -12274,7 +12274,7 @@
                     "compared_plan": {
                         "allOf": [
                             {
-                                "$ref": "#/components/schemas/ErrorCostPairOutput"
+                                "$ref": "#/components/schemas/ErrorCostPlanOutput"
                             }
                         ],
                         "nullable": true
@@ -12298,7 +12298,7 @@
                     "no_forecast_plan": {
                         "allOf": [
                             {
-                                "$ref": "#/components/schemas/ErrorCostPairOutput"
+                                "$ref": "#/components/schemas/ErrorCostPlanOutput"
                             }
                         ],
                         "nullable": true
@@ -12825,6 +12825,9 @@
                     "rates_missing_all": {
                         "type": "boolean"
                     },
+                    "kupst_plan": {
+                        "$ref": "#/components/schemas/KupstPlanEnum"
+                    },
                     "plan_mode": {
                         "$ref": "#/components/schemas/PlanModeEnum"
                     },
@@ -12843,7 +12846,7 @@
                     "compared_plan": {
                         "allOf": [
                             {
-                                "$ref": "#/components/schemas/ErrorCostPairOutput"
+                                "$ref": "#/components/schemas/ErrorCostPlanOutput"
                             }
                         ],
                         "nullable": true
@@ -12873,7 +12876,7 @@
                     "no_forecast_plan": {
                         "allOf": [
                             {
-                                "$ref": "#/components/schemas/ErrorCostPairOutput"
+                                "$ref": "#/components/schemas/ErrorCostPlanOutput"
                             }
                         ],
                         "nullable": true
@@ -12986,13 +12989,44 @@
                 "type": "object",
                 "properties": {
                     "imbalance_tl": {
-                        "type": "string"
+                        "type": "string",
+                        "nullable": true
                     },
                     "kupst_tl": {
-                        "type": "string"
+                        "type": "string",
+                        "nullable": true
                     }
                 },
                 "required": ["imbalance_tl", "kupst_tl"]
+            },
+            "ErrorCostPlanOutput": {
+                "type": "object",
+                "properties": {
+                    "imbalance_tl": {
+                        "type": "string",
+                        "nullable": true
+                    },
+                    "kupst_tl": {
+                        "type": "string",
+                        "nullable": true
+                    },
+                    "imbalance_hours": {
+                        "type": "integer"
+                    },
+                    "kupst_hours": {
+                        "type": "integer"
+                    },
+                    "kupst_lower_bound": {
+                        "type": "boolean"
+                    }
+                },
+                "required": [
+                    "imbalance_hours",
+                    "imbalance_tl",
+                    "kupst_hours",
+                    "kupst_lower_bound",
+                    "kupst_tl"
+                ]
             },
             "FaultSurchargeSegmentOutput": {
                 "type": "object",
@@ -13989,6 +14023,11 @@
             "HourErrorCostOutput": {
                 "type": "object",
                 "properties": {
+                    "final_plan_mwh": {
+                        "type": "number",
+                        "format": "double",
+                        "nullable": true
+                    },
                     "start": {
                         "type": "string",
                         "format": "date-time"
@@ -15350,6 +15389,11 @@
                     "seller",
                     "site_equipment"
                 ]
+            },
+            "KupstPlanEnum": {
+                "enum": ["first", "last"],
+                "type": "string",
+                "description": "* `first` - first\n* `last` - last"
             },
             "LanguageEnum": {
                 "enum": ["en", "tr"],

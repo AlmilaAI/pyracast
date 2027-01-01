@@ -1916,13 +1916,17 @@ def test_january_delivery_revisions_reach_the_cost_screen_and_numeric_sheet(
         assert (rows[hour]["ptf"], rows[hour]["smf"]) == ("7500.00", "6000.00")
     response = read.client.get(read.path("error-cost/export"), month)
     assert response.status_code == 200
-    sheet = load_workbook(BytesIO(response.content), data_only=True).worksheets[1]
-    exported = [r for r in sheet.iter_rows(min_row=2, values_only=True) if r[9:11] == (7500, 6000)]
-    assert len(exported) == 2
-    assert (exported[0][4], exported[0][-1]) == (None, "Not final")
-    assert exported[0][12:14] == (611.25, 75)
-    assert exported[1][-1] is None
-    assert exported[1][12] == 1860
+    sheet = load_workbook(BytesIO(response.content), data_only=True)["Hours"]
+    values_by_hour = sheet.values
+    headings = next(values_by_hour)
+    records = (dict(zip(headings, row, strict=True)) for row in values_by_hour)
+    noon, afternoon = [
+        row for row in records if (row["PTF (TL/MWh)"], row["SMF (TL/MWh)"]) == (7500, 6000)
+    ]
+    assert (noon["Reason"], noon["Imbalance"]) == (None, "Not final")
+    assert (noon["KGÜP imbalance (TL)"], noon["KGÜP KÜPST (TL)"]) == (611.25, 75)
+    assert afternoon["Imbalance"] is None
+    assert afternoon["KGÜP imbalance (TL)"] == 1860
     other = Client()
     other.force_login(make_system(label="another").member)
     for route in ("error-cost", "error-cost/export"):

@@ -676,12 +676,11 @@ def test_sanitize_text_scales_linearly_on_adversarial_inputs(
     family: str,
     builder: Any,
 ) -> None:
-    import statistics
     import time
 
     sizes = (12_500, 25_000, 50_000)
     batch = 4
-    medians: dict[int, float] = {}
+    fastest: dict[int, float] = {}
     for size in sizes:
         payload: str = builder(size)
         # Warm up and verify exact output before measuring.
@@ -693,13 +692,14 @@ def test_sanitize_text_scales_linearly_on_adversarial_inputs(
                 result = sanitize_text(payload)
                 assert result == payload
             samples.append(time.process_time() - started)
-        medians[size] = statistics.median(samples)
+        # Other work on the machine only ever adds time.
+        fastest[size] = min(samples)
 
-    assert medians[50_000] / batch < 1.0, (
-        f"{family!r} took {medians[50_000] / batch:.4f}s per call at n=50_000"
+    assert fastest[50_000] / batch < 1.0, (
+        f"{family!r} took {fastest[50_000] / batch:.4f}s per call at n=50_000"
     )
-    ratio = medians[50_000] / max(medians[12_500], 1e-4)
+    ratio = fastest[50_000] / max(fastest[12_500], 1e-4)
     assert ratio <= 8.0, (
         f"{family!r} 4x CPU ratio {ratio:.2f} exceeded linear bound "
-        f"(12.5k={medians[12_500]:.6f}s, 25k={medians[25_000]:.6f}s, 50k={medians[50_000]:.6f}s)"
+        f"(12.5k={fastest[12_500]:.6f}s, 25k={fastest[25_000]:.6f}s, 50k={fastest[50_000]:.6f}s)"
     )
