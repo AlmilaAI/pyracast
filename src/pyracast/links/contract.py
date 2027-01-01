@@ -76,23 +76,44 @@ class Reader(Protocol):
     history_step: int
     history_days: int
 
-    def allowance(self, endpoint: str, stations: int, counts: dict[str, int]) -> int: ...
-    def login(self, username: str, secret: str) -> Login: ...
-    def plants(self, page: int) -> tuple[list[Site], int]: ...
-    def inventory(self, codes: list[str]) -> list[Instrument]: ...
-    def live(self, kind: str, addresses: list[str]) -> list[Sample]: ...
+    def allowance(self, endpoint: str, stations: int, counts: dict[str, int]) -> int:
+        """Calls allowed per five minutes for live readings or per day otherwise."""
+
+    def login(self, username: str, secret: str) -> Login:
+        """Session token, lifetime in seconds and any replacement credential."""
+
+    def plants(self, page: int) -> tuple[list[Site], int]:
+        """One page of stations with capacity in kWp and the total page count."""
+
+    def inventory(self, codes: list[str]) -> list[Instrument]:
+        """Station devices with maker addresses and rated power in kW."""
+
+    def live(self, kind: str, addresses: list[str]) -> list[Sample]:
+        """Instantaneous readings in the declared units, with time omitted if unstated."""
+
     def history(
         self, kind: str, addresses: list[str], start: datetime, end: datetime
-    ) -> list[Sample]: ...
-    def hourly(self, codes: list[str], start: datetime) -> list[Total]: ...
-    def daily(self, codes: list[str], start: datetime) -> list[Total]: ...
+    ) -> list[Sample]:
+        """Timestamped samples in declared units from start inclusive to end exclusive."""
+
+    def hourly(self, codes: list[str], start: datetime) -> list[Total]:
+        """Station energy in kWh by hour start for one local day."""
+
+    def daily(self, codes: list[str], start: datetime) -> list[Total]:
+        """Station energy in kWh by day start for one local month."""
 
 
 def reader(
-    maker: str, host: str, token: str, client: httpx.Client, guard: Callable[[], None]
+    maker: str,
+    host: str,
+    token: str,
+    client: httpx.Client,
+    guard: Callable[[], None],
+    *,
+    allow_loopback: bool = False,
 ) -> Reader:
     if not re.fullmatch("[a-z][a-z0-9_]*", maker):
         raise ValueError
     module = import_module(f"pyracast.links.makers.{maker}")
-    adapter: Reader = module.Adapter(host, token, client, guard)
+    adapter: Reader = module.Adapter(host, token, client, guard, allow_loopback=allow_loopback)
     return adapter

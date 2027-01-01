@@ -1,3 +1,4 @@
+from contextlib import suppress
 from datetime import UTC, datetime, timedelta
 from functools import partial
 from uuid import UUID
@@ -20,27 +21,19 @@ from pyracast.background.deadlines import (
     PUBLISH_BATCH,
 )
 from pyracast.encryption import secret_cipher
+from pyracast.links.accounts import active_grants
 from pyracast.links.contract import Reader, RefusalError, reader
 from pyracast.links.models import Device, SourceAccount, SourceGrant, State
 from pyracast.links.schedule import DAY, ZONE, Task, budget, plan, route
 from pyracast.links.storage import Answer, store
 from pyracast.outbound import TIMEOUT
-from pyracast.plants.models import active_plant
-from pyracast.regions.models import approved_at_current_revision
 
 ACTOR = "collect_plant_links"
 BLOCK = {"login_refused", "unknown_account", "blocked", "expired_account", "owner_disabled"}
 
 
 def _grants(pk: int) -> QuerySet[SourceGrant]:
-    return SourceGrant.objects.filter(
-        active_plant("plant__"),
-        approved_at_current_revision("plant__region__"),
-        account_id=pk,
-        revoked_at=None,
-        refusal__in=("", "pending"),
-        plant__region__tenant__deleted_at=None,
-    )
+    return active_grants().filter(account_id=pk, refusal__in=("", "pending"))
 
 
 def _due(now: datetime) -> Q:
@@ -318,7 +311,12 @@ def _turn(pk: int, token: UUID, client: httpx.Client, deadline: datetime) -> boo
         auth = secret_cipher(b"link-session").decrypt(bytes(account.session)).decode()
     task: Task
     adapter = reader(
-        account.maker, account.host, auth, client, lambda: _guard(pk, token, task, deadline, limit)
+        account.maker,
+        account.host,
+        auth,
+        client,
+        lambda: _guard(pk, token, task, deadline, limit),
+        allow_loopback=settings.DEBUG,
     )
     limit = 0
     if account.candidate:
@@ -361,12 +359,13 @@ def collect(pk: int, *, transport: httpx.BaseTransport | None = None) -> None:
     token = claim_unless_contended(ACTOR, pk, partial(_claim, pk))
     if not token:
         return
-    try:
-        with httpx.Client(timeout=TIMEOUT, transport=transport, trust_env=False) as client:
-            while _turn(pk, token, client, deadline):
-                pass
-    except FencedError:
-        pass
+    # A lost grant, lease or request window ends this turn. Only the owner can release it.
+    with (
+        suppress(FencedError),
+        httpx.Client(timeout=TIMEOUT, transport=transport, trust_env=False) as client,
+    ):
+        while _turn(pk, token, client, deadline):
+            continue
     with transaction.atomic():
         account = SourceAccount.objects.select_for_update().get(pk=pk)
         if lease.owns(account, token, State.RUNNING, timezone.now()):

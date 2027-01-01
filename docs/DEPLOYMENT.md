@@ -63,7 +63,7 @@ The VM reads pinned secret versions, never `latest`. Store an off-backup copy of
 - Manual app stop order: `dispatcher`, `worker`, `background`, `links`, `notifications`, `web`, `api` (leave `postgres`, `rabbitmq`, `gateway`, `maintenance` up).
 - Redeploy `main`: **Actions → Release → Run workflow → main** (run CI on `main` first if images expired). On exit 3, follow [failed maintenance](#a-release-that-fails-during-maintenance).
 - Never run `migrate --fake` or automatic reverse migrations; never delete or prune a data volume (`postgres` and `rabbitmq` use persistent disk directories).
-- Rollback is a reviewed revert on `main` matching the current schema. Never revert [stopped plant delivery](flows/forecast-email.md#settings) (older code mails again). Manually stop/remove containers dropped from Compose.
+- Rollback is a reviewed revert on `main` matching the current schema. Never revert [stopped plant delivery](flows/forecast-email.md#settings) (older code mails again). Before reverting to a release without `links`, drain and remove its container manually, as for any service dropped from Compose.
 - Account erasure is irreversible: `pyracast erase_account --account ID` (dry run) -> `systemctl start pyracast-backup.service` (verify upload) -> rerun with `--execute`.
 - Never mount a Debian PostgreSQL data dir into PostgreSQL 19.0 on Alpine (dump/restore instead). Installer refuses a new PostgreSQL major: plan and rehearse migration first.
 - Authenticated Origin Pulls: verify `curl https://DOMAIN/health/live/` returns `ok` via Cloudflare, enable zone-level origin-pull cert in Cloudflare, set `origin_pull_ca` PEM in Terraform, apply, rerun startup script and release (set `""` to revert).

@@ -120,7 +120,9 @@ def test_local_command_serves_loopback(monkeypatch: pytest.MonkeyPatch) -> None:
         thread.start()
         try:
             with override_settings(DEBUG=True), httpx.Client(trust_env=False) as client:
-                api = Adapter("127.0.0.1:8765", "", client, lambda: None)
+                api = reader(
+                    "fusionsolar", "127.0.0.1:8765", "", client, lambda: None, allow_loopback=True
+                )
                 api.login("reader", "simulation")
                 assert api.plants(2)[0][0].code == "NE=3"
                 with pytest.raises(RefusalError, match="busy"):
@@ -186,8 +188,7 @@ def test_unknown_fields_and_ambiguous_yield() -> None:
         with pytest.raises(RefusalError, match="schema"):
             api.hourly(["NE=1"], NOON)
         data[0]["dataItemMap"] = {}
-        with pytest.raises(RefusalError, match="clock"):
-            api.hourly(["NE=1"], NOON)
+        assert api.hourly(["NE=1"], NOON) == []
         data = [{"id": True}]
         with pytest.raises(RefusalError, match="schema"):
             api.inventory(["NE=1"])
@@ -271,3 +272,37 @@ def test_empty_rows_and_unrelated_fields_do_not_survive_intake() -> None:
         assert "unused" not in api.inventory(["NE=1"])[0].raw
         assert "unused" not in api.live("1", ["-1"])[0].raw
         assert api.hourly(["NE=1"], NOON)[0].raw["dataItemMap"] == {"inverter_power": "23"}
+
+
+def test_bad_times_leave_other_rows_intact() -> None:
+    good = {
+        "devId": 1,
+        "stationCode": "NE=1",
+        "collectTime": NOON.timestamp() * 1000,
+        "raiseTime": NOON.timestamp() * 1000,
+        "alarmId": 4,
+        "status": 1,
+        "dataItemMap": {"active_power": 8},
+    }
+    data = [good | {"collectTime": 0, "raiseTime": "bad"}, good]
+    with httpx.Client(
+        transport=httpx.MockTransport(
+            lambda _: httpx.Response(200, json={"success": True, "failCode": 0, "data": data})
+        )
+    ) as client:
+        api = Adapter(HOST, "", client, lambda: None)
+        assert len(api.live("1", ["1"])) == 1
+        assert len(api.history("1", ["1"], NOON, NOON + timedelta(hours=1))) == 1
+        assert len(api.hourly(["NE=1"], NOON)) == 1
+        assert len(api.alarms(["NE=1"], NOON, NOON + timedelta(hours=1))) == 1
+
+
+def test_production_cannot_open_a_simulator_even_from_a_saved_account() -> None:
+    with override_settings(DEBUG=False), httpx.Client() as client:
+        for host in (
+            "127.0.0.1:8765",
+            "elseeu5.fusionsolar.huawei.com",
+            "eu5.fusionsolar.huawei.com@127.0.0.1:8765",
+        ):
+            with pytest.raises(ValueError, match=r"^$"):
+                reader("fusionsolar", host, "", client, lambda: None)

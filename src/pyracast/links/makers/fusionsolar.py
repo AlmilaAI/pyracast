@@ -12,19 +12,15 @@ import httpx
 from pyracast.links.contract import Instrument, Login, RefusalError, Row, Sample, Site, Total
 from pyracast.outbound import UnboundedResponseError, read_bounded
 
-HOSTS = {"openapi.monitor.energyorb.com"} | {
+EU_HOSTS = {
     f"{prefix}.fusionsolar.huawei.com"
-    for prefix in (
-        "eu5",
-        "sg5",
-        "la5",
-        "au7",
-        "jp5",
-        "cn",
-        "region01eu5",
-        *(f"uni00{i}eu5" for i in range(1, 6)),
-    )
+    for prefix in ("eu5", "region01eu5", *(f"uni00{i}eu5" for i in range(1, 6)))
 }
+HOSTS = (
+    EU_HOSTS
+    | {"openapi.monitor.energyorb.com"}
+    | {f"{prefix}.fusionsolar.huawei.com" for prefix in ("sg5", "la5", "au7", "jp5", "cn")}
+)
 REFUSALS: dict[float, str] = {
     305: "expired",
     306: "expired",
@@ -100,10 +96,10 @@ def keep(row: Row, *names: str) -> Row:
     return {key: row[key] for key in names if key in row}
 
 
-def stamp(value: Any) -> datetime:
+def stamp(value: Any) -> datetime | None:
     ms = number(value)
     if ms is None or not 1e12 <= ms < 4e12:
-        raise RefusalError("clock")
+        return None
     return datetime.fromtimestamp(ms / 1000, UTC)
 
 
@@ -143,7 +139,7 @@ def items(row: Row) -> Row:
     return data
 
 
-def sample(row: Row, kind: str) -> Sample:
+def sample(row: Row, kind: str, *, live: bool) -> Sample | None:
     data = items(row)
     keys = {"connected": "run_state"}
     match POINTS.get(kind):
@@ -164,7 +160,9 @@ def sample(row: Row, kind: str) -> Sample:
             )
         case "weather":
             keys.update(poa="radiant_line", ghi="horiz_radiant_line", temperature="temperature")
-    at = stamp(row["collectTime"]) if row.get("collectTime") is not None else None
+    at = stamp(row.get("collectTime"))
+    if at is None and (not live or row.get("collectTime") is not None):
+        return None
     return Sample(
         row.get("stationCode"),
         identifier(row.get("devId")),
@@ -185,12 +183,15 @@ def energy(data: Row, *names: str) -> Decimal | None:
     return quantities.pop() if len(quantities) == 1 else None
 
 
-def total(row: Row) -> Total:
+def total(row: Row) -> Total | None:
     data = items(row)
+    at = stamp(row.get("collectTime"))
+    if at is None:
+        return None
     gross = ("inverter_power", "PVYield", "inverterYield")
     return Total(
         identifier(row.get("stationCode")),
-        stamp(row.get("collectTime")),
+        at,
         energy(data, *gross),
         energy(data, "ongrid_power"),
         keep(row, "stationCode", "collectTime")
@@ -230,17 +231,21 @@ class Adapter:
         return 24 + math.ceil(stations / self.site_limit)
 
     def __init__(
-        self, host: str, token: str, client: httpx.Client, guard: Callable[[], None]
+        self,
+        host: str,
+        token: str,
+        client: httpx.Client,
+        guard: Callable[[], None],
+        *,
+        allow_loopback: bool = False,
     ) -> None:
-        self.account_host = (
-            "eu5.fusionsolar.huawei.com" if host.endswith("eu5.fusionsolar.huawei.com") else host
-        )
-        if host in HOSTS:
-            self.base = "https://" + host
-        elif host == "127.0.0.1:8765":
-            self.base = "http://" + host
+        if allow_loopback and host == "127.0.0.1:8765":
+            self.base = httpx.URL(scheme="http", host="127.0.0.1", port=8765)
+        elif host in HOSTS:
+            self.base = httpx.URL(scheme="https", host=host)
         else:
             raise ValueError
+        self.account_host = "eu5.fusionsolar.huawei.com" if self.base.host in EU_HOSTS else host
         self.token = token
         self.client = client
         self.guard = guard
@@ -308,7 +313,11 @@ class Adapter:
         data = rows(self._post("getDevRealKpi", body))
         if not data:
             data = rows(self._post("getDevRealKpi", body | {"devTypeId": kind}))
-        return [sample(row, kind) for row in data if row.get("dataItemMap", {}) is not None]
+        return [
+            point
+            for row in data
+            if row.get("dataItemMap", {}) is not None and (point := sample(row, kind, live=True))
+        ]
 
     def history(
         self, kind: str, addresses: list[str], start: datetime, end: datetime
@@ -327,13 +336,21 @@ class Adapter:
                 "endTime": round(end.timestamp() * 1000),
             },
         )
-        return [sample(row, kind) for row in rows(data) if row.get("dataItemMap", {}) is not None]
+        return [
+            point
+            for row in rows(data)
+            if row.get("dataItemMap", {}) is not None and (point := sample(row, kind, live=False))
+        ]
 
     def _totals(self, op: str, codes: list[str], start: datetime) -> list[Total]:
         data = self._post(
             op, {"stationCodes": ",".join(codes), "collectTime": round(start.timestamp() * 1000)}
         )
-        return [total(row) for row in rows(data) if row.get("dataItemMap", {}) is not None]
+        return [
+            value
+            for row in rows(data)
+            if row.get("dataItemMap", {}) is not None and (value := total(row))
+        ]
 
     def hourly(self, codes: list[str], start: datetime) -> list[Total]:
         return self._totals("getKpiStationHour", codes, start)
@@ -373,11 +390,12 @@ class Adapter:
         return [
             (
                 identifier(row.get("stationCode")),
-                stamp(row.get("raiseTime")),
+                at,
                 identifier(row.get("alarmId")),
                 identifier(row.get("status")),
             )
             for row in data
+            if (at := stamp(row.get("raiseTime")))
         ]
 
     def logout(self) -> None:

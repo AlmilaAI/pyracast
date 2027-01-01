@@ -1001,3 +1001,109 @@ def test_a_successful_envelope_without_measurements_does_not_end_silence(
     monkeypatch.setattr(sim, "_data", empty)
     tick(monkeypatch, account, sim, NOON)
     assert account.last_success is None
+
+
+def test_cap_recovers_one_call_each_clean_day(
+    monkeypatch: pytest.MonkeyPatch, account: SourceAccount
+) -> None:
+    from pyracast.links.schedule import budget
+
+    sim = Simulator()
+    tick(monkeypatch, account, sim, NOON)
+    sim.refuse["getKpiStationHour"] = 20618
+    tick(monkeypatch, account, sim, NOON + timedelta(minutes=2))
+    state = account.pace["hourly"]
+    assert state["cap"] == 1
+    for day, expected in enumerate([1, 1, 2, 3, 4, 4]):
+        now = NOON + timedelta(days=day)
+        state = budget(state, now, "hourly", 4)
+        assert state["limit"] == expected
+        assert budget(state, now, "hourly", 4)["limit"] == expected
+        if day:
+            state.update(used=expected, reason="")
+
+
+def test_inverter_needs_two_missing_dates_before_retirement(
+    monkeypatch: pytest.MonkeyPatch, account: SourceAccount
+) -> None:
+    from pyracast.links import simulator
+
+    sim = Simulator()
+    tick(monkeypatch, account, sim, NOON)
+    inverter = Device.objects.get(external_id="-12")
+    fleet = simulator.INVENTORY
+    reduced = [row for row in fleet if row["id"] != -12]
+    monkeypatch.setattr(simulator, "INVENTORY", reduced)
+    first = NOON + timedelta(days=1)
+    tick(monkeypatch, account, sim, first)
+    inverter.refresh_from_db()
+    assert inverter.retired_at is None
+    SourceGrant.objects.update(progress={})
+    tick(monkeypatch, account, sim, first + timedelta(hours=2))
+    inverter.refresh_from_db()
+    assert inverter.retired_at is None
+    hour = LinkedHour.objects.get(
+        grant=inverter.grant, start=first.replace(minute=0), basis="inverter"
+    )
+    assert hour.expected == 2
+    assert hour.mwh is None
+    monkeypatch.setattr(simulator, "INVENTORY", fleet)
+    tick(monkeypatch, account, sim, first + timedelta(days=1))
+    monkeypatch.setattr(simulator, "INVENTORY", reduced)
+    tick(monkeypatch, account, sim, first + timedelta(days=2))
+    inverter.refresh_from_db()
+    assert inverter.retired_at is None
+    tick(monkeypatch, account, sim, first + timedelta(days=3))
+    inverter.refresh_from_db()
+    assert inverter.retired_at == first + timedelta(days=3)
+
+
+def test_history_permission_keeps_station_repair_and_live(
+    monkeypatch: pytest.MonkeyPatch, account: SourceAccount
+) -> None:
+    sim = Simulator(refuse={"getDevHistoryKpi": 401, "getDevFiveMinutes": 401})
+    start = NOON.replace(hour=22, minute=30)
+    tick(monkeypatch, account, sim, start)
+    assert account.pace["history"]["reason"] == "permission"
+    assert SourceGrant.objects.get(external_id="NE=1").progress["gaps"]["1"]
+    assert LinkedHour.objects.filter(basis="export", mwh__isnull=False).exists()
+    tick(monkeypatch, account, sim, NOON + timedelta(days=1))
+    assert DeviceDay.objects.filter(step=15).exists()
+
+
+@override_settings(PYRACAST_PLANT_LINKS=True)
+def test_trashed_sites_do_not_raise_link_faults(account: SourceAccount) -> None:
+    from pyracast.orchestration.delivery_health import link_issues
+
+    later = NOON + timedelta(days=2)
+    for grant in SourceGrant.objects.all():
+        assert link_issues(later) == (account.pk,)
+        assert grant.granted_by
+        region = grant.plant.region
+        trash_region(Member(grant.granted_by.user), region.tenant_id, region.pk)
+    assert not link_issues(later)
+
+
+def test_night_repair_reserves_yesterday_for_101_stations(account: SourceAccount) -> None:
+    from pyracast.links.schedule import plan
+
+    grant = SourceGrant.objects.select_related("plant__region").get(external_id="NE=1")
+    grants = [
+        SourceGrant(pk=i + 1, plant=grant.plant, progress={"inventory": "2026-06-15"})
+        for i in range(101)
+    ]
+    night = NOON.replace(hour=22, minute=30)
+    with httpx.Client() as client:
+        adapter = reader(account.maker, account.host, "", client, lambda: None)
+        seen = set()
+        for used in range(2):
+            task = plan(account, grants, [], night, adapter)
+            assert task
+            assert task.endpoint == "gaps"
+            assert task.start.date() == NOON.date()
+            for g in task.grants:
+                g.progress["gaps"] = {"1": task.label}
+                seen.add(g.pk)
+            account.pace["hourly"]["used"] = used + 1
+        assert len(seen) == 101
+        assert not plan(account, grants, [], night, adapter)

@@ -15,7 +15,7 @@ class Handler(BaseHTTPRequestHandler):
         response = self.simulator(
             httpx.Request(
                 "POST",
-                "http://localhost" + self.path,
+                httpx.URL(path=self.path),
                 headers={"xsrf-token": self.headers.get("xsrf-token", "")},
                 content=self.rfile.read(
                     min(65536, max(0, int(self.headers.get("content-length", "0"))))
@@ -29,7 +29,7 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(response.content)
 
     def log_message(self, format: str, *args: Any) -> None:
-        pass
+        """Keep request details out of local logs."""
 
 
 class Command(BaseCommand):

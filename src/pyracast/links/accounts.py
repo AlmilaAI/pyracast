@@ -8,11 +8,21 @@ from django.utils import timezone
 from django.views.decorators.debug import sensitive_variables
 
 from pyracast.accounts.authorization import active_membership, lock_live_workspace
-from pyracast.accounts.models import WorkspaceRole
+from pyracast.accounts.models import WorkspaceRole, active_workspace
 from pyracast.encryption import secret_cipher
 from pyracast.links.contract import reader
 from pyracast.links.models import SourceAccount, SourceGrant, State
-from pyracast.plants.models import Plant
+from pyracast.plants.models import Plant, active_plant
+from pyracast.regions.models import approved_at_current_revision
+
+
+def active_grants() -> QuerySet[SourceGrant]:
+    return SourceGrant.objects.filter(
+        active_workspace("plant__region__tenant__"),
+        active_plant("plant__"),
+        approved_at_current_revision("plant__region__"),
+        revoked_at=None,
+    )
 
 
 @sensitive_variables()
@@ -22,12 +32,12 @@ def connect(
 ) -> SourceAccount:
     username = username.strip()
     host = host.strip().lower()
-    if not settings.DEBUG and host.startswith("127."):
-        raise ValueError
     if not secret or not username or len(username) > 128 or not grants:
         raise ValueError
     with httpx.Client(trust_env=False) as client:
-        host = reader(maker, host, "", client, lambda: None).account_host
+        host = reader(
+            maker, host, "", client, lambda: None, allow_loopback=settings.DEBUG
+        ).account_host
     encrypted = secret_cipher(b"link-secret").encrypt(secret.encode())
     account, _ = SourceAccount.objects.select_for_update().get_or_create(
         maker=maker, host=host, username=username, defaults={"secret": encrypted}
@@ -86,6 +96,7 @@ def revoke_grants(grants: QuerySet[SourceGrant]) -> None:
     active = grants.filter(revoked_at=None)
     accounts = list(
         SourceAccount.objects.select_for_update()
+        .only("pk")
         .filter(pk__in=active.values("account_id"))
         .order_by("pk")
     )

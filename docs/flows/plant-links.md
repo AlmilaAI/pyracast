@@ -9,7 +9,7 @@ Collect inverter output and state without changing forecasts, settlement, incide
 
 ## How it works
 
-Confirm [account permissions](../PLANTS.md#maker-accounts). Keep public sites disconnected. Require security officer clearance for plants of 100 MWe or more, black-start sites and sites with IP telecontrol to TEİAŞ. Run
+Confirm [account permissions](../PLANTS.md#maker-accounts). Keep plants owned by public bodies disconnected. Require security officer clearance for plants of 100 MWe or more, black-start sites and sites with IP telecontrol to TEİAŞ. Run
 `uv run --locked pyracast link_source fusionsolar HOST USER --grant CODE PLANT_ID ADMIN_ID`
 with one API code line on standard input. Repeat the grant option for each station, existing plant and workspace administrator's user ID. A replacement code must log in before taking over. Revoke by grant ID with `pyracast.links.accounts.revoke`. The last revocation clears credentials.
 

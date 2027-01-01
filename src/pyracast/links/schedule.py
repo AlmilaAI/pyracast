@@ -157,12 +157,17 @@ def _priority(task: Task) -> tuple[int, float, float]:
 
 
 def pending(
-    grants: list[SourceGrant], devices: list[Device], now: datetime, adapter: Reader
+    grants: list[SourceGrant],
+    devices: list[Device],
+    now: datetime,
+    adapter: Reader,
+    *,
+    wait_for_history: bool = True,
 ) -> Iterator[Task]:
     tasks = list(_devices(devices, {g.pk: g for g in grants}, now.astimezone(UTC), adapter))
     waiting = set()
     for task in tasks:
-        if task.end:
+        if task.end and wait_for_history:
             for grant in task.grants:
                 for offset in range(1, 8):
                     day = _midnight(grant, now) - offset * DAY
@@ -183,6 +188,8 @@ def budget(previous: Row, now: datetime, endpoint: str, limit: int) -> Row:
     day = now.astimezone(ZONE).date().isoformat()
     state = previous.copy()
     if state.get("day") != day:
+        if "cap" in state and state.get("used") and not state.get("reason"):
+            state["cap"] = min(limit, state["cap"] + 1)
         state.update(day=day, used=0)
     if endpoint == "live":
         recent = [at for at in state.get("recent", []) if at > now.timestamp() - 300]
@@ -207,6 +214,9 @@ def _fits(task: Task, state: Row, now: datetime, batches: int, adapter: Reader) 
     slots = len(adapter.current_hours)
     if task.endpoint == "hourly":
         return used < limit - ((slots - elapsed) * min(limit, slots * batches) // slots)
+    # Even a large fleet needs one pass over yesterday to confirm inverter participation.
+    if task.endpoint == "gaps" and used < min(batches, limit - 1):
+        return True
     if task.endpoint == "past" and state.get("past") == state["day"]:
         return False
     return limit - used > (slots - elapsed) * batches
@@ -223,7 +233,17 @@ def plan(
     batches = ceil(len(grants) / adapter.site_limit)
     for entry in account.pace.values():
         entry.pop("waiting", None)
-    for task in pending(grants, devices, now, adapter):
+    history = budget(
+        account.pace.get("history", {}),
+        now,
+        "history",
+        adapter.allowance("history", len(grants), counts),
+    )
+    wait = history["used"] < history["limit"] and not (
+        history.get("reason") in {"permission", "daily_cap"}
+        and history.get("until", 0) > now.timestamp()
+    )
+    for task in pending(grants, devices, now, adapter, wait_for_history=wait):
         endpoint = route(task)
         limit = adapter.allowance(endpoint, len(grants), counts)
         state = budget(account.pace.get(endpoint, {}), now, endpoint, limit)

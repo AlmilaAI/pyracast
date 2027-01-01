@@ -41,7 +41,7 @@ from pyracast.background.deadlines import DISPATCH_POLL_SECONDS, HEARTBEAT_LAG, 
 from pyracast.background.failures import log_failure
 from pyracast.background.lease import claimable
 from pyracast.epias import TIMEZONE
-from pyracast.links.models import SourceGrant
+from pyracast.links.accounts import active_grants
 from pyracast.mail.errors import SENDER_FAILURES
 from pyracast.market_rules.dollar_rates import DOLLAR_RATE_UNREAD, UNREAD_FOR
 from pyracast.metering import jobs as metering_jobs
@@ -1168,14 +1168,18 @@ def read_broker() -> BrokerState:
 def link_issues(now: datetime) -> tuple[int, ...]:
     if not settings.PYRACAST_PLANT_LINKS:
         return ()
-    grants = SourceGrant.objects.filter(revoked_at=None, account__due_at__isnull=False).values_list(
-        "account_id",
-        "account__status",
-        "account__last_success",
-        "account__pace",
-        "granted_at",
-        "refusal",
-        "account__refusal",
+    grants = (
+        active_grants()
+        .filter(account__due_at__isnull=False)
+        .values_list(
+            "account_id",
+            "account__status",
+            "account__last_success",
+            "account__pace",
+            "granted_at",
+            "refusal",
+            "account__refusal",
+        )
     )
     return tuple(
         sorted(

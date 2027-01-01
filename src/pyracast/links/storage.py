@@ -34,12 +34,15 @@ def _retain(task: Task, split: dict[int, list[Row]], now: datetime) -> None:
     )
 
 
-def _inventory(grant: SourceGrant, instruments: list[Instrument], now: datetime) -> None:
+def _inventory(
+    grant: SourceGrant, instruments: list[Instrument], now: datetime, seen_serials: set[str]
+) -> None:
     if len({item.address for item in instruments}) != len(instruments) or len(
         {item.serial for item in instruments}
     ) != len(instruments):
         raise RefusalError("schema")
     existing = {d.external_id: d for d in Device.objects.filter(grant=grant, retired_at=None)}
+    present_from = now if existing else None
     retained = []
     created = []
     for item in instruments:
@@ -49,7 +52,7 @@ def _inventory(grant: SourceGrant, instruments: list[Instrument], now: datetime)
             and previous.kind == item.kind
             and (item.serial in {previous.serial, item.address} or previous.serial == item.address)
         ):
-            device = previous
+            device = existing.pop(item.address)
             if item.serial != item.address:
                 device.serial = item.serial
             retained.append(device)
@@ -59,18 +62,32 @@ def _inventory(grant: SourceGrant, instruments: list[Instrument], now: datetime)
                 external_id=item.address,
                 serial=item.serial,
                 first_seen=now,
-                present_from=now if existing else None,
+                present_from=present_from,
                 replaces=previous,
                 kind=item.kind,
                 point=item.point,
             )
             created.append(device)
+        device.repair.pop("missing_since", None)
         device.last_seen = now
         device.model = item.model
         device.rated_kw = item.rated_kw
-    retired = {d.pk for d in existing.values()} - {d.pk for d in retained}
+    # A move or swap identifies the successor. An omission alone needs a second local date.
+    day = now.date().isoformat()
+    addresses = {item.address for item in instruments}
+    retired = []
+    for device in existing.values():
+        if (
+            device.external_id not in addresses
+            and device.point == "inverter"
+            and device.serial not in seen_serials
+            and device.repair.setdefault("missing_since", day) == day
+        ):
+            retained.append(device)
+        else:
+            retired.append(device.pk)
     Device.objects.filter(pk__in=retired).update(retired_at=now, fresh=False)
-    Device.objects.bulk_update(retained, ["serial", "last_seen", "model", "rated_kw"])
+    Device.objects.bulk_update(retained, ["serial", "last_seen", "model", "rated_kw", "repair"])
     Device.objects.bulk_create(created)
 
 
@@ -206,12 +223,13 @@ def _site_result(
         else:
             item = cast(Total, item)
             totals[item.code].append(item)
+    seen_serials = {item.serial for g in task.grants for item in instruments[g.external_id]}
     for grant in task.grants:
         if task.endpoint == "inventory":
             devices = instruments[grant.external_id]
             if not devices:
                 continue
-            _inventory(grant, devices, now)
+            _inventory(grant, devices, now.astimezone(task.start.tzinfo), seen_serials)
             split[grant.pk] = [d.raw for d in devices]
         else:
             periods = [
@@ -408,4 +426,5 @@ def purge_replies(cutoff: datetime, limit: int) -> int:
         .order_by("arrived_at")
         .values("pk")[:limit]
     )
-    return SourceReply.objects.filter(pk__in=expired).delete()[0]
+    replies = SourceReply.objects.filter(pk__in=expired)
+    return replies._raw_delete(replies.db)
