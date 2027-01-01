@@ -283,7 +283,7 @@ resource "google_logging_metric" "unhandled_errors" {
   filter = join(" AND ", [
     "resource.type=\"gce_instance\"",
     "logName=\"projects/${var.project_id}/logs/gcplogs-docker-driver\"",
-    "jsonPayload.container.name=~\"^/pyracast-(api|worker|background|notifications|dispatcher)-[0-9]+$\"",
+    "jsonPayload.container.name=~\"^/pyracast-(api|worker|background|links|notifications|dispatcher)-[0-9]+$\"",
     "jsonPayload.message=~\"^[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2},[0-9]{3} (ERROR|CRITICAL) (django[.]request ([{]\\\"message\\\": \\\")?Internal Server Error|dramatiq[.]|gunicorn[.]error ([{]\\\"message\\\": \\\")?Worker |pyracast[.]accounts[.]audit (security_line_failed |[{]\\\"event\\\": \\\"security_line_failed\\\")|pyracast[.]uncaught )\"",
   ])
 
@@ -488,7 +488,7 @@ locals {
   security_log_filter = join(" AND ", [
     "resource.type=\"gce_instance\"",
     "logName=\"projects/${var.project_id}/logs/gcplogs-docker-driver\"",
-    "jsonPayload.container.name=~\"^/pyracast-(api|worker|background|notifications|dispatcher|migrate)-([0-9]+|run-[0-9a-f]+)$\"",
+    "jsonPayload.container.name=~\"^/pyracast-(api|worker|background|links|notifications|dispatcher|migrate)-([0-9]+|run-[0-9a-f]+)$\"",
     "jsonPayload.message=~\"^[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2},[0-9]{3} [A-Z]+ pyracast[.]security \"",
   ])
 }

@@ -28,7 +28,7 @@ from urllib.parse import quote
 if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from deploy.backup import OMIT_PAST, ROW_COUNT, compose_command, upload_backup
+from deploy.backup import OMIT_PAST, OMIT_REPLIES, ROW_COUNT, compose_command, upload_backup
 from deploy.host import LOCAL_HTTPS_PORT, RELEASE_LOCK, open_lock
 from deploy.operations_log import access_token
 
@@ -36,7 +36,7 @@ from deploy.operations_log import access_token
 # behind the gateway, which keeps answering with the maintenance notice.
 STOP_ORDER = (
     ("660", ("dispatcher",)),
-    ("660", ("worker", "background", "notifications")),
+    ("660", ("worker", "background", "links", "notifications")),
     ("30", ("web",)),
     ("100", ("api",)),
 )
@@ -863,6 +863,7 @@ def dump_database(host: Host) -> tuple[str, Path]:
                 "--format=custom",
                 "--compress=zstd:3",
                 OMIT_PAST,
+                OMIT_REPLIES,
             ],
             stdout=stream,
             check=True,

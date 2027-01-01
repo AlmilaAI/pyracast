@@ -22,7 +22,7 @@ holds. Operator commands live in [DEPLOYMENT.md](../DEPLOYMENT.md#operations-and
 2. When the release lock is free, no release-blocked marker stands and `pyracast.service` is
    active, the watchdog starts stopped containers and restarts unhealthy app containers (capped
    per hour -> `cap_reached`; paused, Engine-restarting, `compose run` and running PostgreSQL
-   stay untouched; RabbitMQ restarts only on failed `ping`; thread-bound worker failures need
+   stay untouched; RabbitMQ restarts only on failed `ping`; busy threads in `worker`, `background`, `links` and `notifications` need
    a confirmation check). It never heals on a delivery-health result.
 3. Cloud Monitoring alerts on `deploy/operations_events.py` (including
    [fault mails](fault-mails.md) and `delivery_unreadable`), `unhandled_errors`

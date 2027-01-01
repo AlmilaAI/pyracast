@@ -80,6 +80,8 @@ services:
     # Inner names resolve, outer ones fail at once: a real download of an open weather source would
     # outlast the stop that smoke.sh allows.
     dns: [127.0.0.1]
+  links:
+    logging: *local-logs
   notifications:
     logging: *local-logs
   dispatcher:

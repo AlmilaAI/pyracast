@@ -25,6 +25,7 @@ from pyracast.background.failures import (
     run_steps,
 )
 from pyracast.incidents.stop_decisions import settle_unseen_stop_questions
+from pyracast.links.runtime import dispatch as dispatch_links
 from pyracast.log_context import scoped_context
 from pyracast.market_rules.dollar_rates import dispatch_dollar_rates
 from pyracast.market_rules.months import MonthRefresh
@@ -82,6 +83,7 @@ from pyracast.orchestration.kinds import (
     FORECAST_UPDATE,
     FORECAST_UPDATE_FORWARD,
     KEPT_PAST,
+    LINKS,
     MARKET_KINDS,
     METERING,
     METHOD_ISSUE,
@@ -342,6 +344,7 @@ def _background(
         ("kept_pasts", kept_pasts),
         ("work", partial(dispatch_background, _background_actors(actors), admission=admission)),
         ("weather_runs", weather_runs),
+        ("links", partial(dispatch_links, actors[LINKS.actor], now)),
         ("dollar_rates", partial(dispatch_dollar_rates, actors[DOLLAR_RATES.actor], now=now)),
     ):
         try:

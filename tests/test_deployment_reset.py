@@ -89,7 +89,7 @@ def test_prepare_blocks_drains_dumps_uploads_verifies_and_keeps_the_archive(
     stops = [call[call.index("stop") + 1 :] for call in commands.calls if "stop" in call]
     assert stops == [
         ["-t", "660", "dispatcher"],
-        ["-t", "660", "worker", "background", "notifications"],
+        ["-t", "660", "worker", "background", "links", "notifications"],
         ["-t", "30", "web"],
         ["-t", "100", "api"],
     ]
@@ -98,6 +98,9 @@ def test_prepare_blocks_drains_dumps_uploads_verifies_and_keeps_the_archive(
     assert (
         "--exclude-table-data=public.method_forecasts_keptpast"
         in commands.calls[commands.index("pg_dump")]
+    )
+    assert (
+        "--exclude-table-data=public.links_sourcereply" in commands.calls[commands.index("pg_dump")]
     )
     listed = commands.calls[commands.index(" ps --services")]
     assert listed[-6:] == ["--status", "running", "--status", "restarting", "--status", "paused"]
@@ -942,10 +945,15 @@ def test_command_line_reports_refusals_failures_and_the_next_step(
 
 
 CLEANUP_HEADER = "Writing the maintenance marker back and stopping the application again"
-ORDERED_STOPS = [["dispatcher"], ["worker", "background", "notifications"], ["web"], ["api"]]
+ORDERED_STOPS = [
+    ["dispatcher"],
+    ["worker", "background", "links", "notifications"],
+    ["web"],
+    ["api"],
+]
 STOP_POINTS = {
     "dispatcher stop": "dispatcher",
-    "consumer stop": "worker, background, notifications",
+    "consumer stop": "worker, background, links, notifications",
     "web stop": "web",
     "api stop": "api",
 }
