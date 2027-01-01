@@ -7,7 +7,7 @@ export const dynamic = "force-dynamic";
 
 export function generateMetadata() {
     if (!kgupAccuracyFile) notFound();
-    return kgupAccuracyMetadata("tr");
+    return kgupAccuracyMetadata("tr", kgupAccuracyFile);
 }
 
 export default function Page() {

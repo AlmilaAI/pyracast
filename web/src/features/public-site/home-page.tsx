@@ -4,6 +4,8 @@ import { clippingLabPath } from "@/lib/clipping-lab-metadata";
 import { tryRequestBundle } from "@/lib/content/request";
 import { kupstPath } from "@/lib/content/paths";
 import { eu15Path } from "@/lib/eu15-metadata";
+import { kgupAccuracyFile } from "@/lib/kgup-accuracy-file";
+import { kgupAccuracyPath } from "@/lib/kgup-accuracy-metadata";
 import { forecastFilePath } from "@/lib/forecast-file-metadata";
 import { methodologyPath } from "@/lib/methodology-metadata";
 import { proofRequestPath } from "@/lib/proof-request-metadata";
@@ -14,6 +16,8 @@ import { plantFinderCopy } from "./plant-finder-copy";
 import { operatorDetails } from "./legal-copy";
 import { SiteShell } from "./site-shell";
 import { ComparisonExample } from "./comparison-example";
+import { accuracyFrom, dayRange } from "./kgup-accuracy";
+import { kgupAccuracyCopy } from "./kgup-accuracy-copy";
 import { HomeStory } from "./home-story/home-story";
 import { MarketDay } from "./market-day";
 import { Opening } from "./opening";
@@ -576,6 +580,25 @@ async function DecisionStrip({ language }: { language: PublicLanguage }) {
     );
 }
 
+function AccuracyInBrief({ language }: { language: PublicLanguage }) {
+    if (!kgupAccuracyFile) return null;
+    const copy = kgupAccuracyCopy(language);
+    const { modelCloser, plantsCompared, firstDay, lastDay } =
+        accuracyFrom(kgupAccuracyFile);
+    return (
+        <div className={styles.record}>
+            <p>
+                <strong>{`${modelCloser}/${plantsCompared}`}</strong>{" "}
+                {copy.inBrief}
+            </p>
+            <a href={kgupAccuracyPath(language)}>
+                {copy.results(dayRange(language, firstDay, lastDay))}{" "}
+                <span aria-hidden="true">→</span>
+            </a>
+        </div>
+    );
+}
+
 export async function HomePage({ language }: { language: PublicLanguage }) {
     const copy = homeCopy[language];
     const tr = language === "tr";
@@ -637,7 +660,7 @@ export async function HomePage({ language }: { language: PublicLanguage }) {
                     <section id="comparison" className={styles.proof}>
                         <div className={styles.pHead}>
                             <h2>{copy.comparison}</h2>
-                            <p>{copy.basis}</p>
+                            <AccuracyInBrief language={language} />
                         </div>
                         <ComparisonExample tr={tr} />
                         <p className={styles.proofRequest}>

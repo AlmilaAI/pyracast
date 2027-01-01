@@ -55,6 +55,12 @@
     margin: 0;
 }
 
+.result dd a {
+    color: var(--article-link);
+    text-decoration: underline;
+    text-underline-offset: 3px;
+}
+
 .page table {
     min-width: 0;
     font-size: inherit;

@@ -6,6 +6,7 @@ import { SettleWash, useSettleWash } from "./settle-wash";
 
 export type ScenarioView = Readonly<{
     tab: string;
+    opensAt: number;
     chart: ReactNode;
     caption: ReactNode;
     hours: readonly {
@@ -26,7 +27,6 @@ export function ComparisonClient({
     xAxis,
     sliderLabel,
     hint,
-    initialIndex,
     scenarios,
 }: {
     className?: string;
@@ -37,12 +37,13 @@ export function ComparisonClient({
     xAxis: ReactNode;
     sliderLabel: string;
     hint: string;
-    initialIndex: number;
     scenarios: readonly ScenarioView[];
 }) {
     const [scenario, select] = useState(1);
-    const [hour, setHour] = useState<number>(initialIndex);
+    const [chosen, setHour] = useState<number | null>(null);
     const view = scenarios[scenario]!;
+    const hourOf = (day: ScenarioView) => chosen ?? day.opensAt;
+    const hour = hourOf(view);
     const count = view.hours.length;
     const selected = view.hours[hour]!;
     const current = selected.washValue;
@@ -69,7 +70,7 @@ export function ComparisonClient({
                             onClick={() => {
                                 select(id);
                                 flash(
-                                    scenarios[id]!.hours[hour]!.washValue,
+                                    item.hours[hourOf(item)]!.washValue,
                                     current,
                                 );
                             }}

@@ -341,7 +341,7 @@ test("the comparison follows the pointer, click and keys through misses and outa
     const range = page.getByRole("slider", { name: "Karşılaştırma saati" });
     await expect(range).toHaveAttribute(
         "aria-valuetext",
-        "13:00–14:00, KGÜP tahmini 6,9 MWh, Üretim 2,1 MWh, KGÜP 7,4 MWh",
+        "10:00–11:00, KGÜP tahmini 2,4 MWh, Üretim 2,2 MWh, KGÜP 3,4 MWh",
     );
     await range.scrollIntoViewIfNeeded();
     const { x, y, width, height } = (await range.boundingBox())!;
