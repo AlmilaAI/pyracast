@@ -124,10 +124,8 @@ def test_user_activity_is_written_at_most_once_an_hour_and_outlives_sessions(
 
     # Ending the session removes UserSession, while durable last use remains visible.
     token = client.get("/api/session/").json()["csrf_token"]
-    assert (
-        client.delete("/api/auth/browser/v1/auth/session", HTTP_X_CSRFTOKEN=token).status_code
-        == 401
-    )
+    signed_out = client.delete("/api/auth/browser/v1/auth/session", HTTP_X_CSRFTOKEN=token)
+    assert signed_out.status_code == 401
     assert not UserSession.objects.filter(user=user).exists()
 
     admin_client, _ = verified_admin()
