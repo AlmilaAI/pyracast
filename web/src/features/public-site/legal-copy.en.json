@@ -155,7 +155,7 @@
                             "Workspace and plant",
                             "Member roles, invitations, plant details, coordinates, market code, production files, connected device readings, outages, notes",
                             "Your company sets the legal basis and informs you; we process on its behalf.",
-                            "While the plant is active. Deleted plants 30 days. We keep raw replies from connected devices for 35 days. Uploaded file contents are deleted once import finishes or expires (1-30 days). Closed invitations 90 days."
+                            "While the plant is active. Deleted plants 30 days. Raw records from connected devices 35 days. Uploaded file contents are deleted once import finishes or expires (1-30 days). Closed invitations 90 days."
                         ],
                         [
                             "Forecast emails",

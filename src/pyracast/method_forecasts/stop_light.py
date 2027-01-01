@@ -85,5 +85,5 @@ def _may_still_come(row: SatelliteLightDay, now: datetime) -> bool:
 
 def purge_old_light(cutoff: datetime, limit: int) -> int:
     old = SatelliteLightDay.objects.filter(utc_date__lt=cutoff.date()).order_by("utc_date", "pk")
-    days = SatelliteLightDay.objects.filter(pk__in=old.values("pk")[:limit])
-    return days._raw_delete(days.db)
+    deleted, _ = SatelliteLightDay.objects.filter(pk__in=old.values("pk")[:limit]).delete()
+    return deleted
