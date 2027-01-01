@@ -1,8 +1,5 @@
 # Full stops
 
-Detecting unrecorded whole-plant daylight standstills from meter readings and satellite
-irradiance, prompting users, and excluding proven stops or false zeros from forecast training.
-
 ## Where
 
 - `src/pyracast/outage_engine/stops.py` — stop detection rule and version.
@@ -25,16 +22,21 @@ irradiance, prompting users, and excluding proven stops or false zeros from fore
    hours and across a night when the next morning also stands. The line follows the power in
    service, so what still runs during a recorded loss of stations or panels is no stop.
    Missing readings prove nothing and break a stop within its day.
-3. Satellite light (`stop_light.py`) stores one shared row per weather point and UTC day
-   (retained per `retention.py`), re-fetching only within the recent-delivery window and never
-   querying future hours.
+3. Share satellite light per weather point and UTC day. Re-fetch only recent deliveries. Never query future hours.
 4. Each proven stop writes one versioned `StopDecision`. Qualifying recent stops surface on
    Forecast, Comparison, [Outages](outage-management.md) and the regular daily email (if
    standing through yesterday's dusk; update emails never ask).
 
+### Repeated midday zeros
+
+For learning alone (`src/pyracast/method_forecasts/standing_hours.py`), use remaining solar-only Istanbul readings through the cutoff. Count hours starting 06–18 against inverter power (DC if unknown).
+Require seven days with six hours above 2% and three interruptions within seven calendar days.
+Each interruption needs ≥4 zeros at 10–14 and some hour reaching 10%.
+After ≥4 midday hours reach 50%, omit only exact 06–18 zeros on interrupted days. Another four-zero noon suspends this until the next return.
+
 ## Must hold
 
-- **Meter + satellite only:** stops are never inferred from forecast weather.
+- Only meter and satellite together prove stops or trigger questions.
 - **When no question is asked:** skip if covered by any outage record (even cancelled) or
   uncancelled plan, previously refused, behind a shared meter (battery or second source), or
   explained by zero/negative prices across most proven hours on a `paid_market_price` day,

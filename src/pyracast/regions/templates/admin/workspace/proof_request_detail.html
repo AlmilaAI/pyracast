@@ -4,7 +4,7 @@
 {% block title %}{{ title }}{% endblock %}
 {% block heading %}{{ row.requested_plant_name|default:title }}{% endblock %}
 {% block backlink %}<a class="back-link" href="{% url 'admin:workspace_proof_requests' %}">{% translate "Comparison requests" %}</a>{% endblock %}
-{% block lead %}<p class="lead">{{ row.get_status_display }} · {{ row.submitted_at|date:"j F Y H:i" }}{% if row.erased_at %} · {% translate "Erased" %}{% endif %}</p>{% endblock %}
+{% block lead %}<p class="lead">{{ row.get_status_display }} · {% translate "Submitted:" %} {{ row.submitted_at|date:"j F Y H:i" }}{% if row.erased_at %} · {% translate "Erased" %}{% endif %}</p>{% endblock %}
 {% block content %}
 {% if error %}<section class="notice notice--error" role="alert" data-code="{{ code }}">{{ error }}</section>{% endif %}
 {% if not row.erased_at %}
@@ -17,7 +17,7 @@
       <div class="field"><label for="plant">{% translate "Plant code" %}</label>
         <select name="plant_id" id="plant">
           <option value="">—</option>
-          {% for choice,name in choices %}<option value="{{ choice.scope.plant_id|unlocalize }}"{% if period.plant_id == choice.scope.plant_id %} selected{% endif %}>{{ choice.eic }}{% if name %} · {{ name }}{% endif %} · {% if choice.internal %}{% translate "Internal workspace" %}{% else %}{% translate "Requester’s workspace" %}{% endif %}</option>{% endfor %}
+          {% for choice,name in choices %}<option value="{{ choice.scope.plant_id|unlocalize }}"{% if period.plant_id == choice.scope.plant_id %} selected{% endif %}>{% if name and choice.eic in name %}{{ name }}{% elif name %}{{ choice.eic }} · {{ name }}{% else %}{{ choice.eic }}{% endif %} · {% if choice.internal %}{% translate "Internal workspace" %}{% else %}{% translate "Requester’s workspace" %}{% endif %}</option>{% endfor %}
         </select>
       </div>
       <div class="field-grid">

@@ -88,7 +88,7 @@
             <div class="row-main">
               <a class="row-title" href="{{ plant.review_url }}">{{ plant.plant_name }}</a>
               <p class="row-meta">{{ plant.company }}{% if plant.name != plant.plant_name %} · {{ plant.name }}{% endif %}</p>
-              <p class="row-meta">{% translate "Submitted" %} <time datetime="{{ plant.created_at|date:'c' }}">{{ plant.created_at|date:"j M Y, H:i" }}</time></p>
+              <p class="row-meta">{% translate "Submitted:" %} <time datetime="{{ plant.created_at|date:'c' }}">{{ plant.created_at|date:"j M Y, H:i" }}</time></p>
             </div>
             {% if plant.record_verdict %}
               <div class="row-side">

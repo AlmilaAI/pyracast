@@ -136,6 +136,35 @@ def test_the_zeros_of_a_stop_are_left_out_once_it_is_judged(site: StandingPlant)
     ]
 
 
+def test_repeated_midday_zeros_leave_learning_only_after_a_strong_return(
+    site: StandingPlant,
+) -> None:
+    stopped = [MONDAY + offset * DAY for offset in (6, 8, 12)]
+    back = stopped[-1] + DAY
+    site.clock(site.at(back, 18))
+    for offset in range(6):
+        site.measure(MONDAY + offset * DAY)
+    for day in stopped:
+        write(
+            site.system,
+            site.plant,
+            [edit(site.at(day, h), power) for h, power in enumerate([10, 0, 0, 0, 0, 0.1], 9)],
+        )
+    write(site.system, site.plant, [edit(site.at(back, h), 50) for h in range(9, 15)])
+    assert not prepared_now(site).unlearnt_hours
+    site.clock(site.at(back + DAY, 10))
+    current = prepared_now(site)
+    assert current.unlearnt_hours == {site.at(day, h) for day in stopped for h in range(10, 14)}
+    assert all((day, 14) in learnt_hours(current, site.zone) for day in stopped)
+    assert not site.questions()
+    original = forecast_site(site)
+    elsewhere = replace(original, plant=replace(original.plant, timezone="Asia/Riyadh"))
+    assert not prepare(elsewhere, original.slot, {}).unlearnt_hours
+    site.clock(site.at(back + 2 * DAY, 10))
+    site.measure(back + DAY, range(10, 15))
+    assert not prepared_now(site).unlearnt_hours
+
+
 def dim_after_noon(site: StandingPlant) -> None:
     def sky(model: str, start: datetime) -> float | None:
         bright = site.clear_sky(model, start)
