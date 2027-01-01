@@ -261,6 +261,9 @@ def test_two_valid_days_share_one_initialization(monkeypatch: pytest.MonkeyPatch
     before_requests = len(files.requests)
     deliver(DAWN_TOMORROW)
     assert len(files.requests) == before_requests
+    monkeypatch.setattr(timezone, "now", lambda: DAWN_TIME + DAY)
+    deliver(weathernext_runs(TOMORROW + DAY)[0])
+    assert WeatherNextRenewal.objects.filter(day=TODAY, starts_at=DAWN_TOMORROW.starts_at).exists()
 
     # Duplicate (source, starts_at, day, part) still violates centrerun_run_uniq.
     with pytest.raises(IntegrityError), transaction.atomic():

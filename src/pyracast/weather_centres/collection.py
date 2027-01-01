@@ -1505,7 +1505,9 @@ def _run_weathernext(
     if not days or not turn.seconds(run, now):
         return False
     if not past_only:
-        WeatherNextRenewal.objects.filter(day__lt=now.astimezone(TIMEZONE).date()).delete()
+        WeatherNextRenewal.objects.filter(day__lt=now.astimezone(TIMEZONE).date()).exclude(
+            starts_at__hour=18
+        ).delete()
     progressed = False
     for day in days:
         now = timezone.now()
@@ -2342,3 +2344,34 @@ def _row(run: Run, road: Road, answer: ReadRun, *, day: date | None = None) -> C
         sha256=digest(answer.content),
         content=answer.content,
     )
+
+
+@transaction.atomic
+def keep_past_renewal(day: date, point: WeatherPoint, known_at: datetime) -> None:
+    """Cut the same point as the live renewal, also for a plant that joined later."""
+    run = weathernext_runs(day + DAY)[0]
+    stored = (
+        WeatherNextRenewal.objects.select_for_update()
+        .filter(starts_at=run.starts_at, day=day, first_seen_at__lte=known_at)
+        .first()
+    )
+    if stored is None:
+        return
+    parts = CentreRun.objects.filter(
+        source=run.source, starts_at=run.starts_at, day=day
+    ).values_list("part", "layout")
+    if any(point in point_pairs(layout.get("points", [])) for _, layout in parts):
+        return
+    try:
+        answer = cut_renewal(run, stored, [point])
+    except OpenMeteoError, ValueError:
+        return
+    if answer is None:
+        return
+    row = _row(run, Road.GOOGLE, answer, day=day)
+    row.published_at = weathernext_arrival(run, stored.published_at)
+    if row.published_at != stored.published_at:
+        row.layout["written_at"] = stored.published_at.isoformat()
+    row.part = 1 + max((part for part, _ in parts), default=-1)
+    row.read_at = stored.first_seen_at
+    _save_rows([row])

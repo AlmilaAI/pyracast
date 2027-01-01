@@ -1117,3 +1117,47 @@ def test_settings_say_how_much_of_the_copy_is_there(
     settings.PYRACAST_WEATHERNEXT_PAST = "all"
     page = client.get("/admin/settings/").content.decode()
     assert "Past days: 0 renewed · 0 waiting · 0 failed" in page
+
+
+@pytest.mark.django_db(transaction=True)
+def test_near_hours_follow_the_country_copy_and_retry_independently(
+    centre: Centre,
+    at: Callable[[datetime], None],
+    settings: LazySettings,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from pyracast.weather_centres.models import WeatherNextRenewal
+    from pyracast.weather_centres.reading.content import RenewalSlice
+
+    settings.PYRACAST_WEATHERNEXT_PAST = "all"
+    now = NOW + HOUR
+    at(now)
+    keep_the_whole_copy(now)
+    _hold(*missing_archived_runs(now), *rest_of_the_archive(now))
+    actor = MagicMock()
+    assert dispatch_country_run(actor, now=now, pause=lambda *_: timedelta()) == 1
+    job = actor.send.call_args.args[0]
+    run = Run.of_job(abs(job))
+    assert run.starts_at == (now - 2 * DAY).replace(hour=18)
+    assert not _sent(now)
+    day = run.day - DAY
+    content = np.zeros(BOX_SHAPE, "<f4").tobytes()
+
+    def read(*args: Any, **kw: Any) -> ReadRun:
+        assert kw["day"] == day
+        return replace(_answer(run), renewal=RenewalSlice(("v",) * 24, content))
+
+    monkeypatch.setattr(country_runs, "read_apart", read)
+    _deliver(job)
+    _deliver(job)
+    stored = WeatherNextRenewal.objects.get(day=day)
+    assert bytes(stored.content) == content
+    assert not CountryRun.objects.filter(starts_at=run.starts_at, source=run.source).exists()
+    assert dispatch_country_run(actor, now=now, pause=lambda *_: timedelta()) == 1
+    later = actor.send.call_args.args[0]
+    assert later != job
+    monkeypatch.setattr(country_runs, "read_apart", lambda *a, **kw: _answer(run))
+    _deliver(later)
+    assert CountryRun.objects.get(source=run.source).failures == 1
+    monkeypatch.setattr(country_runs, "_near_runs", lambda _: [run, Run.of_job(abs(later))])
+    assert dispatch_country_run(actor, now=now, pause=lambda *_: timedelta()) == 0

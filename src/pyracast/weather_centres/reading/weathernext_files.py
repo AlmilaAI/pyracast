@@ -361,7 +361,7 @@ def read_weathernext_files(
         return _point_content(light, target, places, stamp)
     if renewal:
         return renewal_points(
-            RenewalSlice(tuple(h.version for h in headers), box.tobytes()), target, points, stamp
+            RenewalSlice(tuple(h.version for h in headers), box.tobytes()), target, places, stamp
         )
     if not _follows_the_sun(light, target, places).any():
         raise unreadable()
