@@ -251,8 +251,6 @@ def reassignment_impact(tenant: Tenant) -> dict[str, Any]:
 
 
 def _page_last_used(tenant_ids: Sequence[int]) -> dict[int, datetime | None]:
-    if not tenant_ids:
-        return {}
     ours = (
         Q(user__is_staff=True) | Q(user__is_superuser=True) | Q(user__email__iexact=CONTACT_EMAIL)
     )

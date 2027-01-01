@@ -93,7 +93,10 @@ def activity_refresh_due(session: SessionBase, now: float) -> bool:
 
 def _last_used_refresh_due(session: SessionBase, now: float) -> bool:
     age = _marker_age(session, LAST_USED_MARKER, now)
-    return age is None or age >= LAST_USED_REFRESH_SECONDS
+    if age is None:
+        # Until then the sign-in itself, kept in auth_user.last_login, is the last use.
+        return now - float(session["authenticated_at"]) >= ACTIVITY_REFRESH_SECONDS
+    return age >= LAST_USED_REFRESH_SECONDS
 
 
 def record_user_activity(user_id: int, at: datetime) -> None:
