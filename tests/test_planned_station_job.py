@@ -16,8 +16,8 @@ from pyracast.accounts.models import Membership
 from pyracast.change_requests.operations import submit_incident
 from pyracast.errors import DomainError, ErrorCode
 from pyracast.forecast_method.contract import Member
-from pyracast.incidents.capacity_in_service import dated_facts_in_service, partial_outages
-from pyracast.incidents.evidence import select_incidents
+from pyracast.incidents.capacity_in_service import dated_facts_in_service
+from pyracast.incidents.evidence import partial_outages, select_incidents
 from pyracast.incidents.models import OpenLossAnswer, PlantIncident
 from pyracast.incidents.open_losses import open_loss_prompts_known_at
 from pyracast.incidents.operations import record_open_loss_answer

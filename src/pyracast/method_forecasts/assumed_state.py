@@ -7,7 +7,7 @@ from typing import Any, Self
 from zoneinfo import ZoneInfo
 
 from pyracast.background.failures import limited_read
-from pyracast.incidents.capacity_in_service import dated_facts_in_service, partial_outages
+from pyracast.incidents.capacity_in_service import dated_facts_in_service
 from pyracast.incidents.capacity_timeline import (
     DAY,
     CapacityInService,
@@ -15,7 +15,12 @@ from pyracast.incidents.capacity_timeline import (
     PartialOutage,
     capacity_timeline,
 )
-from pyracast.incidents.evidence import evidence_of, partial_loss_revision_ids, pinned_revisions
+from pyracast.incidents.evidence import (
+    evidence_of,
+    partial_loss_revision_ids,
+    partial_outages,
+    pinned_revisions,
+)
 from pyracast.incidents.models import IncidentRevision, OutageEffect
 from pyracast.incidents.open_losses import (
     OpenLossPrompt,

@@ -28,7 +28,7 @@ from pyracast.hosted_weather.points import (
     rounded_point,
 )
 from pyracast.hosted_weather.selection import admissible_runs, at_point, summaries, summary
-from pyracast.incidents.capacity_in_service import facts_on_timeline, partial_outages
+from pyracast.incidents.capacity_in_service import facts_on_timeline
 from pyracast.incidents.capacity_timeline import (
     CapacityPeriod,
     CapacityTimeline,
@@ -37,6 +37,7 @@ from pyracast.incidents.capacity_timeline import (
 from pyracast.incidents.evidence import (
     IncidentEvidence,
     false_zeros,
+    partial_outages,
     pinned_incidents,
     producing_line,
     select_incidents,

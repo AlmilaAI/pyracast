@@ -6,9 +6,8 @@ from django.contrib.auth.models import User
 from django.utils import timezone
 
 from pyracast.accounts.authorization import Member
-from pyracast.incidents.capacity_in_service import partial_outages
 from pyracast.incidents.capacity_timeline import capacity_timeline
-from pyracast.incidents.evidence import select_incidents
+from pyracast.incidents.evidence import partial_outages, select_incidents
 from pyracast.incidents.models import PlantIncident
 from pyracast.incidents.operations import create_incident
 from pyracast.local_time import local_day_bounds

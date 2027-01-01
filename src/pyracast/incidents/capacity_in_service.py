@@ -18,7 +18,6 @@ from pyracast.incidents.capacity_timeline import (
     capacity_timeline,
     in_force,
 )
-from pyracast.incidents.evidence import partial_outages as partial_outages
 from pyracast.local_time import local_day_bounds
 from pyracast.plants.capacity import Row, covering, local_day
 from pyracast.plants.display_units import DisplayUnits, display_units_for
