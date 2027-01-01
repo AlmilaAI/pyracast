@@ -90,8 +90,30 @@ def recipient_notice(identity: MailIdentity) -> str:
     }
 
 
-def no_forecast_subject(plant: MailIdentity, day: date) -> str:
-    return _("%(plant)s: no forecast for %(date)s · %(workspace)s") % _subject_values(plant, day)
+def no_forecast_subject(plant: MailIdentity, day: date, *, still_coming: bool = False) -> str:
+    subject = (
+        _("%(plant)s: forecast for %(date)s in preparation · %(workspace)s")
+        if still_coming
+        else _("%(plant)s: no forecast for %(date)s in this email · %(workspace)s")
+    )
+    return subject % _subject_values(plant, day)
+
+
+def not_in_email_text() -> str:
+    """The plant's page may already show a forecast that the email could not carry."""
+    return _("This email has no forecast for tomorrow; the latest is in Pyracast.")
+
+
+def _no_forecast_headline(*, still_coming: bool) -> str:
+    return (
+        _("Tomorrow's forecast is being prepared.")
+        if still_coming
+        else _("This email has no forecast for tomorrow.")
+    )
+
+
+def _still_coming(report: ForecastReport) -> bool:
+    return report.in_preparation and report.later_mail_by is not None
 
 
 def _gap_text(gap: str, promise: str, later_mail_by: datetime | None, timezone: str) -> str:
@@ -101,25 +123,22 @@ def _gap_text(gap: str, promise: str, later_mail_by: datetime | None, timezone: 
     return f"{gap} {promise % {'time': clock}}"
 
 
-def not_ready_text(later_mail_by: datetime | None, timezone: str) -> str:
-    return _gap_text(
-        _("Tomorrow's forecast is not ready yet."),
-        _("If it becomes ready, we will email you again by %(time)s."),
-        later_mail_by,
-        timezone,
-    )
-
-
 def _missing_text(report: ForecastReport) -> str:
-    if (step := report.missing_forecast) is None:
-        return not_ready_text(report.later_mail_by, report.timezone)
-    return f"{_("Tomorrow's forecast is not ready yet.")} {step.text}"
+    if (step := report.missing_forecast) is not None:
+        return f"{_no_forecast_headline(still_coming=False)} {step.text}"
+    coming = _still_coming(report)
+    return _gap_text(
+        _no_forecast_headline(still_coming=True) if coming else not_in_email_text(),
+        _("If it is ready by %(time)s, we will email you again."),
+        report.later_mail_by,
+        report.timezone,
+    )
 
 
 def _incomplete_text(later_mail_by: datetime | None, timezone: str) -> str:
     return _gap_text(
         _("Data is missing for part of the day, so no daily total is given."),
-        _("If it is completed, a new email follows by %(time)s."),
+        _("If it is completed by %(time)s, a new email follows."),
         later_mail_by,
         timezone,
     )
@@ -128,7 +147,7 @@ def _incomplete_text(later_mail_by: datetime | None, timezone: str) -> str:
 def _subject(report: ForecastReport, shown: Figure) -> str:
     tomorrow = report.days[-1]
     if shown.gap == "missing":
-        return no_forecast_subject(report, tomorrow.day)
+        return no_forecast_subject(report, tomorrow.day, still_coming=_still_coming(report))
     values = _subject_values(report, tomorrow.day)
     if report.only_today_changed:
         return (
@@ -531,6 +550,7 @@ def _day(
     include_hours: bool = False,
     assumed_state: str = "",
     unchecked_outages: str = "",
+    due_line: str = "",
 ) -> dict[str, object]:
     shown = figure(day)
     gap = {
@@ -543,6 +563,7 @@ def _day(
         for space in (NBSP, " ")
     )
     for line in (
+        "" if shown.gap == "missing" else due_line,
         unchecked_outages,
         assumed_state,
         update_status_line(day, timezone=timezone, today=today),
@@ -566,12 +587,12 @@ def _day(
     }
 
 
-def _preheader(shown: Figure, value: str, unit: str) -> str:
+def _preheader(shown: Figure, value: str, unit: str, *, still_coming: bool) -> str:
     if value:
         return _("Tomorrow: %(value)s %(unit)s") % {"value": value, "unit": unit}
     if shown.gap == "incomplete":
         return _("Tomorrow's forecast is incomplete")
-    return _("Tomorrow's forecast is not ready yet.")
+    return _no_forecast_headline(still_coming=still_coming)
 
 
 def render_no_forecast(
@@ -581,16 +602,16 @@ def render_no_forecast(
     open_losses: tuple[OpenLossPrompt, ...] = (),
     *,
     not_ready: str,
+    still_coming: bool = False,
     step: Step | None = None,
     units: DisplayUnits,
-    subject: str | None = None,
     loss_prompt: Mapping[str, object] | None = None,
     last_mail: LastMailNote | None = None,
     timezone: str | None = None,
     today: date | None = None,
 ) -> dict[str, str]:
     label = plant.mail_plant()
-    resolved_subject = no_forecast_subject(plant, tomorrow) if subject is None else subject
+    subject = no_forecast_subject(plant, tomorrow, still_coming=still_coming)
     resolved_loss_prompt = (
         _loss_prompt(open_losses, units, mail, timezone=timezone, today=today)
         if loss_prompt is None
@@ -598,8 +619,8 @@ def render_no_forecast(
     )
     context = {
         **resolved_loss_prompt,
-        "subject": resolved_subject,
-        "preheader": _("Tomorrow's forecast is not ready yet."),
+        "subject": subject,
+        "preheader": _no_forecast_headline(still_coming=still_coming),
         "heading": text_heading(label),
         "workspace": workspace_line(plant),
         "kind": _("Generation forecast"),
@@ -607,7 +628,6 @@ def render_no_forecast(
         "last_mail": last_mail,
         "no_data": not_ready,
         "step": step,
-        "due_line": mail.due_line,
         "action_label": _("Open plant in Pyracast"),
         "url": mail.plant_url,
         "footer": mail.footer,
@@ -617,7 +637,7 @@ def render_no_forecast(
         "stop_url": mail.stop_url,
     }
     return {
-        "subject": resolved_subject,
+        "subject": subject,
         "body": render_to_string("notifications/forecast.txt", context).strip(),
         "html": render_to_string("notifications/forecast.html", context),
     }
@@ -628,8 +648,8 @@ def _production_warning(report: ForecastReport, mail: ForecastMail) -> Step | No
     if old := report.old_production_day:
         return Step(
             _(
-                "The last production record is from %(day)s. Upload a new file to keep the "
-                "forecast close."
+                "The last production record is from %(day)s. Upload the current production file; "
+                "the forecast adjusts to the new production."
             )
             % {"day": recorded_day(old, today)},
             _("Upload production file"),
@@ -641,10 +661,7 @@ def _production_warning(report: ForecastReport, mail: ForecastMail) -> Step | No
     line = pgettext("forecast mail latest production", "Latest usable production: %(day)s") % {
         "day": assumed_day(latest)
     }
-    explanation = _(
-        "The forecast is corrected with production up to that day. "
-        "Until newer data arrives, it can become less accurate."
-    )
+    explanation = _("The forecast updates automatically as new production data arrives.")
     return Step(f"{line}. {explanation}", "", "")
 
 
@@ -666,7 +683,6 @@ def _render_report_bodies(
     report: ForecastReport,
     *,
     mail: ForecastMail,
-    subject: str | None = None,
     loss_prompt: Mapping[str, object] | None = None,
 ) -> dict[str, str]:
     today, tomorrow = report.days
@@ -678,16 +694,16 @@ def _render_report_bodies(
             mail,
             report.open_losses,
             not_ready=not_ready,
+            still_coming=_still_coming(report),
             step=report.missing_forecast,
             units=report.display_units,
-            subject=subject,
             loss_prompt=loss_prompt,
             last_mail=report.last_mail,
             timezone=report.timezone,
             today=today.day,
         )
     tomorrow_shown = figure(tomorrow)
-    resolved_subject = _subject(report, tomorrow_shown) if subject is None else subject
+    subject = _subject(report, tomorrow_shown)
     days = [
         _day(
             tomorrow,
@@ -701,6 +717,7 @@ def _render_report_bodies(
             include_hours=True,
             assumed_state=_unasked_state_line(report),
             unchecked_outages=_unchecked_outages_note(report),
+            due_line=mail.due_line,
         )
     ]
     if today in report.mailed_days:
@@ -715,7 +732,12 @@ def _render_report_bodies(
             )
         )
     stale, stale_time = stale_notice(report)
-    preview = _preheader(tomorrow_shown, str(days[0]["value"]), report.unit)
+    preview = _preheader(
+        tomorrow_shown,
+        str(days[0]["value"]),
+        report.unit,
+        still_coming=_still_coming(report),
+    )
     label = report.mail_plant()
     resolved_loss_prompt = (
         _loss_prompt(
@@ -741,7 +763,7 @@ def _render_report_bodies(
             for warning in (report.details_to_check, _production_warning(report, mail))
             if warning
         ],
-        "subject": resolved_subject,
+        "subject": subject,
         "preheader": " ".join(filter(None, (stale, stale_time, preview))),
         "heading": text_heading(label),
         "workspace": workspace_line(report),
@@ -754,7 +776,6 @@ def _render_report_bodies(
         "unit": report.unit,
         "stale": stale,
         "stale_time": stale_time,
-        "due_line": mail.due_line,
         "action_label": _("Open forecast in Pyracast"),
         "url": forecast_day_url(
             mail.plant_url, today.day if report.only_today_changed else tomorrow.day
@@ -766,7 +787,7 @@ def _render_report_bodies(
         "stop_url": mail.stop_url,
     }
     return {
-        "subject": resolved_subject,
+        "subject": subject,
         "body": render_to_string("notifications/forecast.txt", template_context).strip(),
         "html": render_to_string("notifications/forecast.html", template_context),
     }
@@ -778,10 +799,9 @@ def render_forecast_bodies(
     report_context: dict[str, object],
     stale: bool,
     mail: ForecastMail,
-    subject: str | None = None,
 ) -> dict[str, str]:
     report = present_report(report_context, prepared_at=prepared_at, stale=stale)
-    return _render_report_bodies(report, mail=mail, subject=subject)
+    return _render_report_bodies(report, mail=mail)
 
 
 def render_forecast(

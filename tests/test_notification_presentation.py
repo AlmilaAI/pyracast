@@ -194,9 +194,9 @@ def test_a_stale_forecast_shows_last_update_in_one_notice(
 ) -> None:
     message = rendered(context(payload()), language, stale=True)
     sentence, line = {
-        "en": ("The forecast could not be updated.", "Last update: 15 Nov 2026, 11:00"),
+        "en": ("Showing the previous forecast.", "Last update: 15 Nov 2026, 11:00"),
         "tr": (
-            "Tahmin güncellenemedi.",
+            "Önceki tahmin gösteriliyor.",
             "Son güncelleme: 15 Kas\u0131m 2026, 11:00",
         ),
     }[language]
@@ -271,11 +271,11 @@ def test_tomorrow_leads_with_two_grouped_decimals_and_today_follows(
         ("usual", "tr", "Example solar plant: 16 Kas\u0131m Pazartesi üretim tahmini"),
         ("incomplete", "en", "Example solar plant: forecast for Mon 16 Nov is incomplete"),
         ("incomplete", "tr", "Example solar plant: 16 Kas\u0131m Pazartesi tahmini eksik"),
-        ("missing", "en", "Example solar plant: no forecast for Mon 16 Nov"),
+        ("missing", "en", "Example solar plant: no forecast for Mon 16 Nov in this email"),
         (
             "missing",
             "tr",
-            "Example solar plant: 16 Kas\u0131m Pazartesi tahmini henüz yok",
+            "Example solar plant: bu e-postada 16 Kas\u0131m Pazartesi tahmini yok",
         ),
     ],
 )
@@ -383,8 +383,8 @@ def test_a_day_without_a_total_shows_a_sentence_and_no_partial_sum(
 @pytest.mark.parametrize(
     ("language", "promise"),
     [
-        ("en", "no daily total is given. If it is completed, a new email follows by 15:25."),
-        ("tr", "toplam verilmedi. Tamamlan\u0131rsa 15:25'e kadar yeni e-posta gelir."),
+        ("en", "no daily total is given. If it is completed by 15:24, a new email follows."),
+        ("tr", "toplam verilmedi. 15:24 öncesinde tamamlan\u0131rsa yeni e-posta gelir."),
     ],
 )
 def test_only_an_incomplete_tomorrow_says_by_when_a_new_email_follows(
@@ -392,34 +392,51 @@ def test_only_an_incomplete_tomorrow_says_by_when_a_new_email_follows(
 ) -> None:
     source = context(payload(missing=True), today=payload(missing=True))
     assert promise not in unescape(rendered(source, language)["html"])
-    source["later_mail_by"] = "2026-11-15T12:25:00+00:00"
+    source["later_mail_by"] = "2026-11-15T12:24:00+00:00"
     message = rendered(source, language)
     for part in (unescape(message["html"]), message["body"]):
         assert part.count(promise) == 1
 
 
 @pytest.mark.parametrize(
-    ("language", "sentence", "label"),
+    ("in_preparation", "language", "sentence", "label"),
     [
         (
+            True,
             "en",
-            "Tomorrow's forecast is not ready yet. If it becomes ready, we will email you again "
-            "by 15:25.",
+            "Tomorrow's forecast is being prepared. If it is ready by 15:24, we will email "
+            "you again.",
             "Open plant in Pyracast",
         ),
         (
+            True,
             "tr",
-            "Yar\u0131n\u0131n tahmini henüz haz\u0131r değil. "
-            "Haz\u0131r olursa en geç 15:25'te yeniden e-posta göndeririz.",
+            "Yar\u0131n\u0131n tahmini haz\u0131rlan\u0131yor. "
+            "15:24 öncesinde haz\u0131r olursa yeniden e-posta göndeririz.",
+            "Santrali Pyracast&#x27;te aç",
+        ),
+        (
+            False,
+            "en",
+            "This email has no forecast for tomorrow; the latest is in Pyracast. "
+            "If it is ready by 15:24, we will email you again.",
+            "Open plant in Pyracast",
+        ),
+        (
+            False,
+            "tr",
+            "Bu e-postada yar\u0131n\u0131n tahmini yok; en güncel hâli Pyracast'te. "
+            "15:24 öncesinde haz\u0131r olursa yeniden e-posta göndeririz.",
             "Santrali Pyracast&#x27;te aç",
         ),
     ],
 )
 def test_without_any_data_the_mail_has_no_figure_and_no_file(
-    language: str, sentence: str, label: str
+    in_preparation: bool, language: str, sentence: str, label: str
 ) -> None:
     source = context(empty(), today=empty())
-    source["later_mail_by"] = "2026-11-15T12:25:00+00:00"
+    source["in_preparation"] = in_preparation
+    source["later_mail_by"] = "2026-11-15T12:24:00+00:00"
     message = rendered(source, language)
     assert "attachment_base64" not in message
     assert "attachment_name" not in message
@@ -438,7 +455,7 @@ def test_a_mail_after_the_last_update_promises_no_other_and_carries_no_file(
 ) -> None:
     message = rendered(context(None, today=empty() if today else None))
     for part in (unescape(message["html"]), message["body"]):
-        assert "Tomorrow's forecast is not ready yet." in part
+        assert "This email has no forecast for tomorrow; the latest is in Pyracast." in part
         assert "email you again" not in part
         assert ("Today's forecast" in part) is (today is None)
     assert "attachment_name" not in message
@@ -1132,24 +1149,14 @@ def test_render_forecast_bodies_and_footer_helpers_preserve_rendering(
         )
         mail = ForecastMail(footer=footer, plant_url=PLANT_URL)
         for source in (context(payload()), context(None, today=None)):
-            explicit = "Frozen subject line"
             bodies = render_forecast_bodies(
                 prepared_at=START,
                 report_context=source,
                 stale=False,
                 mail=mail,
-                subject=explicit,
             )
-            assert bodies["subject"] == explicit
-            assert f"<title>{explicit}</title>" in bodies["html"]
-            assert "attachment_base64" not in bodies
-            default_bodies = render_forecast_bodies(
-                prepared_at=START,
-                report_context=source,
-                stale=False,
-                mail=mail,
-            )
-            assert f"<title>{default_bodies['subject']}</title>" in default_bodies["html"]
+            assert bodies.keys() == {"subject", "body", "html"}
+            assert f"<title>{bodies['subject']}</title>" in bodies["html"]
     with translation.override("tr"):
         assert since_day_text(date(2026, 12, 7)) == f"7{NBSP}Aral\u0131k{NBSP}2026"
         assert (
@@ -1198,9 +1205,9 @@ def test_stale_tomorrow_never_uses_todays_slot(language: str, slot: str | None) 
     cast(list[dict[str, object]], source["days"])[1]["slot_at"] = slot
     message = rendered(source, language, stale=True)
     title = (
-        "Tomorrow\u2019s forecast could not be updated."
+        "Showing the previous forecast for tomorrow."
         if language == "en"
-        else "Yar\u0131n\u0131n tahmini güncellenemedi."
+        else "Yar\u0131n için önceki tahmin gösteriliyor."
     )
     label = "Last update:" if language == "en" else "Son güncelleme:"
     for part in (message["body"], message["html"], workbook_text(message)):

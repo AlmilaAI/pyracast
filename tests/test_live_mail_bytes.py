@@ -163,7 +163,7 @@ def test_plain_forecast_failure_names_the_workspace_and_plant(
     for language, workspace in (("en", "Workspace"), ("tr", "Çal\u0131şma alan\u0131")):
         delivery.language = language
         with translation.override(language):
-            subject, body = unavailable_text(delivery, FIXED)
+            subject, body = unavailable_text(delivery)
             assert subject.startswith(f"{plant.name}: ")
             assert subject.endswith(f" · {system.tenant.name}")
             assert "(#" not in subject + body

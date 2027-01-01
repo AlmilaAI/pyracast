@@ -102,6 +102,10 @@ class TrialPackForm(forms.Form):
         required=False,
         max_length=120,
         label=_("Final settlement confirmation reference"),
+        help_text=_(
+            "From the review day on, check the readings against the final statement and enter its "
+            "reference; the trial closes only then."
+        ),
     )
     output_format = forms.ChoiceField(
         choices=FORMAT_CHOICES,

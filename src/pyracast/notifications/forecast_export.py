@@ -133,6 +133,8 @@ def forecast_workbook(
         days=[row],
     )
     raw_context = cast(dict[str, object], context)
+    if (record_days := outlook.get("provisional_record_days")) is not None:
+        raw_context["provisional_record_days"] = record_days
     if (assumed := outlook.get("assumed_state")) is not None:
         raw_context["assumed_state"] = assumed
     update = cast(Mapping[str, Any] | None, outlook.get("forecast_update")) or {}

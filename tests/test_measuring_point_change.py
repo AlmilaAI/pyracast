@@ -180,18 +180,18 @@ def test_a_changed_meter_point_says_why_and_alarms_until_its_record_is_long_enou
     delivery, body = served.daily_email(TOMORROW)
     assert (delivery.status, delivery.forecast_kind) == ("sent", "unavailable")
     assert (
-        "Tomorrow's forecast is not ready yet. Upload your past production file. "
+        "This email has no forecast for tomorrow. Upload your past production file. "
         "It should cover at least the last three weeks of hourly production."
     ) in body
     assert f"/plants/{served.plant.region_id}/production/" in body
-    assert "If it becomes ready" not in body
+    assert "If it is ready" not in body
 
     seed_meter_days(served.plant, served.member, TODAY, TODAY + 2 * DAY)
     third = TODAY + 3 * DAY
     assert served.morning(third) == ["short_meter_history"] * 3
     _, body = served.daily_email(third)
     assert (
-        "Tomorrow's forecast is not ready yet. Forecasts return after 7 days of production "
+        "This email has no forecast for tomorrow. Forecasts return after 7 days of production "
         "(3 so far). This email carries them again after 14 days."
     ) in body
     assert f"/plants/{served.plant.region_id}/production/" in body
@@ -216,7 +216,7 @@ def test_days_with_too_few_daylight_hours_are_said_in_hours(served: ForecastPlan
     _, body = served.daily_email(day)
 
     assert (
-        "Tomorrow's forecast is not ready yet. Forecasts return after 40 daylight hours of "
+        "This email has no forecast for tomorrow. Forecasts return after 40 daylight hours of "
         "production (32 so far). This email carries them again after 14 days."
     ) in body
     assert f"/plants/{served.plant.region_id}/production/" in body
@@ -233,7 +233,7 @@ def test_a_long_enough_record_is_not_called_short(served: ForecastPlant) -> None
     _, body = served.daily_email(day)
 
     assert served.reasons(day + DAY) == ["gathering_history"]
-    assert "Tomorrow's forecast is not ready yet." in body
+    assert "This email has no forecast for tomorrow; the latest is in Pyracast." in body
     assert "Forecasts return" not in body
 
 
@@ -250,7 +250,7 @@ def test_a_full_record_at_the_new_meter_point_is_not_asked_for_more_days(
     body = str(mail.outbox[0].body)
 
     assert served.reasons(TOMORROW + DAY) == ["gathering_history"]
-    assert "Tomorrow's forecast is not ready yet. If it becomes ready" in body
+    assert "Tomorrow's forecast is being prepared. If it is ready" in body
     assert "days of production" not in body
 
 
@@ -305,7 +305,8 @@ def test_a_moved_plant_without_a_forecast_alarms_from_the_next_morning(
     _, body = served.daily_email(TOMORROW)
 
     assert (
-        "Tomorrow's forecast is not ready yet. Waiting for weather data at the plant's location."
+        "This email has no forecast for tomorrow. The forecast follows once the weather data at "
+        "the plant's location is complete."
     ) in body
     assert served.health() == (1, 0)
 

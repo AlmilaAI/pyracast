@@ -51,8 +51,9 @@ pytestmark = pytest.mark.django_db(transaction=True)
 DAY = timedelta(days=1)
 ADVICE = {
     "en": "The last production record is from 27 October. "
-    "Upload a new file to keep the forecast close.",
-    "tr": "Son üretim kayd\u0131 27 Ekim. Yeni dosyay\u0131 yüklerseniz tahmin yeniden güçlenir.",
+    "Upload the current production file; the forecast adjusts to the new production.",
+    "tr": "Son üretim kayd\u0131 27 Ekim. Güncel üretim dosyas\u0131n\u0131 yükleyin; "
+    "tahmin yeni üretime göre ayarlan\u0131r.",
 }
 UPLOAD = {"en": "Upload production file", "tr": "Üretim dosyas\u0131 yükle"}
 
@@ -358,8 +359,8 @@ def test_the_mail_of_the_day_before_the_limit_does_not_ask(morning: Morning) -> 
 
 
 WARNING = {
-    "en": "The forecast is corrected with production up to that day.",
-    "tr": "Tahmin o tarihe kadarki üretimle düzeltiliyor.",
+    "en": "The forecast updates automatically as new production data arrives.",
+    "tr": "Yeni üretim verisi geldikçe tahmin otomatik güncellenir.",
 }
 
 

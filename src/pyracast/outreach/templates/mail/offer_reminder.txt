@@ -6,5 +6,5 @@ Kararınız için eksik bir bilgi varsa bu e-postayı yanıtlamanız yeterli, te
 
 Kabul için ekteki teklifin 1. sayfasındaki cümleyi {{ offer.seller.mailbox }} adresine yazmanız yeterli.
 
-Şu an ihtiyacınız yoksa sorun değil; bu teklif için başka hatırlatma göndermeyeceğim.
+Bu teklif için başka hatırlatma göndermeyeceğim.
 {% endblock %}

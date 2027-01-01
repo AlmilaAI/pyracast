@@ -6,7 +6,7 @@ from django.db.models import Q
 
 from pyracast.local_time import local_day_bounds
 from pyracast.method_forecasts.gate import morning_day_over
-from pyracast.method_forecasts.issued_days import forward_identity
+from pyracast.method_forecasts.issued_days import day_without_figures, forward_identity
 from pyracast.method_forecasts.models import MethodSlotJob, SlotStatus
 from pyracast.method_forecasts.slots import WAITING, plant_morning_to_open
 from pyracast.notifications.models import (
@@ -67,11 +67,12 @@ def slot_days(delivery: NotificationDelivery) -> tuple[date, date]:
 
 
 def later_mail_by(delivery: NotificationDelivery, moment: datetime) -> datetime | None:
-    """By when an updated forecast may still follow a regular email that leaves at `moment`."""
+    """Until when a forecast must be ready to follow, as an update, a regular email that leaves at
+    `moment`."""
     if delivery.is_update:
         return None
-    window = update_windows(delivery.schedule, slot_days(delivery)[1])[-1]
-    return window.cutoff_at if moment < last_safe_dispatch_at(window) else None
+    last = last_safe_dispatch_at(update_windows(delivery.schedule, slot_days(delivery)[1])[-1])
+    return last if moment < last else None
 
 
 def carries_until(delivery: NotificationDelivery) -> datetime | None:
@@ -144,18 +145,38 @@ def update_slot(delivery: NotificationDelivery, moment: datetime) -> datetime | 
     return reference if start is not None and reference >= start else None
 
 
+def _under_way(
+    job: MethodSlotJob | None, plant_id: int, reference: datetime, now: datetime
+) -> bool:
+    if job is None:
+        return plant_morning_to_open(plant_id, now) == reference
+    return job.status == SlotStatus.RUNNING or job.status in WAITING
+
+
+def in_preparation(delivery: NotificationDelivery, plant_id: int, now: datetime) -> bool:
+    """Whether tomorrow has no forecast anywhere, the plant's page included, and this morning's
+    round still works on it."""
+    reference = update_slot(delivery, now)
+    if (
+        reference is None
+        or morning_day_over(reference, delivery.schedule.region.timezone, now)
+        or day_without_figures(plant_id, slot_days(delivery)[1], now) is not None
+    ):
+        return False
+    job = MethodSlotJob.objects.filter(plant_id=plant_id, slot_at=reference).first()
+    return _under_way(job, plant_id, reference, now)
+
+
 def method_waiting(delivery: NotificationDelivery, plant_id: int, now: datetime) -> bool:
     """Reads rows only: a wait never starts a job or a weather request."""
     reference = update_slot(delivery, now) if may_wait(delivery, now) else None
     if reference is None or morning_day_over(reference, delivery.schedule.region.timezone, now):
         return False
     job = MethodSlotJob.objects.filter(plant_id=plant_id, slot_at=reference).first()
-    if job is None:
-        return plant_morning_to_open(plant_id, now) == reference
-    if job.status == SlotStatus.RUNNING:
-        return True
-    if job.status not in WAITING:
+    if not _under_way(job, plant_id, reference, now):
         return False
+    if job is None or job.status == SlotStatus.RUNNING:
+        return True
     published = days_to_carry(delivery, plant_id, now).get(slot_days(delivery)[1])
     issued_this_morning = (
         published is not None

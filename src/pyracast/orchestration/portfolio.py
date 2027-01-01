@@ -442,7 +442,7 @@ def _missing_plant_forecast(
         measurement_basis=basis,
         status=PortfolioForecastStatus.MISSING,
         outage_status=outage_status,
-        provisional=False,
+        provisional_record_days=None,
         issued_at=None,
         daylight_hours=_solar_daylight_hours(target_date, config),
         hours={},
@@ -635,7 +635,6 @@ def _build_plant_forecast(
         known_impact = daily_impact
 
     issued_at = version.committed_at if version is not None else public_issue.issued_at
-    provisional = provisional_record_days(issue, version) is not None
     return PortfolioPlantForecast(
         plant_id=plant.pk,
         region_id=plant.region_id,
@@ -645,7 +644,7 @@ def _build_plant_forecast(
         measurement_basis=basis,
         status=status,
         outage_status=outage_status,
-        provisional=provisional,
+        provisional_record_days=provisional_record_days(issue, version),
         issued_at=issued_at,
         daylight_hours=daylight_hours,
         hours=hours,
@@ -681,7 +680,7 @@ def _data_fingerprint(
                 "basis": plant.measurement_basis.value,
                 "status": plant.status.value,
                 "outage": plant.outage_status.value,
-                "provisional": plant.provisional,
+                "provisional_record_days": plant.provisional_record_days,
                 "issue_id": plant.issue_id,
                 "version_id": plant.version_id,
                 "issued_at": plant.issued_at.isoformat() if plant.issued_at else None,

@@ -260,7 +260,7 @@ def test_a_mail_without_any_forecast_carries_the_line_too(morning: Morning) -> N
     look(morning, SLOT)
 
     ((text, html),) = bodies()
-    assert "Tomorrow's forecast is not ready yet." in text
+    assert "This email has no forecast for tomorrow." in text
     assert ENDS in text
     assert ENDS in html
 
