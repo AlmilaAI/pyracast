@@ -27,6 +27,7 @@ from pyracast.hosted_weather.rechecks import (
     next_history_trial_at,
 )
 from pyracast.hosted_weather.roads import HISTORY_ENDPOINT, next_open_road
+from pyracast.hosted_weather.selection import active_contracts
 from pyracast.hosted_weather.withdrawals import coverage_without
 from pyracast.openmeteo.access import Mode, Road
 
@@ -84,7 +85,9 @@ def items_that_failed(feed: WeatherFeed) -> set[tuple[str, str, datetime]]:
     """Model, kind and first hour of what the last request failed for or brought no readable
     weather of. A refusal for too many requests says nothing about its days."""
     rows = WeatherPurchaseAttempt.objects.filter(
-        item__in=HostedRunRecheck.objects.filter(**point_fields(feed)),
+        item__in=HostedRunRecheck.objects.filter(
+            active_contracts(Mode(feed.mode), ""), **point_fields(feed)
+        ),
         generation=F("item__next_generation") - 1,
         outcome__in=(AttemptOutcome.MALFORMED_RESPONSE, AttemptOutcome.TRANSIENT_FAILURE),
     )

@@ -7,6 +7,7 @@ from decimal import Decimal
 from itertools import count
 from threading import Barrier, BrokenBarrierError, Event, Lock, Thread
 from time import sleep
+from types import SimpleNamespace
 from typing import Any
 from uuid import uuid4
 
@@ -19,6 +20,7 @@ from dramatiq import Message
 from dramatiq.middleware import TimeLimitExceeded
 from psycopg.errors import LockNotAvailable
 
+from pyracast import outbound
 from pyracast.background.deadlines import LAST_REQUEST_START
 from pyracast.hosted_weather import capacity
 from pyracast.hosted_weather.accounting import ARMED_CLAIM_TTL
@@ -54,7 +56,7 @@ from pyracast.method_forecasts.weather_history_reservations import (
     arm_weather_calls,
 )
 from pyracast.method_forecasts.weather_lanes import WeatherLanes
-from pyracast.openmeteo import fetch
+from pyracast.openmeteo import client, fetch
 from pyracast.openmeteo.access import Road, configured_access
 from pyracast.openmeteo.client import OpenMeteoError
 from pyracast.openmeteo.public_store.child import NOT_READY, RUNS_SIDE_BY_SIDE, HeldSteps
@@ -202,6 +204,10 @@ def test_a_full_minute_is_waited_for_within_the_turn(
     load = free_road(_fixed_leads(7))
     # Four requests of history a minute.
     weather.monkeypatch.setattr(capacity, "FREE_ROAD_SHARE", Decimal("0.0085"))
+    # The time that an answer may take runs by the same clock: no part of the wait counts.
+    elapsed = SimpleNamespace(monotonic=lambda: weather.clock.seconds)
+    weather.monkeypatch.setattr(outbound, "time", elapsed)
+    weather.monkeypatch.setattr(client, "monotonic", elapsed.monotonic)
     weather.slice(load.pk)
 
     assert [at - AS_OF for at, _ in weather.requests] == [timedelta()] * 4 + [61 * SECOND] * 3

@@ -377,9 +377,6 @@ def _apply_response(
         if feed.pending_attempt_token != attempt.token:
             return None
         trial = feed.pending_attempt_trial
-        if lease.extension and previous is DeliveryOutcome.NEW_VERSION_STORED:
-            # Weather of this turn ends the failures before it.
-            WeatherPointSpend.objects.filter(**point_fields(feed)).update(extension_failures=0)
         accepted = reconcile_pending_feed_attempt(feed, attempt)
         if lease.extension:
             spend = WeatherPointSpend.objects.get(**point_fields(feed))
@@ -738,9 +735,14 @@ class _SideBySideTurn:
         self._alone = {
             item for item in items if (item.model, item.kind, item.window.start) in failed
         }
-        # Whether a count of answers without weather may stand, which weather clears.
-        earlier, feed = lease.earlier, lease.feed
-        self._misses = (earlier.extension_no_data_count if earlier else feed.no_data_count) > 0
+        # Whether a count may stand that weather clears: of answers without any, and of an
+        # extension's failures.
+        earlier = lease.earlier
+        self._misses = bool(
+            earlier.extension_no_data_count or earlier.extension_failures
+            if earlier
+            else lease.feed.no_data_count
+        )
         self._arrived: deque[Answer] = deque()
         # Requests at the wire that found no place on their road.
         self._ready: list[Departure] = []

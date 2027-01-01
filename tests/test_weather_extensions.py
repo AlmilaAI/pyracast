@@ -4,7 +4,9 @@ from collections.abc import Callable
 from datetime import date, datetime, timedelta
 from decimal import Decimal
 from io import StringIO
+from itertools import count
 from pathlib import Path
+from typing import Any
 from unittest.mock import MagicMock
 
 import httpx
@@ -2314,6 +2316,39 @@ def test_weather_of_a_turn_ends_the_failures_before_it(weather: WeatherScenario)
     assert _days_asked(weather) == [5, 5]
     spend = WeatherPointSpend.objects.get()
     assert (spend.extension_status, spend.extension_failures) == ("active", 1)
+
+
+def test_the_first_weather_of_a_turn_ends_the_failures_before_it(weather: WeatherScenario) -> None:
+    feed = _lacks_earlier_days(weather, 5)
+    WeatherPointSpend.objects.update(extension_failures=5)
+    start, started = weather_lanes.WeatherLanes.start, count(1)
+
+    def once(*args: Any) -> None:
+        if next(started) > 1:
+            raise RuntimeError("no thread can start")
+        start(*args)
+
+    weather.monkeypatch.setattr(weather_lanes.WeatherLanes, "start", once)
+    weather.slice(feed.pk)
+    assert _days_asked(weather) == [5]
+    assert HostedRun.objects.filter(kind="fixed_24h").count() == 5
+    spend = WeatherPointSpend.objects.get()
+    assert (spend.extension_status, spend.extension_failures) == ("active", 1)
+
+
+def test_days_that_failed_under_an_earlier_contract_share_their_call(
+    weather: WeatherScenario,
+) -> None:
+    feed = _lacks_earlier_days(weather, 5)
+    weather.answer = lambda _: httpx.Response(503)
+    weather.slice(feed.pk)
+    HostedRunRecheck.objects.filter(kind="fixed_24h").update(contract_sha256="0" * 64)
+
+    weather.answer = weather_answer
+    weather.clock.advance(timedelta(minutes=30))
+    weather.slice(feed.pk)
+    assert _days_asked(weather) == [5] * 5
+    assert WeatherPointSpend.objects.get().extension_complete_at
 
 
 def test_a_wrong_answer_for_earlier_days_is_judged_day_by_day(weather: WeatherScenario) -> None:
