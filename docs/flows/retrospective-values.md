@@ -15,8 +15,8 @@ Estimating past days without a live forecast, and renewing older versions.
 ## How it works
 
 1. **Issued live:** no calculation deletes, detaches or replaces a live issue, reserves included
-   (record edits: [forecast-issuance.md](forecast-issuance.md)). A day needs no estimate where
-   readers show a live issue (`days_shown_live`), or its forecasts were
+   (record edits append `MethodIssueVersion`, [forecast-issuance.md](forecast-issuance.md)). A day
+   needs no estimate where readers show a live issue (`days_shown_live`), or its forecasts were
    [deleted](deleted-days.md). A live issue that cannot be shown but holds the estimate's slot
    (`day_ahead_slot`) leaves the day empty, with its reason.
 2. **Missing and stale work:** automatic planning queues missing days newest-first after
@@ -30,8 +30,7 @@ Estimating past days without a live forecast, and renewing older versions.
    start immediately. Market readings and weather withdrawals never do. With
    `PYRACAST_FITS_PAST=renew`, estimates whose fit is not their day's renew too; with
    `PYRACAST_WEATHERNEXT_PAST=all`, those as of the morning once, when the plant has the
-   [whole archive](country-weather.md) and its earliest learning. A day that lacked a
-   copied run renews once it comes (`runs_that_came_late`).
+   [whole archive](country-weather.md) and its earliest learning.
 4. **Atomic swap:** each calculation uses the present meter point,
    records stored by request time, weather published by the original D−1 slot and
    [tomorrow's version](../FORECAST_METHOD.md#versions) — never calling providers. With that
@@ -45,8 +44,8 @@ Estimating past days without a live forecast, and renewing older versions.
 5. **First day** (`src/pyracast/plants/past_start.py`): one dated console setting. Days before
    4 April 2026 open with `all` and wait, plant by plant, for
    [their weather](weather-extensions.md) and the archive (`_has_weather`), so that each is
-   calculated once. Moved earlier, settled meters ask for earlier months. Moved
-   later, calculated days stay.
+   calculated once. Moved earlier, settled meters ask for the months before it, then facts,
+   weather and estimates follow. Moved later, waiting days are dropped; calculated ones stay.
 
 ## Must hold
 

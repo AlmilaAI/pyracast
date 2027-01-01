@@ -287,7 +287,7 @@ def _plan(plant: Plant, now: datetime, is_quiet: QuietCheck) -> None:
     if not method_serves_rows(rows, configuration.measurement_basis):
         return
     planned = _next_work(plant, default_facts, capacity, now)
-    # But for runs of our own copy nothing renews a forecast for weather that came after it.
+    # Nothing renews a forecast again for weather that came after it.
     if planned is None or waiting_for_earlier_weather((plant.pk,), now):
         return
     if not is_quiet(max(now, timezone.now())):

@@ -20,7 +20,7 @@ rest of 2026 (`rest_of_the_archive`).
    a time, over Google, then AWS: behind other background work, slower while past days are
    calculated (`COUNTRY_RUN_PAUSE`), and not between 08:20 and 10:00 Istanbul time. A
    failed run waits longer each time, at most a week. After `COUNTS_AS_MISSING_AFTER` failures
-   [earlier days](weather-extensions.md) go on without it; kept later, it renews them once.
+   [earlier days](weather-extensions.md) go on without it; those calculated so stay as they are.
 2. **Reading:** the store lane of [new history](hosted-weather.md) takes these runs like those of
    the public store, which still gives ground and grid heights. They cost no call. A later run
    that the copy lacks is asked from the free host.

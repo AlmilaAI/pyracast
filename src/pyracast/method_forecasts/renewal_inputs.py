@@ -6,13 +6,10 @@ from decimal import Decimal
 
 from django.db.models import Exists, F, OuterRef, Q
 
-from pyracast.forecast_method.contract import Member
 from pyracast.hosted_weather.models import WeatherExtensionSpan, WeatherPointSpend
-from pyracast.hosted_weather.plan import EVENING_MODELS, FIXED_THROUGH, SINGLE_RUNS_FROM
+from pyracast.hosted_weather.plan import FIXED_THROUGH
 from pyracast.hosted_weather.points import coordinate_decimal, coordinate_decimal_sql
-from pyracast.hosted_weather.selection import admissible_runs, at_point
 from pyracast.openmeteo.access import Mode
-from pyracast.openmeteo.series import Point as Place
 from pyracast.plants.models import (
     MethodIssue,
     MethodIssueOrigin,
@@ -23,7 +20,6 @@ from pyracast.plants.present_version import of_the_morning
 from pyracast.regions.models import Region
 from pyracast.weather_centres.point_history import missing_history_points
 
-from .gate import Closing, runs_for_target
 from .weather_feed_planning import past_days_may_begin
 from .weather_history_state import active_feeds
 
@@ -101,48 +97,6 @@ def earliest_weather_is_in(facts: PlantMethodFacts, learnt_from: date) -> bool:
         # An earlier release calls a point complete without the weather of those days.
         extension_complete_at=F("extension_whole_at"),
     ).exists()
-
-
-def runs_that_came_late(
-    facts: PlantMethodFacts, learnt_from: date, estimates: Mapping[int, datetime], now: datetime
-) -> dict[int, tuple[int, ...]]:
-    """By estimate of a day before named runs, with the time of the weather that it knew: the runs
-    of our copy that counted as missing then and that it would have read before its own. None
-    while the point still waits for others, so that the day is calculated again once."""
-    if not estimates:
-        return {}
-    late = tuple(
-        at_point(admissible_runs(Mode.PAID, now), Place(facts.latitude, facts.longitude))
-        .filter(
-            kind="single_run",
-            model__in=EVENING_MODELS,
-            first_hour__lt=SINGLE_RUNS_FROM,
-            availability__available_at__gt=min(estimates.values()),
-        )
-        .order_by("pk")
-        .values_list("pk", "model", "first_hour", "availability__available_at")
-    )
-    if not late or not earliest_weather_is_in(facts, learnt_from):
-        return {}
-    rows = MethodIssue.objects.filter(pk__in=estimates).values_list(
-        "pk",
-        "slot_at",
-        "target_date",
-        "inputs__target_runs",
-        "inputs__weather_until",
-        "inputs__weather_published",
-    )
-    found = {}
-    for pk, slot_at, day, read, until, published in rows:
-        closing = Closing.recorded({"weather_until": until, "weather_published": published})
-        found[pk] = tuple(
-            run_id
-            for run_id, model, starts_at, came_at in late
-            if came_at > estimates[pk]
-            and starts_at in runs_for_target(Member(model), slot_at, day, closing)
-            and starts_at.isoformat() > read.get(model, {}).get("initialised_at", "")
-        )
-    return found
 
 
 def region_point(region: Region) -> Point:

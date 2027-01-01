@@ -8,7 +8,6 @@ import pytest
 from django.conf import LazySettings
 from django.contrib.auth.models import User
 from django.db import DatabaseError, transaction
-from django.db.models import F
 from django.utils import timezone
 
 from pyracast.accounts.authorization import Member as Workspace
@@ -92,7 +91,6 @@ from tests.support.weather_loads import WeatherKey, seed_held, weather_feed
 pytestmark = pytest.mark.django_db(transaction=True)
 JANUARY = date(2026, 1, 1)
 APRIL = date(2026, 4, 4)
-FIRST_DAYS = [JANUARY + offset * DAY for offset in range(3)]
 OLD_PLANT = date(2019, 6, 1)
 
 
@@ -673,78 +671,6 @@ def test_the_earliest_days_are_calculated_once_all_their_weather_is_in(
     spans.update(first_day=november)
     settings.PYRACAST_WEATHERNEXT_PAST = "read"
     assert oldest() == (APRIL, APRIL)
-
-
-def _midnight(day: date) -> datetime:
-    return datetime.combine(day, time(), UTC)
-
-
-@pytest.fixture
-def calculated_without(
-    site: Morning, monkeypatch: pytest.MonkeyPatch, settings: LazySettings
-) -> WeatherKey:
-    """The run that our copy could not get when the first days of January were calculated."""
-    kept = five_days_kept(monkeypatch, settings, LAST - DAY, site.now)
-    november = site.facts.history_from
-    production_arrives(site, november, date(2026, 1, 4))
-    weather_arrives(site)
-    admit_extension_spans(point_fields(active_feeds().get()), [(november, LAST)], site.now)
-    WeatherPointSpend.objects.update(extension_complete_at=site.now, extension_whole_at=site.now)
-    boxes_arrive(site.now, *kept)
-    cut_for(site.plant, site.now, *kept)
-    lacking = WeatherKey(Model.ECMWF_IFS025, _midnight(JANUARY))
-    leads = [
-        WeatherKey(model, _midnight(day), "fixed_48h")
-        for day in FIRST_DAYS
-        for model in (Model.ICON_GLOBAL, Model.GFS_GLOBAL)
-    ]
-    runs = [
-        WeatherKey(model, _midnight(JANUARY) + offset * DAY)
-        for offset in range(-2, 2)
-        for model in (Model.ECMWF_IFS025, Model.ECMWF_AIFS025_SINGLE)
-    ]
-    held = [*leads, *(run for run in runs if run != lacking)]
-    seed_held(site.plant, held, fetched_at=site.now)
-    for day in FIRST_DAYS:
-        unit = past_day_unit(site.plant, site.facts, day=day)
-        RetrospectiveRequest.objects.filter(pk=unit.request_id).update(created_at=site.now)
-        deliver_retrospective_unit(unit.pk)
-    assert sorted(estimated_days(site)) == FIRST_DAYS
-    # All others are left out.
-    moved_to(LAST + 30 * DAY)
-    site.now += DAY
-    return lacking
-
-
-def _reads(day: date) -> str:
-    row = MethodIssue.objects.get(target_date=day)
-    initialised: str = row.inputs["target_runs"][Model.ECMWF_IFS025]["initialised_at"]
-    return initialised
-
-
-def test_a_run_that_our_copy_gets_after_all_renews_the_day_that_lacked_it_once(
-    site: Morning, calculated_without: WeatherKey
-) -> None:
-    def renewed() -> list[tuple[date, str, str]]:
-        reconcile_retrospective(site.now)
-        return deliver(site)
-
-    second, run = JANUARY + DAY, calculated_without.first_hour
-    assert _reads(second) == (run - DAY).isoformat()
-    assert renewed() == []
-
-    seed_held(site.plant, [calculated_without], fetched_at=site.now)
-    spends = WeatherPointSpend.objects.all()
-    # While more is on its way to the point, the day would be calculated twice.
-    spends.update(extension_complete_at=None)
-    assert renewed() == []
-    spends.update(extension_complete_at=F("extension_whole_at"))
-    site.now += HOUR
-    # The sale for the day before closed first, and the day after has newer runs.
-    assert renewed() == [(second, "replaced", "")]
-    assert _reads(second) == run.isoformat()
-    site.now += HOUR
-    assert renewed() == []
 
 
 def test_a_new_place_begins_with_a_year_of_weather_and_asks_for_the_rest_after_it(
