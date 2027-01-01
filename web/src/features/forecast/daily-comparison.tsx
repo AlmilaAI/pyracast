@@ -267,8 +267,8 @@ export function DailyComparison({
                                                     : dayProvisional(day)
                                             }
                                             forecastName={forecastNote(day)}
-                                            provisionalForecast={
-                                                day.provisional_record_days !=
+                                            provisionalRecordDays={
+                                                day.provisional_record_days ??
                                                 null
                                             }
                                             sameAsForecast={planIsComparedForecast(

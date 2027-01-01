@@ -3014,6 +3014,13 @@ msgstr "%(first)s tarihinden itibaren · %(basis)s"
 msgid "From date (YYYY-MM-DD)"
 msgstr "Başlangıç tarihi (YYYY-AA-GG)"
 
+msgid ""
+"From the review day on, check the readings against the final statement and "
+"enter its reference; the trial closes only then."
+msgstr ""
+"İnceleme gününden sonra ölçümün nihai bildirimle eşleştiğini doğrulayıp "
+"bildirimin referansını girin; deneme ancak o zaman kapanır."
+
 msgid "From us"
 msgstr "Bizden"
 
@@ -3176,6 +3183,14 @@ msgstr "Nasıl söylediler?"
 
 msgid "How did you confirm authority?"
 msgstr "Yetkiyi nasıl doğruladınız?"
+
+#, python-format
+msgid ""
+"I am also sending you the hourly comparison for %(span)s in a separate "
+"email."
+msgstr ""
+"%(span)s döneminin saat saat karşılaştırmasını da ayrı bir e-postayla "
+"gönderiyorum."
 
 msgid "I checked the first day, source and rates."
 msgstr "İlk günü, dayanağı ve oranları kontrol ettim."
@@ -5416,13 +5431,6 @@ msgstr "Tahminleri kapalı santraller"
 
 msgid "Platform administrator accounts cannot join a workspace."
 msgstr "Platform yöneticisi hesapları bir çalışma alanına katılamaz."
-
-msgid ""
-"Please look at this: does the email come on time, does the file fit your "
-"work, do the outages you enter show in the forecast."
-msgstr ""
-"Bu sürede şunlara bakın: e-posta saatinde geliyor mu, dosya işinize uyuyor "
-"mu, girdiğiniz duruşlar tahmine yansıyor mu."
 
 msgid "Positive value (MW)"
 msgstr "Pozitif değer (MW)"
@@ -8102,14 +8110,6 @@ msgstr "Bu sayfa güncel değil."
 msgid "This page was out of date. Nothing was deleted."
 msgstr "Bu sayfa eskimişti. Hiçbir şey silinmedi."
 
-#, python-format
-msgid ""
-"This period alone does not show how close we are to your plan; for that I am"
-" sending the hourly comparison for %(span)s separately."
-msgstr ""
-"Bu süre, planınıza ne kadar yakın olduğumuzu tek başına göstermez; bunun "
-"için %(span)s döneminin saat saat karşılaştırmasını ayrıca gönderiyorum."
-
 msgid "This person can get no emails from us any more."
 msgstr "Bu kişiye artık e-posta gönderemeyiz."
 
@@ -8592,6 +8592,13 @@ msgstr "Geçiş anahtarını kullan"
 
 msgid "Use selected unit"
 msgstr "Seçilen birimi kullan"
+
+msgid ""
+"Use the daily forecast email and its Excel file in your work during the "
+"trial; the outages you enter show in the forecast."
+msgstr ""
+"Deneme boyunca günlük tahmin e-postasını ve Excel dosyasını işinizde "
+"kullanın; girdiğiniz duruşlar tahmine yansır."
 
 msgid "Use the exact unit ID or EIC to find a unit beyond these results."
 msgstr ""

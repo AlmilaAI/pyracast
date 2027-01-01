@@ -55,7 +55,7 @@ class PortfolioPlantForecast:
     measurement_basis: MeasurementBasis
     status: PortfolioForecastStatus
     outage_status: PortfolioOutageStatus
-    provisional: bool
+    provisional_record_days: int | None
     issued_at: datetime | None
     daylight_hours: tuple[datetime, ...]
     hours: Mapping[datetime, PortfolioHourValue]
@@ -77,7 +77,7 @@ class PortfolioFlatRow:
     measurement_basis: MeasurementBasis
     forecast_mwh: float | None
     status: PortfolioForecastStatus
-    provisional: bool
+    provisional_record_days: int | None
     outage_status: PortfolioOutageStatus
     outage_impact_mwh: float | None
 

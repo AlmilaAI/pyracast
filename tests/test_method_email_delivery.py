@@ -106,8 +106,8 @@ def test_first_render_failure_sends_an_unavailable_notice_without_a_forecast_sou
     assert delivery.method_issue_id is None
     (notice,) = mail.outbox
     assert (
-        "Tomorrow's forecast is not ready yet. If it becomes ready, we will email you again by "
-        "15:25." in notice.body
+        "Tomorrow's forecast is being prepared. If it is ready by 15:25, we will email "
+        "you again." in notice.body
     )
     assert not notice.attachments
 
@@ -139,8 +139,8 @@ def test_retry_that_sends_an_unavailable_notice_keeps_the_issue_and_omits_its_ti
     assert delivery.method_issue_id == issued.pk
     (notice,) = mail.outbox
     assert (
-        "Tomorrow's forecast is not ready yet. If it becomes ready, we will email you again by "
-        "15:25." in notice.body
+        "Tomorrow's forecast is being prepared. If it is ready by 15:25, we will email "
+        "you again." in notice.body
     )
     assert not notice.attachments
 

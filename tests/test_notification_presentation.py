@@ -194,9 +194,9 @@ def test_a_stale_forecast_shows_last_update_in_one_notice(
 ) -> None:
     message = rendered(context(payload()), language, stale=True)
     sentence, line = {
-        "en": ("The forecast could not be updated.", "Last update: 15 Nov 2026, 11:00"),
+        "en": ("Showing the previous forecast.", "Last update: 15 Nov 2026, 11:00"),
         "tr": (
-            "Tahmin güncellenemedi.",
+            "Önceki tahmin gösteriliyor.",
             "Son güncelleme: 15 Kas\u0131m 2026, 11:00",
         ),
     }[language]
@@ -275,7 +275,7 @@ def test_tomorrow_leads_with_two_grouped_decimals_and_today_follows(
         (
             "missing",
             "tr",
-            "Example solar plant: 16 Kas\u0131m Pazartesi tahmini henüz yok",
+            "Example solar plant: 16 Kas\u0131m Pazartesi için tahmin yok",
         ),
     ],
 )
@@ -403,14 +403,14 @@ def test_only_an_incomplete_tomorrow_says_by_when_a_new_email_follows(
     [
         (
             "en",
-            "Tomorrow's forecast is not ready yet. If it becomes ready, we will email you again "
-            "by 15:25.",
+            "Tomorrow's forecast is being prepared. If it is ready by 15:25, we will email "
+            "you again.",
             "Open plant in Pyracast",
         ),
         (
             "tr",
-            "Yar\u0131n\u0131n tahmini henüz haz\u0131r değil. "
-            "Haz\u0131r olursa en geç 15:25'te yeniden e-posta göndeririz.",
+            "Yar\u0131n\u0131n tahmini haz\u0131rlan\u0131yor. "
+            "15:25 öncesinde haz\u0131r olursa yeniden e-posta göndeririz.",
             "Santrali Pyracast&#x27;te aç",
         ),
     ],
@@ -438,7 +438,7 @@ def test_a_mail_after_the_last_update_promises_no_other_and_carries_no_file(
 ) -> None:
     message = rendered(context(None, today=empty() if today else None))
     for part in (unescape(message["html"]), message["body"]):
-        assert "Tomorrow's forecast is not ready yet." in part
+        assert "There is no forecast for tomorrow." in part
         assert "email you again" not in part
         assert ("Today's forecast" in part) is (today is None)
     assert "attachment_name" not in message
@@ -1198,9 +1198,9 @@ def test_stale_tomorrow_never_uses_todays_slot(language: str, slot: str | None) 
     cast(list[dict[str, object]], source["days"])[1]["slot_at"] = slot
     message = rendered(source, language, stale=True)
     title = (
-        "Tomorrow\u2019s forecast could not be updated."
+        "Showing the previous forecast for tomorrow."
         if language == "en"
-        else "Yar\u0131n\u0131n tahmini güncellenemedi."
+        else "Yar\u0131n için önceki tahmin gösteriliyor."
     )
     label = "Last update:" if language == "en" else "Son güncelleme:"
     for part in (message["body"], message["html"], workbook_text(message)):

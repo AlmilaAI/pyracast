@@ -721,7 +721,7 @@ def test_the_next_update_replaces_one_that_may_have_gone_out(transport: Morning)
     assert plan.predecessor_id == sale.pk
     assert process_notification(plan.pk, changed_at + 15 * MINUTE)
     assert len(OpeningBackend.sent) == 2
-    assert "If you received the 10:15 email" in str(OpeningBackend.sent[-1].body)
+    assert "replaces the 10:15 email" in str(OpeningBackend.sent[-1].body)
     sale.refresh_from_db()
     assert sale.status == "uncertain"
 
@@ -1094,14 +1094,12 @@ def test_stale_production_warning_matches_forecast_in_regular_preview_and_replac
     lines = (
         (
             f"Latest usable production: {day}",
-            "The forecast is corrected with production up to that day. "
-            "Until newer data arrives, it can become less accurate.",
+            "The forecast updates automatically as new production data arrives.",
         )
         if language == "en"
         else (
             f"Son kullan\u0131labilir üretim: {day}",
-            "Tahmin o tarihe kadarki üretimle düzeltiliyor. "
-            "Yeni üretim verisi gelene kadar doğruluğu azalabilir.",
+            "Yeni üretim verisi geldikçe tahmin otomatik güncellenir.",
         )
     )
 
@@ -1252,7 +1250,6 @@ def test_slow_replay_keeps_the_record_clock_and_waits_spend_no_attempt(
     row.refresh_from_db()
     assert row.preparation_deadline == deadline
     assert row.attempts == 1
-    assert "Sent late" not in str(mail.outbox[-1].body)
 
 
 def test_console_history_and_health_distinguish_reversions_from_missed_mail(

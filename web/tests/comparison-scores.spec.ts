@@ -30,7 +30,7 @@ const labels = {
         previous: "Previous day",
         next: "Next day",
         provisional: "Partly provisional output",
-        provisionalForecast: "Provisional forecast",
+        provisionalForecast: "From 9 days of production",
         outage: "Outage",
         smallNumbers:
             "Small numbers show output − forecast and output − KGÜP. Bold marks the closer value.",
@@ -47,7 +47,7 @@ const labels = {
         previous: "Önceki gün",
         next: "Sonraki gün",
         provisional: "Kısmen geçici üretim",
-        provisionalForecast: "Geçici tahmin",
+        provisionalForecast: "9 günlük üretimle",
         outage: "Kesinti",
         smallNumbers:
             "Küçük sayılar üretim − tahmin ve üretim − KGÜP farklarıdır. Kalın değer üretime daha yakındır.",
@@ -128,8 +128,8 @@ for (const language of ["en", "tr"] as const) {
         await page.locator(".comparison-date-button").first().click();
         await expect(notice).toHaveText(
             tr
-                ? "Geçici tahmin: santralin 9 günlük üretimiyle hesaplandı."
-                : "Provisional forecast, based on 9 days of the plant's production.",
+                ? "Santralin 9 günlük üretimiyle hesaplandı."
+                : "Calculated with 9 days of the plant's production.",
         );
 
         await page
@@ -456,13 +456,13 @@ for (const language of ["en", "tr"] as const) {
                     ? [
                           "Model tahmini",
                           "3/4 saat",
-                          "Tahmin güncellenemedi.",
+                          "Tahmin güncellemesi tamamlanamadı.",
                           "· Kesinti",
                       ]
                     : [
                           "Model forecast",
                           "3 of 4 hours",
-                          "Forecast update failed.",
+                          "The forecast update was not completed.",
                           "· Outage",
                       ],
             );

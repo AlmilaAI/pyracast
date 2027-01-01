@@ -68,7 +68,7 @@ from pyracast.notifications.presentation import (
     tomorrow_assumed_state,
     tomorrow_total,
 )
-from pyracast.notifications.reminder_notice import due_line, forecast_mail
+from pyracast.notifications.reminder_notice import forecast_mail
 from pyracast.notifications.reminder_slot import (
     carries_until,
     days_to_carry,
@@ -1122,10 +1122,7 @@ def _refresh_open_losses(
                 prepared_at=delivery.prepared_at or delivery.scheduled_for,
                 report_context=updated_context,
                 stale=delivery.forecast_kind == PreparedMessageKind.SAVED_COMPLETE,
-                mail=replace(
-                    forecast_mail(delivery, with_stop=payload.get("stop_footer") is True),
-                    due_line=cast(str, payload["due_line"]),
-                ),
+                mail=forecast_mail(delivery, with_stop=payload.get("stop_footer") is True),
                 subject=cast(str, payload["subject"]),
             )
         updated_payload: dict[str, object] = {
@@ -1249,40 +1246,22 @@ def revalidate_before_transmit(
     return True
 
 
-def _update_lead(changed: ChangedHours | None, *, arrived: bool) -> str:
+def _update_lead(changed: ChangedHours | None) -> str:
     """Without a comparison it names no day as the changed one."""
-    if changed is None and arrived:
+    if changed is None:
         return pgettext(
             "forecast mail update lead",
             "The forecast was updated and replaces the %(previous_time)s email.",
         )
-    if changed is None:
-        return pgettext(
-            "forecast mail update lead",
-            "The forecast was updated. If you received the %(previous_time)s email, "
-            "use this one instead.",
-        )
-    if changed.only_today and arrived:
+    if changed.only_today:
         return pgettext(
             "forecast mail update lead",
             "Today's forecast was updated and replaces the %(previous_time)s email. "
             "Tomorrow is unchanged.",
         )
-    if changed.only_today:
-        return pgettext(
-            "forecast mail update lead",
-            "Today's forecast was updated. If you received the %(previous_time)s email, "
-            "use this one instead. Tomorrow is unchanged.",
-        )
-    if arrived:
-        return pgettext(
-            "forecast mail update lead",
-            "The forecast for %(day)s was updated and replaces the %(previous_time)s email.",
-        )
     return pgettext(
         "forecast mail update lead",
-        "The forecast for %(day)s was updated. If you received the %(previous_time)s "
-        "email, use this one instead.",
+        "The forecast for %(day)s was updated and replaces the %(previous_time)s email.",
     )
 
 
@@ -1323,7 +1302,7 @@ def _replaced_email(
         delivery.pk, compared, None, event=UPDATE_DETAILS_FAILED
     )
     with translation.override(delivery.language):
-        lead = _update_lead(changed, arrived=arrived) % {
+        lead = _update_lead(changed) % {
             "day": assumed_day(tomorrow),
             "previous_time": update_moment_text(
                 prior.sent_at or prior.transmit_started_at or prior.scheduled_for,
@@ -1396,8 +1375,6 @@ def _freeze(
         if message is None:
             context = {**context, "days": [{**day, "other": None} for day in days]}
     message = message or rendered()
-    with translation.override(delivery.language):
-        frozen_due_line = due_line(delivery)
     has_today = prepared.today_issue is not None and (
         _has_data(today_figures) or _has_data(tomorrow_figures)
     )
@@ -1418,7 +1395,6 @@ def _freeze(
         "prepared_message": {
             **message_payload(message),
             "report_context": context,
-            "due_line": frozen_due_line,
             "stop_footer": True,
         },
     }

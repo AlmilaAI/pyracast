@@ -210,8 +210,8 @@ for (const role of ["admin", "viewer"] as const) {
             const currentRow = items.nth(1);
             const sentence =
                 language === "en"
-                    ? "Newer forecast data was not available."
-                    : "Daha yeni tahmin verisi alınamadı.";
+                    ? "Prepared with the previous forecast."
+                    : "Önceki tahminle hazırlandı.";
 
             await expect(
                 savedRow.getByText(sentence, { exact: true }),
@@ -344,7 +344,7 @@ for (const [last_error, status, shown] of [
     [
         "provisional_forecast",
         "skipped",
-        "The forecast email starts after 14 days of production.",
+        "The forecast emails start once there are 14 days of production.",
     ],
     [
         "cancelled_by_settings_change",
@@ -539,7 +539,7 @@ test("the settings say that the first forecast email waits for 14 days of produc
         starts_on: null,
     });
     await expect((await openEmail(page)).getByRole("status")).toHaveText(
-        "The forecast email starts after 14 days of production.",
+        "The forecast emails start once there are 14 days of production.",
     );
 });
 

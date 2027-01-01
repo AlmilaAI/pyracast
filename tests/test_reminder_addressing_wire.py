@@ -408,7 +408,7 @@ def prepare_shape(system: System, monkeypatch: pytest.MonkeyPatch, shape: str) -
 
 
 NO_FIGURES = (
-    "Tomorrow's forecast is not ready yet. If it becomes ready, we will email you again by 15:25."
+    "Tomorrow's forecast is being prepared. If it is ready by 15:25, we will email you again."
 )
 FOOTER = "The workspace administrators choose the send time, the updates and the recipients."
 

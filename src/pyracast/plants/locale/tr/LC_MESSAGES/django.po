@@ -32,6 +32,12 @@ msgstr[1] "%(days)d gün"
 msgid "%(days)d of %(requested)d days"
 msgstr "%(days)d/%(requested)d gün"
 
+#, python-format
+msgid "%(days)s day of production"
+msgid_plural "%(days)s days of production"
+msgstr[0] "%(days)s günlük üretimle"
+msgstr[1] "%(days)s günlük üretimle"
+
 msgid ""
 "%(from_day)s–%(to_day)s: with %(count)d or more fault entries, deviation "
 "charge rises by %(percent)d%%"
@@ -266,6 +272,9 @@ msgstr "GÖP tahmini"
 msgid "Days"
 msgstr "Günler"
 
+msgid "Days of production (if under 14)"
+msgstr "Üretim günü (14'ten azsa)"
+
 msgid "Declared"
 msgstr "Beyan edilen"
 
@@ -493,9 +502,6 @@ msgstr "Tahmin durumu"
 
 msgid "Forecast time"
 msgstr "Tahmin saati"
-
-msgid "Forecast update failed."
-msgstr "Tahmin güncellenemedi."
 
 msgid "Freestanding"
 msgstr "Açık raf"
@@ -1030,6 +1036,9 @@ msgstr "Hazırlandığı gün"
 msgid "Previous forecast"
 msgstr "Önceki tahmin"
 
+msgid "Previous forecast · Update not completed"
+msgstr "Önceki tahmin · Güncelleme tamamlanamadı"
+
 msgid "Price pending"
 msgstr "Fiyat bekleniyor"
 
@@ -1206,6 +1215,9 @@ msgstr "Geçici AC güç sınırı (MW)"
 
 msgid "The first version filed for the day"
 msgstr "Gün için girilen ilk sürüm"
+
+msgid "The forecast update was not completed."
+msgstr "Tahmin güncellemesi tamamlanamadı."
 
 msgid ""
 "The panel power or export limit from %(date)s is below this inverter "

@@ -97,7 +97,7 @@ def test_method_email_uses_issued_figures_and_only_applies_known_outage_limits(
     assert "Forecast data:" not in message.body
     sheet = attached_sheet(message)
     assert sheet["A10" if effect == "plant_stopped" else "A6"].value == (
-        "Tomorrow\u2019s forecast could not be updated. Last update: 10 Nov 2026, 08:00"
+        "Showing the previous forecast for tomorrow. Last update: 10 Nov 2026, 08:00"
     )
     if partial:
         assert "Data is missing for part of the day" in message.body
@@ -141,12 +141,12 @@ def test_failed_and_free_issues_leave_method_days_missing(
     assert context["days"][1]["issue_id"] is None
     assert context["days"][1]["normal"] is None
     assert context["days"][1]["slot_at"] is None
-    assert "no forecast for" in mail.outbox[0].subject
+    assert "in preparation" in mail.outbox[0].subject
     if today_available:
         assert "Today's forecast \u00b7 Tuesday 10 November 2026: 160.00 MWh" in mail.outbox[0].body
         assert (
-            "Tomorrow's forecast is not ready yet. If it becomes ready, we will email you again "
-            "by 15:25." in mail.outbox[0].body
+            "Tomorrow's forecast is being prepared. If it is ready by 15:25, we will email "
+            "you again." in mail.outbox[0].body
         )
         assert not mail.outbox[0].attachments
 
@@ -172,7 +172,7 @@ def test_email_shows_both_days_from_the_latest_update(
     assert "150.00 MWh" in message.body
     assert "110.00 MWh" in message.body
     assert "Forecast data:" not in message.body
-    assert "The forecast could not be updated." not in message.body
+    assert "Showing the previous forecast." not in message.body
     sheet = attached_sheet(message)
     assert (sheet["C7"].value, sheet["C8"].value) == (150, 110)
 
@@ -211,7 +211,7 @@ def test_email_marks_an_issue_current_only_in_its_own_morning(
     assert delivery.forecast_kind == kind
     assert delivery.prepared_message is not None
     message = build_message(delivery)
-    sentence = "The forecast could not be updated."
+    sentence = "Showing the previous forecast."
     assert (sentence in message.body) is stale
     assert (sentence in delivery.prepared_message["html"]) is stale
     assert (
@@ -240,7 +240,7 @@ def test_email_marks_an_earlier_issue_as_saved(
 
 def assert_stale_message(delivery: NotificationDelivery) -> None:
     (message,) = mail.outbox
-    stale = "The forecast could not be updated."
+    stale = "Showing the previous forecast."
     assert stale in message.body
     assert delivery.prepared_message is not None
     assert stale in delivery.prepared_message["html"]
@@ -261,7 +261,7 @@ def test_email_keeps_the_morning_current_when_provider_updates_are_disabled(
     assert delivered
     delivery.refresh_from_db()
     assert delivery.forecast_kind == "current"
-    assert "The forecast could not be updated." not in mail.outbox[0].body
+    assert "Showing the previous forecast." not in mail.outbox[0].body
     assert "150.00 MWh" in mail.outbox[0].body
     assert delivery.method_issue_id == selected.pk
 
@@ -278,11 +278,11 @@ def test_email_shows_the_figure_and_names_the_missing_day(
     assert delivered
     delivery.refresh_from_db()
     (message,) = mail.outbox
-    subject = "no forecast for" if missing == TOMORROW else ": forecast for"
-    assert subject in message.subject
+    assert ": forecast for" in message.subject
+    assert ("in preparation" in message.subject) is (missing == TOMORROW)
     assert "150.00 MWh" in message.body
     if missing == TOMORROW:
-        assert "Tomorrow's forecast is not ready yet." in message.body
+        assert "Tomorrow's forecast is being prepared." in message.body
         assert not message.attachments
     else:
         assert message.body.count("No forecast data for this day.") == 1
@@ -305,8 +305,8 @@ def test_email_without_either_day_has_no_figures_or_workbook(
     delivery.refresh_from_db()
     (message,) = mail.outbox
     assert (
-        "Tomorrow's forecast is not ready yet. If it becomes ready, we will email you again by "
-        "15:25." in message.body
+        "Tomorrow's forecast is being prepared. If it is ready by 15:25, we will email "
+        "you again." in message.body
     )
     assert not message.attachments
     assert delivery.forecast_kind == "unavailable"
@@ -328,8 +328,8 @@ def test_email_without_figures_does_not_link_the_same_day_issue(
     assert delivery.prepared_message["report_context"]["days"][0]["issue_id"] == today.pk
     (message,) = mail.outbox
     assert (
-        "Tomorrow's forecast is not ready yet. If it becomes ready, we will email you again by "
-        "15:25." in message.body
+        "Tomorrow's forecast is being prepared. If it is ready by 15:25, we will email "
+        "you again." in message.body
     )
     assert not message.attachments
     assert delivery.today_issue_id is None
@@ -1700,8 +1700,7 @@ def test_frozen_delivery_drops_only_answered_or_closed_open_losses_without_drift
     assert "110 MWp of panels in service" not in str(addition_attempt.body)
 
     # Variant C + Variant D + E1: answer ONE of the two identical station losses, ALSO rename the
-    # workspace, and move preparation_deadline past scheduled_for + PREPARATION_GRACE (would make
-    # live due_line non-empty).
+    # workspace, and move preparation_deadline past scheduled_for + PREPARATION_GRACE.
     monkeypatch.setattr(timezone, "now", lambda: retry_add_at + timedelta(minutes=1))
     record_open_loss_answer(
         *scope,
@@ -1728,8 +1727,6 @@ def test_frozen_delivery_drops_only_answered_or_closed_open_losses_without_drift
     assert "Renamed Workspace After Freeze" not in sent.body
     assert "Renamed Workspace After Freeze" not in sent_html
     assert reminder_footer() in sent.body
-    assert "Sent late (due at" not in sent.body
-    assert "Sent late (due at" not in sent_html
     assert sent.body == frozen_body.replace(f"{station_17_line}\n", "", 1)
     assert sent.body.count(station_17_line) == 0
     assert sent.body.count(station_18_line) == 1
@@ -1758,8 +1755,7 @@ def test_frozen_delivery_drops_only_answered_or_closed_open_losses_without_drift
     assert delivery.prepared_message == sent_payload
 
     # Variant B + late-at-freeze E1 + normal no-forecast: freeze a late no-forecast delivery with
-    # added_after_freeze open, then close it; retry drops the prompt and Outages link while
-    # preserving the frozen due_line and frozen subject.
+    # added_after_freeze open, then close it; retry drops the prompt and Outages link.
     next_delivery = queue_forecast_slot(delivery.schedule, 2)
     next_slot = next_delivery.scheduled_for
     next_delivery.preparation_deadline = next_slot + timedelta(minutes=30)
@@ -1768,7 +1764,6 @@ def test_frozen_delivery_drops_only_answered_or_closed_open_losses_without_drift
     next_delivery.refresh_from_db()
     assert next_delivery.prepared_message is not None
     assert "110 MWp" in next_delivery.prepared_message["body"]
-    assert "Sent late (due at 09:00)." in next_delivery.prepared_message["body"]
     assert "attachment_base64" not in next_delivery.prepared_message
     monkeypatch.setattr(timezone, "now", lambda: next_slot + timedelta(minutes=2))
     finish_incident(
@@ -1782,11 +1777,9 @@ def test_frozen_delivery_drops_only_answered_or_closed_open_losses_without_drift
     assert isinstance(late_msg, EmailMultiAlternatives)
     assert "110 MWp" not in str(late_msg.body)
     assert "/outages/" not in str(late_msg.body)
-    assert "Sent late (due at 09:00)." in str(late_msg.body)
-    assert "Sent late (due at 09:00)." in str(late_msg.alternatives[0][0])
     assert (
-        "Tomorrow's forecast is not ready yet. If it becomes ready, we will email you again by "
-        "15:25." in str(late_msg.body)
+        "Tomorrow's forecast is being prepared. If it is ready by 15:25, we will email "
+        "you again." in str(late_msg.body)
     )
 
 

@@ -110,6 +110,7 @@ class ForecastReport(MailIdentity):
     days: tuple[ReportDay, ...]
     display_units: DisplayUnits
     stale: bool
+    provisional_record_days: int | None = None
     latest_usable_production_day: date | None = None
     old_production_day: date | None = None
     assumed_state: AssumedState | None = None
@@ -663,6 +664,7 @@ def present_report(
             cast(Mapping[str, Any] | None, context.get("display_units"))
         ),
         stale=stale,
+        provisional_record_days=cast(int | None, context.get("provisional_record_days")),
         resolution_minutes=report_interval,
         today_provisional=context.get("today_provisional") is True,
         outages_unchecked_since=datetime.fromisoformat(unchecked)

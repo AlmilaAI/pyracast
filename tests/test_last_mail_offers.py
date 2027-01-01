@@ -306,9 +306,9 @@ def test_the_letters_are_in_the_language_of_the_emails(
     letter = trial_letter(plant.region, plant, day, NOON)
     assert letter.startswith(
         "Örnek GES için ücretsiz deneme başladı. Son tahmin e-postası 1 Şubat Pazartesi günü "  # noqa: RUF001
-        "gelir; süre sonunda ücret doğmaz.\n\nBu sürede şunlara bakın:"  # noqa: RUF001
+        "gelir; süre sonunda ücret doğmaz.\n\nDeneme boyunca günlük tahmin e-postasını "  # noqa: RUF001
     )
-    assert "Bu süre, planınıza ne kadar yakın olduğumuzu tek başına göstermez;" in letter  # noqa: RUF001
+    assert "döneminin saat saat karşılaştırmasını da ayrı bir e-postayla" in letter  # noqa: RUF001
     assert "satın alma biriminiz bizden hangi belgeleri ister?" in letter  # noqa: RUF001
     assert end_letter(plant.region, plant.name, day, NOON).endswith(
         "\n\nDevam etmek isterseniz yazın, teklifimizi gönderelim."  # noqa: RUF001
@@ -325,7 +325,7 @@ def test_the_letters_are_in_the_language_of_the_emails(
     [
         (
             [month(date(2026, 10, 1)), month(date(2026, 11, 1))],
-            "bunun için Ekim - Kasım 2026 döneminin saat saat karşılaştırmasını",  # noqa: RUF001
+            "Ekim - Kasım 2026 döneminin saat saat karşılaştırmasını",  # noqa: RUF001
         ),
         ([month(date(2026, 11, 1), change=without_a_plan)], None),
         ([month(date(2026, 11, 1), change=only_the_first_two_weeks)], None),
@@ -344,7 +344,7 @@ def test_the_trial_letter_promises_a_comparison_only_where_there_is_one(
     if promised:
         assert promised.replace(" - ", " – ") in letter  # noqa: RUF001 -- An en dash.
     else:
-        assert "planınıza" not in letter  # noqa: RUF001
+        assert "karşılaştırmasını" not in letter  # noqa: RUF001
 
 
 def test_a_plant_that_takes_too_long_to_read_gets_a_trial_letter_without_the_promise(
@@ -360,7 +360,7 @@ def test_a_plant_that_takes_too_long_to_read_gets_a_trial_letter_without_the_pro
 
     letter = trial_letter(plant.region, plant, date(2027, 2, 1), NOON)
 
-    assert "planınıza" not in letter  # noqa: RUF001
+    assert "karşılaştırmasını" not in letter  # noqa: RUF001
 
 
 @pytest.fixture

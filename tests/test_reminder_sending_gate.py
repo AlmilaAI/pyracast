@@ -99,7 +99,7 @@ def test_email_labels_a_saved_forecast(
 
     delivery = NotificationDelivery.objects.get(pk=delivery_id)
     (message,) = mail.outbox
-    sentence = "The forecast could not be updated."
+    sentence = "Showing the previous forecast."
     assert delivery.forecast_kind == "saved_complete"
     assert "edition" not in message.subject
     assert sentence in message.body

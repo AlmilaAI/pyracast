@@ -609,10 +609,7 @@ def test_final_confirmed_with_valid_read_and_unavailable_costs_omit_cost_caveat(
     _assert_customer_safe(downgraded)
     assert downgraded["status"] == "insufficient_history"
     assert [item["code"] for item in downgraded["refusals"]] == ["SETTLEMENT_UNVERIFIED"]
-    assert (
-        downgraded["refusals"][0]["message"]
-        == "Bu dönemin nihai uzlaştırma verisini henüz almadık."
-    )
+    assert downgraded["refusals"][0]["message"] == "Bu dönemin nihai uzlaştırma verisi bekleniyor."
 
 
 def test_losing_month_omits_negative_strongest_days_and_keeps_worst_days_and_verdict_text() -> None:
@@ -1539,7 +1536,11 @@ def test_operator_pack_payloads_render_and_copy_helpers_remain_intact() -> None:
     assert "31" in seasonality_warning(31)
     assert settlement_review_sentence(date(2027, 2, 16))
     assert "tamamında" in trial_delivery_sentence(31, 31, 0, 0)
-    assert "geç kaldı" in trial_delivery_sentence(31, 29, 1, 1)
+    assert trial_delivery_sentence(31, 29, 1, 1) == (
+        "31 günün 29 gününde KGÜP tahmini 15:30'dan önce hazırdı. "
+        "1 gün 15:30'dan sonra hazır oldu. 1 gün kullanılabilir tahmin yoktu."
+    )
+    assert trial_delivery_sentence(31, 30, 1, 0).endswith("1 gün 15:30'dan sonra hazır oldu.")
     assert forecast_origin_notes(live_late_days=0, recalculated_days=0, missing_days=0) == [
         ALL_LIVE_FORECASTS_NOTE
     ]

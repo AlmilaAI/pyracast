@@ -7,7 +7,7 @@
    `intervals.py` follows `Plant.forecast_interval_minutes`, falling back from 15 to 60.
    When [delivery stops](forecast-email.md#settings), visibility ends on the later of
    yesterday and the first day off. Below the production-day minimum in
-   `method_outlook.py`, label forecasts provisional everywhere.
+   `method_outlook.py`, say once how many days of output the forecast rests on.
 2. **Past** — the clock chooses the round, never its result.
    `src/pyracast/plants/standing_forecast.py` holds the gates: `plan` (D−1 15:30, the
    default), `sale` (D−1 12:30) and `intraday` (one hour before each hour). The last live

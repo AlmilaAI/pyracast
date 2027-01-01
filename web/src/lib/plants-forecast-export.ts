@@ -32,7 +32,6 @@ export type PlantHours = {
     measurementBasis: ExportBasis | null;
     hours: readonly HourEnergy[] | "no_forecast" | "unreadable_forecast";
     dayTotalMwh?: number | null;
-    provisional?: boolean;
     previous?: boolean;
     period?: readonly [number, number];
 };
@@ -64,11 +63,8 @@ function summedCell(cells: readonly (EnergyCell | ExportText)[]): ExportCell {
     return { kind: "number", value: roundedEnergy(sum, 1, decimals), decimals };
 }
 
-function totalMarks(plants: readonly PlantHours[]) {
-    const provisional = plants.some((item) => item.provisional);
-    const previous = plants.some((item) => item.previous);
-    // The sum says what any of its columns says.
-    return `${provisional ? "provisional_" : ""}${previous ? "previous_" : ""}` as const;
+function totalMark(plants: readonly PlantHours[]) {
+    return plants.some((item) => item.previous) ? "previous_" : "";
 }
 
 /**
@@ -175,8 +171,8 @@ export function plantsForecastExport(
     const totalColumns: Column<Row>[] = [];
     for (const { basis, entries: subset, daily } of groups) {
         const members = subset.map(({ item }) => item);
-        const marks = totalMarks(members);
-        const column = `all_plants_${marks}mwh` as const;
+        const mark = totalMark(members);
+        const column = `all_plants_${mark}mwh` as const;
         const header = basis ? { basis, column } : column;
         totalColumns.push([
             header,
@@ -193,7 +189,7 @@ export function plantsForecastExport(
             );
             const decimals = Math.max(...members.map((item) => item.decimals));
             facts.push([
-                basis ? { basis, column } : `all_plants_${marks}total`,
+                basis ? { basis, column } : `all_plants_${mark}total`,
                 measuredCell(sum, units.scale, decimals),
             ]);
         }

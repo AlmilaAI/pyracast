@@ -489,7 +489,7 @@ def test_mixed_basis_duplicate_names_versions_stale_updating_and_failed_states(
     by_id = {p.plant_id: p for p in portfolio.plants}
     assert by_id[pa.pk].display_name == f"Güneş (#{pa.region_id})"
     assert by_id[pb.pk].display_name == f"Güneş (#{pb.region_id})"
-    assert by_id[pa.pk].provisional is True
+    assert by_id[pa.pk].provisional_record_days == 5
     assert by_id[pb.pk].status.value == "update_failed"
     assert by_id[pc.pk].status.value == "updating"
     assert by_id[pd.pk].status.value == "missing"
@@ -739,7 +739,7 @@ def test_partial_outages_past_days_incomplete_polar_and_empty_portfolios(
     assert past_by_id[p_inc.pk].daily_forecast_mwh == pytest.approx(16.0)
 
 
-def test_review_fixes_precision_etag_bases_unknown_impact_effects_and_provisional(
+def test_review_fixes_precision_etag_bases_unknown_impact_effects_and_record_days(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     from datetime import UTC, date, datetime
@@ -790,7 +790,7 @@ def test_review_fixes_precision_etag_bases_unknown_impact_effects_and_provisiona
     h09 = datetime(2026, 12, 30, 6, 0, tzinfo=UTC)
     h10 = datetime(2026, 12, 30, 7, 0, tzinfo=UTC)
 
-    def _make_day(val: float, *, provisional: bool = True, issue_id: int = 10) -> PortfolioDay:
+    def _make_day(val: float, *, record_days: int | None = 9, issue_id: int = 10) -> PortfolioDay:
         p_net = PortfolioPlantForecast(
             plant_id=1,
             region_id=1,
@@ -800,7 +800,7 @@ def test_review_fixes_precision_etag_bases_unknown_impact_effects_and_provisiona
             measurement_basis=MeasurementBasis.NET_EXPORT,
             status=PortfolioForecastStatus.READY,
             outage_status=PortfolioOutageStatus.STOPPED,
-            provisional=provisional,
+            provisional_record_days=record_days,
             issued_at=NOW,
             daylight_hours=(h09, h10),
             hours={
@@ -834,7 +834,7 @@ def test_review_fixes_precision_etag_bases_unknown_impact_effects_and_provisiona
             measurement_basis=MeasurementBasis.NET_EXPORT,
             status=PortfolioForecastStatus.READY,
             outage_status=PortfolioOutageStatus.UNKNOWN_IMPACT,
-            provisional=False,
+            provisional_record_days=None,
             issued_at=NOW,
             daylight_hours=(h09, h10),
             hours={
@@ -864,7 +864,7 @@ def test_review_fixes_precision_etag_bases_unknown_impact_effects_and_provisiona
             measurement_basis=MeasurementBasis.AC_GENERATION,
             status=PortfolioForecastStatus.READY,
             outage_status=PortfolioOutageStatus.LIMITED,
-            provisional=False,
+            provisional_record_days=None,
             issued_at=NOW,
             daylight_hours=(h09, h10),
             hours={
@@ -901,7 +901,7 @@ def test_review_fixes_precision_etag_bases_unknown_impact_effects_and_provisiona
 
     day_a = _make_day(1.2344999)
     day_b = _make_day(1.2345001)
-    day_non_prov = _make_day(1.2344999, provisional=False)
+    day_non_prov = _make_day(1.2344999, record_days=None)
     day_other_issue = _make_day(1.2344999, issue_id=11)
 
     # F14: Distinct ETags on subtle float precision, provisional flag, and issue_id.
@@ -933,7 +933,15 @@ def test_review_fixes_precision_etag_bases_unknown_impact_effects_and_provisiona
     assert fact_map["Inverter output outage loss (MWh)"] == pytest.approx(2.0)
     import_ws = wb["Import table"]
     import_headers = [cell.value for cell in import_ws[1]]
-    assert "Provisional" in import_headers
+    record_days = import_headers.index("Days of production (if under 14)") + 1
+    assert {
+        (row[2].value, row[record_days - 1].value) for row in import_ws.iter_rows(min_row=2)
+    } == {("1", 9), ("2", None), ("3", None)}
+    statuses = [row[3] for row in wb["Plant matrix"].iter_rows(min_row=2, values_only=True)]
+    assert statuses == ["Ready · 9 days of production", "Ready", "Ready"]
+    assert "Plants without a forecast" not in fact_map
+    assert "Plants with previous forecast" not in fact_map
+    assert "Plants updating" not in fact_map
     wb.close()
 
     # Single-basis partial outage impact + missing hour on outage plant -> subtotal & coverage rows.
@@ -946,7 +954,7 @@ def test_review_fixes_precision_etag_bases_unknown_impact_effects_and_provisiona
         measurement_basis=MeasurementBasis.NET_EXPORT,
         status=PortfolioForecastStatus.MISSING,
         outage_status=PortfolioOutageStatus.STOPPED,
-        provisional=False,
+        provisional_record_days=None,
         issued_at=None,
         daylight_hours=(h09, h10),
         hours={},

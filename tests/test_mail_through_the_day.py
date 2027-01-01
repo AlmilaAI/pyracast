@@ -400,7 +400,7 @@ def test_the_top_of_an_update_reads_in_turkish(morning: Morning) -> None:
     assert "bugünün tahmini güncellendi, yarın aynı" in last().subject  # noqa: RUF001 -- Turkish copy.
 
 
-def test_after_an_uncertain_email_the_update_does_not_claim_that_one_arrived(
+def test_after_an_uncertain_email_the_update_names_the_one_it_replaces(
     morning: Morning,
 ) -> None:
     m = morning
@@ -411,8 +411,7 @@ def test_after_an_uncertain_email_the_update_does_not_claim_that_one_arrived(
     day_of(m, "10:00", steps={"14:00": lambda: m.outage(at("14:00"), until=at("19:00"))})
 
     assert said(last())[0] == (
-        "Today's forecast was updated. If you received the 09:00 email, use this one instead. "
-        "Tomorrow is unchanged."
+        "Today's forecast was updated and replaces the 09:00 email. Tomorrow is unchanged."
     )
 
 
@@ -440,18 +439,9 @@ def test_an_update_leaves_on_time_without_a_reason_that_cannot_be_read(
     assert said(last())[1:] == ["Changed hours: today 15:00\u201317:00."]
 
 
-@pytest.mark.parametrize(
-    ("status", "expected"),
-    [
-        ("sent", "The forecast was updated and replaces the 09:00 email."),
-        (
-            "uncertain",
-            "The forecast was updated. If you received the 09:00 email, use this one instead.",
-        ),
-    ],
-)
+@pytest.mark.parametrize("status", ["sent", "uncertain"])
 def test_an_update_leaves_without_hours_that_cannot_be_compared(
-    morning: Morning, status: str, expected: str
+    morning: Morning, status: str
 ) -> None:
     m = morning
     begin(m)
@@ -467,7 +457,7 @@ def test_an_update_leaves_without_hours_that_cannot_be_compared(
     assert day_of(m, "10:00", steps={"14:00": lambda: m.outage(at("14:00"))}) == ["14:15"]
 
     lead, *details = said(last())
-    assert lead == expected
+    assert lead == "The forecast was updated and replaces the 09:00 email."
     assert details == ["Reason: the outage record changed."]
 
 

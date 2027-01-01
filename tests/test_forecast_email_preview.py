@@ -213,7 +213,7 @@ def test_preview_uses_the_past_slots_preparation_time(
     )
 
     (preview,) = mail.outbox
-    stale_notice = "The forecast could not be updated."
+    stale_notice = "Showing the previous forecast."
     assert stale_notice not in preview.body
     assert stale_notice not in [cell.value for cell in attached_sheet(preview)["A"]]
     delivery = NotificationDelivery(
@@ -264,7 +264,7 @@ def test_dispatch_sends_the_update_issue_and_preview_runs_without_waiting(
     assert delivery.method_issue_id == issued.pk
     (message,) = mail.outbox
     assert attached_sheet(message)["C7"].value == 1560
-    assert "The forecast could not be updated." not in message.body
+    assert "Showing the previous forecast." not in message.body
 
     EmailAddress.objects.create(user=system.admin, email=ADDRESS, primary=True, verified=True)
     job.status = SlotStatus.RUNNING

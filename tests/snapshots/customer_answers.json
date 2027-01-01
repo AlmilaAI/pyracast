@@ -440,22 +440,6 @@
                 null
               ],
               [
-                "Plants with previous forecast",
-                0,
-                null,
-                null,
-                null,
-                null
-              ],
-              [
-                "Plants updating",
-                0,
-                null,
-                null,
-                null,
-                null
-              ],
-              [
                 "Plants with outages",
                 1,
                 null,
@@ -698,7 +682,7 @@
                 "Measurement basis",
                 "Forecast (MWh)",
                 "Forecast status",
-                "Provisional",
+                "Days of production (if under 14)",
                 "Outage status",
                 "Outage loss (MWh)"
               ],
@@ -711,7 +695,7 @@
                 "net_export",
                 null,
                 "missing",
-                "false",
+                null,
                 "unknown_impact",
                 null
               ],
@@ -724,7 +708,7 @@
                 "net_export",
                 null,
                 "missing",
-                "false",
+                null,
                 "unknown_impact",
                 null
               ],
@@ -737,7 +721,7 @@
                 "net_export",
                 null,
                 "missing",
-                "false",
+                null,
                 "unknown_impact",
                 null
               ],
@@ -750,7 +734,7 @@
                 "net_export",
                 null,
                 "missing",
-                "false",
+                null,
                 "unknown_impact",
                 null
               ],
@@ -763,7 +747,7 @@
                 "net_export",
                 null,
                 "missing",
-                "false",
+                null,
                 "unknown_impact",
                 null
               ],
@@ -776,7 +760,7 @@
                 "net_export",
                 null,
                 "missing",
-                "false",
+                null,
                 "unknown_impact",
                 null
               ],
@@ -789,7 +773,7 @@
                 "net_export",
                 null,
                 "missing",
-                "false",
+                null,
                 "unknown_impact",
                 null
               ],
@@ -802,7 +786,7 @@
                 "net_export",
                 null,
                 "missing",
-                "false",
+                null,
                 "unknown_impact",
                 null
               ],
@@ -815,7 +799,7 @@
                 "net_export",
                 null,
                 "missing",
-                "false",
+                null,
                 "unknown_impact",
                 null
               ],
@@ -828,7 +812,7 @@
                 "net_export",
                 null,
                 "missing",
-                "false",
+                null,
                 "unknown_impact",
                 null
               ],
@@ -841,7 +825,7 @@
                 "net_export",
                 null,
                 "missing",
-                "false",
+                null,
                 "unknown_impact",
                 null
               ]
@@ -4668,22 +4652,6 @@
                 null
               ],
               [
-                "Plants with previous forecast",
-                0,
-                null,
-                null,
-                null,
-                null
-              ],
-              [
-                "Plants updating",
-                0,
-                null,
-                null,
-                null,
-                null
-              ],
-              [
                 "Plants with outages",
                 1,
                 null,
@@ -4926,7 +4894,7 @@
                 "Measurement basis",
                 "Forecast (MWh)",
                 "Forecast status",
-                "Provisional",
+                "Days of production (if under 14)",
                 "Outage status",
                 "Outage loss (MWh)"
               ],
@@ -4939,7 +4907,7 @@
                 "net_export",
                 null,
                 "missing",
-                "false",
+                null,
                 "unknown_impact",
                 null
               ],
@@ -4952,7 +4920,7 @@
                 "net_export",
                 null,
                 "missing",
-                "false",
+                null,
                 "unknown_impact",
                 null
               ],
@@ -4965,7 +4933,7 @@
                 "net_export",
                 null,
                 "missing",
-                "false",
+                null,
                 "unknown_impact",
                 null
               ],
@@ -4978,7 +4946,7 @@
                 "net_export",
                 null,
                 "missing",
-                "false",
+                null,
                 "unknown_impact",
                 null
               ],
@@ -4991,7 +4959,7 @@
                 "net_export",
                 null,
                 "missing",
-                "false",
+                null,
                 "unknown_impact",
                 null
               ],
@@ -5004,7 +4972,7 @@
                 "net_export",
                 null,
                 "missing",
-                "false",
+                null,
                 "unknown_impact",
                 null
               ],
@@ -5017,7 +4985,7 @@
                 "net_export",
                 null,
                 "missing",
-                "false",
+                null,
                 "unknown_impact",
                 null
               ],
@@ -5030,7 +4998,7 @@
                 "net_export",
                 null,
                 "missing",
-                "false",
+                null,
                 "unknown_impact",
                 null
               ],
@@ -5043,7 +5011,7 @@
                 "net_export",
                 null,
                 "missing",
-                "false",
+                null,
                 "unknown_impact",
                 null
               ],
@@ -5056,7 +5024,7 @@
                 "net_export",
                 null,
                 "missing",
-                "false",
+                null,
                 "unknown_impact",
                 null
               ],
@@ -5069,7 +5037,7 @@
                 "net_export",
                 null,
                 "missing",
-                "false",
+                null,
                 "unknown_impact",
                 null
               ]

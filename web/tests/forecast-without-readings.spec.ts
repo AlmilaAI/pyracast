@@ -157,7 +157,7 @@ test("a day without a forecast says that the reason cannot be read", async ({
     await expect(page.getByText("No forecast for this day.")).toBeVisible();
     await expect(
         page.getByText(
-            "Why there is no forecast yet cannot be read right now. This page refreshes itself.",
+            "Loading the forecast status; this page refreshes itself.",
         ),
     ).toBeVisible();
     await fitsThePhone(page);
@@ -172,9 +172,7 @@ test("a plant awaiting approval says that its reasons cannot be read", async ({
         page.getByText("Pyracast bilgilerinizi inceliyor"),
     ).toBeVisible();
     await expect(
-        page.getByText(
-            "Tahminin neden hazır olmadığı şu an okunamıyor. Bu sayfa kendini yeniler.",
-        ),
+        page.getByText("Tahmin durumu yükleniyor; bu sayfa kendini yeniler."),
     ).toBeVisible();
     await fitsThePhone(page);
 });

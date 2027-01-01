@@ -43,7 +43,7 @@ acceptances, invoices and commercial retention. Offers travel through company ou
   second overlapping offer for the same plant while an earlier one is open, under discussion,
   accepted, or uncertain-in-flight (`name_key` matches typed plants to registered ones).
   Nothing sweeps expired offers — Istanbul date decides.
-- **Immutable terms versions:** changing offer wording requires new template files and a new
+- **Immutable terms versions:** changed terms or acceptance words require new template files and a new
   `TERMS_VERSION` in `src/pyracast/outreach/offer_terms.py`; never edit a sent version. The
   PDF mentions KGÜP only when `is_plan_day` holds on day 1 (never for typed plants).
 - **Restore recovery:** after a database restore, planned offers become "not known" (check the

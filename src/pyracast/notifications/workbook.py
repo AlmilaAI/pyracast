@@ -64,6 +64,15 @@ def _notes(
     notes: list[str] = []
     if report.details_to_check:
         notes.append(str(report.details_to_check.text))
+    if (record_days := report.provisional_record_days) is not None:
+        notes.append(
+            ngettext(
+                "Calculated with %(days)s day of the plant's production.",
+                "Calculated with %(days)s days of the plant's production.",
+                record_days,
+            )
+            % {"days": record_days}
+        )
     included = [shown for shown in figures if shown.outage == "included"]
     named = [shown for shown in included if not shown.price_stop]
     if any(not shown.outage_planned for shown in named):

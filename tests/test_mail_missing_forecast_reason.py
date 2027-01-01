@@ -43,7 +43,7 @@ FILE_WANTED = ForecastReason(
     ForecastReasonActor.WORKSPACE_ADMIN,
     remedy=ProductionDataRemedy.PRODUCTION_FILE,
 )
-REASON = "Tomorrow's forecast is not ready yet. Upload your past production file."
+REASON = "There is no forecast for tomorrow. Upload your past production file."
 
 
 def _file_wanted(plant: Plant, **options: Any) -> tuple[ForecastReason, ...]:
@@ -134,7 +134,7 @@ def test_an_unreadable_reason_leaves_the_email_as_it_is_without_one(
 
     assert "100.00 MWh" in body
     assert "Only 60 MWp of panel capacity in service since 8 Nov 2026. Still so?" in body
-    assert "Tomorrow's forecast is not ready yet. If it becomes ready" in body
+    assert "Tomorrow's forecast is being prepared. If it is ready" in body
     failures = [row for row in caplog.records if row.levelname == "ERROR"]
     assert len(failures) == 1
     payload = failures[0].msg
@@ -184,5 +184,5 @@ def test_an_email_with_a_forecast_for_tomorrow_reads_no_reason(
     with _broken():
         body, _ = _sent(due)
 
-    assert "not ready yet" not in body
+    assert "being prepared" not in body
     assert "missing_forecast_read_failed" not in caplog.text

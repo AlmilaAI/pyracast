@@ -32,9 +32,7 @@
 {{ hour }}{% for amount in amounts %}  {{ amount }}{% endfor %}{% endfor %}{% endif %}{% if not forloop.last %}
 
 {% else %}
-{% endif %}{% endfor %}{% endif %}{% if due_line %}
-{{ due_line }}
-{% endif %}
+{% endif %}{% endfor %}{% endif %}
 {{ action_label }}:
 {{ url }}
 

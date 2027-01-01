@@ -438,7 +438,7 @@ def no_production(remedy: ProductionDataRemedy) -> ForecastReason:
                 no_production(ProductionDataRemedy.PRODUCTION_FILE),
             ),
             "tr",
-            "Bu santral için henüz tahmin yap\u0131lam\u0131yor; nedeni santral sayfas\u0131nda "
+            "Bu santral için şu an tahmin yap\u0131lm\u0131yor; nedeni santral sayfas\u0131nda "
             "yaz\u0131yor.",
             "Santrali aç",
             "forecast/",

@@ -68,7 +68,7 @@ def unavailable(monkeypatch: pytest.MonkeyPatch) -> None:
 
 @override_settings(PYRACAST_PUBLIC_ORIGIN=ORIGIN)
 @pytest.mark.parametrize("language", ["en", "tr"])
-def test_the_failure_notice_says_no_forecast_was_prepared_and_links_to_the_plant(
+def test_the_failure_notice_says_the_forecast_is_coming_and_links_to_the_plant(
     monkeypatch: pytest.MonkeyPatch, language: str
 ) -> None:
     unavailable(monkeypatch)
@@ -79,15 +79,15 @@ def test_the_failure_notice_says_no_forecast_was_prepared_and_links_to_the_plant
     region = reminder.schedule.region
     subject, sentence, action = {
         "en": (
-            "Kayseri solar park: no forecast for Wed 11 Nov",
-            "Tomorrow's forecast is not ready yet. If it becomes ready, we will email you again "
-            "by 15:25.",
+            "Kayseri solar park: forecast for Wed 11 Nov in preparation",
+            "Tomorrow's forecast is being prepared. If it is ready by 15:25, we will email "
+            "you again.",
             "Open plant in Pyracast:",
         ),
         "tr": (
-            "Kayseri solar park: 11 Kas\u0131m Çarşamba tahmini henüz yok",
-            "Yar\u0131n\u0131n tahmini henüz haz\u0131r değil. "
-            "Haz\u0131r olursa en geç 15:25'te yeniden e-posta göndeririz.",
+            "Kayseri solar park: 11 Kas\u0131m Çarşamba tahmini haz\u0131rlan\u0131yor",
+            "Yar\u0131n\u0131n tahmini haz\u0131rlan\u0131yor. "
+            "15:25 öncesinde haz\u0131r olursa yeniden e-posta göndeririz.",
             "Santrali Pyracast'te aç:",
         ),
     }[language]
@@ -108,12 +108,13 @@ def test_the_failure_notice_says_no_forecast_was_prepared_and_links_to_the_plant
         (
             "forecast",
             "en",
-            "Kayseri solar park: no forecast for Wed 11 Nov · Footer workspace",
+            "Kayseri solar park: forecast for Wed 11 Nov in preparation · Footer workspace",
         ),
         (
             "unavailable",
             "tr",
-            "Kayseri solar park: 11 Kas\u0131m Çarşamba tahmini henüz yok · Footer workspace",
+            "Kayseri solar park: 11 Kas\u0131m Çarşamba tahmini haz\u0131rlan\u0131yor · "
+            "Footer workspace",
         ),
     ],
 )

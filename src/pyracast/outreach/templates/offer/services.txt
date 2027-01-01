@@ -1,5 +1,5 @@
-Günlük tahmin|Ertesi günün saatlik üretim tahminini hazırlar, uygulamada gösteririz.
-Güncelleme|Tahmin değişirse uygulamada son hâlini görürsünüz.
+Günlük tahmin|Ertesi günün saatlik üretim tahminini seçtiğiniz saatte Excel dosyasıyla e-postanıza gönderir, uygulamada da gösteririz.
+Güncelleme|Hava tahmini veya duruş kaydı değişince tahmini yenileriz; isterseniz önemli değişiklikleri de e-postayla göndeririz.
 Karşılaştırma|{% if offer.reads_plan %}Tahminimizi, gerçekleşen üretimi ve KGÜP’ünüzü{% else %}Tahminimizi ve gerçekleşen üretimi{% endif %} saat saat yan yana görürsünüz.
 Duruşlar|Girdiğiniz arıza ve bakımları tahminde dikkate alırız.
 Kullanıcılar|Yetki verdiğiniz herkes kullanır; kişi başına ücret yoktur.

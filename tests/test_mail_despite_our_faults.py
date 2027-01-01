@@ -52,8 +52,8 @@ SHORT = f"{READ_LIMIT.seconds}s"
 ISSUED = SLOT - 15 * MINUTE
 MIDNIGHT = local_day_bounds(TOMORROW, "Europe/Istanbul")[0]
 UNCHECKED = {
-    "en": "Outages entered or changed after 08:40 could not be checked.",
-    "tr": "08:40 sonras\u0131nda girilen veya değiştirilen kesintiler kontrol edilemedi.",
+    "en": "Includes outages entered by 08:40.",
+    "tr": "08:40 itibar\u0131yla girilmiş kesintiler dahildir.",
 }
 FOLLOWS = {
     "en": "If the forecast changes, a new email follows.",
@@ -192,7 +192,7 @@ def test_nothing_reads_the_outages_again_from_the_failed_check_to_the_sent_email
     with revoked(OUTAGES), connection.execute_wrapper(watch):
         assert _dispatch(m, SLOT, at("09:06"), 3 * MINUTE) == ["09:06"]
     assert reads == []
-    assert "Could not update." in str(mail.outbox[0].body)
+    assert "; the update was not completed." in str(mail.outbox[0].body)
 
 
 def test_a_stop_ended_during_the_fault_follows_as_an_update(morning: Morning) -> None:
@@ -742,7 +742,7 @@ def test_figures_follow_the_notice_of_an_email_that_could_not_be_composed(
     with m.patch.context() as fault:
         fault.setattr(preparation, "render_message", broken)
         assert _dispatch(m, SLOT, at("10:34"), 5 * MINUTE) == ["09:00"]
-    assert "we will email you again by 15:25." in str(mail.outbox[0].body)
+    assert "If it is ready by 15:25, we will email you again." in str(mail.outbox[0].body)
     (left,) = _dispatch(m, at("10:35"), at("11:00"))
     assert left <= "10:46"
     assert "100.00 MWh" in str(mail.outbox[1].body)
