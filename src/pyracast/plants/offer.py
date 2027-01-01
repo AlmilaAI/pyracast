@@ -14,6 +14,8 @@ LOT = Decimal("0.1")
 
 
 class HourlyOffer(TypedDict):
+    upload: bool
+    grid_unknown: bool
     minimum: float
     levels: list[float]
     lots: list[list[int]]
@@ -25,12 +27,20 @@ class SaleCurve:
     levels: tuple[Decimal, ...]
 
     def matched(self, mwh: Decimal, price: Decimal) -> Decimal:
-        return mwh.quantize(LOT, rounding=ENERGY_ROUNDING) if price >= self.minimum else Decimal(0)
+        return mwh if price >= self.minimum else Decimal(0)
 
     def row(self, mwh: Decimal) -> list[int]:
-        return [-int(self.matched(mwh, price) / LOT) for price in self.levels]
+        lots = -int(mwh.quantize(LOT, rounding=ENERGY_ROUNDING) / LOT)
+        return [lots if price >= self.minimum else 0 for price in self.levels]
 
-    def offer(self, day: date, result: Mapping[str, Any]) -> HourlyOffer | None:
+    def offer(
+        self,
+        day: date,
+        result: Mapping[str, Any],
+        *,
+        upload: bool = False,
+        grid_unknown: bool = False,
+    ) -> HourlyOffer | None:
         minutes = result["resolution_minutes"]
         intervals = decimal_interval_values(result["intervals"], resolution_minutes=minutes)
         daylight = result["daylight"]
@@ -47,7 +57,11 @@ class SaleCurve:
             lots.append(self.row(energy))
             start = end
         return HourlyOffer(
-            minimum=float(self.minimum), levels=list(map(float, self.levels)), lots=lots
+            upload=upload,
+            grid_unknown=grid_unknown,
+            minimum=float(self.minimum),
+            levels=list(map(float, self.levels)),
+            lots=lots,
         )
 
 
@@ -55,6 +69,10 @@ class SaleCurve:
 class Sale:
     curve: SaleCurve
     prices: Mapping[datetime, Decimal]
+    aggregated: bool
+    grid_unknown: bool
 
 
-type SalesReader = Callable[[Plant, Collection[date], datetime], Mapping[date, Sale]]
+type SalesReader = Callable[
+    [Plant, Collection[date], datetime, Collection[date]], Mapping[date, Sale]
+]

@@ -26,7 +26,7 @@ from pyracast.method_forecasts.other_figure import (
     safe_other_figure,
     safe_return_hour_states,
 )
-from pyracast.method_forecasts.price_stops import tomorrow_curve
+from pyracast.method_forecasts.price_stops import safe_hourly_offer
 from pyracast.notifications.models import ForecastMailUpdateStatus, NotificationDelivery
 from pyracast.notifications.reminder_slot import slot_days
 from pyracast.plants.capacity import with_latest_capacity
@@ -285,9 +285,7 @@ def _issued_day(
     if limits:
         row["grid_limits"] = limits
     acted = result_to_act_on(normal, scenario)
-    if (curve := tomorrow_curve(target_plant, day, known_at)) and (
-        offer := curve.offer(day, acted)
-    ):
+    if offer := safe_hourly_offer(target_plant, day, known_at, acted, mail=True):
         row["offer"] = offer
     row["other"] = safe_other_figure(issue, version, acted, known, known_at)
     if (

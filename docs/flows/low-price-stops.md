@@ -34,16 +34,17 @@ Ten fully read days running through calls prompt a pay check.
 
 ## Day-ahead sales
 
-Before [offer close](../MARKET.md#clock), `tomorrow_curve` prices every offered hour of
-tomorrow for confirmed market pay only, including after support ends. Sell at fee equality. A firm, learned or starting limit excludes equality. Off means no offer.
-Forecast, file and mail keep production in energy units alongside the minimum and signed
-sale lots. `src/pyracast/plants/offer.py` rounds the hourly sum to the nearest lot, halves up.
-Only complete days supply the [24-row upload](../MARKET.md#hourly-offers) and clipboard.
+Before [close](../MARKET.md#clock), `safe_hourly_offer` prices tomorrow under confirmed market
+pay, including expired support. Sell at fee equality, strictly above firm, learned or starting
+limits. Off disables offers. Failures log once and leave forecasts intact.
 
-In Comparison, `day_ahead_sales` takes the choice before close and dated fees even
-for simulated history. Ignore subsequent automatic price stops. Score the offer at the
-latest complete final prices, including corrections and late days. Without prices the
-match is unknown. This estimates a fill without portfolio netting or rationing.
+Only complete days supply signed lots (hourly MWh rounded half up) for copying and
+[upload](../MARKET.md#hourly-offers). Suppress uploads for aggregators or another market-paid
+plant in the workspace. Forecast flags missing grid levels for editors.
+
+`day_ahead_sales` prices live days from `OFFERS_FROM` using pre-close choices and fees.
+Recalculations follow past stops. Compare unrounded MWh against complete final prices,
+zero below minimum. Later stops retain marks only. Missing prices defer scores.
 Check `tests/test_day_ahead_offer.py`.
 
 ## Must hold

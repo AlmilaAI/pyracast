@@ -640,7 +640,11 @@ def production_comparison(
             # A plan is copied from what stood when it was due.
             plan_deadline=plans.deadline,
         )
-        offered = market_choices(all_dates, found, plans)
+        simulated = {
+            day for day, rounds in found.rounds.items() if not rounds.live and rounds.estimate
+        }
+        offers = sales(plant, found.rounds.keys(), now, simulated) if sales else {}
+        offered = market_choices(all_dates, found, plans, offers)
         if gate not in offered:
             gate = "plan"
         past = past_days(
@@ -652,14 +656,17 @@ def production_comparison(
             choice=gate,
         )
 
-    offers = sales(plant, all_dates, now) if gate == "sale" and sales else {}
-    # A later automatic stop cannot change the quantity offered before prices were known.
-    for day in offers:
-        row = past[day]
-        past[day] = replace(row, overlays=tuple(stop for stop in row.overlays if not stop.called))
+    # Keep later price stops on the measured hours, out of the offered quantity.
+    figure_days = past.copy()
+    if gate == "sale":
+        for day in offers:
+            row = past[day]
+            figure_days[day] = replace(
+                row, overlays=tuple(stop for stop in row.overlays if not stop.called)
+            )
     figures, beside, issues = past_figures(
         plant,
-        past,
+        figure_days,
         found.versions,
         context="performance",
         minutes_of=lambda row: DEFAULT_FORECAST_INTERVAL_MINUTES if row.plan_day else interval,
@@ -686,7 +693,7 @@ def production_comparison(
             figures.get(day),
             beside.get(day),
             choice=gate,
-            sale=offers.get(day),
+            sale=offers.get(day) if gate == "sale" else None,
             capacity=in_force(capacities, day) or (capacities[0] if capacities else None),
             failed=failed,
             resolution_minutes=resolution_minutes,
@@ -736,7 +743,7 @@ def production_comparison(
         reduced_states=reduced_states if found.has_incidents else None,
     )
 
-    shown_choices = market_choices(shown, found, plans)
+    shown_choices = market_choices(shown, found, plans, offers)
     if gate != "plan" and gate not in shown_choices:
         shown_choices = offered
 
@@ -1168,6 +1175,8 @@ def _build_compared_day(
         forecast_name=_forecast_name(day, figure, choice),
         reason=None
         if forecast_misses
+        else DayReason.MISSING_PRICE
+        if sale is not None and not sale.prices
         else _uncompared_reason(
             actual_map,
             unusable=unusable or day.judged.damaged,

@@ -14113,6 +14113,12 @@
             "HourlyOfferOutput": {
                 "type": "object",
                 "properties": {
+                    "upload": {
+                        "type": "boolean"
+                    },
+                    "grid_unknown": {
+                        "type": "boolean"
+                    },
                     "minimum": {
                         "type": "number",
                         "format": "double"
@@ -14134,7 +14140,13 @@
                         }
                     }
                 },
-                "required": ["levels", "lots", "minimum"]
+                "required": [
+                    "grid_unknown",
+                    "levels",
+                    "lots",
+                    "minimum",
+                    "upload"
+                ]
             },
             "ImportAnswersInput": {
                 "type": "object",
@@ -17049,6 +17061,7 @@
                 "enum": [
                     "forecast_not_available",
                     "invalid_forecast_data",
+                    "missing_price",
                     "incomplete_or_invalid_day",
                     "production_not_in_yet",
                     "forecast_update_failed",
@@ -17056,7 +17069,7 @@
                     "curtailed"
                 ],
                 "type": "string",
-                "description": "* `forecast_not_available` - Forecast Not Available\n* `invalid_forecast_data` - Invalid Forecast Data\n* `incomplete_or_invalid_day` - Incomplete Or Invalid Day\n* `production_not_in_yet` - Production Not In Yet\n* `forecast_update_failed` - Forecast Update Failed\n* `forecast_updating` - Forecast Updating\n* `curtailed` - Curtailed"
+                "description": "* `forecast_not_available` - Forecast Not Available\n* `invalid_forecast_data` - Invalid Forecast Data\n* `missing_price` - Missing Price\n* `incomplete_or_invalid_day` - Incomplete Or Invalid Day\n* `production_not_in_yet` - Production Not In Yet\n* `forecast_update_failed` - Forecast Update Failed\n* `forecast_updating` - Forecast Updating\n* `curtailed` - Curtailed"
             },
             "PerformanceHour": {
                 "type": "object",

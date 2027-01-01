@@ -2889,6 +2889,8 @@ export interface components {
             | "price_out_of_range"
             | "missing_price";
         HourlyOfferOutput: {
+            upload: boolean;
+            grid_unknown: boolean;
             /** Format: double */
             minimum: number;
             levels: number[];
@@ -4063,6 +4065,7 @@ export interface components {
         /**
          * @description * `forecast_not_available` - Forecast Not Available
          *     * `invalid_forecast_data` - Invalid Forecast Data
+         *     * `missing_price` - Missing Price
          *     * `incomplete_or_invalid_day` - Incomplete Or Invalid Day
          *     * `production_not_in_yet` - Production Not In Yet
          *     * `forecast_update_failed` - Forecast Update Failed
@@ -4073,6 +4076,7 @@ export interface components {
         PerformanceDayReasonEnum:
             | "forecast_not_available"
             | "invalid_forecast_data"
+            | "missing_price"
             | "incomplete_or_invalid_day"
             | "production_not_in_yet"
             | "forecast_update_failed"

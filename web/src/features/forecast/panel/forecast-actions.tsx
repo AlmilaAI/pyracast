@@ -1,12 +1,14 @@
 "use client";
 import { useLocale, useTranslations } from "next-intl";
-import { useId, useRef, useState } from "react";
+import { type ReactNode, useId, useRef, useState } from "react";
 import type { Forecast } from "@/lib/api";
 import { apiUrl } from "@/lib/api/client";
 import { ApiError } from "@/lib/api/errors";
 import { useOffline } from "@/lib/connection";
 import { useFormat } from "@/lib/format/use-format";
 import { forecastExportFilename } from "@/lib/exports";
+import { routes } from "@/lib/routes";
+import { AppLink } from "@/ui/app-link";
 import { downloadServerWorkbook } from "@/lib/server-export";
 import { useExportPlant } from "@/ui/export-plant";
 import { Notice } from "@/ui/ui";
@@ -194,6 +196,73 @@ function RenewalNotice({
     );
 }
 
+function OfferActions({
+    offer,
+    date,
+    held,
+    children,
+}: {
+    offer: NonNullable<Forecast["offer"]>;
+    date: string;
+    held: boolean;
+    children: ReactNode;
+}) {
+    const t = useTranslations("Forecast");
+    const format = useFormat();
+    const plant = useExportPlant();
+    const prices = offer.levels
+        .map((value) => format.recorded(value))
+        .join(" · ");
+    return (
+        <div className={styles.offer}>
+            <div>
+                <strong>{t("offerMinimum", { price: offer.minimum })}</strong>
+                {offer.grid_unknown && plant.canEditSales && (
+                    <div className="fine">
+                        <AppLink
+                            href={routes.plant(
+                                plant.tenantId,
+                                plant.regionId,
+                                "settings",
+                                { view: "sales" },
+                            )}
+                        >
+                            {t("gridUnknown")}
+                        </AppLink>
+                    </div>
+                )}
+                <div className="fine">
+                    {t("offerLevels")} {prices}
+                </div>
+            </div>
+            <div className={styles.actions}>
+                <PlanCopy
+                    offerPrices={prices}
+                    primary
+                    held={held}
+                    plan={{
+                        kind: "ready",
+                        text: offer.lots
+                            .map((row) => row.join("\t"))
+                            .join("\n"),
+                    }}
+                    trial={false}
+                    choice={null}
+                    date={date}
+                />
+                {offer.upload && children}
+            </div>
+            {offer.upload && (
+                <div className="fine">
+                    {t("replaceOffer", {
+                        market: t("publishedSource"),
+                    })}
+                </div>
+            )}
+        </div>
+    );
+}
+
 /** The one way the shown forecast leaves the screen, with the reason beside it when it may not. */
 export function ForecastActions({
     forecast,
@@ -229,7 +298,6 @@ export function ForecastActions({
     const t = useTranslations("Forecast");
     const locale = useLocale();
     const reasonId = useId();
-    const format = useFormat();
     const { figureKey, rejected, retired, failed, pending } = trial;
     const copies = moment.phase === "coming" && moment.filing;
     const held = renewal.wait === "waiting" || renewal.wait === "late";
@@ -283,45 +351,21 @@ export function ForecastActions({
                 />
             </div>
             {offer && (
-                <div className={styles.offer}>
-                    <div>
-                        <strong>
-                            {t("offerMinimum", { price: offer.minimum })}
-                        </strong>
-                        <div className="fine">
-                            {t("offerLevels")}{" "}
-                            {offer.levels
-                                .map(format.editableDecimal)
-                                .join(" · ")}
-                        </div>
-                    </div>
-                    <div className={styles.actions}>
-                        <PlanCopy
-                            key={JSON.stringify([copyKey, offer])}
-                            offer
-                            primary
-                            held={rejected || held || pending}
-                            plan={{
-                                kind: "ready",
-                                text: offer.lots
-                                    .map((row) => row.join("\t"))
-                                    .join("\n"),
-                            }}
-                            trial={false}
-                            choice={null}
-                            date={forecast.date}
-                        />
-                        <ForecastExport
-                            key={offer.minimum}
-                            forecast={forecast}
-                            resolution={resolution}
-                            figureKey={figureKey}
-                            minimum={offer.minimum}
-                            disabled={rejected || held}
-                            onConflict={trial.rejectFigure}
-                        />
-                    </div>
-                </div>
+                <OfferActions
+                    key={JSON.stringify([copyKey, offer])}
+                    offer={offer}
+                    date={forecast.date}
+                    held={rejected || held || pending}
+                >
+                    <ForecastExport
+                        forecast={forecast}
+                        resolution={resolution}
+                        figureKey={figureKey}
+                        minimum={offer.minimum}
+                        disabled={rejected || held}
+                        onConflict={trial.rejectFigure}
+                    />
+                </OfferActions>
             )}
             <div className={styles.actionNotes}>
                 {retired && (

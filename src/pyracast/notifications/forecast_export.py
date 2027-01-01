@@ -100,7 +100,9 @@ def forecast_workbook(
         other=cast(dict[str, Any] | None, outlook.get("other_figure")),
     )
     sale = outlook.get("offer")
-    if offer is not None and (not sale or offer != Decimal(str(sale["minimum"]))):
+    if offer is not None and (
+        not sale or not sale["upload"] or offer != Decimal(str(sale["minimum"]))
+    ):
         raise ConflictError(ErrorCode.CONFLICT)
     if sale:
         row["offer"] = sale

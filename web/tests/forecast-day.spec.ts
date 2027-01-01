@@ -653,6 +653,8 @@ test("the day-ahead sale copies the 24 lot rows separately from the MWh plan", a
             forecastDay(TOMORROW, now, energy, {
                 offer: {
                     minimum: 273.62,
+                    upload: true,
+                    grid_unknown: true,
                     levels: [0, 273.61, 273.62, 7500],
                     lots,
                 },
@@ -661,6 +663,14 @@ test("the day-ahead sale copies the 24 lot rows separately from the MWh plan", a
     );
     const copy = page.getByRole("button", { name: "Teklifi kopyala (lot)" });
     await expect(copy).toBeVisible();
+    await expect(
+        page.getByText(
+            "EPİAŞ'ta şirketin o günkü saatlik teklifinin yerine geçer.",
+        ),
+    ).toBeVisible();
+    await expect(
+        page.getByRole("link", { name: "Şebeke seviyesi girilmedi" }),
+    ).toHaveAttribute("href", /sales/);
     await expect(
         page.getByText("GÖP · En düşük fiyat 273,62 TL/MWh"),
     ).toBeVisible();
@@ -682,6 +692,39 @@ test("the day-ahead sale copies the 24 lot rows separately from the MWh plan", a
     expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(
         lots.map((row) => row.join("\t")).join("\n"),
     );
+    await expect(
+        page.getByText("Fiyat sütunları: 0 · 273,61 · 273,62 · 7.500"),
+    ).toBeVisible();
     await page.clock.fastForward(31 * 60_000);
     await expect(copy).toHaveCount(0);
+});
+
+test("a shared day-ahead sale can only be copied", async ({ page }) => {
+    const now = at(TODAY, 12);
+    await openDay(
+        page,
+        TOMORROW,
+        () =>
+            forecastDay(TOMORROW, now, [1], {
+                offer: {
+                    minimum: 0,
+                    levels: [0, 7500],
+                    lots: Array.from({ length: 24 }, (_, hour) =>
+                        hour === FIRST_HOUR ? [-10, -10] : [0, 0],
+                    ),
+                    upload: false,
+                    grid_unknown: false,
+                },
+            }),
+        { now },
+    );
+    await expect(
+        page.getByRole("button", { name: "Teklifi kopyala (lot)" }),
+    ).toBeVisible();
+    await expect(page.getByRole("button", { name: "GÖP Excel" })).toHaveCount(
+        0,
+    );
+    await expect(
+        page.getByText(/yerine geçer|Şebeke seviyesi girilmedi/),
+    ).toHaveCount(0);
 });

@@ -131,7 +131,7 @@ class Register:
             return self.entries
         cutoff = (
             gate_window(MarketGate.SALE, day).deadline - datetime.resolution
-            if self._sale
+            if self._sale and day not in self._untold
             else midnight(day)
         )
         return [entry for entry in self.entries if entry.decision.recorded_at <= cutoff]
@@ -187,6 +187,7 @@ class Payment:
     scheme_ends_on: date | None
     public: Support | None
     grid_level: str | None
+    seller: str | None
 
 
 def is_market_paid(term: Payment) -> bool:
@@ -231,6 +232,7 @@ def _payment(rows: Sequence[RegimeRow], spells: tuple[Support, ...] | None, day:
         row.scheme_ends_on if row else None,
         public,
         row.grid_level if row else None,
+        row.seller if row else None,
     )
 
 

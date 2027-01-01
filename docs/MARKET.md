@@ -1,7 +1,7 @@
 # Turkish solar market deadlines and error costs
 
 Reviewed 2027-01-01. D=delivery day, H=hour start (Türkiye).
-[PLANTS.md](PLANTS.md) covers earnings, users and terminology.
+[PLANTS.md](PLANTS.md) covers earnings and terminology.
 
 ## Responsibilities
 | Plant | Sells | Files plan and capacity | Corrections on D | Error risk |
@@ -13,7 +13,7 @@ Reviewed 2027-01-01. D=delivery day, H=hour start (Türkiye).
 | Unlicensed transmission | Same ten-year rules | Owner, D-1 15:30 [DUY] 69(8),(10) | Unclear, updates specify licence holders | Owner beyond deviation band |
 
 YEKDEM and YEKA follow their row [DUY] 69, [AGG] 2, 5, 8, 9, [LÜY] 24(5).
-Confirm unpublished aggregator deadlines before promising delivery.
+Confirm aggregator deadlines before committing.
 
 ## Clock
 | Time | Event | Source |
@@ -22,9 +22,9 @@ Confirm unpublished aggregator deadlines before promising delivery.
 | **D-1 12:30** | Day-ahead offers close | [EP] [2016] |
 | 13:30 / 14:00 | Prices: first / final, unless postponed | [EP] [DUY] 50(1), 68(1) |
 | 14:30 | Plan and capacity to regional dispatch (no system access) | [DUY] 69 |
-| **15:30** | Production plan (KGÜP) and available capacity (EAK) due on TPYS | [DUY] 69, 69/A |
+| **15:30** | KGÜP and available capacity (EAK) due on TPYS | [DUY] 69, 69/A |
 | **17:00** | Matching bilateral notices approved by last working day before delivery (31 Dec for 4 Jan 2027) | [2016] [EP] |
-| **18:00** | Intraday market opens for D | [DUY] 66/B |
+| **18:00** | Intraday opens for D | [DUY] 66/B |
 | **H − 60 min** | Intraday gate: sold position final | [2018] [EP] |
 | **H − 30 min** | Last KGÜP update, trade or not; an instruction or constraint listing freezes it earlier | [DUY] 69(1), 71(3) |
 | Next month, 11th / 15th | Preliminary / final settlement (15th shifts on weekends/holidays) | [DUY] 132/A |
@@ -32,14 +32,16 @@ Confirm unpublished aggregator deadlines before promising delivery.
 11:30, 16:00 and H−120 superseded.
 TEİAŞ reserves after 10:30 may delay offers until 14:15, final prices until 15:45 (interim ~15:15 inferred). KGÜP unchanged [DUY] 50(2).
 
-Hourly trade and settlement. Only balancing becomes 15-minute, earliest 2028-01-01 [DEC5].
+Hourly trading/settlement. 15-minute balancing from 2028-01-01 earliest [DEC5].
 
 ## Hourly offers
 
 [EPİAŞ](https://www.epias.com.tr/gun-oncesi-piyasasi/teklifler/) interpolates linearly. Up to 32 ascending sale levels including [CAP] bounds, 0.01 TL/MWh ticks, negative whole lots (0.1 MWh). Excess supply can [reduce floor fills](https://www.epias.com.tr/wp-content/uploads/2025/03/Gun-Oncesi-Elektrik-Piyasasi-PTF-Belirleme-Yontemi.pdf#page=4).
 
+[Guide p. 30](https://www.epias.com.tr/wp-content/uploads/2020/01/G%C3%96P-KULLANICI-KILAVUZU-KOP%C4%B0-1.pdf#page=31): importing automatically replaces the company’s entire hourly offer for that day and region. Latest version wins. Pasting checks column count only. Verify prices before saving.
+
 ## A temporary export limit
-Sites record the confirmed maximum AC MW at the connection. YAT instructions can specify an
+Record confirmed connection limits in AC MW. YAT instructions can specify an
 output change ([DUY 73](https://www.epias.com.tr/wp-content/uploads/2026/02/Electricity-Market-Balancing-and-Settlement-Regulation-29.12.2025.pdf#page=74));
 percentage control can refer to available power ([Grid annex E.18.3](https://www.epias.com.tr/wp-content/uploads/2017/05/TE%C4%B0A%C5%9E_duyuru.pdf#page=10)).
 Reductions, percentages, notices and meter readings do not establish that maximum, nor does it

@@ -192,6 +192,8 @@ CUSTOMER_FIELDS = {
     "tl",
     "expected_stamp",
     "offer",
+    "grid_unknown",
+    "upload",
     "minimum",
     "levels",
     "lots",

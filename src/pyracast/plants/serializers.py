@@ -1477,6 +1477,8 @@ class ActualHourOutput(serializers.Serializer[dict[str, Any]]):
 
 
 class HourlyOfferOutput(serializers.Serializer[dict[str, Any]]):
+    upload = serializers.BooleanField()
+    grid_unknown = serializers.BooleanField()
     minimum = serializers.FloatField()
     levels = serializers.ListField(child=serializers.FloatField())
     lots = serializers.ListField(child=serializers.ListField(child=serializers.IntegerField()))

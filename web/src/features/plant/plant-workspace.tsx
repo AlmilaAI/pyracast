@@ -290,6 +290,7 @@ export function PlantWorkspace({
                     timezone,
                     displayUnits: currentPlant.display_units,
                     unlicensed,
+                    canEditSales: manage && !region.edit_blocked_reason,
                     measurementBasis:
                         configuration?.measurement_basis ??
                         currentPlant.parameters?.measurement_basis,
