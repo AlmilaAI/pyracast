@@ -77,7 +77,12 @@ def test_the_corrections_of_a_later_round_learn_what_the_mornings_read() -> None
 
 def test_every_minute_belongs_to_the_last_morning_across_month_and_year() -> None:
     from pyracast.method_forecasts.refresh import refresh_paused
-    from pyracast.update_clock import is_refresh_slot
+    from pyracast.update_clock import (
+        NIGHT_GATHER_MAX,
+        NIGHT_GATHER_QUIET,
+        gathering,
+        is_refresh_slot,
+    )
 
     for today in (date(2027, 1, 1), date(2028, 3, 1)):
         midnight = datetime.combine(today, time.min, ZoneInfo("Europe/Istanbul"))
@@ -86,5 +91,9 @@ def test_every_minute_belongs_to_the_last_morning_across_month_and_year() -> Non
             at = midnight + timedelta(minutes=minute)
             expected = morning if minute >= 520 else morning - timedelta(days=1)
             assert morning_reference(at) == expected
-            assert is_refresh_slot(at) == (not 520 <= minute < 560)
-            assert refresh_paused(at) == (505 <= minute <= 560 or 725 <= minute < 745)
+            assert is_refresh_slot(at) == (minute != 520)
+            assert refresh_paused(at) == (505 <= minute <= 520 or 725 <= minute < 745)
+            # 02:00 to 03:30, when the runs of the evening arrive.
+            assert (gathering(at) == (NIGHT_GATHER_QUIET, NIGHT_GATHER_MAX)) == (
+                120 <= minute < 210
+            )

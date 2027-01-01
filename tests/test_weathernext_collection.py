@@ -161,6 +161,7 @@ def files(monkeypatch: pytest.MonkeyPatch) -> Files:
     monkeypatch.setattr(point_history, "HISTORY_DAYS", 1)
     monkeypatch.setattr(collection, "HISTORY_DAYS", 1)
     monkeypatch.setattr(collection, "read_apart", files)
+    monkeypatch.setattr(collection, "_younger_light", lambda *_: [])
     return files
 
 

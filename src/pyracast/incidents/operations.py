@@ -1,6 +1,7 @@
 from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import date, datetime, timedelta
+from decimal import Decimal
 from math import isfinite
 from typing import Any, cast
 from uuid import UUID, uuid5
@@ -63,7 +64,7 @@ from pyracast.plants.forecast_update_wakes import request_forward_forecast_updat
 from pyracast.plants.intervals import Span, merge_spans
 from pyracast.plants.models import MeasurementBasis, Plant, PlantConfiguration
 from pyracast.plants.production import plant_today
-from pyracast.plants.regime import with_latest_regime
+from pyracast.plants.regime import market_pays, with_latest_regime
 from pyracast.plants.stop_checks import open_loss_changed
 from pyracast.regions.models import Region
 from pyracast.stored_data import decoding
@@ -625,7 +626,7 @@ class PastPriceStops:
     seen: Sequence[PriceCall]
     # The days that show a live forecast, which keep what was told of them then.
     live: Collection[date]
-    # The first day without such stops after a day, by the plant's pay.
+    # The first day without such stops after a day, by the plant's pay and the firm's choice.
     until: Callable[[date], datetime | None]
 
 
@@ -690,19 +691,33 @@ def hide_price_calls(plant: Plant, *, hidden: bool) -> None:
 
 
 def set_price_stops(
-    access: WorkspaceAccess, tenant_id: int, region_id: int, plant_id: int, *, automatic: bool
+    access: WorkspaceAccess,
+    tenant_id: int,
+    region_id: int,
+    plant_id: int,
+    *,
+    automatic: bool,
+    own_limit: Decimal | None = None,
 ) -> None:
-    """Switched off, the stops of the days to come go at once and none is entered any more."""
+    """Where the system calls the plant no more, the stops of the days to come go at once and none
+    is entered any more. The firm's own limit, in TL/MWh, holds under any pay."""
     with transaction.atomic():
         actor = authorize_change(access, tenant_id, role=WorkspaceRole.ADMIN).user
         plant = lock_incident_plant(tenant_id, region_id, plant_id)
         now = timezone.now()
-        PriceStopSetting.objects.update_or_create(
+        today = plant_today(plant, now)
+        paid = market_pays(plant, today + timedelta(days=1)) is True
+        # Business rule: where the market does not pay, "off" takes back the firm's limit alone.
+        # From its first market day on the plant is called like any other that never chose.
+        PriceStopSetting.objects.create(
             plant=plant,
-            defaults={"automatic": automatic, "changed_at": now, "changed_by": actor},
+            automatic=automatic or not paid,
+            own_limit=own_limit,
+            changed_at=now,
+            changed_by=actor,
         )
-        if not automatic:
-            _, midnight = local_day_bounds(plant_today(plant, now), plant.region.timezone)
+        if own_limit is None and not (automatic and paid):
+            _, midnight = local_day_bounds(today, plant.region.timezone)
             settle_price_calls(plant, (midnight, midnight + timedelta(days=PLANNING_DAYS)), None)
 
 

@@ -638,6 +638,10 @@
         "alwaysRan": "Düşük fiyatlı son 10 günde hiç durmadı. Elektriğini gerçekten piyasa fiyatından mı satıyor?",
         "nextDay": "Ertesi günün duruşları",
         "automatic": "Otomatik",
+        "ownLimit": "Kendi fiyat sınırına göre",
+        "highestPrice": "Santralin durduğu en yüksek piyasa fiyatı (PTF, TL/MWh)",
+        "upTo": "PTF {limit} TL/MWh ve altındayken",
+        "enterPrice": "Fiyatı sayıyla girin. Örnek: 100.",
         "off": "Kapalı"
     },
     "OutageCandidates": {

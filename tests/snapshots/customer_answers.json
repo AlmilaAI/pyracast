@@ -2910,7 +2910,13 @@
               "title": "West inverter isolation at breaker 781",
               "updated_at": "2026-11-09T13:00:00Z"
             }
-          ]
+          ],
+          "price_stops": {
+            "automatic": false,
+            "limit": null,
+            "market_paid": false,
+            "runs": null
+          }
         }
       ],
       "/api/tenants/1/regions/1/plants/1/outages/1/acknowledgements/": [
@@ -7124,7 +7130,13 @@
               "title": "West inverter isolation at breaker 781",
               "updated_at": "2026-11-09T13:00:00Z"
             }
-          ]
+          ],
+          "price_stops": {
+            "automatic": false,
+            "limit": null,
+            "market_paid": false,
+            "runs": null
+          }
         }
       ],
       "/api/tenants/1/regions/1/plants/1/outages/1/acknowledgements/": [

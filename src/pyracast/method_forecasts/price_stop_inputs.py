@@ -11,7 +11,7 @@ from django.db.models.functions import TruncDate
 
 from pyracast.epias import TIMEZONE
 from pyracast.incidents.evidence import every_false_zeros, select_incidents
-from pyracast.incidents.models import IncidentKind
+from pyracast.incidents.models import IncidentKind, PriceStopSetting
 from pyracast.market_rules.grid_fees import GridFees, grid_fees
 from pyracast.market_rules.register import Entry, history
 from pyracast.metering.market_price_models import MarketPrice, PriceSeries
@@ -53,7 +53,7 @@ from pyracast.regions.models import LocationChangeStatus, RegionLocationChangeRe
 from pyracast.solar import sun_degrees
 
 from .clock_evidence import ClockMask, Sun, clock_mask
-from .price_stop_rule import STARTS_ON, Bounds, Pay, Reading, highest_limit
+from .price_stop_rule import STARTS_ON, Auto, Limit, Mode, Off, Pay, Reading, highest_limit
 from .price_support import Support, match_support
 
 DAY = timedelta(days=1)
@@ -81,8 +81,6 @@ class Prices:
     """Of one day: none unless all of its hours have one."""
 
     hours: tuple[Price, ...] = ()
-    # The lowest and highest price that the market rules allow, where somebody asked for them.
-    bounds: Bounds | None = None
 
 
 def prices(first: date, deliveries: set[date], as_of: datetime) -> dict[date, Prices]:
@@ -255,6 +253,26 @@ class Meter:
     regime_revision: int | None
 
 
+@dataclass(frozen=True, slots=True)
+class Choice:
+    entered_at: datetime
+    mode: Mode
+
+
+def chosen_mode(setting: PriceStopSetting | None) -> Mode:
+    if setting is None:
+        return Auto()
+    if not setting.automatic:
+        return Off()
+    return Auto() if setting.own_limit is None else Limit(setting.own_limit)
+
+
+def _choices(plant_id: int) -> tuple[Choice, ...]:
+    # Whatever the cutoff of the readings: each is an order for the days after it.
+    rows = PriceStopSetting.objects.filter(plant_id=plant_id).order_by("pk")
+    return tuple(Choice(row.changed_at, chosen_mode(row)) for row in rows)
+
+
 @dataclass(frozen=True)
 class Inputs:
     meter: Meter
@@ -264,6 +282,11 @@ class Inputs:
     rows: tuple[Row, ...]
     terms: tuple[Payment, ...]
     register: Register
+    # What the firm chose about the stops, the latest last.
+    choices: tuple[Choice, ...]
+
+    def choice_before(self, moment: datetime) -> Choice | None:
+        return next((row for row in reversed(self.choices) if row.entered_at < moment), None)
 
     def ac(self, day: date) -> float | None:
         row = in_force(self.rows, day)
@@ -386,6 +409,7 @@ def inputs(plant: Plant, as_of: datetime) -> Inputs:
         capacity_rows(capacity) if capacity else (),
         payments(regime_rows(regime) if regime else (), spells, since.astimezone(TIMEZONE).date()),
         Register(as_of),
+        _choices(plant.pk),
     )
 
 

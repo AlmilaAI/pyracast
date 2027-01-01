@@ -156,6 +156,7 @@ _CENTRE_SOURCE = """c.id, c.xmin, c.ctid, c.sha256, pg_column_size(c.content), c
     c.downloaded_bytes, c.seconds, c.part, c.gap, c.published_at, c.read_at
     FROM weather_centres_centrerun c
     WHERE c.day BETWEEN %(first)s AND %(max_last)s
+    AND c.starts_at<=(c.day-1)::timestamp AT TIME ZONE 'UTC'
     AND c.gap='' AND c.published_at<=%(known)s AND (c.read_at<=%(known)s OR c.part=0)"""
 
 _AGG = "count(*), sum(substr(h, 1, 8)::bigint), sum(substr(h, 9, 8)::bigint)"
