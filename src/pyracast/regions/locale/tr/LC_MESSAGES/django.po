@@ -6834,10 +6834,13 @@ msgid "Subject"
 msgstr "Konu"
 
 msgid "Submitted"
-msgstr "Başvuru tarihi:"
+msgstr "Yeni"
 
 msgid "Submitted by"
 msgstr "Başvuran"
+
+msgid "Submitted:"
+msgstr "Başvuru:"
 
 msgid "Succeeded"
 msgstr "Başarılı"
