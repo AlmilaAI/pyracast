@@ -26,7 +26,8 @@ const MISS_IDX = atHour(MISS_HOUR);
 const OUTAGE_IDX = atHour(OUTAGE_HOUR);
 const REVISION_IDX = atHour(SCHEDULE_GATE_HOUR);
 const INTRADAY_IDX = atHour(INTRADAY_GATE_HOUR);
-const INITIAL_SLIDER_IDX = MISS_IDX;
+// Until the visitor picks an hour, the cloudy day opens where the forecast helps most.
+const OPENS_AT = [MISS_IDX, DIP_IDX, OUTAGE_IDX] as const;
 
 const pad = (values: readonly number[]) => [0, ...values];
 const clear = pad(clearDay);
@@ -86,7 +87,7 @@ const COPY = {
         slider: "Comparison hour",
         captions: [
             "Forecast and output stay close all day.",
-            "The 10:00 dip is in the forecast. At 13:00 cloud is heavier than expected, and output is 4.8 MWh below forecast.",
+            "The 10:00 dip is in the forecast. At 13:00 cloud is heavier than expected, and output is 2.1 MWh.",
             "The outage began at 13:00 and was entered at 14:10. Intraday sales can be corrected from the 16:00 hour and, unless TEİAŞ has issued an instruction or restriction, the schedule from the 15:00 hour.",
         ] as const,
         gates: [
@@ -111,7 +112,7 @@ const COPY = {
         slider: "Karşılaştırma saati",
         captions: [
             "Tahmin ile üretim gün boyu birbirine yakın.",
-            "10:00’daki düşüş tahminde var. 13:00’te bulut beklenenden yoğun; üretim tahminin 4,8 MWh altında.",
+            "10:00’daki düşüş tahminde var. 13:00’te bulut beklenenden yoğun, üretim 2,1 MWh.",
             "Arıza 13:00’te başladı, 14:10’da girildi. Gün içi satış 16:00 saatinden, TEİAŞ talimatı veya kısıtı yoksa KGÜP 15:00 saatinden itibaren düzeltilebilir.",
         ] as const,
         gates: [
@@ -177,6 +178,7 @@ function buildScenarios(tr: boolean): readonly ScenarioView[] {
 
         return {
             tab: c.tabs[id],
+            opensAt: OPENS_AT[id],
             chart: (
                 <>
                     <svg
@@ -286,7 +288,6 @@ export async function ComparisonExample({ tr }: { tr: boolean }) {
             }
             sliderLabel={c.slider}
             hint={c.hint}
-            initialIndex={INITIAL_SLIDER_IDX}
             scenarios={buildScenarios(tr)}
         />
     );

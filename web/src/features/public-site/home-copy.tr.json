@@ -15,7 +15,6 @@
     "accent": "saat saat.",
     "intro": "Teklif ve KGÜP için saatlik tahmin. Gün boyu yenilenir.",
     "comparison": "Tahminimizi kendi santralinizin geçmişinde görün.",
-    "basis": "KGÜP’ünüzün üretime daha yakın olduğu günleri de gösteririz. Model tahminini KGÜP tahmininden ayrı tutarız.",
     "process": "Tekliften üretim sonrasına",
     "steps": [
         [
@@ -52,14 +51,14 @@
     ],
     "deliveryTitle": "Tahmin nasıl ulaşır?",
     "delivery": [
-        ["Kapsam", "Hazır olduğunda bugün, yarın ve ertesi gün."],
+        ["Kapsam", "Bugün, yarın ve ertesi gün."],
         [
             "Yenileme",
             "Yeni hava verileri ve girilen duruşlarla gün boyu yenilenir."
         ],
         [
             "Teslimat",
-            "Ekranda saatlik tablo ve seçili gün için Excel indirme. Seçtiğiniz saatte e-posta: önce yarın, eklendiyse bugün; yarının verisi hazırsa Excel eklenir."
+            "Ekranda saatlik tablo ve seçili gün için Excel. Seçtiğiniz saatte, Excel ekiyle e-posta: yarının tahmini, isterseniz bugünkü de."
         ],
         [
             "Alıcılar",

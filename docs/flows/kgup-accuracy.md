@@ -17,13 +17,14 @@ The public page that compares the model forecast with the first KGÜP of license
 1. The model forecast is computed after the day as the present method would have run. The first
    KGÜP is the first plan filed, whoever filed it.
 2. The roster names each plant and its first day. Each exported plant-day carries its forecast
-   facts; method, period and page sentences follow from them.
+   facts; method, period and page sentences follow from them. The page leads with the
+   result over all plants; the linked method pages say how past days are computed.
 3. An hour counts when the sun is up by the method's daylight rule and forecast, plan and output
    exist. Missing hours are counted in the evidence, never filled.
 4. The page divides sums from the file, so percentages can be checked. The groups follow
    EPDK's final YEK list of the same year.
 5. Closed, both addresses return 404 with no links; a missing or implausible file keeps them closed
-   and logs one line. Open, the sitemap and both method pages link them.
+   and logs one line. Open, sitemap, home and method pages link them.
 
 ## Must hold
 
@@ -32,7 +33,7 @@ The public page that compares the model forecast with the first KGÜP of license
 - **Nobody drops out unseen:** it refuses an export without a plant or day of the roster and names
   them all.
 - **Output in the dark:** a plant-day with more than a tenth of its settled energy outside daylight
-  is left out for forecast and plan alike, named in the evidence and counted on the page.
+  is left out for forecast and plan alike, and named in the evidence.
 - **Two clocks:** the round is the hour of the weather; a low-price stop has the hour of the final
   prices: our receipt from 14:00 on or, through 2026, the [timetable](../MARKET.md#clock). Rows
   say which; the export refuses days with postponed results. Only a round after the prices is

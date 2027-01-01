@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import type { Language } from "@/i18n/language";
-import { kgupAccuracyFile } from "./kgup-accuracy-file";
+import { inPartOf } from "./format/turkish-number";
+import { kgupAccuracyFile, type AccuracyFile } from "./kgup-accuracy-file";
 import { previewImage, siteName } from "./public-metadata";
 
 export function kgupAccuracyPath(language: Language): string {
@@ -26,18 +27,25 @@ export const kgupAccuracyAlternates = {
 const texts = {
     tr: {
         title: "KGÜP tahmini doğruluğu: model tahmini ve ilk KGÜP",
-        description:
-            "Bugünkü modelimiz o gün çalışsaydı ne tahmin ederdi? Lisanslı güneş santrallerinde model tahmininin ve ilk KGÜP'ün üretimden farkı, YEKDEM ve diğer santraller için ay ay.",
+        description: (closer: number, plants: number) =>
+            `Bugünkü modelimiz ${plants} lisanslı güneş santralinin ${inPartOf(closer)} üretime ilk KGÜP'ten daha yakın. YEKDEM ve diğer santraller için ay ay sonuçlar.`,
     },
     en: {
         title: "KGÜP forecast accuracy: model forecast and first KGÜP",
-        description:
-            "What would our current model have forecast had it been running that day? Its error and that of the first KGÜP at licensed solar plants in Türkiye, YEKDEM and other, by month.",
+        description: (closer: number, plants: number) =>
+            `At ${closer} of ${plants} licensed solar plants in Türkiye, our current model is closer to output than the first KGÜP. Results by month, YEKDEM and other.`,
     },
 } as const;
 
-export function kgupAccuracyMetadata(language: Language): Metadata {
-    const { title, description } = texts[language];
+export function kgupAccuracyMetadata(
+    language: Language,
+    { total: { yekdem, other } }: AccuracyFile,
+): Metadata {
+    const { title, description: describe } = texts[language];
+    const description = describe(
+        yekdem.model_closer + other.model_closer,
+        yekdem.plants + other.plants,
+    );
     const fullTitle = `${title} | ${siteName}`;
     const canonical = kgupAccuracyPath(language);
     const image = previewImage(language);
