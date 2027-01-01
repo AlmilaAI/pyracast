@@ -288,10 +288,11 @@ export function MethodologyPage() {
                                             Weather timing and meter lag:
                                         </strong>{" "}
                                         Weather runs enter a forecast only after
-                                        their publication delay. Model fits use
-                                        meter history through the two-day lag
-                                        (D−2), so no fit predicts a day whose
-                                        output it already saw.
+                                        their publication delay; archived runs
+                                        count from their usual publication time.
+                                        Model fits use meter history through the
+                                        two-day lag (D−2), so no fit predicts a
+                                        day whose output it already saw.
                                     </li>
                                     <li>
                                         <strong>Daylight-only scoring:</strong>{" "}
@@ -303,6 +304,10 @@ export function MethodologyPage() {
                                         only hours scored for both. The
                                         percentage is omitted when production is
                                         zero or too low for a meaningful ratio.
+                                        Our public comparison leaves out days
+                                        whose published output slipped into the
+                                        night, for the forecast and the KGÜP
+                                        alike.
                                     </li>
                                 </ul>
                             </section>
@@ -362,17 +367,15 @@ export function MethodologyPage() {
                                     A plant’s history can change when someone
                                     corrects an outage, capacity or meter
                                     reading. The weather used for an issued
-                                    forecast stays the same. To evaluate a bid,
-                                    keep the file you used when making the
-                                    offer.
+                                    forecast stays the same.
                                 </p>
                                 <p>
                                     <strong>Model forecast:</strong> What would
                                     our model have forecast that day? Calculated
-                                    with the previous day’s weather forecasts.
-                                    We label model forecasts separately, and
-                                    they never fill gaps in a live sales
-                                    comparison.
+                                    with the previous day’s weather forecasts
+                                    and the settled output of earlier days. We
+                                    label model forecasts separately, and they
+                                    never fill gaps in a live sales comparison.
                                 </p>
                                 <p>
                                     For European portfolios settling on

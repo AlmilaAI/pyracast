@@ -1,10 +1,29 @@
+import type { Language } from "@/i18n/language";
 import type { AccuracyFile, AccuracySums } from "@/lib/kgup-accuracy-file";
+
+export const utc = (day: string) => new Date(`${day}T00:00:00Z`);
+// Day before month in both languages, as elsewhere on the site.
+export const dateLocales = { tr: "tr", en: "en-GB" } as const;
+
+export function dayRange(language: Language, first: string, last: string) {
+    return new Intl.DateTimeFormat(dateLocales[language], {
+        day: "numeric",
+        month: "long",
+        year: "numeric",
+        timeZone: "UTC",
+    }).formatRange(utc(first), utc(last));
+}
 
 export const accuracyGroups = ["yekdem", "other", "all"] as const;
 type AccuracyGroup = (typeof accuracyGroups)[number];
 
 /** Errors as fractions: of AC power, equal weight for each plant, and of total output, if any. */
-type SeriesErrors<Share> = { model: Share; plan: Share };
+type SeriesErrors<Share> = {
+    model: Share;
+    plan: Share;
+    /** How far the model's error lies from the plan's, as a share of the plan's. */
+    change: number | null;
+};
 type AccuracyFigures = {
     plants: number;
     ofAcPower: SeriesErrors<number>;
@@ -33,15 +52,22 @@ function figuresOf(
     );
     const ofOutput = (error: number) =>
         sums.output_wh > 0 ? error / sums.output_wh : null;
+    const change = (model: number, plan: number) =>
+        plan > 0 ? model / plan - 1 : null;
     return {
         plants: sums.plants,
         ofAcPower: {
             model: sums.model_error_shares / sums.plants,
             plan: sums.plan_error_shares / sums.plants,
+            change: change(sums.model_error_shares, sums.plan_error_shares),
         },
         ofOutput: {
             model: ofOutput(sums.model_error_wh),
             plan: ofOutput(sums.plan_error_wh),
+            change:
+                sums.output_wh > 0
+                    ? change(sums.model_error_wh, sums.plan_error_wh)
+                    : null,
         },
     };
 }
@@ -81,13 +107,11 @@ export function accuracyFrom(file: AccuracyFile) {
         lastDay: total.last_day,
         afterPrices: file.after_prices,
         lowPriceStops: file.low_price_stops,
-        learnedFromSettledOutput: file.learned_from_settled_output,
         recordedOutages: file.recorded_outages,
-        weatherArrivalProven: file.weather_arrival_proven,
         yekListYear: file.yek_list_year,
         plantsWithPublicOutput: file.plants_with_public_output,
         plantsCompared: total.yekdem.plants + total.other.plants,
-        outputInTheDark: file.output_in_the_dark,
+        modelCloser: modelCloser.all,
         totals,
         monthly,
         /** One scale for every group, in percent of AC power. */

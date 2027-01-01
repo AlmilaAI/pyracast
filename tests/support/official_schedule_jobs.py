@@ -1,7 +1,7 @@
 from collections.abc import Callable, Sequence
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
-from typing import TYPE_CHECKING, cast
+from typing import TYPE_CHECKING, Any, cast
 
 import pytest
 
@@ -171,3 +171,50 @@ def manual_mapping(
         ends_before=None,
         units=(unit,),
     )
+
+
+class Bulk(JobProvider):
+    def __init__(self) -> None:
+        super().__init__()
+        self.known_units = (UNIT, MOVED_UNIT)
+        self.sent: list[dict[str, Any]] = []
+        self.count = 24
+        self.value = 9
+        self.org: int | None = 31
+        self.change: dict[str, object] = {}
+        self.truncated = False
+        self.empty = False
+
+    def _data(
+        self,
+        endpoint: str,
+        body: dict[str, Any] | None = None,
+        deadline: float | None = None,
+        *,
+        call: EpiasCall,
+        base: str = "",
+        evidence: list[Any] | None = None,
+    ) -> dict[str, object]:
+        assert endpoint == "dpp-bulk"
+        assert body
+        self.sent.append(body)
+        self.before_reply()
+        if self.error:
+            raise self.error
+        items = [
+            {
+                **({"orgId": self.org} if self.org else {}),
+                "uevcbId": unit,
+                "uevcbName": f"Solar {unit}",
+                "ruzgar": 0,
+                "time": f"{hour:02}:00",
+                "date": body["date"],
+                "toplam": None if self.empty else self.value if hour else 0,
+                "gunes": None if self.empty else self.value if hour else 0,
+            }
+            for unit in body["uevcbIds"]
+            for hour in range(self.count if unit == UNIT.uevcb_id else 24)
+        ]
+        if items:
+            items[0].update(self.change)
+        return {"items": items, "page": {"total": len(items) + 1} if self.truncated else None}

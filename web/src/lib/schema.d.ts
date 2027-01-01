@@ -1985,13 +1985,13 @@ export interface components {
             not_calculated_by_reason: {
                 [key: string]: number;
             };
-            compared_plan: components["schemas"]["ErrorCostPairOutput"] | null;
+            compared_plan: components["schemas"]["ErrorCostPlanOutput"] | null;
             compared_forecast:
                 components["schemas"]["ErrorCostPairOutput"] | null;
             compared_difference:
                 components["schemas"]["ErrorCostPairOutput"] | null;
             no_forecast_plan:
-                components["schemas"]["ErrorCostPairOutput"] | null;
+                components["schemas"]["ErrorCostPlanOutput"] | null;
             compared_plan_imbalance_open: boolean;
             compared_forecast_imbalance_open: boolean;
             no_forecast_imbalance_open: boolean;
@@ -2357,12 +2357,13 @@ export interface components {
             display_units: components["schemas"]["DisplayUnitsOutput"];
             quarter_hour_unsupported: boolean;
             rates_missing_all: boolean;
+            kupst_plan?: components["schemas"]["KupstPlanEnum"];
             plan_mode: components["schemas"]["PlanModeEnum"];
             production_basis: components["schemas"]["ProductionBasisEnum"];
             compared_hours: number;
             compared_days: number;
             calculated_afterwards_days: number;
-            compared_plan: components["schemas"]["ErrorCostPairOutput"] | null;
+            compared_plan: components["schemas"]["ErrorCostPlanOutput"] | null;
             compared_forecast:
                 components["schemas"]["ErrorCostPairOutput"] | null;
             compared_difference:
@@ -2370,7 +2371,7 @@ export interface components {
             outage_hours: number;
             no_forecast_hours: number;
             no_forecast_plan:
-                components["schemas"]["ErrorCostPairOutput"] | null;
+                components["schemas"]["ErrorCostPlanOutput"] | null;
             not_calculated_hours: number;
             not_calculated_by_reason: {
                 [key: string]: number;
@@ -2388,8 +2389,15 @@ export interface components {
             days: components["schemas"]["DayErrorCostOutput"][];
         };
         ErrorCostPairOutput: {
-            imbalance_tl: string;
-            kupst_tl: string;
+            imbalance_tl: string | null;
+            kupst_tl: string | null;
+        };
+        ErrorCostPlanOutput: {
+            imbalance_tl: string | null;
+            kupst_tl: string | null;
+            imbalance_hours: number;
+            kupst_hours: number;
+            kupst_lower_bound: boolean;
         };
         FaultSurchargeSegmentOutput: {
             threshold: number;
@@ -2828,6 +2836,8 @@ export interface components {
             required_meter_days: number;
         };
         HourErrorCostOutput: {
+            /** Format: double */
+            final_plan_mwh?: number | null;
             /** Format: date-time */
             start: string;
             /** Format: date-time */
@@ -3289,6 +3299,12 @@ export interface components {
             /** Format: date */
             readonly scheme_ends_on: string | null;
         };
+        /**
+         * @description * `first` - first
+         *     * `last` - last
+         * @enum {string}
+         */
+        KupstPlanEnum: "first" | "last";
         /**
          * @description * `en` - English
          *     * `tr` - Türkçe

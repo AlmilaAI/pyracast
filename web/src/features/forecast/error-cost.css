@@ -65,6 +65,12 @@
     padding-top: var(--space-2);
 }
 .error-cost-figures h3 {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: var(--space-1);
+    margin: 0;
     font-size: 16px;
     padding-bottom: var(--space-2);
 }

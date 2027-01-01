@@ -467,6 +467,15 @@ msgstr "Arıza bildirimleri"
 msgid "Feeds a consumer at the same connection point?"
 msgstr "Aynı bağlantı noktasında bir tüketiciyi besliyor mu?"
 
+msgid "First KGÜP"
+msgstr "İlk KGÜP"
+
+msgid "First KGÜP (%(unit)s)"
+msgstr "İlk KGÜP (%(unit)s)"
+
+msgid "First KGÜP was used in place of actual sales."
+msgstr "Satış yerine ilk KGÜP kullanıldı."
+
 msgid ""
 "Fixed array direction is assumed. Declare the direction the panels face."
 msgstr "Sabit dizi yönü varsayılan. Panellerin baktığı yönü beyan edin."
@@ -574,6 +583,9 @@ msgstr ""
 msgid "Imbalance difference (TL)"
 msgstr "Dengesizlik farkı (TL)"
 
+msgid "Imbalance hours"
+msgstr "Dengesizlik saati"
+
 msgctxt "workbook sheet"
 msgid "Import table"
 msgstr "İçe aktarma tablosu"
@@ -641,9 +653,6 @@ msgstr ""
 "Sahada enerji depolama (batarya) ya da başka üretim (rüzgâr, kojenerasyon) "
 "var mı?"
 
-msgid "KGÜP (%(unit)s)"
-msgstr "KGÜP (%(unit)s)"
-
 msgid "KGÜP (production plan)"
 msgstr "KGÜP"
 
@@ -662,9 +671,6 @@ msgstr "KGÜP, %(days)d günün %(copied)d gününde yuvarlanmış tahminle ayn�
 msgid "KGÜP matches the rounded forecast on the only day compared."
 msgstr "KGÜP, karşılaştırılan tek günde yuvarlanmış tahminle aynı."
 
-msgid "KGÜP was used in place of actual sales."
-msgstr "Satış yerine KGÜP kullanıldı."
-
 msgid "Known forecast subtotal (MWh)"
 msgstr "Bilinen tahmin ara toplamı (MWh)"
 
@@ -679,6 +685,18 @@ msgstr "Bilinen kesinti kaybı ara toplamı (MWh)"
 
 msgid "KÜPST difference (TL)"
 msgstr "KÜPST farkı (TL)"
+
+msgid "KÜPST hours"
+msgstr "KÜPST saati"
+
+msgid "KÜPST plan"
+msgstr "KÜPST hesabındaki plan"
+
+msgid "Last KGÜP"
+msgstr "Son KGÜP"
+
+msgid "Last KGÜP (%(unit)s)"
+msgstr "Son KGÜP (%(unit)s)"
 
 msgid "Latest forecast issued"
 msgstr "Son tahmin zamanı"
@@ -766,6 +784,9 @@ msgstr "Birden fazla"
 msgid "Multiple arrays"
 msgstr "Çoklu dizi"
 
+msgid "Multiple units, plan charge shown as at least this amount."
+msgstr "Birden fazla ünite için planın sapma bedeli en az bu tutardır."
+
 msgid "Natural melting or sliding only"
 msgstr "Yalnızca doğal erime veya kayma"
 
@@ -788,11 +809,17 @@ msgstr "Kesinti yok"
 msgid "No production"
 msgstr "Üretim yok"
 
+msgid "No-forecast KÜPST hours"
+msgstr "Tahminsiz KÜPST saati"
+
 msgid "No-forecast hours"
 msgstr "Tahmini olmayan saatler"
 
 msgid "No-forecast imbalance"
 msgstr "Tahminsiz saatlerin dengesizliği"
+
+msgid "No-forecast imbalance hours"
+msgstr "Tahminsiz dengesizlik saati"
 
 msgid "No-forecast plan KÜPST (TL)"
 msgstr "Tahminsiz plan KÜPST (TL)"
