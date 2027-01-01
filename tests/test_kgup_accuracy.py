@@ -237,7 +237,64 @@ def test_gaps_are_counted_in_the_private_evidence_only(inputs: Inputs) -> None:
     evidence = json.loads(inputs.evidence.read_text())
     assert evidence["left_out"]["plan"] > evidence["left_out"]["model"] > 0
     assert evidence["never_compared"] == [11]
+    assert evidence["days_in_the_dark"] == {}
+    assert published["output_in_the_dark"] == {"plants": 0, "days": 0}
     assert not (evidence.keys() - {"plants"}) & published.keys()
+
+
+def test_days_with_settled_output_in_the_dark_are_left_out_and_named(inputs: Inputs) -> None:
+    # Plant 1 on May 31: dark 1/10 stays in; dark > 1/10 leaves out both forecast and plan.
+    may = next(entry for entry in inputs.rows if (entry["plant"], entry["day"]) == (1, MAY))
+    may["output"] = hours({0: 1600, 12: 7200, 13: 7200})
+    at_limit = inputs.run()
+    assert at_limit["output_in_the_dark"] == {"plants": 0, "days": 0}
+    assert json.loads(inputs.evidence.read_text())["days_in_the_dark"] == {}
+
+    # Shift plant 2's output on June 1 and June 2, and plant 7's on June 3, past a tenth in night.
+    shifted = {(2, JUNE[0]), (2, JUNE[1]), (7, JUNE[2])}
+    for entry in inputs.rows:
+        if (entry["plant"], entry["day"]) in shifted:
+            entry["output"] = hours({0: 2000, 12: 10000})
+    published = inputs.run()
+    evidence = json.loads(inputs.evidence.read_text())
+    assert published["output_in_the_dark"] == {"plants": 2, "days": 3}
+    assert evidence["days_in_the_dark"] == {"2": [JUNE[0], JUNE[1]], "7": [JUNE[2]]}
+    assert published["plant_days"] == at_limit["plant_days"] - 3
+    # Plant 2's two days each had 10 MWh output, 1 MWh model error and 2 MWh plan error.
+    assert published["total"]["yekdem"]["output_wh"] == (
+        at_limit["total"]["yekdem"]["output_wh"] - 20_000_000
+    )
+    assert published["total"]["yekdem"]["model_error_wh"] == (
+        at_limit["total"]["yekdem"]["model_error_wh"] - 2_000_000
+    )
+    assert published["total"]["yekdem"]["plan_error_wh"] == (
+        at_limit["total"]["yekdem"]["plan_error_wh"] - 4_000_000
+    )
+    # Plant 7's June 2 had 4 MWh output, 0.5 MWh model error and 1 MWh plan error at 12:00/13:00.
+    assert published["total"]["other"]["output_wh"] == (
+        at_limit["total"]["other"]["output_wh"] - 4_000_000
+    )
+    assert published["total"]["other"]["model_error_wh"] == (
+        at_limit["total"]["other"]["model_error_wh"] - 500_000
+    )
+    assert published["total"]["other"]["plan_error_wh"] == (
+        at_limit["total"]["other"]["plan_error_wh"] - 1_000_000
+    )
+
+
+def test_provisional_output_in_the_dark_is_still_refused(inputs: Inputs) -> None:
+    inputs.rows[0]["meter"] = "realtime_generation"
+    inputs.rows[0]["output"] = hours({0: 5000, 12: 5000})
+    with pytest.raises(ValueError, match="not settled"):
+        inputs.run()
+
+
+def test_dark_days_leaving_fewer_than_five_plants_in_a_month_are_refused(inputs: Inputs) -> None:
+    for entry in inputs.rows:
+        if entry["plant"] == 10 and entry["day"] in JUNE:
+            entry["output"] = hours({0: 5000, 12: 5000})
+    with pytest.raises(ValueError, match=r"fewer than five plants: other 2099-06: 4$"):
+        inputs.run()
 
 
 def test_the_same_input_gives_the_same_bytes(inputs: Inputs) -> None:
@@ -443,11 +500,19 @@ def test_the_page_gets_aggregates_that_agree_with_each_other(path: Path) -> None
         "weather_arrival_proven",
         "yek_list_year",
         "plants_with_public_output",
+        "output_in_the_dark",
         "total",
         "months",
         "plant_days",
         "daylight_hours",
     }
+    dark = published["output_in_the_dark"]
+    assert dark.keys() == {"plants", "days"}
+    assert type(dark["plants"]) is int
+    assert type(dark["days"]) is int
+    assert 0 <= dark["plants"] <= published["plants_with_public_output"]
+    assert (dark["plants"] == 0) == (dark["days"] == 0)
+    assert dark["days"] >= dark["plants"]
     assert total.keys() == PERIOD
     assert all(month.keys() == PERIOD | {"month"} for month in months)
     assert [month["month"] for month in months] == sorted({month["month"] for month in months})

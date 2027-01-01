@@ -50,10 +50,10 @@ From counted day 7, `open-blend-v7` serves eligible layouts. On failure or withh
 - Base = mean of full-record and recent (`pyracast.shared_correction.repaired_base.RECENT_DAYS`) single-step runs (levels included), else full record alone (day counts with >=3 usable daylight hours across >=2 models; first level applies before its day). Analog uses 1/8 of record (30–300 neighbours); below `pyracast.shared_correction.repaired_base.MIN_SIMILAR_HOURS` the levelled blend issues; only days lacking two models or two levels refuse.
 - Sound plants reach level ~1.13. Mean level above `pyracast.method_forecasts.power_level.WARNED_LEVEL` warns; from `pyracast.shared_correction.version.MAX_MEAN_LEVEL` up halts the day (bad power/direction/unit/meter point).
 - Past hours with stations out cap at recorded in-service inverter AC (`pyracast.incidents.capacity_timeline.CapacityInService.inverter_ac_mw`).
-- Corrections stay in `[0, cap]`; under 5° of sun only the second learner speaks; out-of-distribution inputs (DC-to-cap outside `[1.13, 1.80]`) withhold correction.
+- Corrections stay in `[0, cap]`; under 5° of sun only the second learner speaks; out-of-distribution inputs (DC-to-cap outside `[1.13, 1.80]`) withhold correction; v7 takes 1.00–1.13 as 1.13 (`CentreVersion.least_dcac`).
 - `open-blend-v6` adds ECMWF ensemble mean and Met Office (replacing GFS where held) to base, issuing mean of trees + whole-day cloud-aware net.
 - `open-blend-v7` adds WeatherNext 3. 0.7 of it: 0.5 trees reading last 28 days' hourly base misses, 0.25 trees without, 0.25 net (without a known miss in prior 16 days, last two split 0.5 / 0.5). 0.3, except on day+2: trees correcting the mean of ICON, GFS, IFS and AIFS by its own misses at the plant (`src/pyracast/shared_correction/second_learner.py`).
-- These trees count days from the newest read producing and need 5 such days, the newest at most 16 days old.
+- They need 5 days read producing, counted from the newest, at most 16 days old.
 - From 180 counted days, output leans by `1 - 2^(-K/30)` toward its own forecast at the median level of the year preceding the last reading (including outage-excluded ones) `K` days older than newest knowable (`src/pyracast/shared_correction/old_readings.py`).
 - Fits key by first served day and refuse days that taught them (`src/pyracast/shared_correction/centre_version.py`).
 - A refit may move 90 days' forecasts by at most 0.5% of AC on average, 2.8% in 99 of 100 hours and 0.4% one way, against a fit of nine months or more.

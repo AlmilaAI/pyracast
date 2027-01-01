@@ -395,7 +395,7 @@ def test_fewer_panels_than_the_version_learnt_update_the_days_ahead_with_its_bas
     run_morning_schedule(plant, monkeypatch)
     rows = _days_ahead()
     (held,) = capacity_rows(rows[0].capacity)
-    fewer = enrol_capacity(plant, owner, REFERENCE + HOUR, (replace(held, dc_capacity_mw=80.0),))
+    fewer = enrol_capacity(plant, owner, REFERENCE + HOUR, (replace(held, dc_capacity_mw=78.4),))
 
     again = updated(rows, fewer)
 
@@ -908,10 +908,10 @@ def test_without_any_run_for_tomorrow_its_base_answers_at_once(
 def test_a_plant_outside_what_was_learnt_has_the_base_for_good(
     owner: User, plant: Plant, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """DC over AC is 1.06; no later run brings the correction, so the days are no reserve."""
+    """DC over AC is 0.98; no later run brings the correction, so the days are no reserve."""
     _keep_tomorrow(ensemble_run, evening_run, cloud_run)
     capacity = capacity_of(plant)
-    rows = tuple(replace(held, dc_capacity_mw=84.8) for held in capacity_rows(capacity))
+    rows = tuple(replace(held, dc_capacity_mw=78.4) for held in capacity_rows(capacity))
     enrol_capacity(plant, owner, REFERENCE - HOUR, rows)
 
     run_morning_schedule(plant, monkeypatch)
@@ -929,7 +929,7 @@ def test_pinned_base_rechecks_only_dcac_on_each_target_day(
 ) -> None:
     _keep_tomorrow(ensemble_run, evening_run, cloud_run)
     (held,) = capacity_rows(capacity_of(plant))
-    low = replace(held, dc_capacity_mw=84.8)
+    low = replace(held, dc_capacity_mw=78.4)
     enrol_capacity(plant, owner, REFERENCE - HOUR, (low,))
     run_morning_schedule(plant, monkeypatch)
     rows = _days_ahead()
@@ -948,14 +948,14 @@ def test_pinned_base_rechecks_only_dcac_on_each_target_day(
         return {r.target_date: answers[r.pk].diagnostics["correction_withheld"] for r in rows}
 
     eligible = "no_correction_served"
-    assert reasons(86.4, 100.0) == {TOMORROW: dcac, AFTER: eligible}
+    assert reasons(79.2, 100.0) == {TOMORROW: dcac, AFTER: eligible}
     # Just beyond the decimal limits, but exactly at both endpoints in fit precision.
-    assert reasons(90.3999999, 144.0000001) == {TOMORROW: eligible, AFTER: eligible}
+    assert reasons(79.9999999, 144.0000001) == {TOMORROW: eligible, AFTER: eligible}
     with monkeypatch.context() as unavailable:
         unavailable.setattr(issue, "SERVED", (issue.SERVED[-1],))
-        assert reasons(86.4, 145.0) == {TOMORROW: eligible, AFTER: eligible}
+        assert reasons(79.2, 145.0) == {TOMORROW: eligible, AFTER: eligible}
     damage_nets(BEFORE)
-    assert reasons(86.4, 145.0) == {TOMORROW: eligible, AFTER: eligible}
+    assert reasons(79.2, 145.0) == {TOMORROW: eligible, AFTER: eligible}
 
 
 def test_the_days_ahead_share_the_values_of_the_runs_they_share(

@@ -1,0 +1,209 @@
+{
+    "calculated_on": "2027-01-01",
+    "method": "open-blend-v7",
+    "after_prices": false,
+    "low_price_stops": true,
+    "learned_from_settled_output": true,
+    "recorded_outages": false,
+    "weather_arrival_proven": false,
+    "yek_list_year": 2026,
+    "plants_with_public_output": 58,
+    "output_in_the_dark": {
+        "plants": 1,
+        "days": 77
+    },
+    "total": {
+        "first_day": "2026-04-04",
+        "last_day": "2026-11-30",
+        "yekdem": {
+            "plants": 31,
+            "output_wh": 675341800000,
+            "model_error_wh": 97248597000,
+            "plan_error_wh": 126020220000,
+            "model_error_shares": 2.026703033453494,
+            "plan_error_shares": 2.7496585815118917,
+            "model_closer": 31
+        },
+        "other": {
+            "plants": 18,
+            "output_wh": 1454257550000,
+            "model_error_wh": 223602521000,
+            "plan_error_wh": 253998250000,
+            "model_error_shares": 1.204032849123767,
+            "plan_error_shares": 1.443163982437851,
+            "model_closer": 17
+        }
+    },
+    "months": [
+        {
+            "month": "2026-04",
+            "first_day": "2026-04-04",
+            "last_day": "2026-04-30",
+            "yekdem": {
+                "plants": 31,
+                "output_wh": 73172000000,
+                "model_error_wh": 16222255000,
+                "plan_error_wh": 18774130000,
+                "model_error_shares": 2.9231202810098136,
+                "plan_error_shares": 3.5453309979196126
+            },
+            "other": {
+                "plants": 17,
+                "output_wh": 102445470000,
+                "model_error_wh": 32828666000,
+                "plan_error_wh": 35740940000,
+                "model_error_shares": 1.4770683573040904,
+                "plan_error_shares": 1.6416088604538634
+            }
+        },
+        {
+            "month": "2026-05",
+            "first_day": "2026-05-01",
+            "last_day": "2026-05-31",
+            "yekdem": {
+                "plants": 31,
+                "output_wh": 89713650000,
+                "model_error_wh": 18525752000,
+                "plan_error_wh": 24087150000,
+                "model_error_shares": 2.665312417377477,
+                "plan_error_shares": 3.6328792649397994
+            },
+            "other": {
+                "plants": 17,
+                "output_wh": 87530300000,
+                "model_error_wh": 33319870000,
+                "plan_error_wh": 41199970000,
+                "model_error_shares": 1.2638049032258065,
+                "plan_error_shares": 1.5968137634408601
+            }
+        },
+        {
+            "month": "2026-06",
+            "first_day": "2026-06-01",
+            "last_day": "2026-06-30",
+            "yekdem": {
+                "plants": 31,
+                "output_wh": 103522790000,
+                "model_error_wh": 10592205000,
+                "plan_error_wh": 14193070000,
+                "model_error_shares": 1.5967573466189209,
+                "plan_error_shares": 2.2164252748180773
+            },
+            "other": {
+                "plants": 17,
+                "output_wh": 223221470000,
+                "model_error_wh": 38831710000,
+                "plan_error_wh": 30717600000,
+                "model_error_shares": 1.3846794094823416,
+                "plan_error_shares": 1.088453445250766
+            }
+        },
+        {
+            "month": "2026-07",
+            "first_day": "2026-07-01",
+            "last_day": "2026-07-31",
+            "yekdem": {
+                "plants": 31,
+                "output_wh": 107497390000,
+                "model_error_wh": 7206129000,
+                "plan_error_wh": 11752390000,
+                "model_error_shares": 1.1131496718353042,
+                "plan_error_shares": 1.8414951809388038
+            },
+            "other": {
+                "plants": 17,
+                "output_wh": 293571090000,
+                "model_error_wh": 19655308000,
+                "plan_error_wh": 25075590000,
+                "model_error_shares": 0.6677372020443383,
+                "plan_error_shares": 0.9100289937607858
+            }
+        },
+        {
+            "month": "2026-08",
+            "first_day": "2026-08-01",
+            "last_day": "2026-08-31",
+            "yekdem": {
+                "plants": 30,
+                "output_wh": 99827620000,
+                "model_error_wh": 8016742000,
+                "plan_error_wh": 11934240000,
+                "model_error_shares": 1.2507392745160817,
+                "plan_error_shares": 1.996016946544909
+            },
+            "other": {
+                "plants": 18,
+                "output_wh": 271971340000,
+                "model_error_wh": 20492775000,
+                "plan_error_wh": 26017650000,
+                "model_error_shares": 0.8319081068370968,
+                "plan_error_shares": 1.1773745407737137
+            }
+        },
+        {
+            "month": "2026-09",
+            "first_day": "2026-09-01",
+            "last_day": "2026-09-30",
+            "yekdem": {
+                "plants": 30,
+                "output_wh": 86466420000,
+                "model_error_wh": 10925494000,
+                "plan_error_wh": 14187470000,
+                "model_error_shares": 1.7512790679974573,
+                "plan_error_shares": 2.455764844788174
+            },
+            "other": {
+                "plants": 18,
+                "output_wh": 227869470000,
+                "model_error_wh": 21720110000,
+                "plan_error_wh": 26962880000,
+                "model_error_shares": 0.9933725976196388,
+                "plan_error_shares": 1.2510257841873702
+            }
+        },
+        {
+            "month": "2026-10",
+            "first_day": "2026-10-01",
+            "last_day": "2026-10-31",
+            "yekdem": {
+                "plants": 31,
+                "output_wh": 64212620000,
+                "model_error_wh": 13416117000,
+                "plan_error_wh": 16360730000,
+                "model_error_shares": 2.490783810098921,
+                "plan_error_shares": 3.2110590156337366
+            },
+            "other": {
+                "plants": 18,
+                "output_wh": 144379620000,
+                "model_error_wh": 32090155000,
+                "plan_error_wh": 39050150000,
+                "model_error_shares": 1.5495772487173787,
+                "plan_error_shares": 1.9278672949459805
+            }
+        },
+        {
+            "month": "2026-11",
+            "first_day": "2026-11-01",
+            "last_day": "2026-11-30",
+            "yekdem": {
+                "plants": 31,
+                "output_wh": 50929310000,
+                "model_error_wh": 12343903000,
+                "plan_error_wh": 14731040000,
+                "model_error_shares": 2.690074857697673,
+                "plan_error_shares": 3.3084031697644987
+            },
+            "other": {
+                "plants": 18,
+                "output_wh": 103268790000,
+                "model_error_wh": 24663927000,
+                "plan_error_wh": 29233470000,
+                "model_error_shares": 1.291661051212508,
+                "plan_error_shares": 1.5535772853223702
+            }
+        }
+    ],
+    "plant_days": 11590,
+    "daylight_hours": 162001
+}
