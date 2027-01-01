@@ -24,6 +24,7 @@ from pyracast.forecast_method.levels import METER_LAG_DAYS
 from pyracast.hosted_weather.models import (
     HostedRun,
     MorningOpportunity,
+    WeatherExtensionSpan,
     WeatherFeed,
     WeatherPointSpend,
     WeatherPurchaseAttempt,
@@ -34,6 +35,7 @@ from pyracast.incidents.operations import finish_incident, save_incident
 from pyracast.local_time import local_day_bounds
 from pyracast.method_forecasts.assemble import canonical_json
 from pyracast.method_forecasts.stop_judgement_runtime import deliver_stop_judgement
+from pyracast.method_forecasts.weather_history_state import point_fields
 from pyracast.orchestration.dispatcher import dispatch_cycle
 from pyracast.orchestration.kinds import register_actors
 from pyracast.plants.models import MethodIssue, MethodIssueVersion
@@ -194,6 +196,15 @@ def _settle_steady_state_feeds(until: datetime) -> None:
         extension_revision=1,
         extension_complete_at=LIVE_SLOT,
         extension_next_work_at=None,
+    )
+    WeatherExtensionSpan.objects.bulk_create(
+        WeatherExtensionSpan(
+            **point_fields(feed),
+            first_day=date(2025, 1, 1),
+            until_day=feed.entry_first_day,
+            admitted_at=LIVE_SLOT,
+        )
+        for feed in WeatherFeed.objects.all()
     )
 
 
