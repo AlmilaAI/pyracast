@@ -99,6 +99,9 @@ def test_prepare_blocks_drains_dumps_uploads_verifies_and_keeps_the_archive(
         "--exclude-table-data=public.method_forecasts_keptpast"
         in commands.calls[commands.index("pg_dump")]
     )
+    assert (
+        "--exclude-table-data=public.links_sourcereply" in commands.calls[commands.index("pg_dump")]
+    )
     listed = commands.calls[commands.index(" ps --services")]
     assert listed[-6:] == ["--status", "running", "--status", "restarting", "--status", "paused"]
     probe = commands.calls[commands.index("curl")]

@@ -57,6 +57,14 @@ from pyracast.incidents.models import (
     PriceStopSetting,
     StopDecision,
 )
+from pyracast.links.models import (
+    Device,
+    DeviceDay,
+    LinkedHour,
+    SourceGrant,
+    SourceInvite,
+    SourceReply,
+)
 from pyracast.metering.code_state import acceptance_matches, is_bin_reservation
 from pyracast.metering.models import (
     EicVerification,
@@ -578,6 +586,12 @@ def _delete_plant_records(plant: Plant, budget: _Budget) -> None:
 
 
 def _purge_plant(plant: Plant, budget: _Budget) -> None:
+    _delete(SourceReply.objects.filter(grant__plant=plant), budget)
+    _delete(LinkedHour.objects.filter(grant__plant=plant), budget)
+    _delete(DeviceDay.objects.filter(device__grant__plant=plant), budget)
+    _delete_leaves_first(Device.objects.filter(grant__plant=plant), "replaces_id", budget)
+    _delete(SourceGrant.objects.filter(plant=plant), budget)
+    _delete(SourceInvite.objects.filter(plant=plant), budget)
     _delete_plant_records(plant, budget)
     _delete(LastMailDay.objects.filter(plant=plant), budget)
     _delete(WithdrawalIssueImpact.objects.filter(plant=plant), budget)

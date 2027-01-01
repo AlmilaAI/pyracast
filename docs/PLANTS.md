@@ -47,12 +47,15 @@ The person who enters an outage is often not the one who files the plan: name wh
 | Scheme and its dates; aggregator | Look them up first: YEK list, EPİAŞ unit register. A plant missing from the YEK list may be YEKA, and one behind an aggregator may have support | The engineer often |
 | Who carries the error; who changes the plan after 15:30 | In conversation; never price or amount | Often |
 
-- "Not known" is an answer of its own, apart from zero and "no".
-- Do not ask what is on no paper they hold (ground cover ratio, albedo, losses): assume it and show it.
-- Ask only what the kind of plant needs. Commercial facts form a step the engineer can leave to the office.
-- An outage names its cause from a choice, counts affected stations and records an expected end, which the fault notice needs. At a partial return, site operations check in station or inverter records what is back and say when the rest follows.
-- A peak alone cannot settle panel MW or meter scale: below clipping, twice the DC and half the fitted factor yield the same output. Check whether storage or another generator shares the meter before attributing readings to panels.
+- Distinguish unknown, zero and no. Show assumptions for undocumented ground cover ratio, albedo and losses.
+- Ask only relevant questions. Leave commercial details to the office.
+- Record outage cause, affected station count and expected end for the fault notice. On partial return, verify station or inverter records and update the remaining repair time.
+- Peaks cannot establish DC or meter scale. Below clipping, doubling DC and halving the fitted factor gives identical output. Check for storage and other generators sharing the meter.
 - A zero-MWe ministry acceptance can accompany another inverter or a panel change; require the [signed equipment schedule](https://birlesimgrupenerji.com/files/yatirimci_iliskileri/halka_arz/izahname_ekleri/ek_8_glbahar_ges_deerleme_raporu_2022_zel_439.pdf#page=43) before assigning the event type. An [EPDK project return](https://www.epdk.gov.tr/Detay/Icerik/3-0-86/elektriklisans-islemleri) records status at reporting time and cannot date first delivery.
+
+## Maker accounts
+
+A dedicated [read account](flows/plant-links.md) can serve several workspaces. Ask the installer for a FusionSolar Northbound user and system code. Another login displaces the reader. Never accept portal passwords.
 
 ## Limits and units
 - The site engineer confirms the maximum left at the connection and the lifting time, and tells

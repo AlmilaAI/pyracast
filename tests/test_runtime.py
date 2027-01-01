@@ -386,3 +386,22 @@ def test_dispatch_repeats_after_poll_timeout_until_stop_requested(
 
     assert cycles == ["completed", "completed"]
     broker.close.assert_called_once()
+
+
+@pytest.mark.parametrize("queues", [["links"], ["retrospective", "links"]])
+def test_link_worker_never_occupies_a_forecast_thread(
+    monkeypatch: pytest.MonkeyPatch, queues: list[str]
+) -> None:
+    from pyracast.orchestration.management.commands import worker as command
+
+    broker, background = MagicMock(), MagicMock()
+    monkeypatch.setattr(command, "make_broker", MagicMock(side_effect=[broker, background]))
+    stub_actors(monkeypatch)
+    constructor = MagicMock()
+    monkeypatch.setattr(command, "Worker", constructor)
+    monkeypatch.setattr(ShutdownRequest, "wait", MagicMock(side_effect=KeyboardInterrupt))
+    call_command("worker", threads=6, queues=queues)
+    constructor.assert_any_call(broker, worker_threads=1, queues={"links"})
+    assert constructor.call_count == len(queues)
+    if len(queues) > 1:
+        constructor.assert_any_call(background, worker_threads=6, queues={"retrospective"})

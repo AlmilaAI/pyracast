@@ -64,4 +64,5 @@ HISTORY: tuple[tuple[str, str], ...] = (
     ("market_rules", "0004_grid_fees"),
     ("plants", "0006_past_days_start"),
     ("incidents", "0010_price_stop_choices"),
+    ("links", "0001_initial"),
 )

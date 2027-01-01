@@ -172,7 +172,8 @@ def test_the_drain_outlasts_every_actor_and_the_stop_grace_outlasts_the_drain() 
 def test_no_job_waits_behind_the_long_reading_of_a_weather_centre() -> None:
     command = compose_services()["background"]["command"]
 
-    assert command[command.index("--queues") + 1 :] == [BACKGROUND_QUEUE] == [CENTRE_RUN.queue]
+    assert command[command.index("--queues") + 1 :] == [BACKGROUND_QUEUE, "links"]
+    assert CENTRE_RUN.queue == BACKGROUND_QUEUE
     assert int(command[command.index("--threads") + 1]) == WEATHER_POINTS + COMPUTATIONS + 1
 
 
