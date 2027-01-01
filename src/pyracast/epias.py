@@ -34,7 +34,7 @@ PMS_URL = f"{SERVICE_URL}/markets/data"
 DAY_AHEAD_URL = f"{SERVICE_URL}/markets/dam/data"
 BALANCING_URL = f"{SERVICE_URL}/markets/bpm/data"
 SCHEDULE_ORG_BATCH = 500
-FINAL_PLAN_BATCH = 1000
+FINAL_PLAN_BATCH = 200
 MAX_SCHEDULE_ORGANIZATIONS = 10_000
 TIMEZONE = ZoneInfo("Europe/Istanbul")
 FIRST_KGUP_ENDPOINT = "dpp-first-version"
@@ -704,7 +704,12 @@ def _hours_between(start: datetime, stop: datetime) -> int:
 
 
 def _kgup_day(
-    pages: Iterable[PlanPage], organization_id: int, uevcb_id: int, target_date: date
+    pages: Iterable[PlanPage],
+    organization_id: int,
+    uevcb_id: int,
+    target_date: date,
+    *,
+    bulk: bool = False,
 ) -> OfficialKgupDay:
     expected = _hours_between(*kgup_day_bounds(target_date))
     hours: dict[datetime, OfficialKgupHour] = {}
@@ -722,6 +727,8 @@ def _kgup_day(
             for item in items:
                 row = _object(item)
                 presence.add(row)
+                if bulk and "orgId" in row and _schedule_id(row["orgId"]) != organization_id:
+                    raise EpiasError("epias_schedule_identity_mismatch")
                 hour = _kgup_hour(row, target_date, organization_id, uevcb_id)
                 if hour is not None:
                     if hour.interval_start in hours:
@@ -730,7 +737,7 @@ def _kgup_day(
         seen += len(items)
     with _answer(EpiasCall.PLAN):
         presence.require_each_key()
-        if seen and len(hours) != expected:
+        if seen and len(hours) != expected and (hours or not bulk):
             raise EpiasError("epias_official_schedule_partial")
     return OfficialKgupDay(
         organization_id,
@@ -1197,16 +1204,14 @@ class EpiasClient:
         payload = self._data("dpp-bulk", body, deadline, call=EpiasCall.PLAN)
         rows: dict[int, list[object]] = {unit: [] for unit in owners}
         with _answer(EpiasCall.PLAN):
-            for item in _catalog_rows(payload):
-                row = _object(item)
-                unit = _schedule_id(row.get("uevcbId"))
-                if unit not in owners:
-                    raise EpiasError("epias_schedule_identity_mismatch")
-                if "orgId" in row:
-                    row = {"organizationId": row["orgId"], **row}
-                    if row["organizationId"] != row["orgId"]:
-                        raise EpiasError("epias_schedule_identity_mismatch")
-                rows[unit].append(row)
+            items = _catalog_rows(payload)
+        for item in items:
+            try:
+                unit = _schedule_id(_object(item).get("uevcbId"))
+                rows[unit].append(item)
+            except EpiasError, KeyError:
+                # An unassignable row says nothing about the other requested units.
+                continue
         digest = publication_digest(payload)
         result: dict[int, OfficialKgupDay | EpiasError] = {}
         for unit, items in rows.items():
@@ -1216,7 +1221,7 @@ class EpiasClient:
                         "duplicate_epias_timestamps", call=EpiasCall.PLAN, received=True
                     )
                 result[unit] = _kgup_day(
-                    (PlanPage(items, digest),), owners[unit], unit, target_date
+                    (PlanPage(items, digest),), owners[unit], unit, target_date, bulk=True
                 )
             except EpiasError as error:
                 result[unit] = error

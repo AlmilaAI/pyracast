@@ -3,18 +3,20 @@ from dataclasses import dataclass
 from datetime import date, datetime
 from decimal import Decimal
 from typing import cast
+from uuid import UUID
 
-from django.db.models import Q
+from django.db.models import Exists, OuterRef, Q
 
 from pyracast.epias import FINAL_PLAN_BATCH, TIMEZONE
 from pyracast.metering.market_priority import provider_pause_ended
 from pyracast.metering.models import (
     OfficialAttempt,
+    OfficialEdition,
     OfficialReceipt,
     OfficialRequest,
     OfficialScheduleMapping,
 )
-from pyracast.metering.official_acquisition import Scope, demand
+from pyracast.metering.official_acquisition import Scope, demand, final_resume_at
 from pyracast.metering.official_evidence import UnitIdentity, as_day
 from pyracast.metering.official_publication_models import CONTRACT, FINAL_CONTRACT
 from pyracast.metering.official_schedule_knowledge import standing_basis_confirmations
@@ -58,23 +60,35 @@ def seed_final_plans(now: datetime) -> None:
     first = recorded_first_day()
     reconcile_subscriptions(now, contract=FINAL_CONTRACT)
     resources = {r.uevcb_eic: r for r in streams(FINAL_CONTRACT).filter(state="active")}
+    resume = final_resume_at(now)
+    first_plan = OfficialEdition.objects.filter(
+        contract_version=CONTRACT,
+        target_date=OuterRef("target_date"),
+        uevcb_eic=OuterRef("resource__uevcb_eic"),
+    )
     held = (
         OfficialRequest.objects.filter(
             contract_version=FINAL_CONTRACT, target_date__range=(first, today - DAY)
         )
         .exclude(status="superseded")
+        .annotate(
+            late_first=Q(status="succeeded", last_error="unpublished_data") & Exists(first_plan)
+        )
         .order_by("resource_id", "target_date", "-pk")
         .distinct("resource_id", "target_date")
     )
     # A first observation on D+2 or later already covers the late check.
     covered = {
         (resource, day)
-        for resource, day, status, at in held.values_list(
-            "resource_id", "target_date", "status", "finished_at"
+        for resource, day, status, at, late_first in held.values_list(
+            "resource_id", "target_date", "status", "finished_at", "late_first"
         )
-        if status != "succeeded"
-        or day == today - DAY
-        or cast(datetime, at).astimezone(TIMEZONE).date() >= day + 2 * DAY
+        if not late_first
+        and (
+            status != "succeeded"
+            or day == today - DAY
+            or cast(datetime, at).astimezone(TIMEZONE).date() >= day + 2 * DAY
+        )
     }
     pending: list[OfficialRequest] = []
     for day in sorted((d for d in links if d >= first), reverse=True):
@@ -93,7 +107,7 @@ def seed_final_plans(now: datetime) -> None:
                         scope_key=scope.key,
                         scope_params=scope.params,
                         purpose="history",
-                        available_at=now,
+                        available_at=resume,
                     )
                 )
                 covered.add((resource.pk, day))
@@ -134,6 +148,13 @@ def _dated_units(day: date, links: list[OfficialScheduleMapping]) -> dict[str, U
 
 
 def final_batch(day: date, now: datetime) -> list[tuple[OfficialRequest, UnitIdentity]]:
+    # A manual recheck or concurrent seed can arrive after the backlog was deferred.
+    resume = final_resume_at(now)
+    if resume > now:
+        OfficialRequest.objects.filter(
+            contract_version=FINAL_CONTRACT, status="pending", available_at__lt=resume
+        ).update(available_at=resume)
+        return []
     links = (
         _links(day, day)[day]
         if recorded_first_day() <= day < now.astimezone(TIMEZONE).date()
@@ -155,9 +176,23 @@ def final_batch(day: date, now: datetime) -> list[tuple[OfficialRequest, UnitIde
         group = {u.uevcb_eic for u in link.units.all()}
         if group & ready.keys() and len(selected | group) <= FINAL_PLAN_BATCH:
             selected.update(group)
-    for peer in streams(FINAL_CONTRACT).filter(
-        uevcb_eic__in=selected - ready.keys(), state="active"
-    ):
+    peers = selected - ready.keys()
+    latest = (
+        OfficialRequest.objects.filter(
+            contract_version=FINAL_CONTRACT,
+            target_date=day,
+            resource__uevcb_eic__in=peers,
+            status="succeeded",
+        )
+        .order_by("resource_id", "-pk")
+        .distinct("resource_id")
+    )
+    unpublished = {
+        eic
+        for eic, error in latest.values_list("resource__uevcb_eic", "last_error")
+        if error == "unpublished_data"
+    }
+    for peer in streams(FINAL_CONTRACT).filter(uevcb_eic__in=peers - unpublished, state="active"):
         request = demand(Scope.plan(peer, day), now, "history", refresh=True)
         if request.status == "pending" and request.available_at <= now:
             ready[peer.uevcb_eic] = request
@@ -183,15 +218,20 @@ def final_plan_hours(plant: Plant, first: date, last: date) -> list[FinalPlanHou
     dated = _identities(first, last, eics)
     reads = (
         OfficialReceipt.objects.filter(
+            attempt__permit_token__isnull=False,
             edition__uevcb_eic__in=eics,
             edition__contract_version=FINAL_CONTRACT,
             edition__target_date__range=(first, last),
         )
         .select_related("edition", "attempt")
-        .order_by("edition__scope_key", "-pk")
-        .distinct("edition__scope_key")
+        .exclude(edition__payload=[])
+        .order_by("-pk")
     )
-    latest = {(r.edition.target_date, r.edition.uevcb_eic): r for r in reads}
+    calls: dict[date, dict[UUID, dict[str, OfficialReceipt]]] = defaultdict(dict)
+    for read in reads:
+        edition = read.edition
+        token = cast(UUID, read.attempt.permit_token)
+        calls[edition.target_date].setdefault(token, {})[edition.uevcb_eic] = read
     confirmations = list(
         standing_basis_confirmations()
         .filter(mapping__plant=plant, starts_on__lte=last)
@@ -208,33 +248,29 @@ def final_plan_hours(plant: Plant, first: date, last: date) -> list[FinalPlanHou
             ),
             mapping.measurement_basis,
         )
-        hours: list[FinalPlanHour] = []
-        tokens = set()
-        for unit in mapping.units.all():
-            key = day, unit.uevcb_eic
-            if (read := latest.get(key)) is None:
-                break
-            edition = read.edition
-            identity = dated.get(
-                key, UnitIdentity(unit.organization_id, unit.uevcb_id, unit.uevcb_eic)
+        units = {
+            u.uevcb_eic: dated.get(
+                (day, u.uevcb_eic), UnitIdentity(u.organization_id, u.uevcb_id, u.uevcb_eic)
             )
-            if (edition.organization_id, edition.uevcb_id) != (
-                identity.organization_id,
-                identity.uevcb_id,
+            for u in mapping.units.all()
+        }
+        for call in calls[day].values():
+            if not units.keys() <= call.keys() or any(
+                (call[eic].edition.organization_id, call[eic].edition.uevcb_id)
+                != (unit.organization_id, unit.uevcb_id)
+                for eic, unit in units.items()
             ):
-                break
-            tokens.add(read.attempt.permit_token)
-            hours.extend(
+                continue
+            result.extend(
                 FinalPlanHour(
                     h.interval_start,
-                    unit.uevcb_eic,
+                    eic,
                     h.planned_mwh,
-                    read.observed_at,
+                    call[eic].observed_at,
                     MeasurementBasis(basis) if basis else None,
                 )
-                for h in as_day(edition).hours
+                for eic in units
+                for h in as_day(call[eic].edition).hours
             )
-        else:
-            if len(tokens) == 1:
-                result.extend(hours)
+            break
     return result

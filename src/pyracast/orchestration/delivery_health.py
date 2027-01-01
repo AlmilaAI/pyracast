@@ -62,6 +62,7 @@ from pyracast.metering.models import (
     OfficialAttempt,
     OfficialIncident,
 )
+from pyracast.metering.official_publication_models import FINAL_CONTRACT
 from pyracast.metering.official_schedule_status import ScheduleSteps
 from pyracast.metering.requirements import open_meter_incidents
 from pyracast.metering.status import (
@@ -700,7 +701,20 @@ CHECKS: tuple[Check, ...] = (
     Check(
         "official_schedule_incidents",
         "official_schedules",
-        lambda _: Q(status="open") & (Q(resource__isnull=True) | Q(resource__state="active")),
+        lambda _: (
+            Q(status="open")
+            & (Q(resource__isnull=True) | Q(resource__state="active"))
+            & ~Q(resource__contract_version=FINAL_CONTRACT)
+        ),
+        customers_only=True,
+        told=Told.BOTH_ENDS,
+    ),
+    Check(
+        "final_plan_incidents",
+        "official_schedules",
+        lambda _: Q(
+            status="open", resource__state="active", resource__contract_version=FINAL_CONTRACT
+        ),
         customers_only=True,
         told=Told.BOTH_ENDS,
     ),

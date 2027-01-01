@@ -21,9 +21,9 @@
    (never `interim-mcp`) and complete SMF/direction pairs. Monthly rechecks begin the day
    after final notification falls due (`settlement_calendar.py`, [DUY 132/A](../MARKET.md)).
    First reads count unless reviews are pending.
-5. `seed_final_plans` schedules closed Istanbul days within preferred links from the console
-   start. Each unpaged `dpp-bulk` call covers ≤1,000 distinct units for one day.
-   Recheck D+2 unless first read then or later. Retries include sibling units.
+5. From the console start date, `seed_final_plans` checks preferred links on D+1 and D+2,
+   older days once. Each unpaged `dpp-bulk` call covers ≤200 units for one day.
+   Retry after 1h/6h/24h, then daily. Call failures pause all final days until one probe.
 
 ## Must hold
 
@@ -31,13 +31,14 @@
   receipts, snapshots and confirmations. `ScheduleKnowledge.available_at` and sequence govern
   visibility. Multi-unit or multi-page totals require a valid common nonempty provider revision
   (currently absent). Newer `WithheldPlan` blocks earlier totals.
-- Final resources, requests and editions use `dpp_final_v1`. `final_plan_hours` returns
-  per-unit MWh only for complete plant-days from one call. Only matching unit/day/contract
-  success resolves incidents.
+- `final_plan_hours` uses the latest complete `dpp_final_v1` plant call (MWh/unit).
+  Only matching unit/day/contract success resolves incidents. Empty finals without first
+  plans end quietly.
 - Identical replies share editions. Empty means unpublished, never zero. Revision conflicts,
   missing hours and schema/plant-ID errors preserve admitted receipts and open shared incidents
-  (`market_response_changed`, `official_schedule_incidents`). Above-bound values fail only
-  their projection. Small negatives read as zero, larger as missing (`plausibility.py`).
+  (`market_response_changed`, `official_schedule_incidents`, `final_plan_incidents`). Above-bound
+  values fail only their projection. Small negatives read as zero, larger as missing
+  (`plausibility.py`).
 - Only `withdraw_meter_edition` withdraws hours. Withdrawn editions never count.
   New real-time IDs never inherit settlement. Changed established settlement IDs require
   [verification](platform-console.md) before settlement resumes. Platform disconnects hide

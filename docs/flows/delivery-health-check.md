@@ -23,7 +23,7 @@ read-only console ([platform-console.md](platform-console.md)).
    its console list, alarming only when operators must act.
 3. **Outcome-based alarms:** `regular_mail_not_planned`, `full_stops_not_checked`
    ([full-stops.md](full-stops.md)) and `meter_days_missing` alarm on missing outcomes
-   regardless of cause. Market incidents (`official_schedule_incidents`,
+   regardless of cause. Market incidents (`official_schedule_incidents`, `final_plan_incidents`,
    `meter_identity_contradictions`, `missing_market_prices`) and weather checks
    (`weather_history_stopped`, `weather_without_access`, `weather_history_no_data`,
    `weather_centre_silent`, `older_weather_unread`, `weather_model_silent`) track upstream

@@ -8,12 +8,13 @@ import pytest
 from pyracast.accounts.authorization import Member
 from pyracast.background.clock import Clock
 from pyracast.background.deadlines import LEASE
-from pyracast.epias import EpiasCall, EpiasError, kgup_day_bounds
+from pyracast.epias import EpiasCall, EpiasError, OfficialKgupDay, kgup_day_bounds
 from pyracast.metering.final_plans import final_plan_hours, seed_final_plans
 from pyracast.metering.market_admission import reserve
 from pyracast.metering.market_controls import recheck_official_incident
 from pyracast.metering.market_priority import PLAN, PUBLICATION
 from pyracast.metering.models import (
+    OfficialAttempt,
     OfficialEdition,
     OfficialIncident,
     OfficialRequest,
@@ -95,6 +96,7 @@ class Bulk(JobProvider):
         self.org: int | None = 31
         self.change: dict[str, object] = {}
         self.truncated = False
+        self.empty = False
 
     def _data(
         self,
@@ -116,17 +118,19 @@ class Bulk(JobProvider):
             {
                 **({"orgId": self.org} if self.org else {}),
                 "uevcbId": unit,
+                "uevcbName": f"Solar {unit}",
+                "ruzgar": 0,
                 "time": f"{hour:02}:00",
                 "date": body["date"],
-                "toplam": self.value if hour else 0,
-                "gunes": self.value if hour else 0,
+                "toplam": None if self.empty else self.value if hour else 0,
+                "gunes": None if self.empty else self.value if hour else 0,
             }
             for unit in body["uevcbIds"]
             for hour in range(self.count if unit == UNIT.uevcb_id else 24)
         ]
         if items:
             items[0].update(self.change)
-        return {"items": items, "page": {"total": len(items) + self.truncated}}
+        return {"items": items, "page": {"total": len(items) + 1} if self.truncated else None}
 
 
 def _link(
@@ -213,6 +217,7 @@ def test_final_gap_survives_first_success_and_clears_only_on_final(
     provider = Bulk()
     mapping = _link(system, plant, provider)
     seed_final_plans(NOW)
+    assert collect_official_schedule(mapping.pk, YESTERDAY, client=provider)
     provider.count = count
     row = _pending()
     assert not run_official_publication(row.pk, now=NOW, client=provider)
@@ -239,7 +244,7 @@ def test_reject_wrong_owner_unit_duplicate_hybrid_date_or_page(change: dict[str,
     provider = Bulk()
     provider.change = change
     provider.truncated = not change
-    if provider.truncated or "uevcbId" in change:
+    if provider.truncated:
         with pytest.raises(EpiasError):
             provider.final_kgup({841: 31}, YESTERDAY)
     else:
@@ -265,11 +270,15 @@ def test_partial_batch_rechecks_the_whole_plant_without_mixing_observations(
     assert OfficialEdition.objects.filter(contract_version=FINAL).count() == 2
 
 
+@pytest.mark.parametrize(
+    "change", [{"orgId": 32}, {"organizationId": 32}, {"uevcbId": 888}, {"uevcbId": None}]
+)
 def test_final_quarantine_recheck_isolated_across_workspaces_and_restore(
     monkeypatch: pytest.MonkeyPatch,
+    change: dict[str, object],
 ) -> None:
     provider = Bulk()
-    provider.change = {"orgId": 32}
+    provider.change = change
     system, plant = make_plant(monkeypatch, label="A")
     other, second = make_plant(monkeypatch, label="B")
     for actor, site, unit in ((system.admin, plant, UNIT), (other.admin, second, MOVED_UNIT)):
@@ -288,12 +297,14 @@ def test_final_quarantine_recheck_isolated_across_workspaces_and_restore(
     assert {h.uevcb_eic for h in final_plan_hours(second, YESTERDAY, YESTERDAY)} == {
         MOVED_UNIT.uevcb_eic
     }
-    incident = OfficialIncident.objects.get()
-    assert delivery_health(NOW).alarms["official_schedule_incidents"] == 1
-    assert recheck_official_incident(incident.pk, actor=system.admin, now=NOW)
+    alarms = delivery_health(NOW).alarms
+    assert alarms["final_plan_incidents"] == 1
+    assert "official_schedule_incidents" not in alarms
+    row = _pending()
+    assert row.available_at >= NOW + timedelta(hours=1)
     provider.change = {}
-    assert run_official_publication(_pending().pk, now=NOW, client=provider)
-    assert "official_schedule_incidents" not in delivery_health(NOW).alarms
+    assert run_official_publication(row.pk, now=row.available_at, client=provider)
+    assert "final_plan_incidents" not in delivery_health(row.available_at).alarms
     trash_region(Member(system.member), system.tenant.pk, system.region.pk)
     assert not final_plan_hours(plant, YESTERDAY, YESTERDAY)
     restore_region(Member(system.member), system.tenant.pk, system.region.pk)
@@ -412,6 +423,8 @@ def test_final_history_uses_console_start_and_yields_to_first_publication(
     seed_final_plans(now)
     assert not live_work_open(now)
     held = OfficialRequest.objects.filter(contract_version=FINAL)
+    assert held.count() == 200
+    seed_final_plans(now)
     assert held.count() == 365
     assert held.earliest("target_date").target_date == first
     seed_official_requests(now)
@@ -445,15 +458,15 @@ def test_disjoint_final_rechecks_do_not_form_one_plant_day(monkeypatch: pytest.M
 def test_bulk_refuses_too_many_ids_and_conflicting_owners() -> None:
     provider = Bulk()
     with pytest.raises(EpiasError, match="invalid_epias_schedule_identity"):
-        provider.final_kgup(dict.fromkeys(range(1, 1002), 31), YESTERDAY)
+        provider.final_kgup(dict.fromkeys(range(1, 202), 31), YESTERDAY)
     assert not provider.sent
     provider.org = None
     provider.count = 25
     assert isinstance(provider.final_kgup({841: 31}, YESTERDAY)[841], EpiasError)
     provider.org = 31
+    provider.count = 24
     provider.change = {"organizationId": 32}
-    with pytest.raises(EpiasError, match="identity_mismatch"):
-        provider.final_kgup({841: 31}, YESTERDAY)
+    assert isinstance(provider.final_kgup({841: 31}, YESTERDAY)[841], EpiasError)
 
 
 def test_final_cannot_mix_separate_unit_reads_or_ignore_a_new_dated_identity(
@@ -471,7 +484,7 @@ def test_final_cannot_mix_separate_unit_reads_or_ignore_a_new_dated_identity(
     Acquisition(Clock(NOW), refresh=True).acquire(
         Scope.plan(last, YESTERDAY), "history", lambda: unit_evidence(answer, unit, YESTERDAY), unit
     )
-    assert not final_plan_hours(plant, YESTERDAY, YESTERDAY)
+    assert len(final_plan_hours(plant, YESTERDAY, YESTERDAY)) == 48
     changed = replace(unit, uevcb_id=123)
     assert OfficialPublications(provider, Acquisition(Clock(NOW)), "history").plan(
         changed, YESTERDAY, None
@@ -556,3 +569,225 @@ def test_contradicted_manual_link_stays_hidden(monkeypatch: pytest.MonkeyPatch) 
     with pytest.raises(EpiasError, match="identity_mismatch"):
         collect_official_schedule(mapping.pk, YESTERDAY, client=provider)
     assert not final_plan_hours(plant, YESTERDAY, YESTERDAY)
+
+
+@pytest.mark.parametrize("count", [0, 24])
+def test_unpublished_final_stops_after_late_check(
+    monkeypatch: pytest.MonkeyPatch, count: int
+) -> None:
+    system, plant = make_plant(monkeypatch)
+    provider = Bulk()
+    mapping = _link(system, plant, provider)
+    provider.count = count
+    provider.empty = True
+    for at in (NOW, NOW + DAY):
+        seed_final_plans(at)
+        run_official_publication(_pending().pk, now=at, client=provider)
+        assert not OfficialIncident.objects.exists()
+        assert not final_plan_hours(plant, YESTERDAY, YESTERDAY)
+    seed_final_plans(NOW + 2 * DAY)
+    attempts = OfficialAttempt.objects.filter(
+        request__target_date=YESTERDAY, request__contract_version=FINAL
+    )
+    assert list(attempts.values_list("status", flat=True)) == ["unpublished"] * 2
+    assert not OfficialRequest.objects.filter(target_date=YESTERDAY, status="pending").exists()
+    assert collect_official_schedule(mapping.pk, YESTERDAY, client=provider)
+    seed_final_plans(NOW + 2 * DAY)
+    run_official_publication(_pending().pk, now=NOW + 2 * DAY, client=provider)
+    assert OfficialIncident.objects.get(status="open").last_error == "unpublished_data"
+
+
+def test_partial_late_check_keeps_newest_complete_call(monkeypatch: pytest.MonkeyPatch) -> None:
+    system, plant = make_plant(monkeypatch)
+    provider = Bulk()
+    mapping = _link(system, plant, provider, both=True)
+    assert collect_official_schedule(mapping.pk, YESTERDAY, client=provider)
+    seed_final_plans(NOW)
+    assert run_official_publication(_pending().pk, now=NOW, client=provider)
+    earlier = final_plan_hours(plant, YESTERDAY, YESTERDAY)
+    assert len(earlier) == 48
+    provider.value = 5
+    provider.count = 0
+    seed_final_plans(NOW + DAY)
+    run_official_publication(_pending().pk, now=NOW + DAY, client=provider)
+    assert final_plan_hours(plant, YESTERDAY, YESTERDAY) == earlier
+    provider.count = 24
+    assert run_official_publication(_pending().pk, now=_pending().available_at, client=provider)
+    assert {h.planned_mwh for h in final_plan_hours(plant, YESTERDAY, YESTERDAY)} == {0, 5}
+
+
+@pytest.mark.parametrize("failure", [403, 400, 500, "timeout", "page"])
+def test_one_final_probe_for_the_entire_backlog(
+    monkeypatch: pytest.MonkeyPatch, failure: int | str
+) -> None:
+    system, plant = make_plant(monkeypatch)
+    provider = Bulk()
+    automatic_mapping(system, plant, TODAY - 20 * DAY, NOW, unit=UNIT)
+    seed_final_plans(NOW)
+    backlog = OfficialRequest.objects.filter(contract_version=FINAL)
+    assert backlog.count() == 20
+    if isinstance(failure, int):
+        provider.error = refused("plan", failure)
+    elif failure == "timeout":
+        provider.error = EpiasError(
+            "epias_request_failed", call=EpiasCall.PLAN, transport="timeout"
+        )
+    else:
+        provider.truncated = True
+    at = NOW
+    for index, hours in enumerate([1, 6, 24, 24], 1):
+        probe = _pending()
+        assert reserve(at) == (PUBLICATION, probe.pk)
+        assert not run_official_publication(probe.pk, now=at, client=provider)
+        assert len(provider.sent) == index
+        assert OfficialIncident.objects.filter(status="open").count() == 1
+        assert not backlog.exclude(status="pending").exists()
+        earliest = at + timedelta(hours=hours)
+        assert not backlog.filter(available_at__lt=earliest).exists()
+        before = earliest - timedelta(minutes=1)
+        seed_final_plans(before)
+        assert not backlog.filter(available_at__lt=earliest).exists()
+        assert not run_official_publication(
+            backlog.earliest("target_date").pk, now=before, client=provider
+        )
+        at = backlog.latest("available_at").available_at
+    provider.error = None
+    provider.truncated = False
+    for day in (YESTERDAY, TODAY - 20 * DAY):
+        assert run_official_publication(_pending(day).pk, now=at, client=provider)
+        assert len(final_plan_hours(plant, day, day)) == 24
+    assert len(provider.sent) == 6
+    assert not OfficialIncident.objects.filter(status="open").exists()
+
+
+def test_standing_final_fault_does_not_hide_first_plan_notice(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from django.template.loader import render_to_string
+    from django.utils.translation import override
+
+    from pyracast.orchestration.delivery_health import DISPATCH_LAG, Window
+    from pyracast.orchestration.fault_observation import observation
+    from pyracast.orchestration.standing_faults import LASTING, acknowledge, record
+    from pyracast.platform_admin.operations_page import operations_context
+
+    system, plant = make_plant(monkeypatch)
+    provider = Bulk()
+    _link(system, plant, provider)
+    seed_final_plans(NOW)
+    provider.change = {"orgId": 55}
+    assert not run_official_publication(_pending().pk, now=NOW, client=provider)
+
+    def notices(elapsed: timedelta) -> set[str]:
+        at = NOW + elapsed
+        window = Window(at, DISPATCH_LAG)
+        seen = observation(delivery_health(at, window=window), window)
+        result: set[str] = set()
+        for notice in record(seen, at):
+            acknowledge(notice.number, at, ended=notice.ended)
+            result.update(notice.faults)
+        return result
+
+    notices(timedelta())
+    assert "final_plan_incidents" in notices(LASTING)
+    provider.error = EpiasError("invalid_epias_schema", call=EpiasCall.PLAN, received=True)
+    unit = UnitIdentity(31, 841, UNIT.uevcb_eic)
+    with pytest.raises(EpiasError, match="invalid_epias_schema"):
+        OfficialPublications(provider, Acquisition(Clock(NOW + LASTING)), "history").plan(
+            unit, YESTERDAY, None
+        )
+    notices(LASTING)
+    alerts = notices(2 * LASTING)
+    assert "official_schedule_incidents" in alerts
+    assert "final_plan_incidents" not in alerts
+    with override("en"):
+        page = render_to_string("admin/workspace/official_operations.html", operations_context())
+        for label in ("First KGÜP", "Final KGÜP"):
+            assert page.count(f"{label} · {UNIT.uevcb_eic}") == 2
+
+
+def test_late_request_cannot_bypass_stream_pause(monkeypatch: pytest.MonkeyPatch) -> None:
+    system, plant = make_plant(monkeypatch)
+    provider = Bulk()
+    _link(system, plant, provider, both=True)
+    seed_final_plans(NOW)
+    provider.error = refused("plan", 403)
+    assert not run_official_publication(_pending().pk, now=NOW, client=provider)
+    incident = OfficialIncident.objects.get()
+    assert not recheck_official_incident(incident.pk, actor=system.admin, now=NOW)
+    later = NOW + timedelta(minutes=16)
+    resource = streams(FINAL).get(uevcb_eic=UNIT.uevcb_eic)
+    late = demand(Scope.plan(resource, YESTERDAY - DAY), later, "history")
+    assert not run_official_publication(late.pk, now=later, client=provider)
+    late.refresh_from_db()
+    assert late.available_at == _pending().available_at
+    assert len(provider.sent) == 1
+    provider.error = None
+    seed_official_requests(later)
+    first_plans = OfficialRequest.objects.filter(purpose="daily").order_by("pk")
+    assert first_plans.count() == 2
+    for first in first_plans:
+        assert reserve(later) == (PUBLICATION, first.pk)
+        assert run_official_publication(first.pk, now=later, client=provider)
+    assert OfficialIncident.objects.get().status == "open"
+    provider.count = 0
+    run_official_publication(_pending().pk, now=late.available_at, client=provider)
+    assert not OfficialIncident.objects.filter(status="open").exists()
+    assert not final_plan_hours(plant, YESTERDAY, YESTERDAY)
+
+
+def test_final_revision_conflict_recovers_without_manual_recheck(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    system, plant = make_plant(monkeypatch)
+    provider = Bulk()
+    _link(system, plant, provider)
+    seed_final_plans(NOW)
+    provider.revision = "one"
+
+    def revised(*args: object, **kwargs: object) -> dict[int, OfficialKgupDay]:
+        return {841: provider.first_kgup(31, 841, YESTERDAY)}
+
+    monkeypatch.setattr(provider, "final_kgup", revised)
+    assert run_official_publication(_pending().pk, now=NOW, client=provider)
+    seed_final_plans(NOW + DAY)
+    provider.result = Decimal(2)
+    assert not run_official_publication(_pending().pk, now=NOW + DAY, client=provider)
+    assert OfficialIncident.objects.get().kind == "revision_conflict"
+    assert _pending().available_at >= NOW + DAY + timedelta(hours=1)
+    provider.revision = "two"
+    assert run_official_publication(_pending().pk, now=_pending().available_at, client=provider)
+    assert OfficialIncident.objects.get().status == "resolved"
+    assert final_plan_hours(plant, YESTERDAY, YESTERDAY)[0].planned_mwh == 2
+
+
+def test_retry_omits_unpublished_sibling_after_late_check(monkeypatch: pytest.MonkeyPatch) -> None:
+    system, plant = make_plant(monkeypatch)
+    provider = Bulk()
+    _link(system, plant, provider, both=True)
+    seed_final_plans(NOW + DAY)
+    provider.count = 0
+    provider.change = {"orgId": 32}
+    run_official_publication(_pending().pk, now=NOW + DAY, client=provider)
+    assert _pending().scope_params["uevcb_eic"] == MOVED_UNIT.uevcb_eic
+    provider.change = {}
+    assert run_official_publication(_pending().pk, now=_pending().available_at, client=provider)
+    assert [body["uevcbIds"] for body in provider.sent] == [[841, 999], [999]]
+    assert not final_plan_hours(plant, YESTERDAY, YESTERDAY)
+
+
+def test_foreign_unit_does_not_turn_an_unpublished_sibling_into_an_incident(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    system, plant = make_plant(monkeypatch)
+    provider = Bulk()
+    _link(system, plant, provider, both=True)
+    seed_final_plans(NOW)
+    provider.count = 0
+    provider.change = {"uevcbId": 888}
+    run_official_publication(_pending().pk, now=NOW, client=provider)
+    assert (
+        OfficialIncident.objects.get().resource_id
+        == streams(FINAL).get(uevcb_eic=MOVED_UNIT.uevcb_eic).pk
+    )
+    assert OfficialAttempt.objects.get(status="unpublished").uevcb_id == 841

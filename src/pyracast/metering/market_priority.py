@@ -739,8 +739,11 @@ def _leading_band(
 
 def _history_publication(public: QuerySet[OfficialRequest]) -> OfficialRequest | None:
     return (
-        public.alias(final_day=Case(When(contract_version=FINAL_CONTRACT, then="target_date")))
-        .order_by(F("final_day").desc(nulls_first=True), "available_at", "pk")
+        public.alias(
+            final_probe=Case(When(contract_version=FINAL_CONTRACT, then="automatic_returns")),
+            final_day=Case(When(contract_version=FINAL_CONTRACT, then="target_date")),
+        )
+        .order_by(F("final_probe").desc(nulls_first=True), "-final_day", "available_at", "pk")
         .first()
     )
 

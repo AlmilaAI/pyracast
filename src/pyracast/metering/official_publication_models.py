@@ -96,6 +96,10 @@ class OfficialResource(models.Model):
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
+    @property
+    def plan_label(self) -> str:
+        return str(_("Final KGÜP") if self.contract_version == FINAL_CONTRACT else _("First KGÜP"))
+
     class Meta:
         indexes = (
             models.Index(fields=("state", "id"), name="officialresource_state_idx"),
