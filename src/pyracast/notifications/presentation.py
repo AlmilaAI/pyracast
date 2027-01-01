@@ -28,6 +28,7 @@ from pyracast.outreach.last_mail import LastMailState
 from pyracast.plants.display_units import DisplayUnits
 from pyracast.plants.incident_forecasts import UNKNOWN_IMPACT_FLAG
 from pyracast.plants.intervals import DEFAULT_FORECAST_INTERVAL_MINUTES, FORECAST_INTERVAL_MINUTES
+from pyracast.plants.offer import HourlyOffer
 from pyracast.plants.report_identity import MailIdentity
 
 # In the context of an email whose outages could not be read when it was written.
@@ -74,6 +75,7 @@ class ReportDay:
     intervals: tuple[ReportInterval, ...]
     quarter_intervals: tuple[ReportInterval, ...] = ()
     outage_status: str | None = None
+    offer: HourlyOffer | None = None
     price_stop: bool = False
     outage_unknown: bool = False
     resolution_minutes: int = DEFAULT_FORECAST_INTERVAL_MINUTES
@@ -494,6 +496,7 @@ def _day(
     other: Mapping[str, Any] | None = None,
     grid_limits: Sequence[Mapping[str, Any]] = (),
     return_hours: Mapping[str, Any] | None = None,
+    offer: HourlyOffer | None = None,
     price_stop: bool = False,
 ) -> ReportDay:
     return replace(
@@ -530,6 +533,7 @@ def _day(
         ),
         return_hours=_return_hour_states(return_hours),
         price_stop=price_stop,
+        offer=offer,
         slot_at=datetime.fromisoformat(slot_at) if slot_at else None,
         update_status=update_status,
         update_as_of=datetime.fromisoformat(update_as_of) if update_as_of else None,
@@ -605,6 +609,7 @@ def report_days(context: Mapping[str, Any]) -> tuple[ReportDay, ...]:
             other=row.get("other"),
             return_hours=row.get("return_hours"),
             grid_limits=row.get("grid_limits", ()),
+            offer=row.get("offer"),
             price_stop=row.get("price_stop") is True,
         )
         for row in context["days"]

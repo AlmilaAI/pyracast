@@ -2888,6 +2888,14 @@ export interface components {
             | "missing_plan"
             | "price_out_of_range"
             | "missing_price";
+        HourlyOfferOutput: {
+            upload: boolean;
+            grid_unknown: boolean;
+            /** Format: double */
+            minimum: number;
+            levels: number[];
+            lots: number[][];
+        };
         ImportAnswersInput: {
             review_version: number;
             column?: string;
@@ -4057,6 +4065,7 @@ export interface components {
         /**
          * @description * `forecast_not_available` - Forecast Not Available
          *     * `invalid_forecast_data` - Invalid Forecast Data
+         *     * `missing_price` - Missing Price
          *     * `incomplete_or_invalid_day` - Incomplete Or Invalid Day
          *     * `production_not_in_yet` - Production Not In Yet
          *     * `forecast_update_failed` - Forecast Update Failed
@@ -4067,6 +4076,7 @@ export interface components {
         PerformanceDayReasonEnum:
             | "forecast_not_available"
             | "invalid_forecast_data"
+            | "missing_price"
             | "incomplete_or_invalid_day"
             | "production_not_in_yet"
             | "forecast_update_failed"
@@ -4097,6 +4107,11 @@ export interface components {
             outage: boolean;
             /** @description Low prices are the only recorded outage of the hour. */
             price_stop?: boolean;
+            /**
+             * Format: double
+             * @description Final PTF below the offer minimum in TL/MWh.
+             */
+            rejected_price?: number;
             /** @description The final day-ahead price that the plant is paid was zero or less. */
             zero_price?: boolean;
             curtailed: boolean;
@@ -4346,6 +4361,7 @@ export interface components {
                   )
                 | null;
             selection: components["schemas"]["ForecastSelectionOutput"] | null;
+            offer?: components["schemas"]["HourlyOfferOutput"];
             /** @default false */
             kgup_eligible?: boolean;
             /** Format: double */
@@ -10306,6 +10322,8 @@ export interface operations {
                 date: string;
                 expected_stamp?: string;
                 forecast_id?: number;
+                /** @description Expected minimum in TL/MWh for a day-ahead offer upload. */
+                offer?: string;
                 /**
                  * @description * `15` - 15
                  *     * `60` - 60

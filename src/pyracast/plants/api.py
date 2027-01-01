@@ -62,6 +62,7 @@ from pyracast.method_forecasts.other_figure import (
 )
 from pyracast.method_forecasts.outlook_readings import outlook_readings
 from pyracast.method_forecasts.price_stop_runtime import price_awaited
+from pyracast.method_forecasts.price_stops import comparison_sales, safe_hourly_offer
 from pyracast.method_forecasts.readiness import plants_notices, with_readiness
 from pyracast.method_forecasts.refresh_status import day_refresh_state
 from pyracast.method_forecasts.retrospective_reconcile import failed_replacements
@@ -375,6 +376,7 @@ class PerformanceView(ScopedView[Plant]):
             replay=current_outage_figure,
             reduced_states=reduced_states,
             prices=zero_prices,
+            sales=comparison_sales,
             **data.validated_data,
         )
         return Response(PerformanceOutput(comparison_payload(result)).data)
@@ -404,6 +406,7 @@ class PerformanceExportView(ScopedView[Plant]):
             pending_calls=due_call_keys,
             replay=current_outage_figure,
             prices=market_prices,
+            sales=comparison_sales,
             **query.validated_data,
         )
         return HttpResponse(
@@ -502,6 +505,7 @@ class PlantForecastView(ScopedView[Plant]):
             return_hours_available=safe_return_hours_available,
             day_outages=safe_day_outages,
             zero_price_hours=zero_price_hours,
+            read_offer=safe_hourly_offer,
             forecast_basis=forecast_basis_payload,
             readings=outlook_readings,
             pending_calls=due_call_keys,
@@ -582,6 +586,7 @@ class PlantForecastExportView(ScopedView[Plant]):
             other_figure=safe_other_figure,
             return_hours=safe_return_hour_states,
             day_outages=safe_day_outages,
+            read_offer=safe_hourly_offer,
             include_export_details=True,
             expected_stamp=values.get("expected_stamp"),
             pending_calls=due_call_keys,
@@ -590,7 +595,7 @@ class PlantForecastExportView(ScopedView[Plant]):
             resolution_minutes=values.get("resolution_minutes"),
             forecast_id=values.get("forecast_id"),
         )
-        content, filename = forecast_workbook(result)
+        content, filename = forecast_workbook(result, offer=values.get("offer"))
         return HttpResponse(
             content,
             content_type=XLSX_MIME,

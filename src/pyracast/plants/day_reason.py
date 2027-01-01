@@ -6,6 +6,7 @@ class DayReason(models.TextChoices):
 
     FORECAST_NOT_AVAILABLE = "forecast_not_available"
     INVALID_FORECAST_DATA = "invalid_forecast_data"
+    MISSING_PRICE = "missing_price"
     INCOMPLETE_OR_INVALID_DAY = "incomplete_or_invalid_day"
     PRODUCTION_NOT_IN_YET = "production_not_in_yet"
     FORECAST_UPDATE_FAILED = "forecast_update_failed"

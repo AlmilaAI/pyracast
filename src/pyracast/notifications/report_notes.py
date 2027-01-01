@@ -40,8 +40,11 @@ def grid_text(limit: float, units: DisplayUnits) -> str:
     return _("Grid limit %(power)s") % {"power": f"{number}{NBSP}{units.ac_power}"}
 
 
-def grid_lines(day: ReportDay, units: DisplayUnits) -> list[str]:
+def trading_lines(day: ReportDay, units: DisplayUnits) -> list[str]:
     lines = []
+    if day.offer:
+        price = number_format(Decimal(str(day.offer["minimum"])), decimal_pos=2)
+        lines.append(_("Day-ahead · Lowest price %(price)s TL/MWh") % {"price": price})
     for start, end, limit in day.grid_limits:
         period = (
             f"{start:%d.%m %H:%M} \u2013 {end:%d.%m %H:%M}"

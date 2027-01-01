@@ -1,12 +1,11 @@
 import { useTranslations } from "next-intl";
 
-/** Marks an hour in which a plant that is paid the market price earned nothing. */
-export function ZeroPrice() {
+export function ZeroPrice({ price = 0 }: { price?: number }) {
     const t = useTranslations("ForecastPerformance");
     return (
         <span>
             <span className="sr-only">{t("price")} </span>
-            {t("zero_price")}
+            {price === 0 ? t("zero_price") : t("rejectedPrice", { price })}
         </span>
     );
 }

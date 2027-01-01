@@ -26,6 +26,7 @@ from pyracast.method_forecasts.other_figure import (
     safe_other_figure,
     safe_return_hour_states,
 )
+from pyracast.method_forecasts.price_stops import safe_hourly_offer
 from pyracast.notifications.models import ForecastMailUpdateStatus, NotificationDelivery
 from pyracast.notifications.reminder_slot import slot_days
 from pyracast.plants.capacity import with_latest_capacity
@@ -49,6 +50,7 @@ from pyracast.plants.method_outlook import (
     result_to_act_on,
 )
 from pyracast.plants.models import Plant, PlantConfiguration
+from pyracast.plants.offer import HourlyOffer
 from pyracast.plants.regime import with_latest_regime
 from pyracast.plants.report_identity import mail_plant_name
 from pyracast.stored_data import DamagedStoredDataError, log_fault
@@ -119,6 +121,7 @@ class ReportDay(TypedDict):
     outage: dict[str, object] | None
     outage_status: str | None
     price_stop: NotRequired[bool]
+    offer: NotRequired[HourlyOffer]
     incident_revision_ids: list[int]
     issue_id: int | None
     version_id: int | None
@@ -282,6 +285,8 @@ def _issued_day(
     if limits:
         row["grid_limits"] = limits
     acted = result_to_act_on(normal, scenario)
+    if offer := safe_hourly_offer(target_plant, day, known_at, acted, mail=True):
+        row["offer"] = offer
     row["other"] = safe_other_figure(issue, version, acted, known, known_at)
     if (
         include_return_hours
