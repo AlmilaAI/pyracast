@@ -128,7 +128,7 @@ from .learnt_readings import LiveReadings, MeterAtPlant, learning_mask
 from .models import RetrospectiveRequest
 from .part_out import LossesOnDays
 from .price_stop_limits import days_with_limit
-from .standing_hours import LeftOut, hours_touched, stood_hours
+from .standing_hours import LeftOut, hours_touched, interruptions, stood_hours
 
 _HOSTED_MEMBERS = {
     Source.ICON: Member.ICON_GLOBAL,
@@ -993,7 +993,11 @@ def _kept_from_the_meter(
 
 
 def _left_out(
-    site: WeatherSite, window: MeterWindow, meter: Sequence[Measurement], known_at: datetime
+    site: WeatherSite,
+    window: MeterWindow,
+    meter: Sequence[Measurement],
+    known_at: datetime,
+    through: date,
 ) -> LeftOut:
     if window.start >= window.end:
         return LeftOut()
@@ -1004,11 +1008,17 @@ def _left_out(
     def line() -> ProducingLine:
         return producing_line(rows, select_incidents(plant_id, *period), zone)
 
-    energy = {hour.starts_at: hour.energy_mwh for hour in meter}
-    return LeftOut(
+    answered = false_zeros(plant_id, *period)
+    energy = {hour.starts_at: hour.energy_mwh for hour in meter} if answered else {}
+    left = LeftOut(
         stood_hours(plant_id, rows, line, zone, meter, *period),
-        tuple(explained_zeros(zeros, line(), energy) for zeros in false_zeros(plant_id, *period)),
+        tuple(explained_zeros(zeros, line(), energy) for zeros in answered),
     )
+    if zone == "Europe/Istanbul":
+        history = interruptions(rows, meter, left.spans)
+        if extra := history.before(through + timedelta(days=1)):
+            return replace(left, stood=(*left.stood, *extra))
+    return left
 
 
 @dataclass(frozen=True)
@@ -1072,7 +1082,8 @@ def history_refusal(
         policy=MEASUREMENT_POLICY,
     )
     # Early refusal must hold even with all the ordinary readings available for fallback.
-    ordinary, _ = _left_out(site, window, rows, window.cutoff).split(rows)
+    through = last_meter_day(site.slot, site.plant.timezone, min(target_days))
+    ordinary, _ = _left_out(site, window, rows, window.cutoff, through).split(rows)
     meter_starts = tuple(row.starts_at for row in ordinary)
     weather: tuple[RunSummary, ...] = ()
     shared_weather: SharedWeather | None = None
@@ -1089,10 +1100,6 @@ def history_refusal(
         as_of=as_of,
         shared_weather=shared_weather,
     )
-
-
-def _starts(meter: Iterable[Measurement]) -> set[datetime]:
-    return {row.starts_at for row in meter}
 
 
 @dataclass(frozen=True)
@@ -1138,9 +1145,15 @@ def _learning(
     read_through: date | None,
     live_readings: LiveReadings,
 ) -> _Learning:
-    left = recorded or _left_out(site, window, rows, stops_known_at or window.cutoff)
+    left = recorded or _left_out(
+        site,
+        window,
+        rows,
+        stops_known_at or window.cutoff,
+        last_meter_day(site.slot, site.plant.timezone, min(days), read_through=read_through),
+    )
     ordinary, stood = left.split(rows)
-    unlearnt = frozenset(evidence.outage_hours | _starts(rows) - _starts(ordinary))
+    unlearnt = frozenset(evidence.outage_hours | {row.starts_at for row in stood})
     masks: dict[date, ClockMask | None] = {}
     mask = pinned_clock or left.clock
     if evidence.paired and site.plant.timezone == "Europe/Istanbul":
@@ -1164,7 +1177,7 @@ def _learning(
             mask = next(iter(by_end.values()), None)
             masks.clear()
     left = replace(left, clock=mask)
-    learnt = left.learning(rows)
+    learnt = left.learning(rows) if mask else ordinary
     return _Learning(left, learnt, unlearnt, ordinary if learnt != ordinary else (), masks)
 
 
