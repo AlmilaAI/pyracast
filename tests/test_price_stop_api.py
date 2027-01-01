@@ -26,7 +26,14 @@ pytestmark = [pytest.mark.django_db(transaction=True), pytest.mark.usefixtures("
 
 NOW = MONDAY + timedelta(hours=14)
 TOMORROW = MONDAY + DAY
-IDLE = {"automatic": True, "runs": {"grid_fee": None, "loss": None, "always_ran": False}}
+IDLE = {
+    "automatic": True,
+    "limit": None,
+    "market_paid": True,
+    "runs": {"grid_fee": None, "loss": None, "always_ran": False},
+}
+OFF = {"automatic": False, "limit": None, "runs": None}
+FIXED_PAY = {**OFF, "market_paid": False}
 
 
 @pytest.fixture(autouse=True)
@@ -106,13 +113,68 @@ def test_the_stop_below_the_grid_fee_names_no_limit_of_its_own() -> None:
     assert row["price_call"]["learned_limit"] is None
 
 
-@pytest.mark.parametrize(("scheme", "shown"), [("market", IDLE), ("yekdem", None), ("other", None)])
-def test_only_a_plant_paid_by_the_market_has_the_switch(
-    scheme: str, shown: dict[str, Any] | None
+@pytest.mark.parametrize(
+    ("scheme", "shown"), [("market", IDLE), ("yekdem", FIXED_PAY), ("other", FIXED_PAY)]
+)
+def test_only_a_plant_paid_by_the_market_is_called_without_a_word_of_the_firm(
+    scheme: str, shown: dict[str, Any]
 ) -> None:
     system, plant = site("plant", scheme)
-    page = client_for(system.member).get(outages_url(system, plant)).json()
-    assert page.get("price_stops") == shown
+    client = client_for(system.member)
+    url = outages_url(system, plant)
+    assert client.get(url).json()["price_stops"] == shown
+    assert "price_stops" not in client.get(url, {"scope": "open_loss"}).json()
+
+    answer = switch(client, system, plant, automatic=True, limit=120.5)
+    assert (answer.status_code, answer.json()) == (200, {"automatic": True, "limit": 120.5})
+    # What running costs is not told: no fee sets this limit.
+    assert client.get(url).json()["price_stops"] == {
+        "automatic": True,
+        "limit": 120.5,
+        "market_paid": scheme == "market",
+        "runs": None,
+    }
+
+
+@pytest.mark.parametrize(
+    ("limit", "accepted"),
+    [
+        (0.01, True),
+        (4500, True),
+        (0, False),
+        (-1, False),
+        (4500.01, False),
+        (90.555, False),
+        ("NaN", False),
+        ("much", False),
+    ],
+)
+def test_the_firms_price_lies_above_zero_and_within_the_ceiling(
+    limit: float | str, accepted: bool
+) -> None:
+    system, plant = site("plant", "yekdem")
+    client = client_for(system.member)
+    answer = switch(client, system, plant, automatic=True, limit=limit)
+    assert (answer.status_code == 200) is accepted
+    assert PriceStopSetting.objects.exists() is accepted
+    if not accepted:
+        assert set(answer.json()["fields"]) == {"limit"}
+
+
+def test_a_refused_price_names_the_ceiling_and_off_takes_none() -> None:
+    system, plant = site("plant")
+    client = client_for(system.member)
+    refused = client.put(
+        f"{outages_url(system, plant)}price-stops/",
+        json.dumps({"automatic": True, "limit": 5000}),
+        "application/json",
+        headers={"Accept-Language": "tr"},
+    ).json()
+    message = "Sıfırdan büyük, en fazla 4.500 TL/MWh bir fiyat girin."  # noqa: RUF001 -- Turkish copy.
+    assert refused["fields"] == {"limit": message}
+    contradiction = switch(client, system, plant, automatic=False, limit=100)
+    assert (contradiction.status_code, set(contradiction.json()["fields"])) == (400, {"limit"})
+    assert not PriceStopSetting.objects.exists()
 
 
 def test_every_reader_of_error_costs_and_nobody_else_sees_what_running_cost(
@@ -137,6 +199,8 @@ def test_every_reader_of_error_costs_and_nobody_else_sees_what_running_cost(
     viewer = client_for(system.member)
     assert viewer.get(url).json()["price_stops"] == {
         "automatic": True,
+        "limit": None,
+        "market_paid": True,
         "runs": {
             "grid_fee": 273.62,
             "loss": {"hours": 1, "mwh": 6.5, "tl": 1300},
@@ -152,7 +216,7 @@ def test_every_reader_of_error_costs_and_nobody_else_sees_what_running_cost(
     membership.role = WorkspaceRole.ADMIN
     membership.save(update_fields=("role",))
     switch(client_for(system.member), system, plant, automatic=False)
-    assert viewer.get(url).json()["price_stops"] == {"automatic": False, "runs": None}
+    assert viewer.get(url).json()["price_stops"] == {**OFF, "market_paid": True}
 
 
 def test_an_administrator_of_the_workspace_alone_switches_the_stops() -> None:
@@ -167,12 +231,13 @@ def test_an_administrator_of_the_workspace_alone_switches_the_stops() -> None:
     membership.save(update_fields=("role",))
     client = client_for(system.member)
     assert switch(client, system, plant, automatic=False).status_code == 403
+    assert switch(client, system, plant, automatic=True, limit=100).status_code == 403
     assert not PriceStopSetting.objects.exists()
     membership.role = WorkspaceRole.ADMIN
     membership.save(update_fields=("role",))
 
     assert switch(client, system, plant).status_code == 400
     answer = switch(client, system, plant, automatic=False)
-    assert (answer.status_code, answer.json()) == (200, {"automatic": False})
+    assert (answer.status_code, answer.json()) == (200, {"automatic": False, "limit": None})
     page = client.get(outages_url(system, plant)).json()
-    assert (page["results"], page["price_stops"]) == ([], {"automatic": False, "runs": None})
+    assert (page["results"], page["price_stops"]) == ([], {**OFF, "market_paid": True})

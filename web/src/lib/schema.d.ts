@@ -3321,6 +3321,9 @@ export interface components {
         LimitKindEnum: "export_limit" | "inverter_capacity";
         ListedPriceStopsOutput: {
             automatic: boolean;
+            /** Format: double */
+            limit: number | null;
+            market_paid: boolean;
             runs: components["schemas"]["RunsAtLowPricesOutput"] | null;
         };
         LivePlantCodeConnectionOutput: {
@@ -4596,9 +4599,13 @@ export interface components {
         };
         PriceStopsInput: {
             automatic: boolean;
+            /** Format: double */
+            limit?: number | null;
         };
         PriceStopsOutput: {
             automatic: boolean;
+            /** Format: double */
+            limit: number | null;
         };
         /**
          * @description * `settled` - settled

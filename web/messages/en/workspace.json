@@ -638,6 +638,10 @@
         "alwaysRan": "It never stood on the last 10 days with low prices. Does it really sell at the market price?",
         "nextDay": "Stops for the next day",
         "automatic": "Automatic",
+        "ownLimit": "By your own price limit",
+        "highestPrice": "Highest market price at which the plant stands (PTF, TL/MWh)",
+        "upTo": "at a PTF of {limit} TL/MWh or less",
+        "enterPrice": "Enter the price as a number, such as 100.",
         "off": "Off"
     },
     "OutageCandidates": {

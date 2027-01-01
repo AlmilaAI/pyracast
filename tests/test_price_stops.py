@@ -184,7 +184,7 @@ def test_empty_fixed_spell_resets_history_and_late_payment_revision_is_pinned(
     )
     days = [on(i) for i in (3, 4, 5)]
     assert calls(plant, days, as_of=now)[0].hours
-    last, after, later = calls(plant, days, as_of=now + HOUR, mode=Limit(Decimal(0)))
+    last, after, later = calls(plant, days, as_of=now + HOUR)
     assert last.payment.pay == "protected"
     assert not last.hours
     assert after.payment.start == start + 2 * DAY
@@ -233,26 +233,28 @@ def test_meter_change_disconnect_and_public_conflict(
     owner, plant = site("period")
     now = MONDAY + 5 * DAY
     monkeypatch.setattr(timezone, "now", lambda: now)
-    upload(owner, plant, [meter(0, "1")])
-    prices(6, now)
+    upload(owner, plant, [meter(-2, "1"), meter(0), meter(1)])
+    for offset in (0, 1, 6):
+        prices(offset, now)
     day = on(6)
-    mode = Limit(Decimal(0))
-    assert calls(plant, [day], as_of=now, mode=mode)[0].hours
+    assert calls(plant, [day], as_of=now)[0].hours
     activate_configuration(
         owner.member, plant, owner.region, PlantParameters("Site", date(2026, 10, 2))
     )
-    assert calls(plant, [day], as_of=now, mode=mode)[0].hours
+    assert calls(plant, [day], as_of=now)[0].hours
     detach(monkeypatch, plant, owner.admin, now + HOUR)
-    (blocked,) = calls(plant, [day], as_of=now + HOUR, mode=mode)
+    (blocked,) = calls(plant, [day], as_of=now + HOUR)
     assert blocked.payment.pay == "unverified identity"
     assert not blocked.hours
     attach(monkeypatch, plant, owner.admin, now + 2 * HOUR, Meter(3208, code="40W000005014943Y"))
     plant.refresh_from_db()
-    new = on(6)
-    (protected,) = calls(plant, [new], as_of=now + 2 * HOUR, mode=mode)
+    (protected,) = calls(plant, [day], as_of=now + 2 * HOUR)
     assert protected.payment.pay == "protected"
     assert not protected.hours
-    assert calls(plant, [day], as_of=now, mode=mode)[0].hours
+    assert calls(plant, [day], as_of=now)[0].hours
+    # Whatever is known of its pay and meter, the firm's own limit counts.
+    for later in (now + HOUR, now + 2 * HOUR):
+        assert hours(calls(plant, [day], as_of=later, mode=Limit(Decimal(0)))[0]) == (12,)
 
 
 def test_a_battery_behind_the_meter_and_a_stale_location(
@@ -262,7 +264,7 @@ def test_a_battery_behind_the_meter_and_a_stale_location(
     from tests.support.plant_operations import replace_capacity_rows
 
     owner, plant = site("inverter")
-    now = MONDAY + 5 * DAY
+    now = MONDAY + 17 * DAY
     monkeypatch.setattr(timezone, "now", lambda: now)
     upload(owner, plant, [meter(0, "1"), meter(1)])
     (first,) = plant_capacity(plant)[1]
@@ -278,10 +280,11 @@ def test_a_battery_behind_the_meter_and_a_stale_location(
             ),
         ),
     )
-    prices(5, now)
-    day = on(5)
-    (preview,) = calls(plant, [day], as_of=now, mode=Limit(Decimal(0)))
+    prices(18, now)
+    day = on(18)
+    (preview,) = calls(plant, [day], as_of=now)
     assert preview.decision.reason == "no panel-only capacity"
+    assert hours(calls(plant, [day], as_of=now, mode=Limit(Decimal(0)))[0]) == (12,)
     assert preview.evidence.last_output == MONDAY.date()
     plant.region_id += 1
     with pytest.raises(ValueError, match="Stale plant location"):
@@ -307,7 +310,7 @@ def test_manual_output_and_unpriced_day_do_not_substitute_for_final_prices(
     start = on(0)
     day = on(5)
     mode = Limit(Decimal(0))
-    (missing,) = calls(plant, [start], as_of=now, mode=mode)
+    (missing,) = calls(plant, [start], as_of=now)
     assert not missing.evidence.last_output
     ended = MarketDecision(
         first_day=now.date(),
@@ -317,9 +320,9 @@ def test_manual_output_and_unpriced_day_do_not_substitute_for_final_prices(
         title="End price bounds",
     )
     assert record(Entry(ended, {"market.priceCeiling": None}), revision())
-    (invalid,) = calls(plant, [day], as_of=now, mode=mode)
-    assert invalid.decision.reason == "invalid firm limit"
-    assert len(invalid.prices.hours) == 24
+    (unbounded,) = calls(plant, [day], as_of=now, mode=mode)
+    assert hours(unbounded) == (12,)
+    assert len(unbounded.prices.hours) == 24
     MarketPrice.objects.create(
         series=PriceSeries.DAY_AHEAD,
         starts_at=now + timedelta(minutes=1),
@@ -501,27 +504,26 @@ def test_location_cutoff_and_partial_daylight(
     assert hours(manual) == tuple(range(7, 18))
 
 
-def test_missing_day_keeps_validation_and_evidence_reasons(
+def test_a_day_without_prices_and_a_plant_without_output_name_their_reason(
     market: None, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     _, plant = site("no-price")
     now = MONDAY + 5 * DAY
     day = on(5)
-    for value in ("NaN", "-1", "4500.01", "1.001"):
-        (preview,) = calls(plant, [day], as_of=now, mode=Limit(Decimal(value)))
-        assert preview.decision.reason == "invalid firm limit"
-    (valid,) = calls(plant, [day], as_of=now, mode=Limit(Decimal(0)))
-    assert valid.prices.bounds == (Decimal(0), Decimal(4500))
-    assert valid.decision.reason == "no own output in spell"
+    (unpriced,) = calls(plant, [day], as_of=now, mode=Limit(Decimal(0)))
+    assert unpriced.decision.reason == "no complete final price day"
+    (unseen,) = calls(plant, [day], as_of=now)
+    assert unseen.decision.reason == "no own output in spell"
 
 
-def test_a_plant_switched_off_only_reads_delivery_prices(market: None) -> None:
+@pytest.mark.parametrize("mode", [Off(), Limit(Decimal(0))])
+def test_without_a_limit_to_learn_only_delivery_prices_are_read(market: None, mode: Mode) -> None:
     _, plant = site("off")
     now = MONDAY + 5 * DAY
     prices(5, now)
     with CaptureQueriesContext(connection) as queries:
-        (off,) = calls(plant, [on(5)], as_of=now, mode=Off())
-    assert len(off.prices.hours) == 24
+        (call,) = calls(plant, [on(5)], as_of=now, mode=mode)
+    assert len(call.prices.hours) == 24
     sql = " ".join(q["sql"] for q in queries)
     assert "plants_productionobservation" not in sql
     assert "metering_epiassnapshot" not in sql
@@ -576,13 +578,13 @@ def test_partial_grid_output_closes_refused_zeros(
     market_from(owner, plant, MONDAY.date() + 2 * DAY, now)
     before, after = on(1), on(5)
     with read_snapshot():
-        (alone,) = calls(plant, [after], as_of=now, mode=Limit(Decimal(0)))
-        _, together = calls(plant, [before, after], as_of=now, mode=Limit(Decimal(0)))
+        (alone,) = calls(plant, [after], as_of=now)
+        _, together = calls(plant, [before, after], as_of=now)
     assert alone == together
     assert alone.evidence.first_output is None
     assert alone.evidence.cheap_count == 0
     assert alone.evidence.last_output == MONDAY.date() + 3 * DAY
-    assert alone.hours
+    assert alone.decision.reason == "fewer than two stop dates"
 
 
 def test_the_cap_of_a_reading_day_follows_the_fee_and_a_firms_own_limit_may_exceed_it(

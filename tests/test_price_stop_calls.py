@@ -712,7 +712,7 @@ def test_no_plant_is_read_while_all_prices_lie_above_the_cap(
     rev = IncidentRevision.objects.order_by("-pk").first()
     assert rev is not None
     assert (rev.snapshot[PRICE_CALL]["rule"], Decimal(rev.snapshot[PRICE_CALL]["limit"])) == (
-        "price-stops-3",
+        "price-stops-4",
         Decimal(350),
     )
 

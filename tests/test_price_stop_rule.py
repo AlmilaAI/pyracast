@@ -18,7 +18,6 @@ from pyracast.method_forecasts.price_stop_rule import (
 
 MONDAY = date(2026, 12, 14)
 DAY = timedelta(days=1)
-BOUNDS = Decimal(0), Decimal(4500)
 
 
 def read(offset: int, price: int, value: float = 0.2, hour: int = 12) -> Reading:
@@ -39,9 +38,7 @@ def test_first_positive_lag_ties_and_immediate_veto() -> None:
     )
 
     def fit(offset: int) -> Decimal | None:
-        return decide(
-            history.through(MONDAY + offset * DAY, date.min), Pay.MARKET, Auto(), BOUNDS
-        ).limit
+        return decide(history.through(MONDAY + offset * DAY, date.min), Pay.MARKET, Auto()).limit
 
     assert fit(0) is None
     assert fit(1) == 150
@@ -52,7 +49,7 @@ def test_first_positive_lag_ties_and_immediate_veto() -> None:
 def test_dates_and_independent_windows_include_whole_last_day() -> None:
     rows = [read(-2, 0, 1), *(read(0, 0, hour=h) for h in range(9, 15))]
     early = History(rows).through(MONDAY, date.min)
-    assert decide(early, Pay.MARKET, Auto(), BOUNDS).limit is None
+    assert decide(early, Pay.MARKET, Auto()).limit is None
     rows.extend(
         [read(1, 0), read(1, 0, 1, 13), read(1, 0, 1, 14), read(1, 0, 1, 15), read(1, 0, 0, 16)]
     )
@@ -62,30 +59,33 @@ def test_dates_and_independent_windows_include_whole_last_day() -> None:
     assert fit.winner == 0
     assert (fit.last_count, fit.last_stops) == (5, 2)
     assert fit.cheap_count == 11
-    assert decide(fit, Pay.MARKET, Auto(), BOUNDS).limit is None
+    assert decide(fit, Pay.MARKET, Auto()).limit is None
 
 
-def test_unknown_gate_and_override() -> None:
+def test_unknown_gate() -> None:
     rows = [
         read(-2, 0, 1),
         *(read(i // 5, 50, 1 if i % 10 == 0 else 0, 10 + i % 5) for i in range(30)),
     ]
     history = History(rows)
     early = history.through(MONDAY + DAY, date.min)
-    assert decide(early, Pay.UNKNOWN, Limit(Decimal(0)), BOUNDS).limit is None
+    assert decide(early, Pay.UNKNOWN, Auto()).limit is None
     full = history.through(MONDAY + 6 * DAY, date.min)
-    assert decide(full, Pay.UNKNOWN, Auto(), BOUNDS).limit == 50
-    assert decide(full, Pay.UNKNOWN, Limit(Decimal(4500)), BOUNDS).limit == 4500
-    assert decide(full, Pay.MARKET, Off(), BOUNDS).limit is None
-    assert decide(full, Pay.PROTECTED, Limit(Decimal(0)), BOUNDS).limit is None
+    assert decide(full, Pay.UNKNOWN, Auto()).limit == 50
+    assert decide(full, Pay.MARKET, Off()).limit is None
+    assert decide(full, Pay.PROTECTED, Auto()).limit is None
     reset = history.through(MONDAY + 7 * DAY, MONDAY + 7 * DAY)
-    assert decide(reset, Pay.MARKET, Limit(Decimal(0)), BOUNDS).limit is None
+    assert decide(reset, Pay.MARKET, Auto()).limit is None
 
 
-@pytest.mark.parametrize("price", ["-0.01", "4500.01", "1.001", "Infinity", "NaN"])
-def test_bad_limit_cannot_fall_through(price: str) -> None:
-    fit = History([read(-2, 0, 1), read(0, 0), read(1, 0)]).through(MONDAY + DAY, date.min)
-    assert decide(fit, Pay.MARKET, Limit(Decimal(price)), BOUNDS).limit is None
+@pytest.mark.parametrize("pay", Pay)
+def test_the_firms_own_limit_goes_before_pay_fee_and_habit(pay: Pay) -> None:
+    ran = History([read(-2, 0, 5), read(0, 0, 5)]).through(MONDAY, date.min)
+    unseen = History([]).through(MONDAY, date.min)
+    for limit in (Decimal("0.01"), Decimal(300)):
+        for evidence in (ran, unseen):
+            decision = decide(evidence, pay, Limit(limit), starts=True, fee=Decimal("223.43"))
+            assert (decision.limit, decision.reason) == (limit, "firm limit")
 
 
 def test_new_runs_can_raise_or_lower_the_fit_and_never_vote_twice() -> None:
@@ -131,12 +131,12 @@ def test_sun_price_output_and_dearer_run_boundaries() -> None:
     ]
     evidence = History(rows).through(MONDAY + 7 * DAY, date.min)
     assert (evidence.cheap_count, evidence.count, evidence.stops) == (2, 5, 3)
-    auto = decide(evidence, Pay.MARKET, Auto(), BOUNDS)
+    auto = decide(evidence, Pay.MARKET, Auto())
     assert auto.limit == 50
     assert is_called(Decimal(0), 10.1, Auto(), auto)
     assert not is_called(Decimal(0), 10, Auto(), auto)
     mode = Limit(Decimal(800))
-    manual = decide(evidence, Pay.MARKET, mode, BOUNDS)
+    manual = decide(evidence, Pay.MARKET, mode)
     assert is_called(Decimal(800), 1, mode, manual, daylight=True)
     assert not is_called(Decimal("800.01"), 1, mode, manual, daylight=True)
 
@@ -144,22 +144,21 @@ def test_sun_price_output_and_dearer_run_boundaries() -> None:
 def test_last_day_veto_with_ninety_percent_and_tied_fit() -> None:
     rows = [read(-2, 1, 1), *(read(i, 0) for i in range(9)), read(9, 0, 1)]
     fit = History(rows).through(MONDAY + 9 * DAY, date.min)
-    assert decide(fit, Pay.MARKET, Auto(), BOUNDS).reason == "ran on last cheap date"
-    assert decide(fit, Pay.MARKET, Limit(Decimal(0)), BOUNDS).limit == 0
+    assert decide(fit, Pay.MARKET, Auto()).reason == "ran on last cheap date"
     fit = History([*rows, read(10, 0, 1)]).through(MONDAY + 10 * DAY, date.min)
-    assert decide(fit, Pay.MARKET, Auto(), BOUNDS).reason == "below 90% stopped"
+    assert decide(fit, Pay.MARKET, Auto()).reason == "below 90% stopped"
     # The two cheap stops still pass the independent gate after 200 dearer runs.
     fit = History([*rows[:3], *(read(2 + i // 8, 200, 1, 9 + i % 8) for i in range(200))]).through(
         MONDAY + 27 * DAY, date.min
     )
-    assert decide(fit, Pay.MARKET, Auto(), BOUNDS).reason == "no improvement over running"
+    assert decide(fit, Pay.MARKET, Auto()).reason == "no improvement over running"
 
 
 def test_reject_unknown_mode() -> None:
     mode: Any = "auto"
     fit = History([read(-2, 1, 1)]).through(MONDAY, date.min)
     with pytest.raises(ValueError, match="Unknown price mode"):
-        decide(fit, Pay.MARKET, mode, BOUNDS)
+        decide(fit, Pay.MARKET, mode)
 
 
 def test_first_positive_and_waiting_period_belong_to_current_pay_spell() -> None:
@@ -182,7 +181,7 @@ def test_cannot_restart_inside_consumed_history() -> None:
 
 def started(rows: list[Reading], offset: int = 40, since: date = date.min) -> tuple[Any, str]:
     evidence = History(rows).through(MONDAY + offset * DAY, since)
-    decision = decide(evidence, Pay.MARKET, Auto(), BOUNDS, starts=True)
+    decision = decide(evidence, Pay.MARKET, Auto(), starts=True)
     return decision.limit, decision.reason
 
 
@@ -238,10 +237,9 @@ def test_the_starting_limit_belongs_to_the_spell_and_to_the_systems_own_mode() -
     assert history.through(MONDAY, date.min).start_count == 1
     empty = history.through(MONDAY + DAY, MONDAY + DAY)
     assert empty.start_count == 0
-    assert decide(empty, Pay.UNKNOWN, Auto(), BOUNDS, starts=True).limit == 100
-    assert decide(empty, Pay.MARKET, Auto(), BOUNDS).limit is None
-    assert decide(empty, Pay.MARKET, Off(), BOUNDS, starts=True).reason == "off"
-    assert decide(empty, Pay.MARKET, Limit(Decimal(0)), BOUNDS, starts=True).limit is None
+    assert decide(empty, Pay.UNKNOWN, Auto(), starts=True).limit == 100
+    assert decide(empty, Pay.MARKET, Auto()).limit is None
+    assert decide(empty, Pay.MARKET, Off(), starts=True).reason == "off"
 
 
 @pytest.mark.parametrize(
@@ -277,7 +275,7 @@ def test_only_hours_up_to_the_cap_of_their_day_teach() -> None:
 
     def fit(day: date) -> tuple[int, Decimal | None]:
         evidence = history.through(day, date.min)
-        return evidence.count, decide(evidence, Pay.MARKET, Auto(), BOUNDS, cap=risen).limit
+        return evidence.count, decide(evidence, Pay.MARKET, Auto(), cap=risen).limit
 
     assert fit(date(2026, 12, 31)) == (3, Decimal(300))
     assert fit(date(2027, 1, 1)) == (4, Decimal(350))
@@ -285,4 +283,4 @@ def test_only_hours_up_to_the_cap_of_their_day_teach() -> None:
     assert fit(date(2027, 1, 3)) == (5, Decimal(400))
     # A fee that was taken back leaves no limit above the cap of the day.
     last = history.through(date(2027, 1, 3), date.min)
-    assert decide(last, Pay.MARKET, Auto(), BOUNDS).limit == HIGHEST_LIMIT
+    assert decide(last, Pay.MARKET, Auto()).limit == HIGHEST_LIMIT

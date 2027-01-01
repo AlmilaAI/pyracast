@@ -530,7 +530,7 @@ def test_a_stop_of_the_first_rule_stands_under_the_next_one(
     prices(FIRST, EVENING + 2 * HOUR, 2, **{"11": "4"})
     step(clock, EVENING + 2 * HOUR)
     newest = IncidentRevision.objects.get(incident=row, revision=2).snapshot[PRICE_CALL]
-    assert (newest["rule"], newest["basis"]) == ("price-stops-3", "learned limit")
+    assert (newest["rule"], newest["basis"]) == ("price-stops-4", "learned limit")
 
 
 def test_a_fee_moves_no_day_of_2026_that_a_live_forecast_told(
@@ -656,4 +656,4 @@ def test_a_fee_moves_no_day_of_2026_that_a_live_forecast_told(
     assert (
         jan3_rev.snapshot[PRICE_CALL]["rule"],
         Decimal(jan3_rev.snapshot[PRICE_CALL]["limit"]),
-    ) == ("price-stops-3", Decimal(350))
+    ) == ("price-stops-4", Decimal(350))

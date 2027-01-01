@@ -589,6 +589,8 @@ SCHEMA_KEYWORDS = frozenset(
         "maxLength",
         "minimum",
         "maximum",
+        "exclusiveMinimum",
+        "exclusiveMaximum",
         "minItems",
         "maxItems",
         "nullable",
