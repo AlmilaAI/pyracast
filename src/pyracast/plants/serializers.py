@@ -1691,6 +1691,8 @@ class MonthRateNoteOutput(serializers.Serializer[Any]):
 
 
 class SupportLossOutput(serializers.Serializer[Any]):
+    total_tl = serializers.CharField(allow_null=True)
+    priced_hours = serializers.IntegerField()
     plan_tl = serializers.CharField(allow_null=True)
     forecast_tl = serializers.CharField(allow_null=True)
     difference_tl = serializers.CharField(allow_null=True)

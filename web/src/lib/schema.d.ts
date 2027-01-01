@@ -6084,6 +6084,8 @@ export interface components {
             editing: boolean;
         };
         SupportLossOutput: {
+            total_tl: string | null;
+            priced_hours: number;
             plan_tl: string | null;
             forecast_tl: string | null;
             difference_tl: string | null;

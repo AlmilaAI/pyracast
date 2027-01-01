@@ -293,6 +293,8 @@ CUSTOMER_FIELDS = {
     "difference_tl",
     "plan_only_hours",
     "plan_only_tl",
+    "total_tl",
+    "priced_hours",
     "plan_mwh",
     "candidate_mwh",
     "lower_bound",

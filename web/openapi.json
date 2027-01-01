@@ -22548,6 +22548,13 @@
             "SupportLossOutput": {
                 "type": "object",
                 "properties": {
+                    "total_tl": {
+                        "type": "string",
+                        "nullable": true
+                    },
+                    "priced_hours": {
+                        "type": "integer"
+                    },
                     "plan_tl": {
                         "type": "string",
                         "nullable": true
@@ -22604,7 +22611,9 @@
                     "plan_only_hours",
                     "plan_only_tl",
                     "plan_tl",
-                    "provisional"
+                    "priced_hours",
+                    "provisional",
+                    "total_tl"
                 ]
             },
             "SupportPriceUnitEnum": {

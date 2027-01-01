@@ -195,6 +195,9 @@
     color: inherit;
     text-align: left;
 }
+.error-cost-day-row > .error-cost-chevron {
+    grid-column: -2;
+}
 .error-cost-day-coverage {
     grid-column: 1 / -1;
     overflow-wrap: anywhere;
@@ -468,6 +471,22 @@
 .error-cost-support .error-cost-figures {
     border: 0;
     padding-top: 0;
+}
+.error-cost-support .error-cost-support-total {
+    margin-bottom: var(--space-2);
+    font-variant-numeric: tabular-nums;
+}
+.error-cost-support a {
+    display: block;
+    width: fit-content;
+}
+.error-cost-support-total strong {
+    color: var(--ink);
+    font-size: 20px;
+}
+.error-cost-support .error-cost-figures .error-cost-figures h3 {
+    font-size: 14px;
+    color: var(--muted);
 }
 .error-cost-support p {
     margin: 0;

@@ -196,6 +196,8 @@ def _has_open(data: MonthErrorCost) -> bool:
 
 def _support_columns() -> tuple[Column, ...]:
     return (
+        Column(_("Lost support · total (TL)"), ColumnKind.NUMBER, decimals=2),
+        Column(_("Lost support · priced hours"), ColumnKind.NUMBER),
         Column(_("Lost support · last KGÜP (TL)"), ColumnKind.NUMBER, decimals=2),
         Column(_("Lost support · forecast (TL)"), ColumnKind.NUMBER, decimals=2),
         Column(_("Lost support · difference (TL)"), ColumnKind.NUMBER, decimals=2),
@@ -230,6 +232,8 @@ def _support_cells(loss: SupportLoss | None, pending: bool = False) -> tuple[Cel
     if loss.lower_bound:
         basis += " " + _("Multiple units, plan charge shown as at least this amount.")
     return (
+        _tl(loss.total_tl),
+        integer(loss.priced_hours),
         _tl(loss.plan_tl),
         _tl(loss.forecast_tl),
         _tl(loss.difference_tl),
@@ -369,16 +373,18 @@ def _day_rows(
         )
 
 
-def _hour_columns(units: DisplayUnits, *, show_plan: bool, show_open: bool) -> tuple[Column, ...]:
+def _hour_columns(
+    units: DisplayUnits, *, show_plan: bool, show_last: bool, show_open: bool
+) -> tuple[Column, ...]:
     energy_unit = {"unit": units.energy}
     decimals = units.hourly_decimals
-    plan_energy = (
-        (
-            Column(_("First KGÜP (%(unit)s)") % energy_unit, ColumnKind.NUMBER, decimals=decimals),
-            Column(_("Last KGÜP (%(unit)s)") % energy_unit, ColumnKind.NUMBER, decimals=decimals),
+    plan_energy = tuple(
+        Column(label % energy_unit, ColumnKind.NUMBER, decimals=decimals)
+        for label, visible in (
+            (_("First KGÜP (%(unit)s)"), show_plan),
+            (_("Last KGÜP (%(unit)s)"), show_last),
         )
-        if show_plan
-        else ()
+        if visible
     )
     plan_costs = (
         (
@@ -418,9 +424,12 @@ def _hour_rows(
             end = hour.end.astimezone(zone)
             crosses_transition = start.utcoffset() != end.utcoffset()
             plan_energy = (
-                (_scaled_energy(units, hour.plan_mwh), _scaled_energy(units, hour.final_plan_mwh))
-                if show_plan
-                else ()
+                *((_scaled_energy(units, hour.plan_mwh),) if show_plan else ()),
+                *(
+                    (_scaled_energy(units, hour.final_plan_mwh),)
+                    if show_plan or data.support_loss
+                    else ()
+                ),
             )
             plan_costs = (_tl(hour.plan_imbalance_tl), _tl(hour.plan_kupst_tl)) if show_plan else ()
             yield (
@@ -579,7 +588,7 @@ def _about_facts(data: MonthErrorCost, zone: ZoneInfo) -> tuple[FactRow, ...]:
     else:
         basis_text = _basis_label(cost_basis(data.days, "compared"))
         plan_note = (
-            _("Per-plant plans are not published for this period.")
+            _("First plans are not published for this period.")
             if data.plan_mode == "unpublished_2027"
             else _("First KGÜP was used in place of actual sales.")
         )
@@ -685,7 +694,13 @@ def error_cost_workbook(data: MonthErrorCost) -> bytes:
     )
     hours_sheet = TableSheet(
         name=_("Hours"),
-        columns=_hour_columns(units, show_plan=show_plan, show_open=_has_open(data)) + support,
+        columns=_hour_columns(
+            units,
+            show_plan=show_plan,
+            show_last=show_plan or bool(support),
+            show_open=_has_open(data),
+        )
+        + support,
         rows=_hour_rows(data, zone, units, show_plan=show_plan),
         auto_filter=True,
     )

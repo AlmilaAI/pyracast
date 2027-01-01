@@ -846,9 +846,14 @@ def test_2027_non_final_unpublished_plan_and_2028_quarter_hour(
             "en",
             "No-forecast hours",
             "11 hours",
-            "Per-plant plans are not published for this period.",
+            "First plans are not published for this period.",
         ),
-        ("tr", "Tahmini olmayan saatler", "11 saat", "Bu dönem için plan yay\u0131mlanm\u0131yor."),
+        (
+            "tr",
+            "Tahmini olmayan saatler",
+            "11 saat",
+            "Bu dönem için ilk plan yay\u0131mlanm\u0131yor.",
+        ),
     ):
         response = read.client.get(
             read.path("error-cost/export"),
@@ -2242,3 +2247,107 @@ def test_support_omits_pre_law_days_and_prices_only_known_output(
     client.force_login(other.member)
     for route in ("error-cost", "error-cost/export"):
         assert client.get(read.path(route), {"month": "2026-11"}).status_code == 403
+
+
+@pytest.mark.parametrize("scheme", [None, SchemeKind.OTHER])
+def test_unknown_pay_does_not_offer_a_support_price(
+    series_reads: SeriesReads, november: datetime, scheme: str | None
+) -> None:
+    read = series_reads
+    _seed_licensed_regime(read, scheme=scheme)
+    mapping = official_mapping(read, MeasurementBasis.NET_EXPORT)
+    day = _seed_day_data(read, mapping, -2)
+    _publish_final(day, 8, november)
+    result = read.read("error-cost", month="2026-11")
+    assert "support_loss" not in result
+    assert "support_loss" not in result["days"][-2]
+
+
+def test_support_total_includes_hours_without_forecast_before_rounding(
+    series_reads: SeriesReads, november: datetime
+) -> None:
+    read = series_reads
+    _seed_licensed_regime(read, scheme=SchemeKind.YEKDEM, price=Decimal("6000.12"))
+    mapping = official_mapping(read, MeasurementBasis.NET_EXPORT)
+    for offset, forecast in [(-3, None), (-2, 7.0)]:
+        day = _seed_day_data(
+            read,
+            mapping,
+            offset,
+            forecast_mwh=forecast,
+            ptf=Decimal(500),
+            smf=Decimal(0),
+            direction=BalanceDirection.SURPLUS,
+        )
+        _publish_final(day, 8, november)
+    result = read.read("error-cost", month="2026-11")
+    first, second = result["days"][-3:-1]
+    alone, paired = len(first["hours"]), len(second["hours"])
+    amount = Decimal("5510.12")
+    total = amount * (alone + paired)
+    loss = result["support_loss"]
+    assert loss["hours"] == paired
+    assert loss["plan_tl"] == str(amount * paired)
+    assert loss["priced_hours"] == loss["plan_mwh"] == paired + alone
+    assert loss["total_tl"] == str(total)
+    assert first["support_loss"]["total_tl"] == str(amount * alone)
+    assert first["hours"][0]["support_loss"]["total_tl"] == "5510.12"
+    screen = read.read("error-cost", month="2026-11", whole_tl="true")
+    assert screen["support_loss"]["total_tl"] == str(round(total))
+    book = load_workbook(
+        BytesIO(read.client.get(read.path("error-cost/export"), {"month": "2026-11"}).content)
+    )
+    column = "Lost support · total (TL)"
+    facts = {row[0]: row[1] for row in book.worksheets[-1].values}
+    assert Decimal(str(facts[column])) == total
+    assert facts["Lost support · priced hours"] == paired + alone
+    for sheet in book.worksheets[:2]:
+        rows = iter(sheet.values)
+        idx = next(rows).index(column)
+        assert sum(Decimal(str(row[idx] or 0)) for row in rows) == total
+
+
+def test_unpublished_first_plan_keeps_last_plan_for_support(
+    series_reads: SeriesReads, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from pyracast.metering.models import OfficialScheduleJob
+    from tests.support.job_states import await_official_schedule_publication
+
+    read = series_reads
+    _seed_licensed_regime(read, scheme=SchemeKind.YEKDEM, price=Decimal(6000))
+    now = datetime(2027, 1, 3, 10, tzinfo=UTC)
+    monkeypatch.setattr("pyracast.plants.error_cost_month.timezone.now", lambda: now)
+    offset = (date(2027, 1, 1) - local_day(0)).days
+    mapping = official_mapping(read, MeasurementBasis.NET_EXPORT, first_offset=offset - 5)
+    day = _seed_day_data(
+        read,
+        mapping,
+        offset,
+        skip_plan=True,
+        forecast_mwh=7,
+        ptf=Decimal(500),
+        smf=Decimal(0),
+        direction=BalanceDirection.SURPLUS,
+    )
+    job = OfficialScheduleJob.objects.create(
+        mapping=mapping,
+        target_date=day,
+        available_at=datetime.combine(day, time(16), MARKET_ZONE).astimezone(UTC),
+    )
+    await_official_schedule_publication(job, now=now, partial=False, competing=(), expect_next=None)
+    _publish_final(day, 8, now)
+    result = read.read("error-cost", month="2027-01")
+    assert result["plan_mode"] == "unpublished_2027"
+    assert result["compared_plan"] is None
+    hour = result["days"][0]["hours"][0]
+    assert hour["support_loss"]["plan_tl"] == "5510.00"
+    assert hour["final_plan_mwh"] == 8
+    book = load_workbook(
+        BytesIO(read.client.get(read.path("error-cost/export"), {"month": "2027-01"}).content)
+    )
+    rows = iter(book.worksheets[1].values)
+    header = next(rows)
+    assert "First KGÜP (MWh)" not in header
+    assert next(rows)[header.index("Last KGÜP (MWh)")] == 8
+    facts = {row[0]: row[1] for row in book.worksheets[-1].values}
+    assert "First plans are not published" in str(facts["Basis"])

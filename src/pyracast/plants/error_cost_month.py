@@ -731,10 +731,10 @@ def _with_support(
     terms: SupportTerms | None,
     plans: DeviationPlans,
 ) -> DayErrorCost:
-    if price == NoSupportPrice.NOT_SUPPORTED:
+    if price in (NoSupportPrice.NOT_SUPPORTED, NoSupportPrice.PAY_NOT_KNOWN):
         return day
     if day.date < FIRST_CUT:
-        return replace(day, support_pending=price != NoSupportPrice.PAY_NOT_KNOWN)
+        return replace(day, support_pending=True)
     if not day.hours:
         return replace(day, support_loss=unpriced("missing_output", day.not_calculated_hours))
 
@@ -901,8 +901,13 @@ def month_error_cost(
             for comp_day in comparison.days
         )
 
-    plans = DeviationPlans() if standalone_2027 else final_plan_read(plant, month_start, end_date)
-    final_plans = plans
+    has_fixed_support = _has_fixed_support(regime_rows, span_days)
+    final_plans = (
+        DeviationPlans()
+        if standalone_2027 and not has_fixed_support
+        else final_plan_read(plant, month_start, end_date)
+    )
+    plans = DeviationPlans() if standalone_2027 else final_plans
     built_days = build_days(plans, standalone_2027)
     if plans.final_mwh is not None and not _last_plan_ready(built_days):
         plans = replace(plans, final_mwh=None)
@@ -1001,7 +1006,7 @@ def month_error_cost(
         not_calculated_hours=not_calculated_hours,
         not_calculated_by_reason=not_calculated_by_reason,
         billing_segments=_billing_segments(regime_rows, span_days),
-        has_fixed_support=_has_fixed_support(regime_rows, span_days),
+        has_fixed_support=has_fixed_support,
         support_loss=loss,
         support_pending=loss is None and any(day.support_pending for day in built_days),
         compared_plan_imbalance_open=any(day.compared_plan_imbalance_open for day in built_days),
@@ -1088,7 +1093,7 @@ def billed_for(
         day.date
         for day in data.days
         if (
-            day.support_loss and (day.support_loss.hours or day.support_loss.plan_only_hours)
+            day.support_loss and day.support_loss.priced_hours
             if group == "support"
             else day.compared_hours
             if group == "compared"
@@ -1110,6 +1115,8 @@ def _support_payload(
         return {"support_pending": True} if pending else {}
     return {
         "support_loss": {
+            "total_tl": _amount(loss.total_tl, whole_tl),
+            "priced_hours": loss.priced_hours,
             "plan_tl": _amount(loss.plan_tl, whole_tl),
             "forecast_tl": _amount(loss.forecast_tl, whole_tl),
             "difference_tl": _amount(loss.difference_tl, whole_tl),
@@ -1242,7 +1249,7 @@ def error_cost_payload(result: MonthErrorCost, *, whole_tl: bool = False) -> dic
                                     hour.final_plan_mwh, quantum=hourly_quantum
                                 )
                             }
-                            if result.plan_mode == "paired"
+                            if result.plan_mode == "paired" or hour.support_loss
                             else {}
                         ),
                         "forecast_energy_mwh": rounded_mwh(

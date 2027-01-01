@@ -46,13 +46,25 @@ function HourSupport({ hour }: { hour: ErrorCostHour }) {
     const locale = useLocale();
     const loss = hour.support_loss;
     if (!loss) return null;
-    const plan = loss.plan_tl ?? loss.plan_only_tl;
+    const plan = loss.total_tl;
     if (plan == null && loss.candidate_mwh == null)
         return t("group_not_calculated");
+    if (
+        plan != null &&
+        Number(plan) === 0 &&
+        !Number(loss.forecast_tl) &&
+        !Number(loss.difference_tl)
+    ) {
+        return (
+            <span className="error-cost-hour-support">
+                <CostAmount value={plan} />
+            </span>
+        );
+    }
     return (
         <span className="error-cost-hour-support">
             <span>
-                {t("support_plan")} · <SupportEnergy loss={loss} />
+                {t("support_cut")} · <SupportEnergy loss={loss} />
             </span>
             {plan != null && (
                 <strong>
@@ -104,8 +116,7 @@ export function ErrorCostDayView({
         headingRef.current?.focus({ preventScroll: true });
     }, [day.date]);
 
-    const last =
-        showPlan && (data.kupst_plan === "last" || day.support_loss != null);
+    const last = data.kupst_plan === "last" || day.support_loss != null;
     const lowerBound = Boolean(
         day.compared_plan?.kupst_lower_bound ||
         day.no_forecast_plan?.kupst_lower_bound,

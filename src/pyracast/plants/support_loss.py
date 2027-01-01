@@ -30,6 +30,16 @@ class SupportLoss:
     not_calculated_by_reason: Mapping[str, int] = field(default_factory=dict)
 
     @property
+    def priced_hours(self) -> int:
+        return self.hours + self.plan_only_hours
+
+    @property
+    def total_tl(self) -> Decimal | None:
+        if not self.priced_hours:
+            return None
+        return (self.plan_tl or Decimal(0)) + (self.plan_only_tl or Decimal(0))
+
+    @property
     def difference_tl(self) -> Decimal | None:
         if self.plan_tl is None or self.forecast_tl is None:
             return None

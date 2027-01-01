@@ -485,6 +485,9 @@ msgstr "İlk KGÜP (%(unit)s)"
 msgid "First KGÜP was used in place of actual sales."
 msgstr "Satış yerine ilk KGÜP kullanıldı."
 
+msgid "First plans are not published for this period."
+msgstr "Bu dönem için ilk plan yayımlanmıyor."
+
 msgid ""
 "Fixed array direction is assumed. Declare the direction the panels face."
 msgstr "Sabit dizi yönü varsayılan. Panellerin baktığı yönü beyan edin."
@@ -777,6 +780,12 @@ msgstr "Kaybedilen destek · yalnız plan (TL)"
 msgid "Lost support · plan-only hours"
 msgstr "Kaybedilen destek · yalnız plan olan saatler"
 
+msgid "Lost support · priced hours"
+msgstr "Kaybedilen destek · hesaplanan saatler"
+
+msgid "Lost support · total (TL)"
+msgstr "Kaybedilen destek · toplam (TL)"
+
 msgid "Machine or robot"
 msgstr "Makine veya robot"
 
@@ -1007,9 +1016,6 @@ msgstr ""
 
 msgid "Past forecasts include recorded outages."
 msgstr "Geçmiş günlerin tahminleri kayıtlı kesintileri içerir."
-
-msgid "Per-plant plans are not published for this period."
-msgstr "Bu dönem için plan yayımlanmıyor."
 
 msgid "Plain"
 msgstr "Yalın"
