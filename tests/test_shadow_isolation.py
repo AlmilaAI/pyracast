@@ -47,8 +47,11 @@ from pyracast.method_forecasts.retrospective_freshness import (
     SlotState,
     classify_slots,
 )
-from pyracast.method_forecasts.retrospective_runtime import RetrospectiveResult, UnitLease
-from pyracast.method_forecasts.retrospective_swap import no_mails
+from pyracast.method_forecasts.retrospective_runtime import (
+    RetrospectiveResult,
+    UnitLease,
+    UnitScope,
+)
 from pyracast.method_forecasts.runtime import deliver_method_issue
 from pyracast.notifications.models import NotificationDelivery, ReminderSchedule
 from pyracast.notifications.operations import configure_reminders
@@ -511,7 +514,7 @@ def test_internal_pipelines_retrospective_and_key_refusal_ignore_shadow_rows(
     monkeypatch.setattr(
         retrospective_runtime,
         "_replacement",
-        lambda _unit, _now: SlotAssessment(
+        lambda _unit, _now, _archive: SlotAssessment(
             Slot(day_past, shadow_slot_past),
             SlotState.STALE,
             source_issue_id=retro_same_slot.pk,
@@ -529,7 +532,13 @@ def test_internal_pipelines_retrospective_and_key_refusal_ignore_shadow_rows(
             UnitLease(unit, lease_token, read.system.region.revision, NOW + HOUR),
             NOW,
             RetrospectiveResult([new_retro], None, None),
-            no_mails,
+            UnitScope(
+                unit.pk,
+                unit.request_id,
+                read.plant.pk,
+                read.system.region.pk,
+                read.system.region.tenant_id,
+            ),
         )
     unit.refresh_from_db()
     assert unit.outcome == UnitOutcome.REPLACED

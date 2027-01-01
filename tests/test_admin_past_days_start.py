@@ -252,6 +252,23 @@ def test_the_days_that_an_earlier_learning_calculates_again_are_counted(
     assert RetrospectiveUnit.objects.filter(status="pending").count() == 3
 
 
+def test_an_earlier_setting_that_adds_no_day_still_counts_what_learns_from_it(
+    monkeypatch: pytest.MonkeyPatch, settings: LazySettings
+) -> None:
+    settings.PYRACAST_OPENMETEO_API_KEY = "test-only-WEATHER"
+    now = datetime(2026, 12, 8, 10, tzinfo=UTC)
+    monkeypatch.setattr(timezone, "now", lambda: now)
+    seed_run(*CELL_A, fetched_at=now)
+    april = date(2026, 4, 4)
+    moved_to(april)
+    *_, plant = make_site(first_day=date(2019, 6, 1), approved_at=now)
+    operator.reconcile_method_facts(now)
+    held_issue(PlantMethodFacts.objects.get(plant=plant), day=april, issued_at=now)
+    assert start_effect(JANUARY, now) == StartEffect(0, 0)
+    settings.PYRACAST_WEATHERNEXT_PAST = "all"
+    assert start_effect(JANUARY, now) == StartEffect(1, 0, renewed=1)
+
+
 def test_each_source_begins_with_its_first_kept_run() -> None:
     keep(Site(*CELL_A, 0), cloud_run(date(2026, 5, 4)), cloud_run(date(2026, 5, 3)))
     first = first_days_with_data()

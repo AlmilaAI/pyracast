@@ -19,14 +19,19 @@ from pyracast.plants.models import (
     PlantConfiguration,
     ProductionObservation,
 )
-from pyracast.plants.past_start import PRODUCTION_DAYS_NEEDED, first_past_day, learning_start
+from pyracast.plants.past_start import (
+    PRODUCTION_DAYS_NEEDED,
+    first_past_day,
+    learning_start,
+    recorded_first_day,
+)
 from pyracast.plants.production import plant_today
 from pyracast.regions.models import RegionStatus
 from pyracast.weather_centres.models import CentreRun
 from pyracast.weather_centres.runs import CENTRE_SOURCES, HOSTED_SOURCES, Source
 
 from .deleted_days import deleted_days
-from .operator import facts_that_begin_too_late
+from .inputs import facts_that_begin_too_late
 from .retrospective import latest_inputs
 
 DAY = timedelta(days=1)
@@ -44,11 +49,11 @@ class StartEffect:
 
 
 def start_effect(setting: date, now: datetime) -> StartEffect:
-    recorded, proposed = first_past_day(), first_past_day(setting)
-    low, high = min(recorded, proposed), max(recorded, proposed)
-    if low == high:
+    recorded = recorded_first_day()
+    low, high = sorted((first_past_day(recorded), first_past_day(setting)))
+    learning_from = learning_start(min(recorded, setting))
+    if low == high and learning_from == learning_start(recorded):
         return StartEffect(0, 0)
-    learning_from = learning_start(low)
     learns_earlier = set(facts_that_begin_too_late(learning_from).values_list("pk", flat=True))
     counts = []
     for plant in (
@@ -65,7 +70,7 @@ def start_effect(setting: date, now: datetime) -> StartEffect:
         learnt, days, renewed = facts.history_from, 0, 0
         if facts.pk in learns_earlier:
             learnt = max(learning_from, record.production_start)
-            renewed = _renewed_days(plant.pk, today, now) if proposed < recorded else 0
+            renewed = _renewed_days(plant.pk, today, now) if setting < recorded else 0
         start = _with_production(record, history_start(learnt, capacity))
         if start is not None:
             first = max(low, start + PRODUCTION_DAYS_NEEDED * DAY)

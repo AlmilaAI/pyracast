@@ -21,10 +21,12 @@ from django.db import DatabaseError, connection, connections
 from django.db.backends.base.base import BaseDatabaseWrapper
 from django.db.models import (
     BooleanField,
+    Exists,
     Expression,
     F,
     IntegerField,
     Min,
+    OuterRef,
     Q,
     QuerySet,
     TextField,
@@ -95,6 +97,18 @@ PRIMARY_ARRIVAL = ~(FOR_TODAY & ~Q(Exact(ExtractHour("starts_at", tzinfo=UTC), 6
 )
 # The 06 and 12 UTC runs can already renew tomorrow. The 18 UTC run waits for its own day.
 SAME_DAY_ONLY = _RENEWING & Q(starts_at__gte=F("day") - timedelta(hours=6))
+# The paid road does not say when a cloud run was published: one cut for the past is dated by our
+# own reading, months later. No source is days late, so it counts from its usual arrival.
+_DATED_BY_READING = Q(source=Source.CLOUD_LAYERS, published_at__gte=F("starts_at") + GAP_AFTER)
+_CLOUDS_TAKE = FIRST_DELAY[Source.CLOUD_LAYERS]
+
+
+def arrived_at(run: CentreRun) -> datetime:
+    """When the source had published it."""
+    published_at = cast(datetime, run.published_at)
+    if run.source == Source.CLOUD_LAYERS and published_at >= run.starts_at + GAP_AFTER:
+        return run.starts_at + _CLOUDS_TAKE
+    return published_at
 
 
 # A repair can replace a map without changing the source's identifier or declared digest.
@@ -133,7 +147,17 @@ def _target_condition(
     published_before: datetime | None = None,
 ) -> Q:
     if published_before is not None:
-        return Q(day=last, published_at__lt=published_before)
+        # Another point's row of the same run may say that it was late.
+        late = CentreRun.objects.filter(
+            source=OuterRef("source"),
+            starts_at=OuterRef("starts_at"),
+            published_at__gte=published_before,
+            published_at__lt=F("starts_at") + GAP_AFTER,
+        )
+        usually = (
+            _DATED_BY_READING & Q(starts_at__lt=published_before - _CLOUDS_TAKE) & Q(~Exists(late))
+        )
+        return Q(day=last) & (Q(published_at__lt=published_before) | usually)
     if include_today:
         return Q(day=last)
     if include_bid:

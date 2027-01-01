@@ -58,9 +58,12 @@ from pyracast.plants.past_start import (
     oldest_first_day,
     record_first_day,
 )
+from pyracast.plants.present_version import PRESENT_VERSION
 from pyracast.platform_admin.forecast_renewal import one_plant
+from tests.support.centre_weather import keep_point_history_gaps
 from tests.support.incidents import incident
 from tests.support.job_states import background_meter_competing, fail_meter_requirement
+from tests.support.kept_archive import boxes_arrive, cut_for, five_days_kept
 from tests.support.meter_periods import Meter
 from tests.support.metering import connect
 from tests.support.method_facts import CELL_A, make_site, seed_run
@@ -79,7 +82,7 @@ from tests.support.past_days import (
 )
 from tests.support.past_days import site as site
 from tests.support.past_start import administrator, moved_to
-from tests.support.retrospective import TIMES
+from tests.support.retrospective import TIMES, held_issue
 from tests.support.weather_loads import weather_feed
 
 pytestmark = pytest.mark.django_db(transaction=True)
@@ -115,6 +118,17 @@ def test_with_older_weather_the_learning_begins_in_november(weather_since_januar
     moved_to(date(2026, 10, 1))
     assert earliest_learning_start() == date(2025, 11, 1)
     assert oldest_first_day() == JANUARY
+
+
+def test_the_whole_archive_moves_the_learning_and_no_first_day(settings: LazySettings) -> None:
+    november, october = date(2025, 11, 1), date(2026, 10, 1)
+    settings.PYRACAST_WEATHERNEXT_PAST = "read"
+    assert (learning_start(), earliest_learning_start()) == (date(2026, 2, 1),) * 2
+    settings.PYRACAST_WEATHERNEXT_PAST = "all"
+    assert first_past_day() == APRIL
+    assert (learning_start(), earliest_learning_start()) == (november, november)
+    moved_to(october)
+    assert (learning_start(), earliest_learning_start()) == (date(2026, 8, 1), november)
 
 
 def test_every_change_keeps_who_made_it_and_when(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -560,6 +574,48 @@ def test_an_earlier_first_day_lets_every_plant_learn_from_before_it(
     assert (starts(metered), starts(old)) == ([year, november], [year, november])
     old.region.refresh_from_db()
     assert initial_history_start(old, later, TIMEZONE) == november
+
+
+def test_the_past_is_renewed_once_for_the_closing_and_for_the_earlier_learning(
+    december: datetime, monkeypatch: pytest.MonkeyPatch, settings: LazySettings
+) -> None:
+    kept = five_days_kept(monkeypatch, settings, december.date() - DAY, december)
+    settings.PYRACAST_WEATHERNEXT_PAST = "read"
+    *_, old = make_site(first_day=OLD_PLANT, approved_at=december, label="old")
+    weather_feed(old)
+    operator.reconcile_method_facts(december)
+    year, november = date(2025, 12, 8), date(2025, 11, 1)
+    assert starts(old) == [year]
+    facts = PlantMethodFacts.objects.get(plant=old)
+    for day in QUALIFYING:
+        slot = day_ahead_slot(day).slot_at
+        held_issue(facts, day=day, slot=slot, issued_at=december, version=PRESENT_VERSION)
+    keep_point_history_gaps(*CELL_A, december)
+    boxes_arrive(december, *kept)
+    last, *others = kept
+    cut_for(old, december, *others)
+
+    settings.PYRACAST_WEATHERNEXT_PAST = "all"
+    later = december + HOUR
+    monkeypatch.setattr(timezone, "now", lambda: later)
+    *_, new = make_site(first_day=OLD_PLANT, approved_at=december, label="new")
+    operator.reconcile_method_facts(later)
+    # Only a plant without a past begins before the archive is cut.
+    assert (starts(old), starts(new)) == ([year], [november])
+    cut_for(old, later, last)
+    for _ in range(2):
+        reconcile_retrospective(later)
+    assert not RetrospectiveUnit.objects.exists()
+    operator.reconcile_method_facts(later)
+    assert starts(old) == [year, november]
+    for _ in range(2):
+        reconcile_retrospective(later)
+    assert not RetrospectiveUnit.objects.exists()
+    WeatherPointSpend.objects.update(extension_complete_at=later, extension_next_work_at=None)
+    for _ in range(2):
+        reconcile_retrospective(later)
+    waiting = RetrospectiveUnit.objects.filter(status="pending", request__plant=old)
+    assert set(waiting.values_list("target_date", flat=True)) == set(QUALIFYING)
 
 
 def test_a_new_place_begins_with_a_year_of_weather_and_asks_for_the_rest_after_it(

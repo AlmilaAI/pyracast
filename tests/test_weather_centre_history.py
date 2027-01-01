@@ -4,6 +4,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
+from typing import Any
 from unittest.mock import MagicMock
 
 import httpx
@@ -72,7 +73,8 @@ from pyracast.weather_centres.runs import (
 )
 from pyracast.weather_centres.state import DISPATCH_COOL, claim_dispatch
 from pyracast.weather_centres.values import MISSING_LIGHT, packed
-from tests.support.centre_weather import keep, stored_run
+from tests.support.centre_weather import keep, keep_point_history_gaps, stored_run
+from tests.support.kept_archive import boxes_arrive, five_days_kept
 from tests.support.method_issues import open_point_feed
 from tests.support.past_start import moved_to
 from tests.support.plant_operations import make_plant, replace_capacity_rows
@@ -488,7 +490,15 @@ def test_the_rest_of_the_archive_is_cut_once_it_is_whole_and_has_its_own_switch(
     rest = {first, *(bid_run(day) for day in (earlier, before, dawn.day))}
     assert set(archive.rest_of_the_archive(now)) == rest
     written, last = datetime(2026, 8, 27, 20, tzinfo=UTC), bid_run(earlier)
-    for run in {dawn, weathernext_runs(before)[0], *rest} - {last}:
+    # A plant that was live on this day found no run of 00 UTC then.
+    gone = bid_run(dawn.day)
+    CentreRun.objects.create(
+        source=gone.source, starts_at=gone.starts_at, day=gone.day, gap="missing", read_at=now
+    )
+    lacking, values = bid_run(before), np.full(BOX_SHAPE, 80.0)
+    values[:, 32, 154] = MISSING_LIGHT
+    _kept_box(lacking, written, packed(values, 1))
+    for run in {dawn, weathernext_runs(before)[0], *rest} - {last, lacking}:
         _kept_box(run, written)
 
     settings.PYRACAST_WEATHERNEXT_PAST = "all"
@@ -509,6 +519,7 @@ def test_the_rest_of_the_archive_is_cut_once_it_is_whole_and_has_its_own_switch(
         if run.source in (Source.WEATHERNEXT, Source.CLOUD_LAYERS) and run.day <= dawn.day:
             deliver(run)
     assert not {run for run in store.asked if run.source == Source.WEATHERNEXT}
+    assert CentreRun.objects.get(starts_at=lacking.starts_at).gap == "missing"
     assert not _due(now) & rest
     assert point_history.missing_history_points(now, {A}) == set()
 
@@ -522,6 +533,30 @@ def test_the_rest_of_the_archive_is_cut_once_it_is_whole_and_has_its_own_switch(
         before: weathernext_runs(before)[0].starts_at,
         earlier: first.starts_at,
     }
+
+
+def test_a_box_lost_while_its_points_are_counted_leaves_them_without_the_archive(
+    monkeypatch: pytest.MonkeyPatch, settings: LazySettings
+) -> None:
+    now = datetime(2026, 12, 8, 10, tzinfo=UTC)
+    kept = five_days_kept(monkeypatch, settings, now.date() - ONE_DAY, now)
+    boxes_arrive(now, *kept)
+    keep_point_history_gaps(*A, now)
+    for run in kept:
+        row = stored_run(Site(*A, 0), run, 0.5)
+        row.read_at = now
+        row.save()
+    assert point_history.points_with_the_archive(now, {A}) == {A}
+    uncut = kept[0]
+    CentreRun.objects.filter(source=uncut.source, starts_at=uncut.starts_at).delete()
+    counted = point_history.point_coverage
+
+    def damaged_meanwhile(*asked: Any, **options: Any) -> Any:
+        WeatherNextBox.objects.filter(starts_at=uncut.starts_at).delete()
+        return counted(*asked, **options)
+
+    monkeypatch.setattr(point_history, "point_coverage", damaged_meanwhile)
+    assert point_history.points_with_the_archive(now, {A}) == set()
 
 
 def test_a_damaged_box_is_downloaded_again_and_buys_nothing(
@@ -815,6 +850,16 @@ def test_archive_keeps_a_run_finished_late_on_its_own_day(
         Source.WEATHERNEXT, Site(*A, 0), DAY, DAY + timedelta(days=1), known_at=NOW
     )
     assert not history.runs
+
+
+def test_clouds_are_read_of_no_day_that_is_only_learnt_from(
+    monkeypatch: pytest.MonkeyPatch, settings: LazySettings
+) -> None:
+    monkeypatch.setattr(point_history, "HISTORY_DAYS", 365)
+    settings.PYRACAST_WEATHERNEXT_PAST = "all"
+    now = datetime(2026, 12, 8, 12, tzinfo=UTC)
+    work = [run for run, _ in point_history.past_work(now, {A}, {})]
+    assert min(run.day for run in work if run.source == Source.CLOUD_LAYERS) == date(2026, 1, 1)
 
 
 def test_archive_does_not_ask_for_weather_next_before_the_first_day(store: Store) -> None:

@@ -17,7 +17,11 @@ from pyracast.hosted_weather.models import (
 )
 from pyracast.hosted_weather.points import coordinate_decimal
 from pyracast.method_forecasts import inputs as forecast_inputs
-from pyracast.method_forecasts import operator, weather_history_reconcile
+from pyracast.method_forecasts import (
+    operator,
+    weather_history_eligibility,
+    weather_history_reconcile,
+)
 from pyracast.method_forecasts.assemble import ZERO_HISTORY_THRESHOLDS
 from pyracast.method_forecasts.assemble import (
     history_refusal as assemble_history_refusal,
@@ -204,7 +208,7 @@ def test_reconcile_method_facts_defensive_rechecks_and_errors(
         assert _record_candidate_facts(candidate, now) is None
 
     with monkeypatch.context() as patch:
-        patch.setattr(operator, "history_capacity", lambda *_: None)
+        patch.setattr(weather_history_eligibility, "history_capacity", lambda *_: None)
         assert _record_candidate_facts(candidate, now) is None
 
     with monkeypatch.context() as patch:

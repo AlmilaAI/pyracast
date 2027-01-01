@@ -31,10 +31,9 @@ the 00 UTC runs and earlier dawn runs.
 5. **WeatherNext's archive** goes first, into `WeatherNextBox`, but never between 08:20 and 15:30
    Istanbul time, nor while a past day is due or calculated or a live run is on its way; ECMWF's
    runs use that time. Nothing reads it until `PYRACAST_WEATHERNEXT_PAST` is `read` and its first
-   part whole. Then live forecasts learn from it, and a plant that has it all gets its
-   earlier estimates of days until 28 August 2026 anew. The rest opens with `all`, once both parts
-   are whole, and renews no estimate. A later plant is cut from the live 00 UTC boxes too
-   (`past_runs`).
+   part whole; then forecasts learn from it. The rest opens with `all`, once both parts are whole,
+   and a plant that has it all gets its [past days](retrospective-values.md) anew. A later plant
+   is cut from the live 00 UTC boxes too (`past_runs`).
 
 ## Must hold
 

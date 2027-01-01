@@ -20,11 +20,13 @@ from pyracast.forecast_method.weather_selection import RunSummary, hours_on
 from pyracast.metering.models import EpiasSnapshot, MeterWithdrawal
 from pyracast.plants.measurements import PairedReadings
 from pyracast.plants.models import PlantCapacity, ProductionObservation
+from pyracast.regions.models import Region
 from pyracast.shared_correction.pass_base import PassBase
 from pyracast.update_clock import morning_reference
 from pyracast.weather_centres.runs import Source
 
 from . import assemble
+from .archived_weather import archive_is_cut
 from .assemble import (
     SelectedHistoryRun,
     SharedWeather,
@@ -209,6 +211,7 @@ class PassWork(SharedWork):
         self._history: dict[tuple[Member, date], _HistoryRun] = {}
         self._meter_json: dict[datetime, tuple[tuple[float, float], str]] = {}
         self._centre_runs: dict[Source, HistoryRuns] = {}
+        self._archive_cut: dict[datetime, bool] = {}
 
     def start(self) -> None:
         self._meter = self._catalogue = None
@@ -221,6 +224,12 @@ class PassWork(SharedWork):
             prefetch_related_objects([held], "rows__arrays", "rows__stations")
             self._capacity = held
         return self._capacity
+
+    def archive_is_cut(self, region: Region, as_of: datetime) -> bool:
+        """What was cut by then no later day of the pass changes."""
+        if as_of not in self._archive_cut:
+            self._archive_cut[as_of] = archive_is_cut(region, as_of)
+        return self._archive_cut[as_of]
 
     def next_day(self) -> None:
         self.follow_meter(_meter_state(self._plant_id))

@@ -24,7 +24,7 @@ from pyracast.metering.models import (
 )
 from pyracast.metering.subscriptions import DeliveryWindow, batched_expected_meter_delivery_days
 from pyracast.openmeteo.series import Point
-from pyracast.plants.capacity import Row, check_rows, plant_capacity
+from pyracast.plants.capacity import Row, check_rows, local_day, plant_capacity
 from pyracast.plants.layout import forecast_rows, method_serves_plant, method_serves_rows
 from pyracast.plants.measurements import select_plant_meter
 from pyracast.plants.models import (
@@ -32,14 +32,16 @@ from pyracast.plants.models import (
     Plant,
     PlantCapacity,
     PlantConfiguration,
+    PlantMethodFacts,
     PlantSubmission,
 )
 from pyracast.plants.observations import manual_observation_scope, observation_heads
-from pyracast.plants.past_start import back_to_learning
+from pyracast.plants.past_start import back_to_learning, learning_start
 from pyracast.regions.models import Region
+from pyracast.regions.review import update_start
 from pyracast.update_clock import qualified_zone
 
-from .inputs import latest_site_facts
+from .inputs import facts_that_begin_too_late, latest_site_facts
 
 DAY = timedelta(days=1)
 ANNUAL_WINDOW = 365 * DAY
@@ -113,6 +115,35 @@ def history_capacity(
 def initial_history_start(plant: Plant, now: datetime, zone: ZoneInfo) -> date:
     approved = max(plant.region.approved_at or now, plant.created_at)
     return back_to_learning(approved.astimezone(zone).date() - ANNUAL_WINDOW)
+
+
+def first_learnt_day(plant: Plant, today: date) -> date | None:
+    region = plant.region
+    start = update_start(region)
+    record = plant.current_configuration
+    if (
+        start is None
+        or record is None
+        or record.region_revision != region.revision
+        or record.timezone != region.timezone
+    ):
+        return None
+    capacity = history_capacity(plant, today, record)
+    if capacity is None:
+        return None
+    _, rows = capacity
+    approved = local_day(max(start, plant.created_at), region.timezone)
+    return max(
+        back_to_learning(approved - ANNUAL_WINDOW), record.production_start, rows[0].first_day
+    )
+
+
+def earlier_start(plant: Plant, facts: PlantMethodFacts, today: date) -> date | None:
+    """From when the plant can learn, where its facts begin later than they have to."""
+    if not facts_that_begin_too_late(learning_start()).filter(pk=facts.pk).exists():
+        return None
+    first = first_learnt_day(plant, today)
+    return first if first is not None and first < facts.history_from else None
 
 
 def history_site(

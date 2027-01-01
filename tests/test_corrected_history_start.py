@@ -11,18 +11,28 @@ from django.db import connections
 from django.utils import timezone
 
 from pyracast.accounts.authorization import Member
+from pyracast.hosted_weather.models import WeatherPointSpend
 from pyracast.local_time import local_day_bounds
 from pyracast.method_forecasts import operator
 from pyracast.method_forecasts.capacity_save import save_capacity
+from pyracast.method_forecasts.models import RetrospectiveUnit
 from pyracast.method_forecasts.operator import proposed_facts, store_facts
 from pyracast.method_forecasts.readiness import plant_forecast_reasons
+from pyracast.method_forecasts.retrospective import day_ahead_slot
+from pyracast.method_forecasts.retrospective_reconcile import reconcile_retrospective
 from pyracast.openmeteo.access import Mode
 from pyracast.plants.capacity import Correct, capacity_rows, history_start
 from pyracast.plants.models import Plant, PlantMethodFacts, ProductionObservation
 from pyracast.plants.operations import revise_plant
 from pyracast.plants.parameters import PlantParameters
+from pyracast.plants.present_version import PRESENT_VERSION
+from tests.support.centre_weather import keep_point_history_gaps
+from tests.support.kept_archive import boxes_arrive, cut_for, five_days_kept
 from tests.support.method_facts import CELL_A, make_site, seed_run
 from tests.support.method_issues import capacity_of
+from tests.support.past_days import QUALIFYING
+from tests.support.retrospective import held_issue
+from tests.support.weather_loads import weather_feed
 
 pytestmark = pytest.mark.django_db(transaction=True)
 DAY = timedelta(days=1)
@@ -158,6 +168,52 @@ def test_a_corrected_start_opens_no_day_before_the_year_that_is_learnt_from(
     correct(member, plant)
     assert operator.reconcile_method_facts(now) == []
     assert starts(plant) == [first_learnt]
+
+
+def test_a_corrected_start_does_not_wait_for_the_archive(
+    monkeypatch: pytest.MonkeyPatch, settings: LazySettings
+) -> None:
+    settings.PYRACAST_WEATHERNEXT_PAST = "all"
+    now = datetime(2026, 12, 8, 10, tzinfo=UTC)
+    monkeypatch.setattr(timezone, "now", lambda: now)
+    seed_run(*CELL_A, fetched_at=now)
+    member, *_, plant = make_site(first_day=TYPED, approved_at=now)
+    operator.reconcile_method_facts(now)
+    now += HOUR
+    correct(member, plant)
+    operator.reconcile_method_facts(now)
+    assert starts(plant) == [TYPED, date(2025, 11, 1)]
+
+
+def test_a_past_that_can_begin_no_earlier_is_renewed_for_the_closing(
+    monkeypatch: pytest.MonkeyPatch, settings: LazySettings
+) -> None:
+    now = datetime(2026, 12, 8, 10, tzinfo=UTC)
+    earliest = date(2025, 11, 1)
+    monkeypatch.setattr(timezone, "now", lambda: now)
+    seed_run(*CELL_A, fetched_at=now)
+    kept = five_days_kept(monkeypatch, settings, now.date() - DAY, now)
+    member, *_, plant = make_site(first_day=earliest, approved_at=now)
+    weather_feed(plant)
+    operator.reconcile_method_facts(now)
+    correct(member, plant)
+    plant.refresh_from_db()
+    facts = PlantMethodFacts.objects.get(plant=plant)
+    for day in QUALIFYING:
+        slot = day_ahead_slot(day).slot_at
+        held_issue(facts, day=day, slot=slot, issued_at=now, version=PRESENT_VERSION)
+    keep_point_history_gaps(*CELL_A, now)
+    boxes_arrive(now, *kept)
+    cut_for(plant, now, *kept)
+
+    now += HOUR
+    operator.reconcile_method_facts(now)
+    assert starts(plant) == [earliest]
+    WeatherPointSpend.objects.update(extension_complete_at=now, extension_next_work_at=None)
+    for _ in range(2):
+        reconcile_retrospective(now)
+    waiting = RetrospectiveUnit.objects.filter(status="pending", replaces_issue_id__isnull=False)
+    assert set(waiting.values_list("target_date", flat=True)) >= set(QUALIFYING)
 
 
 def test_a_start_that_a_person_set_stays(monkeypatch: pytest.MonkeyPatch) -> None:

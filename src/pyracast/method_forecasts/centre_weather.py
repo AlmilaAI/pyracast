@@ -20,6 +20,7 @@ from pyracast.weather_centres.reads import (
     Place,
     RowVersions,
     RunValues,
+    arrived_at,
     place_in_run,
     refresh_point_target,
     row_versions,
@@ -65,9 +66,14 @@ class RecordedRuns:
 
 
 def _publication(run: CentreRun) -> dict[str, object]:
-    """An archived run counts from the time that a live one takes and says when it was written."""
-    assumed = {"written_at": run.layout["written_at"]} if "written_at" in run.layout else {}
-    return {"published_at": cast(datetime, run.published_at).isoformat()} | assumed
+    """A run of the past can count from the time that a live one takes, and then says its own."""
+    arrival = arrived_at(run)
+    written_at = run.layout.get("written_at")
+    if written_at is None and arrival != run.published_at:
+        written_at = cast(datetime, run.published_at).isoformat()
+    return {"published_at": arrival.isoformat()} | (
+        {"written_at": written_at} if written_at else {}
+    )
 
 
 def pins_of(

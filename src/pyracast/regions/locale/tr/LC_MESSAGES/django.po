@@ -8868,8 +8868,8 @@ msgstr "Hava durumu kaynağı sustu"
 msgid "Weather sources"
 msgstr "Hava durumu kaynakları"
 
-msgid "WeatherNext runs until 28 August 2026"
-msgstr "28 Ağustos 2026'ya kadarki WeatherNext çıktıları"
+msgid "WeatherNext runs of 2026"
+msgstr "2026'nın WeatherNext çıktıları"
 
 msgctxt "deletion"
 msgid "What"
