@@ -243,11 +243,29 @@ def test_the_background_container_has_threads_for_live_and_past_weather_at_once(
     assert worker + others + lanes + past + live <= service["pids_limit"]
 
 
-def test_the_containers_fit_a_host_of_eight_gibibytes() -> None:
-    limits = [service["mem_limit"] for service in compose_services().values()]
+def test_the_background_container_has_memory_for_its_program_and_all_its_readers() -> None:
+    service = compose_services()["background"]
+    (tmpfs,) = service["tmpfs"]
+    temporary = int(tmpfs.rpartition("size=")[2].removesuffix("m"))
+    # MiB, the most that the kernel found when 1024 were too few: 1021 for the program, before its
+    # threads shared two arenas, and 215 for a reader.
+    program, reader = 1021, 215
+    # A reader of past weather takes about 100; each point has one and live weather another.
+    past = background_admission.WEATHER_POINTS * 100
 
-    # Such a host has 7934 MiB; the system, Docker and one-off commands took up to 1300 of them.
-    assert sum(int(limit.removesuffix("m")) for limit in limits) <= 7934 - 1300
+    assert service["environment"]["MALLOC_ARENA_MAX"] == "2"
+    assert program + past + reader + temporary <= int(service["mem_limit"].removesuffix("m"))
+
+
+def test_the_containers_fit_the_host_that_terraform_sets_up() -> None:
+    limits = [service["mem_limit"] for service in compose_services().values()]
+    machine = terraform_block(TERRAFORM / "variables.tf", 'variable "machine_type"')
+    # MiB that the system of each host sees.
+    memory = {"e2-standard-2": 7934, "e2-standard-4": 15985}
+    (host,) = (size for name, size in memory.items() if f'"{name}"' in machine)
+
+    # The system, Docker and one-off commands took up to 1300 of them.
+    assert sum(int(limit.removesuffix("m")) for limit in limits) <= host - 1300
 
 
 def test_the_worker_command_takes_a_liveness_directory(tmp_path: Path) -> None:
