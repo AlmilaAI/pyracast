@@ -107,16 +107,68 @@ test("months with fewer plants are named and the last plant leaves no silver pan
     );
 });
 
+test("a month the file lacks is neither named nor counted", () => {
+    const file = fixture();
+    const sums = { ...file.months[0]!.yekdem };
+    const month = (name: string, days: number) => ({
+        month: name,
+        first_day: `${name}-01`,
+        last_day: `${name}-${days}`,
+        yekdem: { ...sums, plants: 4 },
+        other: { ...sums, plants: 5 },
+    });
+    const all = [
+        month("2099-03", 31),
+        month("2099-04", 30),
+        month("2099-05", 31),
+        month("2099-06", 30),
+    ];
+    file.total.first_day = "2099-03-01";
+    file.months = all;
+    expect(accuracyClaims(file, "tr").coverage).toEqual([
+        "Mart–Haziran 9 santral",
+    ]);
+    expect(accuracyClaims(file, "en").days).toBe("122-day comparison");
+    file.months = all.filter((entry) => entry.month !== "2099-05");
+    expect(accuracyClaims(file, "tr").coverage).toEqual([
+        "Mart–Nisan 9 santral",
+        "Haziran 9 santral",
+    ]);
+    expect(accuracyClaims(file, "en").coverage).toEqual([
+        "March–April 9 plants",
+        "June 9 plants",
+    ]);
+    expect(accuracyClaims(file, "en").days).toBe("91-day comparison");
+    expect(accuracyClaims(file, "tr").days).toBe("91 günlük karşılaştırma");
+});
+
 if (existsSync(published))
-    test("the published file keeps every claim of the page", () => {
+    test("the sentences about the published file follow its figures", () => {
         const file = readFile(published);
         const claims = accuracyClaims(file, "tr");
         const { yekdem, other } = file.total;
-        expect(claims.plants).toBe(yekdem.plants + other.plants);
-        expect(claims.closer).toBe(yekdem.model_closer + other.model_closer);
-        expect(claims.lower).not.toBeNull();
-        expect(claims.everyMonth).not.toBeNull();
-        expect(claims.heading).toContain("GWh daha az hata");
+        const both = (key: keyof typeof yekdem) => yekdem[key] + other[key];
+        expect(claims.plants).toBe(both("plants"));
+        expect(claims.closer).toBe(both("model_closer"));
+        const lower = Math.round(
+            100 * (1 - both("model_error_shares") / both("plan_error_shares")),
+        );
+        expect(claims.lower).toBe(lower > 0 ? `%${lower} daha az` : null);
+        const gwh = Math.round(
+            (both("plan_error_wh") - both("model_error_wh")) / 1e9,
+        );
+        expect(plain(claims.heading)).toBe(
+            gwh > 0
+                ? `İlk KGÜP’e göre ${new Intl.NumberFormat("tr").format(gwh)} GWh daha az hata`
+                : "Gündüz saatlerinde ortalama hata",
+        );
+        const everyMonth = file.months.every(
+            (month) =>
+                month.yekdem.model_error_shares +
+                    month.other.model_error_shares <
+                month.yekdem.plan_error_shares + month.other.plan_error_shares,
+        );
+        expect(claims.everyMonth !== null).toBe(everyMonth);
     });
 
 test("the shortfall example is settled by the rules of its day", () => {

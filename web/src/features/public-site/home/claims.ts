@@ -14,7 +14,11 @@ const monthName = (language: Language, { firstDay }: AccuracyMonth) =>
         timeZone: "UTC",
     }).format(utc(firstDay));
 
-/** Neighbouring months with the same number of plants, where it is not the total. */
+const dayMs = 86_400_000;
+const follows = (earlier: AccuracyMonth, later: AccuracyMonth) =>
+    utc(later.firstDay).getTime() - utc(earlier.lastDay).getTime() === dayMs;
+
+/** Months in a row with the same number of plants, where it is not the total. */
 function coverage(
     language: Language,
     months: readonly AccuracyMonth[],
@@ -23,7 +27,8 @@ function coverage(
     const spans: { first: AccuracyMonth; last: AccuracyMonth }[] = [];
     for (const month of months) {
         const span = spans.at(-1);
-        if (span?.last.plants === month.plants) span.last = month;
+        if (span?.last.plants === month.plants && follows(span.last, month))
+            span.last = month;
         else spans.push({ first: month, last: month });
     }
     return spans
@@ -63,10 +68,14 @@ export function accuracyClaims(file: AccuracyFile, language: Language) {
             1e9,
     );
     const avoided = whole(avoidedGwh, language);
-    const days =
-        (utc(accuracy.lastDay).getTime() - utc(accuracy.firstDay).getTime()) /
-            86_400_000 +
-        1;
+    // Counted month by month: the file may lack one between its first and its last day.
+    const days = months.reduce(
+        (sum, { firstDay, lastDay }) =>
+            sum +
+            (utc(lastDay).getTime() - utc(firstDay).getTime()) / dayMs +
+            1,
+        0,
+    );
     const closerPart = inPartOf(closer).replaceAll("'", "’");
     return {
         firstDay: accuracy.firstDay,
