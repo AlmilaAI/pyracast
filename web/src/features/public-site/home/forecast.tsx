@@ -1,3 +1,4 @@
+import { Fragment } from "react";
 import type { Language } from "@/i18n/language";
 import { publicPath } from "@/lib/public-metadata";
 import { homeCopy } from "../home-copy";
@@ -57,10 +58,10 @@ export function Forecast({
                     >
                         {weather}:{" "}
                         {suppliers.map((name, index) => (
-                            <span key={name}>
-                                {name}
-                                {index < suppliers.length - 1 && ", "}
-                            </span>
+                            <Fragment key={name}>
+                                {index > 0 && ", "}
+                                <span>{name}</span>
+                            </Fragment>
                         ))}
                     </a>
                 </div>

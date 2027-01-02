@@ -135,7 +135,7 @@ export function ForecastTable({
                     aria-pressed={outage}
                     onClick={() => setOutage(!outage)}
                 >
-                    {copy.outage} {outageSpan}
+                    {`${copy.outage} ${outageSpan}`}
                 </button>
                 <label className={styles.allHours}>
                     <input type="checkbox" /> {copy.allHours}

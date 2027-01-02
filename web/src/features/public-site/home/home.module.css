@@ -748,7 +748,7 @@
     font-weight: 550;
 }
 .weather span {
-    display: inline-block;
+    white-space: nowrap;
 }
 .work h3 span,
 .prices h3 span {
