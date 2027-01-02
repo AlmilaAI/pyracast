@@ -569,7 +569,7 @@ def test_runtime_table_privilege_check_uses_each_tables_schema(role: str, readab
     assert (missing == []) is readable
 
 
-def test_reset_purges_every_queue_recreates_the_database_and_checks_both_roles(
+def test_reset_purges_every_queue_recreates_the_database_and_checks_all_roles(
     host: Host,
     commands: FakeCommands,
     uploads: dict[str, bytes],
@@ -593,8 +593,9 @@ def test_reset_purges_every_queue_recreates_the_database_and_checks_both_roles(
     applied = commands.calls[commands.index("--single-transaction")]
     assert applied[applied.index("-d") + 1] == "pyracast"
     assert reset_database.ROLE_CHECK_SQL in commands.inputs
-    connect = commands.calls[commands.index("run --rm --no-deps api")]
-    assert connect[-1] == reset_database.CONNECT_CHECK
+    for service in ("api", "links"):
+        connect = commands.calls[commands.index(f"run --rm --no-deps {service}")]
+        assert connect[-1] == reset_database.CONNECT_CHECK
     assert commands.live == {}
     assert host.marker.exists()
     output = capsys.readouterr().out

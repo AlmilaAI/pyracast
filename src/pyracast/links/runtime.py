@@ -35,6 +35,34 @@ ACTOR = "collect_plant_links"
 BLOCK = {"login_refused", "unknown_account", "blocked", "expired_account", "owner_disabled"}
 
 
+# The collector cannot change the workspace, portal address, login name or setup choices.
+COLLECTION_FIELDS = (
+    "phase",
+    "revision",
+    "next_attempt",
+    "accepted_at",
+    "failure",
+    "lost_at",
+    "discovery",
+    "discard_at",
+    "page",
+    "secret",
+    "candidate",
+    "session",
+    "expires_at",
+    "renewing",
+    "pace",
+    "status",
+    "refusal",
+    "attempts",
+    "lease_token",
+    "lease_expires_at",
+    "due_at",
+    "dispatched_at",
+    "last_success",
+)
+
+
 def _grants(pk: int) -> QuerySet[SourceGrant]:
     return active_grants().filter(account_id=pk, refusal__in=("", "pending"))
 
@@ -85,11 +113,11 @@ def _claim(pk: int) -> UUID | None:
             account.failure = account.refusal = "login_uncertain"
             account.next_attempt = account.due_at = now + timedelta(minutes=30)
             account.dispatched_at = None
-        account.save()
+        account.save(update_fields=COLLECTION_FIELDS)
         return None
     token = lease.take(account, State.RUNNING, now, ACTORS[ACTOR].lease)
     account.dispatched_at = None
-    account.save()
+    account.save(update_fields=COLLECTION_FIELDS)
     return token
 
 
@@ -309,7 +337,7 @@ def _login(account: SourceAccount, token: UUID, task: Task, adapter: Reader) -> 
             account.refusal = ""
             if account.candidate:
                 _login_failed(account, "grant_changed", timezone.now())
-            account.save()
+            account.save(update_fields=COLLECTION_FIELDS)
             return False
         if account.candidate:
             account.secret = account.candidate
@@ -337,7 +365,7 @@ def _login(account: SourceAccount, token: UUID, task: Task, adapter: Reader) -> 
         account.expires_at = timezone.now() + timedelta(seconds=result.ttl)
         account.refusal = ""
         account.pace["login"] = {"recent": account.pace["login"]["recent"]}
-        account.save()
+        account.save(update_fields=COLLECTION_FIELDS)
         return True
 
 
@@ -351,7 +379,7 @@ def _commit(pk: int, token: UUID, task: Task, answer: Answer, adapter: Reader) -
     record_poll(task, arrived)
     account.renewing = False
     _pace(account, task, "", arrived)
-    account.save()
+    account.save(update_fields=COLLECTION_FIELDS)
     _owner(pk, token)
 
 
@@ -359,7 +387,22 @@ def _commit(pk: int, token: UUID, task: Task, answer: Answer, adapter: Reader) -
 def _turn(pk: int, token: UUID, client: httpx.Client, deadline: datetime) -> bool:
     account = SourceAccount.objects.get(pk=pk)
     now = timezone.now()
-    grants = list(_grants(pk).select_related("plant__region").order_by("pk"))
+    grants = list(
+        _grants(pk)
+        .select_related("plant__region")
+        .only(
+            "external_id",
+            "progress",
+            "denied_at",
+            "last_data_at",
+            "last_poll_at",
+            "missed_since",
+            "plant__region__timezone",
+            "plant__region__latitude",
+            "plant__region__longitude",
+        )
+        .order_by("pk")
+    )
     listing = account.phase == "checking"
     if not listing and not grants:
         return False
@@ -420,7 +463,7 @@ def _turn(pk: int, token: UUID, client: httpx.Client, deadline: datetime) -> boo
                     active = SourceGrant.objects.filter(account=current, revoked_at=None)
                     active.filter(external_id__in=found, missing=True).update(missing=False)
                     active.exclude(external_id__in=found).filter(missing=False).update(missing=True)
-                current.save()
+                current.save(update_fields=COLLECTION_FIELDS)
         else:
             _commit(pk, token, task, _read(adapter, task), adapter)
     except RefusalError as error:
@@ -428,7 +471,7 @@ def _turn(pk: int, token: UUID, client: httpx.Client, deadline: datetime) -> boo
             account = _owner(pk, token)
             _scope(account, task, lock=True)
             _failure(account, task, error.reason, timezone.now())
-            account.save()
+            account.save(update_fields=COLLECTION_FIELDS)
             return (
                 (not listing or account.phase == "active" or error.reason == "expired")
                 and account.status == State.RUNNING
@@ -468,4 +511,4 @@ def collect(pk: int, *, transport: httpx.BaseTransport | None = None) -> None:
             )
             if account.phase in {"guide", "choose"} and not _grants(pk).exists():
                 account.due_at = None
-            account.save()
+            account.save(update_fields=COLLECTION_FIELDS)

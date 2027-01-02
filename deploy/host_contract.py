@@ -156,6 +156,7 @@ def load(path: Path) -> HostConfig:
 IMAGE_KEYS = ("BACKEND_IMAGE", "WEB_IMAGE", "GATEWAY_IMAGE", "POSTGRES_IMAGE", "RABBITMQ_IMAGE")
 SECRET_FILES = {
     "RUNTIME_ENV_FILE": "runtime.env",
+    "LINKS_ENV_FILE": "links.env",
     "BROKER_ENV_FILE": "broker.env",
     "DATABASE_ENV_FILE": "database.env",
     "MIGRATION_ENV_FILE": "migration.env",
@@ -179,6 +180,7 @@ COMPOSE_DEFAULTS = (
 )
 
 RUNTIME_ROLE = "pyracast_app"
+LINKS_ROLE = "pyracast_links"
 OWNER_ROLE = "pyracast_owner"
 BROKER_USER = "pyracast"
 APPLICATION_PREFIXES = ("PYRACAST_", "PG", "EPIAS_")

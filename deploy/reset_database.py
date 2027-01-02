@@ -854,10 +854,13 @@ def require_roles(host: Host) -> None:
         "postgres",
         "-At",
         "-c",
-        "SELECT count(*) FROM pg_roles WHERE rolname IN ('pyracast_owner', 'pyracast_app')",
+        "SELECT count(*) FROM pg_roles WHERE rolname IN "
+        "('pyracast_owner', 'pyracast_app', 'pyracast_links')",
     )
-    if present.strip() != "2":
-        raise RefusedError("The roles pyracast_owner and pyracast_app do not both exist.")
+    if present.strip() != "3":
+        raise RefusedError(
+            "The roles pyracast_owner, pyracast_app and pyracast_links must all exist."
+        )
 
 
 def dump_database(host: Host) -> tuple[str, Path]:
@@ -1098,13 +1101,14 @@ def provision(host: Host) -> None:
 def check_roles(host: Host) -> None:
     step("Checking the owner and runtime roles")
     psql(host, "pyracast", script=ROLE_CHECK_SQL)
-    subprocess.run(
-        [*compose(host), "run", "--rm", "--no-deps", "api", "python", "-c", CONNECT_CHECK],
-        check=True,
-        capture_output=True,
-        text=True,
-        timeout=300,
-    )
+    for service in ("api", "links"):
+        subprocess.run(
+            [*compose(host), "run", "--rm", "--no-deps", service, "python", "-c", CONNECT_CHECK],
+            check=True,
+            capture_output=True,
+            text=True,
+            timeout=300,
+        )
 
 
 def publish_market_rules(host: Host) -> None:
@@ -1403,7 +1407,7 @@ def reset(host: Host, name: str) -> None:
         save_session(host, dataclasses.replace(session, replaced=True))
         recreate_database(host)
         check_roles(host)
-    print("\nDatabase pyracast is empty, provisioned and reachable by both roles.")
+    print("\nDatabase pyracast is empty, provisioned and reachable by both runtime roles.")
     print(f"The marker {host.marker} stays: the site is down until the next release.")
     print("Next: redeploy main. In GitHub, Actions, run CI on main, which rebuilds its images.")
     print("The marker holds back its automatic Release; once that ends, run Release on main.")
