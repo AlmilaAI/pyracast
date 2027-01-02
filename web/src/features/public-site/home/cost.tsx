@@ -7,7 +7,11 @@ import { marketSample } from "../instruments/market-days";
 import { clockHour } from "./example-day";
 import styles from "./home.module.css";
 import { Bar, Icon } from "./icon";
-import { shortfallHeading, type ShortfallDay } from "./shortfall-cost";
+import {
+    shortfallEquation,
+    shortfallHeading,
+    type ShortfallDay,
+} from "./shortfall-cost";
 
 export function Cost({
     language,
@@ -30,7 +34,6 @@ export function Cost({
             style: "percent",
             maximumFractionDigits: 2,
         }).format(value);
-    const { settled } = dearest;
     const [when, ...amounts] = shortfallHeading(example, language);
     const { firstHour, lastHour } = marketSample.period;
     const span = `${clockHour(firstHour)}–${clockHour(lastHour + 1)}`;
@@ -72,12 +75,7 @@ export function Cost({
                             </div>
                             <div>
                                 <dt>{copy.imbalance}</dt>
-                                <dd>
-                                    {price.format(settled.basePrice)} ×{" "}
-                                    {cents.format(1 + dearest.k)} −{" "}
-                                    {price.format(dearest.dayAheadPrice)} ={" "}
-                                    {money(dearest.cost)}
-                                </dd>
+                                <dd>{shortfallEquation(example, language)}</dd>
                             </div>
                             <div>
                                 <dt>

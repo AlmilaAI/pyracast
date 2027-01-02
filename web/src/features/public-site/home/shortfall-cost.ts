@@ -37,20 +37,23 @@ function costed(rules: MarketRuleBook, day: string, price: MarketHour) {
 
 /**
  * What one missing MWh cost in each hour of the sample's dearest day, under the rules of that
- * day. Null without those rules.
+ * day. Days with an hour that cannot be settled do not count. Null without a day.
  */
 export function shortfallDay(rules: MarketRuleBook) {
-    const days = marketSample.dates.map((day) => ({
-        day,
-        hours: marketHours(day).flatMap(
+    const { firstHour, lastHour } = marketSample.period;
+    const days = marketSample.dates.flatMap((day) => {
+        const hours = marketHours(day).flatMap(
             (price) => costed(rules, day, price) ?? [],
-        ),
-    }));
+        );
+        return hours.length === lastHour - firstHour + 1
+            ? [{ day, hours }]
+            : [];
+    });
     const dearestOf = ({ hours }: (typeof days)[number]) =>
         hours.toSorted((a, b) => b.cost - a.cost)[0];
-    const chosen = days
-        .filter(({ hours }) => hours.length > 0)
-        .toSorted((a, b) => dearestOf(b)!.cost - dearestOf(a)!.cost)[0];
+    const chosen = days.toSorted(
+        (a, b) => dearestOf(b)!.cost - dearestOf(a)!.cost,
+    )[0];
     if (!chosen) return null;
     const { day, hours } = chosen;
     const dearest = dearestOf(chosen)!;
@@ -70,6 +73,20 @@ export function shortfallDay(rules: MarketRuleBook) {
     };
 }
 export type ShortfallDay = NonNullable<ReturnType<typeof shortfallDay>>;
+
+/** How the dearest hour's cost comes about, with every digit that counts. */
+export function shortfallEquation(
+    { dearest }: ShortfallDay,
+    language: Language,
+) {
+    const exact = new Intl.NumberFormat(language, { maximumFractionDigits: 8 });
+    const money = new Intl.NumberFormat(language, {
+        minimumFractionDigits: 2,
+        maximumFractionDigits: 2,
+    });
+    const { settled, k, dayAheadPrice, cost } = dearest;
+    return `${exact.format(settled.basePrice)} × ${exact.format(1 + k)} − ${exact.format(dayAheadPrice)} = ${money.format(cost)} TL`;
+}
 
 const turkish = (ending: string) => ending.replaceAll("'", "’");
 

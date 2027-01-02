@@ -3,6 +3,7 @@ import { expect, test } from "@playwright/test";
 import { accuracyClaims } from "../src/features/public-site/home/claims";
 import {
     shortfallDay,
+    shortfallEquation,
     shortfallHeading,
 } from "../src/features/public-site/home/shortfall-cost";
 import { homeCopy } from "../src/features/public-site/home-copy";
@@ -11,6 +12,7 @@ import marketDays from "../src/features/public-site/instruments/market-days.json
 import { readBundle } from "../src/lib/content/store";
 import { plantDay } from "../src/lib/format/time";
 import type { AccuracyFile } from "../src/lib/kgup-accuracy-file";
+import type { MarketRule } from "../src/lib/market-rules";
 
 const readFile = (name: string) =>
     JSON.parse(readFileSync(name, "utf8")) as AccuracyFile;
@@ -149,6 +151,60 @@ test("the shortfall example is settled by the rules of its day", () => {
     expect(example.charges.planned).toBeCloseTo(0.68 * 0.05 * 3600, 2);
     expect(example.charges.revised).toBe(0);
     expect(shortfallDay({})).toBeNull();
+});
+
+test("a day with an hour that has no price rule is no example", () => {
+    const { rules } = readBundle().ruleData;
+    const without = (direction: string) =>
+        shortfallDay({
+            ...rules,
+            [`imbalance.k.${direction}`]: [
+                {
+                    ...rules[`imbalance.k.${direction}`]![0],
+                    validFrom: "2999-01-01",
+                },
+            ],
+        });
+    const directions = { deficit: 1, balanced: 0, surplus: -1 };
+    for (const [direction, sign] of Object.entries(directions)) {
+        const example = without(direction);
+        if (!example) continue;
+        const prices = marketDays.days[example.day as "2026-11-23"];
+        expect(example.hours).toHaveLength(prices.length);
+        expect(
+            prices.map(([, , system]) => system),
+            direction,
+        ).not.toContain(sign);
+    }
+    expect(without("deficit")?.day).not.toBe("2026-11-23");
+});
+
+test("the printed equation of the cost is true at any rate", () => {
+    const { rules } = readBundle().ruleData;
+    for (const rate of [0.06, 0.065, 0.0625, 0.1]) {
+        const at = (direction: string) =>
+            rules[`imbalance.k.${direction}`]!.map((rule) => ({
+                ...rule,
+                value: rate,
+            })) as [MarketRule];
+        const example = shortfallDay({
+            ...rules,
+            "imbalance.k.deficit": at("deficit"),
+            "imbalance.k.surplus": at("surplus"),
+            "imbalance.k.balanced": at("balanced"),
+        })!;
+        const printed = shortfallEquation(example, "en");
+        const [base, factor, sale, cost] = printed
+            .replaceAll(",", "")
+            .match(/[\d.]+/g)!
+            .map(Number);
+        expect(printed).toMatch(/^[\d,.]+ × [\d.]+ − [\d,.]+ = [\d,.]+ TL$/);
+        expect(factor, printed).toBe(1 + rate);
+        expect(base! * factor! - sale!, printed).toBeCloseTo(cost!, 2);
+        expect(shortfallEquation(example, "tr")).toContain(
+            ` × ${String(1 + rate).replace(".", ",")} − `,
+        );
+    }
 });
 
 test("the deadlines in the texts are those of the market rules", () => {
