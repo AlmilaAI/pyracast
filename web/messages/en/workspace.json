@@ -107,6 +107,8 @@
         "replacing": "This will cancel the previous link.",
         "inverterList": "Inverter list",
         "beyondOutage": "Beyond the recorded outage ·",
+        "checkCount": "{count, plural, one {Check # inverter} other {Check # inverters}}",
+        "checkUnits": "Check which inverters the recorded outage covers.",
         "idleCount": "{count, plural, one {# inverter not producing} other {# inverters not producing}} · 0 kW",
         "missingCount": "{count, plural, one {No data from # inverter} other {No data from # inverters}}",
         "prolonged": "If the outage will last, report it to update the forecast.",

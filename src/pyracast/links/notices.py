@@ -147,7 +147,7 @@ def compose_notice(mail: OutboundMail, now: datetime) -> EmailMultiAlternatives 
         else:
             subject = _("FusionSolar permission removed: %(plants)s") % {"plants": number}
             text = _(
-                "The first loss of FusionSolar read access was at %(time)s. "
+                "FusionSolar read access was lost at %(time)s. "
                 "Ask your installer to restore access to these plants, then reconnect."
             )
         since = min(row[3] for row in rows).astimezone(ZONE)

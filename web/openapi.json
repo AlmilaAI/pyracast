@@ -15966,6 +15966,9 @@
                     "observed": {
                         "type": "integer"
                     },
+                    "unassigned": {
+                        "type": "integer"
+                    },
                     "power_kw": {
                         "type": "number",
                         "format": "double",
@@ -15990,7 +15993,8 @@
                     "idle_kw",
                     "observed",
                     "power_kw",
-                    "quarter"
+                    "quarter",
+                    "unassigned"
                 ]
             },
             "InvitationAcceptanceOutput": {
@@ -22950,6 +22954,9 @@
                     },
                     "excess": {
                         "type": "boolean"
+                    },
+                    "unassigned": {
+                        "type": "integer"
                     },
                     "idle": {
                         "type": "integer"

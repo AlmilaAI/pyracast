@@ -97,6 +97,7 @@ function draftInverters(
     t: ReturnType<typeof useTranslations<"Connections">>,
     format: ReturnType<typeof useFormat>,
 ): InverterReport {
+    if (data?.unassigned) return { start: "", notes: "" };
     const devices = data?.devices.filter((d) => d.idle || d.missing) ?? [];
     const since = devices[0]?.since;
     const start = since && devices.every((d) => d.since === since) ? since : "";
@@ -243,6 +244,18 @@ export function Outages({
             });
         }
     }
+    useEffect(() => {
+        if (
+            workflow?.kind === "create" &&
+            workflow.inverters &&
+            window.location.hash === "#inverters"
+        )
+            window.history.replaceState(
+                window.history.state,
+                "",
+                window.location.pathname + window.location.search,
+            );
+    }, [workflow]);
     const section = useRef<HTMLElement>(null);
     const shown = useRef(workflow);
     useEffect(() => {

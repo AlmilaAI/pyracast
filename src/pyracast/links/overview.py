@@ -1,4 +1,4 @@
-from collections import defaultdict
+from collections import Counter, defaultdict
 from datetime import datetime, timedelta
 from typing import TYPE_CHECKING, TypedDict
 
@@ -25,7 +25,8 @@ class Health(TypedDict):
     partial: Row
     units: int | None
     covered: int
-    missing_times: list[datetime | None]
+    missing_times: list[datetime]
+    missing_starts: list[datetime] | None
 
 
 type Monitored = WithAnnotations[SourceGrant, Health]
@@ -128,8 +129,8 @@ def _covered(partial: Row, now: datetime, units: int) -> int:
     for loss in losses:
         if loss.grid_limit_mw is not None and row.export_limit_mw:
             share = max(share, 1 - loss.grid_limit_mw / row.export_limit_mw)
-    # No serial mapping exists. Allow whole units up to the recorded share, once per plant.
-    return int(round(units * share, 8))
+    # Operators round MW. Round the implied unit count once per plant, halves up.
+    return int(round(units * share, 8) + 0.5)
 
 
 def monitored(grants: QuerySet[SourceGrant], now: datetime) -> list[Monitored]:
@@ -145,11 +146,13 @@ def monitored(grants: QuerySet[SourceGrant], now: datetime) -> list[Monitored]:
     coverage = capacity.values(
         item=JSONObject(rows=capacity_rows_subquery(OuterRef("pk")), losses=ArraySubquery(losses))
     )
-    devices = Device.objects.filter(grant_id=OuterRef("pk"), retired_at=None, point="inverter")
+    devices = Device.objects.filter(
+        grant_id=OuterRef("pk"), retired_at=None, point="inverter", last_data_at__isnull=False
+    )
     missing = devices.filter(
         Q(grant__repaired_at=None) | Q(polled_at__gte=F("grant__repaired_at")),
         missed_since__lte=F("polled_at") - WAIT,
-    )
+    ).order_by("missed_since", "last_data_at")
     stops = records.filter(effect=OutageEffect.PLANT_STOPPED, ends_at__lte=now)
     rows: list[Monitored] = list(
         grants.annotate(
@@ -163,8 +166,9 @@ def monitored(grants: QuerySet[SourceGrant], now: datetime) -> list[Monitored]:
                 )
             ),
             covered=Value(0),
-            missing_times=ArraySubquery(
-                missing.order_by(F("last_data_at").asc(nulls_first=True)).values("last_data_at")
+            missing_times=ArraySubquery(missing.values("last_data_at")),
+            missing_starts=Case(
+                When(Exists(partial), then=ArraySubquery(missing.values("missed_since")))
             ),
         )
     )
@@ -175,11 +179,10 @@ def monitored(grants: QuerySet[SourceGrant], now: datetime) -> list[Monitored]:
     for group in by_plant.values():
         first = group[0]
         first.covered = _covered(first.partial, now, sum(g.units or 0 for g in group))
-        left = first.covered
+        starts = sorted((at, g.pk) for g in group for at in g.missing_starts or [])
+        covered = Counter(pk for _, pk in starts[: first.covered])
         for grant in group:
-            count = min(left, len(grant.missing_times))
-            grant.missing_times = grant.missing_times[count:]
-            left -= count
+            grant.missing_times = grant.missing_times[covered[grant.pk] :]
     return rows
 
 
