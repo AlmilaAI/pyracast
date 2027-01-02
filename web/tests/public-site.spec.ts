@@ -733,6 +733,10 @@ test("the legal pages keep app names, avoid legalese and placeholders, and revea
         expect(stored, language).toContain(
             `"${chosenPlantKey}, ${chosenPlantNameKey}"`,
         );
+        expect(stored, language).toContain(`"pyracast.pendingAuth"`);
+        expect(stored, language).toContain(
+            language === "en" ? "30 minutes" : "30 dakika",
+        );
         expect(stored, language).not.toContain("sunrise");
     }
     for (const [language, expected] of [

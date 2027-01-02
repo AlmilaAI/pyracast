@@ -296,6 +296,11 @@
                             "Cleared after the step or when the tab closes"
                         ],
                         [
+                            "Unfinished sign-in, verification or password reset step",
+                            "pyracast.pendingAuth",
+                            "Until the step ends or 30 minutes"
+                        ],
+                        [
                             "Last workspace and dismissed banner",
                             "pyracast.workspace, pyracast.dismissedImport.*",
                             "Until browser data are cleared"

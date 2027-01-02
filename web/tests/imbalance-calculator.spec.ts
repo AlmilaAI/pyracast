@@ -11,6 +11,7 @@ import {
     viewOf,
 } from "../src/features/public-site/instruments/imbalance/model";
 import { noticesOf } from "../src/features/public-site/instruments/imbalance/texts";
+import { marketHours } from "../src/features/public-site/instruments/market-days";
 
 const bundleRules = readBundle().ruleData.rules;
 const guide = readBundle().articles.find(
@@ -269,7 +270,7 @@ test("a balancing group pays outside its limit and shows no total", async ({
     );
     await form(page).getByLabel("Tarih").fill("2027-01-01");
     await expect(field(page, "Gün öncesi fiyatı (PTF, TL/MWh)")).toHaveValue(
-        "",
+        "0",
     );
     await field(page, "Gün öncesi fiyatı (PTF, TL/MWh)").fill("2700");
     await field(page, "Sistem fiyatı (SMF, TL/MWh)").fill("3800");
@@ -471,26 +472,26 @@ test("the SMF on the price ruler and the sun move the same hour by keyboard", as
     await expect(scene(page)).toContainText(/3\sMWh fazla/);
 });
 
-test("51 days show which side costs more and a picked day opens above", async ({
+test("62 days show which side costs more and a picked day opens above", async ({
     page,
 }) => {
     await page.goto(guide.path);
     const days = page.locator("#eksik-fazla");
-    await expect(days).toContainText("28 gün eksik pahalı");
-    await expect(days).toContainText("22 gün fazla pahalı");
+    await expect(days).toContainText("32 gün eksik pahalı");
+    await expect(days).toContainText("29 gün fazla pahalı");
     await expect(days).toContainText("1 gün eşit.");
     const pick = days.getByRole("slider", { name: "Günü seçin" });
     await expect(pick).toHaveAttribute("aria-valuetext", /^10 Aralık 2026/);
     await days.getByLabel("Karşılaştırma saati").selectOption("8");
-    await expect(days).not.toContainText("28 gün eksik pahalı");
+    await expect(days).not.toContainText("32 gün eksik pahalı");
     await pick.press("Home");
     const name = (await days.locator("strong").first().innerText()).trim();
-    await days.getByText("51 günün tablosu").click();
+    await days.getByText("62 günün tablosu").click();
     await expect(
         days
             .getByRole("table", { name: "Günlere göre 1 MWh hatanın bedeli" })
             .getByRole("row"),
-    ).toHaveCount(52);
+    ).toHaveCount(63);
     await made(page).fill("9");
     await button(page, /Bu saati aç/).click();
     await expect(assumptions(page)).toContainText(
@@ -1039,6 +1040,36 @@ test("a provisional plain formula marks its amount, not the page", () => {
     expect(noticesOf(view)).not.toContain("Dengesizlik hesabı kesinleşmedi.");
 });
 
+test("sample days on both sides of the new year each use their own year's rules", () => {
+    const start = startOf(
+        bundleRules,
+        "2026-12-10",
+        { "2026-12-10": noonRow(2450) },
+        "2027-01-02",
+    );
+    const openDay = (day: string) => {
+        const prices = marketHours(day);
+        expect(prices.length, day).toBeGreaterThan(0);
+        const asked = reduce(bundleRules, start, { type: "requestDay", day });
+        return viewOf(
+            bundleRules,
+            reduce(bundleRules, asked, { type: "day", day, prices }),
+        );
+    };
+    const dec31 = openDay("2026-12-31");
+    expect(dec31.ruleDate).toBe("2026-12-31");
+    expect(dec31.rules.priceCeiling.value).toBe(4500);
+    expect(dec31.rules.groupLimit.value).toBe(0.05);
+    expect(dec31.unconfirmed.hour).toBe(false);
+
+    const jan01 = openDay("2027-01-01");
+    expect(jan01.ruleDate).toBe("2027-01-01");
+    expect(jan01.rules.priceCeiling.value).toBe(7500);
+    expect(jan01.rules.balancingPriceCeiling.value).toBe(6000);
+    expect(jan01.rules.groupLimit.value).toBe(0.049);
+    expect(jan01.unconfirmed.hour).toBe(true);
+});
+
 test("each figure says it is not final only where the outcome is open", async ({
     page,
 }) => {
@@ -1290,7 +1321,7 @@ test("January prices step at the day-ahead limit and cap a balanced hour", async
     const ptf = field(page, "Gün öncesi fiyatı (PTF, TL/MWh)");
     const smf = field(page, "Sistem fiyatı (SMF, TL/MWh)");
     await form(page).getByLabel("Tarih").fill("2027-01-01");
-    await expect(ptf).toHaveValue("");
+    await expect(ptf).toHaveValue("0");
     await expect(
         form(page).getByRole("link", { name: /15201/ }),
     ).toHaveAttribute("href", /epias\.com\.tr/);

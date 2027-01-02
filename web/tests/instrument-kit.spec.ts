@@ -126,12 +126,12 @@ test("sales and plan close on their own minute for every delivery hour", () => {
 test("the market sample retains every local day and keeps its directions", () => {
     expect(marketSample.period).toEqual({
         from: "2026-11-01",
-        through: "2026-12-21",
+        through: "2027-01-01",
         firstHour: 8,
         lastHour: 17,
     });
     expect(marketSample.source.url).toBe("https://seffaflik.epias.com.tr/");
-    const dates = Array.from({ length: 51 }, (_, i) =>
+    const dates = Array.from({ length: 62 }, (_, i) =>
         new Date(Date.UTC(2026, 10, 1 + i)).toISOString().slice(0, 10),
     );
     expect(marketSample.dates).toEqual(dates);
@@ -154,6 +154,18 @@ test("the market sample retains every local day and keeps its directions", () =>
         dayAheadPrice: 2450,
         systemMarginalPrice: 3200,
         direction: "deficit",
+    });
+    expect(marketHours("2026-12-31", 12, 12)[0]).toEqual({
+        hour: 12,
+        dayAheadPrice: 850,
+        systemMarginalPrice: 1,
+        direction: "surplus",
+    });
+    expect(marketHours("2027-01-01", 16, 16)[0]).toEqual({
+        hour: 16,
+        dayAheadPrice: 4000,
+        systemMarginalPrice: 300,
+        direction: "surplus",
     });
     expect(marketHours("constructor")).toEqual([]);
     expect(marketHours("2026-11-01", 17, 8)).toEqual([]);

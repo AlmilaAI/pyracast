@@ -84,17 +84,16 @@ for (const [instant, day, limit] of [
         await ptf.fill("9000");
         await expect(ptf).toHaveAccessibleDescription(new RegExp(limit));
 
-        for (const [chosen, price, allowed] of [
-            ["2026-12-15", "2555,05", december],
-            ["2026-12-31", "2450", december],
-            ["2027-01-05", "2450", january],
+        for (const [chosen, price, label, allowed] of [
+            ["2026-12-15", "2555,05", /15 Aralık 2026 · Gün öncesi/, december],
+            ["2026-12-31", "850", /31 Aralık 2026 · Gün öncesi/, december],
+            ["2027-01-01", "0", /1 Ocak 2027 · Gün öncesi/, january],
+            ["2027-01-05", "2450", samplePrices, january],
         ] as const) {
             await press(page, "Planda yoktu");
             await date.fill(chosen);
             await expect(ptf).toHaveValue(price);
-            await expect(assumptions(page)).toContainText(
-                price === "2450" ? samplePrices : /15 Aralık 2026 · Gün öncesi/,
-            );
+            await expect(assumptions(page)).toContainText(label);
             await ptf.fill("9000");
             await expect(ptf).toHaveAccessibleDescription(new RegExp(allowed));
         }
@@ -1514,7 +1513,7 @@ test("a January price on a December day is refused with the day the limit ends",
         "PTF için 0 ile 4.500 TL/MWh arasında bir fiyat girin; 31 Aralık 2026 sonrası için tarihi değiştirin.",
     );
     await form.getByLabel("Tarih").fill("2027-01-01");
-    await expect(ptf).toHaveValue("");
+    await expect(ptf).toHaveValue("0");
     await ptf.fill("7600");
     await expect(form).toContainText(
         "PTF için 0 ile 7.500 TL/MWh arasında bir fiyat girin.",
@@ -1529,7 +1528,9 @@ test("January price fields, ruler and pasted rows use the two delivery limits", 
     const ptf = field(page, "Gün öncesi fiyatı (PTF, TL/MWh)");
     const smf = field(page, "Sistem fiyatı (SMF, TL/MWh)");
     await instrument(page).getByLabel("Tarih").fill("2027-01-01");
-    await expect(assumptions(page)).toContainText(samplePrices);
+    await expect(assumptions(page)).toContainText(
+        /1 Ocak 2027 · Gün öncesi fiyatı \(PTF\)\s0/,
+    );
     await ptf.fill("6500");
     await smf.fill("6000");
     const slider = sum(page).getByRole("slider", { name: /PTF/ });
@@ -1571,7 +1572,9 @@ test("an unlicensed plant's SMF stops at its own ceiling", async ({ page }) => {
         .getByLabel("Santral türü")
         .selectOption("unlicensedTransmission");
     await form.getByLabel("Tarih").fill("2027-01-01");
-    await expect(assumptions(page)).toContainText(samplePrices);
+    await expect(assumptions(page)).toContainText(
+        /1 Ocak 2027 · Gün öncesi fiyatı \(PTF\)\s0/,
+    );
     const plan = field(page, "Planladığınız üretim (MWh)");
     await plan.fill("");
     await ptf.fill("7000");
