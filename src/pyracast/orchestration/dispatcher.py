@@ -477,8 +477,24 @@ def _publish_market_turn(actors: Mapping[str, Actor[[int], None]]) -> None:
     _hand_over_market_job(actors, now, morning_opportunity_open)
 
 
+class MarketTurns:
+    """The market's turns between two cycles. A failed turn is tried once more, then left to the
+    next cycle: a broker that stays away would get a stream of attempts, copies and error lines."""
+
+    def __init__(self, actors: Mapping[str, Actor[[int], None]], *, failed: bool) -> None:
+        self._actors = actors
+        self._failures = int(failed)
+
+    def __call__(self) -> None:
+        if self._failures > 1:
+            return
+        self._failures += 1
+        _publish_market_turn(self._actors)
+        self._failures = 0
+
+
 def _publish_between_cycles(
-    actors: Mapping[str, Actor[[int], None]], refill: BackgroundRefill
+    actors: Mapping[str, Actor[[int], None]], refill: BackgroundRefill, market: Callable[[], None]
 ) -> None:
     publish_outbound_mail(actors[OUTBOUND_MAIL.actor])
     for event, step in (
@@ -491,7 +507,7 @@ def _publish_between_cycles(
             lambda: reconcile_pending_proposals(timezone.now()),
         ),
         ("production_reconcile_between_cycles_failed", reconcile_production),
-        ("market_turn_between_cycles_failed", partial(_publish_market_turn, actors)),
+        ("market_turn_between_cycles_failed", market),
     ):
         try:
             step()
@@ -521,7 +537,10 @@ def _cycle(
         if failures and not loop:
             raise CommandError("Failed dispatch phase(s): " + ", ".join(failures))
         return partial(
-            _publish_between_cycles, actors, BackgroundRefill(_background_actors(actors))
+            _publish_between_cycles,
+            actors,
+            BackgroundRefill(_background_actors(actors)),
+            MarketTurns(actors, failed="metering" in failures),
         )
     logger.info(
         "dispatch_held_after_restore recovery=%s restored_at=%s",

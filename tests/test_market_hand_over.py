@@ -6,7 +6,7 @@ from datetime import date, datetime, time, timedelta
 from typing import Any, Literal
 
 import pytest
-from django.db import OperationalError
+from django.db import OperationalError, close_old_connections, connection, connections
 from django.utils import timezone
 from dramatiq import Actor, Message
 from dramatiq.brokers.stub import StubBroker
@@ -29,9 +29,9 @@ from pyracast.metering.models import (
 )
 from pyracast.metering.official_schedule_runtime import claim_official_schedule
 from pyracast.metering.official_schedule_scheduler import DAY
-from pyracast.orchestration.dispatcher import _publish_market, _publish_market_turn
-from pyracast.orchestration.kinds import MARKET_KINDS, register_actors
-from tests.support.concurrency import behind_open_transaction
+from pyracast.orchestration.dispatcher import _cycle, _publish_market, _publish_market_turn
+from pyracast.orchestration.kinds import register_actors
+from tests.support.concurrency import behind_open_transaction, committed_elsewhere
 from tests.support.meter_acquisition import FixtureMeter, install_store
 from tests.support.metering import PROVIDER_PLANT, FixtureClient, day_data
 from tests.support.official_schedule_jobs import TODAY, JobProvider, manual_mapping
@@ -46,15 +46,18 @@ DUE_SINCE = AT - timedelta(minutes=1)
 
 
 class FaultyBroker(StubBroker):
-    """Loses the next message, or only the broker's answer that the message has arrived."""
+    """Loses every message, or only the broker's answer that it has arrived, until mended."""
 
-    loses: Literal["message", "answer"] | None = None
+    def __init__(self) -> None:
+        super().__init__()
+        self.loses: Literal["message", "answer"] | None = None
+        self.asked: list[str] = []
 
     def enqueue(self, message: Message[Any], *, delay: int | None = None) -> Message[Any]:
-        loses, self.loses = self.loses, None
-        if loses != "message":
+        self.asked.append(message.actor_name)
+        if self.loses != "message":
             super().enqueue(message, delay=delay)
-        if loses is not None:
+        if self.loses is not None:
             raise ConnectionClosed(AMQPConnectionError())  # type: ignore[no-untyped-call]
         return message
 
@@ -140,8 +143,7 @@ class Market:
 def market(monkeypatch: pytest.MonkeyPatch) -> Market:
     monkeypatch.setattr(timezone, "now", lambda: AT)
     broker = FaultyBroker()
-    actors = register_actors(broker)
-    return Market(monkeypatch, broker, {kind.actor: actors[kind.actor] for kind in MARKET_KINDS})
+    return Market(monkeypatch, broker, register_actors(broker))
 
 
 KINDS = pytest.mark.parametrize(
@@ -165,6 +167,7 @@ def test_a_lost_message_is_sent_again_in_the_next_turn_before_the_bids_close(
         hand_over(market, AT)
     assert market.deliver() == []
 
+    market.broker.loses = None
     hand_over(market, AT + TURN)
     assert market.deliver() == [kind]
     assert len(market.calls) == 1
@@ -179,6 +182,7 @@ def test_a_message_that_arrived_unconfirmed_makes_one_provider_call(
     market.broker.loses = "answer"
     with pytest.raises(ConnectionClosed):
         market.turn(AT)
+    market.broker.loses = None
     if delivered == "before_the_next_turn":
         assert market.deliver() == [kind]
     market.turn(AT + TURN)
@@ -260,3 +264,99 @@ def test_a_reservation_that_fails_before_its_confirmation_is_made_again_in_the_n
         with pytest.raises(OperationalError):
             reserve(AT)
     assert reserve(AT + TURN) == (PLAN, job_id)
+
+
+def _end_session() -> None:
+    """Ends this thread's database session from outside, as a restart of the server does."""
+    with connection.cursor() as cursor:
+        cursor.execute("SELECT pg_backend_pid()")
+        own = cursor.fetchone()
+
+    def end() -> None:
+        with connection.cursor() as cursor:
+            cursor.execute("SELECT pg_terminate_backend(%s, 5000)", own)
+
+    committed_elsewhere(end)
+
+
+def _ends_after_the_stamp(market: Market, patch: pytest.MonkeyPatch) -> None:
+    stamp = market_admission._set_dispatch_time
+
+    def stamp_and_end(kind: str, work_id: int, at: datetime) -> bool:
+        stamped = stamp(kind, work_id, at)
+        _end_session()
+        return stamped
+
+    patch.setattr(market_admission, "_set_dispatch_time", stamp_and_end)
+
+
+def _ends_during_the_send(market: Market, patch: pytest.MonkeyPatch) -> None:
+    market.broker.loses = "message"
+    enqueue = market.broker.enqueue
+
+    def end_and_enqueue(message: Message[Any], *, delay: int | None = None) -> Message[Any]:
+        _end_session()
+        return enqueue(message, delay=delay)
+
+    patch.setattr(market.broker, "enqueue", end_and_enqueue)
+
+
+def _ends_with_the_answer_to_the_reservation(market: Market, patch: pytest.MonkeyPatch) -> None:
+    session = connections["default"]
+    commit = session.commit
+
+    def commit_and_end() -> None:
+        commit()
+        if MarketAccount.objects.filter(reserved_until__isnull=False).exists():
+            patch.setattr(session, "commit", commit)
+            _end_session()
+            raise OperationalError("server closed the connection unexpectedly")
+
+    patch.setattr(session, "commit", commit_and_end)
+
+
+@pytest.mark.parametrize(
+    "ends",
+    [_ends_after_the_stamp, _ends_during_the_send, _ends_with_the_answer_to_the_reservation],
+)
+def test_a_database_session_that_ends_on_the_way_costs_one_turn(
+    market: Market, ends: Callable[[Market, pytest.MonkeyPatch], None]
+) -> None:
+    market.plan()
+    with market.monkeypatch.context() as patch:
+        ends(market, patch)
+        with pytest.raises((OperationalError, ConnectionClosed)):
+            market.turn(AT)
+    # As the dispatcher does after a failed turn.
+    close_old_connections()
+    market.broker.loses = None
+    market.turn(AT + TURN)
+    assert market.deliver() == [PLAN]
+    assert len(market.calls) == 1
+
+
+@pytest.mark.parametrize("loses", ["message", "answer"])
+@pytest.mark.parametrize("due", [AT, AT + TURN], ids=["in_the_cycle", "after_the_cycle"])
+def test_a_broker_that_stays_away_is_asked_once_more_and_then_by_the_next_cycle(
+    market: Market, loses: Literal["message", "answer"], due: datetime
+) -> None:
+    MeterRequirement.objects.filter(pk=market.reading()).update(available_at=due)
+    market.broker.loses = loses
+
+    def cycle(at: datetime) -> Callable[[], object]:
+        market.monkeypatch.setattr(timezone, "now", lambda: at)
+        publish = _cycle(market.actors, loop=True, sweep_turn=None)
+        assert publish is not None
+        return publish
+
+    publish = cycle(AT)
+    for turn in range(1, 15):
+        market.monkeypatch.setattr(timezone, "now", lambda at=AT + turn * TURN: at)
+        publish()
+    assert market.broker.asked.count(METER) == 2
+
+    market.broker.loses = None
+    cycle(AT + 15 * TURN)
+    assert market.broker.asked.count(METER) == 3
+    assert set(market.deliver()) == {METER}
+    assert len(market.calls) == 1

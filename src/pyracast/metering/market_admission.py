@@ -7,7 +7,7 @@ from functools import partial
 from uuid import UUID, uuid4
 
 from django.contrib.auth.models import User
-from django.db import connection, transaction
+from django.db import close_old_connections, connection, transaction
 from django.db.models import F, Q, Value
 from django.db.models.functions import Greatest
 from django.utils import timezone
@@ -255,17 +255,19 @@ def _clear_reservation(account: MarketAccount) -> None:
     account.save(update_fields=("kind", "work_id", "reserved_until"))
 
 
-@transaction.atomic
 def withdraw_reservation(kind: str, work_id: int, reserved_at: datetime) -> None:
     """Frees the account for the next turn when a job was not handed over; the expiry is for
     crashes. A claim ends the reservation first, so a message that did arrive keeps its permit."""
-    account = (
-        MarketAccount.objects.select_for_update()
-        .filter(pk=1, kind=kind, work_id=work_id, reserved_until=reserved_at + DISPATCH_RESERVATION)
-        .first()
-    )
-    if account is not None:
-        _clear_reservation(account)
+    if not connection.in_atomic_block:
+        # The database session may have ended too; a dead one is replaced here.
+        close_old_connections()
+    with transaction.atomic():
+        withdrawn = MarketAccount.objects.filter(
+            pk=1, kind=kind, work_id=work_id, reserved_until=reserved_at + DISPATCH_RESERVATION
+        ).update(kind="", work_id=None, reserved_until=None)
+        if withdrawn and kind in SCHEDULE_JOBS:
+            _record_dispatch_cleanup(kind, work_id, reserved_at)
+    flush_reservation_cleanups()
 
 
 def _probe_unlocked(kind: str, work_id: int) -> bool:
@@ -358,28 +360,25 @@ def reserve(
         return None
     skipped: dict[str, list[int]] = {}
     for _ in range(6):
-        chosen = _reserve_account(
-            now,
-            kind,
-            extra_live_due=extra_live_due,
-            skipped=skipped,
-        )
-        if not chosen:
-            return None
+        chosen: tuple[str, int] | None = None
         try:
-            confirmed = _confirm_reservation(*chosen, now)
+            with transaction.atomic():
+                chosen = _reserve_account(now, kind, extra_live_due=extra_live_due, skipped=skipped)
+            if chosen is None:
+                return None
+            if _confirm_reservation(*chosen, now):
+                return chosen
         except Exception:
-            withdraw_reservation(*chosen, now)
+            # Set even when only the answer to the commit was lost.
+            if chosen is not None:
+                withdraw_reservation(*chosen, now)
             raise
-        if confirmed:
-            return chosen
         # A purge, row lock or cooldown can win between the account reservation and the job update.
         withdraw_reservation(*chosen, now)
         skipped.setdefault(chosen[0], []).append(chosen[1])
     return None
 
 
-@transaction.atomic
 def _reserve_account(
     now: datetime,
     kind: str | None,
