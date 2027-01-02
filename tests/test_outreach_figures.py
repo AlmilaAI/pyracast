@@ -185,7 +185,32 @@ def test_a_lead_that_does_not_last_is_no_lead() -> None:
     compared = compare(behind_for_a_quarter)
     assert compared.month.reason == Reason.NOT_LASTING
     assert compared.month.verdict == Verdict.NOT_LASTING
-    assert verdict_text(compared.month) == "hatamız daha azdı, ama bu fark kalıcı değil"  # noqa: RUF001 -- Turkish copy.
+    lead = f"hatamız %{compared.month.percent} daha az, "  # noqa: RUF001 -- Turkish copy.
+    assert verdict_text(compared.month) == f"{lead}bazı dönemlerde bu fark yok"  # noqa: RUF001 -- Turkish copy.
+
+
+@pytest.mark.parametrize(
+    ("plan_error", "told"),
+    [("6", "daha uzun dönem aşağıda"), ("1", "bazı dönemlerde bu fark yok")],  # noqa: RUF001 -- Turkish copy.
+    ids=["no lead over the longer period", "only a quarter without a lead"],
+)
+def test_a_lead_that_does_not_last_points_only_to_a_longer_period_that_shows_it(
+    plan_error: str, told: str
+) -> None:
+    compared = compare(
+        [
+            *(month(first, plan_error) for first in firsts(4, last=8)),
+            month(date(2026, 9, 1), "6"),
+            month(date(2026, 10, 1), "6"),
+            month(NOVEMBER),
+        ]
+    )
+    chosen, longest = compared.month, compared.longest
+    assert chosen.reason == Reason.NOT_LASTING
+    first, *below = write_statement(PLANT, chosen, longest, public=True)["blocks"]
+    assert first["title"].endswith(f"hatamız %{chosen.percent} daha az, {told}")  # noqa: RUF001 -- Turkish copy.
+    assert len(below) == 1
+    assert (longest.errors.lead <= 0) is (plan_error == "6")
 
 
 def issued(first: date, days: int = 30, *, began_inside: bool = False) -> Month:
@@ -366,7 +391,7 @@ def test_a_period_over_new_year_names_both_years() -> None:
         (
             month(NOVEMBER, change=lead_of_days(3)),
             "The lead comes from only a few days.",
-            "farkın çoğu birkaç günden geliyor; o günler olmadan belirgin bir fark yok",  # noqa: RUF001 -- Turkish copy.
+            "daha az, farkın çoğu birkaç günden geliyor",  # noqa: RUF001 -- Turkish copy.
         ),
         (
             month(NOVEMBER, change=stopped_from(28, A_TENTH)),

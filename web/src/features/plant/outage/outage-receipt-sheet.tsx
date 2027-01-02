@@ -701,7 +701,6 @@ export function OutageReceiptSheet({
                         )}
 
                         <p className="fine">{t("boundaryNote")}</p>
-                        <p className="fine">{t("selfAckNote")}</p>
 
                         <ReceiptHistoryList
                             entries={serverHistory}

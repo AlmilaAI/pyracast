@@ -25,7 +25,7 @@ export function ComparisonDate({
     includeYear,
     provisional,
     forecastName,
-    provisionalForecast,
+    provisionalRecordDays,
     sameAsForecast,
     comparedPart,
 }: {
@@ -34,7 +34,7 @@ export function ComparisonDate({
     provisional: ComparisonDayData["evidence"]["provisional"];
     /** Only where the column is headed by another forecast. */
     forecastName?: string;
-    provisionalForecast: boolean;
+    provisionalRecordDays: number | null;
     sameAsForecast: boolean;
     comparedPart?: string;
 }) {
@@ -70,8 +70,10 @@ export function ComparisonDate({
             {sameAsForecast && (
                 <div className="fine">{t("same_as_forecast")}</div>
             )}
-            {provisionalForecast && (
-                <div className="fine">{t("provisional_forecast")}</div>
+            {provisionalRecordDays !== null && (
+                <div className="fine">
+                    {t("provisional_forecast", { days: provisionalRecordDays })}
+                </div>
             )}
         </>
     );

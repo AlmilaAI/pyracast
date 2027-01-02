@@ -25,6 +25,7 @@ import {
 } from "../src/lib/methodology-metadata";
 import { proofRequestPath } from "../src/lib/proof-request-metadata";
 import { publicPath } from "../src/lib/public-metadata";
+import { signUpPath } from "../src/lib/sign-up-path";
 import { writeContentBundle } from "../content-tools/package";
 import { defaultContentRoot } from "../src/lib/content/store";
 import { ingestServerSnapshot, runSnapshot } from "../testing/server-coverage";
@@ -225,10 +226,10 @@ test.describe("30-day trial comparison pages", () => {
                 await expect(downloadLink).toBeVisible();
                 await expect(downloadLink).toHaveAttribute("download", "");
 
-                const contactLink = page.locator(
-                    `main ol a[href="${publicPath(language, "contact")}"]`,
+                const signUpLink = page.locator(
+                    `main ol a[href="${signUpPath(language)}"]`,
                 );
-                await expect(contactLink).toBeVisible();
+                await expect(signUpLink).toBeVisible();
 
                 const img = page.locator(
                     `main figure img[src="${preview.src}"]`,

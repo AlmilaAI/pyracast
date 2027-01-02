@@ -40,7 +40,7 @@ LAST_CHECK = SLOT.replace(hour=5, minute=50)
 SEND = SLOT.replace(hour=6, minute=0)
 DISPATCH_LAG = timedelta(seconds=5)
 TOMORROW = SLOT.date() + timedelta(days=1)
-SAVED_FORECAST_LINE = "The forecast could not be updated."
+SAVED_FORECAST_LINE = "Showing the previous forecast."
 
 
 @pytest.fixture

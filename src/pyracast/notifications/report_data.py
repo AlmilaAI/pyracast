@@ -195,6 +195,7 @@ class ReportContext(TypedDict):
     days: list[ReportDay]
     open_losses: list[OpenLossPromptData]
     plant_back_at: NotRequired[str]
+    provisional_record_days: NotRequired[int]
 
 
 def report_plant(delivery: NotificationDelivery) -> Plant | None:

@@ -48,10 +48,10 @@ def test_missing_morning_job_waits_only_to_fixed_deadline_then_sends_honest_unav
     assert delivery.region_revision == system.region.revision
     assert isinstance(delivery.prepared_message, dict)
     assert delivery.forecast_kind == "unavailable"
-    assert mail.outbox[0].subject == "Site: no forecast for Wed 11 Nov · Tenant"
+    assert mail.outbox[0].subject == "Site: forecast for Wed 11 Nov in preparation · Tenant"
     assert (
-        "Tomorrow's forecast is not ready yet. If it becomes ready, we will email you again by "
-        "15:25." in mail.outbox[0].body
+        "Tomorrow's forecast is being prepared. If it is ready by 15:24, we will email "
+        "you again." in mail.outbox[0].body
     )
     assert "Forecast data" not in mail.outbox[0].body
     assert not mail.outbox[0].attachments

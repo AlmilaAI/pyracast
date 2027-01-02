@@ -689,9 +689,9 @@ def test_forecast_emails_and_workbooks_follow_plant_display_units(
         # One open-ended outage adds the 4-row dated return-hour picker block above Daily totals.
         hdr_row = 11 if add_outage else 7
         warning = (
-            "The forecast could not be updated. Last update: 10 Nov 2026, 08:00"
+            "Showing the previous forecast. Last update: 10 Nov 2026, 08:00"
             if language == "en"
-            else "Tahmin güncellenemedi. Son güncelleme: 10 Kas\u0131m 2026, 08:00"
+            else "Önceki tahmin gösteriliyor. Son güncelleme: 10 Kas\u0131m 2026, 08:00"
         )
         assert sheet[f"A{hdr_row - 1}"].value == warning
         assert sheet[f"C{hdr_row}"].value == forecast_col

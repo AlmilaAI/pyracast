@@ -93,7 +93,7 @@ def test_saved_delivery_pins_vintage_recipient_and_never_fetches(
     )
     assert (
         "Tomorrow · Wed 11 Nov 2026: Data is missing for part of the day, so no daily total is "
-        "given. If it is completed, a new email follows by 15:25."
+        "given. If it is completed by 15:24, a new email follows."
     ) in message.body
     assert message.subject == "Site: forecast for Wed 11 Nov is incomplete · Tenant"
     sheet = attached_sheet(message)
@@ -219,7 +219,7 @@ def test_override_and_no_saved_forecast_are_explicit() -> None:
     assert candidates(delivery) == ["override@example.com"]
     delivered = process_notification(delivery.pk, SLOT)
     assert delivered
-    assert mail.outbox[0].subject == "Site: no forecast for Wed 11 Nov · Tenant"
+    assert mail.outbox[0].subject == "Site: no forecast for Wed 11 Nov in this email · Tenant"
     assert not mail.outbox[0].attachments
     repeated_ids = enqueue_due(SLOT)
     assert repeated_ids == ids
@@ -421,7 +421,7 @@ def test_stale_source_and_missed_schedule_are_visible(monkeypatch: pytest.Monkey
     ids = enqueue_due(SLOT)
     delivered = process_notification(ids[0], SLOT)
     assert delivered
-    assert "The forecast could not be updated." in mail.outbox[0].body
+    assert "Showing the previous forecast." in mail.outbox[0].body
     next_slot = SLOT + timedelta(days=1)
     missed_ids = enqueue_due(local_day_bounds(TOMORROW, "Europe/Istanbul")[1])
     missed = NotificationDelivery.objects.get(pk=missed_ids[-1])

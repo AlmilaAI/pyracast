@@ -27,8 +27,8 @@ CUSTOMER_PROOF_SUMMARY = (
     "KGÜP tahminini ve EPİAŞ'ta yayımlanan planınızı "
     "aynı saatlerin uzlaştırma ölçümleriyle karşılaştırdık."
 )
-INSUFFICIENT_HISTORY_MESSAGE = "Bu dönemi karşılaştırmak için yeterli veri henüz yok."
-PROOF_REFUSED_MESSAGE = "Bu dönem için güvenilir bir karşılaştırma yapamadık."
+INSUFFICIENT_HISTORY_MESSAGE = "Bu dönemin verisi karşılaştırma için yeterli değil."
+PROOF_REFUSED_MESSAGE = "Bu dönem için karşılaştırma hazırlanamadı."
 SETTLEMENT_METER_SOURCE = "EPİAŞ Şeffaflık Platformu, uzlaştırmaya esas veriş miktarı (UEVM)"
 FIRST_KGUP_PLAN_SOURCE = "EPİAŞ Şeffaflık Platformu, ilk bildirim"
 TRIAL_INTERIM_TITLE = "Deneme ara sonucu"
@@ -43,15 +43,12 @@ FORECAST_NOTE = (
     "bağımsız değildir."
 )
 ERROR_COST_CAVEAT = (
-    "Satış kararınızı tahmin hazır olmadan önce vermiş olabilirsiniz. Bu varsayımsal hesap "
-    "gerçek satışınızı, KGÜP'ünüzün son hâlini, dengesizliğin grup içinde "
-    "mahsuplaşmasını ve sözleşme koşullarınızı içermez. Aradaki fark, elde edeceğiniz "
-    "tasarruf anlamına gelmez."
+    "Gerçek satışınız, KGÜP'ünüzün son hâli, grup içi mahsuplaşma ve sözleşme koşullarınız "
+    "hesaba dahil değildir. Aradaki fark bir tasarruf taahhüdü değildir."
 )
 COST_BASIS_TEXT = (
     "İki ayrı hesap yaptık. Birinde KGÜP tahminini, diğerinde KGÜP'ü hem satış "
-    "miktarınız hem de son planınız kabul ettik. Dengeden sorumlu grup içindeki "
-    "mahsuplaşmayı hesaba katmadık."
+    "miktarınız hem de son planınız kabul ettik."
 )
 COST_UNAVAILABLE_NOTE = "Bu dönem için tahmini hata maliyetini hesaplayamadık."
 FIXED_SUPPORT_COST_NOTE = "YEKDEM veya YEKA desteği kaybını hesaplamadık."
@@ -68,13 +65,10 @@ VERIFIED_SETTLEMENT_ONLY_NOTE = (
     "bıraktık."
 )
 RECHECKED_NOT_CONFIRMED_NOTE = (
-    "Uzlaştırma verisini yeniden okuduk. Nihai bildirimle eşleştiğini henüz doğrulamadık."
+    "Hesap uzlaştırma verisine dayanır; nihai bildirimle henüz karşılaştırılmadı."
 )
 ALL_LIVE_FORECASTS_NOTE = "Her gün için KGÜP tahmini vardı."
-NON_BINDING_PRICE_NOTE = (
-    "Yıllık ücreti değiştirerek hesabı yenileyebilirsiniz. "
-    "Buradaki tutar bağlayıcı bir teklif değildir."
-)
+NON_BINDING_PRICE_NOTE = "Hesap bu yıllık ücretle yapıldı; bağlayıcı teklif değildir."
 SETTLEMENT_CALENDAR_NOTE = (
     "EPİAŞ ön uzlaştırma bildirimini üretim ayını izleyen ayın en geç 11'inde yapar. "
     "Nihai bildirim, izleyen ayın 15'inde yapılır (DUY 132/A). Ayın 15'i hafta sonuna veya "
@@ -83,15 +77,11 @@ SETTLEMENT_CALENDAR_NOTE = (
 NO_DECLARED_STOPS_NOTE = "Bu dönem için bildirilmiş duruş yok."
 NO_PAIRED_HOURS_NOTE = "Henüz karşılaştırabildiğimiz bir saat yok."
 ANNUAL_ENERGY_UNKNOWN_NOTE = "Yıllık üretimi bilmeden başabaş noktasını hesaplayamıyoruz."
-REVIEW_REACHED_UNCONFIRMED_NOTE = (
-    "İnceleme günü geldi. Denemeyi kapatmak için ölçümün nihai bildirimle eşleştiğini "
-    "doğrulamamız gerekiyor."
-)
 
 EVIDENCE_VERDICT_TEXTS: dict[EvidenceVerdictCode, str] = {
     "closer": "Bu dönemde tahminimiz, KGÜP'e göre gerçekleşen üretime daha yakındı.",
     "few_days": (
-        "Bu dönemde tahminimizin hatası daha düşüktü, ancak fark birkaç günden kaynaklanıyor."
+        "Bu dönemde tahminimiz üretime KGÜP'ten daha yakındı; farkın çoğu birkaç günden geliyor."
     ),
     "no_clear_difference": "Bu dönemde tahminimizle KGÜP arasında belirgin bir fark yok.",
     "plan_closer": "Bu dönemde KGÜP, gerçekleşen üretime tahminimizden daha yakındı.",
@@ -107,18 +97,16 @@ METER_STATUS_LABELS: dict[MeterStatus, str] = {
 METER_STATUS_DESCRIPTIONS: dict[MeterStatus, str] = {
     MeterStatus.REALTIME_PROVISIONAL: "Şimdilik yalnızca geçici üretim verisi var.",
     MeterStatus.SETTLEMENT_PRELIMINARY: (
-        "Ön uzlaştırma verisi geldi. Nihai bildirimle henüz karşılaştırmadık."
+        "Hesap ön uzlaştırma verisine dayanır; nihai bildirimle henüz karşılaştırılmadı."
     ),
-    MeterStatus.SETTLEMENT_RECHECKED: (
-        "Uzlaştırma verisini yeniden okuduk. Nihai bildirimle eşleştiğini henüz doğrulamadık."
-    ),
+    MeterStatus.SETTLEMENT_RECHECKED: RECHECKED_NOT_CONFIRMED_NOTE,
     MeterStatus.FINAL_CONFIRMED: "Ölçümü nihai uzlaştırma bildirimiyle karşılaştırıp doğruladık.",
 }
 
 FORECAST_ORIGIN_LABELS: dict[ForecastOrigin, str] = {
     ForecastOrigin.LIVE_ON_TIME: "KGÜP tahmini",
     ForecastOrigin.INVALID: "Geçersiz tahmin",
-    ForecastOrigin.PROVISIONAL: "Ön tahmin",
+    ForecastOrigin.PROVISIONAL: "14 günden az üretime dayanan tahmin",
     ForecastOrigin.LIVE_LATE: "Canlı tahmin · Geç",
     ForecastOrigin.RECALCULATED: "Model tahmini",
     ForecastOrigin.MISSING: "Tahmin yok",
@@ -137,7 +125,7 @@ LEFT_OUT_LABELS: dict[str, str] = {
     "clock": "Üretim kayıtlarında saat kayması",
     "no_plan": "KGÜP yok",
     "invalid_forecast": "Geçersiz tahmin",
-    "provisional_forecast": "Ön tahmin",
+    "provisional_forecast": "14 günden az üretime dayanan tahmin",
     "no_forecast": "Tahmin yok",
     "provisional_meter": "Geçici ölçüm",
     "late_forecast": "KGÜP bildirim süresine yetişmeyen tahmin",
@@ -160,7 +148,7 @@ REFUSAL_MESSAGES: dict[PackRefusalCode, str] = {
         "Bu santralin üretim veya ölçüm yapısı saatlik karşılaştırmaya uygun değil."
     ),
     PackRefusalCode.CAPACITY_UNKNOWN: (
-        "Seçtiğiniz dönemde santralin geçerli gücünü ya da üretim sınırını doğrulayamadık."
+        "Bu dönemde santralin geçerli gücü ya da üretim sınırı kayıtlardan kesin okunamıyor."
     ),
     PackRefusalCode.PROVISIONAL_ONLY: (
         "Yalnızca geçici üretim verisi var, uzlaştırma ölçümü henüz yok."
@@ -168,23 +156,19 @@ REFUSAL_MESSAGES: dict[PackRefusalCode, str] = {
     PackRefusalCode.SETTLEMENT_UNVERIFIED: (
         "İnceleme günü veya sonrasında uzlaştırma verisinin yeniden okunduğunu doğrulayamadık."
     ),
-    PackRefusalCode.NO_FIRST_KGUP: ("Bu santralin sayacıyla eşleşen KGÜP'ü bulamadık."),
+    PackRefusalCode.NO_FIRST_KGUP: "Bu santralin sayacıyla eşleşen KGÜP bulunamadı.",
     PackRefusalCode.INSUFFICIENT_PAIRED_DAYS: (
         "Karşılaştırma için en az {required_days} gün gerekiyor, elimizde {days} gün var."
     ),
     PackRefusalCode.INSUFFICIENT_PAIRED_HOURS: (
         "Karşılaştırılabilen {hours} saat var, en az {required_hours} saat gerekiyor."
     ),
-    PackRefusalCode.CLOCK_SHIFT: "Üretim kayıtlarında saat kayması saptadık.",
-    PackRefusalCode.CLOCK_UNVERIFIED: (
-        "Üretim kayıtlarının doğru saate ait olduğunu doğrulayamadık."
-    ),
+    PackRefusalCode.CLOCK_SHIFT: "Üretim kayıtlarında saat kayması var.",
+    PackRefusalCode.CLOCK_UNVERIFIED: "Üretim kayıtlarının hangi saate ait olduğu kesin değil.",
     PackRefusalCode.DECLARED_STOPS: "Bildirilen duruşlar gündüz saatlerinin %2'sini aşıyor.",
-    PackRefusalCode.UNDECLARED_STOP: (
-        "Üretimde duruş saptadık, ancak o saatler için duruş kaydı bulamadık."
-    ),
+    PackRefusalCode.UNDECLARED_STOP: "Üretimde, kesinti kaydı olmayan bir duruş görünüyor.",
     PackRefusalCode.ZERO_RUN_UNVERIFIED: (
-        "Gündüz art arda birkaç saat üretimin neden sıfır göründüğünü doğrulayamadık."
+        "Gündüz art arda birkaç saat üretim sıfır görünüyor; nedeni kayıtlarda yok."
     ),
     PackRefusalCode.NO_LIVE_FORECAST: ("Seçtiğiniz dönemde KGÜP tahmini bulamadık."),
     PackRefusalCode.HOLIDAY_CALENDAR_UNKNOWN: (
@@ -197,9 +181,13 @@ CUSTOMER_REFUSAL_OVERRIDES: dict[PackRefusalCode, str] = {
     PackRefusalCode.INVALID_PERIOD: (
         "Karşılaştırma, tamamlanmış 25 ila 92 günlük dönemler için yapılabiliyor."
     ),
-    PackRefusalCode.SETTLEMENT_UNVERIFIED: ("Bu dönemin nihai uzlaştırma verisini henüz almadık."),
+    PackRefusalCode.SETTLEMENT_UNVERIFIED: "Bu dönemin nihai uzlaştırma verisi bekleniyor.",
     PackRefusalCode.HOLIDAY_CALENDAR_UNKNOWN: (
-        "Bu dönemin nihai uzlaştırma tarihini henüz belirleyemedik."
+        "Bu dönemin nihai uzlaştırma tarihi için resmî tatil takvimi bekleniyor."
+    ),
+    PackRefusalCode.DELETED_DAYS: (
+        "Son 12 ayın bazı günlerinde tahmin kaydı yok; karşılaştırma için kayıtların "
+        "eksiksiz olması gerekir."
     ),
     PackRefusalCode.NO_LIVE_FORECAST: ("Bu dönemde KGÜP tahmini yok."),
 }
@@ -291,11 +279,14 @@ def trial_delivery_sentence(
 ) -> str:
     if on_time_days == expected_days and late_days == 0 and missed_days == 0:
         return f"{expected_days} günün tamamında KGÜP tahmini vardı."
-    return (
-        f"{expected_days} gün için tahmin bekliyordunuz. "
-        f"Tahminler {on_time_days} gün zamanında hazırdı, {late_days} gün geç kaldı. "
-        f"{missed_days} gün kullanılabilir tahmin yoktu."
-    )
+    sentences = [
+        f"{expected_days} günün {on_time_days} gününde KGÜP tahmini 15:30'dan önce hazırdı."
+    ]
+    if late_days:
+        sentences.append(f"{late_days} gün 15:30'a yetişmedi.")
+    if missed_days:
+        sentences.append(f"{missed_days} gün kullanılabilir tahmin yoktu.")
+    return " ".join(sentences)
 
 
 def recalculated_note(recalculated_days: int, *, include_count: bool = True) -> str:
@@ -308,10 +299,7 @@ def recalculated_note(recalculated_days: int, *, include_count: bool = True) -> 
 
 
 def late_forecasts_note(late_days: int) -> str:
-    return (
-        f"{late_days} gün tahminimiz KGÜP bildirim süresine yetişmedi. "
-        "Bu günleri hata hesabına katmadık."
-    )
+    return f"{late_days} gün tahminimiz 15:30'a yetişmedi. Bu günleri hata hesabına katmadık."
 
 
 def missed_days_note(missed_days: int) -> str:

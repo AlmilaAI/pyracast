@@ -78,9 +78,9 @@ for (const [instant, day, limit] of [
                 : samplePrices,
         );
         expect(height).toBeLessThan(70);
-        await expect(form.getByText("Bu günün fiyatı burada yok")).toHaveCount(
-            own ? 0 : 1,
-        );
+        await expect(
+            form.getByText("fiyatları örnek olarak yüklü"),
+        ).toHaveCount(own ? 0 : 1);
         await ptf.fill("9000");
         await expect(ptf).toHaveAccessibleDescription(new RegExp(limit));
 

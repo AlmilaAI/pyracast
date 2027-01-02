@@ -151,8 +151,8 @@ for (const language of ["en", "tr"] as const) {
             await expect(
                 page.getByText(
                     language === "tr"
-                        ? "Yeni tahmin alınamadı; gösterilen tahmin eski."
-                        : "No newer forecast could be made; the one shown is older.",
+                        ? "Önceki tahmin gösteriliyor; yenisi hazır olunca kendiliğinden güncellenir."
+                        : "Showing the previous forecast; it updates by itself once the new one is ready.",
                     { exact: true },
                 ),
             ).toBeVisible();

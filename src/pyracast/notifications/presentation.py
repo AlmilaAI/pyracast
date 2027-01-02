@@ -110,6 +110,7 @@ class ForecastReport(MailIdentity):
     days: tuple[ReportDay, ...]
     display_units: DisplayUnits
     stale: bool
+    provisional_record_days: int | None = None
     latest_usable_production_day: date | None = None
     old_production_day: date | None = None
     assumed_state: AssumedState | None = None
@@ -124,6 +125,7 @@ class ForecastReport(MailIdentity):
     today_provisional: bool = False
     outages_unchecked_since: datetime | None = None
     missing_forecast: Step | None = None
+    in_preparation: bool = False
     details_to_check: Step | None = None
     last_mail: LastMailNote | None = None
 
@@ -663,6 +665,7 @@ def present_report(
             cast(Mapping[str, Any] | None, context.get("display_units"))
         ),
         stale=stale,
+        provisional_record_days=cast(int | None, context.get("provisional_record_days")),
         resolution_minutes=report_interval,
         today_provisional=context.get("today_provisional") is True,
         outages_unchecked_since=datetime.fromisoformat(unchecked)
@@ -674,6 +677,7 @@ def present_report(
         missing_forecast=Step(**step)
         if isinstance(step := context.get("missing_forecast"), dict)
         else None,
+        in_preparation=context.get("in_preparation") is True,
         details_to_check=Step(**to_check)
         if isinstance(to_check := context.get("details_to_check"), dict)
         else None,

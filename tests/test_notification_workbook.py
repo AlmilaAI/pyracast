@@ -238,12 +238,12 @@ def test_each_day_without_a_total_or_with_an_excluded_outage_has_one_note(langua
     sheet = _sheet(forecast_report(excluded, incomplete, stale=True), language)
     notes = {
         "en": [
-            "The forecast could not be updated. Last update: 26 Oct 2026, 14:02",
+            "Showing the previous forecast. Last update: 26 Oct 2026, 14:02",
             "Tue 27 Oct 2026: data is missing for part of the day; no daily total.",
             "Mon 26 Oct 2026: an outage of unknown effect is not included.",
         ],
         "tr": [
-            "Tahmin güncellenemedi. Son güncelleme: 26 Ekim 2026, 14:02",
+            "Önceki tahmin gösteriliyor. Son güncelleme: 26 Ekim 2026, 14:02",
             "27 Ekim 2026 Sal\u0131: günün bir bölümünde veri eksik; günlük toplam yok.",
             "26 Ekim 2026 Pazartesi: etkisi bilinmeyen kesinti dahil değildir.",
         ],
@@ -1248,7 +1248,7 @@ def test_forecast_export_update_status_made_at_and_notes() -> None:
     with translation.override("en"):
         stale, _ = forecast_workbook({**base_outlook, "freshness": "stale"})
     sheet = load_workbook(BytesIO(stale)).worksheets[0]
-    assert str(sheet["A6"].value).startswith("The forecast could not be updated. Last update:")
+    assert str(sheet["A6"].value).startswith("Showing the previous forecast. Last update:")
     assert sheet["A6"].alignment.wrap_text
     assert _fill(sheet, 6) == NOTE
     assert "2026-11-10" in name_today

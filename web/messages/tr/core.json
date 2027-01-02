@@ -27,8 +27,8 @@
             "heading": "İlk tahmine kadar adımlar",
             "step1": "Hesabınızı doğrulayın",
             "step2": "Santralinizi ekleyin",
-            "step3": "Santral incelemesi ve onayı",
-            "step4": "Lisanslı santralde EIC kodunu bağlayın, lisanssızda saatlik üretim dosyanızı yükleyin; bunu inceleme sürerken de yapabilirsiniz. Veriler hazır olunca ilk tahmin açılır"
+            "step3": "Pyracast santral kaydınızı onaylar",
+            "step4": "Lisanslı santralde EIC kodunu ekleyin, üretim verisini biz alırız; lisanssız santralde saatlik üretim dosyanızı yükleyin. Onayı beklemeden de yapabilirsiniz. Veriler hazır olunca ilk tahmin açılır"
         },
         "access": "Hesaba erişim",
         "signIn": "Giriş yap",
@@ -268,7 +268,7 @@
         "awaitingSetup": "Yönetici tamamlayacak",
         "forecastEmail": "Tahmin e-postası: {state}",
         "tomorrowTotal": "Yarın <strong>{energy}</strong>",
-        "tomorrowProvisional": "geçici tahmin",
+        "tomorrowProvisional": "{days} günlük üretimle",
         "tomorrowPrevious": "önceki tahmin",
         "tomorrowNone": "Yarın için tahmin yok.",
         "tomorrowIncomplete": "Yarının tahmininde bazı saatler eksik.",
@@ -381,9 +381,7 @@
             "eic": "EIC kodu",
             "workspace": "Çalışma alanı",
             "all_plants_mwh": "Toplam ({unit})",
-            "all_plants_provisional_mwh": "Toplam · geçici tahmin ({unit})",
-            "all_plants_previous_mwh": "Toplam · önceki tahmin içerir ({unit})",
-            "all_plants_provisional_previous_mwh": "Toplam · geçici ve önceki tahmin içerir ({unit})"
+            "all_plants_previous_mwh": "Toplam · önceki tahmin içerir ({unit})"
         },
         "words": {
             "mixed": "Farklı durumlar",
@@ -414,9 +412,7 @@
             "day_total_outage_goes_on": "Günlük toplam, kesinti sürerse ({unit})",
             "day_total_no_outage": "Günlük toplam, kesintisiz ({unit})",
             "all_plants_total": "Tüm santraller toplamı ({unit})",
-            "all_plants_provisional_total": "Tüm santraller toplamı · geçici ({unit})",
             "all_plants_previous_total": "Tüm santraller toplamı · önceki tahmin içerir ({unit})",
-            "all_plants_provisional_previous_total": "Tüm santraller toplamı · geçici ve önceki tahmin içerir ({unit})",
             "note": "Not"
         },
         "files": {
@@ -485,7 +481,7 @@
         },
         "Freshness": {
             "fresh": "En yeni tahmin verisi",
-            "stale": "Yeni tahmin alınamadı; gösterilen tahmin eski.",
+            "stale": "Önceki tahmin gösteriliyor; yenisi hazır olunca kendiliğinden güncellenir.",
             "missing": "Bu gün için tahmin yok.",
             "archived": "Kayıtlı tahmin"
         },
@@ -536,7 +532,7 @@
             "definition_trashed": "Santral silindiği için gönderilmedi.",
             "interrupted_send": "Gönderim yarıda kesildi. Ulaşıp ulaşmadığını bir alıcıya sorun.",
             "interrupted_connection": "Gönderim yarıda kesildi.",
-            "mail_not_sent": "E-posta hizmetine ulaşılamadı.",
+            "mail_not_sent": "E-posta gönderilemedi.",
             "mail_configuration_invalid": "Pyracast e-postayı gönderemedi. Pyracast'e yazın: {contact}",
             "mail_credentials_rejected": "Pyracast e-postayı gönderemedi. Pyracast'e yazın: {contact}",
             "mail_authorization_revoked": "Pyracast e-postayı gönderemedi. Pyracast'e yazın: {contact}",
@@ -546,11 +542,11 @@
             "mail_preparation_failed": "Pyracast e-postayı gönderemedi.",
             "mail_outcome_uncertain": "Ulaşıp ulaşmadığını bir alıcıya sorun.",
             "restored": "Kurtarma sonrasında e-postanın ulaşıp ulaşmadığı doğrulanamadı",
-            "provisional_forecast": "Tahmin e-postası 14 günlük üretimden sonra başlar."
+            "provisional_forecast": "Tahmin e-postaları 14 günlük üretim tamamlanınca başlar."
         },
         "PreparedMessageKind": {
             "current": "Tahmin",
-            "saved_complete": "Daha yeni tahmin verisi alınamadı.",
+            "saved_complete": "Önceki tahminle hazırlandı.",
             "unavailable": "Tahmin verisi yok."
         },
         "WorkspaceRole": {
