@@ -129,7 +129,7 @@ test("the logo's surfaces take the brand palette", async ({ page }) => {
         "background-color",
         "rgb(9, 56, 58)",
     );
-    await page.goto("/");
+    await page.goto("/contact/");
     await expect(page.getByRole("banner").locator("..")).toHaveCSS(
         "background-color",
         "rgb(249, 247, 242)",
@@ -206,7 +206,7 @@ for (const path of ["/", "/tr/"]) {
 }
 
 test("actions take the brand's forest and petrol", async ({ page }) => {
-    await page.goto("/");
+    await page.goto("/contact/");
     await expect(
         page
             .getByRole("banner")

@@ -38,23 +38,15 @@ export function createSocialImage(language: Language) {
                     letterSpacing: -2,
                 }}
             >
-                {copy.title}
-                <span style={{ fontFamily: "News", fontStyle: "italic" }}>
-                    {copy.accent}
-                </span>
+                {copy.home.opening.title.map((line) => (
+                    <span key={line}>{line}</span>
+                ))}
             </div>
         </div>,
         {
             width: 1200,
             height: 630,
-            fonts: [
-                { name: "DM", data: asset("dm-600.ttf"), weight: 600 },
-                {
-                    name: "News",
-                    data: asset("nr-450.ttf"),
-                    style: "italic",
-                },
-            ],
+            fonts: [{ name: "DM", data: asset("dm-600.ttf"), weight: 600 }],
         },
     );
 }

@@ -1,65 +1,31 @@
+"use client";
+
 import { useState } from "react";
 import {
     clearChosenPlant,
     rememberChosenPlant,
     signUpPath,
 } from "@/lib/sign-up-path";
-import { matchPlants, type Plant } from "./match-plant";
-import type { PlantFinderCopy } from "./plant-finder-copy";
+import type { Plant } from "./match-plant";
+import { plantFinderCopy as copy } from "./plant-finder-copy";
 import styles from "./plant-finder.module.css";
+import { usePlantSearch } from "./use-plant-search";
 
-type Directory =
-    | { status: "idle" | "loading" | "failed" }
-    | { status: "ready"; plants: Plant[] };
+const id = "last-plant";
 
-export function PlantFinder({
-    tr,
-    copy,
-    closing = false,
-    chosen,
-    choose,
-}: {
-    tr: boolean;
-    copy: PlantFinderCopy;
-    closing?: boolean;
-    chosen: Plant | null;
-    choose: (plant: Plant | null) => void;
-}) {
-    const id = closing ? "last-plant" : "plant";
-    const [directory, setDirectory] = useState<Directory>({ status: "idle" });
-    const [query, setQuery] = useState("");
-    const [open, setOpen] = useState(false);
-    const [active, setActive] = useState(-1);
-    const matches =
-        directory.status === "ready"
-            ? matchPlants(directory.plants, query)
-            : [];
-    const visible = open && directory.status === "ready";
-    const listOpen = visible && matches.length > 0;
-    const signUp = signUpPath(tr ? "tr" : "en");
-    function load() {
-        setOpen(true);
-        if (directory.status === "ready" || directory.status === "loading")
-            return;
-        setDirectory({ status: "loading" });
-        void import("./licensed-plants.json").then(
-            ({ default: plants }) => setDirectory({ status: "ready", plants }),
-            () => setDirectory({ status: "failed" }),
-        );
-    }
-    function pick(plant: Plant) {
-        choose(plant);
-        setOpen(false);
-        setActive(-1);
-        setQuery("");
-    }
+/** The finder that closes the Turkish guide and calculator pages. */
+export function PlantFinder() {
+    const [chosen, setChosen] = useState<Plant | null>(null);
+    const finder = usePlantSearch(id, true, setChosen);
+    const { matches, visible, expanded } = finder;
+    const signUp = signUpPath("tr");
     return (
         <div className={styles.finder}>
             <div
                 className={styles.search}
                 onBlur={(event) => {
                     if (!event.currentTarget.contains(event.relatedTarget))
-                        setOpen(false);
+                        finder.close();
                 }}
             >
                 <label htmlFor={id}>{copy.label}</label>
@@ -78,76 +44,36 @@ export function PlantFinder({
                             <path d="M15 15l7 7" />
                         </svg>
                         <input
-                            id={id}
+                            {...finder.input}
                             name={id}
-                            type="text"
-                            role="combobox"
-                            aria-expanded={listOpen}
-                            aria-controls={id + "s"}
-                            aria-autocomplete="list"
-                            aria-activedescendant={
-                                listOpen && matches[active]
-                                    ? id + "-" + active
-                                    : undefined
-                            }
-                            autoComplete="off"
                             placeholder={copy.placeholder}
                             value={
                                 chosen
                                     ? chosen.name + " · " + chosen.province
-                                    : query
+                                    : finder.query
                             }
                             onFocus={(event) => {
                                 event.target.select();
-                                if (!chosen) load();
+                                if (!chosen) finder.show();
                             }}
                             onClick={() => {
-                                if (!chosen) load();
+                                if (!chosen) finder.show();
                             }}
                             onChange={(event) => {
-                                setQuery(event.target.value.split(" · ")[0]!);
-                                choose(null);
-                                setActive(-1);
-                                load();
-                            }}
-                            onKeyDown={(event) => {
-                                const k = event.key;
-                                if (k === "Escape") setOpen(false);
-                                if (k === "Enter" && visible && matches.length)
-                                    pick(matches[Math.max(active, 0)]!);
-                                if (k === "ArrowDown" || k === "ArrowUp") {
-                                    event.preventDefault();
-                                    load();
-                                    const next = Math.min(
-                                        matches.length - 1,
-                                        Math.max(
-                                            0,
-                                            active +
-                                                (k === "ArrowDown" ? 1 : -1),
-                                        ),
-                                    );
-                                    setActive(next);
-                                    setOpen(true);
-                                    requestAnimationFrame(() =>
-                                        document
-                                            .getElementById(id + "-" + next)
-                                            ?.scrollIntoView({
-                                                block: "nearest",
-                                            }),
-                                    );
-                                }
+                                setChosen(null);
+                                finder.search(
+                                    event.target.value.split(" · ")[0]!,
+                                );
                             }}
                         />
-                        {(query || chosen) && (
+                        {(finder.query || chosen) && (
                             <button
                                 type="button"
                                 aria-label={copy.clear}
                                 onClick={() => {
                                     clearChosenPlant();
-                                    choose(null);
-                                    setQuery("");
-                                    setActive(-1);
-                                    load();
+                                    setChosen(null);
+                                    finder.search("");
                                     document.getElementById(id)?.focus();
                                 }}
                             >
@@ -164,7 +90,7 @@ export function PlantFinder({
                 <p role="status" className={styles.sr}>
                     {visible && `${matches.length} ${copy.countUnit}`}
                 </p>
-                <div className={styles.results} hidden={!listOpen}>
+                <div className={styles.results} hidden={!expanded}>
                     <div
                         role="listbox"
                         id={id + "s"}
@@ -177,11 +103,9 @@ export function PlantFinder({
                                     type="button"
                                     tabIndex={-1}
                                     key={plant.eic}
-                                    role="option"
-                                    id={id + "-" + index}
-                                    aria-selected={index === active}
+                                    {...finder.option(index)}
                                     onMouseDown={(e) => e.preventDefault()}
-                                    onClick={() => pick(plant)}
+                                    onClick={() => finder.choose(plant)}
                                 >
                                     <strong>{plant.name}</strong>
                                     <small>
@@ -196,18 +120,18 @@ export function PlantFinder({
                 <div className={styles.selected} data-plant-selected="">
                     <p>{copy.approvedNote}</p>
                     <a
-                        href={signUpPath(tr ? "tr" : "en", chosen.eic)}
+                        href={signUpPath("tr", chosen.eic)}
                         className={styles.action}
                         onClick={() =>
                             rememberChosenPlant(chosen.eic, chosen.name)
                         }
                     >
-                        {copy.showHistory} <span aria-hidden="true">→</span>
+                        {copy.signUp} <span aria-hidden="true">→</span>
                     </a>
                 </div>
             )}
             <a className={styles.fallback} href={signUp}>
-                {copy.startTrial}
+                {copy.signUp}
             </a>
         </div>
     );

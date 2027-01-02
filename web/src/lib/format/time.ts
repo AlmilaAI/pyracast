@@ -236,11 +236,8 @@ export function turkishClockDative(clock: string): string {
     return "'e";
 }
 
-export function turkishClockLocative(clock: string): string {
-    const [hourText, minuteText] = clock.split(":");
-    const hour = Number(hourText);
-    const minute = Number(minuteText);
-    const spoken = minute === 0 ? hour : minute;
+/** The ending of "at" or "in" after a number below 100: 15'te, 20'de, 26'da. */
+function turkishLocative(spoken: number): string {
     if (spoken === 0) return "'da";
     const ones = spoken % 10;
     if (ones === 0) {
@@ -250,6 +247,17 @@ export function turkishClockLocative(clock: string): string {
     if (ones === 3 || ones === 4 || ones === 5) return "'te";
     if (ones === 6 || ones === 9) return "'da";
     return "'de";
+}
+
+export function turkishClockLocative(clock: string): string {
+    const [hourText, minuteText] = clock.split(":");
+    const minute = Number(minuteText);
+    return turkishLocative(minute === 0 ? Number(hourText) : minute);
+}
+
+/** The ending of a date that closes with its year: 23 Kasım 2026'da. */
+export function turkishYearLocative(day: string): string {
+    return turkishLocative(Number(day.slice(2, 4)));
 }
 
 export function formatRestoreDeadline(

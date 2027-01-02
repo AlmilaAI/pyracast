@@ -1,0 +1,651 @@
+import type { Locator, Page } from "@playwright/test";
+import plants from "../src/features/public-site/licensed-plants.json";
+import { matchPlants } from "../src/features/public-site/match-plant";
+import { signUpPath } from "../src/lib/chosen-plant";
+import { accessibilityViolations } from "./support/accessibility";
+import { expect, test } from "./support/test";
+import { downloadedRows } from "./support/workbook";
+
+const languages = ["tr", "en"] as const;
+type Language = (typeof languages)[number];
+const home = { tr: "/tr/", en: "/" } as const;
+const words = {
+    tr: {
+        clock: "Yarınki saat · Konya",
+        now: "Bu saat",
+        outage: "Arıza 13:00–15:00",
+        allHours: "24 saati göster",
+        plant: "Santral adı veya EIC",
+        start: "Ücretsiz deneyin",
+        next: "Devam edin",
+        excel: "Excel indir",
+        copy: "24 saati kopyala",
+        copied: "24 saat kopyalandı",
+        select: "Seçili sütunu kopyalayın",
+    },
+    en: {
+        clock: "Tomorrow’s hour · Konya",
+        now: "This hour",
+        outage: "Outage 13:00–15:00",
+        allHours: "Show 24 hours",
+        plant: "Plant name or EIC code",
+        start: "Start free trial",
+        next: "Continue",
+        excel: "Download Excel",
+        copy: "Copy 24 hours",
+        copied: "24 hours copied",
+        select: "Copy the selected column",
+    },
+} as const;
+// The browser of these tests stands at 15:00 in Türkiye on 10 November 2026, the example at the 11th.
+const day = {
+    date: "2026-11-11",
+    tr: "11 Kasım 2026",
+    en: "11 November 2026",
+} as const;
+
+const clockOf = (page: Page, language: Language) =>
+    page.getByRole("slider", { name: words[language].clock });
+const forecast = (page: Page) => page.locator("#how");
+/** What the table says for one hour. */
+const hourCell = (page: Page, hour: string) =>
+    forecast(page).getByRole("row", { name: hour }).getByRole("cell").last();
+const kwh = (text: string) => Number(text.replace(",", ""));
+const button = (page: Page, name: string) => page.getByRole("button", { name });
+
+async function open(page: Page, language: Language) {
+    await page.goto(home[language]);
+    // The browser has taken over once the server's day gives way to the day of this test.
+    await expect(
+        forecast(page).getByText(day[language], { exact: true }),
+    ).toBeVisible();
+}
+
+async function box(locator: Locator) {
+    await locator.scrollIntoViewIfNeeded();
+    return (await locator.boundingBox())!;
+}
+
+test("plant matches tolerate Turkish and ASCII letters and partial EIC codes", () => {
+    const entries = [
+        { name: "IŞIĞIM ÇÖZÜM İKİ", eic: "40WTEST-A", province: "İzmir" },
+    ];
+    for (const text of [
+        "ışığım",
+        "isigim",
+        "cozum iki",
+        "İKİ",
+        " 40wtest-a ",
+        "TEST",
+        "izmir",
+    ])
+        expect(matchPlants(entries, text)).toEqual(entries);
+    expect(matchPlants(entries, "absent")).toEqual([]);
+});
+
+for (const language of languages)
+    test(`the finder carries a plant chosen by keyboard into sign-up in ${language}`, async ({
+        page,
+    }) => {
+        const { plant: label, start, next } = words[language];
+        const plant = plants.find(({ province }) => province !== "Konya")!;
+        await open(page, language);
+        const input = page.getByRole("combobox", { name: label });
+        await expect(
+            page.getByRole("link", { name: start }).first(),
+        ).toHaveAttribute("href", signUpPath(language));
+        await input.fill(plant.province);
+        const options = page.getByRole("option");
+        await expect(options).toHaveCount(
+            matchPlants(plants, plant.province).length,
+        );
+        await input.fill(plant.eic);
+        await expect(options).toHaveCount(1);
+        await input.press("ArrowDown");
+        await expect(options).toHaveAttribute("aria-selected", "true");
+        await input.press("Enter");
+        await expect(input).toHaveValue(
+            `${plant.name} · ${plant.province} · ${plant.eic}`,
+        );
+        const link = page.getByRole("link", { name: next });
+        await expect(link).toBeFocused();
+        await expect(link).toHaveAttribute(
+            "href",
+            signUpPath(language, plant.eic),
+        );
+        await page.route("**/app/?signup=1*", (route) =>
+            route.fulfill({ body: "" }),
+        );
+        await link.press("Enter");
+        await expect(page).toHaveURL(signUpPath(language, plant.eic));
+        expect(
+            await page.evaluate(() =>
+                sessionStorage.getItem("pyracast.chosenPlant"),
+            ),
+        ).toBe(plant.eic);
+    });
+
+test("a typed name takes the visitor to its plant first, an unknown one to sign-up", async ({
+    page,
+}) => {
+    await open(page, "tr");
+    const input = page.getByRole("combobox", { name: words.tr.plant });
+    const start = page.getByRole("link", { name: words.tr.start }).first();
+    await input.fill("konya");
+    await expect(page.getByRole("option").first()).toBeVisible();
+    await start.click();
+    await expect(input).toBeFocused();
+    await expect(page.getByRole("option").first()).toBeVisible();
+    await page.getByRole("option").first().click();
+    await expect(
+        page.getByRole("link", { name: words.tr.next }),
+    ).toHaveAttribute("href", /plant=40W/);
+    // Writing again drops the choice.
+    await input.fill("böyle bir santral yok");
+    await expect(
+        page.getByText(
+            "Eşleşme yok. Santralinizi kayıt sırasında ekleyebilirsiniz.",
+        ),
+    ).toBeVisible();
+    await input.press("Escape");
+    await expect(input).toHaveAttribute("aria-expanded", "false");
+    await page.route("**/app/?signup=1*", (route) =>
+        route.fulfill({ body: "" }),
+    );
+    await start.click();
+    await expect(page).toHaveURL(signUpPath("tr"));
+    expect(
+        await page.evaluate(() =>
+            sessionStorage.getItem("pyracast.chosenPlant"),
+        ),
+    ).toBeNull();
+});
+
+test("sign-up stays open when the plant list or the tab's storage fails", async ({
+    page,
+}) => {
+    await page.addInitScript(() => {
+        Object.defineProperty(window, "sessionStorage", {
+            get() {
+                throw new DOMException("Storage disabled", "SecurityError");
+            },
+        });
+    });
+    await open(page, "tr");
+    await page.route("**/_next/static/chunks/**", (route) => route.abort());
+    const input = page.getByRole("combobox", { name: words.tr.plant });
+    await input.fill("konya");
+    await expect(page.getByRole("option")).toHaveCount(0);
+    await page.route("**/app/?signup=1*", (route) =>
+        route.fulfill({ body: "" }),
+    );
+    await page.getByRole("link", { name: words.tr.start }).first().click();
+    await expect(page).toHaveURL(signUpPath("tr"));
+});
+
+for (const language of languages)
+    test(`the clock opens at the visitor's hour and obeys the keyboard in ${language}`, async ({
+        page,
+    }) => {
+        await open(page, language);
+        const clock = clockOf(page, language);
+        await expect(clock).toHaveValue("900");
+        const at = async (hour: string) =>
+            `${hour}, ${await hourCell(page, `${hour.slice(0, 2)}:00`).innerText()} MWh`;
+        await expect(clock).toHaveAttribute(
+            "aria-valuetext",
+            await at("15:00"),
+        );
+        await clock.focus();
+        await page.keyboard.press("ArrowRight");
+        await expect(clock).toHaveValue("915");
+        await page.keyboard.press("ArrowLeft");
+        await page.keyboard.press("ArrowDown");
+        await expect(clock).toHaveValue("885");
+        await expect(clock).toHaveAttribute(
+            "aria-valuetext",
+            await at("14:45"),
+        );
+        await expect(
+            page.getByRole("figure").getByText("14:00–15:00"),
+        ).toBeVisible();
+        await page.keyboard.press("End");
+        await expect(clock).toHaveValue("1439");
+        await expect(clock).toHaveAttribute(
+            "aria-valuetext",
+            `23:59, ${language === "tr" ? "0,000" : "0.000"} MWh`,
+        );
+        await button(page, words[language].now).click();
+        await expect(clock).toHaveValue("900");
+    });
+
+test.describe("touch", () => {
+    test.use({ hasTouch: true, viewport: { width: 390, height: 844 } });
+    test("a finger turns the clock sideways and scrolls the page up and down", async ({
+        page,
+    }) => {
+        await open(page, "tr");
+        const clock = clockOf(page, "tr");
+        const finger = await page.context().newCDPSession(page);
+        const touch = (
+            type: "touchStart" | "touchMove" | "touchEnd",
+            x?: number,
+            y?: number,
+        ) =>
+            finger.send("Input.dispatchTouchEvent", {
+                type,
+                touchPoints: x === undefined ? [] : [{ x, y: y! }],
+            });
+        const track = await box(clock.locator(".."));
+        const middle = track.y + track.height / 2;
+        await page.touchscreen.tap(track.x + track.width / 3, middle);
+        await expect(clock).toHaveValue("480");
+
+        await touch("touchStart", track.x + track.width / 3, middle);
+        for (let step = 1; step <= 8; step++)
+            await touch(
+                "touchMove",
+                track.x + track.width * (1 / 3 + step / 24),
+                middle,
+            );
+        await touch("touchEnd");
+        await expect(clock).toHaveValue("960");
+
+        const before = await page.evaluate(() => scrollY);
+        await touch("touchStart", track.x + 40, middle);
+        for (let step = 1; step <= 8; step++)
+            await touch("touchMove", track.x + 40, middle - 20 * step);
+        await touch("touchEnd");
+        await expect
+            .poll(() => page.evaluate(() => scrollY))
+            .toBeGreaterThan(before + 50);
+        await expect(clock).toHaveValue("960");
+    });
+});
+
+test("the sun over the field can be dragged from morning to evening", async ({
+    page,
+}) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await open(page, "tr");
+    const clock = clockOf(page, "tr");
+    const field = await box(page.locator("figure canvas"));
+    const across = async (from: number, to: number) => {
+        await page.mouse.move(
+            field.x + field.width * from,
+            field.y + field.height / 3,
+        );
+        await page.mouse.down();
+        await page.mouse.move(
+            field.x + field.width * to,
+            field.y + field.height / 3,
+            { steps: 8 },
+        );
+        await page.mouse.up();
+    };
+    await expect(page.locator("figure canvas")).toBeVisible();
+    await across(0.5, 0.15);
+    await expect
+        .poll(async () => Number(await clock.inputValue()))
+        .toBeLessThan(600);
+    await across(0.15, 0.85);
+    await expect
+        .poll(async () => Number(await clock.inputValue()))
+        .toBeGreaterThan(930);
+});
+
+test("an outage takes its two hours out of clock, table, copy and Excel", async ({
+    page,
+    context,
+    baseURL,
+}) => {
+    await context.grantPermissions(["clipboard-read", "clipboard-write"], {
+        origin: baseURL!,
+    });
+    await open(page, "tr");
+    const energies = forecast(page).locator("tbody td:last-child");
+    const values = () => energies.allInnerTexts();
+    await expect(energies).toHaveCount(24);
+    const before = await values();
+    const sum = (texts: string[]) =>
+        texts.reduce((total, text) => total + kwh(text), 0);
+    const total = forecast(page).getByText(/^Toplam/);
+    const totalled = (texts: string[]) =>
+        new RegExp(
+            `^Toplam ${(sum(texts) / 1000).toFixed(3).replace(".", ",")} MWh`,
+        );
+    expect(kwh(before[13]!)).toBeGreaterThan(0);
+    await expect(total).toHaveText(totalled(before));
+
+    await clockOf(page, "tr").focus();
+    await page.keyboard.press("ArrowLeft");
+    await button(page, words.tr.outage).click();
+    await expect(button(page, words.tr.outage)).toHaveAttribute(
+        "aria-pressed",
+        "true",
+    );
+    const after = before.with(13, "0,000").with(14, "0,000");
+    expect(await values()).toEqual(after);
+    await expect(total).toHaveText(totalled(after));
+    await expect(clockOf(page, "tr")).toHaveAttribute(
+        "aria-valuetext",
+        "14:45, 0,000 MWh",
+    );
+
+    await button(page, words.tr.copy).click();
+    await expect(button(page, words.tr.copied)).toBeVisible();
+    expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(
+        after.join("\n"),
+    );
+
+    const [file] = await Promise.all([
+        page.waitForEvent("download"),
+        button(page, words.tr.excel).click(),
+    ]);
+    expect(file.suggestedFilename()).toBe(`Pyracast-${day.date}-tr.xlsx`);
+    const clock = (hour: number) => `${hour}:00`.padStart(5, "0");
+    expect(await downloadedRows(file)).toEqual([
+        ["Tarih", "Başlangıç", "Bitiş", "Tahmin (MWh)"],
+        ["Örnek · Konya · 10 MW AC", null, null, null],
+        ...Array.from({ length: 11 }, (_, index) => 7 + index).map((hour) => [
+            day.date,
+            clock(hour),
+            clock(hour + 1),
+            kwh(after[hour]!) / 1000,
+        ]),
+    ]);
+    const facts = await downloadedRows(file, 2);
+    expect(facts).toContainEqual(["Arıza", "13:00–15:00"]);
+    expect(facts).toContainEqual(["Günlük toplam (MWh)", sum(after) / 1000]);
+});
+
+test("the column can be copied by hand where the clipboard is closed", async ({
+    page,
+}) => {
+    await page.addInitScript(() => {
+        Object.defineProperty(navigator, "clipboard", {
+            value: { writeText: () => Promise.reject(new Error("closed")) },
+        });
+    });
+    await open(page, "en");
+    await button(page, words.en.copy).click();
+    await expect(button(page, words.en.select)).toBeVisible();
+    const column = forecast(page).getByRole("textbox", { name: "MWh" });
+    await expect(column).toHaveValue(
+        (
+            await forecast(page).locator("tbody td:last-child").allInnerTexts()
+        ).join("\n"),
+    );
+    expect(
+        await column.evaluate(
+            (area: HTMLTextAreaElement) =>
+                area.selectionEnd - area.selectionStart,
+        ),
+    ).toBe(24 * 6 - 1);
+});
+
+test("a phone lists the daylight hours and all 24 on request", async ({
+    page,
+}) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await open(page, "en");
+    const rows = forecast(page).locator("tbody tr:visible");
+    await expect(rows).toHaveCount(11);
+    await expect(rows.first()).toContainText("07:00");
+    await page.getByRole("checkbox", { name: words.en.allHours }).check();
+    await expect(rows).toHaveCount(24);
+});
+
+test("the example moves on at midnight in Türkiye and when a kept page returns", async ({
+    page,
+}) => {
+    const shown = (date: string) =>
+        forecast(page).locator(`time[datetime="${date}"]`);
+    await page.clock.setSystemTime("2026-11-10T20:59:30Z");
+    await page.goto("/tr/");
+    await expect(shown("2026-11-11")).toHaveText("11 Kasım 2026");
+    await expect(clockOf(page, "tr")).toHaveValue("630");
+    await page.clock.runFor(31_000);
+    await expect(shown("2026-11-12")).toHaveText("12 Kasım 2026");
+
+    await page.clock.setSystemTime("2026-12-01T09:20:00Z");
+    await page.evaluate(() =>
+        window.dispatchEvent(
+            new PageTransitionEvent("pageshow", { persisted: true }),
+        ),
+    );
+    await expect(shown("2026-12-02")).toHaveText("2 Aralık 2026");
+    await expect(clockOf(page, "tr")).toHaveValue("740");
+});
+
+test("the browser takes over the server's hour without changing it", async ({
+    page,
+}) => {
+    await expect(async () => {
+        const response = await page.request.get("/tr/");
+        await page.clock.setSystemTime(response.headers().date!);
+        const html = await response.text();
+        const [, served] = html.match(/aria-valuetext="([^"]+)"/)!;
+        await page.goto("/tr/");
+        const clock = clockOf(page, "tr");
+        const first = await clock.getAttribute("aria-valuetext");
+        expect(first!.slice(-10)).toBe(served!.slice(-10));
+        // A drawn field proves that the browser has taken over.
+        await expect(page.locator("figure canvas")).toBeVisible();
+        expect(await clock.getAttribute("aria-valuetext")).toBe(first);
+    }).toPass();
+});
+
+for (const language of languages)
+    test(`twice the text size keeps every link and figure on the screen in ${language}`, async ({
+        page,
+    }) => {
+        await page.setViewportSize({ width: 640, height: 900 });
+        await open(page, language);
+        await page.evaluate(() => {
+            document.documentElement.style.fontSize = "200%";
+        });
+        const cut = await page.evaluate(() =>
+            [
+                ...document.querySelectorAll(
+                    "header :is(a, summary), main :is(a, button, h2, p, dd, td), footer a",
+                ),
+            ]
+                .filter(
+                    (element) =>
+                        element.checkVisibility({
+                            contentVisibilityAuto: true,
+                        }) &&
+                        element.getBoundingClientRect().right > innerWidth + 1,
+                )
+                .map((element) => element.textContent),
+        );
+        expect(cut).toEqual([]);
+        await page.locator("header summary").click();
+        await expect(
+            page.locator("header details").getByRole("link").last(),
+        ).toBeInViewport();
+    });
+
+for (const language of languages)
+    test(`the phone menu leads to a section and the plants' table to sign-up and contact in ${language}`, async ({
+        page,
+    }) => {
+        await page.setViewportSize({ width: 390, height: 844 });
+        await open(page, language);
+        const menu = page.locator("header details");
+        const summary = menu.locator("summary");
+        const bar = await page.getByRole("banner").boundingBox();
+        await summary.click();
+        expect(await page.getByRole("banner").boundingBox()).toEqual(bar);
+        await page.keyboard.press("Escape");
+        await expect(menu).not.toHaveAttribute("open", "");
+        await summary.click();
+        await menu
+            .getByRole("link", {
+                name: language === "tr" ? "Teklif ve KGÜP" : "Offers & KGÜP",
+            })
+            .click();
+        await expect(menu).not.toHaveAttribute("open", "");
+        await expect(page).toHaveURL(`${home[language]}#how`);
+        await expect(
+            forecast(page).getByRole("heading").first(),
+        ).toBeInViewport();
+
+        const plantLink = (name: string) =>
+            page.locator("#plants-info").getByRole("link", { name });
+        await expect(
+            plantLink(language === "tr" ? "Hesap açın" : "Create account"),
+        ).toHaveAttribute("href", signUpPath(language));
+        await plantLink(
+            language === "tr" ? "Bize ulaşın" : "Talk to us",
+        ).click();
+        await expect(
+            page.getByRole("link", { name: "info@pyracast.app" }),
+        ).toBeInViewport();
+    });
+
+for (const language of languages)
+    test(`the page reads, and signs up without a script in ${language}`, async ({
+        browser,
+        baseURL,
+    }) => {
+        const context = await browser.newContext({
+            baseURL,
+            javaScriptEnabled: false,
+            viewport: { width: 390, height: 844 },
+        });
+        const page = await context.newPage();
+        await page.goto(home[language]);
+        const { now, excel, copy, outage, start } = words[language];
+        for (const name of [now, excel, copy, outage])
+            await expect(button(page, name)).toBeHidden();
+        await expect(page.getByRole("slider")).toBeHidden();
+        await expect(page.getByRole("combobox")).toBeHidden();
+        await expect(forecast(page).locator("tbody tr:visible")).toHaveCount(
+            24,
+        );
+        await expect(page.locator("figure")).toContainText("MWh");
+        await page.locator("summary").click();
+        await expect(
+            page.getByRole("banner").getByRole("link", {
+                name: language === "tr" ? "Teklif ve KGÜP" : "Offers & KGÜP",
+            }),
+        ).toBeVisible();
+        await page.locator("summary").click();
+        const plant = plants[0]!;
+        await page
+            .getByRole("textbox", {
+                name: language === "tr" ? "EIC kodu" : "EIC code",
+            })
+            .fill(plant.eic);
+        await page.route("**/app/?*", (route) => route.fulfill({ body: "" }));
+        await button(page, start).click();
+        expect(Object.fromEntries(new URL(page.url()).searchParams)).toEqual(
+            Object.fromEntries(
+                new URL(signUpPath(language, plant.eic), baseURL).searchParams,
+            ),
+        );
+        await context.close();
+    });
+
+test("the field is at rest at once for a visitor who wants less motion", async ({
+    page,
+}) => {
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await open(page, "tr");
+    const canvas = page.locator("figure canvas");
+    await expect(canvas).toBeVisible();
+    await clockOf(page, "tr").focus();
+    const [before, moved, settled] = await canvas.evaluate(
+        async (field: HTMLCanvasElement) => {
+            const before = field.toDataURL();
+            const key = { key: "ArrowLeft", bubbles: true };
+            for (let step = 0; step < 12; step++) {
+                document.activeElement!.dispatchEvent(
+                    new KeyboardEvent("keydown", key),
+                );
+                await new Promise(requestAnimationFrame);
+            }
+            await new Promise(requestAnimationFrame);
+            const moved = field.toDataURL();
+            await new Promise((done) => setTimeout(done, 1200));
+            return [before, moved, field.toDataURL()];
+        },
+    );
+    expect(moved).not.toBe(before);
+    expect(settled).toBe(moved);
+    await expect(clockOf(page, "tr")).toHaveValue("720");
+});
+
+for (const language of languages)
+    test(`every sky and width is readable and accessible in ${language}`, async ({
+        page,
+    }) => {
+        test.setTimeout(90_000);
+        const faults: string[] = [];
+        page.on("pageerror", ({ message }) => faults.push(message));
+        page.on("console", (message) => {
+            if (/content security policy|hydrat/i.test(message.text()))
+                faults.push(message.text());
+        });
+        await page.emulateMedia({ reducedMotion: "reduce" });
+        await open(page, language);
+        await button(page, words[language].outage).click();
+        for (const [width, height] of [
+            [1440, 900],
+            [1280, 720],
+            [1024, 768],
+            [768, 1024],
+            [390, 844],
+            [360, 740],
+            [320, 640],
+        ] as const) {
+            await page.setViewportSize({ width, height });
+            const at = `${width}`;
+            expect(
+                await page.evaluate(() => document.documentElement.scrollWidth),
+                at,
+            ).toBe(width);
+            const tooSmall = await page
+                .locator("body *:visible")
+                .evaluateAll((elements) =>
+                    elements
+                        .filter(
+                            (element) =>
+                                [...element.childNodes].some(
+                                    (node) =>
+                                        node.nodeType === Node.TEXT_NODE &&
+                                        node.textContent!.trim(),
+                                ) &&
+                                parseFloat(getComputedStyle(element).fontSize) <
+                                    12,
+                        )
+                        .map(({ textContent }) => textContent),
+                );
+            expect(tooSmall, at).toEqual([]);
+        }
+        const clock = clockOf(page, language);
+        for (const [width, height] of [
+            [1440, 900],
+            [390, 844],
+        ] as const) {
+            await page.setViewportSize({ width, height });
+            for (const [minute, sky] of [
+                ["470", "am"],
+                ["720", "day"],
+                ["1030", "pm"],
+                ["1300", "night"],
+            ] as const) {
+                await clock.fill(minute);
+                await expect(
+                    page.locator("main [data-sky]").first(),
+                ).toHaveAttribute("data-sky", sky);
+                expect(
+                    await accessibilityViolations(page),
+                    `${width} ${sky}`,
+                ).toEqual([]);
+            }
+        }
+        expect(faults).toEqual([]);
+    });

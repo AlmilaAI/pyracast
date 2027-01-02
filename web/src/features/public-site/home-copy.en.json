@@ -11,70 +11,169 @@
     "back": "Back to home",
     "trial": "Create an account",
     "how": "How it works",
-    "title": "Your solar plant’s output tomorrow,",
-    "accent": "hour by hour.",
-    "intro": "Pyracast forecasts the output of solar plants in Türkiye. Hourly for your bid and KGÜP (production plan), updated all day.",
-    "comparison": "Check our forecast against your plant’s history.",
-    "process": "From bid to review in Türkiye",
-    "steps": [
-        [
-            "Day-ahead bid",
-            "Download tomorrow’s forecast in Excel. For licensed plants you can also copy all 24 hourly values in MWh."
-        ],
-        [
-            "Generation schedule",
-            "Enter a planned shutdown. The forecast drops to zero for those hours."
-        ],
-        [
-            "Breakdown",
-            "Record a shutdown to set the forecast to zero while the plant is down. Unless TEİAŞ has issued an instruction or restricted changes, you can update the schedule in TPYS up to 30 minutes before delivery."
-        ],
-        [
-            "Outage check",
-            "If we detect a daytime stop with no outage on record, we ask you to confirm it."
-        ]
-    ],
-    "requirements": "What do you need to get started?",
-    "plants": [
-        [
-            "Licensed, selling directly in Türkiye",
-            "Plant name or EIC code. We get output and the KGÜP (production plan) from EPİAŞ when we can match the records."
-        ],
-        ["Licensed, with an aggregator in Türkiye", "Plant name or EIC code."],
-        [
-            "Unlicensed in Türkiye",
-            "Upload hourly output in Excel or CSV: at least the last three weeks for the first forecast, three months or more to compare past days."
-        ]
-    ],
-    "deliveryTitle": "How forecasts arrive",
-    "delivery": [
-        ["Horizon", "Today, tomorrow and the day after."],
-        [
-            "Updates",
-            "Refreshes through the day as new weather and recorded outages arrive."
-        ],
-        [
-            "Delivery",
-            "Hourly table on screen with Excel download for the selected day. Email with Excel attached at the time you choose: tomorrow’s forecast, and today’s if you want it."
-        ],
-        [
-            "Recipients",
-            "Workspace members and any addresses you add, including people without accounts."
-        ]
-    ],
-    "portfolioContact": "Aggregator or portfolio",
-    "future": "Our goal is autonomous operation.",
-    "plans": [
-        ["Wind", "Generation forecasts for wind farms."],
-        [
-            "Inverters and SCADA",
-            "Fault detection, alerts and automatic outage response."
-        ],
-        ["Trading", "Intraday decision support, then automated trading."],
-        ["Reporting", "Production and trading reports in one place."]
-    ],
-    "direction": "Today we forecast generation; next we plan four areas.",
-    "offer": "The trial is free, with no commitment. If you accept our written offer, paid service starts on the date it specifies.",
     "proofRequestLink": "Request a private comparison for your own plant",
-    "trialLink": "Compare 30 days side by side in Excel"
+    "trialLink": "Compare 30 days side by side in Excel",
+    "home": {
+        "nav": {
+            "comparison": "Accuracy",
+            "forecast": "Offers & KGÜP",
+            "cost": "Imbalance cost",
+            "contact": "Contact"
+        },
+        "opening": {
+            "title": ["Hourly solar", "generation forecasts"],
+            "intro": "Pyracast forecasts hourly output for solar plants in Türkiye. Forecasts update throughout the day for offers and production plans.",
+            "elsewhere": "Unlicensed plants and portfolios"
+        },
+        "finder": {
+            "label": "Plant name or EIC code",
+            "start": "Start free trial",
+            "next": "Continue",
+            "none": "No match. You can add your plant when you sign up.",
+            "count": "plants",
+            "code": "EIC code"
+        },
+        "clock": {
+            "day": "Tomorrow",
+            "label": "Tomorrow’s hour · Konya",
+            "now": "This hour",
+            "basis": "Example · Konya · 10 MW AC · Clear sky · Single-axis tracking"
+        },
+        "proof": {
+            "heading": "Average error, share of AC capacity",
+            "hours": "Daylight hours"
+        },
+        "comparison": {
+            "model": "Our current model",
+            "plan": "First KGÜP",
+            "plants": "Licensed sites",
+            "ofAcPower": "Error / AC capacity",
+            "ofOutput": "Error / output",
+            "groups": {
+                "all": "Compared",
+                "yekdem": "YEKDEM",
+                "other": "Other"
+            },
+            "method": "How we measure error",
+            "monthly": "Monthly error / AC capacity",
+            "data": "Output and KGÜP · EPİAŞ",
+            "calculation": "Analysis · Pyracast"
+        },
+        "forecast": {
+            "title": "Tomorrow’s forecast",
+            "days": "Today, tomorrow and the day after.",
+            "updates": "Forecasts update as weather data comes in and as you enter outages or planned stops.",
+            "by": "By",
+            "steps": [
+                {
+                    "at": "12:30",
+                    "name": "Day-ahead offer",
+                    "text": "Download tomorrow’s forecast in Excel. If you sell at the market price, copy the offer quantities too."
+                },
+                {
+                    "at": "15:30",
+                    "name": "KGÜP · Daily production plan",
+                    "text": "Check the latest forecast. Copy all 24 hourly values into your plan in one go."
+                }
+            ],
+            "fault": {
+                "name": "If a fault occurs",
+                "text": "Unless a dispatch order or constraint applies, you can revise KGÜP until 30 minutes before delivery. That can reduce the plan deviation charge (KÜPST)."
+            },
+            "mail": "Choose when your Excel file arrives by email.",
+            "follow": "If daytime output stopped and nothing is recorded, we ask you.",
+            "weather": "Weather data"
+        },
+        "table": {
+            "plant": "Konya",
+            "basis": "Example · 10 MW AC · Clear sky · Single-axis tracking",
+            "total": "Total",
+            "peak": "Peak",
+            "outage": "Outage",
+            "allHours": "Show 24 hours",
+            "hour": "Hour",
+            "download": "Download Excel",
+            "failed": "Could not prepare the Excel file. Try again.",
+            "copy": "Copy 24 hours",
+            "copied": "24 hours copied",
+            "select": "Copy the selected column"
+        },
+        "sheet": {
+            "name": "Forecast",
+            "about": "About",
+            "title": "Example · Konya · 10 MW AC",
+            "item": "Item",
+            "value": "Value",
+            "example": "Example",
+            "conditions": "Clear sky · Single-axis tracking",
+            "basis": "Conditions",
+            "zone": "Time zone",
+            "time": "Türkiye time (UTC+3)",
+            "outage": "Outage",
+            "total": "Daily total (MWh)",
+            "date": "Date",
+            "start": "Start",
+            "end": "End",
+            "forecast": "Forecast (MWh)"
+        },
+        "cost": {
+            "summary": "You sold 4 MWh and produced 3. The net cost depends on prices and whether the system was short or long that hour.",
+            "link": "Calculate your cost",
+            "dayAhead": "Day-ahead price (MCP)",
+            "balancing": "Balancing price (SMP)",
+            "unit": "TRY/MWh",
+            "direction": "System direction",
+            "directions": {
+                "deficit": "Short",
+                "surplus": "Long",
+                "balanced": "Balanced"
+            },
+            "imbalance": "Imbalance",
+            "table": "Net imbalance cost",
+            "hour": "Hour",
+            "column": "Net cost of a 1 MWh shortfall (TRY)"
+        },
+        "plants": {
+            "title": "Start with your plant",
+            "head": [
+                "How you sell",
+                "What we need",
+                "Who bears imbalance and KÜPST?"
+            ],
+            "rows": [
+                {
+                    "name": "Licensed · direct sales",
+                    "need": "Plant name or EIC code. We get output and any matching KGÜP from EPİAŞ.",
+                    "charge": "The plant pays both charges. A balance group can offset some of the imbalance."
+                },
+                {
+                    "name": "Licensed · via aggregator",
+                    "need": "Plant name or EIC code.",
+                    "charge": "The aggregator settles with the market. Your contract sets your share."
+                },
+                {
+                    "name": "Unlicensed",
+                    "action": "signUp",
+                    "need": "Plant details and hourly output (Excel or CSV). At least the last 7 days for a first forecast (ideally 3 weeks), 3 months to compare past days.",
+                    "charge": "Distribution grid? The supplier or aggregator pools deviations. Transmission grid? You file the plan."
+                },
+                {
+                    "name": "Portfolio",
+                    "action": "contact",
+                    "need": "Send your plant list. Receive every forecast in a single CSV or Excel file.",
+                    "charge": "As aggregator you settle with the market. Contracts determine how you allocate charges to plants."
+                }
+            ],
+            "actions": {
+                "signUp": "Create account",
+                "contact": "Talk to us"
+            },
+            "request": "Request a comparison for your plant"
+        },
+        "footer": {
+            "title": "Try it for free",
+            "terms": "There’s no commitment. If you accept our written offer, paid service starts on the date in the offer.",
+            "compare": "Compare 30 days in Excel"
+        }
+    }
 }

@@ -17,7 +17,45 @@
         sans-serif;
     color-scheme: light;
 
+    --blue-10: #fbfdfe;
+    --blue-104: #dce9ed;
+    --blue-124: #d2e3ed;
+    --blue-149: #b3d6ff;
+    --blue-157: #cfdfdf;
+    --blue-169: #c8d7e0;
+    --blue-173: #c9d4dd;
+    --blue-175: #c0d2e5;
+    --blue-180: #c4d1de;
+    --blue-220: #afccdf;
+    --blue-231: #89baff;
+    --blue-27: #f1f8ff;
+    --blue-280: #9bbad4;
+    --blue-31: #f3f8fb;
+    --blue-335: #94acbf;
+    --blue-337: #568cfc;
+    --blue-359: #90abb7;
+    --blue-431: #7296b0;
+    --blue-514: #609893;
+    --blue-527: #527b9f;
+    --blue-53: #e6f3fd;
     --blue-575: #3874a1;
+    --blue-586: #154abe;
+    --blue-604: #526878;
+    --blue-620: #45617d;
+    --blue-639: #3a5c7e;
+    --blue-643: #465e70;
+    --blue-667: #385772;
+    --blue-680: #35526e;
+    --blue-724: #284865;
+    --blue-729: #285262;
+    --blue-73: #e3edf6;
+    --blue-759: #203e5b;
+    --blue-780: #193657;
+    --blue-782: #1c3953;
+    --blue-800: #09285d;
+    --blue-869: #0b2438;
+    --blue-869-a: #0a2039;
+    --blue-878-a17: #0a24342b;
     --green-139: #d3e4d8;
     --green-143: #d0e5d9;
     --green-161: #cddfd0;
@@ -31,7 +69,9 @@
     --green-286: #a8c4b7;
     --green-322-a18: #9dbda12e;
     --green-322-a22: #9dbda137;
+    --green-357: #94b497;
     --green-545: #4f9973;
+    --green-557: #5a8880;
     --green-692: #37664c;
     --green-706: #395d47;
     --neutral-0-a15: #ffffff25;
@@ -64,6 +104,12 @@
     --olive-163: #d8dccf;
     --olive-163-a: #d9decd;
     --olive-94: #e9ede1;
+    --orange-225: #ffd98c;
+    --orange-273: #ffce74;
+    --orange-453: #ff9318;
+    --orange-463: #ed6225;
+    --orange-63: #fff1df;
+    --orange-88: #fae4d7;
     --red-165: #edc5bd;
     --red-29: #fff3f0;
     --red-35: #fff0ed;
@@ -71,6 +117,7 @@
     --red-616: #963c2e;
     --red-639: #8c392c;
     --red-692: #7a2f23;
+    --yellow-284: #ffe46e;
 
     /* Spacing in quarter-rem steps: --space-4 is 1rem. */
     --space-0-25: 0.0625rem;
@@ -120,6 +167,7 @@
     --space-9-5: 2.375rem;
     --space-10: 2.5rem;
     --space-10-4: 2.6rem;
+    --space-11: 2.75rem;
     --space-12: 3rem;
     --space-14: 3.5rem;
     --space-16: 4rem;

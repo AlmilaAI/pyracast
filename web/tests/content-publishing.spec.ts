@@ -656,31 +656,24 @@ test("English methodology and Turkish guide pair reciprocally when served and de
             });
             try {
                 const page = await context.newPage();
-                await page.goto(`${origin}/tr/`);
-                if (viewport.width === 390) {
-                    await page.locator("header details summary").click();
-                }
-                await expect(
-                    page
-                        .locator("header")
-                        .getByRole("link", {
+                for (const address of ["/tr/", "/tr/iletisim/"]) {
+                    await page.goto(origin + address);
+                    if (viewport.width === 390)
+                        await page.locator("header details summary").click();
+                    // The home page's wide bar holds its own sections only.
+                    if (viewport.width === 390 || address !== "/tr/")
+                        await expect(
+                            page.locator(
+                                `header a[href="${trMethodPath}"]:visible`,
+                            ),
+                        ).toHaveText("Nasıl ölçüyoruz");
+                    await expect(
+                        page.locator("footer").getByRole("link", {
                             name: "Nasıl ölçüyoruz",
                             exact: true,
-                        })
-                        .first(),
-                ).toHaveAttribute("href", trMethodPath);
-                await expect(
-                    page.locator("footer").getByRole("link", {
-                        name: "Nasıl ölçüyoruz",
-                        exact: true,
-                    }),
-                ).toHaveAttribute("href", trMethodPath);
-                await expect(
-                    page.locator("#comparison").getByRole("link", {
-                        name: "Nasıl ölçüyoruz",
-                        exact: true,
-                    }),
-                ).toHaveAttribute("href", trMethodPath);
+                        }),
+                    ).toHaveAttribute("href", trMethodPath);
+                }
 
                 // EN -> TR paired switch without script
                 await page.goto(`${origin}${enMethodPath}`);
