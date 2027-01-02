@@ -9,6 +9,7 @@ from pyracast.accounts.retention import (
     purge_ended_support_visits,
     reclaim_abandoned_signups,
 )
+from pyracast.links.discovery import expire_disabled_stations
 from pyracast.links.storage import purge_replies
 from pyracast.method_forecasts.stop_light import purge_old_light
 from pyracast.notifications.outbox import purge_finished_mail
@@ -49,6 +50,7 @@ def _erase_proof_requests(cutoff: datetime, limit: int) -> int:
 # How long each kind of row is kept after it ended: the owner's privacy decision, changed only
 # with the owner.
 RETENTION = (
+    Retention("station_lists", timedelta(0), expire_disabled_stations),
     Retention("source_replies", timedelta(days=35), purge_replies),
     Retention("abandoned_production_imports", timedelta(0), expire_abandoned_production_imports),
     Retention("sessions", timedelta(0), end_expired_sessions),

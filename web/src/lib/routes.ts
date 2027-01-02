@@ -41,6 +41,8 @@ export const routes = {
     workspaces: () => "/app/w/",
     consoleWorkspace: (tenant: number) => `/admin/workspaces/${tenant}/`,
     portfolio: workspace,
+    settings: (tenant: number, account?: number | "new") =>
+        `${workspace(tenant)}settings/${account ? `?account=${account}` : ""}`,
     members: (tenant: number) => `${workspace(tenant)}members/`,
     inbox: (tenant: number, request?: number) =>
         `${workspace(tenant)}inbox/${request ? `?request=${request}` : ""}`,
@@ -95,7 +97,14 @@ export const routes = {
 };
 
 export type Screen =
-    "portfolio" | "plant" | "members" | "inbox" | "trash" | "account" | "other";
+    | "portfolio"
+    | "plant"
+    | "settings"
+    | "members"
+    | "inbox"
+    | "trash"
+    | "account"
+    | "other";
 
 export function screenOf(pathname: string): Screen {
     if (pathname === routes.account()) return "account";
@@ -104,7 +113,10 @@ export function screenOf(pathname: string): Screen {
     const section = match[1];
     if (section === undefined) return "portfolio";
     if (section === "plants") return "plant";
-    return section === "members" || section === "inbox" || section === "trash"
+    return section === "settings" ||
+        section === "members" ||
+        section === "inbox" ||
+        section === "trash"
         ? section
         : "other";
 }

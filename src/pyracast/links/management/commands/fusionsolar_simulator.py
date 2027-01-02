@@ -37,6 +37,8 @@ class Command(BaseCommand):
     requires_system_checks = ()
 
     def add_arguments(self, parser: ArgumentParser) -> None:
+        parser.add_argument("--setup", action="store_true")
+        parser.add_argument("--sites", type=int, default=3)
         parser.add_argument("--legacy", action="store_true")
         parser.add_argument("--stuck", action="store_true")
         parser.add_argument("--late", type=int, default=20)
@@ -44,6 +46,8 @@ class Command(BaseCommand):
 
     def handle(self, *args: Any, **options: Any) -> None:
         Handler.simulator = Simulator(
+            setup=options["setup"],
+            sites=options["sites"],
             legacy=options["legacy"],
             stuck=options["stuck"],
             late=options["late"],

@@ -34,6 +34,7 @@ PURGED = frozenset(
         "links.Device",
         "links.DeviceDay",
         "links.LinkedHour",
+        "links.SourceAccount",
         "links.SourceGrant",
         "links.SourceInvite",
         "links.SourceReply",

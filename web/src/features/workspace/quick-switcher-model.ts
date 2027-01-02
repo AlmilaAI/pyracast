@@ -142,7 +142,9 @@ export function buildQuickItems({
                 group: "pages",
                 label: labels.members,
                 keywords: labels.members,
-                href: routes.members(tenant.id),
+                href: tenant.plant_links
+                    ? routes.settings(tenant.id)
+                    : routes.members(tenant.id),
             });
         }
     }

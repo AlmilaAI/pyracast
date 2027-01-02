@@ -720,8 +720,24 @@ def _another_workspace_is_absent(exchange: Exchange, form: Form, actor: Actor) -
     ("route", "method"), list(CASES), ids=[f"{method} {route}" for route, method in CASES]
 )
 def test_a_member_of_another_workspace_cannot_tell_or_touch_its_objects(
-    route: str, method: str, pair: WorkspacePair, inputs: InputReads
+    route: str, method: str, pair: WorkspacePair, inputs: InputReads, settings: LazySettings
 ) -> None:
+    if route.endswith("/links/"):
+        import httpx
+
+        from pyracast.links.connections import change as change_link
+        from pyracast.links.runtime import collect
+        from pyracast.links.simulator import Simulator
+
+        settings.PYRACAST_PLANT_LINKS = True
+        change_link(
+            Member(pair.b.screens.admin),
+            pair.b.tenant_id,
+            "check",
+            account=pair.b.connection_id,
+            revision=1,
+        )
+        collect(pair.b.connection_id, transport=httpx.MockTransport(Simulator(setup=True)))
     case = CASES[route, method]
     policy = ROUTE_POLICIES[route][method]
     control = _control(policy)

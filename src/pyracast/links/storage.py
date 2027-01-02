@@ -1,5 +1,4 @@
 import json
-import struct
 import zlib
 from collections import defaultdict
 from datetime import UTC, date, datetime, timedelta
@@ -268,7 +267,7 @@ def _point(device: Device, item: Sample, now: datetime, live: bool) -> dict[str,
     if live:
         device.fresh = (
             device.polled_at is not None
-            and timedelta(0) < now - device.polled_at <= timedelta(minutes=20)
+            and now > device.polled_at
             and values.get("connected") == 1
             and any(
                 v is not None and device.latest.get(key) is not None and device.latest[key] != v
@@ -304,6 +303,8 @@ def _arrays(
     for key, points in updates.items():
         pk, day, quantity = key
         row = current.get(key)
+        if row and row.unit != units[quantity]:
+            raise RefusalError("schema")
         slots: list[float | None] = list(row.values) if row else [None] * (1440 // step)
         for index, value in points.items():
             slots[index] = value
@@ -382,9 +383,7 @@ def _samples(task: Task, answer: Answer, now: datetime, adapter: Reader) -> dict
             raise RefusalError("schema")
         seen.add(identity)
         for quantity, value in _point(device, item, now, live).items():
-            updates[device.pk, at.date(), quantity][index] = (
-                None if value is None else struct.unpack("f", struct.pack("f", value))[0]
-            )
+            updates[device.pk, at.date(), quantity][index] = value
     _arrays(
         updates,
         step,
@@ -410,12 +409,30 @@ def _samples(task: Task, answer: Answer, now: datetime, adapter: Reader) -> dict
 
 def store(task: Task, answer: Answer, now: datetime, adapter: Reader) -> bool:
     if task.devices:
+        if task.endpoint == "live":
+            denied = {g.pk for g in task.grants if g.denied_at}
+            for device in task.devices:
+                if device.grant_id in denied:
+                    device.polled_at = None
         split = _samples(task, answer, now, adapter)
         measured = task.endpoint == "live" and any(
             value is not None for device in task.devices for value in device.latest.values()
         )
     else:
         split, measured = _site_result(task, answer, now, adapter.history_step)
+    restored = []
+    for grant in task.grants:
+        if (
+            grant.denied_at
+            and grant.progress.get("denied_endpoint") == route(task)
+            and split.get(grant.pk)
+        ):
+            grant.denied_at = grant.last_data_at = grant.missed_since = grant.last_poll_at = None
+            grant.repaired_at = now
+            restored.append(grant)
+    SourceGrant.objects.bulk_update(
+        restored, ["denied_at", "repaired_at", "last_data_at", "missed_since", "last_poll_at"]
+    )
     _retain(task, split, now)
     return measured
 

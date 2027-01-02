@@ -133,7 +133,7 @@ def test_poll_time_movement_and_late_hour(
     assert not Device.objects.filter(fresh=True).exists()
     sim.stuck = False
     tick(monkeypatch, account, sim, NOON + timedelta(hours=1))
-    assert not Device.objects.filter(fresh=True).exists()
+    assert Device.objects.filter(fresh=True).count() == 4
     tick(monkeypatch, account, sim, NOON + timedelta(minutes=75))
     assert Device.objects.filter(fresh=True).count() == 4
     assert list(latest.values_list("mwh", flat=True)) == [None, Decimal("0.4781")]
@@ -274,6 +274,10 @@ def test_authorization_and_stdin(account: SourceAccount, monkeypatch: pytest.Mon
     assert a.granted_by
     assert b.granted_by
     assert a.plant.region.tenant_id != b.plant.region.tenant_id
+    with pytest.raises(CommandError, match="at least one grant"):
+        call_command("link_source", "fusionsolar", account.host, "reader")
+    with pytest.raises(CommandError, match="alone"):
+        call_command("link_source", "fusionsolar", "--retry", str(account.pk))
     for maker, host, code, user, secret in [
         ("../bad", account.host, "NE=4", a.granted_by.user_id, "simulation"),
         ("fusionsolar", "intl.fusionsolar.huawei.com", "NE=4", a.granted_by.user_id, "simulation"),
@@ -312,6 +316,8 @@ def test_dispatch_retention_and_purge(
     trash_region(Member(grant.granted_by.user), region.tenant_id, region.pk)
     assert purge_expired(NOON + timedelta(days=40))["plants"] == 1
     assert SourceGrant.objects.get().external_id == "NE=2"
+    assert SourceAccount.objects.get().session
+    assert LinkedHour.objects.filter(grant__external_id="NE=2").exists()
     assert Device.objects.count() == 4
 
 
@@ -609,7 +615,7 @@ def test_empty_inventory_then_swap_move_and_late_serial(
     assert Device.objects.get(serial="new").replaces == first
 
 
-def test_no_meter_no_export_and_no_overnight_freshness(
+def test_no_meter_no_export_and_changed_data_after_a_gap(
     monkeypatch: pytest.MonkeyPatch, account: SourceAccount
 ) -> None:
     from pyracast.links import simulator
@@ -621,7 +627,7 @@ def test_no_meter_no_export_and_no_overnight_freshness(
     tick(monkeypatch, account, sim, NOON)
     assert not LinkedHour.objects.filter(basis="export", mwh__isnull=False).exists()
     tick(monkeypatch, account, sim, NOON + timedelta(minutes=25))
-    assert not Device.objects.filter(fresh=True).exists()
+    assert Device.objects.filter(fresh=True).count() == 4
 
 
 @pytest.mark.parametrize(("stations", "limit"), [(1, 25), (50, 25), (101, 26), (500, 29)])
@@ -796,9 +802,7 @@ def test_last_purge_erases_the_shared_login(
         region = grant.plant.region
         trash_region(Member(grant.granted_by.user), region.tenant_id, region.pk)
     assert purge_expired(NOON + timedelta(days=40))["plants"] == 2
-    account.refresh_from_db()
-    assert not account.secret
-    assert not account.session
+    assert not SourceAccount.objects.filter(pk=account.pk).exists()
 
 
 def test_failed_rotation_and_missing_tables_fail_closed(
@@ -1107,3 +1111,87 @@ def test_night_repair_reserves_yesterday_for_101_stations(account: SourceAccount
             account.pace["hourly"]["used"] = used + 1
         assert len(seen) == 101
         assert not plan(account, grants, [], night, adapter)
+
+
+def test_link_storage_contract(account: SourceAccount, monkeypatch: pytest.MonkeyPatch) -> None:
+    from pyracast.links.storage import _arrays
+
+    tick(monkeypatch, account, Simulator(), NOON)
+    device = Device.objects.first()
+    assert device
+    key = (device.pk, NOON.date(), "total_kwh")
+    _arrays({key: {1: 1_000_000_003.0}}, 15, {"total_kwh": "kWh"}, NOON)
+    assert (
+        DeviceDay.objects.get(device=device, quantity="total_kwh", step=15).values[1]
+        == 1_000_000_003
+    )
+    for field, value in (
+        ("sign", 0),
+        ("scale", 0),
+        ("scale", float("inf")),
+        ("rated_kw", float("nan")),
+    ):
+        with pytest.raises(IntegrityError):
+            Device.objects.filter(pk=device.pk).update(**{field: value})
+    hour = LinkedHour.objects.first()
+    assert hour
+    hour.pk = None
+    hour.revision += 10
+    for column, invalid in (
+        ("minutes", 5),
+        ("basis", "bad"),
+        ("quality", "bad"),
+        ("stated_kwh", -1),
+    ):
+        previous = getattr(hour, column)
+        setattr(hour, column, invalid)
+        with pytest.raises(IntegrityError):
+            hour.save(force_insert=True)
+        setattr(hour, column, previous)
+    hour.quality = "complete"
+    hour.mwh = None
+    with pytest.raises(IntegrityError):
+        hour.save(force_insert=True)
+    with pytest.raises(IntegrityError):
+        DeviceDay.objects.update(step=3)
+    with pytest.raises(IntegrityError):
+        DeviceDay.objects.update(values=[1.0])
+
+
+def test_units_never_mix(account: SourceAccount, monkeypatch: pytest.MonkeyPatch) -> None:
+    from pyracast.links.contract import RefusalError
+    from pyracast.links.storage import _arrays
+
+    tick(monkeypatch, account, Simulator(), NOON)
+    day = DeviceDay.objects.filter(quantity="power_kw").first()
+    assert day
+    with pytest.raises(RefusalError):
+        _arrays(
+            {(day.device_id, day.day, day.quantity): {1: 1.0}}, day.step, {"power_kw": "W"}, NOON
+        )
+
+
+def test_grant_tenant_guard(account: SourceAccount) -> None:
+    a, b = SourceGrant.objects.order_by("pk")
+    with pytest.raises(IntegrityError):
+        SourceGrant.objects.filter(pk=a.pk).update(granted_by=b.granted_by)
+
+
+@pytest.mark.parametrize("column", ["mwh", "stated_kwh"])
+@pytest.mark.parametrize("value", ["NaN", "Infinity", "-Infinity"])
+def test_hour_rejects_nonfinite_energy(account: SourceAccount, column: str, value: str) -> None:
+    from django.db import DataError, connection
+
+    grant = SourceGrant.objects.filter(account=account).first()
+    assert grant
+    with connection.cursor() as cursor, pytest.raises((DataError, IntegrityError)):
+        cursor.execute(
+            """INSERT INTO links_linkedhour
+            (grant_id,basis,start,minutes,stated_kwh,mwh,reported,expected,quality,revision,arrived_at,available_at)
+            VALUES (%s,'export',now(),60,%s,%s,1,1,'complete',1,now(),now())""",
+            [
+                grant.pk,
+                value if column == "stated_kwh" else "1",
+                value if column == "mwh" else "0.001",
+            ],
+        )

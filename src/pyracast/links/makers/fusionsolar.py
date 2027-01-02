@@ -224,6 +224,8 @@ class Adapter:
     }
 
     def allowance(self, endpoint: str, stations: int, counts: dict[str, int]) -> int:
+        if endpoint == "stations":
+            return 24 + 10 * max(1, math.ceil(stations / self.site_limit))
         if endpoint == "live":
             return sum(math.ceil(n / self.live_limit) for n in counts.values())
         if endpoint == "history":
