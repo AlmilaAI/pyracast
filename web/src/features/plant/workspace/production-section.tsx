@@ -2,7 +2,7 @@
 import { useTranslations } from "next-intl";
 import dynamic from "next/dynamic";
 import { useState } from "react";
-import type { PlantScope } from "@/lib/api";
+import type { PlantScope, Site } from "@/lib/api";
 import { reloadForNewRelease } from "@/lib/on-demand";
 import { plantViews, type PlantAddress, type PlantView } from "@/lib/routes";
 import type { Vocabulary } from "@/lib/vocabulary";
@@ -10,6 +10,7 @@ import {
     ProductionHistory,
     type ShownDay,
 } from "@/features/production/production-history";
+import { Inverters } from "@/features/production/inverters";
 import { ViewNav } from "@/ui/action";
 import { Notice } from "@/ui/ui";
 import { PlantSectionLoading } from "../on-demand-section";
@@ -40,6 +41,7 @@ export function ProductionSection({
     basis,
     marketReadings,
     errorCostAvailable,
+    link,
     view,
     address,
     baseDay,
@@ -57,6 +59,7 @@ export function ProductionSection({
     basis: Vocabulary["MeasurementBasis"] | undefined;
     marketReadings: boolean;
     errorCostAvailable: boolean;
+    link: Site["link"];
     view: PlantView<"production">;
     address: PlantAddress;
     baseDay: string | undefined;
@@ -69,10 +72,11 @@ export function ProductionSection({
 }) {
     const t = useTranslations("PlantWorkspace");
     const day = address.date;
-    const availableViews: readonly PlantView<"production">[] =
-        errorCostAvailable
-            ? plantViews.production
-            : plantViews.production.filter((name) => name !== "error-cost");
+    const availableViews = plantViews.production.filter(
+        (name) =>
+            (name !== "error-cost" || errorCostAvailable) &&
+            (name !== "inverters" || link),
+    );
     const activeView = availableViews.includes(view) ? view : "actuals";
     const [history, setHistory] = useState<ShownDay | null>(null);
     const [shown, setShown] = useState({
@@ -109,7 +113,9 @@ export function ProductionSection({
                 inert={leaving}
                 aria-busy={leaving || undefined}
             >
-                {activeView === "comparison" ? (
+                {activeView === "inverters" && link ? (
+                    <Inverters scope={scope} timezone={timezone} link={link} />
+                ) : activeView === "comparison" ? (
                     <ForecastPerformance
                         key={configurationId}
                         scope={scope}

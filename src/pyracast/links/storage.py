@@ -10,6 +10,7 @@ from django.utils import timezone
 from pyracast.encryption import secret_cipher
 from pyracast.links.contract import Instrument, Reader, RefusalError, Row, Sample, Total
 from pyracast.links.models import Device, DeviceDay, LinkedHour, SourceGrant, SourceReply
+from pyracast.links.overview import WAIT
 from pyracast.links.schedule import DAY, Task, route
 from pyracast.solar import sun_degrees
 
@@ -259,24 +260,35 @@ def _site_result(
     return split, measured
 
 
+def _advanced(device: Device, item: Sample, values: dict[str, float | None]) -> bool:
+    if item.at:
+        return (device.last_data_at is None or item.at > device.last_data_at) and any(
+            values.get(key) is not None for key in ("power_kw", "day_kwh", "total_kwh")
+        )
+    if not device.polled_at:
+        return False
+    for key in ("power_kw", "day_kwh", "total_kwh", "power_raw", "forward_raw", "reverse_raw"):
+        value, previous = values.get(key), device.latest.get(key)
+        if (
+            value is not None
+            and previous is not None
+            and (value > previous or (key in {"power_kw", "power_raw"} and value < previous))
+        ):
+            return True
+    return False
+
+
 def _point(device: Device, item: Sample, now: datetime, live: bool) -> dict[str, float | None]:
     values = item.values.copy()
     kw = values.get("power_kw")
     if kw is not None and (kw < 0 or (device.rated_kw is not None and kw > 1.2 * device.rated_kw)):
         values["power_kw"] = None
     if live:
-        device.fresh = (
-            device.polled_at is not None
-            and now > device.polled_at
-            and values.get("connected") == 1
-            and any(
-                v is not None and device.latest.get(key) is not None and device.latest[key] != v
-                for key, v in values.items()
-                if key
-                in {"power_kw", "day_kwh", "total_kwh", "power_raw", "forward_raw", "reverse_raw"}
-            )
-        )
-        device.polled_at = now
+        device.fresh = values.get("connected") == 1 and (kw == 0 or _advanced(device, item, values))
+        if item.open_time and item.open_time <= now:
+            device.open_time = item.open_time
+        if item.close_time and item.close_time <= now:
+            device.close_time = item.close_time
         device.sample_at = item.at
         device.latest = values.copy()
         values["time_stated"] = float(item.at is not None)
@@ -352,6 +364,25 @@ def _mark_complete(
     device.repair["complete"] = sorted(complete)[-7:]
 
 
+def _finish_poll(device: Device, received: bool, now: datetime) -> None:
+    if not received:
+        device.fresh = False
+        device.latest = {}
+    if device.fresh:
+        device.last_data_at = device.sample_at or now
+        device.missed_since = None
+    elif (
+        not device.missed_since
+        or not device.polled_at
+        or (
+            device.polled_at - device.missed_since < WAIT
+            and now - device.polled_at > timedelta(hours=1)
+        )
+    ):
+        device.missed_since = now
+    device.polled_at = now
+
+
 def _samples(task: Task, answer: Answer, now: datetime, adapter: Reader) -> dict[int, list[Row]]:
     live = task.endpoint == "live"
     step = 15 if live else adapter.history_step
@@ -360,6 +391,7 @@ def _samples(task: Task, answer: Answer, now: datetime, adapter: Reader) -> dict
     split: dict[int, list[Row]] = defaultdict(list)
     updates: dict[tuple[int, date, str], dict[int, float | None]] = defaultdict(dict)
     seen = set()
+    received: set[int] = set()
     for item in answer:
         if not isinstance(item, Sample) or (device := devices.get(item.address)) is None:
             continue
@@ -368,7 +400,11 @@ def _samples(task: Task, answer: Answer, now: datetime, adapter: Reader) -> dict
         ):
             continue
         at = (item.at or now).astimezone(UTC)
-        if at > now or (live and at < task.start - timedelta(minutes=15)):
+        if (
+            at > now
+            or (live and at < task.start - timedelta(minutes=15))
+            or (live and device.last_data_at and at < device.last_data_at)
+        ):
             continue
         if task.end and (
             not task.start <= at < task.end or at.minute % step or at.second or at.microsecond
@@ -382,6 +418,8 @@ def _samples(task: Task, answer: Answer, now: datetime, adapter: Reader) -> dict
         if identity in seen:
             raise RefusalError("schema")
         seen.add(identity)
+        if live:
+            received.add(device.pk)
         for quantity, value in _point(device, item, now, live).items():
             updates[device.pk, at.date(), quantity][index] = value
     _arrays(
@@ -396,24 +434,33 @@ def _samples(task: Task, answer: Answer, now: datetime, adapter: Reader) -> dict
                 through=task.start.isoformat(), day=task.label, asked=now.timestamp()
             )
             _mark_complete(task, device, updates, step)
-        elif device.polled_at != now:
-            device.fresh = False
-            device.polled_at = now
-            device.sample_at = None
-            device.latest = {}
-    Device.objects.bulk_update(
-        task.devices, ["polled_at", "sample_at", "fresh", "latest", "repair"]
-    )
+        else:
+            _finish_poll(device, device.pk in received, now)
+    fields = [
+        "polled_at",
+        "sample_at",
+        "fresh",
+        "latest",
+        "last_data_at",
+        "missed_since",
+        "open_time",
+        "close_time",
+    ]
+    Device.objects.bulk_update(task.devices, fields if live else ["repair"])
     return split
 
 
 def store(task: Task, answer: Answer, now: datetime, adapter: Reader) -> bool:
     if task.devices:
         if task.endpoint == "live":
-            denied = {g.pk for g in task.grants if g.denied_at}
+            grants = {g.pk: g for g in task.grants}
             for device in task.devices:
-                if device.grant_id in denied:
-                    device.polled_at = None
+                grant = grants[device.grant_id]
+                if grant.denied_at or (
+                    grant.repaired_at and device.polled_at and device.polled_at < grant.repaired_at
+                ):
+                    device.polled_at = device.sample_at = None
+                    device.latest = {}
         split = _samples(task, answer, now, adapter)
         measured = task.endpoint == "live" and any(
             value is not None for device in task.devices for value in device.latest.values()
@@ -428,10 +475,12 @@ def store(task: Task, answer: Answer, now: datetime, adapter: Reader) -> bool:
             and split.get(grant.pk)
         ):
             grant.denied_at = grant.last_data_at = grant.missed_since = grant.last_poll_at = None
+            grant.data_since = None
             grant.repaired_at = now
             restored.append(grant)
     SourceGrant.objects.bulk_update(
-        restored, ["denied_at", "repaired_at", "last_data_at", "missed_since", "last_poll_at"]
+        restored,
+        ["denied_at", "repaired_at", "data_since", "last_data_at", "missed_since", "last_poll_at"],
     )
     _retain(task, split, now)
     return measured

@@ -6269,6 +6269,95 @@
                 }
             }
         },
+        "/api/tenants/{tenant_id}/regions/{region_id}/plants/{plant_id}/inverters/": {
+            "get": {
+                "operationId": "tenants_regions_plants_inverters_retrieve",
+                "parameters": [
+                    {
+                        "in": "path",
+                        "name": "plant_id",
+                        "schema": {
+                            "type": "integer"
+                        },
+                        "required": true
+                    },
+                    {
+                        "in": "path",
+                        "name": "region_id",
+                        "schema": {
+                            "type": "integer"
+                        },
+                        "required": true
+                    },
+                    {
+                        "in": "path",
+                        "name": "tenant_id",
+                        "schema": {
+                            "type": "integer"
+                        },
+                        "required": true
+                    }
+                ],
+                "tags": ["tenants"],
+                "security": [
+                    {
+                        "cookieAuth": []
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/InvertersOutput"
+                                }
+                            }
+                        },
+                        "description": ""
+                    },
+                    "401": {
+                        "description": "Sign-in is required.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Access was refused.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "The addressed item or page does not exist.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "default": {
+                        "description": "API failure.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
         "/api/tenants/{tenant_id}/regions/{region_id}/plants/{plant_id}/outage-candidates/": {
             "get": {
                 "operationId": "tenants_regions_plants_outage_candidates_list",
@@ -15800,6 +15889,110 @@
                 "type": "string",
                 "description": "* `guide` - guide\n* `repair` - repair\n* `checking` - checking\n* `silent` - silent\n* `inspected` - inspected\n* `done` - done"
             },
+            "InverterOutput": {
+                "type": "object",
+                "properties": {
+                    "id": {
+                        "type": "integer"
+                    },
+                    "serial": {
+                        "type": "string"
+                    },
+                    "address": {
+                        "type": "boolean"
+                    },
+                    "station": {
+                        "type": "string"
+                    },
+                    "last": {
+                        "type": "string",
+                        "format": "date-time",
+                        "nullable": true
+                    },
+                    "idle": {
+                        "type": "boolean"
+                    },
+                    "missing": {
+                        "type": "boolean"
+                    },
+                    "since": {
+                        "type": "string",
+                        "format": "date-time",
+                        "nullable": true
+                    },
+                    "power_kw": {
+                        "type": "number",
+                        "format": "double",
+                        "nullable": true
+                    },
+                    "current": {
+                        "type": "boolean"
+                    },
+                    "day_kwh": {
+                        "type": "number",
+                        "format": "double",
+                        "nullable": true
+                    }
+                },
+                "required": [
+                    "address",
+                    "current",
+                    "day_kwh",
+                    "id",
+                    "idle",
+                    "last",
+                    "missing",
+                    "power_kw",
+                    "serial",
+                    "since",
+                    "station"
+                ]
+            },
+            "InvertersOutput": {
+                "type": "object",
+                "properties": {
+                    "as_of": {
+                        "type": "string",
+                        "format": "date-time"
+                    },
+                    "daylight": {
+                        "type": "boolean"
+                    },
+                    "quarter": {
+                        "type": "string",
+                        "format": "date-time",
+                        "nullable": true
+                    },
+                    "observed": {
+                        "type": "integer"
+                    },
+                    "power_kw": {
+                        "type": "number",
+                        "format": "double",
+                        "nullable": true
+                    },
+                    "idle_kw": {
+                        "type": "number",
+                        "format": "double",
+                        "nullable": true
+                    },
+                    "devices": {
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/components/schemas/InverterOutput"
+                        }
+                    }
+                },
+                "required": [
+                    "as_of",
+                    "daylight",
+                    "devices",
+                    "idle_kw",
+                    "observed",
+                    "power_kw",
+                    "quarter"
+                ]
+            },
             "InvitationAcceptanceOutput": {
                 "type": "object",
                 "properties": {
@@ -22753,6 +22946,25 @@
                     "deadline": {
                         "type": "string",
                         "format": "date",
+                        "nullable": true
+                    },
+                    "excess": {
+                        "type": "boolean"
+                    },
+                    "idle": {
+                        "type": "integer"
+                    },
+                    "idle_last": {
+                        "type": "string",
+                        "format": "date-time",
+                        "nullable": true
+                    },
+                    "missing": {
+                        "type": "integer"
+                    },
+                    "missing_last": {
+                        "type": "string",
+                        "format": "date-time",
                         "nullable": true
                     }
                 },

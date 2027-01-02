@@ -40,6 +40,7 @@ POLLED = {
     f"{PLANT}code/": ("", 19),
     f"{PLANT}forecast/": (f"date={DAY}&resolution_minutes=60", 27),
     f"{PLANT}outage-candidates/": ("", 22),
+    f"{PLANT}inverters/": ("", 18),
     f"{PLANT}production/": (f"start_date={DAY}&end_date={DAY}&native_intervals=true", 31),
     f"{PLANT}production/imports/": ("", 19),
 }
@@ -134,6 +135,17 @@ def test_polled_reads_stay_within_their_statement_budget(
         created = workspace.client.post(path, {"action": "start"}, content_type="application/json")
         assert created.status_code == 200
         query = f"account={created.json()['id']}"
+    if route == f"{PLANT}inverters/":
+        from pyracast.links.accounts import connect
+
+        settings.PYRACAST_PLANT_LINKS = True
+        connect(
+            "fusionsolar",
+            "eu5.fusionsolar.huawei.com",
+            "reader",
+            "simulation",
+            [("NE=1", workspace.plant_id, workspace.system.member.pk)],
+        )
     if route == f"{PLANT}code/":
         propose_code(
             Member(workspace.system.member),

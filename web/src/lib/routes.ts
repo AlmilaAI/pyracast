@@ -8,7 +8,7 @@ export const plantSections = [
 ] as const;
 export type PlantSection = (typeof plantSections)[number];
 export const plantViews = {
-    production: ["actuals", "comparison", "error-cost"],
+    production: ["actuals", "inverters", "comparison", "error-cost"],
     settings: ["reminders", "configuration", "sales"],
 } as const;
 type ViewSection = keyof typeof plantViews;

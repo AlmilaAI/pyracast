@@ -24,7 +24,7 @@ from pyracast.api.serializers import LocationInput, RegionInput
 from pyracast.background.failures import limited_read
 from pyracast.incidents.models import OutageEffect
 from pyracast.incidents.open_losses import OpenLossQuestionKind, SiteQuestion, site_questions
-from pyracast.links.overview import site_links
+from pyracast.links.site_readings import site_links
 from pyracast.metering.plant_codes import plant_code_state, propose_code, workspace_code_state
 from pyracast.method_forecasts.production_record import READ_LIMIT
 from pyracast.method_forecasts.readiness import (
@@ -112,6 +112,12 @@ class SiteQuestionOutput(serializers.Serializer[SiteQuestion]):
 
 
 class SiteLinkOutput(LinkOutput):
+    excess = serializers.BooleanField(required=False)
+    idle = serializers.IntegerField(required=False)
+    idle_last = serializers.DateTimeField(required=False, allow_null=True)
+    missing = serializers.IntegerField(required=False)
+    missing_last = serializers.DateTimeField(required=False, allow_null=True)
+
     def get_attribute(self, instance: object) -> Any:
         site = cast(Site, instance)
         if (
@@ -170,7 +176,7 @@ class SiteOutput(serializers.Serializer[Site]):
 
 
 type SitesWithReasons = tuple[
-    list[Site], dict[int, tuple[ForecastReason, ...]], dict[int, SiteQuestion]
+    list[Site], dict[int, tuple[ForecastReason, ...]], dict[int, SiteQuestion], dict[str, Any]
 ]
 
 
@@ -178,6 +184,7 @@ def _with_forecast_reasons(
     regions: Sequence[Region],
     now: datetime,
     administrator: bool,
+    tenant_id: int,
 ) -> SitesWithReasons:
     records = sites(regions, with_readiness(Plant.objects.all(), now))
     loaded = [s.plant for s in records if s.plant]
@@ -185,6 +192,9 @@ def _with_forecast_reasons(
         records,
         plants_notices(loaded, now=now),
         site_questions(loaded, now, administrator=administrator),
+        {"links": site_links(tenant_id, [p.pk for p in loaded], now)}
+        if settings.PYRACAST_PLANT_LINKS
+        else {},
     )
 
 
@@ -196,7 +206,7 @@ def _without_readings(regions: Sequence[Region]) -> SitesWithReasons:
             readings_unavailable=Value(True)
         ),
     )
-    return records, {s.plant.pk: () for s in records if s.plant}, {}
+    return records, {s.plant.pk: () for s in records if s.plant}, {}, {}
 
 
 class SitesView(GenericAPIView[Region]):
@@ -209,8 +219,8 @@ class SitesView(GenericAPIView[Region]):
         now = timezone.now()
         reminders = reminder_summaries(tenant_id, [region.pk for region in page], now)
         administrator = is_workspace_administrator(request._request)
-        records, reasons, open_questions = limited_read(
-            lambda: _with_forecast_reasons(page, now, administrator),
+        records, reasons, open_questions, links = limited_read(
+            lambda: _with_forecast_reasons(page, now, administrator, tenant_id),
             None,
             limit=READ_LIMIT,
             logger=logger,
@@ -221,7 +231,7 @@ class SitesView(GenericAPIView[Region]):
             records,
             child=SiteOutput(),
             context={
-                **({"links": site_links(tenant_id, now)} if settings.PYRACAST_PLANT_LINKS else {}),
+                **links,
                 "reminders": reminders,
                 "forecast_reasons": reasons,
                 "open_questions": open_questions,

@@ -104,7 +104,27 @@
         "delivered": "E-posta gönderildi.",
         "uncertain": "Gönderim doğrulanamadı.",
         "mailFailed": "E-posta gönderilemedi.",
-        "replacing": "Önceki bağlantı iptal edilecek."
+        "replacing": "Önceki bağlantı iptal edilecek.",
+        "inverterList": "İnverter listesi",
+        "beyondOutage": "Kayıtlı kesintiye ek olarak",
+        "idleCount": "{count} inverter üretmiyor · 0 kW",
+        "missingCount": "{count} inverterden veri gelmiyor",
+        "prolonged": "Uzun sürecekse bildirin, tahmin buna göre yenilenir.",
+        "count": "{count} inverter",
+        "others": "Diğer {count} inverter",
+        "night": "Gece",
+        "idle": "Üretmiyor",
+        "since": "İlk 0 kW · {time}",
+        "affected": "Etkilenen inverter gücü · {power}",
+        "deviceAddress": "Cihaz adresi {address}",
+        "find": "İnverter ara",
+        "noMatches": "İnverter bulunamadı",
+        "more": "Daha fazla göster",
+        "reading": "Son veri",
+        "inverter": "İnverter",
+        "output": "Güç",
+        "todayEnergy": "Bugün",
+        "loadingInverters": "İnverterler yükleniyor…"
     },
     "PlantOnboarding": {
         "cancel": "Vazgeç",
@@ -528,7 +548,8 @@
         "offline": "Bu cihaz çevrimdışı. Veriler güncel olmayabilir.",
         "deletion": "Santrali sil",
         "serverChanges": "Siz düzenlerken başka biri şunları değiştirdi:",
-        "editKept": "(girdiğiniz {value} değeri korunuyor)"
+        "editKept": "(girdiğiniz {value} değeri korunuyor)",
+        "inverters": "İnverterler"
     },
     "RegionSettings": {
         "plantLocation": "Konum",

@@ -47,6 +47,8 @@ class Sample:
     at: datetime | None
     values: Values
     raw: Row = field(repr=False)
+    open_time: datetime | None = None
+    close_time: datetime | None = None
 
 
 @dataclass(frozen=True)

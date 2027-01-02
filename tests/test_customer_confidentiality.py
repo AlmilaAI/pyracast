@@ -81,6 +81,16 @@ from tests.support.step_up import with_proof
 from tests.support.support_visits import editing_on, support_headers
 
 CUSTOMER_FIELDS = {
+    "quarter",
+    "observed",
+    "power_kw",
+    "idle_kw",
+    "devices",
+    "serial",
+    "idle",
+    "day_kwh",
+    "idle_last",
+    "missing_last",
     "expires",
     "firm",
     "installer_site",
@@ -525,6 +535,7 @@ CUSTOMER_FIELDS = {
     "evaluated_at",
     "evidence_end",
     "evidence_start",
+    "excess",
     "existing",
     "expected_mwh",
     "expected_member_set",
@@ -1267,7 +1278,16 @@ def test_customer_surfaces_never_name_a_provider(series_reads: SeriesReads) -> N
         "incident_id": acknowledged_outage.pk,
     }
     routes = sorted(_get_routes(get_resolver().url_patterns))
-    assert len(routes) == 38
+    from pyracast.links.accounts import connect as link_source
+
+    link_source(
+        "fusionsolar",
+        "eu5.fusionsolar.huawei.com",
+        "reader",
+        "simulation",
+        [("NE=1", read.plant.pk, system.member.pk)],
+    )
+    assert len(routes) == 39
     hits: dict[str, list[str]] = {}
     for language in ("en", "tr"):
         for route in routes:
