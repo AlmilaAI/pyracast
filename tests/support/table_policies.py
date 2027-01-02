@@ -17,7 +17,11 @@ from pyracast.method_forecasts.morning_schedule import prune_old_morning_opportu
 from pyracast.method_forecasts.past_schedule import fleet_look
 from pyracast.method_forecasts.stop_light import purge_old_light
 from pyracast.notifications.outbox import purge_finished_mail
-from pyracast.notifications.retention import trim_rendered_mail
+from pyracast.notifications.retention import (
+    close_unlisted_addresses,
+    purge_closed_unreachable,
+    trim_rendered_mail,
+)
 from pyracast.orchestration.standing_faults import record as record_standing_fault
 from pyracast.outreach.comparisons import drop_unused_comparisons
 from pyracast.outreach.proof_lifecycle import (
@@ -122,6 +126,7 @@ _SUPPORT = (
     "accounts_supportvisit",
 )
 _DELIVERY = ("notifications_deliveryrecipient", "notifications_notificationdelivery")
+_UNREACHABLE = (close_unlisted_addresses, purge_closed_unreachable)
 _PROOF = (expire_elapsed_proof_links, trim_expired_proof_payloads, _erase_proof_requests)
 
 # Retention and lifecycle register for every table in public; tests/test_schema_catalog.py checks
@@ -143,6 +148,8 @@ TABLE_POLICIES: tuple[Swept | PolicyGroup, ...] = (
     Swept(7, (purge_finished_mail,), ("notifications_outboundmail",), "except last_told"),
     Swept(90, (purge_closed_invitations,), ("accounts_workspaceinvitation",)),
     Swept(90, (trim_rendered_mail,), _DELIVERY, "delivery row purged with plant"),
+    Swept(90, (trim_rendered_mail,), ("notifications_mailreturn",), "with its email"),
+    Swept(90, _UNREACHABLE, ("notifications_unreachableaddress",), "once closed; open ones stay"),
     Swept(150, (purge_old_light,), ("hosted_weather_satellitelightday",)),
     Swept(730, (purge_ended_support_visits,), _SUPPORT),
     Swept(7, (prune_old_morning_opportunities,), ("hosted_weather_morningopportunity",)),

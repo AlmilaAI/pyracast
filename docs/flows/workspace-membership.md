@@ -54,4 +54,4 @@ Shared lock and tenancy boundaries live in
   strips forecast-email entries tied only to that membership or unheld verified addresses.
   Because forecast-email ties, change-request authorship and unread outcomes attach to the
   `Membership` row, re-inviting a removed person starts fresh; admin reassignment keeps the
-  row.
+  row. Removal also ends what an [unreachable address](returned-email.md) of that person waited for.

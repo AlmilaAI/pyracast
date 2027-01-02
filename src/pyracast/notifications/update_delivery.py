@@ -22,9 +22,9 @@ from .models import (
 from .operations import list_refusal
 from .preparation import discard_freeze
 from .recipients import (
-    delivery_addresses,
     freeze_recipients,
     narrow_recipients,
+    original_addresses,
     recipient_key,
     recipient_keys,
     resolve,
@@ -126,7 +126,7 @@ def _intersect(row: NotificationDelivery, anchor: NotificationDelivery, limit: i
     revoked = set(row.recipient_rows.filter(revoked=True).values_list("key", flat=True))
     addresses = [
         a
-        for a in delivery_addresses(anchor)
+        for a in original_addresses(anchor)
         if recipient_key(a) in keys and recipient_key(a) not in revoked
     ]
     row.recipient_rows.filter(revoked=False).delete()

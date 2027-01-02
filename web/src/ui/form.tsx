@@ -31,7 +31,7 @@ import { useAnnounce } from "./live-region";
 import { Notice } from "./ui";
 import { useCanManageWorkspace } from "./workspace-access";
 
-type Variant = "primary" | "secondary" | "danger";
+type Variant = "primary" | "secondary" | "danger" | "quiet";
 export type FieldEntry = {
     name: string;
     message: string;
@@ -40,8 +40,10 @@ export type FieldEntry = {
 
 const FormErrors = createContext<Record<string, string>>({});
 
-const buttonClass = (variant: Variant) =>
-    variant === "primary" ? "button" : `button ${variant}`;
+const buttonClass = (variant: Variant) => {
+    if (variant === "quiet") return "text-button";
+    return variant === "primary" ? "button" : `button ${variant}`;
+};
 
 // A file entry reads as empty text.
 export function formText(data: FormData, name: string) {

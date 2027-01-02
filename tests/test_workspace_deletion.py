@@ -697,6 +697,7 @@ def test_every_link_to_a_workspace_has_a_rule() -> None:
         "accounts.WorkspaceMemberRemoval.tenant": "PROTECT",
         "accounts.WorkspaceTrialRoles.tenant": "CASCADE",
         "links.SourceAccount.workspace": "CASCADE",
+        "notifications.UnreachableAddress.tenant": "CASCADE",
         "outreach.Contact.tenant": "CASCADE",
         "outreach.OutreachMail.tenant": "SET_NULL",
         "outreach.WorkspaceCallRecord.tenant": "CASCADE",

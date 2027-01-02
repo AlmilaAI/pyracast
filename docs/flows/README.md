@@ -43,6 +43,7 @@ One guide per area: entry points, behaviour and invariants. Cross-area rules liv
 | | How are comparisons scored? | [comparison-scores](comparison-scores.md) |
 | | How are monthly imbalance and KÜPST error costs computed? | [error-cost](error-cost.md) |
 | | How are daily and updated forecast emails sent and stopped? | [forecast-email](forecast-email.md) |
+| | What happens when a forecast email comes back? | [returned-email](returned-email.md) |
 | Operations | How does background dispatch and contention retry work? | [background-processing](background-processing.md) |
 | | How do transactional and company outreach mails send? | [email-transport](email-transport.md) |
 | | How is a refused company address kept and entered in İYS? | [commercial-message-register](commercial-message-register.md) |

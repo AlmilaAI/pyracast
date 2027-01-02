@@ -13,7 +13,11 @@ from pyracast.links.discovery import expire_disabled_stations
 from pyracast.links.storage import purge_replies
 from pyracast.method_forecasts.stop_light import purge_old_light
 from pyracast.notifications.outbox import purge_finished_mail
-from pyracast.notifications.retention import trim_rendered_mail
+from pyracast.notifications.retention import (
+    close_unlisted_addresses,
+    purge_closed_unreachable,
+    trim_rendered_mail,
+)
 from pyracast.outreach.comparisons import drop_unused_comparisons
 from pyracast.outreach.proof_lifecycle import (
     erase_closed_proof_requests,
@@ -63,6 +67,8 @@ RETENTION = (
     Retention("finished_mail", timedelta(days=7), purge_finished_mail),
     Retention("closed_invitations", timedelta(days=90), purge_closed_invitations),
     Retention("rendered_reminder_mail", timedelta(days=90), trim_rendered_mail),
+    Retention("unlisted_unreachable_addresses", timedelta(0), close_unlisted_addresses),
+    Retention("closed_unreachable_addresses", timedelta(days=90), purge_closed_unreachable),
     Retention("satellite_light", timedelta(days=150), purge_old_light),
     Retention("ended_support_visits", timedelta(days=730), purge_ended_support_visits),
 )

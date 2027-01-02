@@ -81,6 +81,14 @@ from tests.support.step_up import with_proof
 from tests.support.support_visits import editing_on, support_headers
 
 CUSTOMER_FIELDS = {
+    "came_back",
+    "changed_to",
+    "decision",
+    "entry_id",
+    "mailed",
+    "only_reader_of",
+    "returned",
+    "returned_on",
     "next_attempt",
     "missing",
     "account",
@@ -1250,7 +1258,7 @@ def test_customer_surfaces_never_name_a_provider(series_reads: SeriesReads) -> N
         "incident_id": acknowledged_outage.pk,
     }
     routes = sorted(_get_routes(get_resolver().url_patterns))
-    assert len(routes) == 37
+    assert len(routes) == 38
     hits: dict[str, list[str]] = {}
     for language in ("en", "tr"):
         for route in routes:

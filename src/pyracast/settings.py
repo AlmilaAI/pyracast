@@ -369,6 +369,8 @@ SPECTACULAR_SETTINGS = {
         "OutagePriorityEnum": "pyracast.incidents.models.OutagePriority",
         "OutageReviewStatusEnum": "pyracast.incidents.models.OutageReviewStatus",
         "AcknowledgementStatusEnum": "pyracast.incidents.acknowledgements.AcknowledgementStatus",
+        "UnreachableStateEnum": "pyracast.notifications.models.UnreachableState",
+        "ReturnKindEnum": "pyracast.notifications.models.ReturnKind",
         "IncidentStatusEnum": "pyracast.incidents.models.IncidentStatus",
         "NotificationDeliveryStatusEnum": (
             "pyracast.notifications.models.NotificationDeliveryStatus"

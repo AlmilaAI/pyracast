@@ -72,6 +72,10 @@
 .entry {
     margin-bottom: var(--space-3);
 }
+.unreachable {
+    font-size: 13px;
+    color: var(--amber-755);
+}
 .placement {
     display: flex;
     flex-wrap: wrap;

@@ -1168,6 +1168,7 @@ for (const [language, failedTitle, error, deadline] of [
                 "GET /api/tenants/",
                 "GET /api/tenants/7/sites/",
                 "GET /api/tenants/7/outage-acknowledgements/",
+                "GET /api/tenants/7/unreachable-addresses/",
                 "GET /api/tenants/7/regions/11/plants/21/forecast/",
             ].sort(),
         );
@@ -1434,6 +1435,7 @@ for (const [passing, pass] of [
                 "/api/tenants/",
                 portfolioPath,
                 "/api/tenants/7/outage-acknowledgements/",
+                "/api/tenants/7/unreachable-addresses/",
             ].sort(),
         );
     });
@@ -1560,6 +1562,7 @@ test("a retry pending after a busy answer is not sent after Leave before the con
             "/api/tenants/",
             portfolioPath,
             "/api/tenants/7/outage-acknowledgements/",
+            "/api/tenants/7/unreachable-addresses/",
         ].sort(),
     );
 });
@@ -1672,6 +1675,7 @@ test("after a failed Leave the visit shows no figure, sends no workspace request
             portfolioPath,
             "/api/tenants/7/outage-acknowledgements/",
             "/api/tenants/7/outage-acknowledgements/",
+            "/api/tenants/7/unreachable-addresses/",
             "/api/tenants/7/regions/11/plants/21/forecast/",
         ].sort(),
     );

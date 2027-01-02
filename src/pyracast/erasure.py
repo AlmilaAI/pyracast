@@ -45,8 +45,10 @@ from pyracast.accounts.provider_signup import deferred_profile_names
 from pyracast.json_transforms import KT
 from pyracast.notifications.models import (
     DeliveryRecipient,
+    MailReturn,
     ReminderRecipient,
     ReminderSchedule,
+    UnreachableAddress,
 )
 from pyracast.notifications.recipients import erase_account_recipients, recipient_keys
 from pyracast.outreach.models import (
@@ -252,6 +254,15 @@ def _forget_mail(account_id: int, addresses: Collection[str], changes: Counter[s
         output_field=models.BooleanField(),
     )
     _count(changes, AuthenticationCacheEntry.objects.filter(holding).delete())
+
+
+def _forget_returned_mail(
+    account_id: int, memberships: Collection[int], keys: set[str], changes: Counter[str]
+) -> None:
+    named = Q(key__in=keys - _held_elsewhere(account_id, keys))
+    _count(changes, MailReturn.objects.filter(named).delete())
+    entries = UnreachableAddress.objects.filter(named | Q(membership_id__in=memberships))
+    _count(changes, entries.delete())
 
 
 def _forget_outreach(account_id: int, addresses: Collection[str], changes: Counter[str]) -> None:
@@ -487,6 +498,7 @@ def _erase(account_id: int) -> Erasure:
         Tenant.objects.filter(
             Q(pk__in=Membership.objects.filter(user_id=account_id).values("tenant_id"))
             | Q(pk__in=Region.objects.filter(pk__in=regions).values("tenant_id"))
+            | Q(pk__in=UnreachableAddress.objects.filter(key__in=stopped_keys).values("tenant_id"))
         ),
         no_key=True,
     )
@@ -498,6 +510,7 @@ def _erase(account_id: int) -> Erasure:
     changes.update(
         erase_account_recipients(account_id, memberships, list(locked_regions), keys, stopped_keys)
     )
+    _forget_returned_mail(account_id, memberships, stopped_keys, changes)
     _forget_mail(account_id, addresses.addresses, changes)
     _forget_outreach(account_id, addresses.addresses, changes)
     _forget_sessions(account, addresses.addresses, changes)

@@ -158,6 +158,18 @@ export function formatShortDay(
         : MISSING;
 }
 
+const TR_IN_MONTH = "ta ta ta da ta da da ta de de da ta".split(" ");
+
+// The day inside a sentence about it: "10 November", "10 Kasım'da".
+export function formatOnDay(locale: string, day: string): string {
+    const date = isoDay(day);
+    if (!date) return MISSING;
+    const text = calendarDate(locale, date, "UTC", "long", false);
+    return locale === "tr"
+        ? `${text}'${TR_IN_MONTH[date.getUTCMonth()]}`
+        : text;
+}
+
 export function formatDate(
     locale: string,
     value: Instant,

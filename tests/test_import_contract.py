@@ -87,6 +87,10 @@ PROJECT_MODULES = {"settings", "urls", "wsgi", "cli", "production"}
 # Each entry is an import against the layer order that is not resolved yet, with its reason.
 BACK_EDGES: dict[tuple[str, str], str] = {
     (
+        "accounts.invitations",
+        "notifications.recipients",
+    ): "a typed address that joins is matched to its member in the same transaction",
+    (
         "accounts.account_mail",
         "notifications.formats",
     ): "account mail shows moments and offsets with the forecast mail formats",
@@ -118,6 +122,10 @@ BACK_EDGES: dict[tuple[str, str], str] = {
 
 # Each entry is a pyracast import deferred by a function or lazy syntax, with its reason.
 DEFERRED_IMPORTS: dict[tuple[str, str], str] = {
+    (
+        "accounts.invitations",
+        "notifications.recipients",
+    ): "a typed address that joins is matched to its member in the same transaction",
     (
         "accounts.operations",
         "notifications.recipients",

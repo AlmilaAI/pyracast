@@ -2890,6 +2890,19 @@ details details {
     overflow-wrap: anywhere;
     font-weight: 650;
 }
+.unreachable-title {
+    overflow-wrap: anywhere;
+}
+.whole {
+    white-space: nowrap;
+}
+.unreachable-unlist {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0 var(--space-3);
+    margin-top: var(--space-2);
+}
 .workspace-member .field-hint {
     display: block;
 }

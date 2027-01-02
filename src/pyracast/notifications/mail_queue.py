@@ -102,7 +102,9 @@ def scoped_mail() -> QuerySet[ScopedMail]:
                     kind=Kind.ZERO_PRICE_HOURS,
                     then=Subquery(Plant.objects.filter(pk=subject).values("region__tenant_id")),
                 ),
-                When(kind=Kind.FIRST_EMAIL_STEP, then=F("event_key")),
+                When(
+                    kind__in=(Kind.FIRST_EMAIL_STEP, Kind.ADDRESS_UNREACHABLE), then=F("event_key")
+                ),
                 When(
                     kind__in=(Kind.FORECAST_RECIPIENT_STOPPED, Kind.FORECAST_STOP_CONFIRMATION),
                     then=Subquery(

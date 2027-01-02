@@ -7,6 +7,7 @@ import {
     useLayoutEffect,
     useRef,
     useState,
+    type ReactNode,
 } from "react";
 import { flushSync } from "react-dom";
 import { isLanguage } from "@/i18n/language";
@@ -19,6 +20,8 @@ import {
     liftedInPlace,
 } from "@/lib/api/errors";
 import { useRefresh } from "@/lib/api/query";
+import { routes } from "@/lib/routes";
+import { useUnreachable } from "@/features/workspace/unreachable";
 import {
     ActionForm,
     AsyncButton,
@@ -26,6 +29,7 @@ import {
     Select,
     useErrorMessage,
 } from "@/ui/form";
+import { AppLink } from "@/ui/app-link";
 import { Notice } from "@/ui/ui";
 import {
     controlsOf,
@@ -332,6 +336,7 @@ function RecipientSection({
     form,
     controls,
     draft,
+    mark,
     update,
 }: {
     answer: Answer;
@@ -339,6 +344,7 @@ function RecipientSection({
     form: Form;
     controls: Map<string, Control>;
     draft: Draft;
+    mark: (address: string) => ReactNode;
     update: (change: (draft: Draft) => Draft) => void;
 }) {
     const t = useTranslations("Reminders");
@@ -429,6 +435,7 @@ function RecipientSection({
                                             <span className="field-hint">
                                                 {t(`kinds.${member.kind}`)}
                                             </span>
+                                            {mark(member.address)}
                                         </span>
                                         {control?.target.kind === "member"
                                             ? placement(
@@ -455,13 +462,20 @@ function RecipientSection({
                     )}
                 </>
             ) : (
-                <details className="reminder-members">
+                <details
+                    className="reminder-members"
+                    open={addresses.workspace_recipients.some(
+                        (email) => !!mark(email),
+                    )}
+                >
                     <summary>{membersTitle}</summary>
                     {addresses.workspace_recipients.length ? (
                         <ul>
                             {addresses.workspace_recipients.map(
                                 (email, index) => (
-                                    <li key={index}>{email}</li>
+                                    <li key={index}>
+                                        {email} {mark(email)}
+                                    </li>
                                 ),
                             )}
                         </ul>
@@ -514,6 +528,7 @@ function RecipientSection({
                                     />
                                 )}
                             </div>
+                            {mark(key)}
                             {visible &&
                                 item &&
                                 control?.target.kind === "typed" && (
@@ -600,6 +615,15 @@ function StoppedRecipients({
     );
 }
 
+function UnreachableMark({ tenantId }: { tenantId: number }) {
+    const t = useTranslations("UnreachableAddresses");
+    return (
+        <AppLink href={routes.members(tenantId)} className={styles.unreachable}>
+            {t("mark")}
+        </AppLink>
+    );
+}
+
 export function ReminderEditor({
     answer,
     addresses,
@@ -623,6 +647,15 @@ export function ReminderEditor({
             : error;
     const [review, setReview] = useState(CLOSED);
     const wrapper = useRef<HTMLDivElement>(null);
+    const unreachable = new Set(
+        useUnreachable(scope.tenant_id).data?.addresses.flatMap(
+            (card) => card.came_back,
+        ),
+    );
+    const mark = (address: string) =>
+        unreachable.has(identity(address)) && (
+            <UnreachableMark tenantId={scope.tenant_id} />
+        );
     const { draft } = desk.panel;
     const form = formOf(answer, draft);
     const opened: Base = {
@@ -763,6 +796,7 @@ export function ReminderEditor({
                         form={form}
                         controls={controls}
                         draft={draft}
+                        mark={mark}
                         update={update}
                     />
                     <Select

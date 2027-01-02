@@ -7,6 +7,7 @@ import { SettingsHeading } from "./settings-heading";
 import { InviteMember } from "./members/invite-member";
 import { MemberList } from "./members/member-list";
 import { PendingInvitations } from "./members/pending-invitations";
+import { UnreachableAddresses } from "./members/unreachable-addresses";
 
 export function WorkspaceMembers({
     tenant,
@@ -31,6 +32,7 @@ export function WorkspaceMembers({
                     </div>
                 </div>
             )}
+            <UnreachableAddresses tenantId={tenant.id} />
             {manage && <InviteMember tenantId={tenant.id} />}
             <MemberList tenantId={tenant.id} userId={userId} />
             <PendingInvitations tenantId={tenant.id} />

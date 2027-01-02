@@ -39,7 +39,7 @@
           <li class="row">
             <div class="row-main">
               {% if row.page %}<a class="row-title" href="{{ row.page }}">{{ row.line.text }}</a>{% else %}<p class="row-title-plain">{{ row.line.text }}</p>{% endif %}
-              <p class="row-meta">{% if row.line.offer %}{{ row.line.offer.plant_name }} · {{ row.line.offer.mail.firm_name }} · {% elif row.line.plant %}{{ row.line.plant.name }} · {{ row.line.plant.region.tenant.name }} · {% endif %}{% blocktranslate with day=row.line.since|date:"j F Y" %}since {{ day }}{% endblocktranslate %}</p>
+              <p class="row-meta">{% if row.line.offer %}{{ row.line.offer.plant_name }} · {{ row.line.offer.mail.firm_name }} · {% elif row.line.plant %}{{ row.line.plant.name }} · {{ row.line.plant.region.tenant.name }} · {% elif row.line.tenant %}{{ row.line.tenant.name }} · {% endif %}{% blocktranslate with day=row.line.since|date:"j F Y" %}since {{ day }}{% endblocktranslate %}</p>
               {% if row.line.also_open %}<p class="row-meta">{{ row.line.also_open }}</p>{% endif %}
               {% for note, plants in row.line.plant_lists %}
                 <p class="row-meta">{{ note }}</p>

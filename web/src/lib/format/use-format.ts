@@ -33,6 +33,7 @@ import {
     formatDay,
     formatPeriod,
     formatPlantClock,
+    formatOnDay,
     formatShortDay,
     formatTime,
     formatUpdateTime,
@@ -108,6 +109,7 @@ export function useFormat() {
                 referenceDay: string,
                 month?: "short" | "long",
             ) => formatShortDay(locale, day, referenceDay, month),
+            onDay: (day: string) => formatOnDay(locale, day),
             date: (value: Instant, timeZone: string) =>
                 formatDate(locale, value, timeZone),
             clock: (value: Instant, timeZone: string) =>

@@ -2938,6 +2938,7 @@ def test_workspace_snapshot_follows_mail_subjects_and_not_shared_addresses(
             (OutboundMailKind.PLANT_SUSPENDED, event),
             (OutboundMailKind.ZERO_PRICE_HOURS, site),
             (OutboundMailKind.FIRST_EMAIL_STEP, system.tenant),
+            (OutboundMailKind.ADDRESS_UNREACHABLE, system.tenant),
             (OutboundMailKind.WORKSPACE_INVITATION, None),
             (OutboundMailKind.PASSWORD_CHANGED, None),
         ]:

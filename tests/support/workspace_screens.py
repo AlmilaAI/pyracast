@@ -85,6 +85,7 @@ class WorkspaceScreens:
             "decided": self.base + f"change-requests/{self.decided.pk}/",
             "invitations": self.base + "invitations/",
             "members": self.base + "members/",
+            "unreachable": self.base + "unreachable-addresses/",
             "outage_acknowledgements": self.base + "outage-acknowledgements/",
             "terms": self.base + "terms/",
             "sites": self.base + "sites/",
@@ -109,6 +110,7 @@ class WorkspaceScreens:
             TENANT + "change-requests/<int:request_id>/": (paths["proposal"], paths["decided"]),
             TENANT + "invitations/": (paths["invitations"],),
             TENANT + "members/": (paths["members"],),
+            TENANT + "unreachable-addresses/": (paths["unreachable"],),
             TENANT + "outage-acknowledgements/": (
                 paths["outage_acknowledgements"] + "?scope=pending",
                 paths["outage_acknowledgements"] + "?scope=all",

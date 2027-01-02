@@ -17,7 +17,7 @@ from pyracast.notifications.models import (
     ReminderSchedule,
 )
 from pyracast.notifications.operations import recipient_limit, recipient_refusal
-from pyracast.notifications.recipients import effective_recipients
+from pyracast.notifications.recipients import resolve
 from pyracast.notifications.regular_plan import (
     due_slots,
     plan_regular,
@@ -86,8 +86,8 @@ def restored_cutoff() -> datetime | None:
 
 
 def slot_recipients(schedule: ReminderSchedule, limit: int) -> tuple[list[str], str]:
-    recipients = effective_recipients(schedule)
-    return recipients, recipient_refusal(recipients, limit)
+    resolved = resolve(schedule)
+    return resolved.addresses, recipient_refusal(resolved.addresses, limit)
 
 
 def missing_slots(schedule: ReminderSchedule, now: datetime) -> list[datetime]:

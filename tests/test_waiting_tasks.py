@@ -33,6 +33,8 @@ from pyracast.plants.models import Plant
 from pyracast.regions.models import Region, RegionStatus
 from pyracast.regions.review import set_review_status
 from tests.support.invoices import cancel, confirm, pay, revision_of, write_invoice
+from tests.support.mail_returns import came_back, mailed_system, sent_on_day
+from tests.support.notifications import save_forecast_schedule
 from tests.support.offers import answer, planned_offer, plant_of, typed_firm
 from tests.support.outbox import deliver_mail
 from tests.support.outreach import (
@@ -447,6 +449,19 @@ def test_new_lines_give_one_mail_and_a_day_without_one_none(
     outbox.purge_finished_mail(local("2027-02-01 00:00"), 100)
     assert OutboundMail.objects.count() == 1
     assert tell(at, "2027-01-20 10:00") == 0
+
+
+def test_the_morning_list_names_once_a_workspace_whose_administrator_no_mail_reaches(
+    operator: User, at: At
+) -> None:
+    system = mailed_system()
+    schedule = save_forecast_schedule(system, [], include=True)
+    came_back(operator, sent_on_day(schedule, 0), system.member.email)
+    assert tell(at, "2026-11-11 10:00") == 1
+    (message,) = mail.outbox
+    assert "No email reaches the workspace administrator." in str(message.body)
+    assert system.tenant.name in str(message.body)
+    assert tell(at, "2026-11-12 10:00") == 0
 
 
 def test_the_morning_list_leaves_with_the_other_mail_of_the_dispatcher(
