@@ -3371,6 +3371,7 @@ export interface components {
             /** Format: date-time */
             quarter: string | null;
             observed: number;
+            unassigned: number;
             /** Format: double */
             power_kw: number | null;
             /** Format: double */
@@ -6120,6 +6121,7 @@ export interface components {
             /** Format: date */
             deadline: string | null;
             excess?: boolean;
+            unassigned?: number;
             idle?: number;
             /** Format: date-time */
             idle_last?: string | null;

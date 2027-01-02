@@ -254,8 +254,10 @@ def test_site_queries_and_confirmation_with_fifty_plants(firm: System) -> None:
         assert len(choices) == count
         assert send(client, firm, "choose", found, choices=choices).status_code == 200
         assert send(client, firm, "choose", found, choices=choices).status_code == 400
-        with query_budget(19) as captured:
+        with query_budget(19 + 3) as captured:
             rows = client.get(path).json()["results"]
+        assert captured.count("BEGIN") == captured.count("COMMIT") == 3
+        assert sum("set_config('statement_timeout'" in sql for sql in captured) == 2
         assert len(rows) == count
         assert {r["link"]["state"] for r in rows} == {"waiting"}
         return len(captured)
@@ -1740,6 +1742,12 @@ def test_connection_warning(
         )
     for message in mailoutbox:
         for body in (message.body, message.alternatives[0].content):
+            if cause == "denied":
+                assert (
+                    "FusionSolar izni yok. İlk tespit saati 17:00."
+                    if language == "tr"
+                    else "FusionSolar read access was lost at 17:00."
+                ) in body
             assert "NE=1" in body
             assert f"/app/w/{firm.tenant.pk}/settings/?account={pk}" in body
     at += timedelta(minutes=5)
@@ -1884,7 +1892,7 @@ def test_inverter_day(
         if slot == 19:
             assert readings.power_kw == 72
             assert readings.observed == 1
-    assert flagged == [i for i in range(4, 36) if i not in {19, 20, 21, 24, 25, 26, 27, 28}]
+    assert flagged == [i for i in range(5, 36) if i not in {19, 20, 21, 22, 24, 25, 26, 27, 28}]
     assert (night := plant_readings(tenant, plant.pk, at + timedelta(hours=2)))
     assert not night.idle
     assert night.power_kw is None
@@ -1936,6 +1944,8 @@ def test_large_field_batches(
         batches.append(len(body["data"]))
         for item in body["data"]:
             i = item["devId"]
+            if i in {2, 3}:
+                item["collectTime"] = int(at.timestamp() * 1000)
             if i == 1 or (i == 400 and minute == 0) or (minute == 15 and i > 200):
                 item["dataItemMap"].update(active_power=0)
         return httpx.Response(200, json=body)
@@ -1965,6 +1975,13 @@ def test_large_field_batches(
     assert not expired.idle
     assert expired.observed == 0
     assert expired.power_kw is None
+    del sim.refuse["getDevRealKpi"]
+    for _ in range(5):
+        collect(pk, transport=httpx.MockTransport(reply))
+        assert (resumed := plant_readings(firm.tenant.pk, plant.pk, at))
+        assert resumed.idle_since == {resumed.devices[0].pk: NOW + timedelta(hours=20)}
+        at += timedelta(minutes=10)
+    assert batches == [100] * 17
 
 
 def test_warning_needs_a_day_of_new_data_to_rearm(
@@ -2219,6 +2236,7 @@ def test_large_zero_group(
             return response
         body = response.json()
         for item in body["data"]:
+            item["collectTime"] = int(at.timestamp() * 1000)
             if item["devId"] <= zeros:
                 item["dataItemMap"].update(active_power=0)
         return httpx.Response(200, json=body)
@@ -2245,16 +2263,17 @@ def test_large_zero_group(
             available_dc_mw=0.6,
         )
         assert (during := plant_readings(firm.tenant.pk, plant.pk, at))
-        assert len(during.idle) == max(0, expected - 12)
+        assert len(during.idle) == (expected if expected > 12 else 0)
+        assert during.unassigned == max(0, expected - 12)
         assert during.power_kw == readings.power_kw
         client = linked[0]
         line = client.get(url(firm).replace("links/", "sites/")).json()["results"][0]["link"]
-        assert line.get("idle", 0) == len(during.idle)
+        assert line.get("idle", 0) == max(0, expected - 12)
         assert bool(line.get("excess")) == bool(during.idle)
         rows = client.get(inverter_path(firm, plant)).json()["devices"]
         assert sum(row["idle"] for row in rows) == len(during.idle)
         if zeros == 8:
-            at = start_at + timedelta(hours=1, minutes=2)
+            at = start_at + timedelta(hours=1, minutes=15)
             collect(pk, transport=httpx.MockTransport(reply))
             assert (restarting := plant_readings(firm.tenant.pk, plant.pk, at))
             assert not restarting.idle
@@ -2316,6 +2335,7 @@ def test_inverter_evidence_on_both_screens(
             return response
         body = response.json()
         for item in body["data"] or []:
+            item["collectTime"] = int(at.timestamp() * 1000)
             if item["sn"] == "S11" and slot <= 2:
                 item["dataItemMap"]["active_power"] = 0
             elif item["sn"] == "S12" and slot == 2:
@@ -2327,7 +2347,7 @@ def test_inverter_evidence_on_both_screens(
     for slot in range(13):
         at = start_at + timedelta(minutes=15 * slot)
         collect(pk, transport=httpx.MockTransport(reply))
-        with query_budget(19):
+        with query_budget(19 + 3):
             link = client.get(url(firm).replace("links/", "sites/")).json()["results"][0]["link"]
         with query_budget(18):
             reading = client.get(path).json()
@@ -2359,3 +2379,119 @@ def test_inverter_evidence_on_both_screens(
     assert night["devices"][0]["day_kwh"] == 645
     assert night["devices"][1]["day_kwh"] == 750
     assert night["devices"][0]["missing"]
+
+
+@pytest.mark.parametrize(
+    "case", ["later", "silent", "rounded", "tie", "mixed", "restart", "gap", "spare"]
+)
+def test_field_exceptions(
+    firm: System, linked: tuple[Client, Simulator, int], monkeypatch: pytest.MonkeyPatch, case: str
+) -> None:
+    from pyracast.incidents.models import IncidentKind, OutageEffect
+    from pyracast.incidents.operations import create_incident
+    from pyracast.links.inverters import plant_readings
+
+    client, sim, pk = linked
+    plant = Plant.objects.get()
+    sim.fleet = [dict(sim.inventory[0], id=i, esnCode=f"U{i:03}") for i in range(1, 25)]
+    start_at = NOW + timedelta(hours=20)
+    at = start_at
+    monkeypatch.setattr(timezone, "now", lambda: at)
+
+    def reply(request: httpx.Request) -> httpx.Response:
+        response = sim(request)
+        if not request.url.path.endswith("getDevRealKpi"):
+            return response
+        body = response.json()
+        for item in list(body["data"]):
+            i = item["devId"]
+            item["collectTime"] = int(at.timestamp() * 1000)
+            if (
+                (case == "silent" and i == 9 and slot >= 4)
+                or (case == "mixed" and i == 9 and slot >= 1)
+                or (case == "spare" and i == 24)
+                or (case == "gap" and i == 20 and slot in {4, 7, 8, 10, 11, 12, 16})
+            ):
+                body["data"].remove(item)
+            elif case == "gap" and i == 20 and slot == 15:
+                item["dataItemMap"]["run_state"] = 0
+            elif (
+                (i == 20 and case in {"later", "silent", "tie", "gap"})
+                or (case == "mixed" and i == 20 and slot >= 1)
+                or (i == 3 and (case == "tie" or (case == "later" and slot >= 4)))
+                or (case == "silent" and i == 21)
+                or (case == "rounded" and i <= 5)
+                or (case == "restart" and (slot < 4 or i <= 7))
+            ):
+                item["dataItemMap"]["active_power"] = 0
+        return httpx.Response(200, json=body)
+
+    def read() -> tuple[dict[str, Any], dict[str, Any]]:
+        line = client.get(url(firm).replace("links/", "sites/")).json()["results"][0]["link"]
+        report = client.get(inverter_path(firm, plant)).json()
+        return line, report
+
+    end = {"silent": 12, "mixed": 9, "spare": 9, "gap": 16}.get(case, 5)
+    for slot in range(end + 1):
+        at = start_at + timedelta(minutes=15 * slot)
+        if slot == 2 and case in {"later", "silent", "rounded", "tie", "mixed"}:
+            create_incident(
+                Member(firm.member),
+                firm.tenant.pk,
+                firm.region.pk,
+                plant.pk,
+                kind=IncidentKind.FAULT,
+                title="Panels",
+                notes="",
+                starts_at=at,
+                ends_at=None,
+                effect=OutageEffect.REDUCED_CAPACITY,
+                stations_out=[],
+                available_dc_mw={"silent": 1.1, "rounded": 0.96}.get(case, 1.15),
+            )
+        collect(pk, transport=httpx.MockTransport(reply))
+        if case == "restart" and slot == 4:
+            line, report = read()
+            assert not line.get("idle")
+            assert not any(d["idle"] for d in report["devices"])
+        if case == "gap" and slot in {4, 5, 6, 9, 13, 14, 15, 16}:
+            line, report = read()
+            unit = report["devices"][19]
+            if slot in {13, 15, 16}:
+                assert not unit["idle"]
+                assert not line.get("idle")
+            else:
+                assert line["idle"] == 1
+                assert datetime.fromisoformat(unit["since"]) == (
+                    start_at if slot < 13 else at - timedelta(minutes=15)
+                )
+    line, report = read()
+    idle = [d["serial"] for d in report["devices"] if d["idle"]]
+    missing = [d["serial"] for d in report["devices"] if d["missing"]]
+    if case == "later":
+        assert idle == ["U003"]
+        assert line["idle"] == 1
+    elif case == "silent":
+        assert missing == ["U009"]
+        assert not idle
+        assert line["missing"] == 1
+        assert not line.get("idle")
+    elif case == "rounded":
+        assert not idle
+        assert not line.get("idle")
+    elif case in {"tie", "mixed"}:
+        assert sorted(idle + missing) == (["U003", "U020"] if case == "tie" else ["U009", "U020"])
+        assert report["unassigned"] == 1
+        assert report["idle_kw"] is None
+        assert line["idle" if case == "tie" else "unassigned"] == 1
+    elif case == "restart":
+        assert line["idle"] == len(idle) == 7
+        assert datetime.fromisoformat(report["devices"][0]["since"]) == at - timedelta(minutes=15)
+    elif case == "spare":
+        assert not missing
+        assert not line.get("missing")
+        assert line["state"] == details(client, firm, pk)["plants"][0]["link"]["state"] == "latest"
+        assert report["devices"][-1]["last"] is None
+        readings = plant_readings(firm.tenant.pk, plant.pk, at)
+        assert readings
+        assert readings.observed == readings.expected == 23

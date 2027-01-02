@@ -128,8 +128,8 @@ def _covered(partial: Row, now: datetime, units: int) -> int:
     for loss in losses:
         if loss.grid_limit_mw is not None and row.export_limit_mw:
             share = max(share, 1 - loss.grid_limit_mw / row.export_limit_mw)
-    # No serial mapping exists. Allow whole units up to the recorded share, once per plant.
-    return int(round(units * share, 8))
+    # Operators round MW. Round the implied unit count once per plant, halves up.
+    return int(round(units * share, 8) + 0.5)
 
 
 def monitored(grants: QuerySet[SourceGrant], now: datetime) -> list[Monitored]:
@@ -145,7 +145,9 @@ def monitored(grants: QuerySet[SourceGrant], now: datetime) -> list[Monitored]:
     coverage = capacity.values(
         item=JSONObject(rows=capacity_rows_subquery(OuterRef("pk")), losses=ArraySubquery(losses))
     )
-    devices = Device.objects.filter(grant_id=OuterRef("pk"), retired_at=None, point="inverter")
+    devices = Device.objects.filter(
+        grant_id=OuterRef("pk"), retired_at=None, point="inverter", last_data_at__isnull=False
+    )
     missing = devices.filter(
         Q(grant__repaired_at=None) | Q(polled_at__gte=F("grant__repaired_at")),
         missed_since__lte=F("polled_at") - WAIT,
@@ -163,9 +165,7 @@ def monitored(grants: QuerySet[SourceGrant], now: datetime) -> list[Monitored]:
                 )
             ),
             covered=Value(0),
-            missing_times=ArraySubquery(
-                missing.order_by(F("last_data_at").asc(nulls_first=True)).values("last_data_at")
-            ),
+            missing_times=ArraySubquery(missing.order_by("missed_since").values("last_data_at")),
         )
     )
     by_plant: dict[int, list[Monitored]] = defaultdict(list)

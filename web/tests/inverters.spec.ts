@@ -15,6 +15,8 @@ type State =
     | "noon"
     | "zero"
     | "silent"
+    | "spare"
+    | "tied"
     | "lost"
     | "denied"
     | "night"
@@ -29,7 +31,8 @@ const stamp = (time: string) => `2026-11-10T${time}:00+03:00`;
 
 function scenario(state: State) {
     const idle = state === "zero" || state === "partial";
-    const missing = state === "silent";
+    const missing = state === "silent" || state === "spare";
+    const tied = state === "tied";
     const history = state === "lost" || state === "denied";
     const night = state === "night";
     const waiting = state === "waiting";
@@ -59,15 +62,16 @@ function scenario(state: State) {
                   deadline: null,
                   last: missing ? stamp("08:00") : last,
                   ...(state === "partial" && { excess: true }),
+                  ...(tied && { excess: true, unassigned: 1 }),
                   ...(idle && { idle: 2, idle_last: last }),
                   ...(missing && { missing: 1, missing_last: stamp("08:00") }),
               } satisfies components["schemas"]["SiteLinkOutput"]);
     const count = state === "large" ? 400 : state === "four" ? 4 : 24;
     const devices = Array.from({ length: count }, (_, i) => {
-        const zero = idle && (i === 6 || i === 17);
+        const zero = (idle && (i === 6 || i === 17)) || (tied && i === 17);
         const covered = (state === "partial" || state === "covered") && i < 2;
         const previous = state === "large" && i >= 300;
-        const silent = missing && i === 6;
+        const silent = (missing || tied) && i === 6;
         const power =
             waiting || silent
                 ? null
@@ -88,12 +92,22 @@ function scenario(state: State) {
             last: silent ? stamp("08:00") : previous ? stamp("10:00") : last,
             idle: zero,
             missing: silent,
-            since: zero ? stamp("09:45") : null,
+            since: zero ? stamp(tied ? "08:15" : "09:45") : null,
             power_kw: power,
             day_kwh: power === null ? null : 320 + i,
             current: !previous && !night && !history && power !== null,
         };
     });
+    if (state === "spare")
+        devices.push({
+            ...devices[0]!,
+            id: 25,
+            serial: "spare",
+            last: null,
+            current: false,
+            power_kw: null,
+            day_kwh: null,
+        });
     const current = devices.filter((d) => d.current);
     const observed = current.length;
     const readings = {
@@ -106,6 +120,7 @@ function scenario(state: State) {
             ? current.reduce((n, d) => n + (d.power_kw ?? 0), 0)
             : null,
         idle_kw: idle ? 200 : null,
+        unassigned: tied ? 1 : 0,
     } satisfies components["schemas"]["InvertersOutput"];
     return { link, readings };
 }
@@ -219,7 +234,7 @@ test("a silent unit keeps its own time and only reporting units contribute", asy
     ).toBeVisible();
     await expect(
         page.getByRole("heading", {
-            name: "23 inverters · 1.6 MW · 10:15",
+            name: "23 / 24 inverters · 1.6 MW · 10:15",
             exact: true,
         }),
     ).toBeVisible();
@@ -235,7 +250,9 @@ test("filter all 400 devices and reveal them in groups of forty", async ({
     await setup(page, "large");
     await page.goto(path);
     await expect(
-        page.getByRole("heading", { name: "300 inverters · 2.1 MW · 10:15" }),
+        page.getByRole("heading", {
+            name: "300 / 400 inverters · 2.1 MW · 10:15",
+        }),
     ).toBeVisible();
     await expect(page.getByRole("link", { name: "Report outage" })).toHaveCount(
         0,
@@ -327,6 +344,12 @@ test("a gap cannot supply the start or power of an outage", async ({
     await expect(form.locator("textarea")).toHaveValue("INV-07 · No data");
     await form.getByRole("button", { name: "Close", exact: true }).click();
     await expect(form).toBeHidden();
+    await expect(page).toHaveURL(plantPath + "/outages/");
+    await page.reload();
+    await expect(
+        page.getByRole("button", { name: "Report outage", exact: true }),
+    ).toBeVisible();
+    await expect(form).toBeHidden();
 });
 
 test("going offline keeps dated readings without a current total or report", async ({
@@ -382,4 +405,39 @@ test("a recorded outage covering all zeros has no warning or reporting link", as
     await expect(page.getByRole("link", { name: "Report outage" })).toHaveCount(
         0,
     );
+});
+
+test("an extra listed spare is outside the partial total", async ({ page }) => {
+    await setup(page, "spare", "tr");
+    await page.goto(path);
+    await expect(
+        page.getByRole("heading", {
+            name: "23 / 24 inverter · 1,6 MW · 10:15",
+        }),
+    ).toBeVisible();
+    await page.locator("summary").filter({ hasText: "Diğer" }).click();
+    await expect(page.getByRole("row", { name: /spare/ })).toBeVisible();
+});
+
+test("tied starts show both candidates without naming a new unit in the draft", async ({
+    page,
+}) => {
+    await setup(page, "tied");
+    await page.goto(path);
+    await expect(
+        page.getByText("Beyond the recorded outage · Check 1 inverter", {
+            exact: false,
+        }),
+    ).toBeVisible();
+    await expect(
+        page.getByText("Check which inverters the recorded outage covers."),
+    ).toBeVisible();
+    await expect(page.getByRole("row", { name: /INV-07/ })).toBeVisible();
+    await expect(page.getByRole("row", { name: /INV-18/ })).toBeVisible();
+    await page
+        .getByRole("link", { name: "Report outage", exact: true })
+        .click();
+    const form = page.getByRole("region", { name: "Report outage" });
+    await expect(form.locator("textarea")).toHaveValue("");
+    await expect(form.locator('input[name="starts_at"]')).toHaveValue("");
 });

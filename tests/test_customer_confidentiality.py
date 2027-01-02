@@ -83,6 +83,7 @@ from tests.support.support_visits import editing_on, support_headers
 CUSTOMER_FIELDS = {
     "quarter",
     "observed",
+    "unassigned",
     "power_kw",
     "idle_kw",
     "devices",

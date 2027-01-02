@@ -1,4 +1,5 @@
 from collections import defaultdict
+from collections.abc import KeysView
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, TypedDict
@@ -30,7 +31,8 @@ STEP = timedelta(minutes=15)
 class Inverters:
     devices: list[Unit]
     missing: set[int]
-    idle: set[int]
+    idle_since: dict[int, datetime]
+    unassigned: int
     current: set[int]
     grants: dict[int, Monitored]
     daylight: bool
@@ -39,12 +41,16 @@ class Inverters:
     idle_kw: float | None
 
     @property
+    def idle(self) -> KeysView[int]:
+        return self.idle_since.keys()
+
+    @property
     def observed(self) -> int:
         return len(self.current)
 
     @property
     def expected(self) -> int:
-        return len(self.devices)
+        return sum(d.last_data_at is not None for d in self.devices)
 
 
 def _quarter(at: datetime) -> datetime:
@@ -78,35 +84,71 @@ def _powers_at(devices: list[Unit], grants: dict[int, Monitored], at: datetime) 
     return powers
 
 
-def _idle(
-    devices: list[Unit], grants: dict[int, Monitored], at: datetime, zeros: set[int]
-) -> set[int]:
+def _idle_since(
+    devices: list[Unit], grants: dict[int, Monitored], now: datetime, zeros: list[Unit]
+) -> dict[int, datetime]:
     grant = next(iter(grants.values()))
     region = grant.plant.region
-    powers = _powers_at(devices, grants, at)
-    # Two consecutive live zeros after a restart. Keep a proven run through passing clouds.
+    since: dict[int, datetime] = {}
+    proven: set[int] = set()
+    strong: set[int] = set()
+    pending = {d.pk: d for d in zeros}
+    at = _quarter(now)
     while (
-        zeros and any(powers.values()) and sun_degrees(region.latitude, region.longitude, at) > 10
+        pending
+        and not (grant.last_stop and at < grant.last_stop)
+        and sun_degrees(region.latitude, region.longitude, at) > 10
     ):
-        at -= STEP
-        if grant.last_stop and at < grant.last_stop:
+        powers = _powers_at(devices, grants, at)
+        if powers and not any(powers.values()):
             break
-        previous = _powers_at(devices, grants, at)
-        zeros = {pk for pk in zeros if previous.get(pk) == 0}
-        if _clear_output(devices, powers):
-            return zeros
-        powers = previous
-    return set()
+        clear = _clear_output(devices, powers)
+        index = at.hour * 4 + at.minute // 15
+        for pk, unit in list(pending.items()):
+            # An empty slot is no evidence of movement. A disconnected reply ends the run.
+            if powers.get(pk) == 0:
+                since[pk] = at
+                if clear:
+                    if pk in strong:
+                        proven.add(pk)
+                    strong.add(pk)
+                else:
+                    strong.discard(pk)
+            elif (unit.connected and unit.connected[index] is not None) or (
+                since.get(pk, now) - at >= 3 * STEP
+            ):
+                del pending[pk]
+        at -= STEP
+    return {pk: since[pk] for pk in proven}
+
+
+def _discount(idle: dict[int, datetime], missing: dict[int, datetime], covered: int) -> int:
+    # Records carry capacity only. Never split simultaneous starts by serial or fault type.
+    starts = sorted([*idle.values(), *missing.values()])
+    if covered >= len(starts):
+        idle.clear()
+        missing.clear()
+        return 0
+    if starts[covered - 1] == starts[covered]:
+        return len(starts) - covered
+    for group in (idle, missing):
+        for pk in list(group):
+            if group[pk] < starts[covered]:
+                del group[pk]
+    return 0
 
 
 def snapshot(devices: list[Unit], grants: dict[int, Monitored], now: datetime) -> Inverters:
     first = next(iter(grants.values()))
     region = first.plant.region
-    missing: set[int] = set()
+    missing: dict[int, datetime] = {}
+    reporting = [d for d in devices if d.last_data_at]
+    candidates: list[Unit] = []
     slots: dict[datetime, dict[int, float]] = defaultdict(dict)
     for device in devices:
         grant = grants[device.grant_id]
-        if grant.account.lost_at or grant.denied_at:
+        at = device.last_data_at
+        if not at or grant.account.lost_at or grant.denied_at:
             continue
         if (
             device.missed_since
@@ -115,46 +157,39 @@ def snapshot(devices: list[Unit], grants: dict[int, Monitored], now: datetime) -
             and not (grant.repaired_at and device.polled_at < grant.repaired_at)
             and not grant.stopped
         ):
-            missing.add(device.pk)
-        at = device.last_data_at
+            missing[device.pk] = _quarter(device.missed_since)
+        if at < now - 3 * STEP or (grant.repaired_at and at < grant.repaired_at):
+            continue
         kw = device.latest.get("power_kw")
-        if (
-            device.fresh
-            and kw is not None
-            and at
-            and at >= now - 3 * STEP
-            and not (grant.repaired_at and at < grant.repaired_at)
-        ):
+        if device.fresh and kw is not None:
             slots[_quarter(at)][device.pk] = kw
+        if (device.fresh and kw == 0) or not device.latest:
+            candidates.append(device)
     quarter = max(slots, default=None)
     latest = slots[quarter] if quarter else {}
-    idle: set[int] = set()
+    idle: dict[int, datetime] = {}
     sun = sun_degrees(region.latitude, region.longitude, now)
     if (
-        not first.stopped
-        and any(any(group.values()) for group in slots.values())
+        candidates
+        and not first.stopped
         and sun > 10
-        and len({d.serial for d in devices}) == len(devices)
+        and len({d.serial for d in reporting}) == len(reporting)
     ):
-        for slot, powers in slots.items():
-            zeros = {pk for pk, kw in powers.items() if kw == 0}
-            if zeros:
-                idle.update(_idle(devices, grants, slot, zeros))
+        idle = _idle_since(reporting, grants, now, candidates)
     covered = sum(g.covered for g in grants.values())
-    if covered:
-        idle = set(sorted(idle)[max(0, covered - len(missing)) :])
-        missing = set(sorted(missing)[covered:])
+    unassigned = _discount(idle, missing, covered) if covered else 0
     ratings = [d.rated_kw for d in devices if d.pk in idle]
     return Inverters(
         devices,
-        missing,
+        set(missing),
         idle,
+        unassigned,
         set(latest),
         grants,
         sun > 0,
         quarter,
         sum(latest.values()) if latest else None,
-        None if None in ratings else sum(v for v in ratings if v is not None),
+        None if unassigned or None in ratings else sum(v for v in ratings if v is not None),
     )
 
 
@@ -195,20 +230,6 @@ def plant_readings(
     return snapshot(list(units), {g.pk: g for g in grants}, now)
 
 
-def _first_zero(unit: Unit, grant: Monitored, last: datetime) -> datetime:
-    region = grant.plant.region
-    at = _quarter(last) - STEP
-    while (
-        not (grant.last_stop and at < grant.last_stop)
-        and sun_degrees(region.latitude, region.longitude, at) > 10
-    ):
-        if _powers_at([unit], {unit.grant_id: grant}, at).get(unit.pk) != 0:
-            break
-        last = at
-        at -= STEP
-    return last
-
-
 def _night_energy(readings: Inverters, now: datetime) -> dict[int, float | None]:
     # A missed final poll clears latest. Keep the counter at the last supported slot.
     slots = {
@@ -243,9 +264,7 @@ def inverter_report(readings: Inverters, now: datetime) -> Row:
                 "last": last,
                 "idle": unit.pk in readings.idle,
                 "missing": unit.pk in readings.missing,
-                "since": _first_zero(unit, grant, last)
-                if last and unit.pk in readings.idle
-                else None,
+                "since": readings.idle_since.get(unit.pk),
                 "power_kw": unit.latest.get("power_kw") if supported else None,
                 "current": current,
                 "day_kwh": counters.get(unit.pk)
@@ -257,6 +276,7 @@ def inverter_report(readings: Inverters, now: datetime) -> Row:
         "as_of": now,
         "daylight": readings.daylight,
         "quarter": readings.quarter if readings.daylight and readings.observed else None,
+        "unassigned": readings.unassigned,
         "observed": readings.observed if readings.daylight else 0,
         "power_kw": readings.power_kw if readings.daylight else None,
         "idle_kw": readings.idle_kw if readings.idle else None,
