@@ -153,6 +153,12 @@ def test_links_collects_under_its_role_on_the_migrated_schema(
         assert DeviceDay.objects.filter(step=15, revision__gt=1).exists()
         assert DeviceDay.objects.filter(step=5).exists()
         assert LinkedHour.objects.filter(basis="export", mwh__gt=0).exists()
+        editions = LinkedHour.objects.filter(grant__plant=plant).order_by("grant_revision")
+        revision = editions[0].grant.hour_revision
+        assert revision
+        assert list(editions.values_list("grant_revision", flat=True)) == list(
+            range(1, revision + 1)
+        )
         assert SourceReply.objects.filter(endpoint="inventory").exists()
         assert SourceAccount.objects.get(pk=pk).lease_token is None
 

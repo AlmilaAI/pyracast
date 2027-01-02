@@ -5,8 +5,6 @@ from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from typing import cast
 
-from django.db.models import F
-from django.db.models.functions import Coalesce
 from django.utils import timezone
 
 from pyracast.encryption import secret_cipher
@@ -44,6 +42,7 @@ def _inventory(
     ) != len(instruments):
         raise RefusalError("schema")
     existing = {d.external_id: d for d in Device.objects.filter(grant=grant, retired_at=None)}
+    previous_units = {(d.point, d.external_id, d.serial, d.rated_kw) for d in existing.values()}
     present_from = now if existing else None
     retained = []
     created = []
@@ -91,6 +90,10 @@ def _inventory(
     Device.objects.filter(pk__in=retired).update(retired_at=now, fresh=False)
     Device.objects.bulk_update(retained, ["serial", "last_seen", "model", "rated_kw", "repair"])
     Device.objects.bulk_create(created)
+    if previous_units and previous_units != {
+        (d.point, d.external_id, d.serial, d.rated_kw) for d in (*retained, *created)
+    }:
+        grant.progress.setdefault("equipment_changed_at", now.isoformat())
 
 
 def _present(device: Device, at: datetime) -> bool:
@@ -205,9 +208,11 @@ def _hours(
                     else None,
                 )
             )
+    # The grant lock serializes this sequence through commit, even across backfills.
+    for edition in editions:
+        grant.hour_revision = (grant.hour_revision or 0) + 1
+        edition.grant_revision = grant.hour_revision
     LinkedHour.objects.bulk_create(editions)
-    # Add to the locked row with the progress write. A lower hour ID may commit last.
-    grant.hour_revision = Coalesce(F("hour_revision"), 0) + len(editions)
     if start + DAY <= now and set(_daylight_hours(grant, start)) <= finished:
         grant.progress["complete"] = sorted(
             set(grant.progress.get("complete", [])) | {start.date().isoformat()}

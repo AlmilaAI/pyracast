@@ -1,6 +1,6 @@
 # Plant links
 
-Connecting alone leaves forecasts and settlement unchanged.
+Connecting alone preserves forecasts and settlement.
 
 ## Where
 
@@ -8,7 +8,7 @@ See `src/pyracast/links/` and [measurement policy](production-values.md).
 
 ## How it works
 
-Default 404. Enable `PYRACAST_PLANT_LINKS=1` in runtime and web Compose interpolation.
+Default 404. Set `PYRACAST_PLANT_LINKS=1` in runtime and web Compose.
 
 [Eligibility](../PLANTS.md#maker-accounts) excludes public bodies. Black-start, TEİAŞ IP telecontrol or ≥100 MWe require clearance. Self-service blocks that capacity using inverter or export power, otherwise DC.
 
@@ -16,7 +16,7 @@ Only collectors log in. Preserve matches and quotas. Collection needs administra
 
 `uv run --locked pyracast link_source fusionsolar HOST USER --grant CODE PLANT_ID ADMIN_ID`, one code via stdin. Repeat `--grant` per station. Revoke via `pyracast.links.accounts.revoke`.
 
-Inventory at connection and 02:30 local. Separate endpoint budgets, oldest first. Schedule hours from minute twelve, daylight quarter-hours, seven-day repairs from 01:30 and one older batch daily per account. Read local days backwards.
+Inventory at connection and 02:30 local. Separate endpoint budgets, oldest first. Collect hourly from minute twelve, daylight quarters, seven-day repairs from 01:30 and one older batch daily per account, newest local day first.
 
 ## Must hold
 
@@ -26,12 +26,11 @@ Inventory at connection and 02:30 local. Separate endpoint budgets, oldest first
 - Restrict setup credentials and login retries to owners. Rotate pending codes on withdrawal, replacement or expiry. Hide accepted credentials. Encrypt all listed stations’ names, codes, capacities and coordinates until selection or 24 hours, even when disabled.
 - Fence sends and writes by approved active grants. Split before storage. Retain consent and revocation user IDs. Revocation preserves history, clearing credentials on last grant. Purging it deletes login. Rotate discovery and compressed slices with application keys. Keep slices outside dumps 35 days.
 - Preserve collection through selection, cancellation and listing failure. Show retry times. Keep missing stations until removed or relisted.
-- Limit logins to four per 10 minutes. Retry interruptions once after 30 minutes, then resume from Settings or `pyracast link_source --retry ACCOUNT_ID`. Alert operators on blocks, day-long silence or quota delays.
+- Four logins per 10 minutes. Retry interruptions once after 30 minutes, then use Settings or `pyracast link_source --retry ACCOUNT_ID`. Alert operators on blocks, day-long silence or quota delays.
 - Preserve double-precision UTC arrays, nulls and units. Undated positive readings require per-inverter movement. Count only previous reporters. Two daylight hours of misses ≤60 minutes apart establish silence until data returns.
 - Confirm connected zeros against producing peers twice. Bridge ≤45 minutes. Whole-field zero resets evidence. Discount earliest exceptions by rounded unit count. On ties show candidates, count excess, leave drafts blank.
 - Show latest-quarter totals with participation. Date old readings. Show daily kWh overnight. Draft with rated AC, never inferred DC or stations. Isolate portfolio link timeouts.
-- Require metered export, known scale and direction. Gross hours require every inverter throughout five-minute slots. Honor withdrawals. Only `record_use` authorizes use. No route calls it.
-
+- Require metered export or every inverter throughout five-minute slots. Never infer scale or direction. No route calls `record_use`.
 
 ## Check
 

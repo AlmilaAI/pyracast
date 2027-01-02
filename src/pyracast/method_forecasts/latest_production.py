@@ -179,7 +179,7 @@ def _meter_hours_in_window(
         linked: list[Measurement] = []
         if call.linked_pin:
             linked, _ = read_hours(
-                call.linked_pin.window(chunk_end, start=chunk_start),
+                call.linked_pin,
                 issue.plant_id,
                 call.site.measurement_basis,
                 chunk_start,

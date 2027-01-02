@@ -26,6 +26,7 @@ from pyracast.links.accounts import active_grants
 from pyracast.links.connections import code_expired
 from pyracast.links.contract import Reader, RefusalError, reader
 from pyracast.links.discovery import append_page, clear_stations, expire_stations, stations
+from pyracast.links.hours import advance_equipment
 from pyracast.links.installers import process_installer_links
 from pyracast.links.models import Device, SourceAccount, SourceGrant, State
 from pyracast.links.overview import record_poll
@@ -77,6 +78,7 @@ def dispatch(actor: Actor[[int], None], now: datetime) -> int:
     if not settings.PYRACAST_PLANT_LINKS:
         return 0
     expire_stations(now)
+    advance_equipment(now, PUBLISH_BATCH)
     process_installer_links(now, PUBLISH_BATCH)
     due = SourceAccount.objects.filter(
         _due(now), Q(dispatched_at=None) | Q(dispatched_at__lte=now - DISPATCH_RESERVATION)
@@ -269,10 +271,18 @@ def _scope(account: SourceAccount, task: Task, *, lock: bool) -> None:
     grants = _grants(account.pk).filter(pk__in=[g.pk for g in task.grants])
     if lock:
         grants = grants.select_for_update(of=("self",)).order_by("pk")
-    if set(grants.values_list("id", "plant_id", "external_id")) != {
-        (g.pk, g.plant_id, g.external_id) for g in task.grants
-    }:
+    current = {
+        (pk, plant, code): (revision, progress)
+        for pk, plant, code, revision, progress in grants.values_list(
+            "pk", "plant_id", "external_id", "hour_revision", "progress"
+        )
+    }
+    if current.keys() != {(g.pk, g.plant_id, g.external_id) for g in task.grants}:
         raise FencedError
+    if lock:
+        # A dispatch may have processed equipment changes while this request was in flight.
+        for g in task.grants:
+            g.hour_revision, g.progress = current[g.pk, g.plant_id, g.external_id]
     if task.devices:
         devices = Device.objects.filter(
             grant__account=account,

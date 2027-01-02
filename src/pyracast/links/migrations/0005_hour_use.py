@@ -11,6 +11,11 @@ class Migration(migrations.Migration):
             name="hour_revision",
             field=models.BigIntegerField(null=True),
         ),
+        migrations.AddField(
+            model_name="linkedhour",
+            name="grant_revision",
+            field=models.BigIntegerField(null=True),
+        ),
         migrations.CreateModel(
             name="HourUse",
             fields=[
@@ -22,7 +27,10 @@ class Migration(migrations.Migration):
                 ),
                 ("plant_id", models.BigIntegerField()),
                 ("tenant_id", models.BigIntegerField()),
-                ("user_id", models.BigIntegerField()),
+                ("user_id", models.BigIntegerField(null=True)),
+                ("capacity_id", models.BigIntegerField()),
+                ("confirmed_kw", models.FloatField()),
+                ("needs_confirmation", models.BooleanField(default=False)),
                 ("configuration_id", models.BigIntegerField()),
                 ("decided_at", models.DateTimeField()),
                 ("starts_at", models.DateTimeField()),

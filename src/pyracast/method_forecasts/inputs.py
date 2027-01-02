@@ -717,7 +717,7 @@ def _linked_scope(
     if not configurations or not getattr(configurations[-1], "linked_use", None):
         return None
     latest = configurations[-1]
-    return linked_hours.current_use(latest.plant_id, latest.pk, basis, cutoff)
+    return linked_hours.current_use(latest.plant_id, basis, cutoff)
 
 
 def _effective_meter_capacity(

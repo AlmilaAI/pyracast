@@ -20,13 +20,13 @@ Entering, importing, validating, selecting and exporting plant meter readings.
    ([epias-collection.md](epias-collection.md)). Per configuration, period, product and day,
    use the latest complete publication by cutoff, else latest partial with readings (zeros
    count); withdrawn hours fall back to older same-kind readings, then real-time or gap.
-   Without EPİAŞ readings, an administrator’s [link decision](plant-links.md) admits whole hours
-   for forecasts, comparison and plant exports. V5 ranks links between settlement and real-time.
-   Confirm inverter rating differences over 2%. Each grant needs one hour or four quarters
-   at the agreed cadence. Latest visible revisions win even when incomplete.
-   Forecasts pin the decision, gaps and revisions before exclusions. Recheck grants and
-   counters under publication locks. Disconnection ends new use.
-   Replay retains evidence until plant purge. Detection, prices and settled scoring ignore links.
+   EPİAŞ readings prevent new [link approvals](plant-links.md). Previously approved hours
+   still count in forecasts, comparison and exports. V5 ranks settlement, linked, real-time.
+   The newest covering decision for that basis wins. Each grant needs one complete hour
+   or four quarters. Withdrawals, incomplete revisions, excess power and solar night output
+   leave gaps. Pin decisions, cutoff and grant counters. Recheck under grant locks.
+   Dispatch opens equipment periods within 2% of confirmed AC. Otherwise require confirmation.
+   Disconnecting preserves history until purge. Detection, prices and settled scoring ignore links.
 2. **Manual edits:** saves append actor-named revisions in the active code run; removals
    append reversions revealing earlier entries, meter readings or gaps. Edits accept aligned
    15-, 30- and 60-minute plant-local intervals, enforce `hourly_step`, store exact MWh

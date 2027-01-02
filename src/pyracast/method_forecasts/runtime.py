@@ -949,16 +949,9 @@ def linked_hours_changed(plant: Plant, rows: list[MethodIssue]) -> bool:
     cutoff = datetime.fromisoformat(
         first.inputs.get("meter_known_by", first.reference_at.isoformat())
     )
-    scope = current_use(
-        plant.pk, configuration.pk, configuration.measurement_basis, cutoff, lock=True
-    )
-    if not scope:
-        return any("linked_hours" in row.inputs for row in reads)
-    return any(
-        row.inputs.get("linked_hours", {}).get("decision") != scope.use.pk
-        or row.inputs.get("linked_hours", {}).get("revision") != scope.revision
-        for row in reads
-    )
+    scope = current_use(plant.pk, configuration.measurement_basis, cutoff, lock=True)
+    pin = scope.pin.record() if scope else None
+    return any(row.inputs.get("linked_hours") != pin for row in reads)
 
 
 def _publish(

@@ -195,6 +195,8 @@ class DeviceDay(models.Model):
 
 
 class LinkedHour(models.Model):
+    # Nullable for the additive deployment. Only numbered editions can enter forecasts.
+    grant_revision = models.BigIntegerField(null=True)
     grant = models.ForeignKey(SourceGrant, on_delete=models.PROTECT)
     basis = models.CharField(max_length=20)
     start = models.DateTimeField()
@@ -259,8 +261,11 @@ class HourUse(models.Model):
     # The plant lock serializes decisions with purge. Keep IDs after grants end or members leave.
     plant_id = models.BigIntegerField()
     tenant_id = models.BigIntegerField()
-    user_id = models.BigIntegerField()
+    user_id = models.BigIntegerField(null=True)
     configuration_id = models.BigIntegerField()
+    capacity_id = models.BigIntegerField()
+    confirmed_kw = models.FloatField()
+    needs_confirmation = models.BooleanField(default=False)
     decided_at = models.DateTimeField()
     starts_at = models.DateTimeField()
     ends_at = models.DateTimeField(null=True)
