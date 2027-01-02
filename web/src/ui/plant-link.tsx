@@ -11,7 +11,7 @@ type Link = NonNullable<Site["link"]>;
 const zone = "Europe/Istanbul";
 
 export function inverterProblem(link: Site["link"]) {
-    return !!(link?.idle || link?.missing);
+    return !!(link?.idle || link?.missing || link?.unassigned);
 }
 
 export function hasDataProblem(site: Site) {
@@ -53,7 +53,7 @@ export function LinkLine({
     const time = stamp(last);
     if (inverterProblem(link) && !offline) {
         const line = (
-            kind: "idleCount" | "missingCount",
+            kind: "idleCount" | "missingCount" | "checkCount",
             count: number,
             at?: string | null,
         ) => (
@@ -66,6 +66,7 @@ export function LinkLine({
         );
         return (
             <>
+                {!!link.unassigned && line("checkCount", link.unassigned)}
                 {!!missing && line("missingCount", missing, link.missing_last)}
                 {!!idle &&
                     (!missing || both) &&

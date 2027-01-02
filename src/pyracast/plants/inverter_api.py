@@ -29,6 +29,7 @@ class InvertersOutput(serializers.Serializer[Row]):
     daylight = serializers.BooleanField()
     quarter = serializers.DateTimeField(allow_null=True)
     observed = serializers.IntegerField()
+    unassigned = serializers.IntegerField()
     power_kw = serializers.FloatField(allow_null=True)
     idle_kw = serializers.FloatField(allow_null=True)
     devices = InverterOutput(many=True)

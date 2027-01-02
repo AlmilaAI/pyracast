@@ -141,11 +141,14 @@ function Inventory({
     const first = visible.filter(issue);
     const others = visible.filter((d) => !issue(d));
     const rows = { night, history, timezone };
-    const waiting = !devices.some((d) => d.last) && link.state === "waiting";
+    const expected = devices.filter((d) => d.last).length;
+    const waiting = !expected && link.state === "waiting";
     const summary = [
         night && t("night"),
-        devices.length > 0 &&
-            t("count", { count: current ? observed : devices.length }),
+        expected > 0 &&
+            (current && observed < expected
+                ? `${observed} / ${t("count", { count: expected })}`
+                : t("count", { count: expected })),
         current &&
             power !== null &&
             (power >= 1000
@@ -188,6 +191,7 @@ function Inventory({
                 )}
             </div>
             {query && !visible.length && <p role="status">{t("noMatches")}</p>}
+            {!history && data.unassigned > 0 && <p>{t("checkUnits")}</p>}
             {first.length > 0 && <Rows {...rows} devices={first} />}
             {others.length > 0 &&
                 (query ? (

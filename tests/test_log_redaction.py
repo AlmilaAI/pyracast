@@ -678,10 +678,11 @@ def test_sanitize_text_scales_linearly_on_adversarial_inputs(
 ) -> None:
     import time
 
-    sizes = (12_500, 25_000, 50_000)
+    # Below a few milliseconds a sample measures the machine, not the scanner.
+    small, large = 100_000, 400_000
     batch = 4
     fastest: dict[int, float] = {}
-    for size in sizes:
+    for size in (small, large):
         payload: str = builder(size)
         # Warm up and verify exact output before measuring.
         assert sanitize_text(payload) == payload
@@ -695,11 +696,11 @@ def test_sanitize_text_scales_linearly_on_adversarial_inputs(
         # Other work on the machine only ever adds time.
         fastest[size] = min(samples)
 
-    assert fastest[50_000] / batch < 1.0, (
-        f"{family!r} took {fastest[50_000] / batch:.4f}s per call at n=50_000"
+    assert fastest[large] / batch < 1.0, (
+        f"{family!r} took {fastest[large] / batch:.4f}s per call at n={large}"
     )
-    ratio = fastest[50_000] / max(fastest[12_500], 1e-4)
+    ratio = fastest[large] / max(fastest[small], 1e-4)
     assert ratio <= 8.0, (
         f"{family!r} 4x CPU ratio {ratio:.2f} exceeded linear bound "
-        f"(12.5k={fastest[12_500]:.6f}s, 25k={fastest[25_000]:.6f}s, 50k={fastest[50_000]:.6f}s)"
+        f"({small}={fastest[small]:.6f}s, {large}={fastest[large]:.6f}s)"
     )

@@ -113,6 +113,7 @@ class SiteQuestionOutput(serializers.Serializer[SiteQuestion]):
 
 class SiteLinkOutput(LinkOutput):
     excess = serializers.BooleanField(required=False)
+    unassigned = serializers.IntegerField(required=False)
     idle = serializers.IntegerField(required=False)
     idle_last = serializers.DateTimeField(required=False, allow_null=True)
     missing = serializers.IntegerField(required=False)
@@ -121,7 +122,7 @@ class SiteLinkOutput(LinkOutput):
     def get_attribute(self, instance: object) -> Any:
         site = cast(Site, instance)
         if (
-            "links" not in self.context
+            self.context.get("links") is None
             or not site.plant
             or site.region.status != RegionStatus.APPROVED
         ):
@@ -176,7 +177,7 @@ class SiteOutput(serializers.Serializer[Site]):
 
 
 type SitesWithReasons = tuple[
-    list[Site], dict[int, tuple[ForecastReason, ...]], dict[int, SiteQuestion], dict[str, Any]
+    list[Site], dict[int, tuple[ForecastReason, ...]], dict[int, SiteQuestion]
 ]
 
 
@@ -184,7 +185,6 @@ def _with_forecast_reasons(
     regions: Sequence[Region],
     now: datetime,
     administrator: bool,
-    tenant_id: int,
 ) -> SitesWithReasons:
     records = sites(regions, with_readiness(Plant.objects.all(), now))
     loaded = [s.plant for s in records if s.plant]
@@ -192,9 +192,6 @@ def _with_forecast_reasons(
         records,
         plants_notices(loaded, now=now),
         site_questions(loaded, now, administrator=administrator),
-        {"links": site_links(tenant_id, [p.pk for p in loaded], now)}
-        if settings.PYRACAST_PLANT_LINKS
-        else {},
     )
 
 
@@ -206,7 +203,7 @@ def _without_readings(regions: Sequence[Region]) -> SitesWithReasons:
             readings_unavailable=Value(True)
         ),
     )
-    return records, {s.plant.pk: () for s in records if s.plant}, {}, {}
+    return records, {s.plant.pk: () for s in records if s.plant}, {}
 
 
 class SitesView(GenericAPIView[Region]):
@@ -219,19 +216,29 @@ class SitesView(GenericAPIView[Region]):
         now = timezone.now()
         reminders = reminder_summaries(tenant_id, [region.pk for region in page], now)
         administrator = is_workspace_administrator(request._request)
-        records, reasons, open_questions, links = limited_read(
-            lambda: _with_forecast_reasons(page, now, administrator, tenant_id),
+        records, reasons, open_questions = limited_read(
+            lambda: _with_forecast_reasons(page, now, administrator),
             None,
             limit=READ_LIMIT,
             logger=logger,
             event="site_readings_failed",
             tenant_id=tenant_id,
         ) or _without_readings(page)
+        links = None
+        if settings.PYRACAST_PLANT_LINKS:
+            links = limited_read(
+                lambda: site_links(tenant_id, [s.plant.pk for s in records if s.plant], now),
+                None,
+                limit=READ_LIMIT,
+                logger=logger,
+                event="site_links_failed",
+                tenant_id=tenant_id,
+            )
         rows = serializers.ListSerializer(
             records,
             child=SiteOutput(),
             context={
-                **links,
+                "links": links,
                 "reminders": reminders,
                 "forecast_reasons": reasons,
                 "open_questions": open_questions,

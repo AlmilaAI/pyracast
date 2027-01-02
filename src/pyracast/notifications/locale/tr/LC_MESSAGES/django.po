@@ -402,6 +402,15 @@ msgstr "FusionSolar izni kaldırılmış: %(plants)s"
 msgid "FusionSolar plants are ready to match"
 msgstr "FusionSolar santralleri bulundu"
 
+#, python-format
+msgid ""
+"FusionSolar read access was lost at %(time)s. Ask your installer to restore "
+"access to these plants, then reconnect."
+msgstr ""
+"FusionSolar izni yok. İlk tespit: %(time)s. Kurulumcunuzdan aşağıdaki "
+"santraller için okuma kullanıcısına yeniden izin vermesini isteyip yeniden "
+"bağlayın."
+
 msgid "Gate cutoff passed"
 msgstr "Eşik saati geçti"
 
@@ -703,15 +712,6 @@ msgid ""
 msgstr ""
 "FusionSolar okuma kullanıcısı %(time)s itibarıyla kilitli. Kilit kalkınca "
 "yeniden bağlayın."
-
-#, python-format
-msgid ""
-"The first loss of FusionSolar read access was at %(time)s. Ask your "
-"installer to restore access to these plants, then reconnect."
-msgstr ""
-"İlk izin kaybı %(time)s itibarıyla görüldü. Kurulumcunuzdan aşağıdaki "
-"santraller için okuma kullanıcısına yeniden izin vermesini isteyip yeniden "
-"bağlayın."
 
 #, python-format
 msgid "The forecast email did not reach %(count)s recipients"

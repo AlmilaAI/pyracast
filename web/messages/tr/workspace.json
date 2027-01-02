@@ -107,6 +107,8 @@
         "replacing": "Önceki bağlantı iptal edilecek.",
         "inverterList": "İnverter listesi",
         "beyondOutage": "Kayıtlı kesintiye ek olarak",
+        "checkCount": "{count} inverteri kontrol edin",
+        "checkUnits": "Kayıtlı kesintinin hangi inverterleri kapsadığını kontrol edin.",
         "idleCount": "{count} inverter üretmiyor · 0 kW",
         "missingCount": "{count} inverterden veri gelmiyor",
         "prolonged": "Uzun sürecekse bildirin, tahmin buna göre yenilenir.",
