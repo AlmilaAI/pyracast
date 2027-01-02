@@ -34,10 +34,12 @@ the language link).
    [console rates](publishing.md#market-rates). Unknown paths send `X-Robots-Tag: noindex, nofollow`.
 3. Plant finders load `web/src/features/public-site/licensed-plants.json` on focus. Sign-up
    passes EIC and name through `web/src/lib/chosen-plant.ts` and `?plant=<eic>` to
-   `web/src/features/auth/auth.tsx`; home page links carry the plant found there and forget an older one.
+   `web/src/features/auth/auth.tsx`. Home page links always carry `plant`; empty, it makes
+   sign-up forget an older choice.
 4. `web/src/features/public-site/home/claims.ts` omits sentences `kgup-accuracy.json` no longer
    supports. Without that file the home page has no comparison, without the sampled day's
-   [settlement rules](../MARKET.md#what-an-error-costs) no cost section.
+   [settlement rules](../MARKET.md#what-an-error-costs) no cost section, and without
+   tomorrow's [deadlines](../MARKET.md#clock) it names none.
 5. `.github/workflows/market-rules-watch.yml` runs `scripts/watch_market_rules.py`, the rule
    watcher, twice daily to scan Resmî Gazete indexes and Mükerrer editions, opening `market-rules` issues for
    matches and warning ahead of expiring `validUntil` rows or `balancing.quarterHour`.

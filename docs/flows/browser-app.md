@@ -31,7 +31,7 @@ Client-side session handover, service worker, offline saved figures and browser 
    unsaved input.
 5. Choosing a plant on the public site stores its EIC and name in `sessionStorage` via
    `web/src/lib/chosen-plant.ts` (or via `?plant=<eic>` in `web/src/features/auth/auth.tsx`)
-   and consumes it once in the portfolio.
+   and consumes it once in the portfolio. An empty or invalid `plant` clears the stored one.
 
 ## Must hold
 
