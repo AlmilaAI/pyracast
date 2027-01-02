@@ -63,6 +63,10 @@ elif [[ ${1:-} == */bootstrap_database.py || ${1:-} == */backup.py ]]; then
     cmp -s /role "$4/runtime.env" || exit 1
   fi
   if [[ ${1:-} == */backup.py ]]; then
+    if [[ ${!#} == --check-room ]]; then
+      if [[ $MODE == low-disk ]]; then exit 53; fi
+      exit 0
+    fi
     # A dump with the site open is a light release's, taken before it is announced; any other one
     # dumps a database nobody writes to.
     dump=fixture-prerelease-$RUN
@@ -799,7 +803,7 @@ previous_serves() {
   cmp /role "$PREVIOUS_SECRETS/runtime.env"
   no_rewind
 }
-for MODE in killed-recovery-cleanup resume-after-broker-failed mixed-handoff interrupted-restore postgres-major preflight release-check secrets units-invalid metadata image public-broker live-artifact redeploy-preflight drain backup support-postgres support-rabbit resume-failed resume-unready stop-failed switch maintenance-backup migration health tls response success prune first-success first-stale-notice redeploy final-start first-backup killed-backup killed lock-wait lock-timeout maintenance-success maintenance-migration maintenance-replaced maintenance-prepared maintenance-record-invalid record-invalid retry-migration retry-held retry-backup recovered cancelled origin-pull origin-pull-edge origin-pull-challenge first-origin-pull first-origin-pull-edge lock-error stray-tempfail stray-overtaken killed-before-swap killed-migration-locked reboot-preflight-fails second-try-after-reset second-try-after-restore second-try-after-stale-withdrawal second-try-operator-marker second-try-after-prepare held-then-rebooted killed-promoted killed-promoted-retry-first killed-promoted-recovery-fails killed-promoted-after-reset units-fail-after-promotion units-fail-after-promotion-uuid finished-unacknowledged finished-unacknowledged-unready invalid-try one-off-wait one-off-timeout orphaned-one-off older-than-production light light-preflight light-release-check light-backup light-killed-dump light-migration-fails light-unready light-worker-unhealthy light-killed light-killed-promoted light-retry light-unhealthy light-hash-unreadable light-routes light-gateway light-gateway-stops light-units light-secret light-migration light-dispatch light-young-backup light-earlier-boot light-backup-before-migration light-migration-young-backup; do
+for MODE in killed-recovery-cleanup resume-after-broker-failed mixed-handoff interrupted-restore postgres-major low-disk preflight release-check secrets units-invalid metadata image public-broker live-artifact redeploy-preflight drain backup support-postgres support-rabbit resume-failed resume-unready stop-failed switch maintenance-backup migration health tls response success prune first-success first-stale-notice redeploy final-start first-backup killed-backup killed lock-wait lock-timeout maintenance-success maintenance-migration maintenance-replaced maintenance-prepared maintenance-record-invalid record-invalid retry-migration retry-held retry-backup recovered cancelled origin-pull origin-pull-edge origin-pull-challenge first-origin-pull first-origin-pull-edge lock-error stray-tempfail stray-overtaken killed-before-swap killed-migration-locked reboot-preflight-fails second-try-after-reset second-try-after-restore second-try-after-stale-withdrawal second-try-operator-marker second-try-after-prepare held-then-rebooted killed-promoted killed-promoted-retry-first killed-promoted-recovery-fails killed-promoted-after-reset units-fail-after-promotion units-fail-after-promotion-uuid finished-unacknowledged finished-unacknowledged-unready invalid-try one-off-wait one-off-timeout orphaned-one-off older-than-production light light-preflight light-release-check light-backup light-killed-dump light-migration-fails light-unready light-worker-unhealthy light-killed light-killed-promoted light-retry light-unhealthy light-hash-unreadable light-routes light-gateway light-gateway-stops light-units light-secret light-migration light-dispatch light-young-backup light-earlier-boot light-backup-before-migration light-migration-young-backup; do
   export MODE RUN=1
   new_release=$usual_release
   if [[ $MODE == light-gateway ]]; then new_release=$rebuilt_gateway_release; fi
@@ -1536,8 +1540,9 @@ PY
         cmp /live-release.env "$new_release/deploy/release.env"
         [[ ! -e /var/lib/pyracast/release-blocked ]]
         ;;
-      preflight|release-check|secrets|units-invalid|metadata|postgres-major|redeploy-preflight)
+      low-disk|preflight|release-check|secrets|units-invalid|metadata|postgres-major|redeploy-preflight)
         case "$MODE" in
+          low-disk) [[ "$result" == 53 ]] ;;
           preflight|redeploy-preflight) [[ "$result" == 41 ]] ;;
           metadata) [[ "$result" == 55 ]] ;;
           release-check)

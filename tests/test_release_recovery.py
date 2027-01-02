@@ -158,13 +158,23 @@ def shown(calls: list[list[str]]) -> list[list[str]]:
     return [["curl", call[-1]] if call[0] == "curl" else call for call in calls]
 
 
-def assessment(host: Host, broker: str = CURRENT_BROKER) -> list[list[str]]:
+SWEEP = [
+    ["docker", "ps", "--all", "--quiet", "--filter", "label=pyracast.reset"],
+    ["docker", "volume", "ls", "--quiet", "--filter", "label=pyracast.reset"],
+]
+
+
+def assessment(host: Host) -> list[list[str]]:
+    return [*SWEEP, *broker_checks(host)]
+
+
+def broker_checks(host: Host) -> list[list[str]]:
     compose = reset_database.compose(host)
     return [
         [*compose, "config", "--format", "json", "--no-env-resolution"],
         [*compose, "ps", "--all", "--quiet", "rabbitmq"],
         ["docker", "inspect", "rabbitmq-container"],
-        ["docker", "image", "inspect", "--format", "{{.Id}}", broker],
+        ["docker", "image", "inspect", "--format", "{{.Id}}", CURRENT_BROKER],
     ]
 
 
@@ -241,6 +251,37 @@ def test_a_release_interrupted_before_its_recovery_point_serves_the_previous_rel
 
     assert commands.calls == []
     assert recovery.events == []
+
+
+def test_interrupted_verification_is_removed_before_restarting_the_site(
+    recovery: Recovery, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    commands = recovery.commands
+
+    def run(command: list[str], **kwargs: Any) -> subprocess.CompletedProcess[Any]:
+        result = commands(command, **kwargs)
+        if command in SWEEP:
+            result.stdout = "orphan" if command == SWEEP[0] else "orphan-data"
+        return result
+
+    monkeypatch.setattr(subprocess, "run", run)
+    assert recovery.run() == 0
+    assert commands.calls[:4] == [
+        SWEEP[0],
+        ["docker", "rm", "--force", "orphan"],
+        SWEEP[1],
+        ["docker", "volume", "rm", "orphan-data"],
+    ]
+    assert not recovery.host.marker.exists()
+
+
+def test_failed_cleanup_warns_but_does_not_prevent_reopening(
+    recovery: Recovery, capsys: pytest.CaptureFixture[str]
+) -> None:
+    recovery.commands.fail = "label=pyracast.reset"
+    assert recovery.run() == 0
+    assert not recovery.host.marker.exists()
+    assert "Cleaning up the verification database" in capsys.readouterr().err
 
 
 def test_the_command_line_runs_the_recovery_with_the_host_configuration(
@@ -506,7 +547,7 @@ def test_an_operators_maintenance_is_never_touched_and_never_reported(
 
     assert recovery.run() == 0
 
-    assert recovery.commands.calls == []
+    assert recovery.commands.calls == SWEEP
     assert recovery.events == []
     assert recovery.host.marker.read_bytes() == marker
 
@@ -899,7 +940,7 @@ def test_a_last_check_that_refuses_the_restart_alarms_and_changes_nothing(
     assert recovery.run() == 1
 
     # The refusal of a changed database reads the broker evidence again to name the next step.
-    reread = assessment(host) if change == "database_changed" else []
+    reread = broker_checks(host) if change == "database_changed" else []
     assert shown(commands.calls) == [*assessment(host), *reread]
     assert not recovery.record_path.exists()
     assert commands.running & {"api", "web"} == {"api", "web"}

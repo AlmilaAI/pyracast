@@ -1984,6 +1984,7 @@ def test_an_ordinary_release_records_the_maintenance_recovery_point_before_migra
     command = f'record "$release/{host.PRERELEASE_RECORD}"'
     guard = "if [[ -n $previous ]]; then record_recovery; fi"
     migrate = '"${compose[@]}" run --rm --no-deps migrate\n'
+    assert script.index("--check-room") < script.index("begin_maintenance")
     assert command in record
     assert record.index(command) < record.index("recorded=1")
     assert script.index("\ndump_database\n") < script.index('"${compose[@]}" up -d postgres')

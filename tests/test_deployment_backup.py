@@ -23,7 +23,7 @@ from urllib.parse import parse_qs, urlsplit
 
 import pytest
 
-from deploy import backup, host, operations_log
+from deploy import backup, host, operations_log, release_record, reset_database
 
 
 @pytest.mark.parametrize("valid_checksum", [True, False])
@@ -472,6 +472,80 @@ class Disk(NamedTuple):
     free: int
 
 
+@pytest.mark.parametrize(
+    ("same_disk", "local", "docker", "marker", "enough"),
+    [
+        (False, 149, 250, None, False),
+        (False, 150, 249, None, False),
+        (False, 150, 250, None, True),
+        (True, 349, 349, None, False),
+        (True, 350, 350, None, True),
+        (False, 150, 0, "held", True),
+        (True, 149, 149, "held", False),
+        (False, 150, 0, "stale", False),
+    ],
+)
+def test_release_reserves_the_dump_and_disposable_cluster_above_the_disk_floor(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    same_disk: bool,
+    local: int,
+    docker: int,
+    marker: str | None,
+    enough: bool,
+) -> None:
+    recovery = tmp_path / "reset"
+    engine = tmp_path / "docker"
+    machine = reset_database.Host(
+        tmp_path / "unused", tmp_path, "", "", marker=tmp_path / "marker", state=recovery
+    )
+    monkeypatch.setattr(release_record, "admission_host", lambda config: machine)
+    if marker:
+        recovery.mkdir()
+        machine.marker.write_text(marker)
+        machine.session.write_text(
+            json.dumps(
+                {
+                    "marker": "held",
+                    "object": "postgres/x.dump",
+                    "release": "previous",
+                    "replaced": True,
+                }
+            )
+        )
+
+    def run(command: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
+        assert kwargs["check"]
+        if "info" in command:
+            assert marker != "held"
+            return subprocess.CompletedProcess(command, 0, stdout=f"{engine}\n")
+        assert "pg_database_size" in command[-1]
+        return subprocess.CompletedProcess(command, 0, stdout="100\n")
+
+    def usage(path: Path) -> Disk:
+        free = {recovery: local, engine: docker}[path]
+        return Disk(1000, 1000 - free, free)
+
+    monkeypatch.setattr(host, "RECOVERY_STATE", recovery)
+    monkeypatch.setattr(subprocess, "run", run)
+    monkeypatch.setattr(shutil, "disk_usage", usage)
+    stat = Path.stat
+
+    def device(path: Path, **kwargs: Any) -> os.stat_result:
+        if path == engine and not same_disk:
+            return os.stat_result((0, 0, -1, 0, 0, 0, 0, 0, 0, 0))
+        return stat(path, **kwargs)
+
+    engine.mkdir()
+    monkeypatch.setattr(Path, "stat", device)
+    arguments = [str(tmp_path / "unused"), "--release-dir", str(tmp_path), "--check-room"]
+    if enough:
+        assert backup.main(arguments) == 0
+    else:
+        with pytest.raises(backup.CapacityError, match="free-space floor"):
+            backup.main(arguments)
+
+
 @pytest.fixture
 def clock(monkeypatch: pytest.MonkeyPatch) -> list[float]:
     now = [0.0]
@@ -803,10 +877,14 @@ def test_the_dump_counts_every_table_in_the_snapshot_it_exports_to_pg_dump(
     assert lines.index("\\setenv PYRACAST_SNAPSHOT :snapshot") < next(
         index for index, line in enumerate(lines) if line.startswith("\\! pg_dump ")
     )
-    assert "--exclude-table-data=public.method_forecasts_keptpast" in script.decode()
-    assert "--exclude-table-data=public.links_sourcereply" in script.decode()
-    assert "WHEN c.relname = 'links_sourcereply' THEN '0'" in script.decode()
-    assert "WHEN c.relname = 'method_forecasts_keptpast' THEN '0'" in script.decode()
+    for table in (
+        "method_forecasts_keptpast",
+        "links_sourcereply",
+        "django_session",
+        "usersessions_usersession",
+    ):
+        assert f"--exclude-table-data=public.{table}" in script.decode()
+        assert f"'{table}'" in script.decode()
     assert '--snapshot="$PYRACAST_SNAPSHOT"' in script.decode()
     assert lines[-1] == "COMMIT;"
     assert capsys.readouterr().err == "pg_dump: warning: fixture\n"

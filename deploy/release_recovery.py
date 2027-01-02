@@ -438,6 +438,12 @@ def finish_unit_start(host: Host, progress: Progress) -> int:
 
 
 def recover_marker(host: Host, content: bytes, boot: str) -> int:
+    try:
+        reset_database.sweep_throwaways(reset_database.THROWAWAY_LABEL)
+    except (OSError, subprocess.SubprocessError) as error:
+        print_safely(
+            reset_database.outcome("Cleaning up the verification database", error), error=True
+        )
     state = assess(host, content)
     if state is RecoveryState.OPERATOR_MAINTENANCE:
         return 0

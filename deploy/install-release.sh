@@ -276,7 +276,7 @@ full_release_reason() {
 converge_roles() {
   python3 "$release/deploy/bootstrap_database.py" converge "$release" "$secrets"
 }
-# Only the dump the held session names is a recovery point; the data disk keeps no other.
+# Leave the held recovery point and any pending uploads on the data disk.
 discard_dumps() {
   python3 "$release/deploy/release_record.py" /etc/pyracast/host.json discard
 }
@@ -334,6 +334,7 @@ show_maintenance() {
   return 1
 }
 release_in_full() {
+  python3 "$release/deploy/backup.py" /etc/pyracast/host.json --release-dir "$release" --check-room
   begin_maintenance
   if [[ -L /opt/pyracast/current ]]; then
     if (( blocked_before == 0 )); then resumable=1; fi

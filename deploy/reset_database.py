@@ -28,7 +28,7 @@ from urllib.parse import quote
 if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from deploy.backup import OMIT_PAST, OMIT_REPLIES, ROW_COUNT, compose_command, upload_backup
+from deploy.backup import DUMP_OPTIONS, EXCLUDED_DATA, ROW_COUNT, compose_command, upload_backup
 from deploy.host import LOCAL_HTTPS_PORT, RELEASE_LOCK, open_lock
 from deploy.operations_log import access_token
 
@@ -863,10 +863,7 @@ def dump_database(host: Host) -> tuple[str, Path]:
                 "postgres",
                 "-d",
                 "pyracast",
-                "--format=custom",
-                "--compress=zstd:3",
-                OMIT_PAST,
-                OMIT_REPLIES,
+                *DUMP_OPTIONS,
             ],
             stdout=stream,
             check=True,
@@ -885,16 +882,37 @@ def wait_until_ready(container: str) -> None:
     raise RuntimeError("The throwaway PostgreSQL did not become ready.")
 
 
+THROWAWAY_LABEL = "pyracast.reset"
+
+
+def sweep_throwaways(label: str) -> None:
+    containers = capture(
+        ["docker", "ps", "--all", "--quiet", "--filter", f"label={label}"], timeout=60
+    ).split()
+    if containers:
+        capture(["docker", "rm", "--force", *containers], timeout=120)
+    volumes = capture(
+        ["docker", "volume", "ls", "--quiet", "--filter", f"label={label}"], timeout=60
+    ).split()
+    if volumes:
+        capture(["docker", "volume", "rm", *volumes], timeout=120)
+
+
 @contextmanager
 def throwaway_database(host: Host, archive: Path) -> Iterator[str]:
     """The name of a container whose database pyracast is archive's copy, owned by postgres."""
+    sweep_throwaways(THROWAWAY_LABEL)
     configuration = json.loads(capture([*compose(host), "config", "--format", "json"]))
     image = configuration["services"]["postgres"]["image"]
     container = "pyracast-reset-" + uuid.uuid4().hex
     volume = container + "-data"
     connection = ["-h", "127.0.0.1", "-U", "postgres", "-d", "pyracast"]
     try:
-        subprocess.run(["docker", "volume", "create", volume], check=True, capture_output=True)
+        subprocess.run(
+            ["docker", "volume", "create", "--label", THROWAWAY_LABEL, volume],
+            check=True,
+            capture_output=True,
+        )
         subprocess.run(
             [
                 "docker",
@@ -902,10 +920,14 @@ def throwaway_database(host: Host, archive: Path) -> Iterator[str]:
                 "--detach",
                 "--name",
                 container,
+                "--label",
+                THROWAWAY_LABEL,
+                "--mount",
+                f"type=bind,source={archive},target=/verify.dump,readonly",
                 "--network",
                 "none",
                 "--memory",
-                "768m",
+                "2g",
                 "--pids-limit",
                 "100",
                 "--security-opt",
@@ -917,30 +939,45 @@ def throwaway_database(host: Host, archive: Path) -> Iterator[str]:
                 "--volume",
                 f"{volume}:/var/lib/postgresql",
                 image,
+                # Only this disposable cluster can lose writes. Four jobs build indexes together.
+                "postgres",
+                "-c",
+                "fsync=off",
+                "-c",
+                "full_page_writes=off",
+                "-c",
+                "wal_level=minimal",
+                "-c",
+                "max_wal_senders=0",
+                "-c",
+                "maintenance_work_mem=128MB",
+                "-c",
+                "max_parallel_maintenance_workers=0",
             ],
             check=True,
             capture_output=True,
         )
         wait_until_ready(container)
-        with archive.open("rb") as stream:
-            subprocess.run(
-                [
-                    "docker",
-                    "exec",
-                    "-i",
-                    container,
-                    "pg_restore",
-                    *connection,
-                    "--exit-on-error",
-                    "--single-transaction",
-                    "--no-owner",
-                    "--no-acl",
-                ],
-                stdin=stream,
-                check=True,
-                capture_output=True,
-                timeout=1200,
-            )
+        # Parallel restore needs a seekable file. Only root can read the private host dump.
+        subprocess.run(
+            [
+                "docker",
+                "exec",
+                "--user",
+                "0",
+                container,
+                "pg_restore",
+                *connection,
+                "--exit-on-error",
+                "--jobs=4",
+                "--no-owner",
+                "--no-acl",
+                "/verify.dump",
+            ],
+            check=True,
+            capture_output=True,
+            timeout=1200,
+        )
         yield container
     finally:
         subprocess.run(["docker", "rm", "--force", container], capture_output=True, check=False)
@@ -1263,10 +1300,14 @@ def prepare(host: Host) -> None:
         digest = file_sha256(archive)
         step(f"Uploading gs://{host.bucket}/{name}")
         upload_backup(host.bucket, name, archive)
-        live = table_counts(host)
+        expected = {
+            table: 0 if table in EXCLUDED_DATA else rows
+            for table, rows in table_counts(host).items()
+        }
         step("Restoring the archive into a throwaway PostgreSQL")
-        require_equal_counts(live, verify_archive(host, archive), "Live and restored")
-        record = Record(object=name, sha256=digest, counts=live)
+        restored = verify_archive(host, archive)
+        require_equal_counts(expected, restored, "Live and restored")
+        record = Record(object=name, sha256=digest, counts=restored)
         save_record(host, record)
         save_session(
             host,
@@ -1445,9 +1486,10 @@ def restore(host: Host, name: str) -> None:
         start_release(host)
         end_session(host)
     print(f"\n{name} is restored and the previous release serves again; the marker is removed.")
+    print("Everyone must sign in again.")
     if held is not None:
         print(
-            f"{held}\nMail and scheduled work are held and every session has ended. "
+            f"{held}\nMail and scheduled work are held. "
             "Lift the hold as 'Restore a backup' in the deployment guide says."
         )
 

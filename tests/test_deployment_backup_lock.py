@@ -1,4 +1,5 @@
 import json
+import os
 import re
 import signal
 import subprocess
@@ -9,7 +10,7 @@ from typing import IO, Any
 
 import pytest
 
-from deploy import backup, host, release_record
+from deploy import backup, host, release_record, reset_database
 
 COUNTS = {"django_migrations": 40, "plants_plant": 3}
 
@@ -208,8 +209,13 @@ def test_prerelease_backup_after_an_hourly_one_leaves_the_pointer_on_the_prerele
 
 @pytest.mark.parametrize("kind", ["hourly", "prerelease"])
 def test_the_pointer_names_the_dump_its_counts_and_an_uptime_mark_but_no_wall_clock_time(
-    backup_host: BackupHost, kind: str
+    backup_host: BackupHost, kind: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    def slow_upload(bucket: str, name: str, archive: Path) -> None:
+        backup_host.uptime.write_text("9000.00 9900.00")
+        backup_host.upload(bucket, name, archive)
+
+    monkeypatch.setattr(backup, "upload_backup", slow_upload)
     name = backup.create_backup(
         backup_host.release, "private-backups", kind, backup_host.directory, 9
     )
@@ -289,25 +295,149 @@ def test_a_prerelease_dump_that_cannot_be_kept_fails_before_anything_is_uploaded
     assert list(backup_host.release.iterdir()) == []
 
 
-@pytest.mark.parametrize("failure", ["dump", "upload"])
-def test_a_failed_prerelease_backup_keeps_no_archive(
-    backup_host: BackupHost, monkeypatch: pytest.MonkeyPatch, failure: str
+@pytest.mark.parametrize(("size", "docker"), [("100", ""), ("0", "/var/lib/docker")])
+def test_a_missing_disk_or_database_measurement_refuses_the_release(
+    backup_host: BackupHost,
+    monkeypatch: pytest.MonkeyPatch,
+    size: str,
+    docker: str,
+    capsys: pytest.CaptureFixture[str],
 ) -> None:
-    def refused(_bucket: str, _name: str, _archive: Path) -> None:
-        raise OSError("upload refused")
+    def run(command: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
+        return subprocess.CompletedProcess(command, 0, stdout=docker if "info" in command else size)
 
-    if failure == "dump":
-        backup_host.dump_error = subprocess.CalledProcessError(3, ["psql"])
-    else:
-        monkeypatch.setattr(backup, "upload_backup", refused)
+    monkeypatch.setattr(subprocess, "run", run)
+    assert backup.run(["unused", "--check-room"]) == 1
+    assert "Cannot establish" in capsys.readouterr().err
+    assert backup_host.dumps == []
+    assert backup_host.events == [("pyracast_backup_failed", "ERROR", {})]
 
-    with pytest.raises((OSError, subprocess.CalledProcessError)):
+
+def test_a_failed_dump_leaves_no_partial_or_recovery_point(backup_host: BackupHost) -> None:
+    backup_host.dump_error = subprocess.CalledProcessError(3, ["psql"])
+    with pytest.raises(subprocess.CalledProcessError):
         backup.create_backup(
             backup_host.release, "private-backups", "prerelease", backup_host.directory, 9
         )
-
     assert list(backup_host.kept.iterdir()) == []
     assert not backup_host.last_backup.exists()
+
+
+@pytest.mark.parametrize("failure", [OSError("upload refused"), SystemExit(143)])
+def test_unverified_upload_survives_cleanup_and_retries_under_its_original_name(
+    backup_host: BackupHost, monkeypatch: pytest.MonkeyPatch, failure: BaseException
+) -> None:
+    helper = reset_database.Host(
+        config=backup_host.release / "host.json",
+        release=backup_host.release,
+        bucket="private-backups",
+        runtime_version="1",
+        marker=backup_host.blocked,
+        state=backup_host.kept,
+    )
+
+    def refused(bucket: str, name: str, archive: Path) -> None:
+        backup_host.upload(bucket, name, archive)
+        raise failure
+
+    monkeypatch.setattr(backup, "upload_backup", refused)
+    with pytest.raises(type(failure)):
+        backup.create_backup(
+            backup_host.release, "private-backups", "prerelease", backup_host.directory, 9
+        )
+    assert release_record.discard_unnamed(helper) == 0
+    assert release_record.end(helper) == 0
+    (pending,) = backup_host.kept.rglob("*.dump")
+    assert pending.read_bytes() == b"PGDMP"
+    assert not backup_host.last_backup.exists()
+    assert not (backup_host.release / host.PRERELEASE_RECORD).exists()
+    monkeypatch.setattr(backup, "upload_backup", backup_host.upload)
+    backup.create_backup(backup_host.release, "private-backups", "hourly", backup_host.directory)
+    assert not pending.exists()
+    (original, _), (hourly, _), (retried, locked) = backup_host.uploads
+    assert locked
+    assert original == retried
+    assert json.loads(backup_host.last_backup.read_text())["object"] == hourly
+
+
+@pytest.mark.parametrize("fail_on", [1, 2])
+def test_a_failed_file_or_directory_sync_stops_the_release_before_upload(
+    backup_host: BackupHost, monkeypatch: pytest.MonkeyPatch, fail_on: int
+) -> None:
+    synced: list[os.stat_result] = []
+
+    def fail(descriptor: int) -> None:
+        if not synced:
+            assert not list(backup_host.kept.glob("*-pending-*.dump"))
+        synced.append(os.fstat(descriptor))
+        if len(synced) == fail_on:
+            raise OSError("cannot sync")
+
+    monkeypatch.setattr(os, "fsync", fail)
+    with pytest.raises(OSError, match="cannot sync"):
+        backup.create_backup(
+            backup_host.release, "private-backups", "prerelease", backup_host.directory, 9
+        )
+    if fail_on == 1:
+        assert not list(backup_host.kept.iterdir())
+        backup.retry_pending_upload("private-backups")
+    else:
+        (pending,) = backup_host.kept.glob("*-pending-*.dump")
+        assert os.path.samestat(synced[0], pending.stat())
+        assert os.path.samestat(synced[1], backup_host.kept.stat())
+    assert backup_host.uploads == []
+    assert not backup_host.last_backup.exists()
+
+
+@pytest.mark.parametrize("failure", ["rename", "sync"])
+def test_verified_upload_without_a_durable_recovery_name_never_authorizes_migration(
+    backup_host: BackupHost, monkeypatch: pytest.MonkeyPatch, failure: str
+) -> None:
+    def uploaded(bucket: str, name: str, archive: Path) -> None:
+        backup_host.upload(bucket, name, archive)
+
+        def fail(*args: object) -> None:
+            raise OSError("cannot publish")
+
+        if failure == "rename":
+            monkeypatch.setattr(Path, "replace", fail)
+        else:
+            monkeypatch.setattr(backup, "sync_directory", fail)
+
+    monkeypatch.setattr(backup, "upload_backup", uploaded)
+    with pytest.raises(OSError, match="cannot publish"):
+        backup.create_backup(
+            backup_host.release, "private-backups", "prerelease", backup_host.directory, 9
+        )
+    assert not backup_host.last_backup.exists()
+    assert not (backup_host.release / host.PRERELEASE_RECORD).exists()
+    assert not list(backup_host.kept.glob("*-prerelease-*"))
+
+
+def test_a_pending_upload_failure_keeps_both_the_dump_and_new_hourly_backup(
+    backup_host: BackupHost, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def unavailable(bucket: str, name: str, archive: Path) -> None:
+        if "-prerelease-" in name:
+            raise OSError("unavailable")
+        backup_host.upload(bucket, name, archive)
+
+    monkeypatch.setattr(backup, "upload_backup", unavailable)
+    with pytest.raises(OSError, match="unavailable"):
+        backup.create_backup(
+            backup_host.release, "private-backups", "prerelease", backup_host.directory, 9
+        )
+    hourly = backup.create_backup(
+        backup_host.release, "private-backups", "hourly", backup_host.directory
+    )
+    (pending,) = backup_host.kept.glob("*.dump")
+    assert pending.read_bytes() == b"PGDMP"
+    assert json.loads(backup_host.last_backup.read_text())["object"] == hourly
+    assert backup_host.events[0] == (
+        "pyracast_backup_failed",
+        "ERROR",
+        {"reason": "pending_upload", "error": "OSError"},
+    )
 
 
 def test_hourly_backup_writes_no_release_record(backup_host: BackupHost) -> None:

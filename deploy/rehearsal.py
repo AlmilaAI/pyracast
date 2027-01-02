@@ -4,7 +4,6 @@ import dataclasses
 import hashlib
 import json
 import re
-import shutil
 import signal
 import sys
 import tempfile
@@ -185,35 +184,16 @@ class Throwaway:
         return self.capture([*command, *connection, *arguments], script)
 
 
-def sweep(label: str = LABEL) -> None:
-    containers = reset_database.capture(
-        ["docker", "ps", "--all", "--quiet", "--filter", f"label={label}"], timeout=60
-    ).split()
-    if containers:
-        reset_database.capture(["docker", "rm", "--force", *containers], timeout=120)
-    volumes = reset_database.capture(
-        ["docker", "volume", "ls", "--quiet", "--filter", f"label={label}"], timeout=60
-    ).split()
-    if volumes:
-        reset_database.capture(["docker", "volume", "rm", *volumes], timeout=120)
-
-
 def available_memory_mb() -> float:
     memory = dict(line.split(":", 1) for line in MEMINFO.read_text().splitlines())
     return int(memory["MemAvailable"].split()[0]) / 1024
-
-
-def require_room(path: Path, needed: int) -> None:
-    usage = shutil.disk_usage(path)
-    if usage.free - usage.total * backup.FREE_FLOOR_FRACTION < needed:
-        raise backup.CapacityError(f"{path} lacks {needed} bytes above its free-space floor.")
 
 
 def download(throwaway: Throwaway, directory: Path, name: str) -> Path:
     bucket = throwaway.helper.bucket
     metadata = backup.object_metadata(bucket, name)
     size = int(metadata["size"])
-    require_room(directory, size)
+    backup.require_room(directory, size)
     request = urllib.request.Request(
         f"https://storage.googleapis.com/storage/v1/b/{bucket}/o/{quote(name, safe='')}?alt=media",
         headers={"Authorization": f"Bearer {access_token()}"},
@@ -231,7 +211,7 @@ def download(throwaway: Throwaway, directory: Path, name: str) -> Path:
                 throwaway.remaining()
                 stream.write(block)
                 digest.update(block)
-                require_room(directory, 0)
+                backup.require_room(directory, 0)
         if written != size or metadata.get("md5Hash") != base64.b64encode(digest.digest()).decode():
             raise reset_database.RefusedError(
                 f"The download of {name} does not match the bucket's checksum."
@@ -248,8 +228,8 @@ def require_capacity(throwaway: Throwaway, pointer: Pointer, directory: Path) ->
         raise backup.CapacityError(f"Less than {needed} MB of memory is available.")
     info = throwaway.capture(["docker", "info", "--format", "{{.DockerRootDir}}"])
     throwaway.docker_root = Path(info.strip())
-    require_room(directory, pointer.size)
-    require_room(throwaway.docker_root, DISK_FACTOR * pointer.size)
+    backup.require_room(directory, pointer.size)
+    backup.require_room(throwaway.docker_root, DISK_FACTOR * pointer.size)
 
 
 def start(throwaway: Throwaway, image: str | None = None, *, label: str = LABEL) -> None:
@@ -367,7 +347,7 @@ def rehearse(helper: reset_database.Host, directory: Path) -> dict[str, object]:
         pointer = load_pointer()
     throwaway = Throwaway(helper)
     with stage("sweep"):
-        sweep()
+        reset_database.sweep_throwaways(LABEL)
     with stage("capacity"):
         require_capacity(throwaway, pointer, directory)
     started = time.monotonic()

@@ -187,6 +187,8 @@ class FakeCommands:
             return subprocess.CompletedProcess(
                 command, 0 if self.ready else 22, "ok\n" if self.ready else "", ""
             )
+        if command[-1] == "label=pyracast.reset":
+            return subprocess.CompletedProcess(command, 0, "", "")
         if command[:2] == ["docker", "ps"]:
             return subprocess.CompletedProcess(command, 0, self.listed_one_offs, "")
         if command[:2] == ["docker", "inspect"]:
@@ -216,12 +218,19 @@ class FakeCommands:
             named = set(command[command.index("--wait-timeout") + 2 :])
             self.running |= named or APPLICATION | EDGE | SUPPORT
         elif "pg_dump" in command:
-            kwargs["stdout"].write(json.dumps(self.live).encode())
+            dumped = {
+                table: 0 if f"--exclude-table-data=public.{table}" in command else rows
+                for table, rows in self.live.items()
+            }
+            kwargs["stdout"].write(json.dumps(dumped).encode())
         elif "pg_restore" in command:
-            restored: dict[str, int] = json.loads(kwargs["stdin"].read())
             if "--no-owner" in command:
-                self.throwaway = restored
+                start = next(call for call in reversed(self.calls) if "--mount" in call)
+                mount = start[start.index("--mount") + 1]
+                archive = Path(mount.split("source=")[1].split(",")[0])
+                self.throwaway = json.loads(archive.read_bytes())
             else:
+                restored: dict[str, int] = json.loads(kwargs["stdin"].read())
                 if self.restore_drops_a_table:
                     restored.popitem()
                 self.live = restored
