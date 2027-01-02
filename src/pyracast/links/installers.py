@@ -36,7 +36,7 @@ from pyracast.plants.models import active_plant
 LIFETIME = timedelta(days=14)
 
 
-_next_check: datetime | None = None
+_next_check: dict[str, datetime] = {}
 
 
 def _next_expiry() -> datetime | None:
@@ -52,18 +52,17 @@ def _next_expiry() -> datetime | None:
 
 def expire_disabled_setup(now: datetime, limit: int) -> int:
     # No new setup can arrive while disabled. Both deadlines share the station sweep's lookup.
-    global _next_check
     if settings.PYRACAST_PLANT_LINKS:
-        _next_check = None
+        _next_check.clear()
         return 0
-    if _next_check is None:
-        _next_check = _next_expiry() or now + timedelta(days=1)
-    if now < _next_check:
+    if "setup" not in _next_check:
+        _next_check["setup"] = _next_expiry() or now + timedelta(days=1)
+    if now < _next_check["setup"]:
         return 0
     count = expire_stations(now, limit)
     expired = InstallerLink.objects.filter(expires_at__lte=now).order_by("expires_at")
     count += _expire_links(list(expired[: limit - count]), now)
-    _next_check = _next_expiry() or now + timedelta(days=1)
+    _next_check["setup"] = _next_expiry() or now + timedelta(days=1)
     return count
 
 

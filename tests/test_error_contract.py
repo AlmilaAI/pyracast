@@ -1135,7 +1135,8 @@ def test_csrf_refusal_on_every_other_api_route_is_the_coded_body(mode: str) -> N
         json_body = response["Content-Type"] == "application/json"
         refusals[path] = (response.status_code, response.json() if json_body else None)
     # This public capability ignores the session even when a signed-in browser sends cookies.
-    assert refusals.pop("/api/installer/") == (
+    installer = refusals.pop("/api/installer/")
+    assert installer == (
         404,
         {"code": "not_found", "message": CASES["not_found"].tr},
     )
