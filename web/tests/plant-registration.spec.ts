@@ -24,8 +24,8 @@ const waitsForHistory = (tr: boolean) =>
         : "The first forecast needs at least 7 days of market meter readings; past days count too.";
 const fileLength = (tr: boolean) =>
     tr
-        ? "Dosyada en az son üç haftanın saatlik üretimi olsun. Üç ay ve daha uzun bir dosya geçmiş günlerinizi Karşılaştırma'da da gösterir."
-        : "The file should cover at least the last three weeks of hourly production. A file of three months or longer also shows your past days in Comparison.";
+        ? "İlk tahmin için dosyada en az son 7 günün saatlik üretimi olsun (önerimiz 3 hafta). Üç ay ve daha uzun bir dosya geçmiş günlerinizi Karşılaştırma'da da gösterir."
+        : "For a first forecast, include at least the last 7 days of hourly production (ideally 3 weeks). A file of three months or longer also shows your past days in Comparison.";
 
 type PreviewPayload = {
     name: string;

@@ -18,10 +18,12 @@ import {
     accuracyFrom,
     accuracyGroups,
     dayRange,
+    errorReduction,
     utc,
     type Accuracy,
     type AccuracyMonth,
 } from "./kgup-accuracy";
+import { AccuracyDays } from "./kgup-accuracy-days";
 import { AccuracyChart } from "./kgup-accuracy-chart";
 import { dateLocales } from "./date-locales";
 import { kgupAccuracyCopy } from "./kgup-accuracy-copy";
@@ -354,6 +356,7 @@ export async function KgupAccuracyPage({
 }) {
     const copy = kgupAccuracyCopy(language);
     const accuracy = accuracyFrom(file);
+    const reduction = errorReduction(file.total, language)?.short;
     return (
         <SiteShell
             language={language}
@@ -372,6 +375,41 @@ export async function KgupAccuracyPage({
                         <em>{copy.headingAccent}</em>
                     </h1>
                 </header>
+                {(file.days || reduction) && (
+                    <section
+                        className={styles.daily}
+                        aria-labelledby="accuracy-daily"
+                    >
+                        <div>
+                            <h2 id="accuracy-daily">
+                                {reduction ?? copy.daily}
+                            </h2>
+                            <p>{copy.sum}</p>
+                        </div>
+                        {file.days && (
+                            <>
+                                <p>
+                                    {reduction && <span>{copy.daily} · </span>}
+                                    {dayRange(
+                                        language,
+                                        accuracy.firstDay,
+                                        accuracy.lastDay,
+                                    )}{" "}
+                                    · {file.days.length}{" "}
+                                    {language === "en" && file.days.length === 1
+                                        ? "day"
+                                        : copy.days}{" "}
+                                    · EPİAŞ
+                                </p>
+                                <AccuracyDays
+                                    language={language}
+                                    label={copy.daily}
+                                    days={file.days}
+                                />
+                            </>
+                        )}
+                    </section>
+                )}
                 <Result
                     language={language}
                     accuracy={accuracy}
