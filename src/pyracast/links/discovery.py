@@ -47,6 +47,9 @@ class DisabledStationExpiry:
         return count
 
 
+expire_disabled_stations = DisabledStationExpiry()
+
+
 @sensitive_variables()
 def stations(account: SourceAccount, now: datetime) -> dict[str, Row]:
     if not account.discard_at or account.discard_at <= now:
