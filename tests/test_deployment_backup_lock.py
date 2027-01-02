@@ -215,7 +215,8 @@ def test_the_pointer_names_the_dump_its_counts_and_an_uptime_mark_but_no_wall_cl
     )
 
     pointer = json.loads(backup_host.last_backup.read_text())
-    assert isinstance(pointer.pop("dump_seconds"), float)
+    dump_seconds = pointer.pop("dump_seconds")
+    assert isinstance(dump_seconds, float)
     assert pointer == {
         "object": name,
         "kind": kind,
