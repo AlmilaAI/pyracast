@@ -24,21 +24,19 @@ def expire_stations(now: datetime, limit: int | None = None) -> int:
     return expired.update(discovery=b"", discard_at=None, page=1, revision=F("revision") + 1)
 
 
-_next_station_check: datetime | None = None
+_next_check: dict[str, datetime] = {}
 
 
 def expire_disabled_stations(now: datetime, limit: int) -> int:
-    global _next_station_check
-
     # While enabled the collector dispatcher expires lists. While off no new list
     # can arrive, so sleep until the first remaining deadline or check again tomorrow.
     if settings.PYRACAST_PLANT_LINKS:
-        _next_station_check = None
+        _next_check.clear()
         return 0
-    if _next_station_check and now < _next_station_check:
+    if now < _next_check.get("stations", now):
         return 0
     count = expire_stations(now, limit)
-    _next_station_check = (
+    _next_check["stations"] = (
         SourceAccount.objects.filter(discard_at__isnull=False)
         .order_by("discard_at")
         .values_list("discard_at", flat=True)
