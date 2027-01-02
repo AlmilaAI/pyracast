@@ -462,6 +462,9 @@ def accept_workspace_invitation(actor: User, token: str) -> Membership:
     invitation.accepted_at = timezone.now()
     invitation.accepted_by = actor
     invitation.save(update_fields=["accepted_at", "accepted_by"])
+    from pyracast.notifications.recipients import membership_changed
+
+    membership_changed(membership, invitation.accepted_at)
     record_security_event(
         SecurityEvent.INVITATION_ACCEPTED,
         user_id=actor.pk,

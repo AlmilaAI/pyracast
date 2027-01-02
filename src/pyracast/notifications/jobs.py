@@ -134,7 +134,12 @@ def _authority_refusal(delivery: NotificationDelivery, now: datetime) -> str:
 
 
 def _authorize(
-    delivery: NotificationDelivery, limit: int, now: datetime, *, check_authority: bool = True
+    delivery: NotificationDelivery,
+    limit: int,
+    now: datetime,
+    *,
+    check_authority: bool = True,
+    leaving: bool = False,
 ) -> tuple[Resolved | None, str]:
     """What permits the delivery, its addresses narrowed in the database, or the skip reason."""
     if check_authority and (refusal := _authority_refusal(delivery, now)):
@@ -144,16 +149,14 @@ def _authorize(
     resolved = resolve(schedule)
     if reason := list_refusal(resolved, limit):
         return None, reason
-    addresses = narrow_recipients(delivery, resolved.addresses, paused=resolved.paused)
+    permitted, refusal = resolved.addresses, NotificationDeliveryError.NO_RECIPIENTS
     if region.tenant.is_internal:
-        allowed = platform_recipient_keys(recipient_keys(addresses))
-        addresses = narrow_recipients(
-            delivery, [a for a in addresses if recipient_key(a) in allowed]
-        )
-        if not addresses:
-            return None, NotificationDeliveryError.SCHEDULE_OR_AUTHORITY_CHANGED
+        allowed = platform_recipient_keys(recipient_keys(permitted))
+        permitted = [address for address in permitted if recipient_key(address) in allowed]
+        refusal = NotificationDeliveryError.SCHEDULE_OR_AUTHORITY_CHANGED
+    addresses = narrow_recipients(delivery, permitted, leaving=leaving)
     if not addresses:
-        return None, NotificationDeliveryError.NO_RECIPIENTS
+        return None, refusal
     return replace(resolved, addresses=addresses), ""
 
 
@@ -307,7 +310,7 @@ def _mark_transmit(
             ):
                 return False
             resolved, reason = _authorize(
-                delivery, limit, check_now, check_authority=not delivery.is_update
+                delivery, limit, check_now, check_authority=not delivery.is_update, leaving=True
             )
             if _stopped(delivery, check_now := clock.now(), reason) or resolved is None:
                 return False

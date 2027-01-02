@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING, Any, cast
 from django import forms
 from django.contrib import messages
 from django.contrib.auth.models import User
+from django.db.models import Prefetch, Q
 from django.http import HttpRequest, HttpResponse
 from django.shortcuts import get_object_or_404, redirect
 from django.utils import timezone
@@ -17,7 +18,7 @@ from django.utils.translation import gettext_lazy
 from django.views.decorators.http import require_http_methods, require_POST
 
 from pyracast.accounts.authorization import Platform
-from pyracast.accounts.models import active_workspace
+from pyracast.accounts.models import Tenant, active_workspace
 from pyracast.notifications.mail_returns import SentTo, close_as_mistake, record_return, sent_to
 from pyracast.notifications.models import (
     UNREACHABLE_REASON_MAX_LENGTH,
@@ -25,6 +26,8 @@ from pyracast.notifications.models import (
     UnreachableAddress,
     UnreachableState,
 )
+from pyracast.notifications.unreachable import ADMINISTRATOR_GONE
+from pyracast.outreach.models import Contact
 from pyracast.platform_admin.forms import submitted
 from pyracast.platform_admin.outreach import SECTION, Pages
 
@@ -82,8 +85,11 @@ STATES: dict[str, StrPromise] = {
 
 @dataclass(frozen=True)
 class EntryRow:
+    """`contact` whom to telephone where nobody of the workspace can be told."""
+
     entry: UnreachableAddress
     mistake: MistakeForm
+    contact: str
 
     @property
     def state(self) -> StrPromise:
@@ -99,6 +105,18 @@ def _sent_label(row: SentTo) -> str:
     return " · ".join(parts)
 
 
+def _contact(tenant: Tenant) -> str:
+    known = [
+        ", ".join(filter(None, (contact.name, contact.address)))
+        for contact in tenant.contact_set.all()
+    ]
+    if not known:
+        return _("No email reaches the workspace administrator. We hold no other contact.")
+    return _("No email reaches the workspace administrator. Contact: %(people)s") % {
+        "people": "; ".join(known)
+    }
+
+
 def _page(
     request: HttpRequest,
     site: PlatformAdminSite,
@@ -108,9 +126,12 @@ def _page(
     failed_id: int | None = None,
     failed: MistakeForm | None = None,
 ) -> HttpResponse:
-    entries = UnreachableAddress.objects.filter(
-        active_workspace("tenant__"), closed_at=None
-    ).select_related("tenant")
+    entries = (
+        UnreachableAddress.objects.filter(active_workspace("tenant__"), closed_at=None)
+        .annotate(administrator_gone=Q(ADMINISTRATOR_GONE))
+        .select_related("tenant")
+        .prefetch_related(Prefetch("tenant__contact_set", Contact.objects.order_by("pk")))
+    )
     return site.workspace_response(
         request,
         SECTION,
@@ -120,7 +141,9 @@ def _page(
             "record": record,
             "rows": [
                 EntryRow(
-                    entry, failed if failed and entry.pk == failed_id else _mistake_form(entry.pk)
+                    entry,
+                    failed if failed and entry.pk == failed_id else _mistake_form(entry.pk),
+                    _contact(entry.tenant) if entry.administrator_gone else "",
                 )
                 for entry in entries.order_by("-returned_on", "-pk")
             ],

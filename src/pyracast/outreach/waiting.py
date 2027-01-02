@@ -9,14 +9,14 @@ from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from enum import StrEnum
 
-from django.db.models import Exists, OuterRef, Q
+from django.db.models import Exists, OuterRef
 from django.utils.formats import date_format
 from django.utils.translation import gettext as _
 from django.utils.translation import ngettext
 
 from pyracast.accounts.models import Tenant, WorkspaceRole, active_workspace
 from pyracast.notifications.models import UnreachableAddress
-from pyracast.notifications.unreachable import OF_ADMINISTRATOR
+from pyracast.notifications.unreachable import ADMINISTRATOR_GONE, FORMER_ADMINISTRATOR
 from pyracast.orchestration.models import RestoreHold
 from pyracast.outreach import departure
 from pyracast.outreach.forecast_delivery import turned_on_by_a_restore
@@ -24,7 +24,6 @@ from pyracast.outreach.invoices import DECIDE, TELEPHONE, WRITE, lateness
 from pyracast.outreach.models import (
     TRANSMITTED,
     UNSETTLED,
-    Contact,
     Invoice,
     LastMailDay,
     LastMailDayEnd,
@@ -437,7 +436,8 @@ def _register_line() -> WaitingLine | None:
 
 def _administrator_lines() -> list[WaitingLine]:
     """Nobody of the workspace is told that its administrator's address is gone, so we telephone.
-    It stands until the address answers or the next administrator has decided on the former."""
+    It stands until the address answers or the next administrator has decided on the former. Whom
+    to telephone stands on the page of returned emails, which asks for a passkey."""
     lines = {
         entry.tenant_id: WaitingLine(
             Task.ADMINISTRATOR,
@@ -446,9 +446,7 @@ def _administrator_lines() -> list[WaitingLine]:
             tenant=entry.tenant,
         )
         for entry in UnreachableAddress.objects.filter(
-            Q(of_administrator=True) | OF_ADMINISTRATOR,
-            active_workspace("tenant__"),
-            closed_at=None,
+            ADMINISTRATOR_GONE | FORMER_ADMINISTRATOR, active_workspace("tenant__"), closed_at=None
         )
         .select_related("tenant", "membership")
         .order_by("-opened_at", "-pk")
@@ -459,15 +457,7 @@ def _administrator_lines() -> list[WaitingLine]:
 def _administrator_text(entry: UnreachableAddress) -> str:
     if entry.membership is not None and entry.membership.role != WorkspaceRole.ADMIN:
         return _("The new administrator has yet to decide on the former one.")
-    return f"{_('No email reaches the workspace administrator.')} {_contacts(entry.tenant)}"
-
-
-def _contacts(tenant: Tenant) -> str:
-    contacts = Contact.objects.filter(tenant=tenant).order_by("pk")
-    known = [", ".join(filter(None, (contact.name, contact.address))) for contact in contacts]
-    if not known:
-        return _("We hold no other contact.")
-    return _("Contact: %(people)s") % {"people": "; ".join(known)}
+    return _("No email reaches the workspace administrator.")
 
 
 def _all_lines(

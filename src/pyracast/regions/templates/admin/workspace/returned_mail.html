@@ -21,6 +21,7 @@
   {% if rows %}<ul class="rows">{% for row in rows %}<li class="row"><div class="row-main">
     <p class="row-title-plain">{{ row.entry.address }}</p>
     <p class="row-meta"><a class="text-link" href="{% url 'admin:workspace_tenant' row.entry.tenant_id %}">{{ row.entry.tenant.name }}</a> · {{ row.entry.returned_on|date:"j F Y" }} · {{ row.state }}</p>
+    {% if row.contact %}<p>{{ row.contact }}</p>{% endif %}
     <details class="disclosure"{% if row.mistake.errors %} open{% endif %}><summary>{% translate "Recorded by mistake" %}<span class="visually-hidden"> {{ row.entry.address }}</span></summary>
       <form method="post" class="form" action="{% url 'admin:workspace_returned_mail_mistake' row.entry.pk %}">{% csrf_token %}
         {% if row.mistake.errors %}<div class="notice notice--error" role="alert">{% include "admin/workspace/form_errors.html" with form=row.mistake %}</div>{% endif %}

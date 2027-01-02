@@ -1,7 +1,7 @@
 # Returned forecast email
 
-What happens when a receiving server sends a forecast email back. Who receives the email at all
-is in [forecast-email.md](forecast-email.md).
+What happens when a server sends a forecast email back. Who receives the email is in
+[forecast-email.md](forecast-email.md).
 
 ## Where
 
@@ -9,14 +9,13 @@ is in [forecast-email.md](forecast-email.md).
 - `src/pyracast/notifications/unreachable_rule.py` — the rule: told, paused, whole domain or
   refused. `unreachable.py` writes its answer and the administrator's email.
 - `src/pyracast/notifications/unreachable_decisions.py` — the administrator's cards and decisions.
-- `src/pyracast/notifications/recipients.py` — `mailed_keys`, the one place that leaves a
-  paused address out.
+- `src/pyracast/notifications/recipients.py` — `narrow_recipients`, leaves paused
+  addresses out.
 
 ## How it works
 
-1. **Recording:** an operator looks the address up in the console, picks the recorded send,
-   the kind and the day, and confirms that Google signed the return. Nothing is recorded without a
-   send of the last seven days that had the address on it.
+1. **Recording:** an operator looks the address up in the console, picks the recorded send of the
+   last seven days, the kind and the day, and confirms that Google signed the return.
 2. **State:** one open entry per workspace and address.
 
    | Returns | State |
@@ -28,28 +27,30 @@ is in [forecast-email.md](forecast-email.md).
 
    A full or slow mailbox shows only in the history of its one email.
 3. **Decision:** the workspace administrator removes the member, says that they still work here,
-   or takes a typed address off the lists. After "still works here" the next return pauses at once.
+   or takes a typed address off the lists. After "still works here" the next return pauses.
 4. **Email:** the administrator gets at most one a day; it names every address not told before.
 
 ## Must hold
 
-- An entry closes only by a decision, a removal, a code typed from that mailbox, or an operator's
-  correction with a reason; never by time. Returns of emails sent before the decision open nothing.
-- The last recipients of a plant are never paused, and access never ends by itself. Paused
-  addresses stay on the list and count towards its limit.
-- Scheduling and the check at send time ask the same question, so emails already written drop an
-  address paused later. Sign-in codes and other requested emails always go.
+- No forecast is lost to a pause. Emails are written for the whole list; only the locked transmit
+  marker leaves paused addresses out, and never the last ones. An update goes back to everybody
+  the first email was written for. Sign-in codes and requested emails always go.
+- An entry closes by a decision, a removal, a code typed from that mailbox, or an operator's
+  correction with a reason. Returns of emails sent before the last decision change nothing.
+- An address on no list that no member uses leaves with the last of its returned emails.
+- Access never ends by itself. Paused addresses count towards the limit.
 - Taking a member off the email lists leaves the card: only removal or "still works here" ends it.
-  A changed address keeps it too, because the entry follows the membership.
-- If the administrator's own address is gone, nobody in the workspace is told. The console asks us
-  to telephone, until the next administrator has decided on the former one.
+  The entry follows its member through a change of address; a typed address that joins gets one.
+- If the administrator's mailbox is missing, nobody in the workspace is told. The console asks us
+  to telephone, until the next administrator has decided on the former one. Whom to call stands
+  only on the page behind the passkey.
 - Viewers get no mark, card or count, also through the API. Screens and emails say that the other
-  server reported the mailbox missing, and never that an email was delivered.
-- Every writer holds the workspace lock. A return is deleted with the addresses of its email, a
-  closed entry by its own period in `src/pyracast/retention.py`; erasing an account or a workspace
-  removes both at once.
+  server reported the address missing, and never that an email was delivered.
+- Every writer holds the workspace lock. Returns leave with the addresses of their email, closed
+  entries by `src/pyracast/retention.py`, both with their account or workspace.
 
 ## Check
 
-`tests/test_unreachable_addresses.py`, `tests/test_unreachable_mail.py`,
-`tests/test_returned_mail_console.py` and `web/tests/unreachable-addresses.spec.ts`.
+`tests/test_paused_forecast_mail.py`, `tests/test_unreachable_addresses.py`,
+`tests/test_unreachable_mail.py`, `tests/test_returned_mail_console.py` and
+`web/tests/unreachable-addresses.spec.ts`.

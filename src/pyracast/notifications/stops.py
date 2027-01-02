@@ -53,7 +53,8 @@ def _sent_mail(token: str, *, schedule_id: int | None = None) -> NotificationDel
 
 
 def _sent_addresses(delivery: NotificationDelivery) -> dict[str, str]:
-    addresses = dict(delivery.recipient_rows.values_list("key", "address"))
+    rows = delivery.recipient_rows.filter(paused=False)
+    addresses = dict(rows.values_list("key", "address"))
     if not addresses:
         raise DomainError(ErrorCode.NOT_FOUND, status=404)
     return addresses

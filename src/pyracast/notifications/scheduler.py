@@ -87,7 +87,7 @@ def restored_cutoff() -> datetime | None:
 
 def slot_recipients(schedule: ReminderSchedule, limit: int) -> tuple[list[str], str]:
     resolved = resolve(schedule)
-    return resolved.mailed, recipient_refusal(resolved.addresses, limit)
+    return resolved.addresses, recipient_refusal(resolved.addresses, limit)
 
 
 def missing_slots(schedule: ReminderSchedule, now: datetime) -> list[datetime]:

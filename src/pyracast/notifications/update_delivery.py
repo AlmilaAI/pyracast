@@ -22,13 +22,12 @@ from .models import (
 from .operations import list_refusal
 from .preparation import discard_freeze
 from .recipients import (
-    delivery_addresses,
     freeze_recipients,
     narrow_recipients,
+    original_addresses,
     recipient_key,
     recipient_keys,
     resolve,
-    without_paused,
 )
 from .send_window import (
     PREPARATION_GRACE,
@@ -125,12 +124,11 @@ def _intersect(row: NotificationDelivery, anchor: NotificationDelivery, limit: i
     current = resolve(row.schedule)
     keys = recipient_keys(current.addresses)
     revoked = set(row.recipient_rows.filter(revoked=True).values_list("key", flat=True))
-    permitted = [
+    addresses = [
         a
-        for a in delivery_addresses(anchor)
+        for a in original_addresses(anchor)
         if recipient_key(a) in keys and recipient_key(a) not in revoked
     ]
-    addresses = without_paused(permitted, current.paused)
     row.recipient_rows.filter(revoked=False).delete()
     if refusal := list_refusal(current, limit) or ("" if addresses else Error.NO_RECIPIENTS):
         skip_update(row, "", refusal)
@@ -140,7 +138,7 @@ def _intersect(row: NotificationDelivery, anchor: NotificationDelivery, limit: i
 
 def _narrow(row: NotificationDelivery, limit: int) -> None:
     current = resolve(row.schedule)
-    addresses = narrow_recipients(row, current.addresses, paused=current.paused)
+    addresses = narrow_recipients(row, current.addresses)
     if refusal := list_refusal(current, limit) or ("" if addresses else Error.NO_RECIPIENTS):
         skip_update(row, "", refusal)
 

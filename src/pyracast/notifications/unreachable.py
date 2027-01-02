@@ -1,11 +1,10 @@
 """Addresses that forecast emails do not reach. Every writer holds the workspace's lock."""
 
 import logging
-from collections import defaultdict
-from collections.abc import Collection, Iterable
+from collections.abc import Collection
 from datetime import datetime, timedelta
 
-from django.db.models import Exists, Max, OuterRef, Q, QuerySet
+from django.db.models import Exists, F, Max, OuterRef, Q, QuerySet
 
 from pyracast.accounts.event_mail import (
     EVENT_MAIL_LIFETIME,
@@ -15,14 +14,16 @@ from pyracast.accounts.event_mail import (
 from pyracast.accounts.mail_intents import enqueue_mail
 from pyracast.accounts.models import (
     OPEN_MAIL,
+    Membership,
     OutboundMail,
     OutboundMailKind,
-    OutboundMailStatus,
     Tenant,
     WorkspaceRole,
 )
 from pyracast.notifications.models import (
     DeliveryRecipient,
+    MailReturn,
+    NotificationDeliveryStatus,
     ReminderRecipient,
     UnreachableAddress,
     UnreachableEnding,
@@ -37,21 +38,29 @@ logger = logging.getLogger(__name__)
 RETURN_WINDOW = timedelta(days=7)
 # The returns of one morning are recorded one after another and told in one mail.
 TOLD_TOGETHER = timedelta(minutes=10)
+# The other emails never reached a mailbox, so they say nothing about one.
+MAY_HAVE_ARRIVED = (NotificationDeliveryStatus.SENT, NotificationDeliveryStatus.UNCERTAIN)
 OF_ADMINISTRATOR = Q(membership__role=WorkspaceRole.ADMIN)
 GONE = ~Q(state=UnreachableState.REFUSED)
+# Nobody of the workspace can be told. An administrator who changed the address is reached there.
+ADMINISTRATOR_GONE = GONE & OF_ADMINISTRATOR & Q(membership__user__email__iexact=F("key"))
+FORMER_ADMINISTRATOR = Q(of_administrator=True) & ~OF_ADMINISTRATOR
 
 
 def open_entries(tenant_id: int) -> QuerySet[UnreachableAddress]:
     return UnreachableAddress.objects.filter(tenant_id=tenant_id, closed_at=None).order_by("pk")
 
 
-def paused_keys(tenant_ids: Iterable[int]) -> dict[int, frozenset[str]]:
-    found: dict[int, set[str]] = defaultdict(set)
-    for tenant_id, key in UnreachableAddress.objects.filter(
-        tenant_id__in=set(tenant_ids), closed_at=None, state=UnreachableState.PAUSED
-    ).values_list("tenant_id", "key"):
-        found[tenant_id].add(key)
-    return {tenant_id: frozenset(keys) for tenant_id, keys in found.items()}
+def unreached() -> Exists:
+    """Whether the address of a forecast email's row is paused now."""
+    return Exists(
+        UnreachableAddress.objects.filter(
+            tenant_id=OuterRef("delivery__schedule__region__tenant_id"),
+            key=OuterRef("key"),
+            closed_at=None,
+            state=UnreachableState.PAUSED,
+        )
+    )
 
 
 def _mailed(tenant_id: int, domain: str, now: datetime) -> set[str]:
@@ -60,8 +69,10 @@ def _mailed(tenant_id: int, domain: str, now: datetime) -> set[str]:
         key: sent_at
         for key, sent_at in DeliveryRecipient.objects.filter(
             delivery__schedule__region__tenant_id=tenant_id,
+            delivery__status__in=MAY_HAVE_ARRIVED,
             delivery__transmit_started_at__gt=now - RETURN_WINDOW,
             key__iendswith=f"@{domain}",
+            paused=False,
         )
         .values("key")
         .annotate(sent_at=Max("delivery__transmit_started_at"))
@@ -107,20 +118,45 @@ def close_departed(tenant_id: int, membership_id: int, now: datetime) -> None:
     )
 
 
-def unlisted() -> QuerySet[UnreachableAddress]:
-    """Open entries of typed addresses that stand on no plant's list any more. A plant in the bin
-    still counts: it may come back with its list."""
+_TYPED = Q(closed_at=None, membership=None)
+
+
+def _on_no_list() -> QuerySet[UnreachableAddress]:
+    """A plant in the bin still counts: it may come back with its list."""
     listed = ReminderRecipient.objects.filter(
         schedule__region__tenant_id=OuterRef("tenant_id"), key=OuterRef("key")
     )
-    return UnreachableAddress.objects.filter(~Exists(listed), closed_at=None, membership=None)
+    return UnreachableAddress.objects.filter(~Exists(listed))
+
+
+def _forgotten() -> Q:
+    """No member uses the address, and the emails that came back from it were deleted."""
+    holders = Membership.objects.filter(
+        Q(user__email__iexact=OuterRef("key"))
+        | Q(user__emailaddress__verified=True, user__emailaddress__email__iexact=OuterRef("key")),
+        tenant_id=OuterRef("tenant_id"),
+    )
+    return Q(~Exists(holders), ~Exists(MailReturn.objects.filter(entry_id=OuterRef("pk"))))
+
+
+def unlisted_workspaces() -> QuerySet[UnreachableAddress, int]:
+    entries = _on_no_list().filter(_TYPED | _forgotten())
+    return entries.order_by("tenant_id").values_list("tenant_id", flat=True).distinct()
 
 
 def close_unlisted(tenant_id: int, now: datetime) -> None:
     """Nobody is left to decide on, however the addresses left the lists."""
-    close_entries(
-        unlisted().filter(tenant_id=tenant_id).order_by("pk"), UnreachableEnding.REMOVED, now
-    )
+    entries = _on_no_list().filter(_TYPED, tenant_id=tenant_id).order_by("pk")
+    close_entries(entries, UnreachableEnding.REMOVED, now)
+
+
+def forget_unlisted(tenant_id: int, now: datetime) -> None:
+    """An address on no list and of no member leaves with the last of its emails, decided or not.
+    Until then a member who only changed the address stays a question."""
+    close_unlisted(tenant_id, now)
+    forgotten = _on_no_list().filter(_forgotten(), tenant_id=tenant_id).order_by("pk")
+    close_entries(forgotten.filter(closed_at=None), UnreachableEnding.REMOVED, now)
+    forgotten.delete()
 
 
 def untold(tenant_id: int) -> QuerySet[UnreachableAddress]:
@@ -128,13 +164,18 @@ def untold(tenant_id: int) -> QuerySet[UnreachableAddress]:
 
 
 def record_told(mail: OutboundMail, now: datetime) -> None:
-    if mail.status in (OutboundMailStatus.SENT, OutboundMailStatus.UNCERTAIN):
-        told = map(int, mail.context["told"].split())
-        UnreachableAddress.objects.filter(pk__in=told).update(told_at=now)
+    """Once the email has left or may have left."""
+    told = map(int, mail.context["told"].split())
+    UnreachableAddress.objects.filter(pk__in=told).update(told_at=now)
 
 
 def administrator_is_gone(tenant_id: int) -> bool:
-    return open_entries(tenant_id).filter(OF_ADMINISTRATOR).exists()
+    return open_entries(tenant_id).filter(ADMINISTRATOR_GONE).exists()
+
+
+def hold_for_administrator(tenant_id: int) -> None:
+    """Stays ours until somebody decides, whoever becomes the administrator next."""
+    open_entries(tenant_id).filter(ADMINISTRATOR_GONE).update(of_administrator=True)
 
 
 def tell_administrator(tenant_id: int, now: datetime) -> None:

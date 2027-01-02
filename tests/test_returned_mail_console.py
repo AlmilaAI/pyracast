@@ -16,6 +16,8 @@ from pyracast.notifications.models import (
     UnreachableAddress,
     UnreachableEnding,
 )
+from pyracast.outreach.models import Contact
+from pyracast.outreach.waiting import Task, waiting_lines
 from tests.support.api import verified_admin
 from tests.support.domain import System
 from tests.support.mail_returns import came_back, cards, entry_of, mailed_system, sent_on_day
@@ -142,12 +144,34 @@ def test_a_support_visit_or_a_missing_passkey_closes_the_page(desk: Desk) -> Non
         ends_at=desk.now + timedelta(minutes=30),
     )
     assert desk.console.post(RECORD, desk.form()).status_code == 403
+    assert desk.console.get(PAGE).status_code == 403
     assert not MailReturn.objects.exists()
 
 
-def test_the_first_page_asks_us_to_reach_a_workspace_without_an_administrator(desk: Desk) -> None:
+def test_only_the_page_behind_the_passkey_names_whom_to_telephone(desk: Desk) -> None:
     came_back(desk.operator, desk.delivery, desk.system.member.email)
-    first = text(desk.console.get(reverse("admin:index")))
-    assert "No email reaches the workspace administrator. We hold no other contact." in first
-    assert f'href="{reverse("admin:workspace_tenant", args=(desk.system.tenant.pk,))}"' in first
-    assert f"{desk.system.tenant.name} · since 10 November 2026" in first
+    came_back(desk.operator, desk.delivery, LEFT)
+    page = text(desk.console.get(PAGE))
+    assert page.count("We hold no other contact.") == 1
+    for name, address in (("Front desk", "desk@firm.example"), ("", "office@firm.example")):
+        Contact.objects.create(
+            tenant=desk.system.tenant,
+            name=name,
+            address=address,
+            created_by=desk.operator,
+            created_at=desk.now,
+        )
+    page = text(desk.console.get(PAGE))
+    assert page.count("Contact: Front desk, desk@firm.example; office@firm.example") == 1
+
+    without_passkey, _ = verified_admin()
+    for console in (without_passkey, desk.console):
+        first = text(console.get(reverse("admin:index")))
+        assert "No email reaches the workspace administrator." in first
+        assert f'href="{PAGE}"' in first
+        assert f"{desk.system.tenant.name} · since 10 November 2026" in first
+        assert "desk@firm.example" not in first
+        assert "Front desk" not in first
+    assert without_passkey.get(PAGE).status_code == 403
+    (line,) = [row for row in waiting_lines(desk.now) if row.task == Task.ADMINISTRATOR]
+    assert line.text == "No email reaches the workspace administrator."

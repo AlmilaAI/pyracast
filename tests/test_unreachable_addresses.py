@@ -11,6 +11,8 @@ from pyracast.accounts.models import Membership, SupportVisit, Tenant
 from pyracast.accounts.operations import remove_workspace_member
 from pyracast.erasure import erase_account
 from pyracast.errors import DomainError, ForbiddenError
+from pyracast.mail.errors import NotSentError
+from pyracast.notifications.jobs import process_notification
 from pyracast.notifications.mail_returns import close_as_mistake, record_return, sent_to
 from pyracast.notifications.models import (
     MailReturn,
@@ -29,11 +31,12 @@ from pyracast.notifications.retention import (
 )
 from pyracast.notifications.unreachable_decisions import Decision, code_typed, decide
 from pyracast.notifications.unreachable_rule import address_state, is_silent
-from pyracast.trash import trash_region
+from pyracast.retention import RETENTION
+from pyracast.trash import restore_region, trash_region
 from pyracast.workspace_deletion import delete_workspace, purge_bin
 from tests.support.auth_lifecycle import PASSWORD, mailed_code, submit
 from tests.support.concurrency import behind_open_transaction
-from tests.support.domain import NOW
+from tests.support.domain import NOW, System
 from tests.support.mail_returns import (
     another_plant,
     came_back,
@@ -45,8 +48,10 @@ from tests.support.mail_returns import (
     sent_on_day,
 )
 from tests.support.notification_groups import member, second_workspace
+from tests.support.notification_transmission import replying
 from tests.support.notifications import (
     LOCAL_MAIL,
+    SLOT,
     pending_address_change,
     queue_forecast_slot,
     save_forecast_schedule,
@@ -212,6 +217,19 @@ def test_a_silent_domain_pauses_nobody_and_advises_no_removal() -> None:
     assert state_of(LEFT) == UnreachableState.PAUSED
 
 
+def test_the_card_of_a_whole_domain_names_no_person() -> None:
+    system = mailed_system()
+    leaver = member(system, LEFT)
+    schedule = save_forecast_schedule(system, [LEFT, PLANNER, ADVISER])
+    delivery = sent_on_day(schedule, 0)
+    pending_address_change(leaver, "new@works.example")()
+    came_back(system.admin, delivery, PLANNER)
+    came_back(system.admin, delivery, LEFT)
+    (card,) = cards(system)
+    assert (card["kind"], card["address"]) == ("domain", "firm.example")
+    assert (card["user_id"], card["changed_to"]) == (None, "")
+
+
 def test_one_address_that_answers_gives_its_domain_back() -> None:
     system = mailed_system()
     member(system, LEFT)
@@ -267,6 +285,25 @@ def test_a_typed_address_ends_with_its_place_on_the_lists() -> None:
     # Pressed again on an old page.
     assert decide_over_http(system, card["id"], "unlist").status_code == 204
     assert decide_over_http(system, card["id"] + 1, "works").status_code == 404
+
+
+def test_a_plant_in_the_bin_keeps_its_last_reader_when_the_others_drop_the_address() -> None:
+    system = mailed_system()
+    schedule = save_forecast_schedule(system, [LEFT, PLANNER])
+    alone, shared = another_plant(system, "Alone"), another_plant(system, "Shared")
+    only_reader = save_forecast_schedule(alone, [LEFT])
+    one_of_two = save_forecast_schedule(shared, [LEFT, PLANNER])
+    came_back(system.admin, sent_on_day(schedule, 0), LEFT)
+    for plant in (alone, shared):
+        trash_region(Member(system.member), system.tenant.pk, plant.region.pk)
+    (card,) = cards(system)
+    assert decide_over_http(system, card["id"], "unlist").status_code == 204
+    assert cards(system) == []
+    lists = [effective_recipients(row) for row in (schedule, only_reader, one_of_two)]
+    assert lists == [[PLANNER], [LEFT], [PLANNER]]
+    restore_region(Member(system.member), system.tenant.pk, alone.region.pk)
+    (back,) = cards(system)
+    assert (back["id"], back["only_reader_of"]) == (card["id"], ["Alone"])
 
 
 def test_the_settings_of_the_plant_end_the_matter_too() -> None:
@@ -523,6 +560,49 @@ def test_a_return_of_an_earlier_email_does_not_undo_still_works() -> None:
     assert MailReturn.objects.filter(delivery=second, entry=None).exists()
 
 
+def test_a_return_of_an_earlier_email_does_not_add_to_the_card_opened_since() -> None:
+    system = mailed_system()
+    schedule = save_forecast_schedule(system, [LEFT, PLANNER])
+    late, returned, fresh = (sent_on_day(schedule, day) for day in range(3))
+    now = came_back(system.admin, returned, LEFT)
+    decide(Member(system.member), system.tenant.pk, entry_of(LEFT).pk, Decision.WORKS, now)
+    came_back(system.admin, fresh, LEFT, ReturnKind.REFUSED)
+    came_back(system.admin, late, LEFT, after=timedelta(days=3))
+    assert MailReturn.objects.get(delivery=late).entry is None
+    assert state_of(LEFT) == UnreachableState.REFUSED
+    came_back(system.admin, fresh, LEFT)
+    assert state_of(LEFT) == UnreachableState.PAUSED
+
+
+def test_a_mistake_is_no_decision_about_earlier_emails() -> None:
+    system = mailed_system()
+    schedule = save_forecast_schedule(system, [LEFT, PLANNER])
+    first, second = sent_on_day(schedule, 0), sent_on_day(schedule, 1)
+    now = came_back(system.admin, second, LEFT)
+    close_as_mistake(Platform(system.admin), entry_of(LEFT).pk, "Another company", now)
+    came_back(system.admin, first, LEFT, after=timedelta(days=2))
+    assert state_of(LEFT) == UnreachableState.TOLD
+
+
+def test_an_attempt_that_never_left_does_not_speak_for_the_domain() -> None:
+    system = mailed_system()
+    schedule = save_forecast_schedule(system, [LEFT, PLANNER, ADVISER])
+    other = save_forecast_schedule(another_plant(system), ["third@firm.example"])
+    first = sent_on_day(schedule, 0)
+    unsent = queue_forecast_slot(other, 0)
+
+    def refused(_: object) -> None:
+        raise NotSentError()
+
+    with replying(refused):
+        assert not process_notification(unsent.pk, unsent.available_at)
+    unsent.refresh_from_db()
+    assert unsent.transmit_started_at is not None
+    for address in (LEFT, PLANNER):
+        came_back(system.admin, first, address)
+    assert {state_of(LEFT), state_of(PLANNER)} == {UnreachableState.DOMAIN}
+
+
 def test_an_email_waits_for_the_return_that_pauses_its_reader() -> None:
     system = mailed_system()
     schedule = save_forecast_schedule(system, [LEFT, PLANNER])
@@ -585,6 +665,40 @@ def test_returns_and_ended_matters_are_kept_for_their_time() -> None:
     assert purge_closed_unreachable(now + timedelta(seconds=1), 10) == 1
     assert not MailReturn.objects.exists()
     assert state_of(ADVISER) == UnreachableState.TOLD
+
+
+def sweep(system: System, day: int) -> None:
+    now = SLOT + timedelta(days=day)
+    for entry in RETENTION:
+        if entry.sweep in (trim_rendered_mail, close_unlisted_addresses, purge_closed_unreachable):
+            entry.run(now)
+
+
+def test_an_address_on_no_list_and_of_no_member_leaves_with_its_emails() -> None:
+    system = mailed_system()
+    changed = member(system, LEFT)
+    member(system, "stays@works.example")
+    schedule = save_forecast_schedule(
+        system, [LEFT, PLANNER, ADVISER, "stays@works.example", "fourth@fourth.example"]
+    )
+    delivery = sent_on_day(schedule, 0)
+    for address in (LEFT, PLANNER, ADVISER, "stays@works.example"):
+        now = came_back(system.admin, delivery, address)
+    close_as_mistake(Platform(system.admin), entry_of(PLANNER).pk, "Another company", now)
+    pending_address_change(changed, "new@works.example")()
+    save_forecast_schedule(system, ["new@works.example", "fourth@fourth.example"])
+
+    def remembered() -> set[str]:
+        return set(UnreachableAddress.objects.values_list("key", flat=True))
+
+    sweep(system, 89)
+    # Nothing came back from the planner after all, so there is nothing to keep.
+    assert remembered() == {LEFT, ADVISER, "stays@works.example"}
+    # Changing the address does not end the question whether the person is still there.
+    assert LEFT in [card["address"] for card in cards(system)]
+    sweep(system, 91)
+    assert remembered() == {"stays@works.example"}
+    assert [card["address"] for card in cards(system)] == ["stays@works.example"]
 
 
 def test_an_erased_account_leaves_no_address_behind() -> None:

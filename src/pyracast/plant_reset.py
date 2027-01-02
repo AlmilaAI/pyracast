@@ -42,7 +42,9 @@ def last_reset(plant: Plant) -> int:
 def _wrote_to_outsiders(plant: Plant) -> bool:
     """The emails of an internal workspace go to platform administrators, who are no members."""
     forecasts = DeliveryRecipient.objects.filter(
-        delivery__schedule__region=plant.region_id, delivery__transmit_started_at__isnull=False
+        delivery__schedule__region=plant.region_id,
+        delivery__transmit_started_at__isnull=False,
+        paused=False,
     ).values_list("address", flat=True)
     questions = OutboundMail.objects.filter(
         kind=OutboundMailKind.ZERO_PRICE_HOURS,

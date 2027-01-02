@@ -1,7 +1,7 @@
 from datetime import datetime
 
 from django.db import transaction
-from django.db.models import Exists, OuterRef, Q
+from django.db.models import Exists, OuterRef, Q, QuerySet
 
 from pyracast.accounts.models import Tenant
 from pyracast.notifications.cancellation import OPEN
@@ -12,16 +12,21 @@ from pyracast.notifications.models import (
     UnreachableAddress,
 )
 from pyracast.notifications.recipients import delivery_recipient_count
-from pyracast.notifications.unreachable import close_unlisted, unlisted
+from pyracast.notifications.unreachable import forget_unlisted, unlisted_workspaces
+
+
+def trim_rendered_mail(cutoff: datetime, limit: int) -> int:
+    recipients = DeliveryRecipient.objects.filter(delivery_id=OuterRef("pk"))
+    due = NotificationDelivery.objects.exclude(OPEN).filter(
+        Q(prepared_message__isnull=False) | Q(Exists(recipients)), scheduled_for__lt=cutoff
+    )
+    return _trim(due, limit) if due.exists() else 0
 
 
 @transaction.atomic
-def trim_rendered_mail(cutoff: datetime, limit: int) -> int:
-    recipients = DeliveryRecipient.objects.filter(delivery_id=OuterRef("pk"))
+def _trim(due: QuerySet[NotificationDelivery], limit: int) -> int:
     deliveries = list(
-        NotificationDelivery.objects.select_for_update(skip_locked=True)
-        .exclude(OPEN)
-        .filter(Q(prepared_message__isnull=False) | Q(Exists(recipients)), scheduled_for__lt=cutoff)
+        due.select_for_update(skip_locked=True)
         .only(
             "last_error",
             "update_decision_reason",
@@ -53,11 +58,10 @@ def purge_closed_unreachable(cutoff: datetime, limit: int) -> int:
 
 def close_unlisted_addresses(now: datetime, limit: int) -> int:
     """A typed address goes with the last plant that listed it, whose purge holds no lock of the
-    workspace."""
-    found = unlisted().order_by("tenant_id").values_list("tenant_id", flat=True).distinct()
-    tenant_ids = list(found[:limit])
+    workspace, and any address that nobody uses with the last of its emails."""
+    tenant_ids = list(unlisted_workspaces()[:limit])
     for tenant_id in tenant_ids:
         with transaction.atomic():
             Tenant.objects.select_for_update().filter(pk=tenant_id).first()
-            close_unlisted(tenant_id, now)
+            forget_unlisted(tenant_id, now)
     return len(tenant_ids)

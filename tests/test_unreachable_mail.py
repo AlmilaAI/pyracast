@@ -1,4 +1,4 @@
-from datetime import time, timedelta
+from datetime import timedelta
 
 import pytest
 from django.template.loader import render_to_string
@@ -11,23 +11,23 @@ from pyracast.accounts.models import (
     OutboundMailError,
     OutboundMailKind,
     OutboundMailStatus,
+    WorkspaceRole,
 )
 from pyracast.accounts.operations import reassign_workspace_admin, set_workspace_designation
 from pyracast.mail.errors import NotSentError
 from pyracast.notifications.mail_returns import close_as_mistake
-from pyracast.notifications.models import NotificationDelivery, ReturnKind, UnreachableAddress
-from pyracast.notifications.outbox import send_outbound_mail
+from pyracast.notifications.models import ReturnKind, UnreachableAddress
+from pyracast.notifications.outbox import send_outbound_mail, settle_interrupted_mail
 from pyracast.notifications.unreachable_decisions import code_typed
-from pyracast.outreach.models import Contact
 from pyracast.outreach.waiting import Task, WaitingLine, waiting_lines
-from tests.support.domain import NOW, System
+from tests.support.domain import System
 from tests.support.mail_returns import (
+    accepted,
     another_plant,
     came_back,
     cards,
     decide_over_http,
     entry_of,
-    leave,
     mailed_system,
     sent_on_day,
     told,
@@ -35,9 +35,7 @@ from tests.support.mail_returns import (
 )
 from tests.support.notification_groups import member
 from tests.support.notification_transmission import replying
-from tests.support.notifications import SLOT, save_forecast_schedule
-from tests.support.updated_forecast_mail import ALICE, BOB, CHANGE, Morning
-from tests.support.updated_forecast_mail import morning as morning
+from tests.support.notifications import pending_address_change, save_forecast_schedule
 
 pytestmark = pytest.mark.django_db(transaction=True, databases=["default", "auth_cache"])
 
@@ -181,6 +179,31 @@ def test_nobody_is_told_of_a_refusal_a_full_mailbox_or_our_own_workspace() -> No
     assert len(cards(system)) == 1
 
 
+def test_an_interrupted_mail_that_may_have_left_is_not_told_again_after_a_restore() -> None:
+    system = mailed_system()
+    schedule = save_forecast_schedule(system, [ADVISER, READER])
+    first = sent_on_day(schedule, 0)
+    came_back(system.admin, first, ADVISER)
+    notice = waiting_notice()
+    assert notice is not None
+
+    def dies(_: object) -> None:
+        raise KeyboardInterrupt
+
+    with replying(dies), pytest.raises(KeyboardInterrupt):
+        send_outbound_mail(notice.pk, notice.available_at)
+    came_back(system.admin, first, READER, after=timedelta(hours=2))
+    settle_interrupted_mail(notice.available_at + timedelta(hours=1))
+    notice.refresh_from_db()
+    assert notice.status == OutboundMailStatus.UNCERTAIN
+    assert entry_of(ADVISER).told_at is not None
+    assert entry_of(READER).told_at is None
+    came_back(system.admin, sent_on_day(schedule, 1), READER)
+    message = told()
+    assert READER in message.body
+    assert ADVISER not in message.body
+
+
 def test_without_an_administrator_nobody_is_told() -> None:
     system = mailed_system()
     schedule = save_forecast_schedule(system, [ADVISER, READER])
@@ -205,18 +228,7 @@ def test_an_administrator_who_is_gone_is_our_task_until_the_successor_decides() 
     assert not send_outbound_mail(notice.pk, notice.available_at)
     line = administrator_line(system)
     assert line is not None
-    assert "We hold no other contact." in line.text
-
-    Contact.objects.create(
-        tenant=system.tenant,
-        name="Front desk",
-        address="desk@firm.example",
-        created_by=system.admin,
-        created_at=first.scheduled_for,
-    )
-    line = administrator_line(system)
-    assert line is not None
-    assert "Front desk, desk@firm.example" in line.text
+    assert line.text == "No email reaches the workspace administrator."
 
     reassign_workspace_admin(
         system.admin, system.tenant.pk, successor.pk, expected_admin_id=former.pk
@@ -271,6 +283,81 @@ def test_a_mistake_about_the_administrator_is_taken_back() -> None:
     assert ADVISER in told().body
 
 
+def test_an_administrator_whose_server_only_refuses_us_is_told_of_the_others() -> None:
+    system = mailed_system()
+    schedule = save_forecast_schedule(system, [ADVISER, READER], include=True)
+    first = sent_on_day(schedule, 0)
+    came_back(system.admin, first, system.member.email, ReturnKind.REFUSED)
+    assert administrator_line(system) is None
+    came_back(system.admin, first, ADVISER)
+    assert administrator_line(system) is None
+    assert ADVISER in told().body
+
+
+def test_an_administrator_with_a_new_address_is_reached_there() -> None:
+    system = mailed_system()
+    schedule = save_forecast_schedule(system, [ADVISER, READER], include=True)
+    first = sent_on_day(schedule, 0)
+    came_back(system.admin, first, system.member.email)
+    assert administrator_line(system) is not None
+    pending_address_change(system.member, "new@works.example")()
+    assert administrator_line(system) is None
+    came_back(system.admin, first, ADVISER)
+    message = told()
+    assert message.to == ["new@works.example"]
+    assert ADVISER in message.body
+
+
+def test_an_address_that_joins_is_its_persons_matter() -> None:
+    system = mailed_system()
+    schedule = save_forecast_schedule(system, [READER, ADVISER])
+    came_back(system.admin, sent_on_day(schedule, 0), READER)
+    assert cards(system)[0]["kind"] == "typed"
+    joined = accepted(system, READER, WorkspaceRole.VIEWER)
+    (card,) = cards(system)
+    assert (card["kind"], card["user_id"]) == ("member", joined.pk)
+
+
+@pytest.mark.parametrize("promoted", [True, False])
+def test_nobody_is_warned_of_the_own_address_after_becoming_the_administrator(
+    promoted: bool,
+) -> None:
+    system = mailed_system()
+    former = system.member
+    schedule = save_forecast_schedule(system, [READER, ADVISER, LEFT])
+    first = sent_on_day(schedule, 0)
+    came_back(system.admin, first, READER)
+    came_back(system.admin, first, ADVISER)
+    if promoted:
+        successor = accepted(system, READER, WorkspaceRole.VIEWER)
+        reassign_workspace_admin(
+            system.admin, system.tenant.pk, successor.pk, expected_admin_id=former.pk
+        )
+    else:
+        Membership.objects.filter(user=former).delete()
+        successor = accepted(system, READER, WorkspaceRole.ADMIN)
+    notice = waiting_notice()
+    assert notice is not None
+    assert not send_outbound_mail(notice.pk, notice.available_at)
+    assert [card["address"] for card in cards(system, successor)] == [ADVISER]
+    line = administrator_line(system)
+    assert line is not None
+    assert line.text == "No email reaches the workspace administrator."
+
+
+def test_an_administrator_who_joins_learns_of_what_nobody_could_be_told() -> None:
+    system = mailed_system()
+    schedule = save_forecast_schedule(system, [ADVISER, LEFT])
+    delivery = sent_on_day(schedule, 0)
+    Membership.objects.filter(user=system.member).delete()
+    came_back(system.admin, delivery, ADVISER)
+    assert notices() == 0
+    successor = accepted(system, READER, WorkspaceRole.ADMIN)
+    message = told()
+    assert message.to == [successor.email]
+    assert ADVISER in message.body
+
+
 def test_the_administrator_cannot_decide_on_the_own_address() -> None:
     system = mailed_system()
     schedule = save_forecast_schedule(system, [READER], include=True)
@@ -278,35 +365,3 @@ def test_the_administrator_cannot_decide_on_the_own_address() -> None:
     entry = entry_of(system.member.email)
     assert cards(system) == []
     assert decide_over_http(system, entry.pk, "works").status_code == 404
-
-
-@pytest.mark.parametrize("paused_first", [True, False])
-def test_an_updated_forecast_leaves_a_paused_address_out(
-    morning: Morning, paused_first: bool
-) -> None:
-    morning.configure(NOW, addresses=(ALICE, BOB))
-    morning.publish(SLOT - timedelta(hours=1))
-    first = morning.sent()
-    other = save_forecast_schedule(another_plant(morning.system), [ALICE, BOB])
-    another_day = sent_on_day(other, 1)
-    came_back(morning.system.admin, first, BOB)
-    if paused_first:
-        came_back(morning.system.admin, another_day, BOB)
-    morning.publish(CHANGE, 45)
-    update = morning.update(CHANGE)
-    written = set(update.recipient_rows.values_list("key", flat=True))
-    assert written == ({ALICE} if paused_first else {ALICE, BOB})
-    if not paused_first:
-        came_back(morning.system.admin, another_day, BOB)
-    assert leave(update) == {ALICE}
-
-
-def test_an_email_that_leaves_on_saving_leaves_a_paused_address_out(morning: Morning) -> None:
-    other = save_forecast_schedule(another_plant(morning.system), [ALICE, BOB])
-    for day in range(2):
-        came_back(morning.system.admin, sent_on_day(other, day), BOB)
-    saved = SLOT + timedelta(days=2)
-    morning.configure(saved - timedelta(hours=1), addresses=(ALICE, BOB), send_time=time(18))
-    morning.configure(saved + timedelta(hours=1), addresses=(ALICE, BOB), send_time=time(9))
-    delivery = NotificationDelivery.objects.get(schedule=morning.schedule, scheduled_for__gte=saved)
-    assert list(delivery.recipient_rows.values_list("key", flat=True)) == [ALICE]

@@ -12,14 +12,13 @@ from django.shortcuts import get_object_or_404
 from django.utils.translation import gettext as _
 
 from pyracast.accounts.authorization import Platform, lock_live_workspace, lock_platform_operator
-from pyracast.accounts.models import Membership, OutboundMail, OutboundMailKind, WorkspaceRole
+from pyracast.accounts.models import Membership, OutboundMail, OutboundMailKind
 from pyracast.accounts.operations import log_workspace
 from pyracast.accounts.support import has_live_support_visit
 from pyracast.errors import ConflictError, DomainError, ErrorCode, ForbiddenError
 from pyracast.notifications.models import (
     MailReturn,
     NotificationDelivery,
-    NotificationDeliveryStatus,
     ReminderRecipientTie,
     ReturnKind,
     UnreachableAddress,
@@ -28,8 +27,10 @@ from pyracast.notifications.models import (
 )
 from pyracast.notifications.recipients import recipient_key, workspace
 from pyracast.notifications.unreachable import (
+    MAY_HAVE_ARRIVED,
     RETURN_WINDOW,
     close_entries,
+    hold_for_administrator,
     open_entries,
     settle_domain,
     tell_administrator,
@@ -68,9 +69,10 @@ def sent_to(address: str, now: datetime) -> list[SentTo]:
     deliveries = (
         NotificationDelivery.objects.filter(
             active_region("schedule__region__"),
-            status__in=(NotificationDeliveryStatus.SENT, NotificationDeliveryStatus.UNCERTAIN),
+            status__in=MAY_HAVE_ARRIVED,
             transmit_started_at__gt=now - RETURN_WINDOW,
             recipient_rows__key=key,
+            recipient_rows__paused=False,
         )
         .select_related("schedule__region__tenant")
         .order_by("-transmit_started_at", "-pk")
@@ -138,6 +140,7 @@ def record_return(
     )
     log_workspace(operator, tenant, CHANGE, f"Recorded a returned forecast email: {kind.value}.")
     if entry is not None:
+        hold_for_administrator(tenant.pk)
         settle_domain(tenant.pk, domain_of(key), now)
         tell_administrator(tenant.pk, now)
 
@@ -147,10 +150,14 @@ def _entry(
 ) -> UnreachableAddress | None:
     """The address's open entry with this return on it; `None` where nothing is to be decided: a
     full mailbox, an address nobody mails any more, or a mail from before the last decision."""
-    if kind == ReturnKind.FULL:
+    decided = _last_decision(sent.tenant_id, key)
+    if kind == ReturnKind.FULL or (
+        decided is not None and decided.closed_at is not None and sent.sent_at <= decided.closed_at
+    ):
         return None
+    vouched = decided is not None and decided.closed_as == UnreachableEnding.WORKS
     entry = open_entries(sent.tenant_id).filter(key=key).first() or _opened(
-        sent, key, returned_on, now
+        sent, key, returned_on, now, vouched=vouched
     )
     if entry is None:
         return None
@@ -162,22 +169,23 @@ def _entry(
         entry.last_gone_on = max(entry.last_gone_on or sent_on, sent_on)
     if kind == ReturnKind.GONE or entry.last_gone_on is None:
         entry.returned_on = max(entry.returned_on, returned_on)
-    if entry.membership is not None and entry.membership.role == WorkspaceRole.ADMIN:
-        entry.of_administrator = True
     entry.save()
     return entry
 
 
-def _opened(sent: SentTo, key: str, returned_on: date, now: datetime) -> UnreachableAddress | None:
-    tenant_id = sent.tenant_id
-    decided = (
-        UnreachableAddress.objects.filter(tenant_id=tenant_id, key=key)
+def _last_decision(tenant_id: int, key: str) -> UnreachableAddress | None:
+    return (
+        UnreachableAddress.objects.filter(tenant_id=tenant_id, key=key, closed_at__isnull=False)
         .exclude(closed_as=UnreachableEnding.MISTAKE)
         .order_by("-closed_at")
         .first()
     )
-    if decided is not None and decided.closed_at and sent.sent_at <= decided.closed_at:
-        return None
+
+
+def _opened(
+    sent: SentTo, key: str, returned_on: date, now: datetime, *, vouched: bool
+) -> UnreachableAddress | None:
+    tenant_id = sent.tenant_id
     membership = _person(tenant_id, key)
     if membership is None and not any(key in plant.keys for plant in plant_lists(tenant_id)):
         return None
@@ -188,7 +196,7 @@ def _opened(sent: SentTo, key: str, returned_on: date, now: datetime) -> Unreach
         key=key,
         state=UnreachableState.REFUSED,
         returned_on=returned_on,
-        vouched=decided is not None and decided.closed_as == UnreachableEnding.WORKS,
+        vouched=vouched,
         opened_at=now,
     )
 

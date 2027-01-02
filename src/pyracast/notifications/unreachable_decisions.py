@@ -86,10 +86,11 @@ class PlantList:
         return recipient_keys(self.resolved.addresses)
 
 
-def plant_lists(tenant_id: int) -> list[PlantList]:
-    """The forecast lists of the workspace's plants that are not in the bin."""
+def plant_lists(tenant_id: int, *, in_bin: bool = False) -> list[PlantList]:
+    """The forecast lists of the workspace's plants, or of those in the bin."""
+    active = active_region("region__")
     schedules = list(
-        ReminderSchedule.objects.filter(active_region("region__"), region__tenant_id=tenant_id)
+        ReminderSchedule.objects.filter(~active if in_bin else active, region__tenant_id=tenant_id)
         .select_related("region")
         .order_by("region_id")
     )
@@ -143,16 +144,18 @@ def unreachable_cards(tenant_id: int) -> list[UnreachableCard]:
                 only_reader_of=list(names),
             )
             continue
-        current = member.user.email if member else entry.address
+        # Where the whole company is out of reach, no removal of a person helps.
+        person = None if domain else member
+        current = person.user.email if person else entry.address
         cards[subject] = UnreachableCard(
             entry.pk,
             (entry.pk,),
             (entry.key,),
-            CardKind.DOMAIN if domain else CardKind.MEMBER if member else CardKind.TYPED,
+            CardKind.DOMAIN if domain else CardKind.MEMBER if person else CardKind.TYPED,
             domain or entry.address,
             UnreachableState(entry.state),
             entry.returned_on,
-            member.user_id if member else None,
+            person.user_id if person else None,
             current if recipient_key(current) != entry.key else "",
             mailed,
             alone,
@@ -197,6 +200,11 @@ def decide(
     close_unlisted(tenant_id, now)
 
 
+def _reads_only(plant: PlantList, keys: set[str]) -> bool:
+    """Whether the plant's forecast would reach nobody without these addresses."""
+    return plant.schedule.enabled and plant.keys <= keys
+
+
 def _take_off_lists(actor: User, entry: UnreachableAddress) -> None:
     """A typed address goes. A member is stopped plant by plant and keeps the access, so the
     card stays: only the person's own removal or "still works here" ends it."""
@@ -204,16 +212,21 @@ def _take_off_lists(actor: User, entry: UnreachableAddress) -> None:
     regions = Region.objects.filter(tenant_id=entry.tenant_id).order_by("pk")
     list(regions.select_for_update(no_key=True).values_list("pk", flat=True))
     plants = [plant for plant in plant_lists(entry.tenant_id) if keys & plant.keys]
-    if alone := [plant.name for plant in plants if plant.schedule.enabled and plant.keys <= keys]:
+    if alone := [plant.name for plant in plants if _reads_only(plant, keys)]:
         raise DomainError(
             ErrorCode.RECIPIENT_REQUIRED,
             _("Add another recipient first: nobody else receives the forecast of %(plants)s.")
             % {"plants": ", ".join(alone)},
         )
     if entry.membership is None:
+        binned = [plant for plant in plant_lists(entry.tenant_id, in_bin=True) if keys & plant.keys]
+        # Nobody can add a recipient to a plant in the bin. It keeps its last one, and the card
+        # comes back with it.
+        kept = [plant.schedule for plant in binned if _reads_only(plant, keys)]
         ReminderRecipient.objects.filter(
             schedule__region__tenant_id=entry.tenant_id, key=entry.key
-        ).delete()
+        ).exclude(schedule__in=kept).delete()
+        plants += [plant for plant in binned if plant.schedule not in kept]
     for plant in plants:
         schedule = plant.schedule
         if entry.membership is not None:

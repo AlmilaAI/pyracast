@@ -238,7 +238,10 @@ def _finish(mail: OutboundMail, status: OutboundMailStatus, error: str, now: dat
         WorkspaceInvitation.objects.filter(pk=mail.invitation_id).update(delivery_status=delivery)
     if mail.kind == OutboundMailKind.FIRST_EMAIL_STEP:
         record_step_mail(mail)
-    if mail.kind == OutboundMailKind.ADDRESS_UNREACHABLE:
+    if mail.kind == OutboundMailKind.ADDRESS_UNREACHABLE and status in (
+        OutboundMailStatus.SENT,
+        OutboundMailStatus.UNCERTAIN,
+    ):
         record_told(mail, now)
     _report(mail)
 
@@ -697,6 +700,8 @@ def settle_interrupted_mail(now: datetime) -> None:
     sending = OutboundMail.objects.filter(status=OutboundMailStatus.SENDING)
     marked = sending.filter(transmit_started_at__isnull=False)
     invitations = list(marked.values_list("invitation_id", flat=True))
+    for notice in marked.filter(kind=OutboundMailKind.ADDRESS_UNREACHABLE):
+        record_told(notice, now)
     marked.update(
         status=OutboundMailStatus.UNCERTAIN,
         last_error=OutboundMailError.INTERRUPTED_SEND,

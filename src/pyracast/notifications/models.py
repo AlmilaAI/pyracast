@@ -517,7 +517,8 @@ class NotificationDelivery(models.Model):
 
 
 class DeliveryRecipient(models.Model):
-    """After handoff, the recorded role describes that attempt. Revocation excludes safe retries."""
+    """After handoff, the recorded role and pause describe that attempt. Revocation excludes safe
+    retries."""
 
     delivery = models.ForeignKey(
         NotificationDelivery, on_delete=models.CASCADE, related_name="recipient_rows"
@@ -525,6 +526,8 @@ class DeliveryRecipient(models.Model):
     address = models.TextField()
     key = models.TextField()
     revoked = models.BooleanField(default=False)
+    # Left out of the attempt; the day's next email may still reach the address.
+    paused = models.BooleanField(default=False, db_default=False)
     role = models.CharField(max_length=3, choices=RecipientRole, default=RecipientRole.BCC)
 
     class Meta:

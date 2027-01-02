@@ -186,6 +186,11 @@ class Migration(migrations.Migration):
                 )
             },
         ),
+        migrations.AddField(
+            model_name="deliveryrecipient",
+            name="paused",
+            field=models.BooleanField(db_default=False, default=False),
+        ),
         migrations.RemoveConstraint(
             model_name="outboundmail",
             name="outboundmail_kind_chk",
