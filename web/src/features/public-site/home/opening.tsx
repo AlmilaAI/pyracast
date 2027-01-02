@@ -83,10 +83,7 @@ export function Opening({
         setChosen(Math.round(Math.min(1439, Math.max(0, next))));
         setSmooth(!dragging);
     }, []);
-    const track = useScrub(
-        (share, dragging) => seek(share * 1440, dragging),
-        true,
-    );
+    const track = useScrub((share, dragging) => seek(share * 1440, dragging));
     return (
         <div
             className={styles.opening}

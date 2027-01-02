@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import { ground, onPlot, plot, type Quad } from "./farm";
 import styles from "./solar-field.module.css";
 
 const times = (count: number) => Array.from({ length: count }, (_, i) => i);
@@ -17,9 +18,10 @@ function At({
     return <g transform={`translate(${x} ${y}) scale(${scale})`}>{children}</g>;
 }
 
-/** A point of the plot, which leans with the rows. */
-const plot = (x: number, y: number) =>
-    [Math.round(74 + x + 0.425 * y), Math.round(240 - 0.17 * x + y)] as const;
+const rounded = (west: number, north: number) => {
+    const [x, y] = onPlot(west, north);
+    return `${Math.round(x)} ${Math.round(y)}`;
+};
 
 // The same scatter on the server and in every browser.
 function scatter() {
@@ -28,51 +30,52 @@ function scatter() {
         seed = (seed * 16807) % 2147483647;
         return Math.floor((seed / 2147483647) * below);
     };
-    let grass = "";
-    let stones = "";
-    for (let i = 0; i < 490; i++) {
-        const [x, y] = plot(random(742) - 67, random(424) - 45);
-        if (i % 4) stones += `M${x} ${y}l${random(6) + 1} -1`;
-        else grass += `M${x} ${y}l-2 -3m2 3 2 -5`;
-    }
-    const stars = times(71).map(() => ({
-        cx: random(999),
-        cy: random(155),
-        r: random(2) + 0.6,
-        opacity: (random(7) + 3) / 10,
+    const stars = times(68).map(() => ({
+        cx: random(990),
+        cy: random(160),
+        r: random(2) + 0.7,
+        opacity: (random(6) + 3) / 10,
     }));
-    return { grass, stones, stars };
+    const somewhere = () => rounded(random(826) - 413, random(1215) - 1172);
+    const stones = times(325).map(() => `M${somewhere()}h${random(7) + 1}`);
+    const grass = times(110).map(() => `M${somewhere()}l-2 -3m2 3 3 -4`);
+    return { stars, stones: stones.join(""), grass: grass.join("") };
 }
-const { grass, stones, stars } = scatter();
+const { stars, stones, grass } = scatter();
+
+const line = (points: Quad) =>
+    `M${points.map(([x, y]) => `${x.toFixed(1)} ${y.toFixed(1)}`).join("L")}Z`;
+const road = line(plot(448, -1245, 85));
+const soil = line(ground);
 
 function Fence({
-    from: [x, y],
-    by: [dx, dy],
+    from: [west, north],
+    by: [across, along],
     posts,
 }: {
     from: readonly [number, number];
     by: readonly [number, number];
     posts: number;
 }) {
-    const [ax, ay] = plot(x, y);
-    const [bx, by] = plot(x + dx, y + dy);
-    const uprights = times(posts + 1)
-        .map((i) => plot(x + (dx * i) / posts, y + (dy * i) / posts))
-        .map(([px, py]) => `M${px} ${py}v-10`)
-        .join("");
+    const feet = times(posts + 1).map((i) =>
+        onPlot(west + (across * i) / posts, north + (along * i) / posts),
+    );
+    const rail = (up: number) =>
+        `M${feet.map(([x, y]) => `${x.toFixed(1)} ${(y - up).toFixed(1)}`).join("L")}`;
     return (
         <>
             <path
-                stroke="var(--wire)"
-                opacity=".7"
-                strokeWidth="1.4"
-                d={uprights}
-            />
-            <path
                 fill="none"
                 stroke="var(--steel)"
-                strokeWidth=".9"
-                d={`M${ax} ${ay - 9}L${bx} ${by - 9}M${ax} ${ay - 4}L${bx} ${by - 4}`}
+                strokeWidth="1.2"
+                d={rail(5) + rail(10)}
+            />
+            <path
+                stroke="var(--wire)"
+                strokeWidth="1.7"
+                d={feet
+                    .map(([x, y]) => `M${Math.round(x)} ${Math.round(y)}v-13`)
+                    .join("")}
             />
         </>
     );
@@ -81,7 +84,7 @@ function Fence({
 function Tree({ x, y, scale }: { x: number; y: number; scale: number }) {
     return (
         <At x={x} y={y} scale={scale}>
-            <path d="M-4 0L15-2 6 2Z" fill="var(--steel)" opacity=".65" />
+            <path d="M-5 1L0-2 5 1 0 2Z" fill="var(--steel)" opacity=".65" />
             <path stroke="var(--wire)" strokeWidth="2" d="M0 0v-10" />
             <path fill="var(--pine)" d="M0-41Q14-2 0-5Q-14-2 0-41" />
             <path
@@ -94,8 +97,15 @@ function Tree({ x, y, scale }: { x: number; y: number; scale: number }) {
 
 function Crew() {
     return (
-        <g className={styles.daytime} transform="rotate(-9.65)">
-            <path fill="var(--shade)" opacity=".26" d="M-8 4h65l19 9H4Z" />
+        <g className={styles.daytime} transform="rotate(-7.1)">
+            <ellipse
+                fill="var(--shade)"
+                opacity=".23"
+                cx="23"
+                cy="5"
+                rx="30"
+                ry="4"
+            />
             <path
                 stroke="var(--shade)"
                 strokeWidth="4"
@@ -167,8 +177,12 @@ function Tower() {
 function Substation() {
     return (
         <>
-            <path fill="var(--steel)" opacity=".35" d="M0 0l68-12 56 7L32 6Z" />
-            <g transform="matrix(1 -.17 0 1 0 0)" stroke="var(--wire)">
+            <path
+                fill="var(--steel)"
+                opacity=".35"
+                d="M-12-20L75-5 84 16 0 8Z"
+            />
+            <g transform="matrix(1 -.105 0 1 0 0)" stroke="var(--wire)">
                 <path
                     d="M13-30V-61H76v30M12-53h65M23-57v27M67-57v27"
                     strokeWidth="2"
@@ -193,123 +207,93 @@ function Substation() {
     );
 }
 
+const trees = [
+    [177, 233, 0.86],
+    [191, 231, 1.15],
+    [206, 229, 0.67],
+    [582, 175, 0.81],
+    [594, 173, 0.63],
+    [44, 505, 1.07],
+    [59, 501, 0.71],
+    [240, 620, 0.81],
+    [254, 617, 0.62],
+    [393, 590, 1.06],
+    [410, 587, 0.8],
+    [424, 585, 0.63],
+    [906, 345, 0.8],
+    [920, 344, 1.1],
+    [936, 341, 0.73],
+] as const;
+
 /** Everything that stands still: plot, fence, trees, crew, lines and the night's stars. */
 export function Ground() {
     return (
-        <g transform="translate(0 26)">
+        <>
             <g className={styles.nightly} fill="var(--star)">
                 {stars.map((star, index) => (
                     <circle key={index} {...star} />
                 ))}
             </g>
-            <g
-                className={styles.daytime}
-                transform="translate(-24 -65)"
+            <path
+                d={road}
+                fill="var(--road)"
+                stroke="var(--road)"
+                strokeLinejoin="round"
+                strokeWidth="15"
+            />
+            <path
+                d={road}
                 fill="none"
-                strokeWidth="1.45"
-                strokeLinecap="round"
-            >
-                <path
-                    d="M69 82q6-4 12 1 4-8 12-9M102 64q7-2 11 2 3-7 9-7M94 92q6-2 9 1 4-6 9-7"
-                    stroke="var(--steel)"
-                />
-            </g>
-            <Tree x={37} y={194} scale={0.83} />
-            <Tree x={53} y={195} scale={1.15} />
-            <Tree x={67} y={191} scale={0.64} />
-            <Tree x={823} y={180} scale={0.79} />
-            <Tree x={839} y={191} scale={1.1} />
-            <Tree x={854} y={204} scale={0.75} />
-            <g transform="matrix(1 -.17 .425 1 74 240)">
-                <rect
-                    x="-74"
-                    y="-53"
-                    width="758"
-                    height="440"
-                    rx="16"
-                    fill="var(--road)"
-                />
-                <rect
-                    x="-64"
-                    y="-44"
-                    width="737"
-                    height="422"
-                    rx="10"
-                    stroke="var(--track)"
-                    fill="none"
-                    strokeWidth="2"
-                />
-                <rect
-                    x="-54"
-                    y="-33"
-                    width="718"
-                    height="401"
-                    fill="var(--soil)"
-                />
-                <path
-                    d="M-52-18H664M-52 352H664"
-                    stroke="var(--land)"
-                    strokeWidth="30"
-                />
-                <path
-                    fill="none"
-                    stroke="var(--track)"
-                    strokeWidth="3"
-                    opacity=".6"
-                    d={times(7)
-                        .map((i) => `M-53 ${i * 56}h716`)
-                        .join("")}
-                />
-            </g>
+                stroke="var(--steel)"
+                strokeOpacity=".5"
+            />
+            <path d={soil} fill="var(--soil)" />
+            <path
+                stroke="var(--land)"
+                strokeWidth="17"
+                opacity=".65"
+                d="M66 270L811 165M95 612L911 487"
+            />
             <path
                 stroke="var(--stone)"
-                strokeWidth="1.6"
-                opacity=".62"
+                strokeWidth="1.4"
+                opacity=".72"
                 d={stones}
             />
             <path
+                fill="none"
                 stroke="var(--pine)"
                 strokeWidth="1.3"
-                opacity=".54"
+                opacity=".75"
                 d={grass}
             />
-            <Fence from={[-54, -33]} by={[718, 0]} posts={25} />
-            <Fence from={[-54, -33]} by={[0, 401]} posts={13} />
-            <Fence from={[664, -33]} by={[0, 401]} posts={13} />
-            <Fence from={[-54, 368]} by={[274, 0]} posts={10} />
-            <Fence from={[296, 368]} by={[368, 0]} posts={13} />
-            <At x={181} y={165} scale={0.97}>
+            <g opacity=".7">
+                <Fence from={[-426, -1215]} by={[852, 0]} posts={28} />
+                <Fence from={[-426, -1215]} by={[0, 1269]} posts={18} />
+                <Fence from={[426, -1215]} by={[0, 1269]} posts={18} />
+                <Fence from={[-426, 54]} by={[399, 0]} posts={12} />
+                <Fence from={[27, 54]} by={[399, 0]} posts={12} />
+            </g>
+            <At x={313} y={211}>
                 <Crew />
             </At>
-            <Tree x={112} y={529} scale={1.2} />
-            <Tree x={96} y={522} scale={0.83} />
-            <Tree x={127} y={534} scale={0.67} />
-            <Tree x={813} y={563} scale={1.15} />
-            <Tree x={829} y={558} scale={0.79} />
-            <g stroke="var(--wire)" fill="none" strokeWidth="1.25">
+            {trees.map(([x, y, scale]) => (
+                <Tree key={x} x={x} y={y} scale={scale} />
+            ))}
+            <g stroke="var(--wire)" fill="none" strokeWidth="1.35">
                 {times(3).map((i) => (
                     <path
                         key={i}
-                        d={`M${521 + i * 24} ${545 - i * 4}Q712 ${560 + i * 14} 916 ${420 + i * 21}M974 ${420 + i * 21}Q1080 ${393 + i * 19} 1230 ${292 + i * 15}`}
+                        d={`M${747 + i * 17} ${506 + i * 3}Q${914 + i * 10} ${526 + i * 4} 956 ${359 + i * 19}M1010 ${359 + i * 19}Q1090 ${415 + i * 19} 1440 ${204 + i * 22}`}
                     />
                 ))}
             </g>
-            <At x={502} y={615}>
-                <Substation />
-            </At>
-            <At x={945} y={530}>
+            <At x={983} y={460} scale={0.92}>
                 <Tower />
             </At>
-            <g className={styles.nightly} fill="var(--lamp)">
-                {times(5).map((i) => (
-                    <circle
-                        key={i}
-                        cx={166 + i * 175}
-                        cy={610 - i * 30}
-                        r="2.5"
-                    />
-                ))}
-            </g>
-        </g>
+            <At x={742} y={571}>
+                <Substation />
+            </At>
+        </>
     );
 }

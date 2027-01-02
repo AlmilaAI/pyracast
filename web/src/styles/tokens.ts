@@ -59,9 +59,49 @@ export const proofViewerProperties = {
 
 export const socialImageSpacing = { page: "54px 62px", title: 48 };
 
-/** The canvas over the home page's field. */
+/** The rows in the home page's field. */
 export const fieldPaint = {
-    shadow: "#0b223d",
-    frame: "#ffffff",
-    glint: "#ddf5ff",
+    day: {
+        steel: "#36516a",
+        glassFar: "#1067f6",
+        glassNear: "#082d9e",
+        edge: "#193852",
+        frame: "#eaf5ff",
+        grid: "#b9e3ff95",
+        side: "#173554",
+        base: "#6a8293",
+        post: "#283f53",
+        rim: "#edfaff",
+        axle: "#d7e3f0",
+    },
+    night: {
+        steel: "#759bbb",
+        glassFar: "#1d416d",
+        glassNear: "#071e42",
+        edge: "#44638a",
+        frame: "#7295c8",
+        grid: "#6485b5",
+        side: "#577397",
+        base: "#5581a8",
+        post: "#84accc",
+        rim: "#90bbdd",
+        axle: "#a8c9ef",
+    },
+    steelLight: "#c2d6df",
+    cells: "#d3eaff28",
+    glare: [
+        [0, "#b2e6ff00"],
+        [0.38, "#9bd5ff77"],
+        [0.5, "#dff5ff"],
+        [0.62, "#9bd5ff80"],
+        [1, "#b2e6ff00"],
+    ],
+    module: "#102e4e",
+    moduleLight: "#8fadc4",
+    bearing: "#27415e",
+    shadow: "#3866891d",
+    postShadow: "#23496c21",
+    silver: "#becfdb",
+    silverFrame: "#ffffff",
+    leader: "#2e4b60",
 } as const;

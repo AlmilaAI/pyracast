@@ -4,12 +4,11 @@
     user-select: none;
     --sun-top: var(--yellow-284);
     --sun-base: var(--orange-453);
-    --soil: var(--blue-157);
-    --land: var(--blue-104);
+    --soil: var(--blue-104);
+    --land: var(--blue-41);
     --wire: var(--blue-667);
     --steel: var(--blue-431);
     --road: var(--blue-10);
-    --track: var(--blue-124);
     --stone: var(--blue-359);
     --pine: var(--green-557);
     --leaf: var(--green-357);
@@ -18,9 +17,7 @@
     --door: var(--blue-220);
     --shade: var(--blue-782);
     --panel: var(--blue-586);
-    --silver: var(--blue-173);
     --star: var(--blue-27);
-    --leader: var(--blue-782);
 }
 .field:is([data-sky="am"], [data-sky="pm"]) {
     --sun-top: var(--orange-273);
@@ -32,7 +29,6 @@
     --wire: var(--blue-280);
     --steel: var(--blue-527);
     --road: var(--blue-724);
-    --track: var(--blue-639);
     --stone: var(--blue-620);
     --pine: var(--blue-729);
     --leaf: var(--blue-514);
@@ -45,20 +41,35 @@
     height: 100%;
     overflow: visible;
 }
+.field > .sky,
 .field canvas {
     visibility: hidden;
+    will-change: transform;
+}
+.field canvas {
     cursor: ew-resize;
     touch-action: pan-y pinch-zoom;
 }
-.field[data-drawn] canvas {
+.field[data-drawn] > :is(.sky, canvas) {
     visibility: visible;
-}
-.field .pointer {
-    pointer-events: none;
 }
 .field:not([data-sky="night"]) .nightly,
 .field[data-sky="night"] .daytime {
     display: none;
+}
+/* Before its first drawing the field waits at the sunrise from which the day will run. */
+.dawn {
+    --sun-top: var(--orange-273);
+    --sun-base: var(--orange-463);
+    display: none;
+}
+@media (scripting: enabled) and (prefers-reduced-motion: no-preference) {
+    .now {
+        display: none;
+    }
+    .dawn {
+        display: inline;
+    }
 }
 .sunTop {
     stop-color: var(--sun-top);
@@ -66,35 +77,28 @@
 .sunBase {
     stop-color: var(--sun-base);
 }
-.glassTop {
-    stop-color: var(--blue-337);
-}
-.glassMiddle {
-    stop-color: var(--blue-586);
-}
-.glassBase {
-    stop-color: var(--blue-800);
-}
 .note {
     position: absolute;
-    left: 86.6%;
-    top: 43%;
+    top: 31%;
+    left: 86%;
     transform: translateY(-50%);
     font-size: clamp(0.75rem, 1.04vw, 1rem);
     font-weight: 650;
     line-height: 1.16;
     letter-spacing: -0.02em;
     white-space: nowrap;
+    pointer-events: none;
 }
 .note > span {
     display: block;
 }
 @media (max-width: 650px) {
-    .tail {
-        display: none;
+    .disc {
+        transform: scale(0.82);
     }
+    /* A larger text may take the room beside the field, and no more. */
     .note {
-        left: 83.5%;
-        top: 46.5%;
+        left: 84.6%;
+        font-size: min(0.75rem, max(12px, 3.5vw));
     }
 }

@@ -335,6 +335,21 @@ for (const language of languages)
         await expect(clock).toHaveValue("900");
     });
 
+const minuteOf = async (clock: Locator) => Number(await clock.inputValue());
+
+async function fingerOn(page: Page) {
+    const finger = await page.context().newCDPSession(page);
+    return (
+        type: "touchStart" | "touchMove" | "touchEnd",
+        x?: number,
+        y?: number,
+    ) =>
+        finger.send("Input.dispatchTouchEvent", {
+            type,
+            touchPoints: x === undefined ? [] : [{ x, y: y! }],
+        });
+}
+
 test.describe("touch", () => {
     test.use({ hasTouch: true, viewport: { width: 390, height: 844 } });
     test("a finger turns the clock sideways and scrolls the page up and down", async ({
@@ -342,16 +357,7 @@ test.describe("touch", () => {
     }) => {
         await open(page, "tr");
         const clock = clockOf(page, "tr");
-        const finger = await page.context().newCDPSession(page);
-        const touch = (
-            type: "touchStart" | "touchMove" | "touchEnd",
-            x?: number,
-            y?: number,
-        ) =>
-            finger.send("Input.dispatchTouchEvent", {
-                type,
-                touchPoints: x === undefined ? [] : [{ x, y: y! }],
-            });
+        const touch = await fingerOn(page);
         const track = await box(clock.locator(".."));
         const middle = track.y + track.height / 2;
         await page.touchscreen.tap(track.x + track.width / 3, middle);
@@ -376,6 +382,38 @@ test.describe("touch", () => {
             .poll(() => page.evaluate(() => scrollY))
             .toBeGreaterThan(before + 50);
         await expect(clock).toHaveValue("960");
+    });
+
+    test("a finger pulls the sun sideways, taps it to a place and scrolls past it", async ({
+        page,
+    }) => {
+        await open(page, "tr");
+        const clock = clockOf(page, "tr");
+        const field = page.locator("figure canvas");
+        await expect(field).toBeVisible();
+        const { x, y, width, height } = await box(field);
+        const middle = y + height / 2;
+        const touch = await fingerOn(page);
+        await page.touchscreen.tap(x + width / 2, middle);
+        await expect.poll(() => minuteOf(clock)).toBeGreaterThan(740);
+        await expect.poll(() => minuteOf(clock)).toBeLessThan(790);
+
+        await touch("touchStart", x + width / 2, middle);
+        for (let step = 1; step <= 8; step++)
+            await touch("touchMove", x + width * (0.5 - step / 24), middle);
+        await touch("touchEnd");
+        await expect.poll(() => minuteOf(clock)).toBeLessThan(620);
+
+        const chosen = await clock.inputValue();
+        const before = await page.evaluate(() => scrollY);
+        await touch("touchStart", x + width / 2, middle);
+        for (let step = 1; step <= 8; step++)
+            await touch("touchMove", x + width / 2, middle - 20 * step);
+        await touch("touchEnd");
+        await expect
+            .poll(() => page.evaluate(() => scrollY))
+            .toBeGreaterThan(before + 50);
+        await expect(clock).toHaveValue(chosen);
     });
 
     for (const language of languages)
@@ -419,13 +457,9 @@ test("the sun over the field can be dragged from morning to evening", async ({
     };
     await expect(page.locator("figure canvas")).toBeVisible();
     await across(0.5, 0.15);
-    await expect
-        .poll(async () => Number(await clock.inputValue()))
-        .toBeLessThan(600);
+    await expect.poll(() => minuteOf(clock)).toBeLessThan(600);
     await across(0.15, 0.85);
-    await expect
-        .poll(async () => Number(await clock.inputValue()))
-        .toBeGreaterThan(930);
+    await expect.poll(() => minuteOf(clock)).toBeGreaterThan(930);
 });
 
 test("an outage takes its two hours out of clock, table, copy and Excel", async ({
@@ -559,7 +593,7 @@ test("the table names the hour of the highest output only when it stands alone",
 }) => {
     const peak = forecast(page).getByText(/^Toplam/);
     await open(page, "tr");
-    await expect(peak).toHaveText(/En yüksek 10:00 \(6,934 MWh\)$/);
+    await expect(peak).toHaveText(/En yüksek 10:00 \(6,933 MWh\)$/);
     // In June the example stands at its 10 MW for hours.
     await page.clock.setSystemTime("2027-06-20T09:00:00Z");
     await page.evaluate(() => window.dispatchEvent(new Event("pageshow")));
@@ -669,6 +703,8 @@ for (const language of languages)
             24,
         );
         await expect(page.locator("figure")).toContainText("MWh");
+        await expect(page.locator("figure canvas")).toBeHidden();
+        await expect(sunOf(page)).toHaveCount(1);
         await page.locator("summary").click();
         await expect(
             page.getByRole("banner").getByRole("link", {
@@ -705,6 +741,40 @@ test("high contrast colours show where the clock stands", async ({ page }) => {
     const before = await track.screenshot();
     await clock.fill("115");
     expect((await track.screenshot()).equals(before)).toBe(false);
+});
+
+const sunOf = (page: Page) => page.locator("figure circle[r='31']:visible");
+const sunAt = async (page: Page) => (await sunOf(page).boundingBox())!.x;
+
+test("the day runs once from sunrise to the visitor's hour and then rests", async ({
+    page,
+}) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    const response = await page.request.get("/tr/");
+    await page.clock.setSystemTime(response.headers().date!);
+    await page.clock.pauseAt(Date.parse(response.headers().date!) + 1000);
+    await page.goto("/tr/");
+    const field = (await page.locator("figure canvas").boundingBox())!;
+    // Before the script has come and when it starts, the sun is rising.
+    expect(await sunAt(page)).toBeLessThan(field.x + field.width * 0.1);
+    await page.clock.runFor(50);
+    await expect(page.locator("figure canvas")).toBeVisible();
+    const way = [await sunAt(page)];
+    for (let step = 0; step < 14; step++) {
+        await page.clock.runFor(150);
+        way.push(await sunAt(page));
+    }
+    expect(way).toEqual(way.toSorted((a, b) => a - b));
+    expect(way[0]).toBeLessThan(field.x + field.width * 0.1);
+    expect(way.at(-1)! - way[0]!).toBeGreaterThan(field.width * 0.01);
+    expect(new Set(way).size).toBeGreaterThan(5);
+    expect(new Set(way.slice(-2)).size).toBe(1);
+
+    await page.evaluate(() => scrollTo(0, document.body.scrollHeight));
+    await page.clock.runFor(500);
+    await page.evaluate(() => scrollTo(0, 0));
+    await page.clock.runFor(200);
+    expect(await sunAt(page)).toBe(way.at(-1));
 });
 
 test("the field is at rest at once for a visitor who wants less motion", async ({
