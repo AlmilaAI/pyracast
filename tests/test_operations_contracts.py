@@ -2594,6 +2594,13 @@ def test_gunicorn_keeps_idle_connections_longer_than_the_gateway_reuses_them() -
     )
 
     assert gunicorn["keepalive"] > gateway_idle
+    assert gateway_idle <= 5
+
+
+def test_gateway_keeps_missing_service_names_local_without_cutting_acme_dns_timeouts() -> None:
+    gateway = compose_services()["gateway"]
+    assert gateway["dns_search"] == ["."]
+    assert gateway["dns_opt"] == ["ndots:1"]
 
 
 def per_second(limit: dict[str, Any]) -> float:

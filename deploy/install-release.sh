@@ -155,7 +155,9 @@ stop_application() {
   "${compose[@]}" stop -t 660 dispatcher || stopped=0
   "${compose[@]}" stop -t 660 worker background links notifications || stopped=0
   "${compose[@]}" up -d --no-deps --wait --wait-timeout 180 maintenance gateway || noticed=0
-  "${compose[@]}" stop -t 30 web || stopped=0
+  if [[ ! -f $notice_dir/notice.yml ]]; then
+    "${compose[@]}" stop -t 30 web || stopped=0
+  fi
   "${compose[@]}" stop -t 100 api || stopped=0
 }
 
@@ -208,14 +210,14 @@ cleanup() {
           stop_application
         fi
         if (( stopped == 1 )); then
-          echo 'Release failed during maintenance. Every stop command succeeded; the application is stopped.' >&2
+          echo 'Release failed during maintenance. All database writers stopped. Stop any remaining web container before using the recovery helper.' >&2
         else
           echo "Release failed during maintenance. A stop command failed; the application may still run. Check with: ${compose[*]} ps" >&2
         fi
         if (( noticed == 0 )); then
           echo "The maintenance notice did not start. Check with: ${compose[*]} ps gateway maintenance" >&2
         elif (( stopped == 1 )); then
-          echo 'The gateway shows the maintenance notice.' >&2
+          echo 'The gateway shows the maintenance notice for the application.' >&2
         else
           echo 'The maintenance notice runs; the gateway shows it once api and web stop.' >&2
         fi
@@ -371,8 +373,8 @@ release_in_full() {
   # Reopen as soon as the HTTP services are healthy, while the workers start.
   if [[ -n $previous ]]; then
     "${compose[@]}" up -d --no-deps --wait --wait-timeout 180 api web
-    rm -f "$notice_dir/notice.yml"
   fi
+  rm -f "$notice_dir/notice.yml"
   # Until this release is current, the host recovers with the previous one, which may not know
   # `background` or `links` and would leave them running.
   "${compose[@]}" up -d --wait --wait-timeout 180 --scale background=0 --scale links=0
@@ -382,6 +384,11 @@ release_in_full() {
   "${compose[@]}" up -d --no-deps --wait --wait-timeout 180 background links
 }
 trap cleanup EXIT
+
+install -d -o root -g root -m 0755 /var/lib/pyracast/content "$notice_dir"
+# Docker needs the file mount point inside the read-only directory watched by Traefik.
+touch "$notice_dir/routes.yml"
+if (( blocked_before == 0 )); then rm -f "$notice_dir/notice.yml"; fi
 
 already_live="Release $revision with these images is already live; its units, service and readiness are checked."
 if [[ $previous == "$release" ]]; then
@@ -414,10 +421,6 @@ if [[ $previous == "$release" ]]; then
 fi
 secrets="/run/pyracast/releases/${release##*/}"
 mkdir -p "$release"
-install -d -o root -g root -m 0755 /var/lib/pyracast/content "$notice_dir"
-# Docker needs the file mount point inside the read-only directory watched by Traefik.
-touch "$notice_dir/routes.yml"
-if (( blocked_before == 0 )); then rm -f "$notice_dir/notice.yml"; fi
 install -d -o 65532 -g 65532 -m 0755 /var/lib/pyracast/market-rules
 cp -a "$bundle/deploy" "$release/"
 chown -R root:root "$release"

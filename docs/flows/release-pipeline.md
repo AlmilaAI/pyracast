@@ -33,7 +33,7 @@ recovery lives in [DEPLOYMENT.md](../DEPLOYMENT.md#operations-and-recovery).
 4. Normal upgrades run preflight before maintenance. A failure before `migrate` (or before a
    light release becomes `current`) restarts the previous release only when no prior blocked
    marker or recovery record prevents it; a failure after `migrate` and before promotion
-   leaves the site stopped for an operator
+   stops all writers and keeps public pages open while the maintenance route is active
    ([DEPLOYMENT.md](../DEPLOYMENT.md#a-release-that-fails-during-maintenance)); a failure
    after `current` is promoted leaves the new release serving under the marker while
    `deploy/release_recovery.py` finishes promotion (operator-opened maintenance is never

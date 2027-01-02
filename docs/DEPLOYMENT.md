@@ -1,6 +1,6 @@
 # Production deployment
 
-One Compute Engine VM runs all services under Docker Compose behind Cloudflare; PostgreSQL, RabbitMQ and gateway certificates live on a persistent data disk. Hourly and pre-release dumps upload to a private bucket (7-day generations; first UTC daily dump kept 30 days under `daily/`); the data disk snapshots daily for 3 days. No point-in-time recovery or failover. Releases close the site during migrations, otherwise for seconds.
+One Compute Engine VM runs all services under Docker Compose behind Cloudflare; PostgreSQL, RabbitMQ and gateway certificates live on a persistent data disk. Hourly and pre-release dumps upload to a private bucket (7-day generations; first UTC daily dump kept 30 days under `daily/`); the data disk snapshots daily for 3 days. No point-in-time recovery or failover. Public pages stay open during migrations. The app shows a maintenance notice. Gateway restarts can briefly interrupt both.
 
 **Where**: `deploy/` (Compose, units, host scripts), `infra/terraform/` (GCP VM, bucket, alerts). Jump to: [First setup](#first-setup) · [Operations](#operations-and-recovery) · [Key rotation](#key-rotation) · [Alerts](#alert-events) · [Restore](#restore-a-backup) · [Failed maintenance](#a-release-that-fails-during-maintenance).
 
