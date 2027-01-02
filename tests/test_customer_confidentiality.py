@@ -84,6 +84,8 @@ CUSTOMER_FIELDS = {
     "expires",
     "firm",
     "installer_site",
+    "installer_delivery",
+    "list_expired",
     "installer_until",
     "location",
     "url",

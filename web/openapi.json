@@ -15789,9 +15789,16 @@
                 "required": ["expires", "firm", "phase", "revision"]
             },
             "InstallerOutputPhaseEnum": {
-                "enum": ["guide", "repair", "checking", "silent", "done"],
+                "enum": [
+                    "guide",
+                    "repair",
+                    "checking",
+                    "silent",
+                    "inspected",
+                    "done"
+                ],
                 "type": "string",
-                "description": "* `guide` - guide\n* `repair` - repair\n* `checking` - checking\n* `silent` - silent\n* `done` - done"
+                "description": "* `guide` - guide\n* `repair` - repair\n* `checking` - checking\n* `silent` - silent\n* `inspected` - inspected\n* `done` - done"
             },
             "InvitationAcceptanceOutput": {
                 "type": "object",
@@ -16129,6 +16136,12 @@
             "LinkAccountOutput": {
                 "type": "object",
                 "properties": {
+                    "list_expired": {
+                        "type": "boolean"
+                    },
+                    "installer_delivery": {
+                        "type": "string"
+                    },
                     "installer_until": {
                         "type": "string",
                         "format": "date-time"
@@ -16251,7 +16264,6 @@
                 "enum": [
                     "start",
                     "guide",
-                    "locate",
                     "check",
                     "choose",
                     "extend",
@@ -16262,7 +16274,7 @@
                     "cancel"
                 ],
                 "type": "string",
-                "description": "* `start` - start\n* `guide` - guide\n* `locate` - locate\n* `check` - check\n* `choose` - choose\n* `extend` - extend\n* `retry` - retry\n* `replace` - replace\n* `remove` - remove\n* `unlink` - unlink\n* `cancel` - cancel"
+                "description": "* `start` - start\n* `guide` - guide\n* `check` - check\n* `choose` - choose\n* `extend` - extend\n* `retry` - retry\n* `replace` - replace\n* `remove` - remove\n* `unlink` - unlink\n* `cancel` - cancel"
             },
             "LinkChanged": {
                 "type": "object",

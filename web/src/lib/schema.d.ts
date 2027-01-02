@@ -3325,11 +3325,12 @@ export interface components {
          *     * `repair` - repair
          *     * `checking` - checking
          *     * `silent` - silent
+         *     * `inspected` - inspected
          *     * `done` - done
          * @enum {string}
          */
         InstallerOutputPhaseEnum:
-            "guide" | "repair" | "checking" | "silent" | "done";
+            "guide" | "repair" | "checking" | "silent" | "inspected" | "done";
         InvitationAcceptanceOutput: {
             tenant_id: number;
             role: components["schemas"]["WorkspaceRoleEnum"];
@@ -3482,6 +3483,8 @@ export interface components {
          */
         LimitKindEnum: "export_limit" | "inverter_capacity";
         LinkAccountOutput: {
+            list_expired?: boolean;
+            installer_delivery?: string;
             /** Format: date-time */
             installer_until?: string;
             installer_site?: number | null;
@@ -3526,7 +3529,6 @@ export interface components {
         /**
          * @description * `start` - start
          *     * `guide` - guide
-         *     * `locate` - locate
          *     * `check` - check
          *     * `choose` - choose
          *     * `extend` - extend
@@ -3540,7 +3542,6 @@ export interface components {
         LinkActionActionEnum:
             | "start"
             | "guide"
-            | "locate"
             | "check"
             | "choose"
             | "extend"

@@ -53,19 +53,6 @@ def stations(account: SourceAccount, now: datetime) -> dict[str, Row]:
     return cast(dict[str, Row], json.loads(data))
 
 
-# Maker identifiers exclude @. The marker lives only inside an unfinished encrypted list.
-_LOCATION = "@location"
-
-
-def request_location(account: SourceAccount, code: str, now: datetime) -> None:
-    clear_stations(account)
-    account.discovery = secret_cipher(b"link-sites").encrypt(
-        json.dumps({_LOCATION: {"code": code}}).encode()
-    )
-    account.discard_at = now + timedelta(days=1)
-    account.phase = "checking"
-
-
 @sensitive_variables()
 def append_page(
     account: SourceAccount, page: int, answer: tuple[list[Site], int], now: datetime
@@ -80,16 +67,21 @@ def append_page(
     for site in rows:
         if site.code in found or "\x00" in site.name:
             raise RefusalError("schema")
-        found[site.code] = {"name": site.name[:256] or site.code, "capacity_kwp": site.capacity_kwp}
-        if site.code == found.get(_LOCATION, {}).get("code"):
-            found[site.code]["location"] = {"latitude": site.latitude, "longitude": site.longitude}
-    if page >= count:
-        found.pop(_LOCATION, None)
+        found[site.code] = {
+            "name": site.name[:256] or site.code,
+            "capacity_kwp": site.capacity_kwp,
+            "location": {"latitude": site.latitude, "longitude": site.longitude},
+        }
+    account.renewing = False
+    if not found:
+        clear_stations(account)
+        account.phase = "choose"
+        account.failure = "no_plants"
+        return
     account.discovery = secret_cipher(b"link-sites").encrypt(json.dumps(found).encode())
     account.discard_at = account.discard_at or now + timedelta(days=1)
     account.page += 1
     account.failure = ""
-    account.renewing = False
     if page >= count:
         account.phase = "choose"
         account.revision += 1

@@ -22,6 +22,8 @@ class Migration(migrations.Migration):
                 ("expires_at", models.DateTimeField(db_index=True)),
                 ("submitted_at", models.DateTimeField(null=True)),
                 ("site_id", models.BigIntegerField(null=True)),
+                ("inspection_since", models.DateTimeField(null=True)),
+                ("notified_at", models.DateTimeField(null=True)),
             ],
         ),
     )

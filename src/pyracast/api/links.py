@@ -52,6 +52,8 @@ class StationOutput(serializers.Serializer[Row]):
 
 
 class LinkAccountOutput(serializers.Serializer[Row]):
+    list_expired = serializers.BooleanField(required=False)
+    installer_delivery = serializers.CharField(required=False)
     installer_until = serializers.DateTimeField(required=False)
     installer_site = serializers.IntegerField(required=False, allow_null=True)
     id = serializers.IntegerField()
@@ -96,7 +98,6 @@ class LinkAction(LinkQuery):
         choices=[
             "start",
             "guide",
-            "locate",
             "check",
             "choose",
             "extend",
@@ -192,7 +193,9 @@ class InstallerOutput(serializers.Serializer[Row]):
     firm = serializers.CharField()
     expires = serializers.DateTimeField()
     revision = serializers.IntegerField()
-    phase = serializers.ChoiceField(choices=["guide", "repair", "checking", "silent", "done"])
+    phase = serializers.ChoiceField(
+        choices=["guide", "repair", "checking", "silent", "inspected", "done"]
+    )
     site = serializers.CharField(required=False)
     username = serializers.CharField(required=False)
     code = serializers.CharField(required=False)

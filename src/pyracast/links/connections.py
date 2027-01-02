@@ -10,12 +10,12 @@ from django.utils import timezone
 from django.views.decorators.debug import sensitive_variables
 
 from pyracast.accounts.authorization import Member, authorize_change, own_membership
-from pyracast.accounts.models import Membership, WorkspaceRole
+from pyracast.accounts.models import Membership, OutboundMail, OutboundMailKind, WorkspaceRole
 from pyracast.encryption import secret_cipher
 from pyracast.errors import DomainError, ErrorCode
 from pyracast.links.accounts import resume_login, revoke_grants
 from pyracast.links.contract import Row
-from pyracast.links.discovery import clear_stations, request_location, stations
+from pyracast.links.discovery import clear_stations, stations
 from pyracast.links.makers.fusionsolar import EU_HOSTS, HOSTS
 from pyracast.links.models import InstallerLink, SourceAccount, SourceGrant, State
 from pyracast.links.overview import summaries
@@ -95,6 +95,19 @@ def credentials(account: SourceAccount) -> Row:
     return row
 
 
+def _delivery(link: InstallerLink) -> str:
+    return (
+        OutboundMail.objects.filter(
+            kind=OutboundMailKind.ACCOUNT_CONNECTED, context__subject_id=str(link.pk)
+        )
+        .exclude(context__told="ready")
+        .order_by("-pk")
+        .values_list("status", flat=True)
+        .first()
+        or ""
+    )
+
+
 @sensitive_variables()
 def dashboard(tenant: int, pk: int | None) -> Row:
     now = timezone.now()
@@ -108,8 +121,14 @@ def dashboard(tenant: int, pk: int | None) -> Row:
         .defer("account__secret", "account__candidate", "account__session", "account__discovery")
     )
     states = summaries(grants, now)
-    silent = {
-        (g.account_id, g.plant.region_id) for g in grants if states[g.pk]["state"] == "silent"
+    issues = {
+        (
+            g.account_id,
+            g.plant.region_id,
+            g.missed_since if states[g.pk]["state"] == "silent" else None,
+        )
+        for g in grants
+        if states[g.pk]["state"] in {"silent", "denied"}
     }
     denied = {g.account_id for g in grants if g.denied_at and g.refusal == "owner_disabled"}
     by_account: dict[int, list[Row]] = defaultdict(list)
@@ -138,6 +157,9 @@ def dashboard(tenant: int, pk: int | None) -> Row:
     }
     rows = []
     for account in accounts:
+        if pk and account.workspace_id == tenant and code_expired(account, now):
+            account = expire_code(account.pk, now)
+
         owned = account.workspace_id == tenant
         row: Row = {
             "id": account.pk,
@@ -156,10 +178,12 @@ def dashboard(tenant: int, pk: int | None) -> Row:
             owned
             and link
             and link.revision == account.revision
-            and (not link.site_id or (account.pk, link.site_id) in silent)
+            and (not link.site_id or (account.pk, link.site_id, link.inspection_since) in issues)
         ):
             row["installer_site"] = link.site_id
-            if not link.site_id or not link.submitted_at:
+            if not link.inspection_since or not link.submitted_at:
+                if pk:
+                    row["installer_delivery"] = _delivery(link)
                 row["installer_until"] = link.expires_at
         if owned:
             row.update(username=account.username, host=account.host)
@@ -179,6 +203,9 @@ def dashboard(tenant: int, pk: int | None) -> Row:
                 row["next_attempt"] = datetime.fromtimestamp(until, UTC)
         if pk and owned:
             if account.phase == "choose":
+                row["list_expired"] = account.failure != "no_plants" and (
+                    not account.discard_at or account.discard_at <= now
+                )
                 found = stations(account, now)
                 row["stations"] = [
                     {"code": code, **site, "proposal": _proposal(site, plants)}
@@ -199,6 +226,40 @@ def dashboard(tenant: int, pk: int | None) -> Row:
 def _secret() -> bytes:
     value = "".join(secrets.choice(ascii_letters + digits) for _ in range(20))
     return secret_cipher(b"link-secret").encrypt(("Aa7" + value).encode())
+
+
+def code_expired(row: SourceAccount, now: datetime) -> bool:
+    deadline = row.pace.get("login", {}).get("installer_until")
+    return deadline is not None and deadline <= now.timestamp()
+
+
+def rotate_pending_code(row: SourceAccount) -> None:
+    row.pace.get("login", {}).pop("installer_until", None)
+    if row.accepted_at and not row.candidate:
+        return
+    row.failure = row.refusal = ""
+    row.next_attempt = row.due_at = None
+    if row.accepted_at:
+        row.candidate = _secret()
+        row.failure = row.refusal = "login_refused"
+        row.phase = "active"
+    else:
+        row.secret = _secret()
+        row.phase = "guide"
+        row.step = 2
+        row.lost_at = None
+    if row.status != State.RUNNING:
+        row.status = State.BLOCKED if row.accepted_at else State.READY
+
+
+@transaction.atomic
+def expire_code(pk: int, now: datetime) -> SourceAccount:
+    account = SourceAccount.objects.select_for_update().get(pk=pk)
+    if code_expired(account, now):
+        rotate_pending_code(account)
+        account.revision += 1
+        account.save()
+    return account
 
 
 def _start(tenant: int) -> SourceAccount:
@@ -270,8 +331,10 @@ def _remove(account: SourceAccount, member: Membership) -> None:
         account.delete()
 
 
-def _recheck(account: SourceAccount, tenant: int) -> None:
+def _recheck(account: SourceAccount, tenant: int, site: int | None) -> None:
     denied = _granted(tenant).filter(account=account, refusal="owner_disabled")
+    if site:
+        denied = denied.filter(plant__region_id=site)
     if denied.exists() and not account.lost_at and account.status != State.BLOCKED:
         for grant in denied:
             if grant.progress.get("denied_endpoint") == "inventory":
@@ -294,7 +357,6 @@ def _options(
 ) -> None:
     if row.status == State.RUNNING and action not in {
         "check",
-        "locate",
         "choose",
         "extend",
         "cancel",
@@ -322,6 +384,7 @@ def _schedule(
     previous: str,
     choices: dict[str, int] | None,
     now: datetime,
+    repair_site: int | None,
 ) -> None:
     if (
         action == "check"
@@ -339,7 +402,7 @@ def _schedule(
             row.failure = ""
             row.refusal = ""
         else:
-            _recheck(row, member.tenant_id)
+            _recheck(row, member.tenant_id, repair_site)
     elif action == "choose" and row.phase == "choose":
         _choose(row, member, choices or {}, now)
     else:
@@ -356,6 +419,7 @@ def change(
     revision: int | None = None,
     choices: dict[str, int] | None = None,
     station: str | None = None,
+    repair_site: int | None = None,
     step: int | None = None,
     deadline: date | None = None,
     host: str | None = None,
@@ -374,6 +438,8 @@ def change(
         _remove(row, member)
         return pk
     now = timezone.now()
+    if code_expired(row, now):
+        raise DomainError(ErrorCode.INVALID_REQUEST)
     previous = row.host
     _options(row, tenant, action, deadline, host, now)
     row.revision += 1
@@ -402,16 +468,7 @@ def change(
         if not row.candidate:
             row.candidate = _secret()
     else:
-        if (
-            action == "locate"
-            and row.phase == "choose"
-            and station
-            and station in stations(row, now)
-            and row.status != State.BLOCKED
-        ):
-            request_location(row, station, now)
-        else:
-            _schedule(row, member, action, previous, choices, now)
+        _schedule(row, member, action, previous, choices, now, repair_site)
         if row.status != State.RUNNING:
             row.due_at = now
             row.dispatched_at = None
