@@ -1,6 +1,7 @@
+from collections.abc import Sequence
 from datetime import datetime
 
-from django.db.models import Exists, OuterRef, Q, QuerySet
+from django.db.models import Case, Exists, F, OuterRef, Q, QuerySet, Subquery, When
 
 from pyracast.background.lease import holding
 from pyracast.plants.layout import LAYOUT_REFUSALS
@@ -12,7 +13,7 @@ from pyracast.plants.morning_work import (
     morning_phase,
 )
 from pyracast.plants.present_version import at_the_morning
-from pyracast.regions.review import began_at
+from pyracast.regions.review import began_at, beginning, update_start
 from pyracast.update_clock import morning_of
 
 from .gate import morning_day_over
@@ -26,27 +27,73 @@ def issuable() -> Q:
     return issuable_plant("plant__")
 
 
-def morning_to_open(facts: PlantMethodFacts, now: datetime) -> datetime | None:
-    """The morning whose job the dispatcher opens for these facts at `now`, if any; reads only."""
+def _open_slot(
+    facts: PlantMethodFacts,
+    now: datetime,
+    *,
+    start: datetime | None,
+    enrolled: datetime | None,
+) -> datetime | None:
     slot = morning_of(now)
     region = facts.plant.region
-    start = began_at(region, now)
-    enrolled = facts.recorded_at
-    if facts.effective_from:
-        enrolled = (
-            site_epoch_facts_queryset()
-            .filter(plant_id=facts.plant_id)
-            .order_by("revision")
-            .values_list("recorded_at", flat=True)[0]
-        )
     if (
         start is None
+        or enrolled is None
         or (facts.latitude, facts.longitude) != (region.latitude, region.longitude)
         or slot < max(enrolled, start)
         or morning_day_over(slot, region.timezone, now)
     ):
         return None
     return slot
+
+
+def morning_to_open(facts: PlantMethodFacts, now: datetime) -> datetime | None:
+    """The morning whose job the dispatcher opens for these facts at `now`, if any; reads only."""
+    start = began_at(facts.plant.region, now)
+    enrolled: datetime | None = facts.recorded_at
+    if facts.effective_from:
+        enrolled = (
+            site_epoch_facts_queryset()
+            .filter(plant_id=facts.plant_id)
+            .order_by("revision")
+            .values_list("recorded_at", flat=True)
+            .first()
+        )
+    return _open_slot(facts, now, start=start, enrolled=enrolled)
+
+
+def mornings_to_open(facts_rows: Sequence[PlantMethodFacts], now: datetime) -> dict[int, datetime]:
+    """Batched equivalent of `morning_to_open`, keyed by plant id."""
+    candidates = [facts for facts in facts_rows if update_start(facts.plant.region) is not None]
+    if not candidates:
+        return {}
+    first_epoch = (
+        site_epoch_facts_queryset()
+        .filter(plant_id=OuterRef("plant_id"))
+        .order_by("revision")
+        .values("recorded_at")[:1]
+    )
+    resolved: dict[int, tuple[datetime | None, datetime | None]] = {
+        pk: (start, enrolled)
+        for pk, start, enrolled in PlantMethodFacts.objects.filter(
+            pk__in=[facts.pk for facts in candidates]
+        ).values_list(
+            "pk",
+            beginning("plant__region__", now),
+            Case(
+                When(effective_from__isnull=False, then=Subquery(first_epoch)),
+                default=F("recorded_at"),
+            ),
+        )
+    }
+    opened: dict[int, datetime] = {}
+    for facts in candidates:
+        if (row := resolved.get(facts.pk)) is None:
+            continue
+        start, enrolled = row
+        if (slot := _open_slot(facts, now, start=start, enrolled=enrolled)) is not None:
+            opened[facts.plant_id] = slot
+    return opened
 
 
 def plant_morning_to_open(plant_id: int, now: datetime) -> datetime | None:
