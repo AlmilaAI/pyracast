@@ -316,6 +316,8 @@ def test_dispatch_retention_and_purge(
     trash_region(Member(grant.granted_by.user), region.tenant_id, region.pk)
     assert purge_expired(NOON + timedelta(days=40))["plants"] == 1
     assert SourceGrant.objects.get().external_id == "NE=2"
+    assert SourceAccount.objects.get().session
+    assert LinkedHour.objects.filter(grant__external_id="NE=2").exists()
     assert Device.objects.count() == 4
 
 
@@ -800,9 +802,7 @@ def test_last_purge_erases_the_shared_login(
         region = grant.plant.region
         trash_region(Member(grant.granted_by.user), region.tenant_id, region.pk)
     assert purge_expired(NOON + timedelta(days=40))["plants"] == 2
-    account.refresh_from_db()
-    assert not account.secret
-    assert not account.session
+    assert not SourceAccount.objects.filter(pk=account.pk).exists()
 
 
 def test_failed_rotation_and_missing_tables_fail_closed(

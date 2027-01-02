@@ -77,6 +77,10 @@ def start(client: Client, system: System) -> dict[str, Any]:
 
 
 def test_invisible(firm: System) -> None:
+    from tests.support.budgets import query_budget
+
+    with query_budget(0):
+        assert dispatch(MagicMock(), NOW) == 0
     client = admin(firm.member)
     for role in (client, Client()):
         assert role.get(url(firm)).status_code == 404
@@ -191,6 +195,10 @@ def test_concurrent_start_and_expiry(firm: System, monkeypatch: pytest.MonkeyPat
 
 @override_settings(PYRACAST_PLANT_LINKS=True)
 def test_shared_removal(firm: System) -> None:
+    from pyracast.accounts.authorization import Platform
+    from pyracast.regions.models import RETENTION
+    from pyracast.workspace_deletion import delete_workspace, purge_bin
+
     other = make_system(approved=True, label="other")
     foreign = plants(other)
     shared = connect(
@@ -209,6 +217,12 @@ def test_shared_removal(firm: System) -> None:
     assert send(client, firm, "remove", row).status_code == 200
     assert SourceGrant.objects.get(revoked_at=None).plant == foreign
     assert SourceAccount.objects.get().secret
+    assert delete_workspace(Platform(firm.admin), firm.tenant.pk)
+    for _ in range(2):
+        purge_bin(NOW + RETENTION)
+    assert SourceGrant.objects.get().plant == foreign
+    collect(shared.pk, transport=httpx.MockTransport(Simulator()))
+    assert SourceAccount.objects.get().session
 
 
 @override_settings(PYRACAST_PLANT_LINKS=True)
@@ -866,3 +880,95 @@ def test_restart_after_two_interrupted_renewals(
     assert not repaired["failure"]
     assert repaired["phase"] == "active"
     assert SourceGrant.objects.get(revoked_at=None).pk == original
+
+
+def test_workspace_purge_erases_setup_login_candidate_and_history(
+    firm: System, linked: tuple[Client, Simulator, int], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from pyracast.accounts.authorization import Platform
+    from pyracast.accounts.models import Tenant
+    from pyracast.links.models import DeviceDay, LinkedHour, SourceReply
+    from pyracast.regions.models import RETENTION
+    from pyracast.workspace_deletion import delete_workspace, purge_bin
+
+    client, sim, pk = linked
+    collect(pk, transport=httpx.MockTransport(sim))
+    assert LinkedHour.objects.exists()
+    assert DeviceDay.objects.exists()
+    assert SourceReply.objects.exists()
+    assert SourceAccount.objects.get(pk=pk).session
+    draft = start(client, firm)
+    send(client, firm, "check", draft)
+    collect(draft["id"], transport=httpx.MockTransport(sim))
+    assert SourceAccount.objects.get(pk=draft["id"]).discovery
+    sim.refuse = {"login": 20400}
+    later = NOW + timedelta(hours=1)
+    monkeypatch.setattr(timezone, "now", lambda: later)
+    collect(pk, transport=httpx.MockTransport(sim))
+    assert send(client, firm, "replace", details(client, firm, pk)).status_code == 200
+    assert SourceAccount.objects.get(pk=pk).candidate
+    assert delete_workspace(Platform(firm.admin), firm.tenant.pk)
+    calls = sim.calls.copy()
+    collect(pk, transport=httpx.MockTransport(sim))
+    assert sim.calls == calls
+    later += RETENTION
+    for _ in range(2):
+        purge_bin(later)
+    assert not Tenant.objects.filter(pk=firm.tenant.pk).exists()
+    assert not SourceGrant.objects.exists()
+    assert not LinkedHour.objects.exists()
+    assert not DeviceDay.objects.exists()
+    assert not SourceReply.objects.exists()
+    assert not SourceAccount.objects.exists()
+
+
+@pytest.mark.parametrize("problem", ["duplicate", "page_count", "expired"])
+@override_settings(PYRACAST_PLANT_LINKS=True)
+def test_partial_station_lists_cannot_be_chosen(firm: System, problem: str) -> None:
+    import json
+
+    client = admin(firm.member)
+    row = start(client, firm)
+    send(client, firm, "check", row)
+    sim = Simulator(setup=True)
+
+    def reply(request: httpx.Request) -> httpx.Response:
+        response = sim(request)
+        if request.url.path.endswith("/stations") and json.loads(request.content)["pageNo"] == 2:
+            if problem == "expired":
+                from pyracast.links.discovery import expire_stations
+
+                expire_stations(NOW + timedelta(days=1))
+                sim.sites = ("NE=4",)
+                return response
+            body = response.json()
+            if problem == "duplicate":
+                body["data"]["list"][0]["plantCode"] = "NE=1"
+            else:
+                body["data"]["pageCount"] = 1
+            return httpx.Response(200, json=body)
+        return response
+
+    collect(row["id"], transport=httpx.MockTransport(reply))
+    current = details(client, firm, row["id"])
+    if problem == "expired":
+        assert [s["code"] for s in current["stations"]] == ["NE=4"]
+    else:
+        assert current["failure"] == "schema"
+        assert current["stations"] == []
+
+
+@override_settings(PYRACAST_PLANT_LINKS=True)
+def test_cancelling_a_draft_during_sign_in_leaves_no_login(firm: System) -> None:
+    client = admin(firm.member)
+    row = start(client, firm)
+    send(client, firm, "check", row)
+    sim = Simulator(setup=True)
+
+    def cancel(request: httpx.Request) -> httpx.Response:
+        answer = sim(request)
+        assert send(client, firm, "remove", details(client, firm, row["id"])).status_code == 200
+        return answer
+
+    collect(row["id"], transport=httpx.MockTransport(cancel))
+    assert not SourceAccount.objects.exists()

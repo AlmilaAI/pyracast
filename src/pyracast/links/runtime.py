@@ -44,9 +44,9 @@ def _due(now: datetime) -> Q:
 
 
 def dispatch(actor: Actor[[int], None], now: datetime) -> int:
-    expire_stations(now)
     if not settings.PYRACAST_PLANT_LINKS:
         return 0
+    expire_stations(now)
     due = SourceAccount.objects.filter(
         _due(now), Q(dispatched_at=None) | Q(dispatched_at__lte=now - DISPATCH_RESERVATION)
     )
@@ -452,14 +452,14 @@ def collect(pk: int, *, transport: httpx.BaseTransport | None = None) -> None:
         return
     # A lost grant, lease or request window ends this turn. Only the owner can release it.
     with (
-        suppress(FencedError),
+        suppress(FencedError, SourceAccount.DoesNotExist),
         httpx.Client(timeout=TIMEOUT, transport=transport, trust_env=False) as client,
     ):
         while _turn(pk, token, client, deadline):
             continue
     with transaction.atomic():
-        account = SourceAccount.objects.select_for_update().get(pk=pk)
-        if lease.owns(account, token, State.RUNNING, timezone.now()):
+        account = SourceAccount.objects.select_for_update().filter(pk=pk).first()
+        if account and lease.owns(account, token, State.RUNNING, timezone.now()):
             lease.release(account)
             account.status = State.READY
             account.due_at = max(

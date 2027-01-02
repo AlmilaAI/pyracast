@@ -62,6 +62,7 @@ from pyracast.links.models import (
     Device,
     DeviceDay,
     LinkedHour,
+    SourceAccount,
     SourceGrant,
     SourceInvite,
     SourceReply,
@@ -586,13 +587,24 @@ def _delete_plant_records(plant: Plant, budget: _Budget) -> None:
     _delete(EpiasCollectionJob.objects.filter(connection__plant=plant), budget)
 
 
+def _purge_grants(plant: Plant, budget: _Budget) -> None:
+    grants = SourceGrant.objects.filter(plant=plant)
+    # Keep each grant batch and its orphaned logins together even across budget cuts.
+    while batch := list(grants.values_list("pk", "account_id")[:PURGE_CHUNK_SIZE]):
+        budget.spend()
+        accounts = SourceAccount.objects.filter(pk__in={account for _, account in batch})
+        list(accounts.select_for_update().order_by("pk").values_list("pk", flat=True))
+        grants.filter(pk__in=[pk for pk, _ in batch])._raw_delete(grants.db)
+        accounts.filter(sourcegrant__isnull=True).delete()
+
+
 def _purge_plant(plant: Plant, budget: _Budget) -> None:
     revoke_grants(SourceGrant.objects.filter(plant=plant))
     _delete(SourceReply.objects.filter(grant__plant=plant), budget)
     _delete(LinkedHour.objects.filter(grant__plant=plant), budget)
     _delete(DeviceDay.objects.filter(device__grant__plant=plant), budget)
     _delete_leaves_first(Device.objects.filter(grant__plant=plant), "replaces", budget)
-    _delete(SourceGrant.objects.filter(plant=plant), budget)
+    _purge_grants(plant, budget)
     _delete(SourceInvite.objects.filter(plant=plant), budget)
     _delete_plant_records(plant, budget)
     _delete(LastMailDay.objects.filter(plant=plant), budget)

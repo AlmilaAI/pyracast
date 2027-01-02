@@ -7,7 +7,6 @@
         "which": "Which monitoring system do you use?",
         "access": "You need to be a company administrator in FusionSolar. If you are not, ask your installer for help.",
         "resume": "Resume setup",
-        "back": "Back",
         "next": "Next step",
         "previous": "Previous step",
         "step": "Step {step} of 4",

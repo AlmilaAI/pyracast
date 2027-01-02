@@ -42,7 +42,7 @@ def append_page(
     if count < 0 or (count and count < page) or len(rows) > 100 or (page < count and not rows):
         raise RefusalError("schema")
     for site in rows:
-        if site.code in found or not isinstance(site.name, str) or "\x00" in site.name:
+        if site.code in found or "\x00" in site.name:
             raise RefusalError("schema")
         found[site.code] = {"name": site.name[:256] or site.code, "capacity_kwp": site.capacity_kwp}
     account.discovery = secret_cipher(b"link-sites").encrypt(json.dumps(found).encode())

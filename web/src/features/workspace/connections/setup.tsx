@@ -200,7 +200,7 @@ export function Guide({ account, act, hosts }: Task & { hosts: string[] }) {
                         {t("previous")}
                     </button>
                 )}
-                <button className="button">
+                <button type="submit" className="button">
                     {t(step === 4 ? "done" : "next")}
                 </button>
             </div>
@@ -218,6 +218,7 @@ const advice: Record<
     | "owner"
     | "busy"
     | "quota"
+    | undefined
     | "listingFailed"
 > = {
     listing_failed: "listingFailed",
@@ -321,6 +322,7 @@ export function Repair({ account, act, hosts }: Task & { hosts: string[] }) {
             )}
             {(canRetry(account) || changeHost) && (
                 <button
+                    type="submit"
                     disabled={changeHost && address === account.host}
                     className="button"
                 >

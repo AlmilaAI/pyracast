@@ -226,8 +226,8 @@ CREATE TRIGGER sourcegrant_workspace_guard
                 BEFORE INSERT OR UPDATE OF granted_by_id, plant_id, granted_user_id
                 ON links_sourcegrant
                 FOR EACH ROW EXECUTE FUNCTION guard_sourcegrant_workspace()""",
-                "UPDATE links_sourcegrant SET granted_by_id = granted_by_id "
-                "WHERE granted_by_id IS NOT NULL",
+                """UPDATE links_sourcegrant SET granted_by_id = granted_by_id
+                WHERE granted_by_id IS NOT NULL""",
             ],
             [
                 "DROP TRIGGER sourcegrant_workspace_guard ON links_sourcegrant",

@@ -7,7 +7,6 @@
         "which": "Hangi izleme sistemini kullanıyorsunuz?",
         "access": "FusionSolar’da şirket yöneticisi olmanız gerekir. Değilseniz kurulumcunuzdan yardım isteyin.",
         "resume": "Kuruluma devam et",
-        "back": "Geri",
         "next": "Sonraki adım",
         "previous": "Önceki adım",
         "step": "Adım {step}/4",

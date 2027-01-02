@@ -201,7 +201,9 @@ function Manage({ account, act, tenant }: Task & { tenant: number }) {
                                 required
                             />
                         </label>
-                        <button className="button">{t("save")}</button>
+                        <button type="submit" className="button">
+                            {t("save")}
+                        </button>
                     </form>
                 )}
             </section>

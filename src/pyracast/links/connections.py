@@ -13,7 +13,7 @@ from pyracast.accounts.authorization import Member, authorize_change, own_member
 from pyracast.accounts.models import Membership, WorkspaceRole
 from pyracast.encryption import secret_cipher
 from pyracast.errors import DomainError, ErrorCode
-from pyracast.links.accounts import forget_account, resume_login, revoke_grants
+from pyracast.links.accounts import resume_login, revoke_grants
 from pyracast.links.contract import Row
 from pyracast.links.discovery import clear_stations, stations
 from pyracast.links.makers.fusionsolar import EU_HOSTS, HOSTS
@@ -233,7 +233,7 @@ def _remove(account: SourceAccount, member: Membership) -> None:
     if grants.exists():
         revoke_grants(grants, user_id=member.user_id)
     else:
-        forget_account(account)
+        account.delete()
 
 
 def _recheck(account: SourceAccount, tenant: int) -> None:

@@ -113,15 +113,14 @@ class SiteQuestionOutput(serializers.Serializer[SiteQuestion]):
 
 class SiteLinkOutput(LinkOutput):
     def get_attribute(self, instance: object) -> Any:
-        if not isinstance(instance, Site):
-            raise serializers.SkipField
+        site = cast(Site, instance)
         if (
             "links" not in self.context
-            or not instance.plant
-            or instance.region.status != RegionStatus.APPROVED
+            or not site.plant
+            or site.region.status != RegionStatus.APPROVED
         ):
             raise serializers.SkipField
-        return self.context["links"].get(instance.plant.pk)
+        return self.context["links"].get(site.plant.pk)
 
 
 class SiteOutput(serializers.Serializer[Site]):
