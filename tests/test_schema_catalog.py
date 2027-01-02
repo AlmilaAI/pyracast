@@ -1,17 +1,16 @@
 import ast
-import importlib
 import inspect
 import re
 from collections import defaultdict
 from collections.abc import Callable, Iterable, Sequence
-from typing import Any, cast
+from typing import Any
 
 import pytest
 from django.apps import apps
 from django.db import connection, models
 
 from pyracast.outreach.queue import forget_notes_of_deleted_workspaces
-from pyracast.retention import RETENTION, TABLE_RETENTION, PolicyGroup, SweepTarget, Swept
+from pyracast.retention import RETENTION
 from pyracast.schema_catalog import read_catalog
 from pyracast.schema_objects import (
     SCHEMA_OBJECTS,
@@ -20,6 +19,7 @@ from pyracast.schema_objects import (
     Extension,
     RowTrigger,
 )
+from tests.support.table_policies import TABLE_POLICIES, PolicyGroup, SweepFunction, Swept
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -204,15 +204,6 @@ def duplicate_indexes(rows: Iterable[Sequence[str]]) -> frozenset[tuple[str, tup
     )
 
 
-def _resolve_sweep(target: SweepTarget) -> Callable[..., Any]:
-    if isinstance(target, str):
-        module_name, attr = target.rsplit(".", 1)
-        resolved = getattr(importlib.import_module(module_name), attr)
-        assert callable(resolved), target
-        return cast(Callable[..., Any], resolved)
-    return target
-
-
 def _module_symbols(
     module: Any,
 ) -> tuple[str, dict[str, ast.AST], dict[str, str]]:
@@ -274,8 +265,8 @@ def _reachable_source(function: Callable[..., Any]) -> str:
     return "\n".join(chunks)
 
 
-def _sweep_names_table(sweep: SweepTarget, table: str, model_names: dict[str, str]) -> bool:
-    source = _reachable_source(_resolve_sweep(sweep))
+def _sweep_names_table(sweep: SweepFunction, table: str, model_names: dict[str, str]) -> bool:
+    source = _reachable_source(sweep)
     tokens = {table}
     if model_name := model_names.get(table):
         tokens.add(model_name)
@@ -310,11 +301,10 @@ def retention_registry_problems(
             if not entry.sweeps:
                 problems.append(f"{entry.tables}: swept policy names no function")
             for sweep in entry.sweeps:
-                resolved = _resolve_sweep(sweep)
-                linked_sweeps.add(resolved)
+                linked_sweeps.add(sweep)
                 for table in entry.tables:
-                    if not _sweep_names_table(resolved, table, names):
-                        problems.append(f"{table}: sweep {resolved.__name__} does not name it")
+                    if not _sweep_names_table(sweep, table, names):
+                        problems.append(f"{table}: sweep {sweep.__name__} does not name it")
     for table in sorted(schema_tables - seen):
         problems.append(f"{table}: missing retention policy")
     for table in sorted(seen - schema_tables):
@@ -376,11 +366,11 @@ def test_every_table_in_the_schema_names_its_retention_or_why_it_stays() -> None
 
     assert (
         retention_registry_problems(
-            tables, TABLE_RETENTION, scheduled=[entry.sweep for entry in RETENTION]
+            tables, TABLE_POLICIES, scheduled=[entry.sweep for entry in RETENTION]
         )
         == []
     )
-    by_table = {table: entry for entry in TABLE_RETENTION for table in entry.tables}
+    by_table = {table: entry for entry in TABLE_POLICIES for table in entry.tables}
     mail_policy = by_table["notifications_outboundmail"]
     assert isinstance(mail_policy, Swept)
     assert "last_told" in mail_policy.note
