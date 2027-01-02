@@ -738,7 +738,7 @@ def parse_exit_events(output: str) -> tuple[bool | None, int | None]:
                 exit_code = int(raw_code) if raw_code is not None else None
             except (TypeError, ValueError):
                 exit_code = None
-            oom_killed = saw_oom or exit_code == 137
+            oom_killed = saw_oom
             saw_oom = False
     return oom_killed, exit_code
 
@@ -780,7 +780,7 @@ def last_exit_cause(
     code = state.get("ExitCode")
     exit_code = code if isinstance(code, int) and not isinstance(code, bool) else None
     if state["Status"] != "running" or oom or exit_code:
-        return oom or exit_code == 137, exit_code
+        return oom, exit_code
     return exit_from_events(run, str(container["Id"]), previous_started_at)
 
 

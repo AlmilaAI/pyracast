@@ -2433,7 +2433,7 @@ def test_restart_count_rise_by_several_reports_delta_and_last_end_cause(watched:
             False,
             137,
             (0, ""),
-            True,
+            False,
             137,
             id="exited-137-without-oom-flag",
         ),
