@@ -230,3 +230,16 @@ class SourceReply(models.Model):
     def rows(self) -> list[dict[str, Any]]:
         compressed = secret_cipher(b"link-reply").decrypt(bytes(self.payload))
         return cast(list[dict[str, Any]], json.loads(zlib.decompress(compressed)))
+
+
+class InstallerLink(models.Model):
+    # Short-lived capabilities have no ownership edges. Resolve all IDs against the
+    # current account and administrator together before use, even for queued mail.
+    account_id = models.BigIntegerField(unique=True)
+    membership_id = models.BigIntegerField()
+    issued_revision = models.PositiveIntegerField()
+    revision = models.PositiveIntegerField()
+    digest = models.CharField(max_length=64, unique=True)
+    expires_at = models.DateTimeField(db_index=True)
+    submitted_at = models.DateTimeField(null=True)
+    site_id = models.BigIntegerField(null=True)
