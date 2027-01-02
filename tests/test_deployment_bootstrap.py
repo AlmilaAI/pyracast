@@ -153,6 +153,12 @@ def test_links_collects_under_its_role_on_the_migrated_schema(
         assert DeviceDay.objects.filter(step=15, revision__gt=1).exists()
         assert DeviceDay.objects.filter(step=5).exists()
         assert LinkedHour.objects.filter(basis="export", mwh__gt=0).exists()
+        editions = LinkedHour.objects.filter(grant__plant=plant).order_by("grant_revision")
+        revision = editions[0].grant.hour_revision
+        assert revision
+        assert list(editions.values_list("grant_revision", flat=True)) == list(
+            range(1, revision + 1)
+        )
         assert SourceReply.objects.filter(endpoint="inventory").exists()
         assert SourceAccount.objects.get(pk=pk).lease_token is None
 
@@ -276,13 +282,14 @@ def test_links_privileges_cover_only_collection_even_after_restore() -> None:
                     "SELECT",
                     "id account_id external_id plant_id revoked_at missing refusal progress "
                     "denied_at repaired_at last_data_at last_poll_at missed_since data_since "
-                    "login_notice_at permission_notice_at",
+                    "login_notice_at permission_notice_at hour_revision",
                 ),
                 (
                     "links_sourcegrant",
                     "UPDATE",
                     "refusal progress denied_at repaired_at last_data_at last_poll_at "
-                    "missed_since missing data_since login_notice_at permission_notice_at",
+                    "missed_since missing data_since login_notice_at permission_notice_at "
+                    "hour_revision",
                 ),
             ]
             for column in columns.split()

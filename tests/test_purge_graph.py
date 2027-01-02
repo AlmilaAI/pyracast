@@ -145,6 +145,7 @@ from tests.support.workspace_screens import client_for
 
 ROOTS = frozenset(
     {
+        "links.HourUse",  # Decisions keep IDs only and leave with their plant.
         "links.SourceAccount",  # Grants point to accounts, which leave after the last grant.
         "regions.Region",
         "plants.Plant",

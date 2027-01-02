@@ -61,6 +61,7 @@ from pyracast.links.accounts import revoke_grants
 from pyracast.links.models import (
     Device,
     DeviceDay,
+    HourUse,
     LinkedHour,
     SourceAccount,
     SourceGrant,
@@ -599,6 +600,7 @@ def _purge_plant(plant: Plant, budget: _Budget) -> None:
     )
     revoke_grants(grants)
     _delete(SourceReply.objects.filter(grant__plant=plant), budget)
+    _delete(HourUse.objects.filter(plant_id=plant.pk), budget)
     _delete(LinkedHour.objects.filter(grant__plant=plant), budget)
     _delete(DeviceDay.objects.filter(device__grant__plant=plant), budget)
     _delete_leaves_first(Device.objects.filter(grant__plant=plant), "replaces", budget)

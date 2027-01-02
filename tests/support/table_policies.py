@@ -58,7 +58,7 @@ _GROUPS: dict[PolicyKind, str] = {
         incidents_incidentrevision incidents_openlossanswer incidents_outagecandidate
         incidents_outagecandidateevidence incidents_partiallosscontradiction
         incidents_plantincident incidents_pricestopsetting incidents_stopdecision links_device
-        links_deviceday links_linkedhour links_sourcegrant links_sourceinvite
+        links_deviceday links_houruse links_linkedhour links_sourcegrant links_sourceinvite
         metering_eicverification metering_epiascollectionjob metering_epiasconnection
         metering_epiasconnectionrevision metering_epiasmeterevidence metering_epiassnapshot
         metering_metersubscription metering_officialinput metering_officialschedulebasis

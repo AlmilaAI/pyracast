@@ -80,9 +80,9 @@ BEGIN
       last_success) ON public.links_sourceaccount TO pyracast_links;
   GRANT SELECT (id, account_id, external_id, plant_id, revoked_at, missing, refusal, progress,
                 denied_at, repaired_at, last_data_at, last_poll_at, missed_since, data_since,
-                login_notice_at, permission_notice_at),
+                login_notice_at, permission_notice_at, hour_revision),
         UPDATE (refusal, progress, denied_at, repaired_at, last_data_at, last_poll_at,
-                missed_since, missing, data_since, login_notice_at, permission_notice_at)
+                missed_since, missing, data_since, login_notice_at, permission_notice_at, hour_revision)
       ON public.links_sourcegrant TO pyracast_links;
   GRANT SELECT, INSERT, UPDATE (retired_at, serial, last_seen, model, rated_kw, repair,
       polled_at, sample_at, fresh, latest, last_data_at, missed_since, open_time, close_time)

@@ -286,6 +286,7 @@ def _what_is_counted(
             "settlement_injection": _("Settlement (UEVM)"),
             "realtime_generation": _("Provisional meter values"),
             "manual": _("Uploaded or typed in"),
+            "linked": _("Production data connection"),
         }
         named = (label for source, label in labels.items() if source in sources)
         yield FactRow(_("Production"), text("; ".join(named)))

@@ -46,7 +46,7 @@ from pyracast.plants.issued_forecasts import (
     issue_options,
     issued_date_bounds,
 )
-from pyracast.plants.measurements import production_date_bounds
+from pyracast.plants.measurements import Measurement, production_date_bounds
 from pyracast.plants.method_outlook import OutageReplay
 from pyracast.plants.models import (
     MethodIssueVersion,
@@ -58,6 +58,7 @@ from pyracast.plants.models import (
 from pyracast.plants.parameters import declaration
 from pyracast.plants.plan_source import OfficialPlanRead
 from pyracast.plants.production import (
+    LinkedReader,
     NativeProductionDay,
     NativeSlot,
     native_production_days,
@@ -209,8 +210,12 @@ def _all_data_bounds(
     now: datetime,
     today: date,
     shown_through: date | None,
+    linked: Sequence[Measurement],
 ) -> tuple[date, date] | None:
     dates: list[date] = []
+    if linked and configuration:
+        zone = ZoneInfo(configuration.timezone)
+        dates.extend(row.starts_at.astimezone(zone).date() for row in (linked[0], linked[-1]))
     if (prod_bounds := production_date_bounds(plant, configuration, now)) is not None:
         dates.extend(prod_bounds)
     if (
@@ -438,6 +443,7 @@ def plant_export_data(
     *,
     official_plan_read: OfficialPlanRead | None = None,
     replay: OutageReplay,
+    linked_reader: LinkedReader | None = None,
     outages_reader: OutagesReader | None = None,
     market_code_reader: MarketCodeReader | None = None,
     start_date: date | None = None,
@@ -457,6 +463,7 @@ def plant_export_data(
             configuration=plant.current_configuration,
             official_plan_read=official_plan_read,
             replay=replay,
+            linked_reader=linked_reader,
             outages_reader=outages_reader,
             market_code_reader=market_code_reader,
             start_date=start_date,
@@ -473,6 +480,7 @@ def build_plant_export(
     configuration: PlantConfiguration | None = None,
     official_plan_read: OfficialPlanRead | None = None,
     replay: OutageReplay,
+    linked_reader: LinkedReader | None = None,
     outages_reader: OutagesReader | None = None,
     market_code_reader: MarketCodeReader | None = None,
     start_date: date | None = None,
@@ -491,6 +499,16 @@ def build_plant_export(
     explicit = _validate_explicit_range(start_date, end_date, today)
     plans = PlanDays(plant, now, official_plan_read)
     is_all_data = explicit is None
+    linked = (
+        linked_reader(
+            configuration,
+            local_day_bounds(explicit[0], configuration.timezone)[0] if explicit else None,
+            local_day_bounds(explicit[1], configuration.timezone)[1] if explicit else now,
+            now,
+        )
+        if configuration and linked_reader
+        else []
+    )
     bounds = (
         explicit
         if explicit is not None
@@ -501,6 +519,7 @@ def build_plant_export(
             now=now,
             today=today,
             shown_through=shown_through,
+            linked=linked,
         )
     )
     zone_name = configuration.timezone if configuration is not None else plant.region.timezone
@@ -524,7 +543,7 @@ def build_plant_export(
         first, last = bounds
         with stored_data("plant", plant.pk, first, "plant_export"):
             production = native_production_days(
-                plant, first, last, now, configuration=configuration
+                plant, first, last, now, configuration=configuration, linked=linked
             )
         production_by_day = {row.date: row for row in production.days}
         all_dates = tuple(production_by_day)

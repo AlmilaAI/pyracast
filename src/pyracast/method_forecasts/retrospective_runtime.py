@@ -80,7 +80,7 @@ from .retrospective_freshness import (
     replacement_stop,
 )
 from .retrospective_swap import ForgetMails, discard, no_mails, other_rows, rows_in_the_way
-from .runtime import lock_plant_for_forecast, plant_facts, refusal
+from .runtime import linked_hours_changed, lock_plant_for_forecast, plant_facts, refusal
 
 logger = logging.getLogger(__name__)
 _FINISH_RETRY_DELAYS = (0.25, 1.0)
@@ -558,7 +558,10 @@ def _finish_locked(
         unit.attempts -= 1
         _retry(unit, now)
     elif isinstance(result, RetrospectiveResult) and (exhausted or not result.is_fault):
-        if result.reason is None and result.rows and _withdrawn_inputs(unit, result.rows[0], now):
+        if result.rows and linked_hours_changed(unit.request.plant, result.rows):
+            unit.attempts -= 1
+            _retry(unit, now)
+        elif result.reason is None and result.rows and _withdrawn_inputs(unit, result.rows[0], now):
             _done(
                 unit,
                 now,

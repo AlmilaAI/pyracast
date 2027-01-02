@@ -32,6 +32,7 @@ from pyracast.background.failures import limited_read
 from pyracast.change_requests.queries import with_own_pending_requests
 from pyracast.epias import TIMEZONE
 from pyracast.incidents.models import ONLY_SEEN, IncidentStatus, PlantIncident
+from pyracast.links.hours import comparison_hours
 from pyracast.market_rules.error_cost_reads import read_day_rates, read_market_prices
 from pyracast.market_rules.support_prices import support_prices
 from pyracast.metering.code_state import is_operator_hold
@@ -372,6 +373,7 @@ class PerformanceView(ScopedView[Plant]):
         data.is_valid(raise_exception=True)
         result = plant_production_comparison(
             *scope,
+            linked_reader=comparison_hours,
             failed_replacements=failed_replacements,
             official_plan_read=OFFICIAL_PLAN_READ,
             pending_calls=due_call_keys,
@@ -403,6 +405,7 @@ class PerformanceExportView(ScopedView[Plant]):
         query.is_valid(raise_exception=True)
         result = plant_production_comparison(
             *scope,
+            linked_reader=comparison_hours,
             failed_replacements=failed_replacements,
             official_plan_read=OFFICIAL_PLAN_READ,
             pending_calls=due_call_keys,
@@ -686,6 +689,7 @@ class PlantExportView(ScopedView[Plant]):
             query.is_valid(raise_exception=True)
             result = plant_export_data(
                 *scope,
+                linked_reader=comparison_hours,
                 official_plan_read=OFFICIAL_PLAN_READ,
                 replay=current_outage_figure,
                 outages_reader=_export_outages,

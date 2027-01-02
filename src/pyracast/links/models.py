@@ -75,6 +75,7 @@ class SourceAccount(models.Model):
 
 
 class SourceGrant(models.Model):
+    hour_revision = models.BigIntegerField(null=True)
     account = models.ForeignKey(SourceAccount, on_delete=models.PROTECT)
     external_id = models.CharField(max_length=128)
     plant = models.ForeignKey("plants.Plant", on_delete=models.PROTECT)
@@ -194,6 +195,8 @@ class DeviceDay(models.Model):
 
 
 class LinkedHour(models.Model):
+    # Nullable for the additive deployment. Only numbered editions can enter forecasts.
+    grant_revision = models.BigIntegerField(null=True)
     grant = models.ForeignKey(SourceGrant, on_delete=models.PROTECT)
     basis = models.CharField(max_length=20)
     start = models.DateTimeField()
@@ -252,3 +255,34 @@ class InstallerLink(models.Model):
     site_id = models.BigIntegerField(null=True)
     inspection_since = models.DateTimeField(null=True)
     notified_at = models.DateTimeField(null=True)
+
+
+class HourUse(models.Model):
+    # The plant lock serializes decisions with purge. Keep IDs after grants end or members leave.
+    plant_id = models.BigIntegerField()
+    tenant_id = models.BigIntegerField()
+    user_id = models.BigIntegerField(null=True)
+    configuration_id = models.BigIntegerField()
+    capacity_id = models.BigIntegerField()
+    confirmed_kw = models.FloatField()
+    needs_confirmation = models.BooleanField(default=False)
+    decided_at = models.DateTimeField()
+    starts_at = models.DateTimeField()
+    ends_at = models.DateTimeField(null=True)
+    basis = models.CharField(max_length=20)
+    minutes = models.SmallIntegerField()
+    grant_ids = ArrayField(models.BigIntegerField())
+    expected = ArrayField(models.IntegerField())
+    inventory_sha256 = models.CharField(max_length=64)
+    capacity_confirmed = models.BooleanField()
+
+    class Meta:
+        constraints = (
+            models.CheckConstraint(
+                condition=Q(minutes__in=[15, 60], basis__in=["net_export", "ac_generation"])
+                & (Q(ends_at=None) | Q(ends_at__gt=models.F("starts_at")))
+                & Q(grant_ids__len=models.F("expected__len")),
+                name="houruse_scope_chk",
+            ),
+        )
+        indexes = (models.Index(fields=["plant_id", "-id"], name="houruse_plant_idx"),)

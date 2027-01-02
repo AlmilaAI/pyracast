@@ -10,7 +10,7 @@ from typing import Protocol
 
 from pyracast.plants.capacity import Row
 from pyracast.plants.forecasting import MeterPoint, power_ceiling_mw, power_limit
-from pyracast.plants.intervals import runs
+from pyracast.plants.intervals import Interval, runs
 from pyracast.plants.models import MountKind
 from pyracast.plants.production_changes import PLAUSIBLE_CAPACITY_FACTOR
 from pyracast.plants.standing import within_standing_power
@@ -63,7 +63,13 @@ class DayConditions:
     def solar_only(self) -> bool:
         return not (self.capacity.storage.present or self.capacity.other_generation.present)
 
-    def is_dark(self, row: MeterReading) -> bool:
+    @property
+    def maximum_mw(self) -> float:
+        # A battery or another source adds to what the panels deliver.
+        factor = MOST_SOLAR_CAPACITY_FACTOR if self.solar_only else PLAUSIBLE_CAPACITY_FACTOR
+        return factor * self.ceiling_mw
+
+    def is_dark(self, row: Interval) -> bool:
         return not any(row.starts_at < end and row.ends_at > begin for begin, end in self.daylight)
 
 
@@ -181,9 +187,7 @@ def _valid[R: MeterReading](days: Mapping[date, Sequence[R]]) -> list[R]:
 def _above_capacity(row: MeterReading, conditions: DayConditions) -> bool:
     if conditions.solar_only and conditions.is_dark(row):
         return False
-    # A battery or another source adds to what the panels deliver.
-    factor = MOST_SOLAR_CAPACITY_FACTOR if conditions.solar_only else PLAUSIBLE_CAPACITY_FACTOR
-    return mean_power_mw(row) > factor * conditions.ceiling_mw
+    return mean_power_mw(row) > conditions.maximum_mw
 
 
 def _spikes[R: MeterReading](
