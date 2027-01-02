@@ -22,7 +22,7 @@ printf 'import os\nimport sys\nos.execvp("python3", ["python3", *sys.argv])\n' \
   >/fixture/deploy/runtime_secrets.py
 # The installer records and reads the maintenance session with the release's own helpers; the
 # python3 mock still answers every backup.py call.
-cp /source/__init__.py /source/backup.py /source/host.py /source/operations_log.py \
+cp /source/__init__.py /source/backup.py /source/offsite.py /source/host.py /source/operations_log.py \
   /source/reset_database.py /source/install-units.sh /source/release_record.py \
   /source/release_state.py /source/release_environment.py /source/host_contract.py \
   /source/edge_gate.py /source/needrestart-pyracast.conf \
@@ -905,12 +905,12 @@ PY
     ln -s "$live" /opt/pyracast/current
     if [[ $MODE == recovered ]]; then
       # The serving release's real helper: deploy/reset_database.py is unchanged since main.
-      cp /source/__init__.py /source/backup.py /source/host.py /source/operations_log.py \
+      cp /source/__init__.py /source/backup.py /source/offsite.py /source/host.py /source/operations_log.py \
         /source/reset_database.py /source/bootstrap.sql "$live/deploy/"
     fi
     if [[ $recovery_modes == *" $MODE "* ]]; then
       # The serving release's real recovery; its runtime secrets helper is the python3 mock.
-      cp /source/__init__.py /source/backup.py /source/host.py /source/operations_log.py \
+      cp /source/__init__.py /source/backup.py /source/offsite.py /source/host.py /source/operations_log.py \
         /source/reset_database.py /source/release_record.py /source/release_recovery.py \
         /source/bootstrap_database.py /source/bootstrap.sql "$live/deploy/"
       printf 'import os\nimport sys\nos.execvp("python3", ["python3", *sys.argv])\n' \

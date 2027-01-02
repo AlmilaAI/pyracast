@@ -199,6 +199,11 @@ EOF
   apt-get install --yes --no-install-recommends --allow-change-held-packages $docker_pins
   apt-mark hold docker-ce docker-ce-cli containerd.io docker-compose-plugin
 fi
+if [[ -f /var/lib/pyracast/offsite-store.json ]] &&
+   [[ -z $(installed_version age) || -z $(installed_version python3-boto3) ]]; then
+  apt-get update && apt-get install --yes --no-install-recommends age python3-boto3 ||
+    echo 'Offsite packages unavailable. Retry installation before the next copy.' >&2
+fi
 if [[ -e /etc/pyracast/network-guard-pending ]]; then
   /usr/local/sbin/pyracast-network-guard
   rm -f /etc/pyracast/network-guard-pending

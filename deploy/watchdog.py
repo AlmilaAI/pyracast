@@ -18,7 +18,7 @@ from typing import Any, Literal, TypedDict, TypeGuard
 if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from deploy import backup, host, probe_origin_pull, restart_budget
+from deploy import backup, host, offsite, probe_origin_pull, restart_budget
 from deploy.backup import compose_command
 from deploy.operations_log import report
 
@@ -242,6 +242,33 @@ def recorded(path: Path) -> dict[str, Any]:
     except (OSError, ValueError):
         return {}
     return content if isinstance(content, dict) else {}
+
+
+def check_offsite() -> None:
+    if not offsite.CONFIG.exists():
+        return
+    status = recorded(offsite.LAST)
+    now = time.time()
+    since = offsite.CONFIG.stat().st_mtime
+    if not 0 <= now - status.get("snapshot", since) <= offsite.MAX_AGE:
+        if not offsite.ALERT.exists() and report(
+            "pyracast_backup_failed", "ERROR", reason="offsite_overdue"
+        ):
+            offsite.ALERT.touch()
+        return
+    offsite.ALERT.unlink(missing_ok=True)
+    # A missing first drill gets one upload cycle. A monthly pass allows for a 31-day month.
+    passed = status.get("drill")
+    if passed is None:
+        if now - since <= offsite.MAX_AGE:
+            return
+    elif 0 <= now - passed <= 33 * 86400:
+        offsite.DRILL_ALERT.unlink(missing_ok=True)
+        return
+    if not offsite.DRILL_ALERT.exists() and report(
+        "pyracast_rehearsal_unhealthy", "WARNING", state="failed", step="offsite"
+    ):
+        offsite.DRILL_ALERT.touch()
 
 
 def check_backup_age() -> None:
@@ -779,6 +806,7 @@ def check_origin_pull(release: Path) -> None:
 
 def supervise(run: Run, release: Path) -> dict[str, object]:
     run.step("capacity", check_capacity)
+    run.step("offsite", check_offsite)
     if host.RELEASE_BLOCKED.exists():
         run.step("release_blocked", check_release_blocked)
         run.step("release_block_mark", record_release_block)

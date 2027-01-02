@@ -81,7 +81,7 @@ uv run --locked python deploy/host_secrets.py rotate TARGET
 
 - **Runtime change** (`rotate`, `set`, `unset`, `drop-fallbacks`): upload `pyracast-runtime`, update `runtime_secret_version`, apply Terraform, rerun startup script and redeploy `main` immediately (a service restart before release reads the unapplied password). Run `unset KEY` only once no live release reads it.
 - **`owner-password`**: upload `pyracast-migration`, update `migration_secret_version` and `GCP_MIGRATION_SECRET_VERSION`, apply, redeploy.
-- **`secret-key`**: keeps the old key as fallback. After release, run `pyracast reencrypt_secrets --verify` (ends pending authenticator sign-ins); once `pyracast check_secrets --require-primary` exits 0, run `systemctl start pyracast-backup.service`, then release `drop-fallbacks`.
+- **`secret-key`**: keeps the old key as fallback. Retire old writers. Run `pyracast reencrypt_secrets --verify` (includes queued codes and ends pending authenticator sign-ins). Once `pyracast check_secrets --require-primary` exits 0, run `systemctl start pyracast-backup.service`, then release `drop-fallbacks`.
 - Delete `secrets/` after any rotation. `rotate` refuses database and broker passwords (init-only on blank volumes).
 
 ### Alert events
@@ -105,20 +105,31 @@ Test alert: `sudo python3 /opt/pyracast/current/deploy/operations_events.py --te
 | `pyracast_origin_pull_unenforced` | Origin pull required, but port 443 did not refuse a handshake without edge cert (`observation` names what happened) | Gateway logs, `python3 /opt/pyracast/current/deploy/probe_origin_pull.py DOMAIN` | Redeploy `main`; check `origin_pull_ca` |
 | `pyracast_backup_succeeded` | Dump uploaded | None | None |
 | `pyracast_backup_skipped` | Release lock held or marker present (`reason`) | Active release or reset | None; next hour backs up |
-| `pyracast_backup_failed` | Dump failed, or none verified within 90 min of last backup or maintenance end | `journalctl -u pyracast-backup.service`, bucket | Fix cause; `systemctl start pyracast-backup.service` |
+| `pyracast_backup_failed` | Dump failed, none verified within 90 min of backup or maintenance end, or `offsite_overdue` | `journalctl -u pyracast-backup.service`, bucket, [offsite](#offsite-rehearsal) | Fix cause, run `systemctl start pyracast-backup.service` |
 | `pyracast_backup_setting_invalid` | `daily_backups` in `/etc/pyracast/host.json` not boolean | File + `backup_daily_tier` in Terraform | Rerun startup script |
 | `pyracast_backup_daily_copied` | First daily dump copied to `daily/` | None | None |
 | `pyracast_backup_daily_copy_failed` | Hourly dump succeeded, `daily/` copy failed | Bucket and IAM | Next hourly run retries same UTC day |
 | `pyracast_content_sync_unhealthy` | Content timer inactive or no guide check in 10 min (`reason`) | `journalctl -u pyracast-content.service` | `systemctl enable --now pyracast-content.timer` |
 | `pyracast_rehearsal_passed` | Restore rehearsal passed, with dump size, dump seconds, and live and restored top-ten table sizes | None | None |
 | `pyracast_rehearsal_failed` | Rehearsal failed in `step`; `pyracast_rehearsal_unhealthy` follows | `journalctl -u pyracast-rehearsal.service` | Fix step; `systemctl start pyracast-rehearsal.service` |
-| `pyracast_rehearsal_unhealthy` | Last rehearsal failed or stale | `/var/lib/pyracast/last-rehearsal.json` | Same as `pyracast_rehearsal_failed` |
+| `pyracast_rehearsal_unhealthy` | Last rehearsal failed or stale (for `step=offsite` see [offsite](#offsite-rehearsal)) | `/var/lib/pyracast/last-rehearsal.json` | Same as `pyracast_rehearsal_failed` |
 | `pyracast_secrets_failed` | Env-file staging failed (`category`, `secret`) | Release log, `journalctl -u pyracast.service`, reset log | Fix named secret; rerun |
 
 ### Other alerts
 
 **Project access changed**: expected during reviewed Terraform apply; otherwise inspect Admin Activity audit log, undo the change and revoke the permission used.
 **Container log heartbeat missing**: no `dispatcher` phase-finished heartbeat for 30 min (expected during restore hold or long release); check `compose ps`, `dispatcher` INFO logs and Docker logs.
+
+### Offsite rehearsal
+
+Run `uv run --locked python -m scripts.enable_offsite PROJECT ZONE VM` from a dedicated full main checkout in `~/.local/share/pyracast-offsite` with cf, gcloud, age, Docker and user systemd.
+Use a cf profile with access to exactly one account. The script creates the private bucket `pyracast-nightly`.
+The private `/var/lib/pyracast/offsite-store.json` enables [nightly copies](flows/host-supervision-and-alerting.md#backups).
+Protect the workstation's `~/.config/pyracast-offsite` directory independently. Its identity decrypts the full runtime settings.
+
+Run `systemctl --user start pyracast-offsite.service` after key changes.
+Check `journalctl --user -u pyracast-offsite.service`. The monthly drill requires a recent snapshot, rebuilds five images from its commit and tests decryption, grants, counts, mail hold and a plant plan in isolation.
+Fence the old host before recovery and reconcile as in step 4 below.
 
 ## Restore a backup
 

@@ -11,6 +11,7 @@ from django.db.migrations.recorder import MigrationRecorder
 
 from pyracast.accounts.stored_secrets import (
     AUTHENTICATORS,
+    outbox_codes,
     readability,
     secret_table_exists,
     stored_secrets,
@@ -44,7 +45,7 @@ def not_created_yet() -> bool:
 
 class Command(BaseCommand):
     help = (
-        "Prove that every stored MFA and plant link secret decrypts with the configured keys. "
+        "Check that the configured keys decrypt every MFA, plant link and outbox secret. "
         "A secret table "
         "none of whose creating migrations is applied yet holds no secret. Exit 1: a secret is "
         "unreadable or malformed, or the secret table its applied migration created is missing; "
@@ -77,17 +78,18 @@ class Command(BaseCommand):
             f"{AUTHENTICATORS}: {counted['primary']} primary, {counted['fallback']} fallback, "
             f"{counted['unreadable']} unreadable"
         )
-        links = Counter[str]()
-        for result, label in link_secrets():
-            links[result] += 1
-            if result == "unreadable":
-                unreadable.append(f"Unreadable: {label}")
-        if links:
-            self.stdout.write(
-                f"links: {links['primary']} primary, {links['fallback']} fallback, "
-                f"{links['unreadable']} unreadable"
-            )
-            counted.update(links)
+        for group, secrets in (("links", link_secrets()), ("outbox", outbox_codes())):
+            totals = Counter[str]()
+            for result, label in secrets:
+                totals[result] += 1
+                if result == "unreadable":
+                    unreadable.append(f"Unreadable: {label}")
+            if totals:
+                self.stdout.write(
+                    f"{group}: {totals['primary']} primary, {totals['fallback']} fallback, "
+                    f"{totals['unreadable']} unreadable"
+                )
+                counted.update(totals)
         if unreadable:
             raise CommandError(
                 "\n".join([*unreadable, "These secrets do not decrypt with the configured keys."]),

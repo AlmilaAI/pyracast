@@ -185,14 +185,14 @@ class Throwaway:
         return self.capture([*command, *connection, *arguments], script)
 
 
-def sweep() -> None:
+def sweep(label: str = LABEL) -> None:
     containers = reset_database.capture(
-        ["docker", "ps", "--all", "--quiet", "--filter", f"label={LABEL}"], timeout=60
+        ["docker", "ps", "--all", "--quiet", "--filter", f"label={label}"], timeout=60
     ).split()
     if containers:
         reset_database.capture(["docker", "rm", "--force", *containers], timeout=120)
     volumes = reset_database.capture(
-        ["docker", "volume", "ls", "--quiet", "--filter", f"label={LABEL}"], timeout=60
+        ["docker", "volume", "ls", "--quiet", "--filter", f"label={label}"], timeout=60
     ).split()
     if volumes:
         reset_database.capture(["docker", "volume", "rm", *volumes], timeout=120)
@@ -252,13 +252,14 @@ def require_capacity(throwaway: Throwaway, pointer: Pointer, directory: Path) ->
     require_room(throwaway.docker_root, DISK_FACTOR * pointer.size)
 
 
-def start(throwaway: Throwaway) -> None:
-    configuration = throwaway.capture(
-        [*reset_database.compose(throwaway.helper), "config", "--format", "json"]
-    )
-    image = json.loads(configuration)["services"]["postgres"]["image"]
+def start(throwaway: Throwaway, image: str | None = None, *, label: str = LABEL) -> None:
+    if image is None:
+        configuration = throwaway.capture(
+            [*reset_database.compose(throwaway.helper), "config", "--format", "json"]
+        )
+        image = json.loads(configuration)["services"]["postgres"]["image"]
     memory = f"{DATABASE_MEMORY_MB}m"
-    throwaway.capture(["docker", "volume", "create", "--label", LABEL, throwaway.volume])
+    throwaway.capture(["docker", "volume", "create", "--label", label, throwaway.volume])
     throwaway.capture(
         [
             "docker",
@@ -267,7 +268,7 @@ def start(throwaway: Throwaway) -> None:
             "--name",
             throwaway.container,
             "--label",
-            LABEL,
+            label,
             "--network",
             "none",
             "--memory",

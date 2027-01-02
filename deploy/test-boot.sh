@@ -185,6 +185,17 @@ guarded=$(grep -n '^network-guard$' /calls | cut -d: -f1)
 no_downloaded_key
 echo 'Boot regression passed: first boot'
 
+absent 'python3-boto3'
+touch /var/lib/pyracast/offsite-store.json
+boot
+[[ $status == 0 ]]
+grep -Fxq 'apt-get install --yes --no-install-recommends age python3-boto3' /calls
+boot
+[[ $status == 0 ]]
+absent apt-get
+rm /var/lib/pyracast/offsite-store.json
+echo 'Boot regression passed: a retained offsite configuration restores its packages'
+
 mkdir -p /opt/pyracast/current/deploy
 touch /opt/pyracast/current/deploy/compose.yaml
 cp -R /source/install-units.sh /source/systemd /source/needrestart-pyracast.conf /opt/pyracast/current/deploy/

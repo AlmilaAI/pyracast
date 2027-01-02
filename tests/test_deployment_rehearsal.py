@@ -16,6 +16,7 @@ from typing import IO, Any, NamedTuple
 import pytest
 
 from deploy import backup, host, rehearsal, reset_database
+from scripts import rehearse_offsite
 
 BOUNDED_RUN = backup.bounded_run
 POPEN = subprocess.Popen
@@ -900,3 +901,30 @@ def test_the_download_is_bounded_by_the_objects_size_the_free_space_floor_and_th
         media, timeout = requests[1]
         assert media == metadata + "?alt=media"
         assert 0 < timeout <= rehearsal.DEADLINE_SECONDS
+
+
+def test_offsite_restore_rejects_wrong_counts_and_removes_the_isolated_database(
+    rehearsed: Rehearsed,
+) -> None:
+    rehearsed.release.rename(rehearsed.root / "source")
+    (rehearsed.root / "database.dump").write_bytes(b"PGDMP")
+    with pytest.raises(RuntimeError, match="row counts differ"):
+        rehearse_offsite.restore(
+            rehearsed.root,
+            {"postgres": "local-postgres"},
+            {
+                "counts": COUNTS,
+                "runtime": {"PYRACAST_SECRET_KEY": "test", "EPIAS_USERNAME": "outside"},
+            },
+        )
+    assert "local-postgres" in rehearsed.docker.started()
+    assert all("compose" not in command for command in rehearsed.docker.commands)
+    volume = rehearsed.docker.container() + "-data"
+    assert ["docker", "volume", "rm", volume] in rehearsed.docker.commands
+
+
+def test_offsite_cleanup_reports_a_database_volume_left_behind(rehearsed: Rehearsed) -> None:
+    database = rehearsal.Throwaway(rehearsed.helper(rehearsed.config))
+    rehearsed.docker.leftovers["volume"] = database.volume
+    with pytest.raises(RuntimeError, match="cleanup"):
+        rehearse_offsite.cleanup(database)
