@@ -615,6 +615,8 @@
     font-size: 0.9375rem;
 }
 .wide {
+    /* Keeps the words for screen readers inside what scrolls. */
+    position: relative;
     overflow-x: auto;
 }
 .section > .summary {
@@ -1729,6 +1731,9 @@
     }
 }
 @media (max-width: 340px) {
+    .stage {
+        width: 85%;
+    }
     .bar {
         column-gap: var(--space-1);
     }

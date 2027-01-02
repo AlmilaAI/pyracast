@@ -98,7 +98,7 @@
     }
     /* A larger text may take the room beside the field, and no more. */
     .note {
-        left: 84.6%;
+        left: 87%;
         font-size: min(0.75rem, max(12px, 3.5vw));
     }
 }
