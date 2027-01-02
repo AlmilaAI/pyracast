@@ -1,6 +1,10 @@
 import { expect, test } from "@playwright/test";
 import { clearChosenPlant } from "../src/lib/sign-up-path";
-import { rememberChosenPlant, takeChosenPlant } from "../src/lib/chosen-plant";
+import {
+    readChosenPlant,
+    rememberChosenPlant,
+    takeChosenPlant,
+} from "../src/lib/chosen-plant";
 
 function installWindow(window: object) {
     Object.defineProperty(globalThis, "window", {
@@ -82,4 +86,36 @@ test("clearChosenPlant removes both stored EIC and plant name", () => {
         window.sessionStorage.getItem("pyracast.chosenPlantName"),
     ).toBeNull();
     expect(takeChosenPlant()).toBeUndefined();
+});
+
+test("the address names the plant, or none, before an earlier choice", () => {
+    const { sessionStorage } = window;
+    const at = (search: string) =>
+        installWindow({ sessionStorage, location: { search } });
+    const earlier = { eic: "40W0000000123047", name: "Old Plant" };
+    for (const [search, read] of [
+        ["?signup=1", earlier],
+        ["?plant=40W0000000123047", earlier],
+        ["?plant=+40w0000000123055+", { eic: "40W0000000123055" }],
+        ["?plant=", undefined],
+        ["?plant=Old+Plant", undefined],
+        ["?plant=40W0000000123056", undefined],
+    ] as const) {
+        at(search);
+        rememberChosenPlant(earlier.eic, earlier.name);
+        expect(readChosenPlant(), search).toEqual(read);
+        // What is read stays for the portfolio.
+        at("");
+        expect(readChosenPlant(), search).toEqual(read);
+    }
+});
+
+test("without storage the address still names the plant", () => {
+    installWindow({
+        get sessionStorage(): never {
+            throw new DOMException("Access denied", "SecurityError");
+        },
+        location: { search: "?plant=40W0000000123055" },
+    });
+    expect(readChosenPlant()).toEqual({ eic: "40W0000000123055" });
 });
