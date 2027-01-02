@@ -235,6 +235,10 @@ class Host:
         return self.marker.with_name("release-run")
 
     @property
+    def frozen(self) -> Path:
+        return self.marker.with_name("frozen.json")
+
+    @property
     def session(self) -> Path:
         return self.state / "session.json"
 
@@ -438,6 +442,11 @@ def release_lock(host: Host) -> Iterator[None]:
         yield
 
 
+def require_no_frozen_database(host: Host) -> None:
+    if host.frozen.exists():
+        raise RefusedError("Release recovery still owns the frozen database.")
+
+
 @contextmanager
 def database_locks(host: Host) -> Iterator[None]:
     """Keeps releases and the one-offs of deploy/one-off.sh away until the command ends."""
@@ -448,6 +457,7 @@ def database_locks(host: Host) -> Iterator[None]:
             "A one-off command still runs; let it end and run the same command again.",
         ),
     ):
+        require_no_frozen_database(host)
         require_no_orphaned_one_off()
         yield
 
@@ -1353,6 +1363,7 @@ def serve_current_release(host: Host) -> None:
 
 def abort(host: Host) -> None:
     with release_lock(host):
+        require_no_frozen_database(host)
         require_unchanged_database(host)
         require_current_broker(host, current_session(host))
         withdraw_release_run(host)
