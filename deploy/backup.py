@@ -391,7 +391,7 @@ def keep_daily(bucket: str, name: str) -> None:
 
 def _store_hourly_backup(
     release: Path, bucket: str, kind: str, directory: Path
-) -> tuple[str, Path] | None:
+) -> tuple[str, Path, dict[str, Any] | None] | None:
     # Dump, upload and pointer stay under one lock, so the pointer always names the newest dump.
     with host.release_lock(HOURLY_LOCK_WAIT_SECONDS) as locked:
         if not locked:
@@ -401,18 +401,25 @@ def _store_hourly_backup(
             report("pyracast_backup_skipped", "WARNING", reason="release_blocked")
             return None
         name, archive = store_backup(release, bucket, kind, directory)
-        manifest = offsite.prepare(release, name)
-    # Capture the serving release under lock. No network request to R2 can delay a release.
-    if manifest is not None:
-        try:
-            offsite.send(archive, manifest)
-            write_atomically(
-                offsite.LAST, json.dumps({"snapshot": manifest["snapshot"], "object": name})
-            )
-            offsite.FAILED.unlink(missing_ok=True)
-        except Exception as error:
-            offsite.failed(error)
-    return name, archive
+        return name, archive, offsite.prepare(release, name)
+
+
+def send_offsite(archive: Path, manifest: dict[str, Any], started: float) -> None:
+    # Reserve cleanup time inside the backup unit's 2400 s limit. Only stdin carries secrets.
+    try:
+        result = subprocess.run(
+            [sys.executable, "-m", "deploy.offsite", str(archive)],
+            cwd=Path(__file__).resolve().parents[1],
+            input=json.dumps(manifest).encode(),
+            capture_output=True,
+            check=True,
+            timeout=min(1200, 2300 - (time.monotonic() - started)),
+        )
+        record = {"snapshot": manifest["snapshot"], "drill": json.loads(result.stdout)}
+        write_atomically(offsite.LAST, json.dumps(record))
+    except (Exception, SystemExit) as error:
+        # SIGTERM during the optional transfer cannot undo a completed hourly backup.
+        print(f"Offsite transfer failed: {type(error).__name__}", file=sys.stderr)
 
 
 def create_backup(
@@ -425,6 +432,7 @@ def create_backup(
     daily: bool = False,
 ) -> str | None:
     started = time.monotonic()
+    manifest = None
     if kind == "prerelease":
         # The installer holds the release lock and passes it; a second request would wait forever.
         if lock_descriptor is None or not host.holds_release_lock(lock_descriptor):
@@ -436,7 +444,7 @@ def create_backup(
         stored = _store_hourly_backup(release, bucket, kind, directory)
         if stored is None:
             return None
-        name, archive = stored
+        name, archive, manifest = stored
     report(
         "pyracast_backup_succeeded",
         "INFO",
@@ -446,6 +454,8 @@ def create_backup(
     )
     if daily and kind == "hourly":
         keep_daily(bucket, name)
+    if manifest is not None:
+        send_offsite(archive, manifest, started)
     return name
 
 

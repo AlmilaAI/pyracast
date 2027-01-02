@@ -796,7 +796,10 @@ def test_offsite_restore_rejects_wrong_counts_and_removes_the_isolated_database(
         rehearse_offsite.restore(
             rehearsed.root,
             {"postgres": "local-postgres"},
-            {"counts": COUNTS, "keys": {"PYRACAST_SECRET_KEY": "test"}},
+            {
+                "counts": COUNTS,
+                "runtime": {"PYRACAST_SECRET_KEY": "test", "EPIAS_USERNAME": "outside"},
+            },
         )
     assert "local-postgres" in rehearsed.docker.started()
     assert all("compose" not in command for command in rehearsed.docker.commands)

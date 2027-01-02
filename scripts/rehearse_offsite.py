@@ -1,6 +1,7 @@
 # ruff: noqa: S603, S607 -- Fixed local executables, no shell. Build only a trusted commit.
 import argparse
 import json
+import shutil
 import signal
 import subprocess
 import sys
@@ -12,8 +13,9 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
-from deploy import offsite, rehearsal, reset_database, runtime_secrets
+from deploy import host, offsite, rehearsal, reset_database, runtime_secrets
 
+LABEL = "pyracast.offsite-drill"
 CONTEXTS = {
     "backend": ".",
     "web": "web",
@@ -53,13 +55,15 @@ if not plan.plant.pk or not list(hours.values_list("starts_at", "energy_mwh")):
 """
 
 
-def fetch(settings: Path, identity: Path, directory: Path) -> dict[str, Any]:
-    if any(path.stat().st_mode & 0o077 for path in (settings, identity)):
-        raise ValueError("Restrict the identity and reader settings to their owner.")
-    config = json.loads(settings.read_text())
-    client = offsite.storage(config)
-    bucket = config["BUCKET"]
-    prefix = max(offsite.verified(offsite.copies(client, bucket)))
+def require_recent(snapshot: float) -> None:
+    if not 0 <= time.time() - snapshot <= offsite.MAX_AGE:
+        raise ValueError("Offsite snapshot outside the last 36 hours.")
+
+
+def fetch(client: Any, bucket: str, identity: Path, directory: Path) -> dict[str, Any]:
+    if identity.stat().st_mode & 0o077:
+        raise ValueError("Restrict the identity to its owner.")
+    prefix = max(offsite.complete(offsite.copies(client, bucket)))
     key = prefix + ".json.age"
     decrypt = ["age", "-d", "-i", str(identity)]
     data = bytearray()
@@ -70,6 +74,7 @@ def fetch(settings: Path, identity: Path, directory: Path) -> dict[str, Any]:
     manifest: dict[str, Any] = json.loads(
         subprocess.run(decrypt, input=bytes(data), check=True, capture_output=True).stdout
     )
+    require_recent(manifest["snapshot"])
     dump = prefix + ".dump.age"
     if not reset_database.RELEASE_NAME.fullmatch(manifest["release"]) or (
         Path(manifest["object"]).name + ".age" != Path(dump).name
@@ -97,15 +102,22 @@ def rebuild(source: Path, manifest: dict[str, Any]) -> Iterator[dict[str, str]]:
         subprocess.run(["git", "archive", revision], stdout=archive, check=True)
         archive.seek(0)
         subprocess.run(["tar", "-xf", "-", "-C", str(source)], stdin=archive, check=True)
-    if (source / "deploy/bootstrap.sql").read_text() != manifest["bootstrap"]:
-        raise ValueError("Bootstrap differs from the release.")
     prefix = f"offsite-{uuid.uuid4().hex}"
     images = {}
     try:
         for service, context in CONTEXTS.items():
             image = f"{prefix}-{service}:local"
             subprocess.run(
-                ["docker", "build", "--quiet", "-t", image, str(source / context)],
+                [
+                    "docker",
+                    "build",
+                    "--quiet",
+                    "--label",
+                    f"{LABEL}=true",
+                    "-t",
+                    image,
+                    str(source / context),
+                ],
                 check=True,
                 stdout=subprocess.DEVNULL,
                 timeout=1800,
@@ -136,12 +148,13 @@ def restore(directory: Path, images: dict[str, str], manifest: dict[str, Any]) -
     helper = reset_database.Host(directory, directory / "source", "", "")
     database = rehearsal.Throwaway(helper)
     database.docker_root = directory
-    keys = runtime_secrets.environment_values(manifest["keys"])
-    if not keys.get(offsite.KEYS[0]) or set(keys) - set(offsite.KEYS):
+    runtime = runtime_secrets.environment_values(manifest["runtime"])
+    keys = {name: runtime[name] for name in offsite.KEYS if name in runtime}
+    if not keys.get(offsite.KEYS[0]):
         raise ValueError("Invalid key set.")
     runtime_secrets.write_environment(directory / "runtime", keys)
     try:
-        rehearsal.start(database, images["postgres"])
+        rehearsal.start(database, images["postgres"], label=LABEL)
         rehearsal.restore(database, directory / "database.dump")
         database.psql(script=reset_database.ROLE_CHECK_SQL)
         actual = reset_database.parse_counts(database.psql("-At", "-c", COUNTS))
@@ -151,6 +164,8 @@ def restore(directory: Path, images: dict[str, str], manifest: dict[str, Any]) -
                 "docker",
                 "run",
                 "--rm",
+                "--label",
+                LABEL,
                 "--name",
                 database.probe,
                 "--network",
@@ -183,6 +198,31 @@ def restore(directory: Path, images: dict[str, str], manifest: dict[str, Any]) -
         cleanup(database)
 
 
+def sweep(root: Path) -> None:
+    rehearsal.sweep(LABEL)
+    images = reset_database.capture(
+        ["docker", "image", "ls", "-q", "--filter", f"label={LABEL}"], timeout=60
+    ).split()
+    if images:
+        reset_database.capture(["docker", "image", "rm", *images], timeout=120)
+    for old in root.glob(f"{LABEL}-*"):
+        shutil.rmtree(old)
+
+
+def drill(client: Any, bucket: str, identity: Path, root: Path) -> None:
+    sweep(root)
+    with tempfile.TemporaryDirectory(dir=root, prefix=f"{LABEL}-") as temporary:
+        directory = Path(temporary)
+        with rehearsal.stage("download and decrypt"):
+            manifest = fetch(client, bucket, identity, directory)
+        print(f"Rebuilding {manifest['release']} for {manifest['object']}", flush=True)
+        with (
+            rebuild(directory / "source", manifest) as images,
+            rehearsal.stage("restore and probe"),
+        ):
+            restore(directory, images, manifest)
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="Rebuild and rehearse the newest offsite backup.")
     parser.add_argument("settings", type=Path)
@@ -190,16 +230,19 @@ def main() -> None:
     args = parser.parse_args()
     signal.signal(signal.SIGTERM, rehearsal.terminate)
     started = time.monotonic()
-    with tempfile.TemporaryDirectory(prefix="offsite-") as temporary:
-        directory = Path(temporary)
-        with rehearsal.stage("download and decrypt"):
-            manifest = fetch(args.settings, args.identity, directory)
-        print(f"Rebuilding {manifest['release']} for {manifest['object']}", flush=True)
-        with (
-            rebuild(directory / "source", manifest) as images,
-            rehearsal.stage("restore and probe"),
-        ):
-            restore(directory, images, manifest)
+    config = offsite.settings(args.settings)
+    client = offsite.storage(config)
+    bucket = config["BUCKET"]
+    root = args.settings.parent
+    with host.open_lock(root / "drill.lock") as lock:
+        if not host.try_lock(lock):
+            raise RuntimeError("A rehearsal is already running.")
+        try:
+            drill(client, bucket, args.identity, root)
+        except BaseException:
+            client.put_object(Bucket=bucket, Key="drill/failed", Body=b"")
+            raise
+        client.put_object(Bucket=bucket, Key="drill/passed", Body=b"")
     print(f"Offsite recovery and cleanup took {(time.monotonic() - started) / 60:.2f} minutes.")
 
 

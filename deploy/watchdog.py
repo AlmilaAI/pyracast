@@ -245,15 +245,30 @@ def recorded(path: Path) -> dict[str, Any]:
 
 
 def check_offsite() -> None:
-    if not offsite.PIN.exists():
+    if not offsite.CONFIG.exists():
         return
-    age = offsite.now().timestamp() - offsite.snapshot()
-    if not offsite.FAILED.exists() and 0 <= age <= 25.5 * 3600:
-        offsite.ALERT.unlink(missing_ok=True)
-    elif not offsite.ALERT.exists() and report(
-        "pyracast_backup_failed", "ERROR", reason="offsite_unverified"
+    status = recorded(offsite.LAST)
+    now = time.time()
+    since = offsite.CONFIG.stat().st_mtime
+    if not 0 <= now - status.get("snapshot", since) <= offsite.MAX_AGE:
+        if not offsite.ALERT.exists() and report(
+            "pyracast_backup_failed", "ERROR", reason="offsite_overdue"
+        ):
+            offsite.ALERT.touch()
+        return
+    offsite.ALERT.unlink(missing_ok=True)
+    # A missing first drill gets one upload cycle. A monthly pass allows for a 31-day month.
+    passed = status.get("drill")
+    if passed is None:
+        if now - since <= offsite.MAX_AGE:
+            return
+    elif 0 <= now - passed <= 33 * 86400:
+        offsite.DRILL_ALERT.unlink(missing_ok=True)
+        return
+    if not offsite.DRILL_ALERT.exists() and report(
+        "pyracast_rehearsal_unhealthy", "WARNING", state="failed", step="offsite"
     ):
-        offsite.ALERT.touch()
+        offsite.DRILL_ALERT.touch()
 
 
 def check_backup_age() -> None:

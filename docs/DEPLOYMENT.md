@@ -105,14 +105,14 @@ Test alert: `sudo python3 /opt/pyracast/current/deploy/operations_events.py --te
 | `pyracast_origin_pull_unenforced` | Origin pull required, but port 443 did not refuse a handshake without edge cert (`observation` names what happened) | Gateway logs, `python3 /opt/pyracast/current/deploy/probe_origin_pull.py DOMAIN` | Redeploy `main`; check `origin_pull_ca` |
 | `pyracast_backup_succeeded` | Dump uploaded | None | None |
 | `pyracast_backup_skipped` | Release lock held or marker present (`reason`) | Active release or reset | None; next hour backs up |
-| `pyracast_backup_failed` | Dump failed, none verified within 90 min of backup or maintenance end, or `offsite_unverified` | `journalctl -u pyracast-backup.service`, bucket, [offsite](#offsite-rehearsal) | Fix cause, run `systemctl start pyracast-backup.service` |
+| `pyracast_backup_failed` | Dump failed, none verified within 90 min of backup or maintenance end, or `offsite_overdue` | `journalctl -u pyracast-backup.service`, bucket, [offsite](#offsite-rehearsal) | Fix cause, run `systemctl start pyracast-backup.service` |
 | `pyracast_backup_setting_invalid` | `daily_backups` in `/etc/pyracast/host.json` not boolean | File + `backup_daily_tier` in Terraform | Rerun startup script |
 | `pyracast_backup_daily_copied` | First daily dump copied to `daily/` | None | None |
 | `pyracast_backup_daily_copy_failed` | Hourly dump succeeded, `daily/` copy failed | Bucket and IAM | Next hourly run retries same UTC day |
 | `pyracast_content_sync_unhealthy` | Content timer inactive or no guide check in 10 min (`reason`) | `journalctl -u pyracast-content.service` | `systemctl enable --now pyracast-content.timer` |
 | `pyracast_rehearsal_passed` | Restore rehearsal passed | None | None |
 | `pyracast_rehearsal_failed` | Rehearsal failed in `step`; `pyracast_rehearsal_unhealthy` follows | `journalctl -u pyracast-rehearsal.service` | Fix step; `systemctl start pyracast-rehearsal.service` |
-| `pyracast_rehearsal_unhealthy` | Last rehearsal failed or stale | `/var/lib/pyracast/last-rehearsal.json` | Same as `pyracast_rehearsal_failed` |
+| `pyracast_rehearsal_unhealthy` | Last rehearsal failed or stale (for `step=offsite` see [offsite](#offsite-rehearsal)) | `/var/lib/pyracast/last-rehearsal.json` | Same as `pyracast_rehearsal_failed` |
 | `pyracast_secrets_failed` | Env-file staging failed (`category`, `secret`) | Release log, `journalctl -u pyracast.service`, reset log | Fix named secret; rerun |
 
 ### Other alerts
@@ -122,15 +122,13 @@ Test alert: `sudo python3 /opt/pyracast/current/deploy/operations_events.py --te
 
 ### Offsite rehearsal
 
-`/etc/pyracast/offsite-version` enables [nightly copies](flows/host-supervision-and-alerting.md#backups).
-Pin a numeric Secret Manager resource containing JSON strings `ENDPOINT`, `BUCKET`, `ACCESS_KEY_ID`, `SECRET_ACCESS_KEY` (bucket-only object read/write) and `RECIPIENT` (age public key).
-Install age and python3-boto3 on the host. Check `/var/lib/pyracast/offsite.json` after activation.
+Run `uv run --locked python -m scripts.enable_offsite ACCOUNT BUCKET PROJECT ZONE VM` from a dedicated full main checkout in `~/.local/share/pyracast-offsite` with cf, gcloud, age, Docker and user systemd.
+The private `/var/lib/pyracast/offsite-store.json` enables [nightly copies](flows/host-supervision-and-alerting.md#backups).
+Protect the workstation's `~/.config/pyracast-offsite` directory independently. Its identity decrypts the full runtime settings.
 
-Monthly on a separate Linux workstation with age, Docker and a current full checkout, run
-`uv run --locked --with boto3==1.45.11 python -m scripts.rehearse_offsite READER IDENTITY`.
-Keep the read-only JSON (same fields except recipient) and age identity private (0600).
-The drill rebuilds five images from the recorded commit, checks the isolated database, keys, mail hold and a plant plan, then removes its stack.
-Fence the old host before real recovery and reconcile as in step 4 below.
+Run `systemctl --user start pyracast-offsite.service` after key changes.
+Check `journalctl --user -u pyracast-offsite.service`. The monthly drill requires a recent snapshot, rebuilds five images from its commit and tests decryption, grants, counts, mail hold and a plant plan in isolation.
+Fence the old host before recovery and reconcile as in step 4 below.
 
 ## Restore a backup
 

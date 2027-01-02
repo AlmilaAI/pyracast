@@ -1,4 +1,5 @@
 # ruff: noqa: S603, S607 -- age receives a public recipient and a local archive, without a shell.
+import argparse
 import datetime
 import hashlib
 import importlib
@@ -7,95 +8,75 @@ import os
 import re
 import subprocess
 import sys
-import time
 from collections.abc import Iterator
 from contextlib import closing
 from pathlib import Path
 from typing import IO, Any, cast
 
-from deploy import host, host_contract, runtime_secrets
-from deploy.host_contract import IMAGE_KEYS
+if __package__ in (None, ""):
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-PIN = Path("/etc/pyracast/offsite-version")
+from deploy import host
+
+CONFIG = Path("/var/lib/pyracast/offsite-store.json")
 LAST = Path("/var/lib/pyracast/offsite.json")
-FAILED = Path("/var/lib/pyracast/offsite-failed")
 ALERT = Path("/var/lib/pyracast/offsite-alert")
+DRILL_ALERT = Path("/var/lib/pyracast/offsite-drill-alert")
+MAX_AGE = 36 * 3600
 KEYS = ("PYRACAST_SECRET_KEY", "PYRACAST_SECRET_KEY_FALLBACKS")
 PREFIX = "nightly/"
 OBJECT = re.compile(r"nightly/([0-9]{8}T[0-9]{6}Z-hourly-[a-f0-9]{32})\.(dump\.age|json\.age|ok)")
 BLOCK = 5 * 1024 * 1024
 
 
-def now() -> datetime.datetime:
-    return datetime.datetime.now(datetime.UTC)
-
-
-def snapshot() -> float:
-    try:
-        return float(json.loads(LAST.read_text())["snapshot"])
-    except (OSError, ValueError, TypeError, KeyError):
-        return 0
-
-
 def fields(path: Path) -> dict[str, str]:
     return dict(line.split("=", 1) for line in path.read_text().splitlines() if line)
 
 
+def sent_today(stamp: datetime.datetime) -> bool:
+    try:
+        previous = json.loads(LAST.read_text())["snapshot"]
+        return datetime.datetime.fromtimestamp(previous, datetime.UTC).date() == stamp.date()
+    except (OSError, ValueError, KeyError, TypeError, OverflowError):
+        return False
+
+
 def prepare(release: Path, name: str) -> dict[str, Any] | None:
-    if not PIN.exists():
+    if not CONFIG.exists():
         return None
     try:
-        stamp = Path(name).name[:16]
-        if not FAILED.exists() and stamp[:8] == datetime.datetime.fromtimestamp(
-            snapshot(), datetime.UTC
-        ).strftime("%Y%m%d"):
+        stamp = datetime.datetime.strptime(Path(name).name[:16], "%Y%m%dT%H%M%SZ").replace(
+            tzinfo=datetime.UTC
+        )
+        if sent_today(stamp):
             return None
         release = release.resolve(strict=True)
         pointer = json.loads(host.LAST_BACKUP.read_text())
         values = fields(release / "deploy/release.env")
         staged = fields(Path(values["RUNTIME_ENV_FILE"]))
-        images = {key: values[key] for key in IMAGE_KEYS}
         if (
             pointer["object"] != name
             or not re.fullmatch(r"[0-9a-f]{40}-[0-9a-f]{12}", release.name)
-            or not all(
-                re.fullmatch(r"[a-z0-9._/-]+@sha256:[a-f0-9]{64}", v) for v in images.values()
-            )
             or not staged.get(KEYS[0])
         ):
             raise ValueError("Incomplete recovery material.")
         return {
             "release": release.name,
-            "images": images,
-            "bootstrap": (release / "deploy/bootstrap.sql").read_text(),
-            "keys": {key: staged[key] for key in KEYS if key in staged},
-            "outside": ["GitHub source", "Cloudflare account and DNS", "mail transport"],
+            "runtime": staged,
             "object": name,
-            "snapshot": datetime.datetime.strptime(stamp, "%Y%m%dT%H%M%SZ")
-            .replace(tzinfo=datetime.UTC)
-            .timestamp(),
+            "snapshot": stamp.timestamp(),
             "counts": pointer["counts"],
         }
     except Exception as error:
-        failed(error)
+        print(f"Offsite preparation failed: {type(error).__name__}", file=sys.stderr)
         return None
 
 
-def failed(error: Exception) -> None:
-    print(f"Offsite copy failed: {type(error).__name__}", file=sys.stderr)
-    FAILED.touch()
-
-
-def credentials() -> dict[str, str]:
-    version = PIN.read_text().strip()
-    if not re.fullmatch(host_contract.MANAGED_VERSION, version):
-        raise ValueError("Pin a numeric offsite secret version.")
-    deadline = runtime_secrets.Deadline(time.monotonic() + runtime_secrets.RETRY_SECONDS)
-    token = runtime_secrets.instance_token(deadline)
-    payload = runtime_secrets.access_secret(
-        version, token, runtime_secrets.SecretName.HOST, deadline
-    )
-    return runtime_secrets.environment_values(payload)
+def settings(path: Path) -> dict[str, str]:
+    if path.stat().st_mode & 0o077:
+        raise ValueError("Restrict offsite credentials to their owner.")
+    values: dict[str, str] = json.loads(path.read_text())
+    return values
 
 
 def storage(settings: dict[str, str]) -> Any:
@@ -177,7 +158,7 @@ def upload(client: Any, bucket: str, key: str, archive: Path, recipient: str) ->
     return stream
 
 
-def verified(objects: list[str]) -> list[str]:
+def complete(objects: list[str]) -> list[str]:
     names = set(objects)
     return [
         stem
@@ -190,22 +171,22 @@ def verified(objects: list[str]) -> list[str]:
 
 def prune(client: Any, bucket: str, newest: str) -> None:
     objects = copies(client, bucket)
-    complete = verified(objects)
-    if not complete or complete[-1] != newest:
-        raise ValueError("Missing or superseded verified copy.")
+    published = complete(objects)
+    if not published or published[-1] != newest:
+        raise ValueError("Missing or superseded copy.")
     # Retain one successful snapshot per UTC date, even after an interrupted retry.
-    nights = {stem[:16]: stem for stem in complete}
-    keep = set(list(nights.values())[-14:])
+    nights = {stem[:16]: stem for stem in published}
+    keep = set(list(nights.values())[-7:])
     for key in objects:
         stem = key.split(".", 1)[0]
         if stem <= newest and stem not in keep:
             client.delete_object(Bucket=bucket, Key=key)
 
 
-def send(archive: Path, manifest: dict[str, Any]) -> None:
-    settings = credentials()
-    client = storage(settings)
-    bucket, recipient = settings["BUCKET"], settings["RECIPIENT"]
+def send(archive: Path, manifest: dict[str, Any]) -> float | None:
+    config = settings(CONFIG)
+    client = storage(config)
+    bucket, recipient = config["BUCKET"], config["RECIPIENT"]
     prefix = PREFIX + archive.stem
     stream = upload(client, bucket, prefix + ".dump.age", archive, recipient)
     payload = dict(manifest, size=stream.size, sha256=stream.digest.hexdigest())
@@ -220,3 +201,15 @@ def send(archive: Path, manifest: dict[str, Any]) -> None:
     verify(client, bucket, key, len(encrypted), hashlib.sha256(encrypted).hexdigest())
     client.put_object(Bucket=bucket, Key=prefix + ".ok", Body=b"")
     prune(client, bucket, prefix)
+
+    results = client.list_objects_v2(Bucket=bucket, Prefix="drill/").get("Contents", [])
+    if not results:
+        return None
+    latest = max(results, key=lambda item: item["LastModified"])
+    return float(latest["LastModified"].timestamp()) if latest["Key"] == "drill/passed" else 0
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description="Send an hourly archive and read it back.")
+    parser.add_argument("archive", type=Path)
+    print(json.dumps(send(parser.parse_args().archive, json.load(sys.stdin))))
