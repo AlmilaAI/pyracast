@@ -11,7 +11,6 @@ from typing import Any
 import httpx
 import psycopg
 import pytest
-from django.conf import settings
 from django.db import connection as django_connection
 from django.db import transaction
 from django.test import override_settings
@@ -28,10 +27,10 @@ from pyracast.links.simulator import Simulator
 from pyracast.plants.capacity import Values
 from pyracast.plants.operations import create_plant
 from pyracast.plants.parameters import PlantParameters
+from tests.support.database_roles import BOOTSTRAP, cluster_roles, server_parameters
+from tests.support.database_roles import offline as offline
 from tests.support.domain import NOW, established_start, make_system
 
-ROOT = Path(__file__).resolve().parents[1]
-BOOTSTRAP = (ROOT / "deploy/bootstrap.sql").read_text()
 SALT = bytes(range(16))
 CATALOG_SQL = """
 SELECT 'role ' || rolname || ' ' || rolsuper || rolcreatedb || rolcreaterole
@@ -55,17 +54,6 @@ ORDER BY 1
 """
 
 
-def server_parameters(database: str) -> dict[str, Any]:
-    default = settings.DATABASES["default"]
-    return {
-        "host": default["HOST"],
-        "port": default["PORT"],
-        "user": default["USER"],
-        "password": default["PASSWORD"],
-        "dbname": database,
-    }
-
-
 @pytest.fixture
 def scratch_database() -> Iterator[str]:
     name = f"pyracast_bootstrap_{uuid.uuid4().hex[:12]}"
@@ -76,17 +64,6 @@ def scratch_database() -> Iterator[str]:
     finally:
         with psycopg.connect(**server_parameters("postgres"), autocommit=True) as server:
             server.execute(sql.SQL("DROP DATABASE {} WITH (FORCE)").format(sql.Identifier(name)))
-
-
-@contextmanager
-def cluster_roles() -> Iterator[None]:
-    # Roles belong to the cluster, advisory locks to one database: lock in a shared database.
-    with psycopg.connect(**server_parameters("postgres"), autocommit=True) as lock:
-        lock.execute("SELECT pg_advisory_lock(hashtext('pyracast-bootstrap'))")
-        try:
-            yield
-        finally:
-            lock.execute("SELECT pg_advisory_unlock(hashtext('pyracast-bootstrap'))")
 
 
 def provision(database: str) -> list[str]:
@@ -178,6 +155,39 @@ def test_links_collects_under_its_role_on_the_migrated_schema(
         assert LinkedHour.objects.filter(basis="export", mwh__gt=0).exists()
         assert SourceReply.objects.filter(endpoint="inventory").exists()
         assert SourceAccount.objects.get(pk=pk).lease_token is None
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    ("before", "migrate"),
+    [
+        (
+            "ALTER TABLE links_device RENAME COLUMN repair TO old_repair",
+            "ALTER TABLE links_device RENAME COLUMN old_repair TO repair",
+        ),
+        (
+            "ALTER TABLE links_sourcereply RENAME TO old_reply",
+            "ALTER TABLE old_reply RENAME TO links_sourcereply",
+        ),
+    ],
+)
+def test_links_keeps_serving_grants_until_the_whole_schema_is_ready(
+    before: str, migrate: str
+) -> None:
+    with migrated_roles(), django_connection.cursor() as cursor:
+        cursor.execute("REVOKE UPDATE (missing) ON links_sourcegrant FROM pyracast_links")
+        cursor.execute(before)
+        cursor.execute(BOOTSTRAP)
+        rights = """
+            SELECT has_column_privilege('pyracast_links', 'links_sourcegrant', 'missing', 'UPDATE'),
+                   has_column_privilege('pyracast_links', 'links_sourcegrant', 'progress', 'UPDATE')
+        """
+        cursor.execute(rights)
+        assert cursor.fetchone() == (False, True)
+        cursor.execute(migrate)
+        cursor.execute(BOOTSTRAP)
+        cursor.execute(rights)
+        assert cursor.fetchone() == (True, True)
 
 
 @pytest.mark.django_db

@@ -25,10 +25,11 @@ export HTTP_BIND=127.0.0.1:18080 HTTPS_BIND=127.0.0.1:18443 LOCAL_HTTPS_BIND=127
 export LINKS_ENV_FILE="$temporary/links.env"
 export RUNTIME_ENV_FILE="$temporary/runtime.env" BROKER_ENV_FILE="$temporary/broker.env"
 export MIGRATION_ENV_FILE="$temporary/migration.env" DATABASE_ENV_FILE="$temporary/database.env"
-cat > "$LINKS_ENV_FILE" <<'ENV'
+links_password=$(uv run --no-project --python 3.15.2 python -c 'import secrets; print(secrets.token_urlsafe(32))')
+printf 'PGPASSWORD=%s\n' "$links_password" > "$LINKS_ENV_FILE"
+cat >> "$LINKS_ENV_FILE" <<'ENV'
 PYRACAST_SECRET_KEY=container-smoke-only-93e4628185e354a7b06c9d1202375a543cf34c69e8e3233c
 PGUSER=pyracast_links
-PGPASSWORD=smoke-links
 PYRACAST_RABBITMQ_URL=amqp://pyracast:smoke-broker@rabbitmq:5672/%2F
 ENV
 cat > "$RUNTIME_ENV_FILE" <<'ENV'

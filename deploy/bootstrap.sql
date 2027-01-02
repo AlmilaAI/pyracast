@@ -64,32 +64,31 @@ BEGIN
 END $$;
 RESET ROLE;
 
--- A restore brings its old ACLs. Rebuild only the collector's rights, including column grants.
-REVOKE ALL ON ALL TABLES IN SCHEMA public FROM pyracast_links;
-REVOKE ALL ON ALL SEQUENCES IN SCHEMA public FROM pyracast_links;
-DO $$
+-- Before migration, keep the serving grants intact if the new schema is incomplete.
+-- After migration or restore, replace the collector's table and column grants together.
+DO $links$
 BEGIN
-  -- The first pass can precede the workspace connection migration.
-  IF EXISTS (SELECT FROM pg_attribute WHERE attrelid = to_regclass('public.links_sourcegrant')
-             AND attname = 'missing' AND NOT attisdropped) THEN
-    GRANT SELECT (id, deleted_at) ON public.accounts_tenant TO pyracast_links;
-    GRANT SELECT (id, region_id) ON public.plants_plant TO pyracast_links;
-    GRANT SELECT (id, tenant_id, deleted_at, status, revision, approved_revision,
-                  latitude, longitude, timezone) ON public.regions_region TO pyracast_links;
-    GRANT SELECT, UPDATE (phase, revision, next_attempt, accepted_at, failure, lost_at,
-        discovery, discard_at, page, secret, candidate, session, expires_at, renewing, pace,
-        status, refusal, attempts, lease_token, lease_expires_at, due_at, dispatched_at,
-        last_success) ON public.links_sourceaccount TO pyracast_links;
-    GRANT SELECT (id, account_id, external_id, plant_id, revoked_at, missing, refusal, progress,
-                  denied_at, last_data_at, last_poll_at, missed_since),
-          UPDATE (refusal, progress, denied_at, repaired_at, last_data_at, last_poll_at,
-                  missed_since, missing) ON public.links_sourcegrant TO pyracast_links;
-    GRANT SELECT, INSERT, UPDATE (retired_at, serial, last_seen, model, rated_kw, repair,
-        polled_at, sample_at, fresh, latest) ON public.links_device TO pyracast_links;
-    GRANT SELECT, INSERT, UPDATE ("values", revision, arrived_at)
-        ON public.links_deviceday TO pyracast_links;
-    GRANT SELECT, INSERT ON public.links_linkedhour TO pyracast_links;
-    -- Django returns the identity after an insert. The payload stays unreadable.
-    GRANT INSERT, SELECT (id) ON public.links_sourcereply TO pyracast_links;
-  END IF;
-END $$;
+  REVOKE ALL ON ALL TABLES IN SCHEMA public FROM pyracast_links;
+  REVOKE ALL ON ALL SEQUENCES IN SCHEMA public FROM pyracast_links;
+  GRANT SELECT (id, deleted_at) ON public.accounts_tenant TO pyracast_links;
+  GRANT SELECT (id, region_id) ON public.plants_plant TO pyracast_links;
+  GRANT SELECT (id, tenant_id, deleted_at, status, revision, approved_revision,
+                latitude, longitude, timezone) ON public.regions_region TO pyracast_links;
+  GRANT SELECT, UPDATE (phase, revision, next_attempt, accepted_at, failure, lost_at,
+      discovery, discard_at, page, secret, candidate, session, expires_at, renewing, pace,
+      status, refusal, attempts, lease_token, lease_expires_at, due_at, dispatched_at,
+      last_success) ON public.links_sourceaccount TO pyracast_links;
+  GRANT SELECT (id, account_id, external_id, plant_id, revoked_at, missing, refusal, progress,
+                denied_at, last_data_at, last_poll_at, missed_since),
+        UPDATE (refusal, progress, denied_at, repaired_at, last_data_at, last_poll_at,
+                missed_since, missing) ON public.links_sourcegrant TO pyracast_links;
+  GRANT SELECT, INSERT, UPDATE (retired_at, serial, last_seen, model, rated_kw, repair,
+      polled_at, sample_at, fresh, latest) ON public.links_device TO pyracast_links;
+  GRANT SELECT, INSERT, UPDATE ("values", revision, arrived_at)
+      ON public.links_deviceday TO pyracast_links;
+  GRANT SELECT, INSERT ON public.links_linkedhour TO pyracast_links;
+  -- Django returns the identity after an insert. The payload stays unreadable.
+  GRANT INSERT, SELECT (id) ON public.links_sourcereply TO pyracast_links;
+EXCEPTION WHEN undefined_table OR undefined_column THEN
+  NULL;
+END $links$;

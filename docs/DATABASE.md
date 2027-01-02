@@ -84,6 +84,8 @@ one-line update here, and an independent reviewer, never its author.
   reply inserts. Test the migrated schema with `tests/test_deployment_bootstrap.py`.
   `deploy/runtime_secrets.py` derives its password from the pinned random app password with
   HMAC-SHA256 and stages a separate `links.env`. Both logins rotate together after drain.
+  Keep `CREATE ROLE pyracast_links` on revert because later dumps name the role.
+  The role limits database access only. The container still holds the broker login and site key.
 - Every `public` table belongs to one policy in `tests/support/table_policies.py`, backed by
   scheduled sweeps in `src/pyracast/retention.py` (500 rows per cycle) and 30-day purge of trashed
   plants and workspaces (`src/pyracast/trash.py`, `src/pyracast/workspace_deletion.py`).
