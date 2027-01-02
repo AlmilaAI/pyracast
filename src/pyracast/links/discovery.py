@@ -1,5 +1,4 @@
 import json
-from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import cast
 
@@ -25,29 +24,27 @@ def expire_stations(now: datetime, limit: int | None = None) -> int:
     return expired.update(discovery=b"", discard_at=None, page=1, revision=F("revision") + 1)
 
 
-@dataclass(eq=False)
-class DisabledStationExpiry:
-    next_check: datetime | None = None
-
-    def __call__(self, now: datetime, limit: int) -> int:
-        # While enabled the collector dispatcher expires lists. While off no new list
-        # can arrive, so sleep until the first remaining deadline or check again tomorrow.
-        if settings.PYRACAST_PLANT_LINKS:
-            self.next_check = None
-            return 0
-        if self.next_check and now < self.next_check:
-            return 0
-        count = expire_stations(now, limit)
-        self.next_check = (
-            SourceAccount.objects.filter(discard_at__isnull=False)
-            .order_by("discard_at")
-            .values_list("discard_at", flat=True)
-            .first()
-        ) or now + timedelta(days=1)
-        return count
+_next_station_check: datetime | None = None
 
 
-expire_disabled_stations = DisabledStationExpiry()
+def expire_disabled_stations(now: datetime, limit: int) -> int:
+    global _next_station_check
+
+    # While enabled the collector dispatcher expires lists. While off no new list
+    # can arrive, so sleep until the first remaining deadline or check again tomorrow.
+    if settings.PYRACAST_PLANT_LINKS:
+        _next_station_check = None
+        return 0
+    if _next_station_check and now < _next_station_check:
+        return 0
+    count = expire_stations(now, limit)
+    _next_station_check = (
+        SourceAccount.objects.filter(discard_at__isnull=False)
+        .order_by("discard_at")
+        .values_list("discard_at", flat=True)
+        .first()
+    ) or now + timedelta(days=1)
+    return count
 
 
 @sensitive_variables()
