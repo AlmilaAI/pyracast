@@ -81,6 +81,15 @@ from tests.support.step_up import with_proof
 from tests.support.support_visits import editing_on, support_headers
 
 CUSTOMER_FIELDS = {
+    "expires",
+    "firm",
+    "installer_site",
+    "installer_delivery",
+    "list_expired",
+    "installer_until",
+    "location",
+    "url",
+    "withdraw",
     "came_back",
     "changed_to",
     "decision",

@@ -1433,6 +1433,25 @@ CASES: Mapping[tuple[str, str], IsolationCase] = {
         OK,
     ),
     (CHANGE_REQUESTS + "<int:request_id>/withdraw/", "POST"): write(REQUEST_SLOTS, empty_body),
+    ("api/installer/", "POST"): unscoped(
+        "The bearer has access to one setup only.",
+        every(NOT_FOUND),
+        body(lambda _pair, _values: {"token": "inactive"}),
+    ),
+    (TENANT + "links/installer/", "POST"): write(
+        {
+            **TENANT_SLOTS,
+            "body:/account": lambda objects: objects.connection_id,
+            "body:/site": region,
+        },
+        body(
+            lambda _pair, values: {
+                "account": values["body:/account"],
+                "revision": 4,
+                "site": values["body:/site"],
+            }
+        ),
+    ),
     (TENANT + "links/", "GET"): read(
         {**TENANT_SLOTS, "query:account": lambda objects: objects.connection_id},
         listing(lambda objects: {objects.connection_id}, "accounts"),
@@ -2219,6 +2238,16 @@ NOT_REFERENCES: Mapping[tuple[str, str, str], str] = {
     ("api/tenants/", "POST", "body:/name"): TEXT,
     ("api/feeds/<int:tenant_id>/portfolio.csv", "GET", "query:date"): TIME,
     ("api/feeds/<int:tenant_id>/portfolio.xlsx", "GET", "query:date"): TIME,
+    ("api/installer/", "POST", "body:/token"): "A bearer token for one installation.",
+    ("api/installer/", "POST", "body:/revision"): VERSION,
+    ("api/installer/", "POST", "body:/host"): TEXT,
+    ("api/installer/", "POST", "body:/deadline"): TIME,
+    (TENANT + "links/installer/", "POST", "body:/revision"): VERSION,
+    (
+        TENANT + "links/installer/",
+        "POST",
+        "body:/email",
+    ): "A service address supplied by the administrator.",
     (TENANT + "links/", "POST", "body:/revision"): VERSION,
     (TENANT + "links/", "POST", "body:/step"): AMOUNT,
     (TENANT + "links/", "POST", "body:/host"): TEXT,

@@ -36,6 +36,7 @@ function Connections({
     const refresh = useRefresh();
     const [state, setState] = useState<Read>({ kind: "loading" });
 
+    const [version, reload] = useState(0);
     const writing = state.kind === "writing";
     const paused = writing || state.kind === "failed";
     useEffect(() => {
@@ -51,6 +52,8 @@ function Connections({
                 if (!active) return;
                 setState({ kind: "ready", data });
                 const row = data.accounts[0];
+                if (!id && data.accounts.some((a) => a.installer_until))
+                    timer = window.setTimeout(() => void read(), 10000);
                 if (id && row) {
                     const checking =
                         !row.failure &&
@@ -59,7 +62,13 @@ function Connections({
                             row.plants.some((p) => p.link.state === "denied"));
                     timer = window.setTimeout(
                         () => void read(),
-                        checking ? 2000 : row.code ? 10000 : 30000,
+                        checking
+                            ? 2000
+                            : row.installer_until
+                              ? 5000
+                              : row.code
+                                ? 10000
+                                : 30000,
                     );
                 }
             } catch {
@@ -75,7 +84,7 @@ function Connections({
             active = false;
             window.clearTimeout(timer);
         };
-    }, [tenant, id, paused]);
+    }, [tenant, id, paused, version]);
     const back = routes.settings(tenant);
     const error = state.kind === "failed" && (
         <Notice error>
@@ -155,7 +164,7 @@ function Connections({
             >
                 {account ? (
                     <Details
-                        key={account.revision}
+                        reload={() => reload((v) => v + 1)}
                         tenant={tenant}
                         account={account}
                         data={data}

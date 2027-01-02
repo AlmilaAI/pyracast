@@ -23,8 +23,10 @@ from pyracast.background.deadlines import (
 )
 from pyracast.encryption import secret_cipher
 from pyracast.links.accounts import active_grants
+from pyracast.links.connections import code_expired
 from pyracast.links.contract import Reader, RefusalError, reader
 from pyracast.links.discovery import append_page, clear_stations, expire_stations, stations
+from pyracast.links.installers import process_installer_links
 from pyracast.links.models import Device, SourceAccount, SourceGrant, State
 from pyracast.links.overview import record_poll
 from pyracast.links.schedule import DAY, ZONE, Task, budget, plan, route
@@ -75,6 +77,7 @@ def dispatch(actor: Actor[[int], None], now: datetime) -> int:
     if not settings.PYRACAST_PLANT_LINKS:
         return 0
     expire_stations(now)
+    process_installer_links(now, PUBLISH_BATCH)
     due = SourceAccount.objects.filter(
         _due(now), Q(dispatched_at=None) | Q(dispatched_at__lte=now - DISPATCH_RESERVATION)
     )
@@ -295,15 +298,23 @@ def _owner(pk: int, token: UUID) -> SourceAccount:
     return account
 
 
+def _check_login(before: SourceAccount, current: SourceAccount, now: datetime) -> None:
+    if code_expired(current, now) or (before.candidate or before.secret) != (
+        current.candidate or current.secret
+    ):
+        raise FencedError
+
+
 @transaction.atomic
-def _guard(pk: int, token: UUID, task: Task, deadline: datetime, limit: int) -> None:
-    account = _owner(pk, token)
+def _guard(before: SourceAccount, token: UUID, task: Task, deadline: datetime, limit: int) -> None:
+    account = _owner(before.pk, token)
     now = timezone.now()
     if now >= deadline:
         raise FencedError
     _scope(account, task, lock=False)
     endpoint = route(task)
     if endpoint == "login":
+        _check_login(before, account, now)
         login = account.pace.setdefault("login", {})
         recent = [at for at in login.get("recent", []) if at >= now.timestamp() - 600]
         if len(recent) >= 4 or login.get("until", 0) > now.timestamp():
@@ -324,12 +335,13 @@ def _guard(pk: int, token: UUID, task: Task, deadline: datetime, limit: int) -> 
 
 
 @sensitive_variables()
-def _login(account: SourceAccount, token: UUID, task: Task, adapter: Reader) -> bool:
+def _login(before: SourceAccount, token: UUID, task: Task, adapter: Reader) -> bool:
     cipher = secret_cipher(b"link-secret")
-    secret = cipher.decrypt(bytes(account.candidate or account.secret)).decode()
-    result = adapter.login(account.username, secret)
+    secret = cipher.decrypt(bytes(before.candidate or before.secret)).decode()
+    result = adapter.login(before.username, secret)
     with transaction.atomic():
-        account = _owner(account.pk, token)
+        account = _owner(before.pk, token)
+        _check_login(before, account, timezone.now())
         try:
             _scope(account, task, lock=True)
         except FencedError:
@@ -374,8 +386,17 @@ def _commit(pk: int, token: UUID, task: Task, answer: Answer, adapter: Reader) -
     account = _owner(pk, token)
     _scope(account, task, lock=True)
     arrived = timezone.now()
+    denied = any(grant.denied_at for grant in task.grants)
     if store(task, answer, arrived, adapter) and task.endpoint in {"hourly", "live"}:
         account.last_success = arrived
+    if (
+        denied
+        and not any(grant.denied_at for grant in task.grants)
+        and not SourceGrant.objects.filter(
+            account=account, revoked_at=None, denied_at__isnull=False
+        ).exists()
+    ):
+        account.revision += 1
     record_poll(task, arrived)
     account.renewing = False
     _pace(account, task, "", arrived)
@@ -420,7 +441,7 @@ def _turn(pk: int, token: UUID, client: httpx.Client, deadline: datetime) -> boo
         account.host,
         auth,
         client,
-        lambda: _guard(pk, token, task, deadline, limit),
+        lambda: _guard(account, token, task, deadline, limit),
         allow_loopback=settings.DEBUG,
     )
     limit = 0
@@ -441,7 +462,7 @@ def _turn(pk: int, token: UUID, client: httpx.Client, deadline: datetime) -> boo
         if not selected:
             with transaction.atomic():
                 current = _owner(pk, token)
-                if current.pace != account.pace:
+                if current.revision == account.revision and current.pace != account.pace:
                     current.pace = account.pace
                     current.save(update_fields=["pace"])
             return False
@@ -468,7 +489,10 @@ def _turn(pk: int, token: UUID, client: httpx.Client, deadline: datetime) -> boo
             _commit(pk, token, task, _read(adapter, task), adapter)
     except RefusalError as error:
         with transaction.atomic():
+            before = account
             account = _owner(pk, token)
+            if not auth:
+                _check_login(before, account, timezone.now())
             _scope(account, task, lock=True)
             _failure(account, task, error.reason, timezone.now())
             account.save(update_fields=COLLECTION_FIELDS)
@@ -509,6 +533,9 @@ def collect(pk: int, *, transport: httpx.BaseTransport | None = None) -> None:
                 timezone.now() + timedelta(seconds=30),
                 datetime.fromtimestamp(account.pace.get("login", {}).get("until", 0), UTC),
             )
+            if account.candidate and account.failure == "login_refused":
+                account.status = State.BLOCKED
+                account.due_at = None
             if account.phase in {"guide", "choose"} and not _grants(pk).exists():
                 account.due_at = None
             account.save(update_fields=COLLECTION_FIELDS)

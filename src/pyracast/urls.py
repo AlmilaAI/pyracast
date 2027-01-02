@@ -9,7 +9,7 @@ from pyracast.api.feed_tokens import (
     WorkspaceFeedTokensView,
     WorkspaceFeedTokenView,
 )
-from pyracast.api.links import ConnectionsView
+from pyracast.api.links import ConnectionsView, InstallerView, ShareView
 from pyracast.api.portfolio import (
     FeedPortfolioCsvView,
     FeedPortfolioWorkbookView,
@@ -96,6 +96,8 @@ urlpatterns = [
     path("api/tenants/<int:tenant_id>/portfolio.csv", WorkspacePortfolioCsvView.as_view()),
     path("api/tenants/<int:tenant_id>/portfolio.xlsx", WorkspacePortfolioWorkbookView.as_view()),
     path("api/tenants/<int:tenant_id>/terms/", WorkspaceTermsView.as_view()),
+    path("api/installer/", InstallerView.as_view()),
+    path("api/tenants/<int:tenant_id>/links/installer/", ShareView.as_view()),
     path("api/tenants/<int:tenant_id>/links/", ConnectionsView.as_view()),
     path("api/tenants/<int:tenant_id>/members/", WorkspaceMembersView.as_view()),
     path("api/tenants/<int:tenant_id>/members/<int:user_id>/", WorkspaceMemberView.as_view()),

@@ -720,16 +720,24 @@ def _another_workspace_is_absent(exchange: Exchange, form: Form, actor: Actor) -
     ("route", "method"), list(CASES), ids=[f"{method} {route}" for route, method in CASES]
 )
 def test_a_member_of_another_workspace_cannot_tell_or_touch_its_objects(
-    route: str, method: str, pair: WorkspacePair, inputs: InputReads, settings: LazySettings
+    route: str,
+    method: str,
+    pair: WorkspacePair,
+    inputs: InputReads,
+    settings: LazySettings,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    if route.endswith("/links/"):
-        import httpx
-
+    if route.endswith("/installer/"):
+        settings.PYRACAST_PLANT_LINKS = True
+    if route.endswith(("/links/", "/links/installer/")):
         from pyracast.links.connections import change as change_link
         from pyracast.links.runtime import collect
         from pyracast.links.simulator import Simulator
 
         settings.PYRACAST_PLANT_LINKS = True
+        morning = NOW - timedelta(hours=6)
+        if route.endswith("/installer/"):
+            monkeypatch.setattr(timezone, "now", lambda: morning)
         change_link(
             Member(pair.b.screens.admin),
             pair.b.tenant_id,
@@ -737,7 +745,23 @@ def test_a_member_of_another_workspace_cannot_tell_or_touch_its_objects(
             account=pair.b.connection_id,
             revision=1,
         )
-        collect(pair.b.connection_id, transport=httpx.MockTransport(Simulator(setup=True)))
+        transport = httpx.MockTransport(Simulator(setup=True, stuck=True))
+        collect(pair.b.connection_id, transport=transport)
+        if route.endswith("/installer/"):
+            change_link(
+                Member(pair.b.screens.admin),
+                pair.b.tenant_id,
+                "choose",
+                account=pair.b.connection_id,
+                revision=3,
+                choices={"NE=1": pair.b.plant.pk},
+            )
+            with monkeypatch.context() as clock:
+                for interval in range(9):
+                    stamp = morning + timedelta(minutes=interval * 15)
+                    clock.setattr(timezone, "now", lambda at=stamp: at)
+                    collect(pair.b.connection_id, transport=transport)
+            monkeypatch.setattr(timezone, "now", lambda: NOW)
     case = CASES[route, method]
     policy = ROUTE_POLICIES[route][method]
     control = _control(policy)

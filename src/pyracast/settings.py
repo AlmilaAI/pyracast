@@ -276,6 +276,7 @@ REST_FRAMEWORK = {
         "refused_rows": "20/hour",
         "submission": "30/hour",
         "plant_search": "60/min",
+        "installer": "90/min",
         "invitation": "60/hour",
         "feed_read": "60/min",
         "proof_request": "60/hour",
