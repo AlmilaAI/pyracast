@@ -186,7 +186,7 @@ for (const entry of pages) {
                 await expect(
                     page.locator(
                         'main a[href="' +
-                            signUpPath(entry.path === "/" ? "en" : "tr") +
+                            signUpPath(entry.path === "/" ? "en" : "tr", "") +
                             '"]:visible',
                     ),
                 ).toHaveCount(1);

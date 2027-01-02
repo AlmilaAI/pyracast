@@ -119,7 +119,7 @@ for (const language of languages)
         const input = page.getByRole("combobox", { name: label });
         await expect(
             page.getByRole("link", { name: start }).first(),
-        ).toHaveAttribute("href", signUpPath(language));
+        ).toHaveAttribute("href", signUpPath(language, ""));
         await input.fill(plant.province);
         const options = page.getByRole("option");
         await expect(options).toHaveCount(
@@ -184,7 +184,7 @@ test("a typed name takes the visitor to its plant first, an unknown one to sign-
         route.fulfill({ body: "" }),
     );
     await start.click();
-    await expect(page).toHaveURL(signUpPath("tr"));
+    await expect(page).toHaveURL(signUpPath("tr", ""));
     expect(
         await page.evaluate(() =>
             sessionStorage.getItem("pyracast.chosenPlant"),
@@ -224,7 +224,7 @@ for (const language of languages)
             );
             await open(page, language);
             await link.click();
-            await expect(page).toHaveURL(signUpPath(language));
+            await expect(page).toHaveURL(signUpPath(language, ""));
             expect(await carried()).toBeNull();
         }
 
@@ -232,7 +232,7 @@ for (const language of languages)
         await page.getByRole("combobox", { name: label }).fill(plant.eic);
         await page.getByRole("option").click();
         await unlicensed.click();
-        await expect(page).toHaveURL(signUpPath(language));
+        await expect(page).toHaveURL(signUpPath(language, ""));
         expect(await carried()).toBeNull();
     });
 
@@ -269,7 +269,7 @@ test("a press before the plant list is there waits for it", async ({
         await list.promise;
         await route.continue();
     });
-    await page.getByRole("combobox", { name: words.tr.plant }).fill(plant.eic);
+    await page.getByRole("combobox", { name: words.tr.plant }).fill(plant.name);
     const start = page.getByRole("link", { name: words.tr.start }).first();
     await start.click();
     await expect(start).toHaveAttribute("aria-busy", "true");
@@ -278,6 +278,111 @@ test("a press before the plant list is there waits for it", async ({
     await expect(next).toBeFocused();
     await next.click();
     await expect(page).toHaveURL(signUpPath("tr", plant.eic));
+});
+
+test("a plant list that comes late leaves a visitor who went on alone", async ({
+    page,
+}) => {
+    const start = page.getByRole("link", { name: words.tr.start }).first();
+    /** Presses start with a name that no plant has, before the list is there. */
+    async function pressEarly() {
+        await page.unrouteAll();
+        await page.route("**/app/?signup=1*", (route) =>
+            route.fulfill({ body: "" }),
+        );
+        await open(page, "tr");
+        await expect(page.locator("figure canvas")).toBeVisible();
+        const list = Promise.withResolvers<void>();
+        await page.route("**/_next/static/chunks/**", async (route) => {
+            await list.promise;
+            await route.continue();
+        });
+        await page
+            .getByRole("combobox", { name: words.tr.plant })
+            .fill("böyle bir santral yok");
+        await start.click();
+        await expect(start).toHaveAttribute("aria-busy", "true");
+        return list;
+    }
+    let list = await pressEarly();
+    await page.locator('header a[href="#how"]:visible').click();
+    await expect(start).toHaveAttribute("aria-busy", "false");
+    list.resolve();
+    await page
+        .getByRole("combobox", { name: words.tr.plant })
+        .fill("yine yok böyle bir santral");
+    await expect(page.getByText(/^Eşleşme yok/)).toBeVisible();
+    await expect(page).toHaveURL(/\/tr\/#how$/);
+
+    list = await pressEarly();
+    list.resolve();
+    await expect(page).toHaveURL(signUpPath("tr", ""));
+
+    // Nobody waits for it longer than five seconds.
+    await pressEarly();
+    await page.clock.runFor(5000);
+    await expect(page).toHaveURL(signUpPath("tr", ""));
+});
+
+test("a code typed in full goes to sign-up without the plant list", async ({
+    page,
+}) => {
+    const { eic } = plants[0]!;
+    await open(page, "tr");
+    await expect(page.locator("figure canvas")).toBeVisible();
+    await page.route("**/_next/static/chunks/**", (route) => route.abort());
+    await page.route("**/app/?signup=1*", (route) =>
+        route.fulfill({ body: "" }),
+    );
+    const input = page.getByRole("combobox", { name: words.tr.plant });
+    const start = page.getByRole("link", { name: words.tr.start }).first();
+    // One wrong character is no code.
+    await input.fill(`${eic.slice(0, -1)}${eic.endsWith("A") ? "B" : "A"}`);
+    await expect(start).toHaveAttribute("href", signUpPath("tr", ""));
+    await input.fill(` ${eic.toLowerCase()} `);
+    await start.click();
+    await expect(page).toHaveURL(signUpPath("tr", eic));
+    expect(
+        await page.evaluate(() =>
+            sessionStorage.getItem("pyracast.chosenPlant"),
+        ),
+    ).toBe(eic);
+});
+
+test("before the script every link says that no plant was chosen", async ({
+    page,
+}) => {
+    await page.route("**/_next/static/chunks/**/*.js*", (route) =>
+        route.abort(),
+    );
+    await page.goto("/tr/");
+    const links = page.locator('a[href^="/app/?signup=1"]');
+    expect(await links.count()).toBeGreaterThan(2);
+    for (const link of await links.all())
+        await expect(link).toHaveAttribute("href", signUpPath("tr", ""));
+});
+
+test("the chosen plant crosses to the other language and leaves the address", async ({
+    page,
+}) => {
+    const plant = plants[0]!;
+    await open(page, "tr");
+    await page.getByRole("combobox", { name: words.tr.plant }).fill(plant.eic);
+    await page.getByRole("option").click();
+    await page.getByRole("link", { name: "EN, English" }).click();
+    await expect(
+        page.getByRole("combobox", { name: words.en.plant }),
+    ).toHaveValue(`${plant.name} · ${plant.province} · ${plant.eic}`);
+    await expect(page).toHaveURL("/");
+    await expect(
+        page.getByRole("link", { name: words.en.next }),
+    ).toHaveAttribute("href", signUpPath("en", plant.eic));
+
+    await page.goto("/?plant=40W0000000123056");
+    await expect(page).toHaveURL("/");
+    await expect(
+        page.getByRole("combobox", { name: words.en.plant }),
+    ).toHaveValue("");
 });
 
 test("sign-up stays open when the plant list or the tab's storage fails", async ({
@@ -299,7 +404,7 @@ test("sign-up stays open when the plant list or the tab's storage fails", async 
         route.fulfill({ body: "" }),
     );
     await page.getByRole("link", { name: words.tr.start }).first().click();
-    await expect(page).toHaveURL(signUpPath("tr"));
+    await expect(page).toHaveURL(signUpPath("tr", ""));
 });
 
 for (const language of languages)
@@ -709,7 +814,7 @@ for (const language of languages)
             page.locator("#plants-info").getByRole("link", { name });
         await expect(
             plantLink(language === "tr" ? "Hesap açın" : "Create account"),
-        ).toHaveAttribute("href", signUpPath(language));
+        ).toHaveAttribute("href", signUpPath(language, ""));
         await plantLink(
             language === "tr" ? "Bize ulaşın" : "Talk to us",
         ).click();

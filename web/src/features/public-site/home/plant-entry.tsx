@@ -2,10 +2,10 @@
 
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 import type { Language } from "@/i18n/language";
-import { signUpPath } from "@/lib/sign-up-path";
+import { checkEic } from "@/lib/eic";
 import type { Plant } from "../match-plant";
 import { usePlantSearch } from "../use-plant-search";
-import { carryPlant, useChosenPlant } from "./chosen-plant";
+import { signUpWith, useChosenPlant } from "./chosen-plant";
 import { Icon } from "./icon";
 import styles from "./home.module.css";
 
@@ -18,6 +18,8 @@ export type FinderCopy = {
     count: string;
     code: string;
 };
+
+const longestWaitMs = 5000;
 
 const nameOf = ({ name, province, eic }: Plant) =>
     [name, province, eic].join(" · ");
@@ -40,6 +42,11 @@ export function PlantEntry({
     });
     const { matches, query, loading } = finder;
     const listed = finder.visible && query.trim() !== "";
+    const typed = checkEic(query);
+    const signUp = signUpWith(
+        language,
+        chosen ?? (typed.kind === "accepted" ? { eic: typed.code } : null),
+    );
     const takeTyped = useEffectEvent(() => {
         const input = field.current!;
         if (!input.value) return;
@@ -48,8 +55,28 @@ export function PlantEntry({
     });
     // A slow connection lets the visitor write before the script is there.
     useEffect(() => takeTyped(), []);
+    const goOn = useEffectEvent(() => {
+        setHeld(false);
+        if (!loading) return start.current!.click();
+        signUp.onClick();
+        window.location.assign(signUp.href);
+    });
     useEffect(() => {
-        if (held && !loading) start.current!.click();
+        if (!held) return;
+        const timer = setTimeout(goOn, loading ? longestWaitMs : 0);
+        // Whatever the visitor does next takes the place of the press that waits.
+        const signs = ["pointerdown", "keydown", "wheel", "pagehide"];
+        const listening = new AbortController();
+        for (const sign of signs)
+            window.addEventListener(sign, () => setHeld(false), {
+                capture: true,
+                passive: true,
+                signal: listening.signal,
+            });
+        return () => {
+            clearTimeout(timer);
+            listening.abort();
+        };
     }, [held, loading]);
     return (
         <>
@@ -78,20 +105,19 @@ export function PlantEntry({
                 <a
                     ref={start}
                     className={styles.button}
-                    href={signUpPath(language, chosen?.eic)}
+                    href={signUp.href}
                     aria-busy={held}
                     onClick={(event) => {
                         // A typed name needs a choice first, unless the list has nothing for it.
                         const open = !chosen && query.trim() !== "";
-                        setHeld(open && loading);
-                        if (open && (loading || matches.length > 0)) {
-                            event.preventDefault();
-                            if (matches.length === 1)
-                                finder.choose(matches[0]!);
-                            else if (!loading) field.current?.focus();
-                            return;
-                        }
-                        carryPlant(chosen);
+                        const waits =
+                            open && loading && typed.kind === "refused";
+                        setHeld(waits);
+                        if (!waits && !(open && matches.length > 0))
+                            return signUp.onClick();
+                        event.preventDefault();
+                        if (matches.length === 1) finder.choose(matches[0]!);
+                        else if (!waits) field.current?.focus();
                     }}
                 >
                     {chosen ? copy.next : copy.start}

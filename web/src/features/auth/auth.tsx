@@ -98,15 +98,18 @@ function readChosenPlant(): { eic: string; name?: string } | undefined {
         for (let i = 0; i < 15; i++) w += a.indexOf(c[i]!) * (16 - i);
         return c[15] === a[36 - ((w - 1) % 37)] ? c : undefined;
     };
-    const q = valid(new URLSearchParams(location.search).get("plant"));
+    const asked = new URLSearchParams(location.search).get("plant");
+    const q = valid(asked);
     const key = "pyracast.chosenPlant";
     try {
         const stored = sessionStorage.getItem(key);
         const name = sessionStorage.getItem(`${key}Name`) ?? undefined;
-        if (q) {
-            sessionStorage.setItem(key, q);
-            if (stored !== q) sessionStorage.removeItem(`${key}Name`);
-            return { eic: q, name: stored === q ? name : undefined };
+        // An address that names a plant, or none, outranks an earlier choice in this tab.
+        if (asked !== null && stored !== q) {
+            sessionStorage.removeItem(`${key}Name`);
+            sessionStorage.removeItem(key);
+            if (q) sessionStorage.setItem(key, q);
+            return q ? { eic: q } : undefined;
         }
         const eic = valid(stored);
         return eic ? { eic, name } : undefined;

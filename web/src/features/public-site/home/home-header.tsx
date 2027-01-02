@@ -8,9 +8,8 @@ import { eu15Path } from "@/lib/eu15-metadata";
 import { routes } from "@/lib/routes";
 import { Brand } from "@/ui/brand";
 import { homeCopy } from "../home-copy";
-import { LanguageLink } from "../language-link";
 import { MobileMenu } from "../site-frame";
-import { SignUpLink } from "./chosen-plant";
+import { HomeLanguageLink, SignUpLink } from "./chosen-plant";
 import styles from "./home.module.css";
 
 /** Sections that are on the page only with their figures or rules. */
@@ -45,7 +44,6 @@ export function HomeHeader({
     nonce: string | undefined;
 }) {
     const tr = language === "tr";
-    const other = tr ? "en" : "tr";
     const copy = homeCopy[language];
     const label = tr ? "Ana menü" : "Primary";
     const links = (
@@ -62,13 +60,7 @@ export function HomeHeader({
                 </a>
                 <nav aria-label={label}>{links}</nav>
                 <div className={styles.tools}>
-                    <LanguageLink
-                        href={`${publicPath(other, "home")}?language=${other}`}
-                        language={other}
-                        label={tr ? "EN, English" : "TR, Türkçe"}
-                    >
-                        {other.toUpperCase()}
-                    </LanguageLink>
+                    <HomeLanguageLink to={tr ? "en" : "tr"} />
                     <a className={styles.login} href={routes.signIn(language)}>
                         {copy.login}
                     </a>

@@ -48,6 +48,28 @@ test("a refusal to access session storage skips remembering a plant", () => {
     expect(takeChosenPlant()).toBeUndefined();
 });
 
+test("a refused write leaves neither an earlier plant nor its name", () => {
+    for (const refused of [
+        "pyracast.chosenPlant",
+        "pyracast.chosenPlantName",
+    ]) {
+        rememberChosenPlant("40W0000000123047", "Old Plant");
+        const { sessionStorage } = window;
+        const write = sessionStorage.setItem;
+        sessionStorage.setItem = (key, value) => {
+            if (key === refused)
+                throw new DOMException("Full", "QuotaExceededError");
+            write(key, value);
+        };
+        rememberChosenPlant("40W0000000123055", "New Plant");
+        sessionStorage.setItem = write;
+        expect(sessionStorage.getItem("pyracast.chosenPlantName")).toBeNull();
+        expect(sessionStorage.getItem("pyracast.chosenPlant")).toBe(
+            refused === "pyracast.chosenPlant" ? null : "40W0000000123055",
+        );
+    }
+});
+
 test("clearChosenPlant removes both stored EIC and plant name", () => {
     rememberChosenPlant("40W0000000123055", "Konya GES");
     clearChosenPlant();
