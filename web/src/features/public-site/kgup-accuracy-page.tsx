@@ -356,7 +356,7 @@ export async function KgupAccuracyPage({
 }) {
     const copy = kgupAccuracyCopy(language);
     const accuracy = accuracyFrom(file);
-    const reduction = errorReduction(file.total, language);
+    const reduction = errorReduction(file.total, language)?.short;
     return (
         <SiteShell
             language={language}

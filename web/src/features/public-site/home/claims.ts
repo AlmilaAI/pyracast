@@ -85,7 +85,8 @@ export function accuracyClaims(file: AccuracyFile, language: Language) {
             : `At ${closer} of ${plants} licensed plants, our current model was closer to output than the first production plan filed (first KGÜP).`,
         lower:
             lower > 0 ? (tr ? `%${lower} daha az` : `${lower}% lower`) : null,
-        heading: errorReduction(file.total, language) ?? copy.resultHeading,
+        heading:
+            errorReduction(file.total, language)?.full ?? copy.resultHeading,
         days: tr ? `${days} günlük karşılaştırma` : `${days}-day comparison`,
         audience: copy.audience,
         method: [

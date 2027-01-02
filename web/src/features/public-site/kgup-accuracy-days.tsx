@@ -17,6 +17,9 @@ const labels = {
         modelCloser: "Modelimiz daha yakın",
         planCloser: "İlk KGÜP daha yakın",
         tie: "Eşit",
+        equal: "Hatalar eşit",
+        less: "daha az hata",
+        more: "daha çok hata",
         days: "gün",
         plants: "santral",
         choose: "Karşılaştırma günü",
@@ -32,6 +35,9 @@ const labels = {
         modelCloser: "Our model closer",
         planCloser: "First KGÜP closer",
         tie: "Equal",
+        equal: "Equal errors",
+        less: "less error",
+        more: "more error",
         days: "days",
         plants: "plants",
         choose: "Comparison day",
@@ -44,20 +50,26 @@ const labels = {
 
 type Props = { days: AccuracyDay[]; language: Language };
 
-function energy(language: Language) {
-    const format = new Intl.NumberFormat(language, {
-        maximumFractionDigits: 3,
-    });
-    return (wh: number) => format.format(wh / 1e6);
+const wholeMwh = (wh: number) => Math.round(wh / 1e6);
+const avoidedWh = (day: AccuracyDay) => day.plan_error_wh - day.model_error_wh;
+
+function errorGap(day: AccuracyDay, language: Language) {
+    const copy = labels[language];
+    const lead = avoidedWh(day);
+    if (!lead) return copy.equal;
+    // Keep the difference consistent with the two displayed errors, even when they round alike.
+    const gap = Math.abs(
+        wholeMwh(day.plan_error_wh) - wholeMwh(day.model_error_wh),
+    );
+    const amount = gap ? gap.toLocaleString(language) : "<1";
+    return `${amount} MWh ${lead > 0 ? copy.less : copy.more}`;
 }
 
 type ChartProps = Props & { label: string };
 
 const DayPlot = memo(function DayPlot({ days, language, label }: ChartProps) {
     const copy = labels[language];
-    const leads = days.map(
-        (day) => (day.plan_error_wh - day.model_error_wh) / 1e6,
-    );
+    const leads = days.map((day) => avoidedWh(day) / 1e6);
     const above = leads.filter((value) => value > 0).length;
     const below = leads.filter((value) => value < 0).length;
     const ties = days.length - above - below;
@@ -119,8 +131,8 @@ const DayPlot = memo(function DayPlot({ days, language, label }: ChartProps) {
                     stroke="currentColor"
                     vectorEffect="non-scaling-stroke"
                 />
-                <path d={bars(1)} stroke="var(--blue-586)" strokeWidth=".8" />
-                <path d={bars(-1)} stroke="var(--blue-604)" strokeWidth=".8" />
+                <path d={bars(1)} stroke="var(--model)" strokeWidth=".8" />
+                <path d={bars(-1)} stroke="var(--plan)" strokeWidth=".8" />
                 {ties > 0 && (
                     <path d={bars(0)} stroke="var(--ink)" strokeWidth=".8" />
                 )}
@@ -131,7 +143,8 @@ const DayPlot = memo(function DayPlot({ days, language, label }: ChartProps) {
 
 const DayTable = memo(function DayTable({ days, language }: Props) {
     const copy = labels[language];
-    const mwh = energy(language);
+    const format = new Intl.NumberFormat(language);
+    const mwh = (wh: number) => format.format(wholeMwh(wh));
     return (
         <details className={styles.list}>
             <summary>
@@ -167,13 +180,20 @@ const DayTable = memo(function DayTable({ days, language }: Props) {
 export function AccuracyDays({ days, language, label }: ChartProps) {
     const copy = labels[language];
     const last = days.length - 1;
-    const [index, select] = useState(last);
+    const [index, select] = useState(() =>
+        days.reduce(
+            (best, day, i) =>
+                avoidedWh(day) > avoidedWh(days[best]!) ? i : best,
+            0,
+        ),
+    );
     const selectAt = (share: number) =>
         select(Math.min(last, Math.max(0, Math.floor(share * days.length))));
     const scrub = useScrub(selectAt);
     const day = days[index]!;
     const date = formatDay(language, day.day, "long");
-    const mwh = energy(language);
+    const mwh = (wh: number) => wholeMwh(wh).toLocaleString(language);
+    const gap = errorGap(day, language);
     const model = mwh(day.model_error_wh);
     const plan = mwh(day.plan_error_wh);
     const largest = Math.max(day.model_error_wh, day.plan_error_wh);
@@ -202,7 +222,7 @@ export function AccuracyDays({ days, language, label }: ChartProps) {
                         min={0}
                         max={last}
                         value={index}
-                        aria-valuetext={`${date}, ${copy.model} ${model} MWh, ${copy.plan} ${plan} MWh`}
+                        aria-valuetext={`${date}, ${copy.model} ${model} MWh, ${copy.plan} ${plan} MWh, ${gap}`}
                         onChange={(event) =>
                             select(event.currentTarget.valueAsNumber)
                         }
@@ -242,6 +262,7 @@ export function AccuracyDays({ days, language, label }: ChartProps) {
                         {copy.plan} <b>{plan} MWh</b>
                         <Bar value={day.plan_error_wh} of={largest} />
                     </div>
+                    <strong className={styles.gap}>{gap}</strong>
                 </div>
             </div>
             <DayTable days={days} language={language} />

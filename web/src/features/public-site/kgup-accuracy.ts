@@ -25,10 +25,13 @@ export function errorReduction(
             1e9,
     );
     if (avoidedGwh <= 0) return null;
-    const avoided = new Intl.NumberFormat(language).format(avoidedGwh);
-    return language === "tr"
-        ? `İlk KGÜP’e göre ${avoided}\u00a0GWh daha az hata`
-        : `${avoided}\u00a0GWh less error than the first KGÜP`;
+    const amount = new Intl.NumberFormat(language).format(avoidedGwh);
+    const tr = language === "tr";
+    const short = `${amount}\u00a0GWh ${tr ? "daha az hata" : "less error"}`;
+    return {
+        short,
+        full: tr ? `İlk KGÜP’e göre ${short}` : `${short} than the first KGÜP`,
+    };
 }
 
 export const accuracyGroups = ["yekdem", "other", "all"] as const;

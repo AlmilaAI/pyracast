@@ -729,6 +729,13 @@ function withDays() {
         model_error_wh: (i ? 7 : 16) * 1e6,
         plan_error_wh: (i === 0 ? 16 : i === 1 ? 5 : i === 2 ? 21 : 13) * 1e6,
     }));
+    // On these days the displayed errors differ by one more MWh than the rounded gap.
+    days[1]!.model_error_wh -= 499_000;
+    days[1]!.plan_error_wh += 499_000;
+    days[2]!.model_error_wh += 499_000;
+    days[2]!.plan_error_wh -= 499_000;
+    days[1]!.output_wh -= 500_000;
+    days[2]!.output_wh += 500_000;
     return { ...file, days };
 }
 
@@ -770,9 +777,9 @@ test("the comparison works before a renewal supplies days", async ({
     await withAccuracyFile(file, async (origin) => {
         for (const language of languages) {
             await page.goto(origin + paths[language]);
-            await expect(
-                page.getByRole("heading", { name: /59\sGWh/ }),
-            ).toBeVisible();
+            await expect(page.locator("#accuracy-daily")).toHaveText(
+                language === "tr" ? "59 GWh daha az hata" : "59 GWh less error",
+            );
             await expect(page.locator("#accuracy-daily + p")).toContainText(
                 language === "tr" ? "mutlak" : "absolute",
             );
@@ -816,11 +823,33 @@ test.describe("Daily errors on a phone", () => {
                     await expect(reading).toContainText(
                         `${tr ? "İlk KGÜP hatası" : "First KGÜP error"} ${plan} MWh`,
                     );
+                    const delta = plan - model;
+                    const change =
+                        delta > 0
+                            ? tr
+                                ? "daha az hata"
+                                : "less error"
+                            : tr
+                              ? "daha çok hata"
+                              : "more error";
+                    await expect(reading).toContainText(
+                        delta
+                            ? `${Math.abs(delta)} MWh ${change}`
+                            : tr
+                              ? "Hatalar eşit"
+                              : "Equal errors",
+                    );
                     await expect(slider).toHaveAttribute(
                         "aria-valuetext",
                         new RegExp(`${date}.*${model} MWh.*${plan} MWh`),
                     );
                 };
+                await read(tr ? "2 Haziran 2099" : "2 June 2099", 7, 21);
+                await expect(
+                    field.locator('[aria-live="polite"]'),
+                ).toContainText("69 MWh");
+                await slider.press("ArrowLeft");
+                await read(tr ? "1 Haziran 2099" : "1 June 2099", 7, 5);
                 await slider.press("Home");
                 await read(tr ? "31 Mayıs 2099" : "31 May 2099", 16, 16);
                 await slider.press("ArrowRight");
@@ -876,6 +905,15 @@ test("without scripts all days remain in the plot and the table", async ({
                     }),
                 ).toBeVisible();
                 await expect(field.getByRole("slider")).toHaveCount(0);
+                await expect(field.locator("time")).toHaveAttribute(
+                    "datetime",
+                    "2099-06-02",
+                );
+                await expect(
+                    field.locator('[aria-live="polite"]'),
+                ).toContainText(
+                    tr ? "14 MWh daha az hata" : "14 MWh less error",
+                );
                 await field.locator("summary").click();
                 const table = field.getByRole("table", {
                     name: tr ? "Tüm günler, MWh" : "All days, MWh",
@@ -887,6 +925,29 @@ test("without scripts all days remain in the plot and the table", async ({
                         .locator("td"),
                 ).toHaveText(["68", "7", "5"]);
                 expect(await wideTo(page)).toBeLessThanOrEqual(0);
+                expect(
+                    await page
+                        .locator("main :is(td, time, b, strong)")
+                        .evaluateAll((elements) =>
+                            elements.some((element) =>
+                                getComputedStyle(
+                                    element,
+                                ).fontVariantNumeric.includes("tabular-nums"),
+                            ),
+                        ),
+                ).toBe(false);
+                const monthly = page.locator('section[data-group="yekdem"]');
+                const bars = field.getByRole("img").locator("path");
+                const stroke = (element: Element) =>
+                    getComputedStyle(element).stroke;
+                for (const [index, series] of ["model", "plan"].entries()) {
+                    const line = monthly.locator(
+                        `[data-series="${series}"] polyline`,
+                    );
+                    expect(await line.evaluate(stroke)).toBe(
+                        await bars.nth(index + 1).evaluate(stroke),
+                    );
+                }
             }
         });
     } finally {

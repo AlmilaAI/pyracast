@@ -8,7 +8,7 @@ const tr = {
     headingAccent: "üretime ilk KGÜP'ten daha yakın.",
     daily: "Günlük hata farkı, MWh",
     days: "gün",
-    sum: "Bugünkü modelimizin ve ilk KGÜP’ün gündüz saatlerindeki mutlak hatalarını her santral için saat saat topladık.",
+    sum: "Her santralde gündüz saatlerindeki mutlak hataları saat saat topladık.",
     resultHeading: "Gündüz saatlerinde ortalama hata",
     inBrief:
         "lisanslı güneş santralinde bugünkü modelimiz üretime ilk KGÜP'ten daha yakın.",
@@ -58,7 +58,7 @@ const en: typeof tr = {
     headingAccent: "closer to output than the first KGÜP.",
     daily: "Daily error difference, MWh",
     days: "days",
-    sum: "We summed absolute errors for our current model and the first KGÜP across plants and daylight hours.",
+    sum: "We summed absolute errors for each plant and daylight hour.",
     resultHeading: "Average error in daylight hours",
     inBrief:
         "licensed solar plants in Türkiye where our current model is closer to output than the first KGÜP.",
