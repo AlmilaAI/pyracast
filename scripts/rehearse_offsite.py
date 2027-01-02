@@ -194,7 +194,7 @@ def restore(directory: Path, images: dict[str, str], manifest: dict[str, Any]) -
 
 
 def sweep(root: Path) -> None:
-    rehearsal.sweep(LABEL)
+    reset_database.sweep_throwaways(LABEL)
     images = reset_database.capture(
         ["docker", "image", "ls", "-q", "--filter", f"label={LABEL}"], timeout=60
     ).split()

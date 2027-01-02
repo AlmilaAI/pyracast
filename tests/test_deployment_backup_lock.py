@@ -367,6 +367,8 @@ def test_a_failed_file_or_directory_sync_stops_the_release_before_upload(
     synced: list[os.stat_result] = []
 
     def fail(descriptor: int) -> None:
+        if not synced:
+            assert not list(backup_host.kept.glob("*-pending-*.dump"))
         synced.append(os.fstat(descriptor))
         if len(synced) == fail_on:
             raise OSError("cannot sync")
@@ -376,9 +378,12 @@ def test_a_failed_file_or_directory_sync_stops_the_release_before_upload(
         backup.create_backup(
             backup_host.release, "private-backups", "prerelease", backup_host.directory, 9
         )
-    (pending,) = backup_host.kept.glob("*.dump")
-    assert os.path.samestat(synced[0], pending.stat())
-    if fail_on == 2:
+    if fail_on == 1:
+        assert not list(backup_host.kept.iterdir())
+        backup.retry_pending_upload("private-backups")
+    else:
+        (pending,) = backup_host.kept.glob("*-pending-*.dump")
+        assert os.path.samestat(synced[0], pending.stat())
         assert os.path.samestat(synced[1], backup_host.kept.stat())
     assert backup_host.uploads == []
     assert not backup_host.last_backup.exists()

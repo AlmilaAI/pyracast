@@ -316,11 +316,13 @@ def sync_directory(path: Path) -> None:
         os.close(descriptor)
 
 
-def upload_prerelease(bucket: str, name: str, pending: Path) -> None:
-    with pending.open("rb") as stream:
+def stage_prerelease(partial: Path, archive: Path) -> Path:
+    # Hourly retries trust every pending file, even after a power cut.
+    with partial.open("rb") as stream:
         os.fsync(stream.fileno())
+    pending = partial.replace(archive.with_name(archive.name.replace("-prerelease-", "-pending-")))
     sync_directory(pending.parent)
-    upload_backup(bucket, name, pending)
+    return pending
 
 
 def retry_pending_upload(bucket: str) -> None:
@@ -328,7 +330,7 @@ def retry_pending_upload(bucket: str) -> None:
     for pending in sorted(host.RECOVERY_STATE.glob("*-pending-*.dump")):
         filename = pending.name.replace("-pending-", "-prerelease-")
         day = datetime.datetime.strptime(filename[:8], "%Y%m%d")
-        upload_prerelease(bucket, f"postgres/{day:%Y/%m/%d}/{filename}", pending)
+        upload_backup(bucket, f"postgres/{day:%Y/%m/%d}/{filename}", pending)
         pending.unlink()
         break
 
@@ -345,8 +347,8 @@ def store_backup(release: Path, bucket: str, kind: str, directory: Path) -> tupl
         dump_seconds = round(time.monotonic() - dump_started, 1)
         if kind == "prerelease":
             # Even an older installer's cleanup only removes files named *-prerelease-*.
-            pending = partial.replace(directory / archive.name.replace("-prerelease-", "-pending-"))
-            upload_prerelease(bucket, name, pending)
+            pending = stage_prerelease(partial, archive)
+            upload_backup(bucket, name, pending)
             pending.replace(archive)
             sync_directory(directory)
             record = {"object": name, "counts": counts}
@@ -383,19 +385,23 @@ def require_room(path: Path, needed: int) -> None:
         raise CapacityError(f"{path} lacks {needed} bytes above its free-space floor.")
 
 
-def require_release_room(release: Path) -> None:
+def require_release_room(release: Path, *, restore: bool) -> None:
     size = database_integer(release, "SELECT pg_database_size(current_database())")
+    if size <= 0:
+        raise CapacityError("Cannot establish the database size.")
+    local = host.RECOVERY_STATE
+    local.mkdir(mode=0o700, parents=True, exist_ok=True)
+    require_room(local, size)
+    if not restore:
+        return
     command = ["docker", "info", "--format", "{{.DockerRootDir}}"]
     root = subprocess.run(command, check=True, capture_output=True, text=True, timeout=30)
     docker = Path(root.stdout.strip())
-    if not docker.is_absolute() or size <= 0:
-        raise CapacityError("Cannot establish the Docker directory or database size.")
-    local = host.RECOVERY_STATE
-    local.mkdir(mode=0o700, parents=True, exist_ok=True)
-    # Budget one database for the dump, three on Docker for its copy, restore and WAL.
-    require_room(local, size)
+    if not docker.is_absolute():
+        raise CapacityError("Cannot establish the Docker directory.")
+    # Two databases for the disposable cluster and WAL, plus the dump if on the same disk.
     shared = local.stat().st_dev == docker.stat().st_dev
-    require_room(docker, (4 if shared else 3) * size)
+    require_room(docker, (3 if shared else 2) * size)
 
 
 def recent_backup_age(release: Path, within: float) -> float | None:
@@ -540,7 +546,10 @@ def main(arguments: list[str] | None = None) -> int:
     parser.add_argument("--check-room", action="store_true")
     options = parser.parse_args(arguments)
     if options.check_room:
-        require_release_room(options.release_dir)
+        from deploy.release_record import admission_host, held_session
+
+        session = held_session(admission_host(options.host_config))
+        require_release_room(options.release_dir, restore=session is None)
         return 0
     if options.unless_verified_within is not None:
         age = recent_backup_age(options.release_dir, options.unless_verified_within)

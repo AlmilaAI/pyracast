@@ -23,7 +23,7 @@ from urllib.parse import parse_qs, urlsplit
 
 import pytest
 
-from deploy import backup, host, operations_log
+from deploy import backup, host, operations_log, release_record, reset_database
 
 
 @pytest.mark.parametrize("valid_checksum", [True, False])
@@ -473,13 +473,16 @@ class Disk(NamedTuple):
 
 
 @pytest.mark.parametrize(
-    ("same_disk", "local", "docker", "enough"),
+    ("same_disk", "local", "docker", "marker", "enough"),
     [
-        (False, 149, 350, False),
-        (False, 150, 349, False),
-        (False, 150, 350, True),
-        (True, 449, 449, False),
-        (True, 450, 450, True),
+        (False, 149, 250, None, False),
+        (False, 150, 249, None, False),
+        (False, 150, 250, None, True),
+        (True, 349, 349, None, False),
+        (True, 350, 350, None, True),
+        (False, 150, 0, "held", True),
+        (True, 149, 149, "held", False),
+        (False, 150, 0, "stale", False),
     ],
 )
 def test_release_reserves_the_dump_and_disposable_cluster_above_the_disk_floor(
@@ -488,14 +491,33 @@ def test_release_reserves_the_dump_and_disposable_cluster_above_the_disk_floor(
     same_disk: bool,
     local: int,
     docker: int,
+    marker: str | None,
     enough: bool,
 ) -> None:
     recovery = tmp_path / "reset"
     engine = tmp_path / "docker"
+    machine = reset_database.Host(
+        tmp_path / "unused", tmp_path, "", "", marker=tmp_path / "marker", state=recovery
+    )
+    monkeypatch.setattr(release_record, "admission_host", lambda config: machine)
+    if marker:
+        recovery.mkdir()
+        machine.marker.write_text(marker)
+        machine.session.write_text(
+            json.dumps(
+                {
+                    "marker": "held",
+                    "object": "postgres/x.dump",
+                    "release": "previous",
+                    "replaced": True,
+                }
+            )
+        )
 
     def run(command: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
         assert kwargs["check"]
         if "info" in command:
+            assert marker != "held"
             return subprocess.CompletedProcess(command, 0, stdout=f"{engine}\n")
         assert "pg_database_size" in command[-1]
         return subprocess.CompletedProcess(command, 0, stdout="100\n")

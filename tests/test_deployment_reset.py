@@ -270,7 +270,7 @@ def test_prepare_records_nothing_when_the_verification_restore_differs(
     assert commands.destructive_calls() == []
 
 
-@pytest.mark.parametrize("failure", ["cat >", "--no-owner"])
+@pytest.mark.parametrize("failure", ["--mount", "--no-owner"])
 def test_failed_verification_restore_removes_its_container_and_volume(
     host: Host, commands: FakeCommands, uploads: dict[str, bytes], failure: str
 ) -> None:
@@ -279,13 +279,31 @@ def test_failed_verification_restore_removes_its_container_and_volume(
         reset_database.prepare(host)
     assert commands.calls[-2][:3] == ["docker", "rm", "--force"]
     assert commands.calls[-1][:3] == ["docker", "volume", "rm"]
+    assert not host.session.exists()
+
+
+def test_verification_sweeps_orphans_and_reads_the_private_dump_without_copying(
+    host: Host, commands: FakeCommands, uploads: dict[str, bytes]
+) -> None:
+    name = prepared(host, uploads)
+    label = "pyracast.reset"
+    create = next(call for call in commands.calls if call[:3] == ["docker", "volume", "create"])
     start = next(call for call in commands.calls if call[:2] == ["docker", "run"])
+    assert create[3:5] == ["--label", label]
+    assert start[start.index("--label") + 1] == label
+    for listing in (["docker", "ps", "--all"], ["docker", "volume", "ls"]):
+        read = [*listing, "--quiet", "--filter", f"label={label}"]
+        assert commands.calls.index(read) < commands.calls.index(create)
+    mount = start[start.index("--mount") + 1]
+    assert mount == f"type=bind,source={kept_archive(host, name)},target=/verify.dump,readonly"
     assert start[start.index("--network") + 1] == "none"
     assert {"fsync=off", "full_page_writes=off"} <= set(start)
     restore = commands.calls[commands.index("pg_restore")]
     assert {"--jobs=4", "--exit-on-error"} <= set(restore)
     assert "--single-transaction" not in restore
-    assert not host.session.exists()
+    assert restore[:4] == ["docker", "exec", "--user", "0"]
+    assert restore[5] == "pg_restore"
+    assert restore[-1] == "/verify.dump"
 
 
 def test_verification_restore_waits_for_the_tcp_server(
@@ -2104,7 +2122,7 @@ def test_abort_after_a_database_change_names_the_step_the_broker_evidence_allows
 
 
 HOLD = "run --rm --no-deps api pyracast hold_after_restore --archive "
-HELD = "Mail and scheduled work are held and every session has ended."
+HELD = "Mail and scheduled work are held."
 RELEASE_TARGET = "c" * 40 + "-fedcba987654"
 
 
@@ -2173,6 +2191,7 @@ def test_a_restore_without_evidence_of_a_quiet_dump_holds_before_it_starts_anyth
     assert checked < held[0] < full_start(commands)
     printed = capsys.readouterr().out
     assert HOLD_RECOVERY in printed
+    assert "Everyone must sign in again." in printed
     assert HELD in printed
     assert not host.marker.exists()
 
@@ -2207,13 +2226,19 @@ def test_only_the_dump_the_installer_took_after_stopping_every_writer_catches_up
 
 
 def test_a_prepared_archive_restored_before_anything_served_catches_up(
-    host: Host, commands: FakeCommands, uploads: dict[str, bytes]
+    host: Host,
+    commands: FakeCommands,
+    uploads: dict[str, bytes],
+    capsys: pytest.CaptureFixture[str],
 ) -> None:
     name = prepared(host, uploads)
 
     reset_database.restore(host, name)
 
     assert holds(commands, name) == []
+    printed = capsys.readouterr().out
+    assert "Everyone must sign in again." in printed
+    assert HELD not in printed
 
 
 @pytest.mark.parametrize("archive", ["prepared", "installer"])

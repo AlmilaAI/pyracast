@@ -184,19 +184,6 @@ class Throwaway:
         return self.capture([*command, *connection, *arguments], script)
 
 
-def sweep(label: str = LABEL) -> None:
-    containers = reset_database.capture(
-        ["docker", "ps", "--all", "--quiet", "--filter", f"label={label}"], timeout=60
-    ).split()
-    if containers:
-        reset_database.capture(["docker", "rm", "--force", *containers], timeout=120)
-    volumes = reset_database.capture(
-        ["docker", "volume", "ls", "--quiet", "--filter", f"label={label}"], timeout=60
-    ).split()
-    if volumes:
-        reset_database.capture(["docker", "volume", "rm", *volumes], timeout=120)
-
-
 def available_memory_mb() -> float:
     memory = dict(line.split(":", 1) for line in MEMINFO.read_text().splitlines())
     return int(memory["MemAvailable"].split()[0]) / 1024
@@ -360,7 +347,7 @@ def rehearse(helper: reset_database.Host, directory: Path) -> dict[str, object]:
         pointer = load_pointer()
     throwaway = Throwaway(helper)
     with stage("sweep"):
-        sweep()
+        reset_database.sweep_throwaways(LABEL)
     with stage("capacity"):
         require_capacity(throwaway, pointer, directory)
     started = time.monotonic()

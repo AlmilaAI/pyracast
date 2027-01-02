@@ -882,16 +882,37 @@ def wait_until_ready(container: str) -> None:
     raise RuntimeError("The throwaway PostgreSQL did not become ready.")
 
 
+THROWAWAY_LABEL = "pyracast.reset"
+
+
+def sweep_throwaways(label: str) -> None:
+    containers = capture(
+        ["docker", "ps", "--all", "--quiet", "--filter", f"label={label}"], timeout=60
+    ).split()
+    if containers:
+        capture(["docker", "rm", "--force", *containers], timeout=120)
+    volumes = capture(
+        ["docker", "volume", "ls", "--quiet", "--filter", f"label={label}"], timeout=60
+    ).split()
+    if volumes:
+        capture(["docker", "volume", "rm", *volumes], timeout=120)
+
+
 @contextmanager
 def throwaway_database(host: Host, archive: Path) -> Iterator[str]:
     """The name of a container whose database pyracast is archive's copy, owned by postgres."""
+    sweep_throwaways(THROWAWAY_LABEL)
     configuration = json.loads(capture([*compose(host), "config", "--format", "json"]))
     image = configuration["services"]["postgres"]["image"]
     container = "pyracast-reset-" + uuid.uuid4().hex
     volume = container + "-data"
     connection = ["-h", "127.0.0.1", "-U", "postgres", "-d", "pyracast"]
     try:
-        subprocess.run(["docker", "volume", "create", volume], check=True, capture_output=True)
+        subprocess.run(
+            ["docker", "volume", "create", "--label", THROWAWAY_LABEL, volume],
+            check=True,
+            capture_output=True,
+        )
         subprocess.run(
             [
                 "docker",
@@ -899,6 +920,10 @@ def throwaway_database(host: Host, archive: Path) -> Iterator[str]:
                 "--detach",
                 "--name",
                 container,
+                "--label",
+                THROWAWAY_LABEL,
+                "--mount",
+                f"type=bind,source={archive},target=/verify.dump,readonly",
                 "--network",
                 "none",
                 "--memory",
@@ -933,31 +958,26 @@ def throwaway_database(host: Host, archive: Path) -> Iterator[str]:
             capture_output=True,
         )
         wait_until_ready(container)
-        with archive.open("rb") as stream:
-            subprocess.run(
-                [
-                    "docker",
-                    "exec",
-                    "-i",
-                    container,
-                    # Parallel restore needs a seekable file. Keep it on the private volume.
-                    "sh",
-                    "-ec",
-                    'cat > /var/lib/postgresql/verify.dump && exec "$@"',
-                    "restore",
-                    "pg_restore",
-                    *connection,
-                    "--exit-on-error",
-                    "--jobs=4",
-                    "--no-owner",
-                    "--no-acl",
-                    "/var/lib/postgresql/verify.dump",
-                ],
-                stdin=stream,
-                check=True,
-                capture_output=True,
-                timeout=1200,
-            )
+        # Parallel restore needs a seekable file. Only root can read the private host dump.
+        subprocess.run(
+            [
+                "docker",
+                "exec",
+                "--user",
+                "0",
+                container,
+                "pg_restore",
+                *connection,
+                "--exit-on-error",
+                "--jobs=4",
+                "--no-owner",
+                "--no-acl",
+                "/verify.dump",
+            ],
+            check=True,
+            capture_output=True,
+            timeout=1200,
+        )
         yield container
     finally:
         subprocess.run(["docker", "rm", "--force", container], capture_output=True, check=False)
@@ -1466,9 +1486,10 @@ def restore(host: Host, name: str) -> None:
         start_release(host)
         end_session(host)
     print(f"\n{name} is restored and the previous release serves again; the marker is removed.")
+    print("Everyone must sign in again.")
     if held is not None:
         print(
-            f"{held}\nMail and scheduled work are held and every session has ended. "
+            f"{held}\nMail and scheduled work are held. "
             "Lift the hold as 'Restore a backup' in the deployment guide says."
         )
 
