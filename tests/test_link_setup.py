@@ -612,6 +612,8 @@ def test_missing_station_survives_choice(
     assert SourceGrant.objects.filter(revoked_at=None).count() == 2
     updated = details(client, firm, pk)
     assert [p["code"] for p in updated["plants"] if p["missing"]] == ["NE=1"]
+    missing = SourceGrant.objects.get(external_id="NE=1")
+    assert datetime.fromisoformat(missing.progress["station_missing_at"]) <= timezone.now()
     assert send(client, firm, "unlink", updated, station="NE=1").status_code == 200
     assert SourceGrant.objects.get(revoked_at=None).external_id == "NE=2"
 

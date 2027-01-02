@@ -406,6 +406,26 @@ def _commit(pk: int, token: UUID, task: Task, answer: Answer, adapter: Reader) -
 
 
 @sensitive_variables()
+def _listed(account: SourceAccount, now: datetime) -> None:
+    found = stations(account, now)
+    active = SourceGrant.objects.filter(account=account, revoked_at=None)
+    listed = Q(external_id__in=found)
+    changed = list(
+        active.filter((listed & Q(missing=True)) | (~listed & Q(missing=False)))
+        .select_for_update()
+        .order_by("pk")
+        .only("missing", "progress")
+    )
+    for grant in changed:
+        grant.missing = not grant.missing
+        if grant.missing:
+            grant.progress["station_missing_at"] = now.isoformat()
+        else:
+            grant.progress.pop("station_missing_at", None)
+    SourceGrant.objects.bulk_update(changed, ["missing", "progress"])
+
+
+@sensitive_variables()
 def _turn(pk: int, token: UUID, client: httpx.Client, deadline: datetime) -> bool:
     account = SourceAccount.objects.get(pk=pk)
     now = timezone.now()
@@ -486,10 +506,7 @@ def _turn(pk: int, token: UUID, client: httpx.Client, deadline: datetime) -> boo
                 append_page(current, account.page, answer, arrived)
                 current.next_attempt = None
                 if current.phase == "choose":
-                    found = stations(current, arrived)
-                    active = SourceGrant.objects.filter(account=current, revoked_at=None)
-                    active.filter(external_id__in=found, missing=True).update(missing=False)
-                    active.exclude(external_id__in=found).filter(missing=False).update(missing=True)
+                    _listed(current, arrived)
                 current.save(update_fields=COLLECTION_FIELDS)
         else:
             _commit(pk, token, task, _read(adapter, task), adapter)
