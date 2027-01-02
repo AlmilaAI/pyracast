@@ -81,7 +81,7 @@ uv run --locked python deploy/host_secrets.py rotate TARGET
 
 - **Runtime change** (`rotate`, `set`, `unset`, `drop-fallbacks`): upload `pyracast-runtime`, update `runtime_secret_version`, apply Terraform, rerun startup script and redeploy `main` immediately (a service restart before release reads the unapplied password). Run `unset KEY` only once no live release reads it.
 - **`owner-password`**: upload `pyracast-migration`, update `migration_secret_version` and `GCP_MIGRATION_SECRET_VERSION`, apply, redeploy.
-- **`secret-key`**: keeps the old key as fallback. After release, run `pyracast reencrypt_secrets --verify` (ends pending authenticator sign-ins); once `pyracast check_secrets --require-primary` exits 0, run `systemctl start pyracast-backup.service`, then release `drop-fallbacks`.
+- **`secret-key`**: keeps the old key as fallback. Retire old writers. Run `pyracast reencrypt_secrets --verify` (includes queued codes and ends pending authenticator sign-ins). Once `pyracast check_secrets --require-primary` exits 0, run `systemctl start pyracast-backup.service`, then release `drop-fallbacks`.
 - Delete `secrets/` after any rotation. `rotate` refuses database and broker passwords (init-only on blank volumes).
 
 ### Alert events
@@ -105,7 +105,7 @@ Test alert: `sudo python3 /opt/pyracast/current/deploy/operations_events.py --te
 | `pyracast_origin_pull_unenforced` | Origin pull required, but port 443 did not refuse a handshake without edge cert (`observation` names what happened) | Gateway logs, `python3 /opt/pyracast/current/deploy/probe_origin_pull.py DOMAIN` | Redeploy `main`; check `origin_pull_ca` |
 | `pyracast_backup_succeeded` | Dump uploaded | None | None |
 | `pyracast_backup_skipped` | Release lock held or marker present (`reason`) | Active release or reset | None; next hour backs up |
-| `pyracast_backup_failed` | Dump failed, or none verified within 90 min of last backup or maintenance end | `journalctl -u pyracast-backup.service`, bucket | Fix cause; `systemctl start pyracast-backup.service` |
+| `pyracast_backup_failed` | Dump failed, none verified within 90 min of backup or maintenance end, or `offsite_unverified` | `journalctl -u pyracast-backup.service`, bucket, [offsite](#offsite-rehearsal) | Fix cause, run `systemctl start pyracast-backup.service` |
 | `pyracast_backup_setting_invalid` | `daily_backups` in `/etc/pyracast/host.json` not boolean | File + `backup_daily_tier` in Terraform | Rerun startup script |
 | `pyracast_backup_daily_copied` | First daily dump copied to `daily/` | None | None |
 | `pyracast_backup_daily_copy_failed` | Hourly dump succeeded, `daily/` copy failed | Bucket and IAM | Next hourly run retries same UTC day |
@@ -119,6 +119,18 @@ Test alert: `sudo python3 /opt/pyracast/current/deploy/operations_events.py --te
 
 **Project access changed**: expected during reviewed Terraform apply; otherwise inspect Admin Activity audit log, undo the change and revoke the permission used.
 **Container log heartbeat missing**: no `dispatcher` phase-finished heartbeat for 30 min (expected during restore hold or long release); check `compose ps`, `dispatcher` INFO logs and Docker logs.
+
+### Offsite rehearsal
+
+`/etc/pyracast/offsite-version` enables [nightly copies](flows/host-supervision-and-alerting.md#backups).
+Pin a numeric Secret Manager resource containing JSON strings `ENDPOINT`, `BUCKET`, `ACCESS_KEY_ID`, `SECRET_ACCESS_KEY` (bucket-only object read/write) and `RECIPIENT` (age public key).
+Install age and python3-boto3 on the host. Check `/var/lib/pyracast/offsite.json` after activation.
+
+Monthly on a separate Linux workstation with age, Docker and a current full checkout, run
+`uv run --locked --with boto3==1.45.11 python -m scripts.rehearse_offsite READER IDENTITY`.
+Keep the read-only JSON (same fields except recipient) and age identity private (0600).
+The drill rebuilds five images from the recorded commit, checks the isolated database, keys, mail hold and a plant plan, then removes its stack.
+Fence the old host before real recovery and reconcile as in step 4 below.
 
 ## Restore a backup
 

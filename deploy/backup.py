@@ -25,7 +25,7 @@ from urllib.parse import quote, urlencode
 if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from deploy import host
+from deploy import host, offsite
 from deploy.operations_log import access_token, report
 
 HOURLY_LOCK_WAIT_SECONDS = 600
@@ -400,7 +400,19 @@ def _store_hourly_backup(
         if host.RELEASE_BLOCKED.exists():
             report("pyracast_backup_skipped", "WARNING", reason="release_blocked")
             return None
-        return store_backup(release, bucket, kind, directory)
+        name, archive = store_backup(release, bucket, kind, directory)
+        manifest = offsite.prepare(release, name)
+    # Capture the serving release under lock. No network request to R2 can delay a release.
+    if manifest is not None:
+        try:
+            offsite.send(archive, manifest)
+            write_atomically(
+                offsite.LAST, json.dumps({"snapshot": manifest["snapshot"], "object": name})
+            )
+            offsite.FAILED.unlink(missing_ok=True)
+        except Exception as error:
+            offsite.failed(error)
+    return name, archive
 
 
 def create_backup(

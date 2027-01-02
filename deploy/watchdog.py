@@ -18,7 +18,7 @@ from typing import Any, Literal, TypedDict, TypeGuard
 if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from deploy import backup, host, probe_origin_pull, restart_budget
+from deploy import backup, host, offsite, probe_origin_pull, restart_budget
 from deploy.backup import compose_command
 from deploy.operations_log import report
 
@@ -242,6 +242,18 @@ def recorded(path: Path) -> dict[str, Any]:
     except (OSError, ValueError):
         return {}
     return content if isinstance(content, dict) else {}
+
+
+def check_offsite() -> None:
+    if not offsite.PIN.exists():
+        return
+    age = offsite.now().timestamp() - offsite.snapshot()
+    if not offsite.FAILED.exists() and 0 <= age <= 25.5 * 3600:
+        offsite.ALERT.unlink(missing_ok=True)
+    elif not offsite.ALERT.exists() and report(
+        "pyracast_backup_failed", "ERROR", reason="offsite_unverified"
+    ):
+        offsite.ALERT.touch()
 
 
 def check_backup_age() -> None:
@@ -779,6 +791,7 @@ def check_origin_pull(release: Path) -> None:
 
 def supervise(run: Run, release: Path) -> dict[str, object]:
     run.step("capacity", check_capacity)
+    run.step("offsite", check_offsite)
     if host.RELEASE_BLOCKED.exists():
         run.step("release_blocked", check_release_blocked)
         run.step("release_block_mark", record_release_block)

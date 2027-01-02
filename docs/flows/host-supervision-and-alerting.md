@@ -48,8 +48,10 @@ holds. Operator commands live in [DEPLOYMENT.md](../DEPLOYMENT.md#operations-and
 ## Backups
 
 - Hourly and pre-release dumps exclude [kept pasts](kept-past.md) (no WAL archiving); weekly
-  rehearsals verify the newest dump. The host holds create/read permissions only (cannot
-  delete backups). Restoring: [DEPLOYMENT.md](../DEPLOYMENT.md#restore-a-backup).
+  rehearsals verify the newest dump. The host can create and read Google backups. Restoring: [DEPLOYMENT.md](../DEPLOYMENT.md#restore-a-backup).
+- [Offsite](../DEPLOYMENT.md#offsite-rehearsal) streams the first hourly dump each UTC day.
+  `deploy/offsite.py` keeps fourteen nights after checking both encrypted objects by size
+  and SHA-256. Failure or snapshot age over 25.5 hours alerts once until verified.
 - Restore holds mail and scheduled work unless the helper proves nothing served after the
   dump (`prepare` dump or a release dump before its new code served; stop the old host first).
   The hold ends all sessions and support visits, revokes all active `PortfolioFeedToken`s
