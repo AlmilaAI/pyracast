@@ -22,8 +22,10 @@ holds. Operator commands live in [DEPLOYMENT.md](../DEPLOYMENT.md#operations-and
 2. When the release lock is free, no release-blocked marker stands and `pyracast.service` is
    active, the watchdog starts stopped containers and restarts unhealthy app containers (capped
    per hour -> `cap_reached`; paused, Engine-restarting, `compose run` and running PostgreSQL
-   stay untouched; RabbitMQ restarts only on failed `ping`; busy threads in `worker`, `background`, `links` and `notifications` need
-   a confirmation check). It never heals on a delivery-health result.
+   stay untouched; RabbitMQ restarts only on failed `ping`; busy-thread workers need a
+   re-check). Delivery health never triggers heals. It also records each container's
+   `RestartCount` and start time by ID in `/var/lib/pyracast/container-restarts.json`; any rise
+   on the same ID emits `pyracast_container_restarted` with OOM/exit cause.
 3. Cloud Monitoring alerts on `deploy/operations_events.py` (including
    [fault mails](fault-mails.md) and `delivery_unreadable`), `unhandled_errors`
    (`ERROR`/`CRITICAL` from `django.request`, `dramatiq.*`, `gunicorn.error Worker`,
@@ -52,13 +54,12 @@ holds. Operator commands live in [DEPLOYMENT.md](../DEPLOYMENT.md#operations-and
   use a separate timer and restore container without advancing that pointer.
 - [Offsite](../DEPLOYMENT.md#offsite-rehearsal) streams the first hourly dump each UTC day.
   `deploy/offsite.py` keeps seven nights after readback (size and SHA-256).
-  A snapshot overdue by the 36-hour limit alerts once. The next send checks for failed
-  drills or 33 days without a pass.
-- Restore holds mail and scheduled work unless the helper proves nothing served after the
-  dump (`prepare` dump or a release dump before its new code served; stop the old host first).
-  The hold ends all sessions and support visits, revokes all active `PortfolioFeedToken`s
-  (external feeds must re-authorize), clears delivery-off/scheduled-stop flags on every plant
-  and clears trial end dates (listed on Overview for a week). Only post-restore sign-up,
+  Overdue snapshots (>36 h) alert once; the next send checks failed drills or >33 days without
+  a pass.
+- Restore holds mail and scheduled work unless nothing served after the dump (`prepare` or
+  pre-serve release dump; stop old host first).
+  The hold ends sessions/support visits, revokes `PortfolioFeedToken`s, clears plant
+  delivery-off/scheduled-stop flags and clears trial end dates (listed on Overview for a week). Only post-restore sign-up,
   verification, sign-in/reset codes and invitations publish during the hold.
 - **Before lifting (`lift_restore_hold --dry-run`):** turn off any plant that wants no forecast
   email (during a hold, console stop takes effect immediately, not at midnight) and reconcile

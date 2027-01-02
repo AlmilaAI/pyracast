@@ -60,15 +60,42 @@ def liveness_check(service: str) -> list[str]:
 
 
 def container(
-    service: str, state: str, check: list[str] | None = None, *, one_off: bool = False
+    service: str,
+    state: str,
+    check: list[str] | None = None,
+    *,
+    one_off: bool = False,
+    identifier: str | None = None,
+    restart_count: int = 0,
+    started_at: str = "2027-01-02T09:00:00Z",
+    oom_killed: bool = False,
+    exit_code: int | None = None,
 ) -> dict[str, object]:
     # The Engine marks every stopped container that has a health check unhealthy.
-    status: dict[str, object] = {"Status": state, "ExitCode": 0}
+    code = 0 if exit_code is None else exit_code
+    status: dict[str, object] = {
+        "Status": state,
+        "ExitCode": code,
+        "OOMKilled": oom_killed,
+        "StartedAt": started_at,
+    }
     if state in ("healthy", "unhealthy", "starting"):
-        status = {"Status": "running", "ExitCode": 0, "Health": {"Status": state}}
+        status = {
+            "Status": "running",
+            "ExitCode": code,
+            "OOMKilled": oom_killed,
+            "StartedAt": started_at,
+            "Health": {"Status": state},
+        }
     elif state not in ("running", "created"):
-        exit_code = 1 if state == "exited" else 0
-        status = {"Status": state, "ExitCode": exit_code, "Health": {"Status": "unhealthy"}}
+        stopped_code = (1 if state == "exited" else 0) if exit_code is None else exit_code
+        status = {
+            "Status": state,
+            "ExitCode": stopped_code,
+            "OOMKilled": oom_killed,
+            "StartedAt": started_at,
+            "Health": {"Status": "unhealthy"},
+        }
     # As Compose labels them: `compose run` writes "True", `up` writes "False".
     labels = {
         "com.docker.compose.service": service,
@@ -79,7 +106,12 @@ def container(
         check = compose_checks()[service]
     if check is not None:
         configuration["Healthcheck"] = {"Test": check}
-    return {"Config": configuration, "State": status}
+    return {
+        "Id": identifier or f"{service}-id",
+        "RestartCount": restart_count,
+        "Config": configuration,
+        "State": status,
+    }
 
 
 class Usage(NamedTuple):
@@ -127,8 +159,11 @@ class Host:
             "notifications": 1,
         }
         self.checks: dict[str, list[str]] = {}
+        self.container_meta: dict[str, dict[str, Any]] = {}
+        self.docker_events: dict[str, tuple[int, str] | BaseException] = {}
         self.transmitting: tuple[int, str] | BaseException = in_flight(0)
         self.budget = root / "restart-budget.json"
+        self.restarts = root / "container-restarts.json"
         self.budgets: list[str | None] = []
         self.commands: list[list[str]] = []
         self.locked: list[list[str]] = []
@@ -169,10 +204,25 @@ class Host:
             return subprocess.CompletedProcess(command, code, f"{state}\n", "")
         if command[-3:] == ["ps", "--all", "--quiet"]:
             return subprocess.CompletedProcess(command, 0, "container\n", "")
+        if command[:2] == ["docker", "events"]:
+            target = next(
+                (
+                    item.removeprefix("container=")
+                    for item in command
+                    if item.startswith("container=")
+                ),
+                "",
+            )
+            return answered(command, self.docker_events.get(target, (0, "")))
         if command[:2] == ["docker", "inspect"]:
             current = self.snapshots.pop(0) if len(self.snapshots) > 1 else self.snapshots[0]
             containers = [
-                container(service, state, self.checks.get(service))
+                container(
+                    service,
+                    state,
+                    self.checks.get(service),
+                    **self.container_meta.get(service, {}),
+                )
                 for service, state in current.items()
                 if state != "missing"
             ]
@@ -304,6 +354,7 @@ def watched(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Host:
     monkeypatch.setattr(host, "UPTIME", fake.uptime)
     monkeypatch.setattr(host, "release_lock", fake.release_lock)
     monkeypatch.setattr(host, "RESTART_BUDGET", fake.budget, raising=False)
+    monkeypatch.setattr(host, "CONTAINER_RESTARTS", fake.restarts, raising=False)
     monkeypatch.setattr(watchdog, "DELIVERY_CHECKED", fake.delivery_checked)
     monkeypatch.setattr(watchdog, "MEMINFO", fake.meminfo)
     monkeypatch.setattr(watchdog, "REBOOT_REQUIRED", fake.reboot_required)
@@ -2206,3 +2257,406 @@ def test_a_stalled_frozen_backup_alerts_even_with_fresh_hourlies(watched: Host) 
     watched.backed_up(age=0)
     watchdog.check_backup_age()
     assert watched.details("pyracast_backup_failed") == [{"reason": "frozen_backup_overdue"}]
+
+
+def docker_event_lines(*events: tuple[str, str | None]) -> str:
+    lines: list[str] = []
+    for action, exit_code in events:
+        attributes: dict[str, str] = {}
+        if exit_code is not None:
+            attributes["exitCode"] = exit_code
+        lines.append(json.dumps({"Action": action, "Actor": {"Attributes": attributes}}))
+    return "\n".join(lines) + ("\n" if lines else "")
+
+
+def test_first_look_records_containers_without_alerting_and_steady_state_stays_silent(
+    watched: Host,
+) -> None:
+    watched.container_meta["background"] = {
+        "identifier": "bg-1",
+        "restart_count": 0,
+        "started_at": "2027-01-02T09:00:00Z",
+    }
+
+    assert watchdog.main() == 0
+    assert watched.details("pyracast_container_restarted") == []
+    recorded = json.loads(watched.restarts.read_text())
+    assert recorded["background"] == {
+        "id": "bg-1",
+        "restart_count": 0,
+        "started_at": "2027-01-02T09:00:00Z",
+    }
+
+    before_mtime = watched.restarts.stat().st_mtime_ns
+    watched.next_run()
+    assert watchdog.main() == 0
+    assert watched.details("pyracast_container_restarted") == []
+    assert watched.restarts.stat().st_mtime_ns == before_mtime
+
+
+def test_restart_count_rise_by_one_on_same_container_alerts_once_with_oom_from_events(
+    watched: Host,
+) -> None:
+    watched.container_meta["background"] = {
+        "identifier": "bg-1",
+        "restart_count": 0,
+        "started_at": "2027-01-02T09:00:00Z",
+    }
+    assert watchdog.main() == 0
+
+    watched.next_run()
+    # Real Docker resets OOMKilled and ExitCode once the restarted container is running again.
+    watched.container_meta["background"] = {
+        "identifier": "bg-1",
+        "restart_count": 1,
+        "started_at": "2027-01-02T09:05:00Z",
+        "oom_killed": False,
+        "exit_code": 0,
+    }
+    watched.docker_events["bg-1"] = (
+        0,
+        docker_event_lines(("oom", None), ("die", "137")),
+    )
+    assert watchdog.main() == 0
+    assert watched.details("pyracast_container_restarted") == [
+        {
+            "container": "background",
+            "restarts": 1,
+            "restart_count": 1,
+            "oom_killed": True,
+            "exit_code": 137,
+        }
+    ]
+    assert any(
+        command[:4] == ["docker", "events", "--since", "2027-01-02T09:00:00Z"]
+        for command in watched.commands
+    )
+
+    watched.next_run()
+    assert watchdog.main() == 0
+    assert watched.details("pyracast_container_restarted") == []
+
+
+def test_restart_count_rise_by_several_reports_delta_and_last_end_cause(watched: Host) -> None:
+    watched.container_meta["background"] = {
+        "identifier": "bg-1",
+        "restart_count": 1,
+        "started_at": "2027-01-02T09:00:00Z",
+    }
+    assert watchdog.main() == 0
+
+    watched.next_run()
+    watched.container_meta["background"] = {
+        "identifier": "bg-1",
+        "restart_count": 4,
+        "started_at": "2027-01-02T09:05:00Z",
+    }
+    watched.docker_events["bg-1"] = (
+        0,
+        docker_event_lines(("oom", None), ("die", "137"), ("die", "2")),
+    )
+    assert watchdog.main() == 0
+    assert watched.details("pyracast_container_restarted") == [
+        {
+            "container": "background",
+            "restarts": 3,
+            "restart_count": 4,
+            "oom_killed": False,
+            "exit_code": 2,
+        }
+    ]
+
+
+@pytest.mark.parametrize(
+    ("state", "oom_flag", "exit_code", "events", "expected_oom", "expected_code"),
+    [
+        pytest.param(
+            "running",
+            False,
+            0,
+            (0, docker_event_lines(("oom", None), ("die", "137"))),
+            True,
+            137,
+            id="running-oom-via-events",
+        ),
+        pytest.param(
+            "running",
+            False,
+            0,
+            (0, docker_event_lines(("die", "1"))),
+            False,
+            1,
+            id="running-plain-crash-via-events",
+        ),
+        pytest.param(
+            "running",
+            False,
+            0,
+            (
+                0,
+                "not-json\n[]\n"
+                + docker_event_lines(("start", None), ("oom", None), ("die", "bad")),
+            ),
+            True,
+            None,
+            id="running-events-malformed-lines-and-code",
+        ),
+        pytest.param(
+            "running",
+            False,
+            0,
+            (1, ""),
+            None,
+            None,
+            id="running-events-unavailable",
+        ),
+        pytest.param(
+            "running",
+            False,
+            0,
+            subprocess.TimeoutExpired(["docker", "events"], 5),
+            None,
+            None,
+            id="running-events-timed-out",
+        ),
+        pytest.param(
+            "exited",
+            True,
+            137,
+            (0, ""),
+            True,
+            137,
+            id="exited-oom-from-state",
+        ),
+        pytest.param(
+            "exited",
+            False,
+            137,
+            (0, ""),
+            True,
+            137,
+            id="exited-137-without-oom-flag",
+        ),
+        pytest.param(
+            "exited",
+            False,
+            1,
+            (0, ""),
+            False,
+            1,
+            id="exited-plain-crash-from-state",
+        ),
+    ],
+)
+def test_container_restart_distinguishes_memory_kill_from_plain_crash(
+    watched: Host,
+    state: str,
+    oom_flag: bool,
+    exit_code: int,
+    events: tuple[int, str] | BaseException,
+    expected_oom: bool | None,
+    expected_code: int | None,
+) -> None:
+    watched.container_meta["background"] = {
+        "identifier": "bg-1",
+        "restart_count": 0,
+        "started_at": "2027-01-02T09:00:00Z",
+    }
+    assert watchdog.main() == 0
+
+    watched.next_run()
+    watched.snapshots = [states(background=state), states(background=state), HEALTHY]
+    watched.container_meta["background"] = {
+        "identifier": "bg-1",
+        "restart_count": 2,
+        "started_at": "2027-01-02T09:05:00Z",
+        "oom_killed": oom_flag,
+        "exit_code": exit_code,
+    }
+    watched.docker_events["bg-1"] = events
+    assert watchdog.main() == 0
+    assert watched.details("pyracast_container_restarted") == [
+        {
+            "container": "background",
+            "restarts": 2,
+            "restart_count": 2,
+            "oom_killed": expected_oom,
+            "exit_code": expected_code,
+        }
+    ]
+    if state != "running":
+        assert not [command for command in watched.commands if command[:2] == ["docker", "events"]]
+
+
+def test_new_container_id_after_release_is_silent(watched: Host) -> None:
+    watched.container_meta["background"] = {
+        "identifier": "bg-old",
+        "restart_count": 0,
+        "started_at": "2027-01-02T09:00:00Z",
+    }
+    assert watchdog.main() == 0
+
+    watched.next_run()
+    watched.container_meta["background"] = {
+        "identifier": "bg-new",
+        "restart_count": 1,
+        "started_at": "2027-01-02T09:10:00Z",
+    }
+    assert watchdog.main() == 0
+    assert watched.details("pyracast_container_restarted") == []
+    assert json.loads(watched.restarts.read_text())["background"]["id"] == "bg-new"
+
+
+def test_operator_restart_and_host_reboot_stay_silent_and_keep_watching(watched: Host) -> None:
+    watched.container_meta["background"] = {
+        "identifier": "bg-1",
+        "restart_count": 2,
+        "started_at": "2027-01-02T09:00:00Z",
+    }
+    assert watchdog.main() == 0
+
+    # Operator `docker restart` resets RestartCount to 0 and changes StartedAt on the same id.
+    watched.next_run()
+    watched.container_meta["background"] = {
+        "identifier": "bg-1",
+        "restart_count": 0,
+        "started_at": "2027-01-02T09:05:00Z",
+    }
+    assert watchdog.main() == 0
+    assert watched.details("pyracast_container_restarted") == []
+
+    # Host reboot changes boot_id and uptime; state file survives without false alarm.
+    watched.next_run(boot="boot-b", uptime=200)
+    watched.container_meta["background"] = {
+        "identifier": "bg-1",
+        "restart_count": 0,
+        "started_at": "2027-01-02T09:10:00Z",
+    }
+    assert watchdog.main() == 0
+    assert watched.details("pyracast_container_restarted") == []
+
+    # A crash after reboot is caught against the surviving memory.
+    watched.next_run(boot="boot-b", uptime=260)
+    watched.container_meta["background"] = {
+        "identifier": "bg-1",
+        "restart_count": 1,
+        "started_at": "2027-01-02T09:11:00Z",
+    }
+    watched.docker_events["bg-1"] = (0, docker_event_lines(("oom", None), ("die", "137")))
+    assert watchdog.main() == 0
+    assert watched.details("pyracast_container_restarted") == [
+        {
+            "container": "background",
+            "restarts": 1,
+            "restart_count": 1,
+            "oom_killed": True,
+            "exit_code": 137,
+        }
+    ]
+
+
+@pytest.mark.parametrize(
+    "content",
+    [
+        "not json",
+        "[]",
+        json.dumps(
+            {
+                "background": "corrupt",
+                "worker": {
+                    "id": "worker-id",
+                    "restart_count": 0,
+                    "started_at": "2027-01-02T09:00:00Z",
+                },
+            }
+        ),
+        json.dumps(
+            {
+                "background": {"id": "", "restart_count": 0, "started_at": "2027-01-02T09:00:00Z"},
+                "worker": {
+                    "id": "worker-id",
+                    "restart_count": 0,
+                    "started_at": "2027-01-02T09:00:00Z",
+                },
+            }
+        ),
+    ],
+)
+def test_damaged_restart_state_file_does_not_false_alarm_and_repairs_itself(
+    watched: Host, content: str
+) -> None:
+    watched.restarts.write_text(content)
+    watched.container_meta["background"] = {
+        "identifier": "bg-1",
+        "restart_count": 2,
+        "started_at": "2027-01-02T09:00:00Z",
+    }
+    watched.container_meta["worker"] = {
+        "identifier": "worker-id",
+        "restart_count": 1,
+        "started_at": "2027-01-02T09:05:00Z",
+    }
+    watched.docker_events["worker-id"] = (0, docker_event_lines(("die", "1")))
+
+    assert watchdog.main() == 0
+    expected_worker = [
+        {
+            "container": "worker",
+            "restarts": 1,
+            "restart_count": 1,
+            "oom_killed": False,
+            "exit_code": 1,
+        }
+    ]
+    assert watched.details("pyracast_container_restarted") == (
+        expected_worker if "worker-id" in content else []
+    )
+    repaired = json.loads(watched.restarts.read_text())
+    assert repaired["background"] == {
+        "id": "bg-1",
+        "restart_count": 2,
+        "started_at": "2027-01-02T09:00:00Z",
+    }
+
+
+def test_gone_container_is_dropped_silently(watched: Host) -> None:
+    assert watchdog.main() == 0
+    assert "background" in json.loads(watched.restarts.read_text())
+
+    watched.next_run()
+    watched.snapshots = [states(background="missing"), states(background="missing"), HEALTHY]
+    assert watchdog.main() == 0
+    assert watched.details("pyracast_container_restarted") == []
+    assert "background" not in json.loads(watched.restarts.read_text())
+
+
+def test_failed_restart_log_write_keeps_prior_count_for_the_next_run(
+    watched: Host, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    watched.container_meta["background"] = {
+        "identifier": "bg-1",
+        "restart_count": 0,
+        "started_at": "2027-01-02T09:00:00Z",
+    }
+    assert watchdog.main() == 0
+
+    def refused(event: str, severity: str, **details: object) -> bool:
+        watched.report(event, severity, **details)
+        return event != "pyracast_container_restarted"
+
+    monkeypatch.setattr(watchdog, "report", refused)
+    watched.next_run()
+    watched.container_meta["background"] = {
+        "identifier": "bg-1",
+        "restart_count": 1,
+        "started_at": "2027-01-02T09:05:00Z",
+    }
+    watched.docker_events["bg-1"] = (0, docker_event_lines(("oom", None), ("die", "137")))
+    assert watchdog.main() == 0
+    assert json.loads(watched.restarts.read_text())["background"]["restart_count"] == 0
+
+    monkeypatch.setattr(watchdog, "report", watched.report)
+    watched.next_run()
+    assert watchdog.main() == 0
+    assert len(watched.details("pyracast_container_restarted")) == 1
+    assert json.loads(watched.restarts.read_text())["background"]["restart_count"] == 1
