@@ -1,5 +1,6 @@
 from copy import copy
 
+from django.core.exceptions import FieldError
 from django.db import connections, models, transaction
 from django.db.models import Manager, QuerySet
 from psycopg import sql
@@ -8,10 +9,14 @@ from psycopg import sql
 def replace_rows[M: models.Model](rows: QuerySet[M] | Manager[M], **changes: object) -> int:
     """Replace immutable test rows in place inside one transaction while deferred FKs stay valid."""
     queryset = rows.all()
+    model = queryset.model
+    for name in changes:
+        field = model._meta.get_field(name)
+        if not isinstance(field, models.Field) or not field.concrete or field.many_to_many:
+            raise FieldError(f"{model._meta.object_name} has no concrete field named {name!r}")
     existing = list(queryset)
     if not existing:
         return 0
-    model = queryset.model
     pk_field = model._meta.pk
     assert pk_field is not None
     assert pk_field.column is not None

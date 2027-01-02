@@ -7,6 +7,7 @@ from datetime import UTC, date, datetime, timedelta
 from typing import Any
 
 import pytest
+from django.core.exceptions import FieldDoesNotExist
 from django.db import IntegrityError, connection, connections, transaction
 from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
@@ -36,6 +37,7 @@ from pyracast.regions.models import Region
 from pyracast.trash import RETENTION, purge_expired, trash_region
 from tests.support.disposable_database import disposable_database
 from tests.support.domain import NOW
+from tests.support.immutable_rows import replace_rows
 from tests.support.method_issues import capacity_of, enroll
 from tests.support.plant_operations import make_plant
 
@@ -93,6 +95,30 @@ def _plan_nodes(node: dict[str, Any]) -> Iterator[dict[str, Any]]:
 
 
 def _find_postgres_container(docker: str, host: str, port: str) -> str:
+    if host not in {"127.0.0.1", "localhost", "::1"}:
+        running = subprocess.run(  # noqa: S603 -- fixed docker lookup for the test Postgres container.
+            [docker, "ps", "--format", "{{.Names}}"],
+            check=True,
+            capture_output=True,
+            text=True,
+            timeout=30,
+        ).stdout.splitlines()
+        for name in running:
+            ips = subprocess.run(  # noqa: S603 -- fixed docker inspect on running local container.
+                [
+                    docker,
+                    "inspect",
+                    "-f",
+                    "{{range .NetworkSettings.Networks}}{{.IPAddress}} {{end}}",
+                    name,
+                ],
+                check=True,
+                capture_output=True,
+                text=True,
+                timeout=30,
+            ).stdout.split()
+            if host in ips:
+                return name
     published = os.environ.get("PGPORT") or port
     by_port = subprocess.run(  # noqa: S603 -- fixed docker lookup for the test Postgres container.
         [docker, "ps", "--filter", f"publish={published}", "--format", "{{.Names}}"],
@@ -103,29 +129,6 @@ def _find_postgres_container(docker: str, host: str, port: str) -> str:
     ).stdout.splitlines()
     if by_port:
         return by_port[0].strip()
-    running = subprocess.run(  # noqa: S603 -- fixed docker lookup for the test Postgres container.
-        [docker, "ps", "--format", "{{.Names}}"],
-        check=True,
-        capture_output=True,
-        text=True,
-        timeout=30,
-    ).stdout.splitlines()
-    for name in running:
-        ips = subprocess.run(  # noqa: S603 -- fixed docker inspect on running local container.
-            [
-                docker,
-                "inspect",
-                "-f",
-                "{{range .NetworkSettings.Networks}}{{.IPAddress}} {{end}}",
-                name,
-            ],
-            check=True,
-            capture_output=True,
-            text=True,
-            timeout=30,
-        ).stdout.split()
-        if host in ips:
-            return name
     raise AssertionError(f"No running Docker container found for PostgreSQL {host}:{port}.")
 
 
@@ -135,40 +138,8 @@ def _dump_and_restore(source_db: str, target_db: str) -> None:
     port = str(params.get("port") or os.environ.get("PGPORT") or "5432")
     user = str(params.get("user") or os.environ.get("PGUSER") or "postgres")
     password = str(params.get("password") or os.environ.get("PGPASSWORD") or "")
-    pg_dump = shutil.which("pg_dump")
-    pg_restore = shutil.which("pg_restore")
-    if pg_dump and pg_restore:
-        env = {"PGPASSWORD": password} if password else {}
-        dump = subprocess.run(  # noqa: S603 -- fixed local pg_dump invocation on test DB.
-            [pg_dump, "-h", host, "-p", port, "-U", user, "-Fc", source_db],
-            check=True,
-            capture_output=True,
-            env=env,
-            timeout=120,
-        )
-        subprocess.run(  # noqa: S603 -- fixed local pg_restore invocation on disposable DB.
-            [
-                pg_restore,
-                "-h",
-                host,
-                "-p",
-                port,
-                "-U",
-                user,
-                "-d",
-                target_db,
-                "--exit-on-error",
-                "--single-transaction",
-            ],
-            input=dump.stdout,
-            check=True,
-            capture_output=True,
-            env=env,
-            timeout=120,
-        )
-        return
     docker = shutil.which("docker")
-    assert docker is not None, "Neither pg_dump/pg_restore nor docker is available."
+    assert docker is not None, "Docker is required to run pg_dump/pg_restore in the DB container."
     container = _find_postgres_container(docker, host, port)
     env_flags = ["-e", f"PGPASSWORD={password}"] if password else []
     dump = subprocess.run(  # noqa: S603 -- fixed pg_dump inside the test Postgres container.
@@ -508,3 +479,15 @@ def test_restored_database_copy_retains_guards_and_dispatch_index(
                 """
             )
             assert cursor.fetchone() == (True,)
+
+
+def test_replace_rows_refuses_unknown_field_names(monkeypatch: pytest.MonkeyPatch) -> None:
+    _, plant = make_plant(monkeypatch)
+    config = plant.current_configuration
+    assert config is not None
+
+    with pytest.raises(FieldDoesNotExist, match="measurment_basis"):
+        replace_rows(PlantConfiguration.objects.filter(pk=config.pk), measurment_basis="ac")
+
+    with pytest.raises(FieldDoesNotExist, match="measurment_basis"):
+        replace_rows(PlantConfiguration.objects.none(), measurment_basis="ac")
