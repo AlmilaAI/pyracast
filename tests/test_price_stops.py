@@ -3,8 +3,10 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from datetime import date, datetime, timedelta
 from decimal import Decimal
+from unittest.mock import patch
 
 import pytest
+from django.conf import LazySettings
 from django.db import connection, connections, transaction
 from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
@@ -12,14 +14,17 @@ from django.utils import timezone
 from pyracast.accounts.authorization import Member
 from pyracast.db import read_snapshot
 from pyracast.epias import TIMEZONE
+from pyracast.incidents.models import PlantIncident
 from pyracast.market_rules.models import MarketDecision
 from pyracast.market_rules.register import Entry, record, revision
 from pyracast.metering.market_price_models import MarketPrice, PriceSeries
+from pyracast.metering.models import EpiasConnection
+from pyracast.method_forecasts import price_stop_past, provisional_clock
 from pyracast.method_forecasts.price_stop_limits import DEFAULT
 from pyracast.method_forecasts.price_stop_rule import Limit, Mode, Off
 from pyracast.method_forecasts.price_stops import Call, price_stop_calls
 from pyracast.plants.capacity import Values
-from pyracast.plants.models import Plant
+from pyracast.plants.models import Plant, PlantConfiguration
 from pyracast.plants.operations import create_plant
 from pyracast.plants.parameters import PlantParameters
 from pyracast.plants.regime import InitialRegime
@@ -28,6 +33,7 @@ from tests.support.outage_records import record_outage
 from tests.support.price_stops import DAY, HOUR, MONDAY, grid_fee, meter, prices, site
 from tests.support.price_stops import market_fixture as market_fixture
 from tests.support.production_history import upload
+from tests.support.provisional_measurements import acquisition
 
 pytestmark = pytest.mark.django_db(transaction=True)
 ARRIVAL = datetime(2026, 12, 22, 13, 8, tzinfo=TIMEZONE)
@@ -371,12 +377,14 @@ def market_from(owner: System, plant: Plant, start: date, now: datetime) -> None
     )
 
 
-@pytest.mark.parametrize(("shifted", "recover"), [(True, False), (False, False), (True, True)])
-def test_provisional_stops_train_the_limit_only_with_a_reliable_clock(
-    market: None, monkeypatch: pytest.MonkeyPatch, shifted: bool, recover: bool
-) -> None:
+SETTLED: list[str | None] = [str(mwh) for mwh in [0] * 9 + [1, 3, 5, 7, 7, 5, 3, 1] + [0] * 7]
+EARLY = [*SETTLED[1:], "0"]
+
+
+def paired_plant(
+    monkeypatch: pytest.MonkeyPatch, *, shifted: bool
+) -> tuple[System, Plant, tuple[PlantConfiguration, EpiasConnection]]:
     from tests.support.meter_periods import Meter, attach
-    from tests.support.provisional_measurements import acquisition
 
     monkeypatch.setattr(timezone, "now", lambda: MONDAY - 30 * DAY)
     owner = make_system(approved=True, label="shift")
@@ -394,25 +402,51 @@ def test_provisional_stops_train_the_limit_only_with_a_reliable_clock(
     plant.refresh_from_db()
     assert plant.current_configuration
     source = plant.current_configuration, link
-    settled: list[str | None] = ["0"] * 9
-    settled.extend(["1", "3", "5", "7", "7", "5", "3", "1"])
-    settled.extend(["0"] * 7)
-    early = [*settled[1:], "0"]
     for offset in range(-20, -13):
         day = MONDAY.date() + offset * DAY
-        acquisition(source, day=day, values=early if shifted else settled)
-        acquisition(source, "settlement_injection", day=day, values=settled)
+        acquisition(source, day=day, values=EARLY if shifted else SETTLED)
+        acquisition(source, "settlement_injection", day=day, values=SETTLED)
+    return owner, plant, source
+
+
+def test_restart_reads_a_new_price_and_assesses_each_meter_day_once(
+    market: None, monkeypatch: pytest.MonkeyPatch, settings: LazySettings
+) -> None:
+    settings.PYRACAST_PRICE_STOP_PAST = "all"
+    monkeypatch.setattr(price_stop_past, "_settled", {})
+    _, plant, _ = paired_plant(monkeypatch, shifted=False)
+    now = MONDAY + 5 * DAY
+    monkeypatch.setattr(timezone, "now", lambda: now)
+    grid_fee(date(2026, 1, 1), MONDAY, transmission="170")
+    price_stop_past.enter_past_price_stops(now)
+    assert not PlantIncident.objects.filter(plant=plant).exists()
+
+    price_stop_past._settled.clear()
+    prices(0, now)
+    with patch.object(provisional_clock, "assess", wraps=provisional_clock.assess) as assessed:
+        price_stop_past.enter_past_price_stops(now)
+    stop = PlantIncident.objects.get(plant=plant, automatic=True, planned=True)
+    assert stop.starts_at == MONDAY + 12 * HOUR
+    assert assessed.call_count == 7
+
+
+@pytest.mark.parametrize(("shifted", "recover"), [(True, False), (False, False), (True, True)])
+def test_provisional_stops_train_the_limit_only_with_a_reliable_clock(
+    market: None, monkeypatch: pytest.MonkeyPatch, shifted: bool, recover: bool
+) -> None:
+    owner, plant, source = paired_plant(monkeypatch, shifted=shifted)
     now = MONDAY + 5 * DAY
     if recover:
         for i in range(5):
             prices(i, now)
             if i < 3:
-                acquisition(source, day=MONDAY.date() + i * DAY, values=settled)
+                acquisition(source, day=MONDAY.date() + i * DAY, values=SETTLED)
         first, last = on(2), on(4)
         early_day, recovered = calls(plant, [first, last], as_of=now)
         assert early_day.evidence.cheap_count == 0
         assert recovered.evidence.cheap_count == 3
         assert calls(plant, [first], as_of=now) == (early_day,)
+        assert calls(plant, [last], as_of=now) == (recovered,)
         return
     for i in (0, 1):
         prices(i, now)
@@ -424,7 +458,7 @@ def test_provisional_stops_train_the_limit_only_with_a_reliable_clock(
     assert bool(preview.hours) is not shifted
 
     market_from(owner, plant, date(2026, 12, 1), now)
-    acquisition(source, day=MONDAY.date() - 2 * DAY, values=early if shifted else settled)
+    acquisition(source, day=MONDAY.date() - 2 * DAY, values=EARLY if shifted else SETTLED)
     november, december = on(-14), on(3)
     with read_snapshot():
         with CaptureQueriesContext(connection) as single:
@@ -443,7 +477,6 @@ def test_first_connection_separates_manual_history_and_restores_provider(
     market: None, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     from tests.support.meter_periods import Meter, attach
-    from tests.support.provisional_measurements import acquisition
 
     owner = make_system(approved=True, label="first-run")
     plant = create_plant(

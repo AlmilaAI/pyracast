@@ -1,7 +1,7 @@
 from collections.abc import Collection, Iterator, Mapping, Sequence
 from copy import copy
 from dataclasses import dataclass, replace
-from datetime import date, datetime, time, timedelta
+from datetime import UTC, date, datetime, time, timedelta
 from decimal import Decimal
 from functools import cached_property
 from itertools import groupby
@@ -52,7 +52,7 @@ from pyracast.plants.standing import rated_power_mw
 from pyracast.regions.models import LocationChangeStatus, RegionLocationChangeRequest
 from pyracast.solar import sun_degrees
 
-from .clock_evidence import ClockMask, Sun, clock_mask
+from .clock_evidence import clock_groups
 from .price_stop_rule import STARTS_ON, Auto, Limit, Mode, Off, Pay, Reading, highest_limit
 from .price_support import Support, match_support
 
@@ -467,24 +467,6 @@ def _meter_hours(
     return sorted(rows, key=lambda r: r.starts_at)
 
 
-def _clock_groups(
-    data: Inputs, paired: PairedReadings, dates: set[date], as_of: datetime
-) -> Iterator[tuple[list[date], ClockMask | None]]:
-    # A recovery can retract earlier exclusions. Reuse the stream until that happens.
-    site = data.configurations[-1]
-    light: Sun = {}
-    previous = None
-    group: list[date] = []
-    for day in sorted(dates):
-        mask = clock_mask(paired, data.rows, site.latitude, site.longitude, day, as_of, light)
-        if previous and (not mask or not previous.suspect.issubset(mask.suspect)):
-            yield group, previous
-            group = []
-        group.append(day)
-        previous = mask
-    yield group, previous
-
-
 def reading_groups(
     data: Inputs, ptf: dict[date, Prices], first: date, dates: set[date], as_of: datetime
 ) -> Iterator[tuple[list[date], Iterator[Reading]]]:
@@ -514,8 +496,15 @@ def reading_groups(
     ]
     zeros = every_false_zeros(plant_id, as_of)
     line = producing_line(data.rows, recorded, data.configurations[-1].timezone)
-    for group, mask in _clock_groups(data, paired, dates, as_of):
-        reliable = [r for r in valid if not mask or not mask.excludes(r)]
+    site = data.configurations[-1]
+    for group, suspect in clock_groups(paired, data.rows, site.latitude, site.longitude, dates):
+        reliable = valid
+        if suspect:
+            reliable = [
+                r
+                for r in valid
+                if r.snapshot is None or (r.starts_at.astimezone(UTC), r.snapshot.pk) not in suspect
+            ]
         # A constrained plant can prove that production resumed without
         # supplying an unconstrained observation to the price rule.
         false = false_zero_spans(zeros, line, {r.starts_at: r.energy_mwh for r in reliable})
