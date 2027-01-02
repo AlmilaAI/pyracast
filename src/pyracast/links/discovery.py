@@ -25,7 +25,7 @@ def expire_stations(now: datetime, limit: int | None = None) -> int:
     return expired.update(discovery=b"", discard_at=None, page=1, revision=F("revision") + 1)
 
 
-@dataclass
+@dataclass(eq=False)
 class DisabledStationExpiry:
     next_check: datetime | None = None
 
