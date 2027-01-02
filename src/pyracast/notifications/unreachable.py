@@ -4,6 +4,7 @@ import logging
 from collections.abc import Collection
 from datetime import datetime, timedelta
 
+from django.contrib.auth.models import User
 from django.db.models import Exists, F, Max, OuterRef, Q, QuerySet
 
 from pyracast.accounts.event_mail import (
@@ -176,6 +177,16 @@ def administrator_is_gone(tenant_id: int) -> bool:
 def hold_for_administrator(tenant_id: int) -> None:
     """Stays ours until somebody decides, whoever becomes the administrator next."""
     open_entries(tenant_id).filter(ADMINISTRATOR_GONE).update(of_administrator=True)
+
+
+def administrator_moved(user: User, old_key: str, now: datetime) -> None:
+    """What was sent to the old address since it came back never arrived, so it is due again."""
+    gone = UnreachableAddress.objects.filter(
+        GONE, OF_ADMINISTRATOR, membership__user=user, key=old_key, closed_at=None
+    ).order_by("tenant_id")
+    for tenant_id, since in gone.values_list("tenant_id", "first_gone_on"):
+        open_entries(tenant_id).filter(told_at__date__gte=since).update(told_at=None)
+        tell_administrator(tenant_id, now)
 
 
 def tell_administrator(tenant_id: int, now: datetime) -> None:

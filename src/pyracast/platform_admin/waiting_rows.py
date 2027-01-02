@@ -20,8 +20,6 @@ class WaitingRow:
             return reverse("admin:workspace_email_refusals")
         if self.line.task == Task.ADMINISTRATOR:
             return reverse("admin:workspace_returned_mail")
-        if self.line.tenant is not None:
-            return reverse("admin:workspace_tenant", args=(self.line.tenant.pk,))
         if self.line.plant is not None:
             stopped = self.line.task == Task.STOPPED
             page = "admin:workspace_plant" if stopped else "admin:workspace_plant_last_mail"

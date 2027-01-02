@@ -118,8 +118,9 @@ def _own_keys(entry: UnreachableAddress) -> set[str]:
     return {entry.key, *recipient_keys(now_at)}
 
 
-def unreachable_cards(tenant_id: int) -> list[UnreachableCard]:
-    """The latest first. A typed address on no list and a closed account wait for nobody."""
+def unreachable_cards(tenant_id: int, only: Collection[int] | None = None) -> list[UnreachableCard]:
+    """The latest first, where `only` is given from these entries alone. A typed address on no list
+    and a closed account wait for nobody."""
     entries = _shown(tenant_id)
     if not entries:
         return []
@@ -127,14 +128,15 @@ def unreachable_cards(tenant_id: int) -> list[UnreachableCard]:
     gone = {entry.key for entry in entries}
     silent = [plant for plant in plants if plant.schedule.enabled and plant.keys <= gone]
     cards: dict[str, UnreachableCard] = {}
-    for entry in sorted(entries, key=lambda entry: (entry.returned_on, entry.pk), reverse=True):
+    shown = entries if only is None else [entry for entry in entries if entry.pk in only]
+    for entry in sorted(shown, key=lambda entry: (entry.returned_on, entry.pk), reverse=True):
         keys, member = _own_keys(entry), entry.membership
         mailed = any(keys & plant.keys for plant in plants)
         if not (member.user.is_active if member else mailed):
             continue
         domain = domain_of(entry.key) if entry.state == UnreachableState.DOMAIN else ""
         subject = domain or (f"member:{member.pk}" if member else entry.key)
-        alone = [plant.name for plant in silent if entry.key in plant.keys]
+        alone = [plant.name for plant in silent if keys & plant.keys]
         if earlier := cards.get(subject):
             names = dict.fromkeys([*earlier.only_reader_of, *alone])
             cards[subject] = replace(
@@ -218,15 +220,15 @@ def _take_off_lists(actor: User, entry: UnreachableAddress) -> None:
             _("Add another recipient first: nobody else receives the forecast of %(plants)s.")
             % {"plants": ", ".join(alone)},
         )
+    # Nobody can add a recipient to a plant in the bin. It keeps its last one, and the card comes
+    # back with it; everywhere else the removal still holds after a restore.
+    binned = [plant for plant in plant_lists(entry.tenant_id, in_bin=True) if keys & plant.keys]
+    kept = [plant.schedule for plant in binned if _reads_only(plant, keys)]
+    plants += [plant for plant in binned if plant.schedule not in kept]
     if entry.membership is None:
-        binned = [plant for plant in plant_lists(entry.tenant_id, in_bin=True) if keys & plant.keys]
-        # Nobody can add a recipient to a plant in the bin. It keeps its last one, and the card
-        # comes back with it.
-        kept = [plant.schedule for plant in binned if _reads_only(plant, keys)]
         ReminderRecipient.objects.filter(
             schedule__region__tenant_id=entry.tenant_id, key=entry.key
         ).exclude(schedule__in=kept).delete()
-        plants += [plant for plant in binned if plant.schedule not in kept]
     for plant in plants:
         schedule = plant.schedule
         if entry.membership is not None:

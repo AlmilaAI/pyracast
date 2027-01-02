@@ -7,7 +7,7 @@ from django.test import Client, override_settings
 from django.utils import timezone
 
 from pyracast.accounts.authorization import Member, Platform
-from pyracast.accounts.models import Membership, SupportVisit, Tenant
+from pyracast.accounts.models import Membership, SupportVisit, Tenant, WorkspaceRole
 from pyracast.accounts.operations import remove_workspace_member
 from pyracast.erasure import erase_account
 from pyracast.errors import DomainError, ForbiddenError
@@ -38,6 +38,7 @@ from tests.support.auth_lifecycle import PASSWORD, mailed_code, submit
 from tests.support.concurrency import behind_open_transaction
 from tests.support.domain import NOW, System
 from tests.support.mail_returns import (
+    accepted,
     another_plant,
     came_back,
     cards,
@@ -302,6 +303,32 @@ def test_a_plant_in_the_bin_keeps_its_last_reader_when_the_others_drop_the_addre
     lists = [effective_recipients(row) for row in (schedule, only_reader, one_of_two)]
     assert lists == [[PLANNER], [LEFT], [PLANNER]]
     restore_region(Member(system.member), system.tenant.pk, alone.region.pk)
+    (back,) = cards(system)
+    assert (back["id"], back["only_reader_of"]) == (card["id"], ["Alone"])
+
+
+@pytest.mark.parametrize("joins_later", [False, True])
+def test_a_member_off_the_lists_stays_off_a_plant_that_leaves_the_bin(joins_later: bool) -> None:
+    system = mailed_system()
+    if not joins_later:
+        member(system, LEFT)
+    schedule = save_forecast_schedule(system, [LEFT, PLANNER])
+    alone, shared = another_plant(system, "Alone"), another_plant(system, "Shared")
+    only_reader = save_forecast_schedule(alone, [LEFT])
+    one_of_two = save_forecast_schedule(shared, [LEFT, PLANNER])
+    came_back(system.admin, sent_on_day(schedule, 0), LEFT)
+    for plant in (alone, shared):
+        trash_region(Member(system.member), system.tenant.pk, plant.region.pk)
+    if joins_later:
+        accepted(system, LEFT, WorkspaceRole.VIEWER)
+    (card,) = cards(system)
+    assert decide_over_http(system, card["id"], "unlist").status_code == 204
+    for plant in (alone, shared):
+        restore_region(Member(system.member), system.tenant.pk, plant.region.pk)
+    for row in (schedule, only_reader, one_of_two):
+        row.refresh_from_db()
+    lists = [effective_recipients(row) for row in (schedule, only_reader, one_of_two)]
+    assert lists == [[PLANNER], [LEFT], [PLANNER]]
     (back,) = cards(system)
     assert (back["id"], back["only_reader_of"]) == (card["id"], ["Alone"])
 

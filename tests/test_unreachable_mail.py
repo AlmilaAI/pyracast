@@ -2,7 +2,7 @@ from datetime import date, timedelta
 
 import pytest
 from django.template.loader import render_to_string
-from django.utils import translation
+from django.utils import timezone, translation
 
 from pyracast.accounts.authorization import Platform
 from pyracast.accounts.language import save_user_language
@@ -131,6 +131,23 @@ def test_one_mail_names_all_and_the_next_one_waits_for_the_next_day() -> None:
     assert LEFT not in message.body
     assert "late@late.example" in message.body
     assert READER in message.body
+
+
+def test_the_mail_speaks_of_the_address_that_is_missing_and_not_of_the_members_new_one() -> None:
+    system = mailed_system()
+    leaver = member(system, LEFT)
+    schedule = save_forecast_schedule(system, [LEFT])
+    first = sent_on_day(schedule, 0)
+    pending_address_change(leaver, "new@works.example")()
+    second = sent_on_day(schedule, 1)
+    now = came_back(system.admin, first, LEFT)
+    came_back(system.admin, second, "new@works.example", ReturnKind.REFUSED)
+    message = told()
+    assert f"On {now:%-d %B} the receiving server reported that the address {LEFT}" in message.body
+    assert "new@works.example" not in message.body
+    assert f"Nobody receives the forecast of {system.region.name} at the moment." in message.body
+    assert entry_of(LEFT).told_at is not None
+    assert entry_of("new@works.example").told_at is None
 
 
 def test_a_silent_domain_is_told_as_one() -> None:
@@ -322,6 +339,33 @@ def test_an_administrator_with_a_new_address_is_reached_there() -> None:
     message = told()
     assert message.to == ["new@works.example"]
     assert ADVISER in message.body
+
+
+@pytest.mark.parametrize("told_before", [False, True])
+def test_a_new_address_of_the_administrator_gets_what_the_old_one_never_did(
+    told_before: bool,
+) -> None:
+    system = mailed_system()
+    former = system.member.email
+    schedule = save_forecast_schedule(system, [ADVISER, READER], include=True)
+    first = sent_on_day(schedule, 0)
+    came_back(system.admin, first, ADVISER)
+    if told_before:
+        assert told().to == [former]
+    came_back(system.admin, first, former)
+    notice = waiting_notice()
+    assert (notice is None) is told_before
+    if notice is not None:
+        assert not send_outbound_mail(notice.pk, notice.available_at)
+    assert waiting_notice() is None
+
+    pending_address_change(system.member, "new@works.example")()
+    message = told()
+    assert message.to == ["new@works.example"]
+    assert ADVISER in message.body
+    # A later sign-in with a code from the same mailbox brings nothing twice.
+    code_typed("new@works.example", timezone.now())
+    assert waiting_notice() is None
 
 
 def test_an_address_that_joins_is_its_persons_matter() -> None:

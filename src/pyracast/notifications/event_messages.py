@@ -569,11 +569,10 @@ def _address_unreachable(mail: OutboundMail) -> EventMessage | None:
     tenant_id = int(mail.context["subject_id"])
     if administrator_is_gone(tenant_id):
         return None
-    news = set(untold(tenant_id).values_list("pk", flat=True))
-    cards = [card for card in unreachable_cards(tenant_id) if not news.isdisjoint(card.entries)]
+    cards = unreachable_cards(tenant_id, set(untold(tenant_id).values_list("pk", flat=True)))
     if not cards:
         return None
-    mail.context["told"] = " ".join(str(pk) for card in cards for pk in card.entries if pk in news)
+    mail.context["told"] = " ".join(str(pk) for card in cards for pk in card.entries)
     mail.save(update_fields=["context"])
     subject, sentence = _unreachable_subject(cards)
     endings = [(card.address, str(UNREACHABLE_ENDINGS[card.kind])) for card in cards]

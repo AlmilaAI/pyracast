@@ -553,7 +553,7 @@ def narrow_recipients(
     if nobody else is left, they are mailed all the same: no plant's email ends by itself."""
     keys = {recipient_key(address) for address in current}
     candidates = DeliveryRecipient.objects.filter(delivery=delivery).order_by("pk")
-    rows = list(candidates.annotate(unreached=unreached()))
+    rows = list(candidates.annotate(unreached=unreached() if leaving else Value(value=False)))
     kept = [row for row in rows if not row.revoked and row.key in keys]
     if excluded := [row.pk for row in rows if row not in kept]:
         DeliveryRecipient.objects.filter(pk__in=excluded).delete()
