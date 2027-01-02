@@ -155,3 +155,43 @@
 .link-task .notice > .button-group {
     margin-top: var(--space-3);
 }
+
+.installer-page {
+    width: min(100% - 2rem, 56rem);
+    margin: var(--space-6) auto;
+}
+.installer-page > .brand {
+    margin-bottom: var(--space-6);
+}
+.link-menus {
+    display: grid;
+    gap: var(--space-3);
+}
+.link-menus button {
+    display: grid;
+    text-align: start;
+    padding: 0;
+    border: 2px solid var(--line);
+    background: var(--white);
+    color: var(--ink);
+    border-radius: 10px;
+    overflow: hidden;
+    font-size: 14px;
+}
+.link-menus button[aria-pressed="true"] {
+    border-color: var(--ink);
+}
+.link-menus span {
+    padding: var(--space-1) var(--space-3);
+}
+.link-menus span:first-child {
+    background: var(--ink);
+    color: var(--white);
+}
+.link-menus span:last-child {
+    justify-self: end;
+    font-weight: 650;
+}
+.link-menus button[aria-pressed="true"] span:last-child::before {
+    content: "✓ ";
+}

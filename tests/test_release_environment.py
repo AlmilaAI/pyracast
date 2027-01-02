@@ -54,6 +54,7 @@ def test_the_release_environment_names_the_images_the_site_and_the_staged_secret
         "SITE_ADDRESS": "pyracast.example",
         "ACME_EMAIL": "ops@pyracast.example",
         "RUNTIME_ENV_FILE": f"{SECRETS}/runtime.env",
+        "LINKS_ENV_FILE": f"{SECRETS}/links.env",
         "BROKER_ENV_FILE": f"{SECRETS}/broker.env",
         "DATABASE_ENV_FILE": f"{SECRETS}/database.env",
         "MIGRATION_ENV_FILE": f"{SECRETS}/migration.env",

@@ -21,8 +21,9 @@ CREATE DATABASE pyracast TEMPLATE pyracast_before STRATEGY FILE_COPY;
 # Readiness can leave a persistent read-only session. Discard it before opening the gate.
 WRITABLE = """
 ALTER ROLE pyracast_app IN DATABASE pyracast RESET default_transaction_read_only;
+ALTER ROLE pyracast_links IN DATABASE pyracast RESET default_transaction_read_only;
 SELECT pg_terminate_backend(pid, 5000) FROM pg_stat_activity
-WHERE datname='pyracast' AND usename='pyracast_app';
+WHERE datname='pyracast' AND usename IN ('pyracast_app', 'pyracast_links');
 """
 ROLLBACK = r"""
 BEGIN;

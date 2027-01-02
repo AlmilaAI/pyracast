@@ -86,7 +86,15 @@ const WorkspaceQuickSwitcher = dynamic(
 
 type ActivePlant = { siteId: number; plant: Plant };
 
+type Matches = {
+    tenant: number;
+    account: number;
+    revision: number;
+    choices: Map<string, number>;
+};
 const Workspace = createContext<{
+    matches?: Matches;
+    saveMatches: (value: Matches) => void;
     workspace?: { tenant: Tenant; tenantLabel: string };
     member?: Tenant;
     user: SessionUser;
@@ -109,6 +117,11 @@ export function useWorkspace() {
         user,
         setActivePlant,
     };
+}
+
+export function useStationMatches() {
+    const { matches, saveMatches } = useWorkspaceContext();
+    return { matches, saveMatches };
 }
 
 export function useOptionalWorkspace() {
@@ -273,6 +286,7 @@ function Shell({
     const refresh = useRefresh();
     const [creatingWorkspace, setCreatingWorkspace] = useState(false);
     const [switcherOpen, setSwitcherOpen] = useState(false);
+    const [matches, saveMatches] = useState<Matches>();
     const [activePlant, setActivePlant] = useState<ActivePlant | null>(null);
     const switcherOpenerRef = useRef<HTMLElement | null>(null);
     useEffect(() => {
@@ -565,6 +579,8 @@ function Shell({
                                 user,
                                 navigating,
                                 setActivePlant,
+                                matches,
+                                saveMatches,
                             }}
                         >
                             <RecentDeletionProvider tenant={tenant?.id}>

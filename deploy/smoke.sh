@@ -22,8 +22,16 @@ mkdir -m 0755 "$temporary/gateway-maintenance"
 touch "$temporary/gateway-maintenance/"{routes,tls}.yml
 export SITE_ADDRESS=localhost ACME_EMAIL=smoke@example.com
 export HTTP_BIND=127.0.0.1:18080 HTTPS_BIND=127.0.0.1:18443 LOCAL_HTTPS_BIND=127.0.0.1:18444
+export LINKS_ENV_FILE="$temporary/links.env"
 export RUNTIME_ENV_FILE="$temporary/runtime.env" BROKER_ENV_FILE="$temporary/broker.env"
 export MIGRATION_ENV_FILE="$temporary/migration.env" DATABASE_ENV_FILE="$temporary/database.env"
+links_password=$(openssl rand -hex 32)
+printf 'PGPASSWORD=%s\n' "$links_password" > "$LINKS_ENV_FILE"
+cat >> "$LINKS_ENV_FILE" <<'ENV'
+PYRACAST_SECRET_KEY=container-smoke-only-93e4628185e354a7b06c9d1202375a543cf34c69e8e3233c
+PGUSER=pyracast_links
+PYRACAST_RABBITMQ_URL=amqp://pyracast:smoke-broker@rabbitmq:5672/%2F
+ENV
 cat > "$RUNTIME_ENV_FILE" <<'ENV'
 PYRACAST_SECRET_KEY=container-smoke-only-93e4628185e354a7b06c9d1202375a543cf34c69e8e3233c
 PGUSER=pyracast_app
@@ -38,6 +46,7 @@ printf 'POSTGRES_PASSWORD=smoke-bootstrap-only\n' > "$DATABASE_ENV_FILE"
 printf 'PGUSER=pyracast_owner\nPGPASSWORD=smoke-owner\n' > "$MIGRATION_ENV_FILE"
 if command -v cygpath >/dev/null; then
   DATA_ROOT=$(cygpath -m "$temporary")
+  LINKS_ENV_FILE=$(cygpath -m "$LINKS_ENV_FILE")
   RUNTIME_ENV_FILE=$(cygpath -m "$RUNTIME_ENV_FILE")
   BROKER_ENV_FILE=$(cygpath -m "$BROKER_ENV_FILE")
   MIGRATION_ENV_FILE=$(cygpath -m "$MIGRATION_ENV_FILE")
@@ -150,6 +159,7 @@ done
 "${superuser[@]}" -Atc "SELECT 'smoke-logged-probe'"
 "${superuser[@]}" -Atc 'SELECT count(*) FROM pg_stat_statements' >/dev/null
 mkdir "$temporary/rotated"
+printf 'PGUSER=pyracast_links\nPGPASSWORD=smoke-links-rotated\n' > "$temporary/rotated/links.env"
 printf 'PGUSER=pyracast_app\nPGPASSWORD=smoke-rotated\n' > "$temporary/rotated/runtime.env"
 printf 'PGUSER=pyracast_owner\nPGPASSWORD=smoke-owner-rotated\n' > "$temporary/rotated/migration.env"
 "${bootstrap[@]}" converge "$temporary" "$temporary/rotated"
@@ -163,7 +173,7 @@ runtime_connects
 database_log=$("${compose[@]}" logs --no-log-prefix postgres)
 [[ $database_log == *smoke-logged-probe* ]]
 [[ $database_log != *SCRAM-SHA-256* && $database_log != *smoke-rotated* ]]
-[[ $database_log != *smoke-owner-rotated* && $database_log != *'ALTER ROLE pyracast_'* ]]
+[[ $database_log != *smoke-links-rotated* && $database_log != *smoke-owner-rotated* && $database_log != *'ALTER ROLE pyracast_'* ]]
 # The installer reads exit 3 as a due migration and any other failure as a refusal.
 due=0
 "${compose[@]}" run --rm --no-deps migrate pyracast check_release || due=$?
@@ -173,6 +183,19 @@ fi
 "${compose[@]}" run --rm --no-deps --user 0 --cap-add CHOWN dispatcher python -c "import os; os.chown('/market-rules', 65532, 65532)"
 "${bootstrap[@]}" converge "$temporary" "$temporary"
 "${compose[@]}" run --rm --no-deps dispatcher pyracast publish_market_rules
+check_links() {
+  "${compose[@]}" run --rm -T --no-deps links python - <<'PY'
+import django
+django.setup()
+from django.db import connection
+with connection.cursor() as cursor:
+    cursor.execute("SELECT current_user, current_setting('transaction_read_only'), "
+                   "has_any_column_privilege('auth_user', 'SELECT'), "
+                   "has_column_privilege('links_sourcegrant', 'progress', 'UPDATE')")
+    assert cursor.fetchone() == ('pyracast_links', 'off', False, True)
+PY
+}
+check_links
 if [[ $part == restore && $(uname) == Linux ]]; then
 uv run --no-project --python 3.15.2 python - "$temporary" "$root" <<'PY'
 import dataclasses
@@ -223,12 +246,15 @@ frozen.rollback(host)
 point.save(host.frozen)
 frozen.rollback(host)
 assert oid("pyracast") == original and db.table_counts(host) == counts
+db.check_roles(host)
 frozen.create(host, new.name)
-db.psql(host, "postgres", "-c", "ALTER ROLE pyracast_app IN DATABASE pyracast SET default_transaction_read_only = on")
+for role in ("pyracast_app", "pyracast_links"):
+    db.psql(host, "postgres", "-c", f"ALTER ROLE {role} IN DATABASE pyracast SET default_transaction_read_only = on")
 host = dataclasses.replace(host, release=new)
 frozen.enable_writes(host)
+db.check_roles(host)
 assert not db.psql(host, "postgres", "-Atc", "SELECT 1 FROM pg_db_role_setting WHERE "
-                   "setrole='pyracast_app'::regrole AND 'default_transaction_read_only=on'=ANY(setconfig)")
+                   "setrole IN ('pyracast_app'::regrole, 'pyracast_links'::regrole) AND 'default_transaction_read_only=on'=ANY(setconfig)")
 host.marker.unlink()
 db.psql(host, "pyracast", "-c", "CREATE TABLE after_open AS SELECT 1 AS id")
 reject_wrong_oid(frozen.RETIRE)
@@ -267,11 +293,11 @@ if [[ $part == service ]]; then
 # services must hash to the label the running containers carry. Only new gateway files change it.
 next="$temporary/next"
 cp -R "$root/deploy" "$next"
-cp "$RUNTIME_ENV_FILE" "$BROKER_ENV_FILE" "$DATABASE_ENV_FILE" "$next/"
+cp "$RUNTIME_ENV_FILE" "$LINKS_ENV_FILE" "$BROKER_ENV_FILE" "$DATABASE_ENV_FILE" "$next/"
 next_hash() {
   local folder
   folder=$(gateway_files "$next")
-  RUNTIME_ENV_FILE="$next/runtime.env" BROKER_ENV_FILE="$next/broker.env" DATABASE_ENV_FILE="$next/database.env" \
+  LINKS_ENV_FILE="$next/links.env" RUNTIME_ENV_FILE="$next/runtime.env" BROKER_ENV_FILE="$next/broker.env" DATABASE_ENV_FILE="$next/database.env" \
     GATEWAY_ROUTES="$folder/routes.yml" ORIGIN_PULL_CA="$folder/origin-pull-ca.pem" \
     docker compose -p pyracast-smoke -f "$next/compose.yaml" -f "$next/compose.smoke.yaml" config --hash "$1"
 }
@@ -909,6 +935,7 @@ prepare
 "${compose[@]}" exec -T postgres psql -X -v ON_ERROR_STOP=1 -U postgres -d pyracast \
   -c 'DROP TABLE auth_user, plants_plant CASCADE'
 "${reset_tool[@]}" restore --confirm "$object"
+check_links
 [[ ! -e "$temporary/release-blocked" ]]
 ready
 "${compose[@]}" exec -T api python - <<'PY'
@@ -948,6 +975,8 @@ refused=0
 [[ -s "$temporary/empty.dump" ]]
 "${compose[@]}" run --rm --no-deps migrate
 "${compose[@]}" run --rm --no-deps migrate pyracast migrate --check
+"${bootstrap[@]}" converge "$temporary" "$temporary"
+check_links
 "${compose[@]}" up -d --wait --wait-timeout 180
 ready
 "${compose[@]}" exec -T api python - <<'PY'

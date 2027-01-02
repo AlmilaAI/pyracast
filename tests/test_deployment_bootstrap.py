@@ -4,24 +4,38 @@ import sys
 import uuid
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
+from datetime import timedelta
 from pathlib import Path
 from typing import Any
 
+import httpx
 import psycopg
 import pytest
-from django.conf import settings
+from django.db import connection as django_connection
+from django.db import transaction
+from django.test import override_settings
+from django.utils import timezone
 from psycopg import sql
 from psycopg.conninfo import conninfo_to_dict
 
 from deploy import bootstrap_database, host_contract, reset_database
+from pyracast.accounts.authorization import Member
+from pyracast.links.connections import change
+from pyracast.links.models import DeviceDay, LinkedHour, SourceAccount, SourceReply
+from pyracast.links.runtime import collect
+from pyracast.links.simulator import Simulator
+from pyracast.plants.capacity import Values
+from pyracast.plants.operations import create_plant
+from pyracast.plants.parameters import PlantParameters
+from tests.support.database_roles import BOOTSTRAP, cluster_roles, server_parameters
+from tests.support.database_roles import offline as offline
+from tests.support.domain import NOW, established_start, make_system
 
-ROOT = Path(__file__).resolve().parents[1]
-BOOTSTRAP = (ROOT / "deploy/bootstrap.sql").read_text()
 SALT = bytes(range(16))
 CATALOG_SQL = """
 SELECT 'role ' || rolname || ' ' || rolsuper || rolcreatedb || rolcreaterole
        || rolreplication || rolbypassrls || rolcanlogin || rolinherit
-  FROM pg_roles WHERE rolname IN ('pyracast_owner', 'pyracast_app')
+  FROM pg_roles WHERE rolname IN ('pyracast_owner', 'pyracast_app', 'pyracast_links')
 UNION ALL
 SELECT 'database ' || coalesce(datacl::text, '') FROM pg_database
  WHERE datname = current_database()
@@ -40,17 +54,6 @@ ORDER BY 1
 """
 
 
-def server_parameters(database: str) -> dict[str, Any]:
-    default = settings.DATABASES["default"]
-    return {
-        "host": default["HOST"],
-        "port": default["PORT"],
-        "user": default["USER"],
-        "password": default["PASSWORD"],
-        "dbname": database,
-    }
-
-
 @pytest.fixture
 def scratch_database() -> Iterator[str]:
     name = f"pyracast_bootstrap_{uuid.uuid4().hex[:12]}"
@@ -61,17 +64,6 @@ def scratch_database() -> Iterator[str]:
     finally:
         with psycopg.connect(**server_parameters("postgres"), autocommit=True) as server:
             server.execute(sql.SQL("DROP DATABASE {} WITH (FORCE)").format(sql.Identifier(name)))
-
-
-@contextmanager
-def cluster_roles() -> Iterator[None]:
-    # Roles belong to the cluster, advisory locks to one database: lock in a shared database.
-    with psycopg.connect(**server_parameters("postgres"), autocommit=True) as lock:
-        lock.execute("SELECT pg_advisory_lock(hashtext('pyracast-bootstrap'))")
-        try:
-            yield
-        finally:
-            lock.execute("SELECT pg_advisory_unlock(hashtext('pyracast-bootstrap'))")
 
 
 def provision(database: str) -> list[str]:
@@ -102,6 +94,202 @@ def privileges(database: str, role: str, table: str) -> dict[str, bool]:
             )
             for privilege in ("SELECT", "INSERT", "UPDATE", "DELETE", "TRUNCATE")
         }
+
+
+@contextmanager
+def migrated_roles() -> Iterator[None]:
+    with cluster_roles(), transaction.atomic(), django_connection.cursor() as cursor:
+        # In tests the cluster administrator ran migrations, in production the owner did.
+        cursor.execute("SELECT 1 FROM pg_roles WHERE rolname = 'pyracast_owner'")
+        if not cursor.fetchone():
+            cursor.execute("CREATE ROLE pyracast_owner")
+        cursor.execute("ALTER TABLE django_migrations OWNER TO pyracast_owner")
+        cursor.execute(BOOTSTRAP)
+        yield
+        transaction.set_rollback(True)
+
+
+@pytest.mark.django_db
+@override_settings(PYRACAST_PLANT_LINKS=True)
+def test_links_collects_under_its_role_on_the_migrated_schema(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    now = NOW.replace(hour=9, minute=12)
+    monkeypatch.setattr(timezone, "now", lambda: now)
+    system = make_system(approved=True)
+    member = Member(system.member)
+    tenant = system.tenant.pk
+    plant = create_plant(
+        member,
+        tenant,
+        system.region.pk,
+        PlantParameters(name="Site", production_start=established_start()),
+        Values(1, 1.2),
+    )
+    pk = change(member, tenant, "start")
+    change(member, tenant, "check", account=pk, revision=SourceAccount.objects.get(pk=pk).revision)
+    transport = httpx.MockTransport(Simulator(setup=True))
+    with migrated_roles(), django_connection.cursor() as cursor:
+        cursor.execute("SET LOCAL ROLE pyracast_links")
+        collect(pk, transport=transport)
+        cursor.execute("RESET ROLE")
+        listed = SourceAccount.objects.get(pk=pk)
+        assert listed.phase == "choose"
+        change(
+            member,
+            tenant,
+            "choose",
+            account=pk,
+            revision=listed.revision,
+            choices={"NE=1": plant.pk},
+        )
+        cursor.execute("SET LOCAL ROLE pyracast_links")
+        collect(pk, transport=transport)
+        now += timedelta(minutes=15)
+        collect(pk, transport=transport)
+        now = now.replace(hour=22, minute=30)
+        collect(pk, transport=transport)
+        cursor.execute("RESET ROLE")
+        assert DeviceDay.objects.filter(step=15, revision__gt=1).exists()
+        assert DeviceDay.objects.filter(step=5).exists()
+        assert LinkedHour.objects.filter(basis="export", mwh__gt=0).exists()
+        assert SourceReply.objects.filter(endpoint="inventory").exists()
+        assert SourceAccount.objects.get(pk=pk).lease_token is None
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    ("before", "migrate"),
+    [
+        (
+            "ALTER TABLE links_device RENAME COLUMN repair TO old_repair",
+            "ALTER TABLE links_device RENAME COLUMN old_repair TO repair",
+        ),
+        (
+            "ALTER TABLE links_sourcereply RENAME TO old_reply",
+            "ALTER TABLE old_reply RENAME TO links_sourcereply",
+        ),
+    ],
+)
+def test_links_keeps_serving_grants_until_the_whole_schema_is_ready(
+    before: str, migrate: str
+) -> None:
+    with migrated_roles(), django_connection.cursor() as cursor:
+        cursor.execute("REVOKE UPDATE (missing) ON links_sourcegrant FROM pyracast_links")
+        cursor.execute(before)
+        cursor.execute(BOOTSTRAP)
+        rights = """
+            SELECT has_column_privilege('pyracast_links', 'links_sourcegrant', 'missing', 'UPDATE'),
+                   has_column_privilege('pyracast_links', 'links_sourcegrant', 'progress', 'UPDATE')
+        """
+        cursor.execute(rights)
+        assert cursor.fetchone() == (False, True)
+        cursor.execute(migrate)
+        cursor.execute(BOOTSTRAP)
+        cursor.execute(rights)
+        assert cursor.fetchone() == (True, True)
+
+
+@pytest.mark.django_db
+def test_links_privileges_cover_only_collection_even_after_restore() -> None:
+    with migrated_roles(), django_connection.cursor() as cursor:
+        cursor.execute("GRANT SELECT ON auth_user TO pyracast_links")
+        cursor.execute(
+            "ALTER DEFAULT PRIVILEGES FOR ROLE pyracast_owner IN SCHEMA public "
+            "GRANT SELECT ON TABLES TO pyracast_links"
+        )
+        cursor.execute("GRANT UPDATE (name) ON plants_plant TO pyracast_links")
+        cursor.execute(BOOTSTRAP)
+        cursor.execute("SET LOCAL ROLE pyracast_owner")
+        cursor.execute("CREATE TABLE links_future (id bigint GENERATED ALWAYS AS IDENTITY)")
+        cursor.execute("SET LOCAL ROLE pyracast_links")
+        cursor.execute("""
+            SELECT relname, privilege FROM pg_class
+            CROSS JOIN unnest(ARRAY['SELECT','INSERT','UPDATE','DELETE','TRUNCATE',
+                                    'REFERENCES','TRIGGER','MAINTAIN']) privilege
+            WHERE relnamespace = 'public'::regnamespace AND relkind IN ('r','p','v','m','f')
+              AND CASE WHEN privilege IN ('SELECT','INSERT','UPDATE','REFERENCES')
+                       THEN has_any_column_privilege(oid, privilege)
+                       ELSE has_table_privilege(oid, privilege) END
+        """)
+        assert set(cursor.fetchall()) == {
+            (table, privilege)
+            for table, rights in {
+                "accounts_tenant": "SELECT",
+                "plants_plant": "SELECT",
+                "regions_region": "SELECT",
+                "links_sourceaccount": "SELECT UPDATE",
+                "links_sourcegrant": "SELECT UPDATE",
+                "links_device": "SELECT INSERT UPDATE",
+                "links_deviceday": "SELECT INSERT UPDATE",
+                "links_linkedhour": "SELECT INSERT",
+                "links_sourcereply": "SELECT INSERT",
+            }.items()
+            for privilege in rights.split()
+        }
+        cursor.execute("""
+            SELECT relname FROM pg_class WHERE relnamespace = 'public'::regnamespace
+              AND CASE WHEN relkind = 'S'
+                       THEN has_sequence_privilege(oid, 'SELECT,UPDATE,USAGE') END
+        """)
+        assert cursor.fetchall() == []
+        cursor.execute("""
+            SELECT table_name, column_name, privilege_type FROM information_schema.column_privileges
+            WHERE table_schema='public' AND grantee=current_user
+              AND (table_name NOT LIKE 'links_%'
+                   OR table_name='links_sourcereply' AND privilege_type='SELECT'
+                   OR table_name='links_sourcegrant'
+                   OR privilege_type='UPDATE')
+        """)
+        assert set(cursor.fetchall()) == {
+            (table, column, privilege)
+            for table, privilege, columns in [
+                ("accounts_tenant", "SELECT", "id deleted_at"),
+                ("plants_plant", "SELECT", "id region_id"),
+                (
+                    "regions_region",
+                    "SELECT",
+                    "id tenant_id deleted_at status revision approved_revision "
+                    "latitude longitude timezone",
+                ),
+                ("links_sourcereply", "SELECT", "id"),
+                ("links_deviceday", "UPDATE", "values revision arrived_at"),
+                (
+                    "links_device",
+                    "UPDATE",
+                    "retired_at serial last_seen model rated_kw repair polled_at sample_at "
+                    "fresh latest",
+                ),
+                (
+                    "links_sourceaccount",
+                    "UPDATE",
+                    "phase revision next_attempt accepted_at failure lost_at discovery discard_at "
+                    "page secret candidate session expires_at renewing pace status refusal "
+                    "attempts lease_token lease_expires_at due_at dispatched_at last_success",
+                ),
+                (
+                    "links_sourcegrant",
+                    "SELECT",
+                    "id account_id external_id plant_id revoked_at missing refusal progress "
+                    "denied_at last_data_at last_poll_at missed_since",
+                ),
+                (
+                    "links_sourcegrant",
+                    "UPDATE",
+                    "refusal progress denied_at repaired_at last_data_at last_poll_at "
+                    "missed_since missing",
+                ),
+            ]
+            for column in columns.split()
+        }
+        cursor.execute("""
+            SELECT has_database_privilege(current_database(), 'CREATE,TEMP'),
+                   has_schema_privilege('public','CREATE'),
+                   EXISTS (SELECT FROM pg_auth_members WHERE member=current_user::regrole),
+                   rolsuper, rolcreatedb, rolcreaterole, rolreplication, rolbypassrls
+            FROM pg_roles WHERE rolname=current_user
+        """)
+        assert cursor.fetchone() == (False,) * 8
 
 
 def test_provisioning_converges_and_a_second_run_changes_nothing(scratch_database: str) -> None:
@@ -161,7 +349,11 @@ def test_the_application_role_alone_reads_statement_statistics(scratch_database:
     provision(scratch_database)
     provision(scratch_database)
     with psycopg.connect(**server_parameters(scratch_database)) as connection:
-        for role, reads in (("pyracast_app", True), ("pyracast_owner", False)):
+        for role, reads in (
+            ("pyracast_app", True),
+            ("pyracast_owner", False),
+            ("pyracast_links", False),
+        ):
             assert connection.execute(
                 "SELECT has_table_privilege(%s, 'public.pg_stat_statements', 'SELECT'), "
                 "has_table_privilege(%s, 'public.pg_stat_statements_info', 'SELECT'), "
@@ -304,13 +496,16 @@ def test_the_role_files_name_exactly_the_roles_of_the_host_contract() -> None:
     assert bootstrap_database.ROLE_FILES == {
         host_contract.OWNER_ROLE: "migration.env",
         host_contract.RUNTIME_ROLE: "runtime.env",
+        host_contract.LINKS_ROLE: "links.env",
     }
 
 
 def test_the_stored_verifier_query_names_exactly_the_roles_of_the_host_contract() -> None:
     named = re.findall(r"'(\w+)'", bootstrap_database.STORED_VERIFIERS)
 
-    assert sorted(named) == sorted((host_contract.OWNER_ROLE, host_contract.RUNTIME_ROLE))
+    assert sorted(named) == sorted(
+        (host_contract.OWNER_ROLE, host_contract.RUNTIME_ROLE, host_contract.LINKS_ROLE)
+    )
 
 
 @pytest.mark.parametrize(
@@ -376,6 +571,7 @@ class Psql:
 def environment(directory: Path, app: str = "pyracast_app", owner: str = "pyracast_owner") -> None:
     directory.mkdir(parents=True, exist_ok=True)
     (directory / "runtime.env").write_text(f"PGUSER={app}\nPGPASSWORD=app-secret\n")
+    (directory / "links.env").write_text("PGUSER=pyracast_links\nPGPASSWORD=links-secret\n")
     (directory / "migration.env").write_text(f"PGUSER={owner}\nPGPASSWORD=owner-secret\n")
 
 
@@ -396,7 +592,7 @@ def test_converge_applies_the_definition_in_one_transaction_without_plaintext(
         release(tmp_path / "release"), tmp_path / "secrets"
     )
 
-    assert changed == ["pyracast_owner"]
+    assert changed == ["pyracast_owner", "pyracast_links"]
     (query, _), (apply, script) = psql.calls
     assert "pg_authid" in query[-1]
     assert "--single-transaction" in apply
@@ -404,7 +600,9 @@ def test_converge_applies_the_definition_in_one_transaction_without_plaintext(
     assert script.startswith(BOOTSTRAP)
     assert script.count("ALTER ROLE pyracast_owner PASSWORD 'SCRAM-SHA-256$4096:") == 1
     assert "ALTER ROLE pyracast_app PASSWORD" not in script
-    assert "secret" not in script.replace("SECRET", "")
+    assert script.count("ALTER ROLE pyracast_links PASSWORD 'SCRAM-SHA-256$4096:") == 1
+    assert all(value not in script for value in ("app-secret", "owner-secret", "links-secret"))
+    assert "secret" not in script.removeprefix(BOOTSTRAP)
     assert not any("secret" in argument for command, _ in psql.calls for argument in command)
 
 
@@ -414,7 +612,11 @@ def test_converge_changes_no_password_that_already_verifies(
     environment(tmp_path / "secrets")
     stored = "".join(
         f"{role} {bootstrap_database.scram_verifier(password, SALT)}\n"
-        for role, password in (("pyracast_owner", "owner-secret"), ("pyracast_app", "app-secret"))
+        for role, password in (
+            ("pyracast_owner", "owner-secret"),
+            ("pyracast_app", "app-secret"),
+            ("pyracast_links", "links-secret"),
+        )
     )
     psql = Psql(stored)
     monkeypatch.setattr(subprocess, "run", psql)
@@ -515,10 +717,46 @@ def runtime_role(scratch_database: str) -> Iterator[str]:
     provision(scratch_database)
     with cluster_roles():
         original = role_verifier(scratch_database)
+        links = role_verifier(scratch_database, host_contract.LINKS_ROLE)
         try:
             yield scratch_database
         finally:
             set_role_verifier(scratch_database, original)
+            set_role_verifier(scratch_database, links, host_contract.LINKS_ROLE)
+
+
+def test_links_can_reconnect_but_cannot_fill_the_database(runtime_role: str) -> None:
+    role = host_contract.LINKS_ROLE
+    set_role_verifier(runtime_role, bootstrap_database.scram_verifier("links-secret", SALT), role)
+    parameters = server_parameters(runtime_role) | {"user": role, "password": "links-secret"}
+    with psycopg.connect(**parameters) as worker, psycopg.connect(**parameters):
+        assert worker.execute("SELECT current_user").fetchone() == (role,)
+        with pytest.raises(psycopg.OperationalError, match="too many connections"):
+            psycopg.connect(**parameters).close()
+
+
+def test_first_links_password_needs_no_drain_and_rotation_waits_for_it(
+    runtime_role: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    target = release(tmp_path / "release")
+    directory = tmp_path / "secrets"
+    environment(directory)
+    role = host_contract.LINKS_ROLE
+    set_role_verifier(runtime_role, None, role)
+    set_role_verifier(runtime_role, bootstrap_database.scram_verifier("app-secret", SALT))
+    owner = role_verifier(runtime_role, host_contract.OWNER_ROLE)
+    monkeypatch.setattr(subprocess, "run", ServerPsql(runtime_role))
+    try:
+        assert role in bootstrap_database.converge_database(target, directory)
+        assert bootstrap_database.runtime_current(target, directory)
+        (directory / "links.env").write_text("PGUSER=pyracast_links\nPGPASSWORD=rotated\n")
+        assert bootstrap_database.converge_database(target, directory) == []
+        assert not bootstrap_database.runtime_current(target, directory)
+        assert bootstrap_database.switch_runtime(target, directory)
+        assert bootstrap_database.runtime_current(target, directory)
+        assert bootstrap_database.scram_matches(role_verifier(runtime_role, role), "rotated")
+    finally:
+        set_role_verifier(runtime_role, owner, host_contract.OWNER_ROLE)
 
 
 @pytest.mark.parametrize("previous", [None, "previous-runtime-password"])
@@ -577,7 +815,11 @@ def logging_database(scratch_database: str) -> Iterator[str]:
 
 @pytest.mark.parametrize(
     ("step", "role", "secret"),
-    [("converge", "pyracast_owner", "owner-secret"), ("switch", "pyracast_app", "app-secret")],
+    [
+        ("converge", "pyracast_owner", "owner-secret"),
+        ("switch", "pyracast_app", "app-secret"),
+        ("switch", "pyracast_links", "links-secret"),
+    ],
 )
 def test_password_changes_run_in_a_session_whose_statements_postgresql_never_logs(
     logging_database: str,
@@ -607,7 +849,9 @@ def test_password_changes_run_in_a_session_whose_statements_postgresql_never_log
     assert not any("SCRAM" in argument for command in psql.commands for argument in command)
 
 
-@pytest.mark.parametrize("role", sorted((host_contract.OWNER_ROLE, host_contract.RUNTIME_ROLE)))
+@pytest.mark.parametrize(
+    "role", sorted((host_contract.OWNER_ROLE, host_contract.RUNTIME_ROLE, host_contract.LINKS_ROLE))
+)
 def test_restoring_a_role_verifier_logs_nothing_where_every_statement_is_logged(
     logging_database: str, role: str
 ) -> None:
@@ -703,5 +947,5 @@ def test_converge_prints_exactly_the_changed_role_names_and_no_secret(
     bootstrap_database.main()
 
     printed = capsys.readouterr()
-    assert printed.out == "pyracast_owner\n"
+    assert printed.out == "pyracast_owner\npyracast_links\n"
     assert re.search("secret|scram|password", printed.out + printed.err, re.IGNORECASE) is None

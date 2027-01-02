@@ -133,7 +133,7 @@ class FakeCommands:
         self.queues = {"default": 3, "default.DQ": 1, "notifications.XQ": 2}
         self.queues_refill = False
         self.ready = True
-        self.roles = "2"
+        self.roles = "3"
         self.fail: str | None = None
         # A command that never answers: it ends only at the timeout its caller gives.
         self.hung: str | None = None

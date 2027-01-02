@@ -9,7 +9,7 @@ from pyracast.accounts.retention import (
     purge_ended_support_visits,
     reclaim_abandoned_signups,
 )
-from pyracast.links.discovery import expire_disabled_stations
+from pyracast.links.installers import expire_disabled_setup
 from pyracast.links.storage import purge_replies
 from pyracast.metering.directory_reconcile import _discard_obsolete_conflicts
 from pyracast.metering.market_admission import flush_reservation_cleanups
@@ -134,9 +134,9 @@ _PROOF = (expire_elapsed_proof_links, trim_expired_proof_payloads, _erase_proof_
 TABLE_POLICIES: tuple[Swept | PolicyGroup, ...] = (
     Swept(
         0,
-        (expire_disabled_stations,),
-        ("links_sourceaccount",),
-        "When links are off, expiry clears the station list and keeps the account.",
+        (expire_disabled_setup,),
+        ("links_sourceaccount", "links_installerlink"),
+        "When links are off, expiry clears station lists and installer links but keeps accounts.",
     ),
     Swept(35, (purge_replies,), ("links_sourcereply",)),
     Swept(0, (expire_abandoned_production_imports,), ("plants_productionimportjob",), "bytes"),

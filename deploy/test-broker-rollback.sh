@@ -11,7 +11,7 @@ export SITE_ADDRESS=localhost ACME_EMAIL=rollback@example.com
 root=$(cd "$(dirname "$0")/.." && pwd)
 temporary=$(mktemp -d)
 export RUNTIME_ENV_FILE="$temporary/runtime.env" BROKER_ENV_FILE="$temporary/broker.env"
-export DATABASE_ENV_FILE=/dev/null MIGRATION_ENV_FILE=/dev/null
+export LINKS_ENV_FILE=/dev/null DATABASE_ENV_FILE=/dev/null MIGRATION_ENV_FILE=/dev/null
 compose=(docker compose -p pyracast-broker-rollback -f "$root/deploy/compose.yaml" -f "$root/deploy/compose.smoke.yaml")
 cleanup() {
   result=$?

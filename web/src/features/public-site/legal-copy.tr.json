@@ -240,8 +240,8 @@
                         ],
                         [
                             "Cloudflare",
-                            "Trafik yönlendirme, güvenlik ve varsayılan dil",
-                            "İnternet trafiği, IP adresi, istek başlıkları; IP'den türetilen ülke, bölge, yaklaşık şehir, koordinatlar ve saat dilimi",
+                            "Trafik yönlendirme, güvenlik ve ilk ziyarette dil seçimi",
+                            "İnternet trafiği, IP adresi, istek başlıkları; IP'den türetilen ülke",
                             "ABD ve diğer ülkeler"
                         ],
                         [

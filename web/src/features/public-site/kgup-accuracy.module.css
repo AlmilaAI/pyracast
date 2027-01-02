@@ -1,20 +1,39 @@
+[data-page="kgup-accuracy"]:has(.page) {
+    --paper: var(--white);
+    --ink: var(--blue-869);
+    --muted: var(--blue-643);
+    --rule: var(--blue-169);
+    --article-link: var(--blue-586);
+}
+
 .page {
+    --model: var(--blue-586);
+    --plan: var(--blue-604);
     max-width: 1240px;
     padding: var(--space-4) var(--space-5) var(--space-12);
     margin: 0 auto;
     overflow-wrap: anywhere;
 }
 
+.page.page :is(td, time, output, :global(.figure)) {
+    font-variant-numeric: normal;
+}
+
+.page.page h1 {
+    font-size: clamp(1.875rem, 3.75vw, 3rem);
+}
+
 .page > header > p {
     margin-bottom: var(--space-2);
+    line-height: 1.35;
+    font-size: 0.9375rem;
     font-weight: 600;
     color: var(--ink);
 }
 
 .page h1 em {
-    font:
-        italic 450 1em/1 News,
-        serif;
+    font-style: normal;
+    color: var(--model);
 }
 
 .page.page h2 {
@@ -33,6 +52,36 @@
     padding-top: var(--space-5);
     margin-top: var(--space-5);
     border-top: 1px solid var(--rule);
+}
+
+.page > .daily {
+    padding-top: 0;
+    margin-top: var(--space-3);
+    border: none;
+    gap: var(--space-3);
+}
+
+.daily > div:first-child {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-1) var(--space-6);
+    align-items: baseline;
+}
+
+.page .daily h2 {
+    font-size: clamp(1.55rem, 2.6vw, 2.5rem);
+    letter-spacing: -0.045em;
+    line-height: 1.1;
+}
+
+.daily p {
+    line-height: 1.4;
+}
+
+.daily > p {
+    font-weight: 600;
+    color: var(--ink);
+    text-wrap: balance;
 }
 
 /* Figures and what they mean share one type size: nothing here sets another. */
@@ -172,7 +221,7 @@
 }
 
 .monthly input:focus-visible {
-    outline: 3px solid var(--amber-684);
+    outline: 3px solid var(--model);
     outline-offset: 3px;
 }
 
@@ -236,25 +285,25 @@
 .modelLine,
 .planLine {
     fill: none;
-    stroke: var(--teal-753);
+    stroke: var(--model);
     stroke-width: 2;
     stroke-linejoin: round;
 }
 
 .planLine {
-    stroke: var(--amber-684);
+    stroke: var(--plan);
     stroke-dasharray: 5 4;
 }
 
 .modelMark {
-    fill: var(--teal-753);
+    fill: var(--model);
     stroke: var(--paper);
     stroke-width: 1.5;
 }
 
 .planMark {
     fill: var(--paper);
-    stroke: var(--amber-684);
+    stroke: var(--plan);
     stroke-width: 2;
 }
 
@@ -269,6 +318,18 @@
             > section:not([data-group="all"]) {
             display: none;
         }
+    }
+}
+
+@media (max-width: 43rem) {
+    .page > .daily {
+        gap: var(--space-2);
+        margin-top: var(--space-2);
+    }
+
+    .daily p,
+    .page > header > p {
+        font-size: 0.875rem;
     }
 }
 

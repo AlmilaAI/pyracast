@@ -78,6 +78,12 @@ msgstr "%(date)s: tahmin verisi yok."
 msgid "%(date)s: the recorded outage is not included."
 msgstr "%(date)s: kayıtlı kesinti dahil değildir."
 
+#, python-format
+msgid "%(firm)s asks you to set up or check read-only access in FusionSolar."
+msgstr ""
+"%(firm)s, FusionSolar’da salt okuma erişimini kurmanızı veya kontrol "
+"etmenizi istiyor."
+
 msgid "%(plant)s is approved"
 msgstr "%(plant)s onaylandı"
 
@@ -235,6 +241,13 @@ msgstr "Listeden seçin"
 msgid "Choose one of the hours in the list."
 msgstr "Listedeki saatlerden birini seçin."
 
+msgid "Choose plants"
+msgstr "Santralleri seç"
+
+#, python-format
+msgid "Choose which plants to connect for %(firm)s."
+msgstr "%(firm)s için bağlanacak santralleri seçin."
+
 msgid "Choose who receives the forecast email."
 msgstr "Tahmin e-postasının alıcılarını belirleyin."
 
@@ -351,6 +364,12 @@ msgstr "%(start)s itibarıyla"
 
 msgid "Full outage"
 msgstr "Tam kesinti"
+
+msgid "FusionSolar connection request"
+msgstr "FusionSolar bağlantı talebi"
+
+msgid "FusionSolar plants are ready to match"
+msgstr "FusionSolar santralleri bulundu"
 
 msgid "Gate cutoff passed"
 msgstr "Eşik saati geçti"
@@ -536,6 +555,9 @@ msgstr "Santrali aç"
 
 msgid "Open plant in Pyracast"
 msgstr "Santrali Pyracast'te aç"
+
+msgid "Open request"
+msgstr "Talebi aç"
 
 msgid "Open technical details"
 msgstr "Teknik bilgileri aç"
@@ -885,14 +907,15 @@ msgstr "Güncelleniyor"
 msgid "Upload production file"
 msgstr "Üretim dosyası yükle"
 
+#, python-brace-format
 msgid ""
-"Upload your past production file. It should cover at least the last three "
-"weeks of hourly production. A file of three months or longer also shows your"
-" past days in Comparison."
+"Upload your past production file. Include at least the last {days} days of "
+"hourly production (ideally 3 weeks). A file of three months or longer also "
+"shows your past days in Comparison."
 msgstr ""
-"Geçmiş üretim dosyanızı yükleyin. Dosyada en az son üç haftanın saatlik "
-"üretimi olsun. Üç ay ve daha uzun bir dosya geçmiş günlerinizi "
-"Karşılaştırma'da da gösterir."
+"Geçmiş üretim dosyanızı yükleyin. Dosyada en az son {days} günün saatlik "
+"üretimi olsun (önerimiz 3 hafta). Üç ay ve daha uzun bir dosya geçmiş "
+"günlerinizi Karşılaştırma'da da gösterir."
 
 msgid "Waiting for in-flight forecast email"
 msgstr "Gönderimdeki tahmin e-postası bekleniyor"

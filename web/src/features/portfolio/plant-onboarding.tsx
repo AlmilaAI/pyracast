@@ -21,7 +21,11 @@ import { BinnedPlantOffer } from "./binned-plant-offer";
 import { useDraftCopy } from "./draft-copy";
 import { draftFromRegisteredPlant, emptyDraft } from "./found-plant-draft";
 import { FoundPlantReview } from "./found-plant-review";
-import { onboardingSteps, refusalTarget } from "./onboarding-steps";
+import {
+    decimalPowerText,
+    onboardingSteps,
+    refusalTarget,
+} from "./onboarding-steps";
 import { PlantFindStep, type RegisteredPlantHit } from "./plant-find-step";
 import { PlantWhereStep } from "./plant-where-step";
 import { PlantMountStep } from "./plant-mount-step";
@@ -54,6 +58,11 @@ import { stepErrors } from "./step-errors";
 type WizardProps = {
     tenant: number;
     chosenEic?: string;
+    station?: {
+        name: string;
+        capacity_kwp: number | null;
+        location?: { latitude: number | null; longitude: number | null };
+    };
     onCreated: (site: Site) => void;
     onCancel: () => void;
     onOpen: (site: number) => void;
@@ -62,6 +71,7 @@ type WizardProps = {
 export function PlantOnboarding({
     tenant,
     chosenEic,
+    station,
     existing,
     onCreated,
     onCancel,
@@ -101,13 +111,32 @@ export function PlantOnboarding({
 
     const steps = useMemo(() => onboardingSteps(!!existing), [existing]);
     const [storedDraft] = useState(() =>
-        draftScope && sessionTag
+        !station && draftScope && sessionTag
             ? readDraft(draftScope, { sessionTag, policy: draftPolicy })
             : null,
     );
-    const restoredDraft = chosenEic ? null : storedDraft;
+    const restoredDraft = chosenEic || station ? null : storedDraft;
+    function initialDraft() {
+        if (restoredDraft) return restoredDraft;
+        const base = emptyDraft(existing);
+        if (station) {
+            base.step = "where";
+            base.answers.name = station.name;
+            base.answers.latitude = String(station.location?.latitude ?? "");
+            base.answers.longitude = String(station.location?.longitude ?? "");
+            if (station.capacity_kwp && station.capacity_kwp > 0) {
+                base.answers.dc_capacity_text = decimalPowerText(
+                    station.capacity_kwp / 1000,
+                    "MW",
+                    locale,
+                );
+                base.powerUnitExplicit = true;
+            }
+        }
+        return base;
+    }
     const [state, dispatch] = useReducer(registrationReducer, null, () => ({
-        ...startRegistration(restoredDraft ?? emptyDraft(existing)),
+        ...startRegistration(initialDraft()),
         searchEic: chosenEic,
         ...(restoredDraft ? { progress: { kind: "entered" as const } } : {}),
     }));
@@ -170,7 +199,7 @@ export function PlantOnboarding({
         restored: restoredDraft,
         active: entered && status.kind !== "saving" && status.kind !== "saved",
         // A plant chosen elsewhere must not overwrite the answers kept for another one.
-        scope: chosenEic && storedDraft ? null : draftScope,
+        scope: station || (chosenEic && storedDraft) ? null : draftScope,
         sessionTag,
         policy: draftPolicy,
     });
@@ -358,6 +387,7 @@ export function PlantOnboarding({
     }
 
     function goBack() {
+        if (station && backReturnsToFind) return onCancel();
         if (backReturnsToFind) return restart("searchReopened");
         const previous = steps[step - 1];
         if (previous) dispatch({ type: "wentBack", step: previous });
@@ -372,7 +402,7 @@ export function PlantOnboarding({
     const backReturnsToFind =
         currentStep === "found" || (!existing && currentStep === "where");
     const showStartOver =
-        entered && currentStep !== "find" && !backReturnsToFind;
+        !station && entered && currentStep !== "find" && !backReturnsToFind;
     const TitleHeading = existing ? "h1" : "h2";
     const StepHeading = existing ? "h2" : "h3";
     const canSend =

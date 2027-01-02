@@ -1,0 +1,9 @@
+{% load i18n %}{% autoescape off %}Pyracast
+
+{{ subject }}
+
+{{ text }}
+
+{% translate "Valid until" %}: {{ expires }}
+
+{{ action_label }}: {{ action_url }}{% endautoescape %}

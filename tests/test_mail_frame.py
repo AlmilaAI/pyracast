@@ -82,6 +82,13 @@ MAILS: dict[str, dict[str, Any]] = {
         ],
         "console_url": URL,
     },
+    "mail/connection.html": {
+        "subject": "FusionSolar plants are ready to match",
+        "text": "Choose which plants to connect for Tenant.",
+        "action_url": URL,
+        "action_label": "Choose plants",
+        "expires": "2 Dec 2026, 15:00",
+    },
     "mail/workspace_invitation.html": {
         "subject": "You are invited to Tenant",
         "workspace": "Tenant",

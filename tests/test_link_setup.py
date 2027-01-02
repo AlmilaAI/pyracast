@@ -16,15 +16,21 @@ from pyracast.accounts.models import Membership, WorkspaceRole
 from pyracast.links.accounts import connect
 from pyracast.links.makers.fusionsolar import REFUSALS
 from pyracast.links.models import SourceAccount, SourceGrant
-from pyracast.links.runtime import collect, dispatch
+from pyracast.links.runtime import dispatch
 from pyracast.links.simulator import Simulator
 from pyracast.plants.capacity import Values
 from pyracast.plants.models import Plant
 from pyracast.plants.operations import create_plant
 from pyracast.plants.parameters import PlantParameters
+from tests.support.database_roles import collect
+from tests.support.database_roles import links_role as links_role
+from tests.support.database_roles import offline as offline
 from tests.support.domain import NOW, System, established_start, make_system
 
-pytestmark = pytest.mark.django_db(transaction=True, databases=["default", "auth_cache"])
+pytestmark = [
+    pytest.mark.django_db(transaction=True, databases=["default", "auth_cache"]),
+    pytest.mark.usefixtures("links_role"),
+]
 
 
 def plants(system: System, limit: float = 1) -> Plant:
@@ -408,6 +414,16 @@ def test_daylight_silence_and_lost_login_recovery(
         at = morning + timedelta(minutes=n * 15)
         collect(pk, transport=transport)
         assert state() == ("silent" if n == 8 else "waiting")
+    sent = handoff(client, firm, details(client, firm, pk), site=firm.region.pk)
+    token = sent.json()["url"].split("#token=")[1]
+    inspect = installer(token).json()
+    assert inspect["site"] == "NE=1"
+    assert not {"code", "username", "host", "plants"} & inspect.keys()
+    assert installer(token, revision=inspect["revision"]).json()["phase"] == "inspected"
+    checked = details(client, firm, pk)
+    assert "installer_until" not in checked
+    assert checked["installer_site"] == firm.region.pk
+    assert state() == "silent"
     monkeypatch.setattr(timezone, "now", lambda: NOW)
     sim.refuse = {"login": 20400}
     collect(pk, transport=transport)
@@ -998,7 +1014,7 @@ def test_turning_links_off_does_not_extend_a_choice(firm: System) -> None:
     from pyracast.retention import RETENTION
     from tests.support.budgets import query_budget
 
-    sweep = next(entry for entry in RETENTION if entry.rows == "station_lists")
+    sweep = next(entry for entry in RETENTION if entry.rows == "plant_setup")
     with override_settings(PYRACAST_PLANT_LINKS=True):
         client = admin(firm.member)
         row = start(client, firm)
@@ -1015,3 +1031,514 @@ def test_turning_links_off_does_not_extend_a_choice(firm: System) -> None:
     assert not SourceAccount.objects.get().discovery
     with query_budget(0):
         assert sweep.run(expires + timedelta(minutes=1)) == 0
+
+
+def handoff(client: Client, firm: System, row: dict[str, Any], **kwargs: Any) -> Any:
+    return client.post(
+        url(firm) + "installer/",
+        {"account": row["id"], "revision": row["revision"], **kwargs},
+        content_type="application/json",
+    )
+
+
+def installer(token: str, **kwargs: Any) -> Any:
+    return Client().post(
+        "/api/installer/", {"token": token, **kwargs}, content_type="application/json"
+    )
+
+
+def test_installer_disabled(firm: System) -> None:
+    for response in (
+        installer("wrong"),
+        handoff(admin(firm.member), firm, {"id": 1, "revision": 1}),
+    ):
+        assert response.status_code == 404
+        assert response.json()["code"] == "not_found"
+
+
+@override_settings(PYRACAST_PLANT_LINKS=True)
+def test_installer_scope_and_withdrawal(firm: System, monkeypatch: pytest.MonkeyPatch) -> None:
+    other = make_system(label="other")
+    client = admin(firm.member)
+    row = start(client, firm)
+    viewer = User.objects.create(username="reader")
+    Membership.objects.create(tenant=firm.tenant, user=viewer, role=WorkspaceRole.VIEWER)
+    assert handoff(admin(viewer), firm, row).status_code == 403
+    assert handoff(admin(other.member), other, row).status_code == 404
+    issued = handoff(client, firm, row)
+    assert issued.status_code == 200
+    token = issued.json()["url"].split("#token=")[1]
+    waiting = details(client, firm, row["id"])
+    assert waiting["installer_until"]
+    preview = installer(token)
+    assert "no-store" in preview["Cache-Control"]
+    assert preview.json()["firm"] == firm.tenant.name
+    assert preview.json()["code"] == row["code"]
+    assert not {"plants", "stations", "people", "id"} & preview.json().keys()
+    assert details(client, firm, row["id"]) == waiting
+    assert handoff(client, firm, waiting, withdraw=True).status_code == 200
+    wrong = installer("bogus")
+    assert wrong.status_code == 404
+    assert installer("\x00" * 64).status_code == 404
+    assert installer("x" * 257).json() == installer("0" * 64).json() == wrong.json()
+    assert installer(token, revision=waiting["revision"]).json() == wrong.json()
+    assert SourceAccount.objects.get().due_at is None
+    second = (
+        handoff(client, firm, details(client, firm, row["id"])).json()["url"].split("#token=")[1]
+    )
+    assert installer(second).json()["code"] != preview.json()["code"]
+    assert second != token
+    assert installer(token).json() == wrong.json()
+    monkeypatch.setattr(timezone, "now", lambda: NOW + timedelta(days=14))
+    assert installer(second).json() == wrong.json()
+    assert not details(client, firm, row["id"]).get("installer_until")
+
+
+@override_settings(PYRACAST_PLANT_LINKS=True)
+def test_installer_double_press_and_refusal(firm: System) -> None:
+    client = admin(firm.member)
+    row = start(client, firm)
+    token = handoff(client, firm, row).json()["url"].split("#token=")[1]
+    revision = installer(token).json()["revision"]
+    barrier = Barrier(2)
+
+    def done() -> int:
+        try:
+            barrier.wait(5)
+            return int(installer(token, revision=revision).status_code)
+        finally:
+            connections.close_all()
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        futures = [pool.submit(done) for _ in range(2)]
+        assert [f.result(timeout=10) for f in futures] == [200, 200]
+    account = SourceAccount.objects.get()
+    assert account.revision == revision + 1
+    assert not account.session
+    sim = Simulator(setup=True, refuse={"login": 20400})
+    collect(row["id"], transport=httpx.MockTransport(sim))
+    failed = installer(token).json()
+    assert failed["failure"] == "login_refused"
+    assert failed["code"] == row["code"]
+    assert installer(token, revision=failed["revision"]).status_code == 200
+    sim.refuse.clear()
+    collect(row["id"], transport=httpx.MockTransport(sim))
+    assert len(sim.sessions) == 1
+    assert installer(token).json()["phase"] == "done"
+    dispatch(MagicMock(), NOW)
+    assert "code" not in installer(token).json()
+    assert not SourceGrant.objects.exists()
+    found = details(client, firm, row["id"])
+    assert found["phase"] == "choose"
+    assert not found.get("installer_until")
+    station = found["stations"][0]
+    assert "location" in station
+    assert send(client, firm, "locate", found, station="NE=3").status_code == 400
+    selected = found["stations"][2]["location"]
+    assert (selected["latitude"], selected["longitude"]) == (40, 29)
+    assert (
+        send(
+            client, firm, "choose", found, choices=[{"code": "NE=1", "plant": station["proposal"]}]
+        ).status_code
+        == 200
+    )
+    assert installer(token).json()["phase"] == "done"
+    connected = details(client, firm, row["id"])
+    dispatch(MagicMock(), NOW + timedelta(days=14))
+    assert installer(token).status_code == 404
+    assert details(client, firm, row["id"]) == connected
+
+
+@override_settings(PYRACAST_PLANT_LINKS=True)
+def test_installer_mail(firm: System, mailoutbox: list[Any]) -> None:
+    from pyracast.accounts.models import OutboundMail
+    from pyracast.notifications.mail_queue import scoped_mail
+    from pyracast.notifications.outbox import send_outbound_mail
+
+    client = admin(firm.member)
+    row = start(client, firm)
+    issued = handoff(client, firm, row).json()["url"]
+    current = details(client, firm, row["id"])
+    assert handoff(client, firm, current, email="a@example.com,b@example.com").status_code == 400
+    for i in range(2):
+        address = f"tech{i}@example.org"
+        assert handoff(client, firm, current, email=address).json()["url"] == issued
+        assert handoff(client, firm, current, email=address).status_code == 429
+        mail = OutboundMail.objects.get(recipient=address)
+        assert scoped_mail().get(pk=mail.pk).workspace_key == firm.tenant.pk
+        assert issued.split("#token=")[1] not in str(mail.context)
+        if i:
+            assert handoff(client, firm, current, withdraw=True).status_code == 200
+            assert not send_outbound_mail(mail.pk, NOW)
+        else:
+            assert mail.expires_at == NOW + timedelta(days=14)
+            assert send_outbound_mail(mail.pk, NOW)
+            assert details(client, firm, row["id"])["installer_delivery"] == "sent"
+    assert len(mailoutbox) == 1
+    assert mailoutbox[0].to == ["tech0@example.org"]
+    assert issued in mailoutbox[0].body
+    assert issued in mailoutbox[0].alternatives[0].content
+    assert firm.tenant.name in mailoutbox[0].body
+    assert row["code"] not in mailoutbox[0].body
+
+
+def test_installer_repairs_only_the_failed_permission(
+    firm: System, linked: tuple[Client, Simulator, int], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    client, sim, pk = linked
+    sim.refuse = {"getDevList": 20056}
+    collect(pk, transport=httpx.MockTransport(sim))
+    token = handoff(client, firm, details(client, firm, pk)).json()["url"].split("#token=")[1]
+    page = installer(token).json()
+    assert page["site"] == "NE=1"
+    assert page["failure"] == "owner_disabled"
+    assert not {"code", "username", "host", "plants"} & page.keys()
+    revision = page["revision"]
+    assert installer(token, revision=revision, deadline="2035-01-01").status_code == 400
+    assert installer(token, revision=revision).json()["phase"] == "checking"
+    sim.refuse.clear()
+    monkeypatch.setattr(timezone, "now", lambda: NOW + timedelta(minutes=1))
+    collect(pk, transport=httpx.MockTransport(sim))
+    assert installer(token).json()["phase"] == "done"
+    assert not details(client, firm, pk).get("installer_until")
+
+
+@override_settings(PYRACAST_PLANT_LINKS=True)
+def test_installer_expired_access_and_withdraw_during_login(firm: System) -> None:
+    client = admin(firm.member)
+    row = start(client, firm)
+    token = handoff(client, firm, row).json()["url"].split("#token=")[1]
+    with override_settings(PYRACAST_PLANT_LINKS=False):
+        assert installer(token).status_code == 404
+    sim = Simulator(setup=True, refuse={"login": 20003})
+    assert installer(token, revision=installer(token).json()["revision"]).status_code == 200
+    collect(row["id"], transport=httpx.MockTransport(sim))
+    failed = installer(token).json()
+    assert failed["failure"] == "expired_account"
+    assert "code" not in failed
+    sim.refuse.clear()
+    assert installer(token, revision=failed["revision"], deadline="2035-01-01").status_code == 200
+
+    def withdraw(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/login"):
+            current = details(client, firm, row["id"])
+            assert handoff(client, firm, current, withdraw=True).status_code == 200
+        return sim(request)
+
+    collect(row["id"], transport=httpx.MockTransport(withdraw))
+    assert not SourceAccount.objects.get().accepted_at
+    assert details(client, firm, row["id"])["code"] != row["code"]
+    assert installer(token).status_code == 404
+    assert not SourceGrant.objects.exists()
+    assert len(sim.sessions) == 1
+
+
+@override_settings(PYRACAST_PLANT_LINKS=True)
+def test_installer_code_expires_before_the_sweep(
+    firm: System, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    client = admin(firm.member)
+    row = start(client, firm)
+    handoff(client, firm, row)
+    pending = details(client, firm, row["id"])
+    monkeypatch.setattr(timezone, "now", lambda: NOW + timedelta(days=14))
+    assert send(client, firm, "check", pending).status_code == 400
+    current = details(client, firm, row["id"])
+    assert current["code"] != row["code"]
+    assert current["username"] == row["username"]
+    assert (
+        installer(handoff(client, firm, current).json()["url"].split("#token=")[1]).json()["code"]
+        == current["code"]
+    )
+
+
+@override_settings(PYRACAST_PLANT_LINKS=True)
+def test_installer_budgets_include_other_invitations() -> None:
+    from pyracast.accounts.invitations import invite_workspace_member
+
+    a = make_system(label="one")
+    b = make_system(label="two")
+    for system in (a, b):
+        client = admin(system.member)
+        assert (
+            handoff(client, system, start(client, system), email="tech@example.org").status_code
+            == 200
+        )
+    for i in range(18):
+        invite_workspace_member(Member(a.member), a.tenant.pk, f"guest{i}@example.org")
+    client = admin(b.member)
+    assert handoff(client, b, start(client, b), email="another@example.org").status_code == 429
+
+
+@override_settings(PYRACAST_PLANT_LINKS=True)
+@pytest.mark.parametrize("delay", [False, True])
+def test_installer_empty_then_ready_once(
+    firm: System, monkeypatch: pytest.MonkeyPatch, mailoutbox: list[Any], delay: bool
+) -> None:
+    from allauth.account.models import EmailAddress
+
+    from pyracast.accounts.models import OutboundMail
+    from pyracast.notifications.outbox import send_outbound_mail
+
+    firm.member.email = "admin@example.org"
+    firm.member.save()
+    EmailAddress.objects.create(
+        user=firm.member, email=firm.member.email, verified=True, primary=True
+    )
+    client = admin(firm.member)
+    row = start(client, firm)
+    token = handoff(client, firm, row).json()["url"].split("#token=")[1]
+    sim = Simulator(setup=True, sites=0)
+    transport = httpx.MockTransport(sim)
+    installer(token, revision=installer(token).json()["revision"])
+    collect(row["id"], transport=transport)
+    dispatch(MagicMock(), NOW)
+    assert not OutboundMail.objects.filter(recipient=firm.member.email).exists()
+    failed = installer(token).json()
+    assert failed["failure"] == "no_plants"
+    dispatch(MagicMock(), NOW + timedelta(days=1))
+    assert installer(token).json()["failure"] == "no_plants"
+    assert handoff(client, firm, details(client, firm, row["id"])).status_code == 200
+    sim.sites = ("NE=1",)
+    installer(token, revision=failed["revision"])
+    collect(row["id"], transport=transport)
+    assert installer(token).json()["phase"] == "done"
+    for _ in range(2):
+        dispatch(MagicMock(), NOW)
+    mail = OutboundMail.objects.get(recipient=firm.member.email)
+    if delay:
+        assert not send_outbound_mail(mail.pk, NOW + timedelta(days=1))
+        assert not mailoutbox
+        return
+    assert send_outbound_mail(mail.pk, NOW)
+    assert f"/settings/?account={row['id']}" in mailoutbox[0].body
+    assert token not in mailoutbox[0].body
+    monkeypatch.setattr(timezone, "now", lambda: NOW + timedelta(days=1))
+    expired = details(client, firm, row["id"])
+    assert expired["list_expired"]
+    assert handoff(client, firm, expired, withdraw=True).status_code == 200
+    after = details(client, firm, row["id"])
+    assert "code" not in after
+    assert send(client, firm, "check", after).status_code == 200
+    collect(row["id"], transport=transport)
+    assert details(client, firm, row["id"])["stations"]
+
+
+@override_settings(PYRACAST_PLANT_LINKS=True)
+def test_another_inspection_replaces_the_first_and_fresh_data_ends_it(
+    firm: System, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from pyracast.regions.models import RegionStatus
+    from pyracast.regions.operations import submit_region
+    from pyracast.regions.review import set_review_status
+
+    morning = NOW - timedelta(hours=6)
+    at = morning
+    monkeypatch.setattr(timezone, "now", lambda: at)
+    client = admin(firm.member)
+    member = Member(firm.member)
+    other = submit_region(member, firm.tenant.pk, name="NE=2", latitude=39.3, longitude=29)
+    set_review_status(other, RegionStatus.APPROVED, now=at)
+    create_plant(
+        member,
+        firm.tenant.pk,
+        other.pk,
+        PlantParameters(name="NE=2", production_start=established_start()),
+        Values(1, 1.2),
+    )
+    row = start(client, firm)
+    pk = row["id"]
+    sim = Simulator(stuck=True, setup=True)
+    transport = httpx.MockTransport(sim)
+    send(client, firm, "check", row)
+    collect(pk, transport=transport)
+    found = details(client, firm, pk)
+    choices = [{"code": s["code"], "plant": s["proposal"]} for s in found["stations"][:2]]
+    assert send(client, firm, "choose", found, choices=choices).status_code == 200
+    for n in range(9):
+        at = morning + timedelta(minutes=n * 15)
+        collect(pk, transport=transport)
+
+    def request(site: int) -> str:
+        response = handoff(client, firm, details(client, firm, pk), site=site)
+        assert response.status_code == 200
+        return str(response.json()["url"].split("#token=")[1])
+
+    first = request(firm.region.pk)
+    assert installer(first).json()["site"] == "NE=1"
+    second = request(other.pk)
+    assert installer(first).status_code == 404
+    page = installer(second).json()
+    assert page["site"] == "NE=2"
+    assert installer(second, revision=page["revision"]).json()["phase"] == "inspected"
+    assert details(client, firm, pk)["installer_site"] == other.pk
+    sim.stuck = False
+    at += timedelta(minutes=15)
+    collect(pk, transport=transport)
+    assert not details(client, firm, pk).get("installer_site")
+    assert installer(second).json()["phase"] == "done"
+    sim.stuck = True
+    for _ in range(10):
+        at += timedelta(minutes=15)
+        collect(pk, transport=transport)
+    current = details(client, firm, pk)
+    assert current["plants"][0]["link"]["state"] == "silent"
+    assert not current.get("installer_site")
+
+
+@override_settings(PYRACAST_PLANT_LINKS=True)
+def test_installer_reissues_after_application_key_change(firm: System) -> None:
+    import secrets
+
+    with override_settings(SECRET_KEY=secrets.token_hex(32)):
+        client = admin(firm.member)
+        row = start(client, firm)
+        old = handoff(client, firm, row).json()["url"]
+        current = details(client, firm, row["id"])
+    client = admin(firm.member)
+    new = handoff(client, firm, current).json()["url"]
+    assert new != old
+    assert installer(old.split("#token=")[1]).status_code == 404
+    assert installer(new.split("#token=")[1]).json()["code"] != row["code"]
+
+
+def test_installer_idle_dispatch_cost(firm: System) -> None:
+    from pyracast.retention import RETENTION
+    from tests.support.budgets import query_budget
+
+    setup = next(s for s in RETENTION if s.rows == "plant_setup")
+
+    def sweep() -> None:
+        assert setup.run(NOW) == 0
+        assert dispatch(MagicMock(), NOW) == 0
+
+    with override_settings(PYRACAST_PLANT_LINKS=True):
+        client = admin(firm.member)
+        handoff(client, firm, start(client, firm))
+        # Existing station expiry and account reservation take four statements.
+        with query_budget(5) as statements:
+            sweep()
+        installer_reads = [sql for sql in statements if "links_installerlink" in sql]
+        assert len(installer_reads) == 1
+        assert "LIMIT " in installer_reads[0]
+    with query_budget(1):
+        sweep()
+    with query_budget(0):
+        sweep()
+
+
+@pytest.mark.parametrize("enabled", [False, True])
+def test_installer_expiry_clears_abandoned_links_and_rotates_only_pending_codes(
+    firm: System, enabled: bool
+) -> None:
+    from pyracast.links.models import InstallerLink
+    from pyracast.retention import RETENTION
+
+    sweep = next(s for s in RETENTION if s.rows == "plant_setup")
+    with override_settings(PYRACAST_PLANT_LINKS=True):
+        client = admin(firm.member)
+        row = start(client, firm)
+        assert handoff(client, firm, row).status_code == 200
+        other = make_system(label="abandoned")
+        owner = admin(other.member)
+        draft = start(owner, other)
+        handoff(owner, other, draft)
+        assert send(owner, other, "remove", details(owner, other, draft["id"])).status_code == 200
+        assert sweep.run(NOW) == 0
+        before = details(client, firm, row["id"])
+    with override_settings(PYRACAST_PLANT_LINKS=enabled):
+        expires = NOW + timedelta(days=14)
+        assert sweep.run(NOW) == 0
+        assert InstallerLink.objects.count() == 2
+        assert sweep.run(expires) == (0 if enabled else 2)
+        dispatch(MagicMock(), expires)
+        assert not InstallerLink.objects.exists()
+    with override_settings(PYRACAST_PLANT_LINKS=True):
+        after = details(client, firm, row["id"])
+        assert after["code"] != before["code"]
+        assert after["username"] == before["username"]
+
+
+@override_settings(PYRACAST_PLANT_LINKS=True)
+def test_an_installer_cannot_continue_a_step_changed_by_the_administrator(firm: System) -> None:
+    client = admin(firm.member)
+    row = start(client, firm)
+    assert handoff(client, firm, row, withdraw=True).status_code == 400
+    token = handoff(client, firm, row).json()["url"].split("#token=")[1]
+    assert handoff(client, firm, row).status_code == 400
+    waiting = client.get(url(firm)).json()["accounts"][0]
+    assert waiting["installer_until"]
+    assert "installer_delivery" not in waiting
+    assert send(client, firm, "guide", waiting, step=3).status_code == 200
+    assert installer(token).status_code == 404
+
+
+def test_an_installer_only_receives_an_actionable_plant(
+    firm: System, linked: tuple[Client, Simulator, int]
+) -> None:
+    client, _, pk = linked
+    active = details(client, firm, pk)
+    assert handoff(client, firm, active).status_code == 400
+    assert handoff(client, firm, active, site=firm.region.pk).status_code == 404
+    assert send(client, firm, "extend", active, host=active["host"]).status_code == 400
+
+
+def test_withdrawal_rotates_a_replacement_without_disconnecting_the_plant(
+    firm: System, linked: tuple[Client, Simulator, int], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    client, sim, pk = linked
+    sim.refuse = {"login": 20400}
+    monkeypatch.setattr(timezone, "now", lambda: NOW + timedelta(hours=6))
+    collect(pk, transport=httpx.MockTransport(sim))
+    lost = details(client, firm, pk)
+    assert lost["failure"] == "login_refused"
+    token = handoff(client, firm, lost).json()["url"].split("#token=")[1]
+    page = installer(token).json()
+    assert "code" not in page
+    assert installer(token, revision=page["revision"], host=lost["host"]).status_code == 400
+    replacement = installer(token, revision=page["revision"]).json()
+    assert replacement["code"]
+    assert handoff(client, firm, details(client, firm, pk), withdraw=True).status_code == 200
+    current = details(client, firm, pk)
+    assert current["code"] != replacement["code"]
+    assert current["plants"] == lost["plants"]
+    renewed = handoff(client, firm, current).json()["url"].split("#token=")[1]
+    assert installer(renewed).json()["code"] == current["code"]
+    assert send(client, firm, "remove", details(client, firm, pk)).status_code == 200
+    assert installer(renewed).status_code == 404
+
+
+@pytest.mark.parametrize("reason", ["disabled", "internal", "key", "submitted"])
+def test_installer_mail_rechecks_the_request_before_delivery(
+    firm: System, reason: str, mailoutbox: list[Any], settings: Any
+) -> None:
+    import secrets
+
+    from pyracast.accounts.authorization import Platform
+    from pyracast.accounts.models import OutboundMail
+    from pyracast.accounts.operations import set_workspace_designation
+    from pyracast.notifications.outbox import send_outbound_mail
+
+    settings.PYRACAST_PLANT_LINKS = True
+    client = admin(firm.member)
+    row = start(client, firm)
+    address = "technician@example.org"
+    token = handoff(client, firm, row, email=address).json()["url"].split("#token=")[1]
+    mail = OutboundMail.objects.get(recipient=address)
+    if reason == "disabled":
+        settings.PYRACAST_PLANT_LINKS = False
+    elif reason == "internal":
+        set_workspace_designation(
+            Platform(firm.admin), firm.tenant.pk, is_internal=True, expected_revision=1
+        )
+        current = details(client, firm, row["id"])
+        assert handoff(client, firm, current, email=address).status_code == 400
+    elif reason == "key":
+        settings.SECRET_KEY = secrets.token_hex(32)
+    else:
+        assert (
+            installer(token, revision=installer(token).json()["revision"]).json()["phase"]
+            == "checking"
+        )
+    assert not send_outbound_mail(mail.pk, NOW)
+    assert not mailoutbox

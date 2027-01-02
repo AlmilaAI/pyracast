@@ -1040,8 +1040,8 @@ for (const { days, byUpload, saving, asked, role, language } of [
         });
         const longer =
             language === "tr"
-                ? "En az son üç haftanın üretim dosyasını yükleyin."
-                : "Upload a production file of at least the last three weeks.";
+                ? "En az son 14 günün saatlik üretimini yükleyin (önerimiz 3 hafta)."
+                : "Upload hourly production for at least the last 14 days (ideally 3 weeks).";
         if (asked) {
             await expect(notice).toContainText(longer);
             await expect(upload).toHaveAttribute(

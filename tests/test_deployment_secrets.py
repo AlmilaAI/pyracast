@@ -79,6 +79,26 @@ def test_the_deployment_check_proof_reads_the_runtime_environment_this_helper_wr
     assert runtime_files(RUNTIME_SECRET)["runtime.env"] == RUNTIME_ENV
 
 
+def test_links_gets_its_own_login_and_only_the_settings_needed_for_collection() -> None:
+    payload = RUNTIME | {"PYRACAST_PLANT_LINKS": "1", "PYRACAST_SECRET_KEY_FALLBACKS": "old"}
+    staged = runtime_files(payload)
+    links = staged["links.env"]
+    assert links["PGUSER"] == "pyracast_links"
+    assert links["PGPASSWORD"] != payload["PGPASSWORD"]
+    assert links["PGPASSWORD"] not in staged["runtime.env"].values()
+    assert links == runtime_files(payload)["links.env"]
+    rotated = runtime_files(payload | {"PGPASSWORD": "rotated"})["links.env"]
+    assert rotated["PGPASSWORD"] != links["PGPASSWORD"]
+    assert links == {
+        "PGUSER": "pyracast_links",
+        "PGPASSWORD": links["PGPASSWORD"],
+        "PYRACAST_PLANT_LINKS": "1",
+        "PYRACAST_SECRET_KEY": VALUE,
+        "PYRACAST_SECRET_KEY_FALLBACKS": "old",
+        "PYRACAST_RABBITMQ_URL": staged["runtime.env"]["PYRACAST_RABBITMQ_URL"],
+    }
+
+
 def test_runtime_rejects_missing_credentials() -> None:
     with pytest.raises(ValueError, match="missing required"):
         runtime_files({"PGUSER": "runtime"})
@@ -233,6 +253,7 @@ def test_secrets_are_staged_for_the_release_whose_helper_runs_with_one_identity_
     assert sorted(path.name for path in staged(tmp_path).iterdir()) == [
         "broker.env",
         "database.env",
+        "links.env",
         "migration.env",
         "runtime.env",
     ]

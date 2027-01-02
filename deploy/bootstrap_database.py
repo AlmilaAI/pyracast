@@ -15,9 +15,14 @@ from pathlib import Path
 if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from deploy.host_contract import OWNER_ROLE, RUNTIME_ROLE
+from deploy.host_contract import LINKS_ROLE, OWNER_ROLE, RUNTIME_ROLE
 
-ROLE_FILES: Mapping[str, str] = {OWNER_ROLE: "migration.env", RUNTIME_ROLE: "runtime.env"}
+RUNTIME_ROLES = (RUNTIME_ROLE, LINKS_ROLE)
+ROLE_FILES: Mapping[str, str] = {
+    OWNER_ROLE: "migration.env",
+    RUNTIME_ROLE: "runtime.env",
+    LINKS_ROLE: "links.env",
+}
 # PostgreSQL's default. The client computes the verifier the server would, so the plaintext never
 # reaches the server or its logs.
 ITERATIONS = 4096
@@ -46,7 +51,7 @@ UNLOGGED = (
 )
 STORED_VERIFIERS = (
     "SELECT rolname || ' ' || coalesce(rolpassword, '') FROM pg_authid "
-    "WHERE rolname IN ('pyracast_owner', 'pyracast_app')"
+    "WHERE rolname IN ('pyracast_owner', 'pyracast_app', 'pyracast_links')"
 )
 
 
@@ -175,27 +180,28 @@ def apply(psql: list[str], statements: str) -> None:
 
 
 def converge_database(release: Path, directory: Path) -> list[str]:
-    # Both files are read, so a wrong runtime.env is refused before maintenance; the runtime role's
-    # password changes in switch_runtime, once the serving release stopped.
+    # Validate every file before maintenance. Only switch_runtime may rotate a serving login.
     passwords = role_passwords(directory, ROLE_FILES)
     psql = psql_command(release)
-    changed = stale_roles(stored_verifiers(psql), passwords, (OWNER_ROLE,))
+    stored = stored_verifiers(psql)
+    # A new login has no running clients. Initialize it even on a light release.
+    roles = (OWNER_ROLE,) if stored.get(LINKS_ROLE) else (OWNER_ROLE, LINKS_ROLE)
+    changed = stale_roles(stored, passwords, roles)
     definition = (release / "deploy/bootstrap.sql").read_text()
     apply(psql, definition + script(password_statements(changed, passwords)))
     return changed
 
 
 def runtime_current(release: Path, directory: Path) -> bool:
-    """Whether the runtime role's stored password is the staged one."""
-    passwords = role_passwords(directory, (RUNTIME_ROLE,))
+    passwords = role_passwords(directory, RUNTIME_ROLES)
     stored = stored_verifiers(psql_command(release))
-    return not stale_roles(stored, passwords, (RUNTIME_ROLE,))
+    return not stale_roles(stored, passwords, RUNTIME_ROLES)
 
 
 def switch_runtime(release: Path, directory: Path) -> bool:
-    passwords = role_passwords(directory, (RUNTIME_ROLE,))
+    passwords = role_passwords(directory, RUNTIME_ROLES)
     psql = psql_command(release)
-    changed = stale_roles(stored_verifiers(psql), passwords, (RUNTIME_ROLE,))
+    changed = stale_roles(stored_verifiers(psql), passwords, RUNTIME_ROLES)
     if changed:
         apply(psql, script(password_statements(changed, passwords)))
     return bool(changed)

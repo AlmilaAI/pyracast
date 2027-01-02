@@ -137,8 +137,7 @@ ready() {
     "https://$site_address:8443/health/ready/") || return $?
   [[ $response == ok ]]
 }
-# Sets the runtime role's password to the release's staged runtime secret, the version host.json
-# names. All users of that role must have stopped before their next connections need it.
+# Rotate both runtime logins only after every client has stopped.
 switch_runtime() {
   python3 "$release/deploy/bootstrap_database.py" switch-runtime "$release" "$secrets"
 }
@@ -390,7 +389,8 @@ release_in_full() {
   if [[ $strategy == frozen ]]; then
     # Keep both the maintenance route and a database write fence until current is durable.
     "${compose[@]}" exec -T postgres psql -X -v ON_ERROR_STOP=1 -U postgres -d postgres -c \
-      'ALTER ROLE pyracast_app IN DATABASE pyracast SET default_transaction_read_only = on'
+      'ALTER ROLE pyracast_app IN DATABASE pyracast SET default_transaction_read_only = on;
+       ALTER ROLE pyracast_links IN DATABASE pyracast SET default_transaction_read_only = on'
   elif (( recorded == 1 )); then
     python3 "$release/deploy/release_record.py" /etc/pyracast/host.json serving
   fi

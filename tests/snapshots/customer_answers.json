@@ -8397,6 +8397,13 @@
           "message": "The requested item was not found."
         }
       ],
+      "POST api/tenants/<int:tenant_id>/links/installer/": [
+        404,
+        {
+          "code": "not_found",
+          "message": "The requested item was not found."
+        }
+      ],
       "POST api/tenants/<int:tenant_id>/regions/<int:region_id>/location-change-requests/": [
         404,
         {
@@ -8989,6 +8996,13 @@
         }
       ],
       "POST api/tenants/<int:tenant_id>/links/": [
+        404,
+        {
+          "code": "not_found",
+          "message": "The requested item was not found."
+        }
+      ],
+      "POST api/tenants/<int:tenant_id>/links/installer/": [
         404,
         {
           "code": "not_found",
