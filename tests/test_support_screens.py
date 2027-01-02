@@ -16,6 +16,7 @@ from pyracast.accounts.terms import TERMS_VERSION
 from pyracast.api.permissions import ROUTE_POLICIES, TENANT, Access
 from pyracast.change_requests.models import ChangeRequest
 from pyracast.incidents.models import PlantIncident
+from pyracast.links.models import Device, SourceAccount, SourceGrant
 from pyracast.notifications.models import NotificationDelivery, ReminderSchedule
 from pyracast.plants.capacity import Values
 from pyracast.plants.operations import create_plant
@@ -82,8 +83,24 @@ def tenant_read_routes() -> set[str]:
 
 @pytest.mark.parametrize("promote_author", [False, True])
 def test_a_visit_reads_every_tenant_route_as_the_administrator_whether_editing_or_not(
-    screens: WorkspaceScreens, monkeypatch: pytest.MonkeyPatch, promote_author: bool
+    screens: WorkspaceScreens,
+    monkeypatch: pytest.MonkeyPatch,
+    settings: Any,
+    promote_author: bool,
 ) -> None:
+    settings.PYRACAST_PLANT_LINKS = True
+    account = SourceAccount.objects.create(
+        maker="fusionsolar", host="example.test", username="reader", secret=b"sealed"
+    )
+    grant = SourceGrant.objects.create(account=account, plant=screens.plant, external_id="NE=1")
+    Device.objects.create(
+        grant=grant,
+        external_id="1",
+        serial="INV-01",
+        point="inverter",
+        first_seen=NOW,
+        last_seen=NOW,
+    )
     facts = enroll(screens.system, screens.plant, monkeypatch, at=NOW)
     issue(facts, plant_today(), NOW - timedelta(hours=1), 10)
     route_reads = screens.route_reads()

@@ -3424,6 +3424,9 @@ msgstr "İnverter çıkışındaki üretim"
 msgid "Inverter stations"
 msgstr "İnverter istasyonları"
 
+msgid "Inverters"
+msgstr "İnverterler"
+
 msgid "Invitation created"
 msgstr "Davet oluşturuldu"
 
