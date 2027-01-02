@@ -6,11 +6,8 @@ import {
     shortfallEquation,
     shortfallHeading,
 } from "../src/features/public-site/home/shortfall-cost";
-import { homeCopy } from "../src/features/public-site/home-copy";
-import { clock, gatesOf } from "../src/features/public-site/instruments/gates";
 import marketDays from "../src/features/public-site/instruments/market-days.json";
 import { readBundle } from "../src/lib/content/store";
-import { plantDay } from "../src/lib/format/time";
 import type { AccuracyFile } from "../src/lib/kgup-accuracy-file";
 import type { MarketRule } from "../src/lib/market-rules";
 
@@ -203,20 +200,6 @@ test("the printed equation of the cost is true at any rate", () => {
         expect(base! * factor! - sale!, printed).toBeCloseTo(cost!, 2);
         expect(shortfallEquation(example, "tr")).toContain(
             ` × ${String(1 + rate).replace(".", ",")} − `,
-        );
-    }
-});
-
-test("the deadlines in the texts are those of the market rules", () => {
-    const { rules } = readBundle().ruleData;
-    const gates = gatesOf(rules, plantDay("Europe/Istanbul", 1))!;
-    for (const language of ["tr", "en"] as const) {
-        const { steps, fault } = homeCopy[language].home.forecast;
-        expect(steps.map(({ at }) => at)).toEqual(
-            [gates.offers, gates.plan].map((minute) => clock(minute + 1440)),
-        );
-        expect(fault.text).toMatch(
-            new RegExp(`\\b${gates.planGate} (?:dakika|minutes)\\b`),
         );
     }
 });

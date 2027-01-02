@@ -65,21 +65,19 @@
             "days": "Today, tomorrow and the day after.",
             "updates": "Forecasts update as weather data comes in and as you enter outages or planned stops.",
             "by": "By",
-            "steps": [
-                {
-                    "at": "12:30",
+            "steps": {
+                "offers": {
                     "name": "Day-ahead offer",
                     "text": "Download tomorrow’s forecast in Excel. If you sell at the market price, copy the offer quantities too."
                 },
-                {
-                    "at": "15:30",
+                "plan": {
                     "name": "KGÜP · Daily production plan",
                     "text": "Check the latest forecast. Copy all 24 hourly values into your plan in one go."
                 }
-            ],
+            },
             "fault": {
                 "name": "If a fault occurs",
-                "text": "Unless a dispatch order or constraint applies, you can revise KGÜP until 30 minutes before delivery. That can reduce the plan deviation charge (KÜPST)."
+                "text": "Unless a dispatch order or constraint applies, you can revise KGÜP until {minutes} minutes before delivery. That can reduce the plan deviation charge (KÜPST)."
             },
             "mail": "Choose when your Excel file arrives by email.",
             "follow": "If daytime output stopped and nothing is recorded, we ask you.",

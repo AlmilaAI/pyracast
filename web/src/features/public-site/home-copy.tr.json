@@ -65,21 +65,19 @@
             "days": "Bugün, yarın ve ertesi gün.",
             "updates": "Yeni hava verisi geldikçe, siz arıza veya duruş girdikçe tahmin yenilenir.",
             "by": "En geç",
-            "steps": [
-                {
-                    "at": "12:30",
+            "steps": {
+                "offers": {
                     "name": "Gün öncesi teklifi",
                     "text": "Yarının tahminini Excel’e indirin. Piyasa fiyatından satıyorsanız teklif miktarlarını da kopyalayın."
                 },
-                {
-                    "at": "15:30",
+                "plan": {
                     "name": "KGÜP · Günlük üretim programı",
                     "text": "Güncel tahmini kontrol edin. 24 saati tek seferde kopyalayıp planınıza yapıştırın."
                 }
-            ],
+            },
             "fault": {
                 "name": "Arıza olursa",
-                "text": "TEİAŞ talimatı veya kısıtı yoksa KGÜP’ü ilgili saatten 30 dakika öncesine kadar güncelleyebilirsiniz. Böylece plandan sapma bedelini (KÜPST) azaltabilirsiniz."
+                "text": "TEİAŞ talimatı veya kısıtı yoksa KGÜP’ü ilgili saatten {minutes} dakika öncesine kadar güncelleyebilirsiniz. Böylece plandan sapma bedelini (KÜPST) azaltabilirsiniz."
             },
             "mail": "Excel dosyası seçtiğiniz saatte e-postanızda.",
             "follow": "Gündüz üretim durmuş ve kaydı yoksa size sorarız.",

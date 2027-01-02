@@ -1,13 +1,21 @@
 import type { Language } from "@/i18n/language";
 import { publicPath } from "@/lib/public-metadata";
 import { homeCopy } from "../home-copy";
+import { clock, type gatesOf } from "../instruments/gates";
 import { ForecastTable } from "./forecast-table";
 import styles from "./home.module.css";
 import { Icon } from "./icon";
 
 const suppliers = ["ECMWF", "Google", "DWD", "Met Office", "NOAA"];
 
-export function Forecast({ language }: { language: Language }) {
+export function Forecast({
+    language,
+    gates,
+}: {
+    language: Language;
+    /** Tomorrow's deadlines; without them the page names none. */
+    gates: ReturnType<typeof gatesOf>;
+}) {
     const copy = homeCopy[language].home;
     const { title, days, updates, by, steps, fault, mail, follow, weather } =
         copy.forecast;
@@ -18,18 +26,26 @@ export function Forecast({ language }: { language: Language }) {
                     <h2>{title}</h2>
                     <p className={styles.summary}>{days}</p>
                     <p>{updates}</p>
-                    {steps.map(({ at, name, text }) => (
-                        <div key={at}>
+                    {(["offers", "plan"] as const).map((step) => (
+                        <div key={step}>
                             <h3>
-                                {by} {at} <span>{name}</span>
+                                {gates && `${by} ${clock(gates[step])} `}
+                                <span>{steps[step].name}</span>
                             </h3>
-                            <p>{text}</p>
+                            <p>{steps[step].text}</p>
                         </div>
                     ))}
-                    <div>
-                        <h3>{fault.name}</h3>
-                        <p>{fault.text}</p>
-                    </div>
+                    {gates && (
+                        <div>
+                            <h3>{fault.name}</h3>
+                            <p>
+                                {fault.text.replaceAll(
+                                    "{minutes}",
+                                    String(gates.planGate),
+                                )}
+                            </p>
+                        </div>
+                    )}
                     <p className={styles.mail}>
                         <Icon name="mail" />
                         {mail}

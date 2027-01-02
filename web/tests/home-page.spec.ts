@@ -1,9 +1,12 @@
+import { readFileSync, writeFileSync } from "node:fs";
+import path from "node:path";
 import type { Locator, Page } from "@playwright/test";
 import plants from "../src/features/public-site/licensed-plants.json";
 import { matchPlants } from "../src/features/public-site/match-plant";
 import { signUpPath } from "../src/lib/chosen-plant";
 import { accessibilityViolations } from "./support/accessibility";
 import { cutTexts, lowTargets } from "./support/layout";
+import { makeTempReleaseRoot, withLiveServer } from "./support/live-server";
 import { expect, test } from "./support/test";
 import { downloadedRows } from "./support/workbook";
 
@@ -877,3 +880,54 @@ for (const language of languages)
         }
         expect(faults).toEqual([]);
     });
+
+test("the steps name tomorrow's deadlines from the market rules, or none", async ({
+    page,
+}) => {
+    const root = makeTempReleaseRoot();
+    const file = path.join(root, "releases", "v1", "bundle.json");
+    const bundle = JSON.parse(readFileSync(file, "utf8"));
+    const { rules } = bundle.ruleData;
+    const change = (values: Record<string, number>) => {
+        for (const [id, value] of Object.entries(values))
+            for (const rule of rules[id]) rule.value = value;
+        writeFileSync(file, JSON.stringify(bundle));
+    };
+    change({
+        "market.dayAheadOfferClose": 720,
+        "plan.firstNotice": 915,
+        "plan.updateAfterIntradayGate": 15,
+    });
+    await withLiveServer(root, async (origin) => {
+        const headings = forecast(page)
+            .getByRole("heading", { level: 3 })
+            .filter({ hasNotText: "Konya" });
+        await page.goto(`${origin}/tr/`);
+        await expect(headings).toHaveText([
+            "En geç 12:00 Gün öncesi teklifi",
+            "En geç 15:15 KGÜP · Günlük üretim programı",
+            "Arıza olursa",
+        ]);
+        await expect(forecast(page)).toContainText(
+            "ilgili saatten 45 dakika öncesine kadar",
+        );
+        await page.goto(`${origin}/`);
+        await expect(headings).toHaveText([
+            "By 12:00 Day-ahead offer",
+            "By 15:15 KGÜP · Daily production plan",
+            "If a fault occurs",
+        ]);
+        await expect(forecast(page)).toContainText(
+            "until 45 minutes before delivery",
+        );
+
+        for (const rule of rules["plan.firstNotice"])
+            rule.validFrom = "2999-01-01";
+        change({});
+        await page.goto(`${origin}/tr/`);
+        await expect(headings).toHaveText([
+            "Gün öncesi teklifi",
+            "KGÜP · Günlük üretim programı",
+        ]);
+    });
+});

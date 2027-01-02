@@ -23,6 +23,7 @@ import { Opening } from "./home/opening";
 import { PlantEntry } from "./home/plant-entry";
 import { Plants } from "./home/plants";
 import { shortfallDay } from "./home/shortfall-cost";
+import { gatesOf } from "./instruments/gates";
 import { SiteFrame } from "./site-frame";
 
 // Without the published comparison the field is a picture and counts nothing.
@@ -35,6 +36,8 @@ export async function HomePage({ language }: { language: PublicLanguage }) {
     const claims =
         kgupAccuracyFile && accuracyClaims(kgupAccuracyFile, language);
     const cost = bundle && shortfallDay(bundle.ruleData.rules);
+    const moment = momentAt(new Date());
+    const gates = bundle && gatesOf(bundle.ruleData.rules, moment.day);
     const sections = { comparison: claims !== null, cost: cost !== null };
     const methodPath =
         language === "en"
@@ -71,7 +74,7 @@ export async function HomePage({ language }: { language: PublicLanguage }) {
                 }
             >
                 <main id="main-content" tabIndex={-1}>
-                    <ExampleProvider initial={momentAt(new Date())}>
+                    <ExampleProvider initial={moment}>
                         <Opening
                             language={language}
                             copy={{ ...clock, outage: table.outage }}
@@ -125,7 +128,7 @@ export async function HomePage({ language }: { language: PublicLanguage }) {
                                 methodPath={methodPath}
                             />
                         )}
-                        <Forecast language={language} />
+                        <Forecast language={language} gates={gates} />
                     </ExampleProvider>
                     {cost && <Cost language={language} example={cost} />}
                     <Plants language={language} />
