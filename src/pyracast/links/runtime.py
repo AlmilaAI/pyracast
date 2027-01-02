@@ -346,8 +346,17 @@ def _commit(pk: int, token: UUID, task: Task, answer: Answer, adapter: Reader) -
     account = _owner(pk, token)
     _scope(account, task, lock=True)
     arrived = timezone.now()
+    denied = any(grant.denied_at for grant in task.grants)
     if store(task, answer, arrived, adapter) and task.endpoint in {"hourly", "live"}:
         account.last_success = arrived
+    if (
+        denied
+        and not any(grant.denied_at for grant in task.grants)
+        and not SourceGrant.objects.filter(
+            account=account, revoked_at=None, denied_at__isnull=False
+        ).exists()
+    ):
+        account.revision += 1
     record_poll(task, arrived)
     account.renewing = False
     _pace(account, task, "", arrived)

@@ -505,6 +505,84 @@
                 }
             }
         },
+        "/api/installer/": {
+            "post": {
+                "operationId": "installer_create",
+                "tags": ["installer"],
+                "requestBody": {
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "$ref": "#/components/schemas/InstallerInput"
+                            }
+                        }
+                    },
+                    "required": true
+                },
+                "responses": {
+                    "200": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/InstallerOutput"
+                                }
+                            }
+                        },
+                        "description": ""
+                    },
+                    "400": {
+                        "description": "The request input was refused.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Access was refused.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "415": {
+                        "description": "Use the content type specified for this request.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "429": {
+                        "description": "Too many requests; Retry-After gives the seconds to wait.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "default": {
+                        "description": "API failure.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
         "/api/invitations/accept/": {
             "post": {
                 "operationId": "invitations_accept_create",
@@ -2825,6 +2903,109 @@
                             "application/json": {
                                 "schema": {
                                     "$ref": "#/components/schemas/LinkChanged"
+                                }
+                            }
+                        },
+                        "description": ""
+                    },
+                    "400": {
+                        "description": "The request input was refused.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Sign-in is required.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Access was refused.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "415": {
+                        "description": "Use the content type specified for this request.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "429": {
+                        "description": "Too many requests; Retry-After gives the seconds to wait.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "default": {
+                        "description": "API failure.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/api/tenants/{tenant_id}/links/installer/": {
+            "post": {
+                "operationId": "tenants_links_installer_create",
+                "parameters": [
+                    {
+                        "in": "path",
+                        "name": "tenant_id",
+                        "schema": {
+                            "type": "integer"
+                        },
+                        "required": true
+                    }
+                ],
+                "tags": ["tenants"],
+                "requestBody": {
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "$ref": "#/components/schemas/ShareInput"
+                            }
+                        }
+                    },
+                    "required": true
+                },
+                "security": [
+                    {
+                        "cookieAuth": []
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ShareOutput"
                                 }
                             }
                         },
@@ -15545,6 +15726,73 @@
                     "title"
                 ]
             },
+            "InstallerInput": {
+                "type": "object",
+                "properties": {
+                    "token": {
+                        "type": "string",
+                        "maxLength": 256
+                    },
+                    "revision": {
+                        "type": "integer",
+                        "minimum": 1
+                    },
+                    "host": {
+                        "type": "string",
+                        "maxLength": 128
+                    },
+                    "deadline": {
+                        "type": "string",
+                        "format": "date"
+                    }
+                },
+                "required": ["token"]
+            },
+            "InstallerOutput": {
+                "type": "object",
+                "properties": {
+                    "firm": {
+                        "type": "string"
+                    },
+                    "expires": {
+                        "type": "string",
+                        "format": "date-time"
+                    },
+                    "revision": {
+                        "type": "integer"
+                    },
+                    "phase": {
+                        "$ref": "#/components/schemas/InstallerOutputPhaseEnum"
+                    },
+                    "site": {
+                        "type": "string"
+                    },
+                    "username": {
+                        "type": "string"
+                    },
+                    "code": {
+                        "type": "string"
+                    },
+                    "failure": {
+                        "type": "string"
+                    },
+                    "host": {
+                        "type": "string"
+                    },
+                    "hosts": {
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        }
+                    }
+                },
+                "required": ["expires", "firm", "phase", "revision"]
+            },
+            "InstallerOutputPhaseEnum": {
+                "enum": ["guide", "repair", "checking", "silent", "done"],
+                "type": "string",
+                "description": "* `guide` - guide\n* `repair` - repair\n* `checking` - checking\n* `silent` - silent\n* `done` - done"
+            },
             "InvitationAcceptanceOutput": {
                 "type": "object",
                 "properties": {
@@ -15881,6 +16129,14 @@
             "LinkAccountOutput": {
                 "type": "object",
                 "properties": {
+                    "installer_until": {
+                        "type": "string",
+                        "format": "date-time"
+                    },
+                    "installer_site": {
+                        "type": "integer",
+                        "nullable": true
+                    },
                     "id": {
                         "type": "integer"
                     },
@@ -15891,7 +16147,7 @@
                         "type": "string"
                     },
                     "phase": {
-                        "$ref": "#/components/schemas/PhaseEnum"
+                        "$ref": "#/components/schemas/LinkAccountOutputPhaseEnum"
                     },
                     "revision": {
                         "type": "integer"
@@ -15944,6 +16200,11 @@
                     "step"
                 ]
             },
+            "LinkAccountOutputPhaseEnum": {
+                "enum": ["guide", "checking", "choose", "active", "reconnect"],
+                "type": "string",
+                "description": "* `guide` - guide\n* `checking` - checking\n* `choose` - choose\n* `active` - active\n* `reconnect` - reconnect"
+            },
             "LinkAction": {
                 "type": "object",
                 "properties": {
@@ -15990,6 +16251,7 @@
                 "enum": [
                     "start",
                     "guide",
+                    "locate",
                     "check",
                     "choose",
                     "extend",
@@ -16000,7 +16262,7 @@
                     "cancel"
                 ],
                 "type": "string",
-                "description": "* `start` - start\n* `guide` - guide\n* `check` - check\n* `choose` - choose\n* `extend` - extend\n* `retry` - retry\n* `replace` - replace\n* `remove` - remove\n* `unlink` - unlink\n* `cancel` - cancel"
+                "description": "* `start` - start\n* `guide` - guide\n* `locate` - locate\n* `check` - check\n* `choose` - choose\n* `extend` - extend\n* `retry` - retry\n* `replace` - replace\n* `remove` - remove\n* `unlink` - unlink\n* `cancel` - cancel"
             },
             "LinkChanged": {
                 "type": "object",
@@ -18101,11 +18363,6 @@
                     }
                 },
                 "required": ["ends_at", "starts_at"]
-            },
-            "PhaseEnum": {
-                "enum": ["guide", "checking", "choose", "active", "reconnect"],
-                "type": "string",
-                "description": "* `guide` - guide\n* `checking` - checking\n* `choose` - choose\n* `active` - active\n* `reconnect` - reconnect"
             },
             "PlanComparisonStateEnum": {
                 "enum": ["none", "paired", "missing"],
@@ -22399,6 +22656,47 @@
                     "username"
                 ]
             },
+            "ShareInput": {
+                "type": "object",
+                "properties": {
+                    "account": {
+                        "type": "integer",
+                        "maximum": 9223372036854775807,
+                        "minimum": 1,
+                        "format": "int64"
+                    },
+                    "revision": {
+                        "type": "integer",
+                        "minimum": 1
+                    },
+                    "site": {
+                        "type": "integer",
+                        "maximum": 9223372036854775807,
+                        "minimum": 1,
+                        "format": "int64"
+                    },
+                    "withdraw": {
+                        "type": "boolean"
+                    },
+                    "email": {
+                        "type": "string",
+                        "format": "email"
+                    }
+                },
+                "required": ["account", "revision"]
+            },
+            "ShareOutput": {
+                "type": "object",
+                "properties": {
+                    "url": {
+                        "type": "string"
+                    },
+                    "expires": {
+                        "type": "string",
+                        "format": "date-time"
+                    }
+                }
+            },
             "ShownAddressOutput": {
                 "type": "object",
                 "properties": {
@@ -22917,9 +23215,28 @@
                 },
                 "required": ["inverter_station_count"]
             },
+            "StationLocation": {
+                "type": "object",
+                "properties": {
+                    "latitude": {
+                        "type": "number",
+                        "format": "double",
+                        "nullable": true
+                    },
+                    "longitude": {
+                        "type": "number",
+                        "format": "double",
+                        "nullable": true
+                    }
+                },
+                "required": ["latitude", "longitude"]
+            },
             "StationOutput": {
                 "type": "object",
                 "properties": {
+                    "location": {
+                        "$ref": "#/components/schemas/StationLocation"
+                    },
                     "name": {
                         "type": "string"
                     },

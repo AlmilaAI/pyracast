@@ -100,6 +100,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/installer/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["installer_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/invitations/accept/": {
         parameters: {
             query?: never;
@@ -478,6 +494,22 @@ export interface paths {
         get: operations["tenants_links_retrieve"];
         put?: never;
         post: operations["tenants_links_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/tenants/{tenant_id}/links/installer/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["tenants_links_installer_create"];
         delete?: never;
         options?: never;
         head?: never;
@@ -3268,6 +3300,36 @@ export interface components {
             confirm_large_update?: boolean;
             expected_revision: number;
         };
+        InstallerInput: {
+            token: string;
+            revision?: number;
+            host?: string;
+            /** Format: date */
+            deadline?: string;
+        };
+        InstallerOutput: {
+            firm: string;
+            /** Format: date-time */
+            expires: string;
+            revision: number;
+            phase: components["schemas"]["InstallerOutputPhaseEnum"];
+            site?: string;
+            username?: string;
+            code?: string;
+            failure?: string;
+            host?: string;
+            hosts?: string[];
+        };
+        /**
+         * @description * `guide` - guide
+         *     * `repair` - repair
+         *     * `checking` - checking
+         *     * `silent` - silent
+         *     * `done` - done
+         * @enum {string}
+         */
+        InstallerOutputPhaseEnum:
+            "guide" | "repair" | "checking" | "silent" | "done";
         InvitationAcceptanceOutput: {
             tenant_id: number;
             role: components["schemas"]["WorkspaceRoleEnum"];
@@ -3420,10 +3482,13 @@ export interface components {
          */
         LimitKindEnum: "export_limit" | "inverter_capacity";
         LinkAccountOutput: {
+            /** Format: date-time */
+            installer_until?: string;
+            installer_site?: number | null;
             id: number;
             username?: string;
             code?: string;
-            phase: components["schemas"]["PhaseEnum"];
+            phase: components["schemas"]["LinkAccountOutputPhaseEnum"];
             revision: number;
             step: number;
             /** Format: date */
@@ -3436,6 +3501,16 @@ export interface components {
             plants: components["schemas"]["GrantedPlantOutput"][];
             stations: components["schemas"]["StationOutput"][];
         };
+        /**
+         * @description * `guide` - guide
+         *     * `checking` - checking
+         *     * `choose` - choose
+         *     * `active` - active
+         *     * `reconnect` - reconnect
+         * @enum {string}
+         */
+        LinkAccountOutputPhaseEnum:
+            "guide" | "checking" | "choose" | "active" | "reconnect";
         LinkAction: {
             /** Format: int64 */
             account?: number;
@@ -3451,6 +3526,7 @@ export interface components {
         /**
          * @description * `start` - start
          *     * `guide` - guide
+         *     * `locate` - locate
          *     * `check` - check
          *     * `choose` - choose
          *     * `extend` - extend
@@ -3464,6 +3540,7 @@ export interface components {
         LinkActionActionEnum:
             | "start"
             | "guide"
+            | "locate"
             | "check"
             | "choose"
             | "extend"
@@ -4385,15 +4462,6 @@ export interface components {
             /** Format: date-time */
             ends_at: string;
         };
-        /**
-         * @description * `guide` - guide
-         *     * `checking` - checking
-         *     * `choose` - choose
-         *     * `active` - active
-         *     * `reconnect` - reconnect
-         * @enum {string}
-         */
-        PhaseEnum: "guide" | "checking" | "choose" | "active" | "reconnect";
         /**
          * @description * `none` - none
          *     * `paired` - paired
@@ -5957,6 +6025,21 @@ export interface components {
             readonly is_platform_account: boolean;
             readonly language_preference: string | null;
         };
+        ShareInput: {
+            /** Format: int64 */
+            account: number;
+            revision: number;
+            /** Format: int64 */
+            site?: number;
+            withdraw?: boolean;
+            /** Format: email */
+            email?: string;
+        };
+        ShareOutput: {
+            url?: string;
+            /** Format: date-time */
+            expires?: string;
+        };
         ShownAddressOutput: {
             choice: number;
             address: string;
@@ -6189,7 +6272,14 @@ export interface components {
             /** Format: double */
             inverter_capacity_mw?: number | null;
         };
+        StationLocation: {
+            /** Format: double */
+            latitude: number | null;
+            /** Format: double */
+            longitude: number | null;
+        };
         StationOutput: {
+            location?: components["schemas"]["StationLocation"];
             name: string;
             /** Format: double */
             capacity_kwp: number | null;
@@ -6824,6 +6914,74 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ForecastStopPreview"];
+                };
+            };
+            /** @description The request input was refused. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Access was refused. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Use the content type specified for this request. */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Too many requests; Retry-After gives the seconds to wait. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description API failure. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    installer_create: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["InstallerInput"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InstallerOutput"];
                 };
             };
             /** @description The request input was refused. */
@@ -8681,6 +8839,85 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["LinkChanged"];
+                };
+            };
+            /** @description The request input was refused. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Sign-in is required. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Access was refused. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Use the content type specified for this request. */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Too many requests; Retry-After gives the seconds to wait. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description API failure. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    tenants_links_installer_create: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                tenant_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ShareInput"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ShareOutput"];
                 };
             };
             /** @description The request input was refused. */

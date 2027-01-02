@@ -352,6 +352,9 @@ msgstr "%(start)s itibarıyla"
 msgid "Full outage"
 msgstr "Tam kesinti"
 
+msgid "FusionSolar connection request"
+msgstr "FusionSolar bağlantı talebi"
+
 msgid "Gate cutoff passed"
 msgstr "Eşik saati geçti"
 
@@ -546,6 +549,9 @@ msgid ""
 msgstr ""
 "Saati değiştirmek için dosyayı Excel'de açın. Seçiminiz yalnızca bu dosyada "
 "geçerlidir."
+
+msgid "Open the link to review the request."
+msgstr "Talebi görmek için bağlantıyı açın."
 
 msgid "Open workspace"
 msgstr "Çalışma alanını aç"

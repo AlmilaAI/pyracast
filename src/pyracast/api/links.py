@@ -1,7 +1,9 @@
+import re
 from typing import Any
 
 from django.conf import settings
 from django.http import Http404
+from django.utils import translation
 from django.utils.decorators import method_decorator
 from django.views.decorators.cache import never_cache
 from drf_spectacular.utils import extend_schema
@@ -10,10 +12,12 @@ from rest_framework.request import Request
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from pyracast.accounts.addresses import plain_address
 from pyracast.accounts.authorization import member_of
 from pyracast.api.serializers import InputSerializer
 from pyracast.links.connections import change, dashboard
 from pyracast.links.contract import Row
+from pyracast.links.installers import share, visit
 from pyracast.links.overview import STATES
 
 
@@ -34,7 +38,13 @@ class GrantedPlantOutput(serializers.Serializer[Row]):
     link = LinkOutput()
 
 
+class StationLocation(serializers.Serializer[Row]):
+    latitude = serializers.FloatField(allow_null=True)
+    longitude = serializers.FloatField(allow_null=True)
+
+
 class StationOutput(serializers.Serializer[Row]):
+    location = StationLocation(required=False)
     name = serializers.CharField()
     capacity_kwp = serializers.FloatField(allow_null=True)
     code = serializers.CharField()
@@ -42,6 +52,8 @@ class StationOutput(serializers.Serializer[Row]):
 
 
 class LinkAccountOutput(serializers.Serializer[Row]):
+    installer_until = serializers.DateTimeField(required=False)
+    installer_site = serializers.IntegerField(required=False, allow_null=True)
     id = serializers.IntegerField()
     username = serializers.CharField(required=False)
     code = serializers.CharField(required=False)
@@ -84,6 +96,7 @@ class LinkAction(LinkQuery):
         choices=[
             "start",
             "guide",
+            "locate",
             "check",
             "choose",
             "extend",
@@ -114,12 +127,14 @@ class LinkChanged(serializers.Serializer[Row]):
 
 
 @method_decorator(never_cache, name="dispatch")
-class ConnectionsView(APIView):
+class LinkView(APIView):
     def initial(self, request: Request, *args: Any, **kwargs: Any) -> None:
         if not settings.PYRACAST_PLANT_LINKS:
             raise Http404
         super().initial(request, *args, **kwargs)
 
+
+class ConnectionsView(LinkView):
     @extend_schema(parameters=[LinkQuery], responses=ConnectionsOutput)
     def get(self, request: Request, tenant_id: int) -> Response:
         query = LinkQuery(data=request.query_params)
@@ -133,3 +148,67 @@ class ConnectionsView(APIView):
         data.is_valid(raise_exception=True)
         pk = change(member_of(request._request), tenant_id, **data.validated_data)
         return Response({"id": pk})
+
+
+class ShareInput(InputSerializer):
+    account = serializers.IntegerField(min_value=1, max_value=2**63 - 1)
+    revision = serializers.IntegerField(min_value=1)
+    site = serializers.IntegerField(min_value=1, max_value=2**63 - 1, required=False)
+    withdraw = serializers.BooleanField(required=False)
+    email = serializers.EmailField(required=False)
+
+    @staticmethod
+    def validate_email(value: str) -> str:
+        return plain_address(value)
+
+
+class ShareOutput(serializers.Serializer[Row]):
+    url = serializers.CharField(required=False)
+    expires = serializers.DateTimeField(required=False)
+
+
+class ShareView(LinkView):
+    @extend_schema(request=ShareInput, responses=ShareOutput)
+    def post(self, request: Request, tenant_id: int) -> Response:
+        body = ShareInput(data=request.data)
+        body.is_valid(raise_exception=True)
+        result = share(
+            member_of(request._request),
+            tenant_id,
+            language=translation.get_language() or "tr",
+            **body.validated_data,
+        )
+        return Response(ShareOutput(result).data)
+
+
+class InstallerInput(InputSerializer):
+    token = serializers.CharField(max_length=256, trim_whitespace=False)
+    revision = serializers.IntegerField(min_value=1, required=False)
+    host = serializers.CharField(max_length=128, required=False)
+    deadline = serializers.DateField(required=False)
+
+
+class InstallerOutput(serializers.Serializer[Row]):
+    firm = serializers.CharField()
+    expires = serializers.DateTimeField()
+    revision = serializers.IntegerField()
+    phase = serializers.ChoiceField(choices=["guide", "repair", "checking", "silent", "done"])
+    site = serializers.CharField(required=False)
+    username = serializers.CharField(required=False)
+    code = serializers.CharField(required=False)
+    failure = serializers.CharField(required=False)
+    host = serializers.CharField(required=False)
+    hosts = serializers.ListField(child=serializers.CharField(), required=False)
+
+
+class InstallerView(LinkView):
+    authentication_classes = ()
+
+    @extend_schema(request=InstallerInput, responses=InstallerOutput)
+    def post(self, request: Request) -> Response:
+        token = request.data.get("token") if isinstance(request.data, dict) else None
+        if not isinstance(token, str) or not re.fullmatch("[0-9a-f]{64}", token):
+            raise Http404
+        data = InstallerInput(data=request.data)
+        data.is_valid(raise_exception=True)
+        return Response(InstallerOutput(visit(**data.validated_data)).data)

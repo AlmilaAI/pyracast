@@ -48,6 +48,7 @@ RENDERED = {"format": "plain", "subject": "Forecast unavailable", "body": "Not p
 
 def test_the_retention_table_names_each_kind_of_row_with_its_period() -> None:
     assert {entry.rows: entry.period for entry in RETENTION} == {
+        "installer_links": timedelta(0),
         "station_lists": timedelta(0),
         "source_replies": timedelta(days=35),
         "sessions": timedelta(0),

@@ -15,9 +15,9 @@ from pyracast.encryption import secret_cipher
 from pyracast.errors import DomainError, ErrorCode
 from pyracast.links.accounts import resume_login, revoke_grants
 from pyracast.links.contract import Row
-from pyracast.links.discovery import clear_stations, stations
+from pyracast.links.discovery import clear_stations, request_location, stations
 from pyracast.links.makers.fusionsolar import EU_HOSTS, HOSTS
-from pyracast.links.models import SourceAccount, SourceGrant, State
+from pyracast.links.models import InstallerLink, SourceAccount, SourceGrant, State
 from pyracast.links.overview import summaries
 from pyracast.links.schedule import ZONE
 from pyracast.plants.capacity import in_force, plant_capacity, with_latest_capacity
@@ -72,6 +72,29 @@ def _proposal(site: Row, plants: dict[int, Row]) -> int | None:
     return matches[0] if len(matches) == 1 else None
 
 
+def hosts() -> list[str]:
+    return [EU, *sorted(HOSTS - EU_HOSTS), *([LOOPBACK] if settings.DEBUG else [])]
+
+
+@sensitive_variables()
+def credentials(account: SourceAccount) -> Row:
+    row: Row = {"username": account.username}
+    if (not account.accepted_at or account.candidate) and (
+        account.phase == "guide"
+        or account.failure == "unavailable"
+        or (
+            account.status == State.BLOCKED
+            and account.failure in {"login_refused", "unknown_account"}
+        )
+    ):
+        row["code"] = (
+            secret_cipher(b"link-secret")
+            .decrypt(bytes(account.candidate or account.secret))
+            .decode()
+        )
+    return row
+
+
 @sensitive_variables()
 def dashboard(tenant: int, pk: int | None) -> Row:
     now = timezone.now()
@@ -85,6 +108,9 @@ def dashboard(tenant: int, pk: int | None) -> Row:
         .defer("account__secret", "account__candidate", "account__session", "account__discovery")
     )
     states = summaries(grants, now)
+    silent = {
+        (g.account_id, g.plant.region_id) for g in grants if states[g.pk]["state"] == "silent"
+    }
     denied = {g.account_id for g in grants if g.denied_at and g.refusal == "owner_disabled"}
     by_account: dict[int, list[Row]] = defaultdict(list)
     for g in grants:
@@ -100,6 +126,16 @@ def dashboard(tenant: int, pk: int | None) -> Row:
             }
         )
     plants = _plants(tenant, now)
+    invitations = {
+        link.account_id: link
+        for link in InstallerLink.objects.filter(
+            account_id__in=accounts,
+            expires_at__gt=now,
+            membership_id__in=Membership.objects.filter(
+                tenant_id=tenant, role=WorkspaceRole.ADMIN, user__is_active=True
+            ),
+        )
+    }
     rows = []
     for account in accounts:
         owned = account.workspace_id == tenant
@@ -115,6 +151,16 @@ def dashboard(tenant: int, pk: int | None) -> Row:
             "owned": owned,
             "next_attempt": account.next_attempt,
         }
+        link = invitations.get(account.pk)
+        if (
+            owned
+            and link
+            and link.revision == account.revision
+            and (not link.site_id or (account.pk, link.site_id) in silent)
+        ):
+            row["installer_site"] = link.site_id
+            if not link.site_id or not link.submitted_at:
+                row["installer_until"] = link.expires_at
         if owned:
             row.update(username=account.username, host=account.host)
         if (
@@ -138,26 +184,14 @@ def dashboard(tenant: int, pk: int | None) -> Row:
                     {"code": code, **site, "proposal": _proposal(site, plants)}
                     for code, site in found.items()
                 ]
-            if (not account.accepted_at or account.candidate) and (
-                account.phase == "guide"
-                or account.failure == "unavailable"
-                or (
-                    account.status == State.BLOCKED
-                    and account.failure in {"login_refused", "unknown_account"}
-                )
-            ):
-                row["code"] = (
-                    secret_cipher(b"link-secret")
-                    .decrypt(bytes(account.candidate or account.secret))
-                    .decode()
-                )
+            row.update(credentials(account))
         rows.append(row)
     if pk and not rows:
         raise SourceAccount.DoesNotExist
     return {
         "accounts": rows,
         "plants": list(plants.values()),
-        "hosts": [EU, *sorted(HOSTS - EU_HOSTS), *([LOOPBACK] if settings.DEBUG else [])],
+        "hosts": hosts(),
     }
 
 
@@ -260,6 +294,7 @@ def _options(
 ) -> None:
     if row.status == State.RUNNING and action not in {
         "check",
+        "locate",
         "choose",
         "extend",
         "cancel",
@@ -268,7 +303,7 @@ def _options(
         raise DomainError(ErrorCode.INVALID_REQUEST)
     if row.workspace_id != tenant and (action != "retry" or deadline or host):
         raise DomainError(ErrorCode.INVALID_REQUEST)
-    if host and action not in {"guide", "retry"}:
+    if host and action not in {"guide", "retry", "check"}:
         raise DomainError(ErrorCode.INVALID_REQUEST)
     if deadline:
         if deadline <= now.astimezone(ZONE).date():
@@ -367,7 +402,16 @@ def change(
         if not row.candidate:
             row.candidate = _secret()
     else:
-        _schedule(row, member, action, previous, choices, now)
+        if (
+            action == "locate"
+            and row.phase == "choose"
+            and station
+            and station in stations(row, now)
+            and row.status != State.BLOCKED
+        ):
+            request_location(row, station, now)
+        else:
+            _schedule(row, member, action, previous, choices, now)
         if row.status != State.RUNNING:
             row.due_at = now
             row.dispatched_at = None
