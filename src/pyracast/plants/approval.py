@@ -35,6 +35,7 @@ from pyracast.plants.models import (
     PlantRegime,
     PlantRegimeEvidence,
     PlantSubmission,
+    RegimeEvidenceKind,
     wake_forecast_updates,
 )
 from pyracast.plants.operations import activate_submitted_plants, set_region_metering
@@ -223,8 +224,11 @@ def regime_evidence_missing(plant_ids: list[int], *, verified_market_code: bool)
     )
     if not declared:
         return False
+    # Where a price was read proves no licence.
     evidenced = set(
-        PlantRegimeEvidence.objects.filter(plant_id__in=declared).values_list("plant_id", flat=True)
+        PlantRegimeEvidence.objects.filter(plant_id__in=declared)
+        .exclude(kind=RegimeEvidenceKind.SUPPORT_PRICE)
+        .values_list("plant_id", flat=True)
     )
     return bool(declared - evidenced)
 

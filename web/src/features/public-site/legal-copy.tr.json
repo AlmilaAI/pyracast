@@ -153,9 +153,9 @@
                         ],
                         [
                             "Çalışma alanı ve santral",
-                            "Üyelik rolleri, davetler, santral bilgileri, koordinatlar, piyasa kodu, üretim dosyaları, duruşlar, notlar",
+                            "Üyelik rolleri, davetler, santral bilgileri, koordinatlar, piyasa kodu, üretim dosyaları, bağlı cihazların ölçümleri, duruşlar, notlar",
                             "Şirketiniz hukuki sebebi belirler ve sizi bilgilendirir, biz şirketiniz adına işleriz.",
-                            "Santral aktifken. Silinen santraller 30 gün. Dosya içeriği aktarım bitince veya süresi dolunca (1-30 gün) silinir. Kapanan davetler 90 gün."
+                            "Santral aktifken. Silinen santraller 30 gün. Bağlı cihazlardan gelen ham kayıtlar 35 gün. Dosya içeriği aktarım bitince veya süresi dolunca (1-30 gün) silinir. Kapanan davetler 90 gün."
                         ],
                         [
                             "Tahmin e-postaları",

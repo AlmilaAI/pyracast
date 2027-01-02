@@ -28,24 +28,34 @@ const texts = {
     tr: {
         title: "KGÜP tahmini doğruluğu: model tahmini ve ilk KGÜP",
         description: (closer: number, plants: number) =>
-            `Bugünkü modelimiz ${plants} lisanslı güneş santralinin ${inPartOf(closer)} üretime ilk KGÜP'ten daha yakın. YEKDEM ve diğer santraller için ay ay sonuçlar.`,
+            `Pyracast'in bugünkü modeli ${plants} lisanslı güneş santralinin ${inPartOf(closer)} üretime ilk KGÜP'ten daha yakın. YEKDEM ve diğer santraller için ay ay sonuçlar.`,
     },
     en: {
         title: "KGÜP forecast accuracy: model forecast and first KGÜP",
         description: (closer: number, plants: number) =>
-            `At ${closer} of ${plants} licensed solar plants in Türkiye, our current model is closer to output than the first KGÜP. Results by month, YEKDEM and other.`,
+            `At ${closer} of ${plants} licensed solar plants in Türkiye, Pyracast's current model is closer to output than the first KGÜP. Results by month, YEKDEM and other.`,
     },
 } as const;
 
-export function kgupAccuracyMetadata(
+export function kgupAccuracyText(
     language: Language,
     { total: { yekdem, other } }: AccuracyFile,
+) {
+    const { title, description } = texts[language];
+    return {
+        title,
+        description: description(
+            yekdem.model_closer + other.model_closer,
+            yekdem.plants + other.plants,
+        ),
+    };
+}
+
+export function kgupAccuracyMetadata(
+    language: Language,
+    file: AccuracyFile,
 ): Metadata {
-    const { title, description: describe } = texts[language];
-    const description = describe(
-        yekdem.model_closer + other.model_closer,
-        yekdem.plants + other.plants,
-    );
+    const { title, description } = kgupAccuracyText(language, file);
     const fullTitle = `${title} | ${siteName}`;
     const canonical = kgupAccuracyPath(language);
     const image = previewImage(language);

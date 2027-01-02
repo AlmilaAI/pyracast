@@ -569,7 +569,7 @@ test("a search without a plant to choose says what to do and holds nothing up", 
     answer = { json: { ...empty, list_held: false } };
     await search.fill("nowhere else");
     await expect(status).toHaveText(
-        "The plant list is not ready yet. You can type the EIC code or add it later.",
+        "The plant list is not available right now. You can type the EIC code or add it later.",
     );
     answer = {
         status: 429,

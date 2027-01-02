@@ -124,6 +124,7 @@ class Host:
         self.liveness: dict[str, int | BaseException] = {
             "worker": 1,
             "background": 1,
+            "links": 1,
             "notifications": 1,
         }
         self.checks: dict[str, list[str]] = {}

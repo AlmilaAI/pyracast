@@ -754,7 +754,7 @@ def test_workspace_console_pages_render_in_turkish_without_mail_or_provider_call
     page = client.get(base, HTTP_ACCEPT_LANGUAGE="tr").content.decode()
     assert ">İnceleme</th>" in page
     assert ">Gönderim</th>" in page
-    assert "Hiç oturum açmad\u0131" in page
+    assert "Hiç kullanmad\u0131" in page
     assert "Teslimat" not in page
     for path, header in (
         ("/admin/plants/", '<th scope="col">İnceleme</th>'),

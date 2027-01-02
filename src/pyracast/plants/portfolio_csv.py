@@ -44,7 +44,7 @@ def portfolio_flat_rows(portfolio: PortfolioDay) -> Iterator[PortfolioFlatRow]:
                 measurement_basis=plant.measurement_basis,
                 forecast_mwh=None if hour is None else hour.forecast_mwh,
                 status=plant.status,
-                provisional=plant.provisional,
+                provisional_record_days=plant.provisional_record_days,
                 outage_status=plant.outage_status if hour is None else hour.outage_status,
                 outage_impact_mwh=None if hour is None else hour.outage_impact_mwh,
             )
@@ -127,7 +127,7 @@ def render_portfolio_csv(portfolio: PortfolioDay) -> bytes:
             _encode_csv_field(row.measurement_basis.value),
             _encode_csv_field(_format_mwh(row.forecast_mwh)),
             _encode_csv_field(row.status.value),
-            _encode_csv_field("true" if row.provisional else "false"),
+            _encode_csv_field("false" if row.provisional_record_days is None else "true"),
             _encode_csv_field(row.outage_status.value),
             _encode_csv_field(_format_mwh(row.outage_impact_mwh)),
         )

@@ -206,6 +206,7 @@ def test_phase_records_duration_and_published_count(
         command, "dispatch_method_issues", MagicMock(return_value=PhaseOutcome(published=4))
     )
     monkeypatch.setattr(command, "dispatch_background", MagicMock(return_value=1))
+    monkeypatch.setattr(command, "dispatch_dollar_rates", MagicMock(return_value=0))
     monkeypatch.setattr(command, "purge_bin", MagicMock(return_value={"plants": 4}))
     monkeypatch.setattr(command, "warn_before_purge", MagicMock())
     monkeypatch.setattr(command, "RETENTION", ())
@@ -244,6 +245,7 @@ def test_phase_records_duration_and_published_count(
         ("dispatch_forward_forecast_updates", "forward_updates"),
         ("wake", "kept_pasts"),
         ("dispatch_background", "work"),
+        ("dispatch_dollar_rates", "dollar_rates"),
     ],
 )
 def test_a_lasting_fault_of_other_background_work_does_not_stop_the_weather(
@@ -264,13 +266,14 @@ def test_a_lasting_fault_of_other_background_work_does_not_stop_the_weather(
         "dispatch_background": MagicMock(return_value=2),
         "dispatch_centre_run": MagicMock(return_value=0),
         "dispatch_country_run": MagicMock(return_value=4),
+        "dispatch_dollar_rates": MagicMock(return_value=8),
     }
     for name, step in work.items():
         monkeypatch.setattr(command, name, step)
     work["wake"] = MagicMock()
     monkeypatch.setattr(past_schedule, "wake", work["wake"])
     work[failing].side_effect = RuntimeError("private detail")
-    published = 7 - (work[failing].return_value if failing != "wake" else 0)
+    published = 15 - (work[failing].return_value if failing != "wake" else 0)
 
     with pytest.raises(CommandError, match="background"):
         call_command("dispatch")

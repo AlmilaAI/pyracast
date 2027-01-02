@@ -440,22 +440,6 @@
                 null
               ],
               [
-                "Plants with previous forecast",
-                0,
-                null,
-                null,
-                null,
-                null
-              ],
-              [
-                "Plants updating",
-                0,
-                null,
-                null,
-                null,
-                null
-              ],
-              [
                 "Plants with outages",
                 1,
                 null,
@@ -4706,22 +4690,6 @@
               [
                 "Plants without a forecast",
                 1,
-                null,
-                null,
-                null,
-                null
-              ],
-              [
-                "Plants with previous forecast",
-                0,
-                null,
-                null,
-                null,
-                null
-              ],
-              [
-                "Plants updating",
-                0,
                 null,
                 null,
                 null,

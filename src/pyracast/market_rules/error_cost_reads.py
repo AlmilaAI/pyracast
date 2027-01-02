@@ -76,6 +76,7 @@ def read_day_rates() -> DayRatesLookup:
             )
             cache[day] = ErrorCostDayRates(
                 quarter_hour=resolved.quarter_hour,
+                support_terms=resolved.support_terms,
                 formula=resolved.formula,
                 imbalance_terms=resolved.imbalance_terms,
                 deviation_terms=resolved.deviation_terms,

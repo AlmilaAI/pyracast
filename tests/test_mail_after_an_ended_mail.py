@@ -273,7 +273,7 @@ def test_a_change_after_an_uncertain_mail_is_mailed_without_claiming_that_it_arr
     assert row.status == "uncertain"
     assert len(attempted) == 1
     (update,) = OpeningBackend.sent
-    assert "If you received the 09:00 email, use this one instead." in str(update.body)
+    assert "replaces the 09:00 email." in str(update.body)
     assert "In the previous email" not in str(update.body)
 
 

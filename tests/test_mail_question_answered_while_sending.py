@@ -24,7 +24,7 @@ from pyracast.notifications.mail import message_id
 from pyracast.notifications.models import NotificationDelivery as Delivery
 from pyracast.notifications.rendering import render_forecast_bodies
 from pyracast.plants.models import Plant
-from tests.support.method_email import TODAY
+from tests.support.method_email import TODAY, earlier_forecast
 from tests.support.method_email import local_mail as local_mail
 from tests.support.notification_transmission import OpeningBackend, replying
 from tests.support.notifications import SLOT
@@ -178,6 +178,65 @@ def test_the_plant_state_takes_the_place_of_a_question_just_answered(
     assert message.subject == composed["subject"]
     assert _attachment(row) == composed["attachment_base64"]
     assert row.prepared_at == moment
+
+
+@pytest.mark.parametrize("due_line", ["", "Sent late (due at 09:00)."])
+def test_an_email_of_the_release_before_leaves_with_one_story_after_an_answer(
+    morning: Morning, due_line: str
+) -> None:
+    """Its frozen subject and texts are in the words of that release."""
+    m = morning
+    m.at(PUBLISHED - 12 * HOUR)
+    earlier_forecast(m.facts)
+    loss = _stations(m)
+    row = m.regular()
+    moment = SLOT + HOUR if due_line else SLOT
+
+    def answer() -> None:
+        stored = Delivery.objects.get(pk=row.pk)
+        assert stored.prepared_message is not None
+        context = stored.prepared_message["report_context"]
+        stored.prepared_message |= {
+            "subject": "Site: no forecast for Wed 11 Nov \u00b7 Tenant",
+            "body": "Tomorrow's forecast is not ready yet.",
+            "html": "<p>Tomorrow's forecast is not ready yet.</p>",
+            "due_line": due_line,
+            "report_context": {k: v for k, v in context.items() if k != "in_preparation"},
+        }
+        stored.save(update_fields=["prepared_message"])
+        _answer(m, loss)
+
+    _, message = _sent_after(row, moment, answer)
+
+    assert message.subject == "Site: no forecast for Wed 11 Nov in this email \u00b7 Tenant"
+    for said in (_body(message), unescape(str(message.alternatives[0][0]))):
+        assert "This email has no forecast for tomorrow." in said
+        for old in ("not ready yet", "being prepared", "Sent late", "Still out?"):
+            assert old not in said
+
+
+@pytest.mark.parametrize("late", [False, True])
+def test_the_release_before_finds_all_it_reads_in_a_frozen_email(
+    morning: Morning, late: bool
+) -> None:
+    m = morning
+    m.at(PUBLISHED - 12 * HOUR)
+    loss = _stations(m)
+    _publish(m, loss)
+    row = m.regular()
+    line = "This email carries the 08:00 forecast; the latest is in Pyracast." if late else ""
+
+    composed, message = _sent_after(row, SLOT + late * HOUR, lambda: _answer(m, loss))
+
+    assert row.prepared_message is not None
+    for payload in (composed, row.prepared_message):
+        assert payload["due_line"] == line
+        assert payload["stop_footer"] is True
+        assert {"subject", "body", "html", "format", "report_context"} <= payload.keys()
+        assert ("This email carries" in payload["body"]) is late
+        assert line in payload["body"]
+        assert line in payload["html"]
+    assert message.subject == composed["subject"]
 
 
 def _full_outage(m: Morning) -> tuple[str, Callable[[], object]]:

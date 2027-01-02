@@ -495,6 +495,13 @@ class UserLanguagePreference(models.Model):
         constraints = (choices_check("language", Language),)
 
 
+class UserActivity(models.Model):
+    user = models.OneToOneField(
+        settings.AUTH_USER_MODEL, primary_key=True, on_delete=models.CASCADE
+    )
+    last_used_at = models.DateTimeField()
+
+
 class OutboundMailKind(models.TextChoices):
     WORKSPACE_INVITATION = "workspace_invitation", "Workspace invitation"
     EMAIL_CONFIRMATION_SIGNUP = "account/email/email_confirmation_signup", "Sign-up code"

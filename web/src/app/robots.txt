@@ -1,0 +1,38 @@
+# A crawler named below ignores this first group, so both groups carry the same rules.
+User-Agent: *
+Allow: /
+Disallow: /api/
+Disallow: /admin/
+Disallow: /health/
+
+# Search and learning assistants are welcome on the public pages. Some tokens count only by name.
+User-Agent: OAI-SearchBot
+User-Agent: GPTBot
+User-Agent: Claude-SearchBot
+User-Agent: Claude-User
+User-Agent: ClaudeBot
+User-Agent: Google-Extended
+User-Agent: PerplexityBot
+User-Agent: Applebot
+User-Agent: Applebot-Extended
+User-Agent: Meta-WebIndexer
+User-Agent: meta-externalagent
+User-Agent: Amzn-SearchBot
+User-Agent: Amazonbot
+User-Agent: MistralAI-Index
+User-Agent: MistralAI-User
+User-Agent: MistralAI-Training
+User-Agent: DuckAssistBot
+User-Agent: Kimi-SearchBot
+User-Agent: KimiBot
+User-Agent: YouBot
+User-Agent: BraveSearchBot
+User-Agent: YandexAdditional
+User-Agent: CCBot
+User-Agent: __usage_ai-training
+Allow: /
+Disallow: /api/
+Disallow: /admin/
+Disallow: /health/
+
+Sitemap: https://pyracast.app/sitemap.xml

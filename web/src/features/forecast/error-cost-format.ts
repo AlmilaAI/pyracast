@@ -5,7 +5,7 @@ export type ErrorCostDay = components["schemas"]["DayErrorCostOutput"];
 export type ErrorCostHour = components["schemas"]["HourErrorCostOutput"];
 export type BillingSegment = components["schemas"]["BillingSegmentOutput"];
 export type MonthRateNote = components["schemas"]["MonthRateNoteOutput"];
-export type CostMetric = "imbalance" | "kupst";
+export type CostMetric = "imbalance" | "kupst" | "support";
 
 /** Parse a kuruş decimal string ("123.45" or "-0.01") into exact integer kuruş. */
 function parseKurus(value: string): bigint {

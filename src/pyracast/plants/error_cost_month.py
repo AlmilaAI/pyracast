@@ -19,6 +19,8 @@ from pyracast.error_cost import (
     Direction,
     HourPrices,
     ImbalanceTerms,
+    NoSupportPrice,
+    SupportTerms,
     deviation_cost,
     imbalance_cost,
     imbalance_open,
@@ -38,6 +40,15 @@ from pyracast.plants.performance import ComparedDay, ComparedInterval, productio
 from pyracast.plants.plan_source import OfficialPlanRead
 from pyracast.plants.production import plant_today
 from pyracast.plants.regime import FIXED_PRICE_SCHEMES, RegimeRow, plant_regime, with_latest_regime
+from pyracast.plants.support_loss import (
+    FIRST_CUT,
+    LAW_START,
+    SupportLoss,
+    SupportPrices,
+    hour_support,
+    total_support,
+    unpriced,
+)
 from pyracast.regions.models import Region
 
 ZERO = Decimal(0)
@@ -123,6 +134,7 @@ class ErrorCostDayRates:
     many_faults_threshold: int | None
     many_faults_coefficient: Decimal | None
     used_rules: tuple[UsedRule, ...]
+    support_terms: SupportTerms | None = None
 
     @property
     def prices_some_hours(self) -> bool:
@@ -135,6 +147,7 @@ class ErrorCostDayRates:
         )
 
 
+type SupportPricesReader = Callable[[Plant, date, date], SupportPrices]
 type DayRatesLookup = Callable[[date], ErrorCostDayRates]
 type DayRatesReader = Callable[[], DayRatesLookup]
 
@@ -187,6 +200,7 @@ class HourErrorCost:
     provisional_production: bool
     final_plan_mwh: Decimal | None = None
     settled_production: bool = False
+    support_loss: SupportLoss | None = None
     plan_imbalance_open: bool = False
     forecast_imbalance_open: bool = False
 
@@ -216,6 +230,8 @@ class DayErrorCost:
     compared_plan_imbalance_open: bool = False
     compared_forecast_imbalance_open: bool = False
     no_forecast_imbalance_open: bool = False
+    support_loss: SupportLoss | None = None
+    support_pending: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -288,6 +304,8 @@ class MonthErrorCost:
     rates_used: tuple[MonthRateNote, ...]
     days: tuple[DayErrorCost, ...]
     kupst_plan: Literal["first", "last"] = "first"
+    support_loss: SupportLoss | None = None
+    support_pending: bool = False
 
 
 def parse_month(raw: str | None, today: date) -> tuple[date, date, date]:
@@ -361,13 +379,15 @@ def _has_fixed_support(regime_rows: Sequence[RegimeRow], days: Sequence[date]) -
 
 
 def _month_rate_notes(
-    rates_by_day: Mapping[date, ErrorCostDayRates], days: Sequence[date]
+    rates_by_day: Mapping[date, ErrorCostDayRates], days: Sequence[date], support_days: set[date]
 ) -> tuple[MonthRateNote, ...]:
     spans: dict[tuple[str, int], MonthRateNote] = {}
     order: list[tuple[str, int]] = []
     for day in days:
         day_rate = rates_by_day[day]
         for rule in day_rate.used_rules:
+            if rule.code == "yekdem.solarJ" and day not in support_days:
+                continue
             key = (rule.code, rule.decision_id)
             if key not in spans:
                 order.append(key)
@@ -476,14 +496,13 @@ def _classify_hour(
         return not_calculated("quarter_hour")
     imb_terms_map = day_rates.imbalance_terms
     dev_terms = day_rates.deviation_terms
-    if not eligible or not imb_terms_map or dev_terms is None:
-        return not_calculated("rate_missing")
     if interval.curtailed:
         return not_calculated("curtailed")
-    # Business rule: a grid outage may be an instruction, which changes the plan by an amount we do
-    # not know. The filed plan could show a cost the plant does not bear, so neither cost is given.
+    # Unknown instructed MWh block all lines, even if only support has complete rates.
     if interval.dispatch:
         return not_calculated("grid_outage")
+    if not eligible or not imb_terms_map or dev_terms is None:
+        return not_calculated("rate_missing")
     if interval.actual_energy_mwh is None:
         return not_calculated("missing_output")
     if not standalone_2027 and plan is None and deviation_plan is None:
@@ -706,6 +725,43 @@ def _last_plan_ready(days: Sequence[DayErrorCost]) -> bool:
     return all(plan is not None and plan.kupst_tl is not None for plan in required)
 
 
+def _with_support(
+    day: DayErrorCost,
+    price: Decimal | NoSupportPrice,
+    terms: SupportTerms | None,
+    plans: DeviationPlans,
+) -> DayErrorCost:
+    if price in (NoSupportPrice.NOT_SUPPORTED, NoSupportPrice.PAY_NOT_KNOWN):
+        return day
+    if day.date < FIRST_CUT:
+        return replace(day, support_pending=True)
+    if not day.hours:
+        return replace(day, support_loss=unpriced("missing_output", day.not_calculated_hours))
+
+    hours = []
+    pooled = day.date in plans.pooled_days
+    for hour in day.hours:
+        # A month can still price KÜPST on the first plan while final reads arrive.
+        final = plans.final_mwh.get(hour.start) if plans.final_mwh is not None else None
+        prices = MarketHourPrice(hour.ptf, hour.smf, hour.direction)
+        loss = hour_support(
+            output=hour.actual_mwh,
+            final=final,
+            forecast=hour.forecast_mwh,
+            prices=prices.as_prices(),
+            missing_direction=hour.ptf is not None and hour.smf is not None,
+            support_price=price,
+            terms=terms,
+            blocked=hour.reason if hour.reason in ("curtailed", "grid_outage") else None,
+            pooled=pooled,
+            provisional=hour.provisional_production or not hour.settled_production,
+        )
+        hours.append(replace(hour, final_plan_mwh=final, support_loss=loss))
+    return replace(
+        day, hours=tuple(hours), support_loss=total_support(h.support_loss for h in hours)
+    )
+
+
 def plant_month_error_cost(
     access: WorkspaceAccess,
     tenant_id: int,
@@ -719,6 +775,7 @@ def plant_month_error_cost(
     pending_calls: PendingCallsReader | None,
     market_prices_read: MarketPricesReader,
     day_rates_read: DayRatesReader,
+    support_prices_read: SupportPricesReader,
     plan_publication_read: PlanPublicationReader | None = None,
 ) -> MonthErrorCost:
     with read_snapshot():
@@ -740,6 +797,7 @@ def plant_month_error_cost(
             replay=replay,
             market_prices_read=market_prices_read,
             day_rates_read=day_rates_read,
+            support_prices_read=support_prices_read,
             plan_publication_read=plan_publication_read,
             tenant_id=region.tenant_id,
             workspace_name=region.tenant.name,
@@ -757,6 +815,7 @@ def month_error_cost(
     pending_calls: PendingCallsReader | None,
     market_prices_read: MarketPricesReader,
     day_rates_read: DayRatesReader,
+    support_prices_read: SupportPricesReader,
     plan_publication_read: PlanPublicationReader | None = None,
     tenant_id: int | None = None,
     workspace_name: str = "",
@@ -842,7 +901,13 @@ def month_error_cost(
             for comp_day in comparison.days
         )
 
-    plans = DeviationPlans() if standalone_2027 else final_plan_read(plant, month_start, end_date)
+    has_fixed_support = _has_fixed_support(regime_rows, span_days)
+    final_plans = (
+        DeviationPlans()
+        if standalone_2027 and not has_fixed_support
+        else final_plan_read(plant, month_start, end_date)
+    )
+    plans = DeviationPlans() if standalone_2027 else final_plans
     built_days = build_days(plans, standalone_2027)
     if plans.final_mwh is not None and not _last_plan_ready(built_days):
         plans = replace(plans, final_mwh=None)
@@ -861,6 +926,19 @@ def month_error_cost(
             # Re-run in paired mode so missing-plan hours count accurately.
             built_days = build_days(plans)
 
+    if end_date >= LAW_START and not quarter_hour_unsupported:
+        support = support_prices_read(plant, month_start, end_date)
+        built_days = tuple(
+            _with_support(
+                day, support.on(day.date), rates_by_day[day.date].support_terms, final_plans
+            )
+            if day.date >= LAW_START
+            and eligible_by_day[day.date]
+            and not rates_by_day[day.date].quarter_hour
+            else day
+            for day in built_days
+        )
+    loss = total_support(day.support_loss for day in built_days)
     compared_hours = sum(day.compared_hours for day in built_days)
     compared_days = sum(1 for day in built_days if day.compared_hours > 0)
     calculated_afterwards_days = sum(
@@ -893,7 +971,9 @@ def month_error_cost(
     else:
         production_basis = "provisional"
 
-    rates_used = _month_rate_notes(rates_by_day, span_days)
+    rates_used = _month_rate_notes(
+        rates_by_day, span_days, {day.date for day in built_days if day.support_loss}
+    )
     any_rate_not_final = any(not note.is_final for note in rates_used)
 
     return MonthErrorCost(
@@ -926,7 +1006,9 @@ def month_error_cost(
         not_calculated_hours=not_calculated_hours,
         not_calculated_by_reason=not_calculated_by_reason,
         billing_segments=_billing_segments(regime_rows, span_days),
-        has_fixed_support=_has_fixed_support(regime_rows, span_days),
+        has_fixed_support=has_fixed_support,
+        support_loss=loss,
+        support_pending=loss is None and any(day.support_pending for day in built_days),
         compared_plan_imbalance_open=any(day.compared_plan_imbalance_open for day in built_days),
         compared_forecast_imbalance_open=any(
             day.compared_forecast_imbalance_open for day in built_days
@@ -1005,12 +1087,18 @@ def cost_basis(days: Sequence[DayErrorCost], group: ErrorCostGroup) -> Productio
 
 
 def billed_for(
-    data: MonthErrorCost, group: Literal["compared", "no_forecast"]
+    data: MonthErrorCost, group: Literal["compared", "no_forecast", "support"]
 ) -> list[BillingSegment]:
     billed = [
         day.date
         for day in data.days
-        if (day.compared_hours if group == "compared" else day.no_forecast_plan)
+        if (
+            day.support_loss and day.support_loss.priced_hours
+            if group == "support"
+            else day.compared_hours
+            if group == "compared"
+            else day.no_forecast_plan
+        )
     ]
     result: list[BillingSegment] = []
     for segment in data.billing_segments:
@@ -1018,6 +1106,30 @@ def billed_for(
         if dates:
             result.append(replace(segment, from_day=dates[0], to_day=dates[-1]))
     return result
+
+
+def _support_payload(
+    loss: SupportLoss | None, whole_tl: bool, pending: bool = False
+) -> dict[str, Any]:
+    if loss is None:
+        return {"support_pending": True} if pending else {}
+    return {
+        "support_loss": {
+            "total_tl": _amount(loss.total_tl, whole_tl),
+            "priced_hours": loss.priced_hours,
+            "plan_tl": _amount(loss.plan_tl, whole_tl),
+            "forecast_tl": _amount(loss.forecast_tl, whole_tl),
+            "difference_tl": _amount(loss.difference_tl, whole_tl),
+            "hours": loss.hours,
+            "plan_only_hours": loss.plan_only_hours,
+            "plan_only_tl": _amount(loss.plan_only_tl, whole_tl),
+            "plan_mwh": loss.plan_mwh,
+            "candidate_mwh": loss.candidate_mwh,
+            "lower_bound": loss.lower_bound,
+            "provisional": loss.provisional,
+            "not_calculated_by_reason": loss.not_calculated_by_reason,
+        }
+    }
 
 
 def error_cost_payload(result: MonthErrorCost, *, whole_tl: bool = False) -> dict[str, Any]:
@@ -1067,6 +1179,8 @@ def error_cost_payload(result: MonthErrorCost, *, whole_tl: bool = False) -> dic
             for segment in result.billing_segments
         ],
         "has_fixed_support": result.has_fixed_support,
+        **_support_payload(result.support_loss, whole_tl, result.support_pending),
+        **({"support_billing": billed_for(result, "support")} if result.support_loss else {}),
         "compared_plan_imbalance_open": result.compared_plan_imbalance_open,
         "compared_forecast_imbalance_open": result.compared_forecast_imbalance_open,
         "no_forecast_imbalance_open": result.no_forecast_imbalance_open,
@@ -1099,6 +1213,7 @@ def error_cost_payload(result: MonthErrorCost, *, whole_tl: bool = False) -> dic
         "days": [
             {
                 "date": day_row.date,
+                **_support_payload(day_row.support_loss, whole_tl, day_row.support_pending),
                 "compared_basis": cost_basis((day_row,), "compared"),
                 "excluded_basis": cost_basis((day_row,), "no_forecast"),
                 "compared_hours": day_row.compared_hours,
@@ -1121,6 +1236,7 @@ def error_cost_payload(result: MonthErrorCost, *, whole_tl: bool = False) -> dic
                 "hours": [
                     {
                         "start": hour.start,
+                        **_support_payload(hour.support_loss, whole_tl),
                         "end": hour.end,
                         "outage": hour.outage,
                         "group": hour.group,
@@ -1133,7 +1249,7 @@ def error_cost_payload(result: MonthErrorCost, *, whole_tl: bool = False) -> dic
                                     hour.final_plan_mwh, quantum=hourly_quantum
                                 )
                             }
-                            if result.plan_mode == "paired"
+                            if result.plan_mode == "paired" or hour.support_loss
                             else {}
                         ),
                         "forecast_energy_mwh": rounded_mwh(

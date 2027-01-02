@@ -28,6 +28,7 @@ from pyracast.plants.report_identity import (
     time_zone_label,
     workbook_heading,
 )
+from pyracast.plants.support_loss import SupportLoss
 from pyracast.xlsx import (
     CellValue,
     Column,
@@ -193,6 +194,59 @@ def _has_open(data: MonthErrorCost) -> bool:
     )
 
 
+def _support_columns() -> tuple[Column, ...]:
+    return (
+        Column(_("Lost support · total (TL)"), ColumnKind.NUMBER, decimals=2),
+        Column(_("Lost support · priced hours"), ColumnKind.NUMBER),
+        Column(_("Lost support · last KGÜP (TL)"), ColumnKind.NUMBER, decimals=2),
+        Column(_("Lost support · forecast (TL)"), ColumnKind.NUMBER, decimals=2),
+        Column(_("Lost support · difference (TL)"), ColumnKind.NUMBER, decimals=2),
+        Column(_("Lost support · hours"), ColumnKind.NUMBER),
+        Column(_("Lost support · plan only (TL)"), ColumnKind.NUMBER, decimals=2),
+        Column(_("Lost support · plan-only hours"), ColumnKind.NUMBER),
+        Column(_("Above last KGÜP · priced (MWh)"), ColumnKind.NUMBER, decimals=4),
+        Column(_("Above last KGÜP · price unknown (MWh)"), ColumnKind.NUMBER, decimals=4),
+        Column(_("Lost support · basis"), ColumnKind.TEXT),
+        Column(_("Lost support · hours not calculated"), ColumnKind.TEXT),
+    )
+
+
+def _support_cells(loss: SupportLoss | None, pending: bool = False) -> tuple[CellValue, ...]:
+    if loss is None:
+        return (text(None),) * (len(_support_columns()) - 1) + (
+            text(_("Not calculated") if pending else None),
+        )
+    labels = {
+        "missing_final": _("Last KGÜP missing"),
+        "missing_support_price": _("Support price missing"),
+        "missing_exchange_rate": _("Exchange rate pending"),
+        "missing_direction": _("System direction missing"),
+    }
+    reasons = [
+        f"{labels.get(reason) or _reason_label(cast(NotCalculatedReason, reason))} ({count})"
+        for reason, count in loss.not_calculated_by_reason.items()
+    ]
+    basis = _basis_label(
+        "provisional" if loss.provisional else "settled" if loss.plan_mwh is not None else "none"
+    )
+    if loss.lower_bound:
+        basis += " " + _("Multiple units, plan charge shown as at least this amount.")
+    return (
+        _tl(loss.total_tl),
+        integer(loss.priced_hours),
+        _tl(loss.plan_tl),
+        _tl(loss.forecast_tl),
+        _tl(loss.difference_tl),
+        integer(loss.hours),
+        _tl(loss.plan_only_tl),
+        integer(loss.plan_only_hours),
+        number(loss.plan_mwh, decimals=4),
+        number(loss.candidate_mwh, decimals=4),
+        text(basis),
+        text(" · ".join(reasons)),
+    )
+
+
 def _day_columns(*, show_plan: bool, show_open: bool) -> tuple[Column, ...]:
     plan_cmp = (
         (Column(_("KGÜP imbalance (TL)"), ColumnKind.NUMBER, decimals=2),) if show_plan else ()
@@ -315,19 +369,22 @@ def _day_rows(
                 if _has_open(data)
                 else ()
             ),
+            *(_support_cells(row.support_loss, row.support_pending) if data.support_loss else ()),
         )
 
 
-def _hour_columns(units: DisplayUnits, *, show_plan: bool, show_open: bool) -> tuple[Column, ...]:
+def _hour_columns(
+    units: DisplayUnits, *, show_plan: bool, show_last: bool, show_open: bool
+) -> tuple[Column, ...]:
     energy_unit = {"unit": units.energy}
     decimals = units.hourly_decimals
-    plan_energy = (
-        (
-            Column(_("First KGÜP (%(unit)s)") % energy_unit, ColumnKind.NUMBER, decimals=decimals),
-            Column(_("Last KGÜP (%(unit)s)") % energy_unit, ColumnKind.NUMBER, decimals=decimals),
+    plan_energy = tuple(
+        Column(label % energy_unit, ColumnKind.NUMBER, decimals=decimals)
+        for label, visible in (
+            (_("First KGÜP (%(unit)s)"), show_plan),
+            (_("Last KGÜP (%(unit)s)"), show_last),
         )
-        if show_plan
-        else ()
+        if visible
     )
     plan_costs = (
         (
@@ -367,9 +424,12 @@ def _hour_rows(
             end = hour.end.astimezone(zone)
             crosses_transition = start.utcoffset() != end.utcoffset()
             plan_energy = (
-                (_scaled_energy(units, hour.plan_mwh), _scaled_energy(units, hour.final_plan_mwh))
-                if show_plan
-                else ()
+                *((_scaled_energy(units, hour.plan_mwh),) if show_plan else ()),
+                *(
+                    (_scaled_energy(units, hour.final_plan_mwh),)
+                    if show_plan or data.support_loss
+                    else ()
+                ),
             )
             plan_costs = (_tl(hour.plan_imbalance_tl), _tl(hour.plan_kupst_tl)) if show_plan else ()
             yield (
@@ -390,6 +450,11 @@ def _hour_rows(
                 _tl(hour.forecast_kupst_tl),
                 text(_("Yes") if hour.provisional_production else None),
                 *((_open_cell(hour.imbalance_open),) if _has_open(data) else ()),
+                *(
+                    _support_cells(hour.support_loss, day_row.support_pending)
+                    if data.support_loss
+                    else ()
+                ),
             )
 
 
@@ -523,7 +588,7 @@ def _about_facts(data: MonthErrorCost, zone: ZoneInfo) -> tuple[FactRow, ...]:
     else:
         basis_text = _basis_label(cost_basis(data.days, "compared"))
         plan_note = (
-            _("Per-plant plans are not published for this period.")
+            _("First plans are not published for this period.")
             if data.plan_mode == "unpublished_2027"
             else _("First KGÜP was used in place of actual sales.")
         )
@@ -591,7 +656,16 @@ def _about_facts(data: MonthErrorCost, zone: ZoneInfo) -> tuple[FactRow, ...]:
                 for seg in data.fault_surcharge_segments
             )
         rows.append(FactRow(_("Fault entries"), text(fault_text)))
-    if data.has_fixed_support:
+    if data.support_loss:
+        rows.extend(
+            FactRow(column.title, value)
+            for column, value in zip(
+                _support_columns(), _support_cells(data.support_loss), strict=True
+            )
+        )
+        if billed := billed_for(data, "support"):
+            rows.append(FactRow(_("Lost support · billed to"), text(_billing_text(billed))))
+    elif data.support_pending:
         rows.append(FactRow(_("Support"), text(_("Lost support is not calculated."))))
 
     for note in data.rates_used:
@@ -611,15 +685,22 @@ def error_cost_workbook(data: MonthErrorCost) -> bytes:
     zone = ZoneInfo(data.timezone)
     identity = _identity(data)
 
+    support = _support_columns() if data.support_loss else ()
     days_sheet = TableSheet(
         name=_("Days"),
-        columns=_day_columns(show_plan=show_plan, show_open=_has_open(data)),
+        columns=_day_columns(show_plan=show_plan, show_open=_has_open(data)) + support,
         rows=_day_rows(data, zone, show_plan=show_plan),
         auto_filter=True,
     )
     hours_sheet = TableSheet(
         name=_("Hours"),
-        columns=_hour_columns(units, show_plan=show_plan, show_open=_has_open(data)),
+        columns=_hour_columns(
+            units,
+            show_plan=show_plan,
+            show_last=show_plan or bool(support),
+            show_open=_has_open(data),
+        )
+        + support,
         rows=_hour_rows(data, zone, units, show_plan=show_plan),
         auto_filter=True,
     )

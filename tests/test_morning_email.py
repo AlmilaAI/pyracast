@@ -55,7 +55,7 @@ def assert_current(delivery: NotificationDelivery, label: datetime) -> None:
     assert delivery.method_issue.target_date == TOMORROW
     assert delivery.method_issue.slot_at == label
     assert delivery.prepared_message is not None
-    assert "The forecast could not be updated." not in delivery.prepared_message["body"]
+    assert "Showing the previous forecast." not in delivery.prepared_message["body"]
 
 
 def test_the_email_uses_the_last_check_before_it(morning: Morning) -> None:

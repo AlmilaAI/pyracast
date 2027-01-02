@@ -642,9 +642,9 @@ PY
 "${compose[@]}" exec -T dispatcher pyracast dispatch
 "${compose[@]}" stop -t 30 dispatcher
 # A live weather run under way is read to its end, at most seven minutes; a release waits for it too.
-"${compose[@]}" stop -t 450 worker background notifications
+"${compose[@]}" stop -t 450 worker background links notifications
 # Each drained and exited by itself; a container stopped by SIGKILL exits with 137.
-for service in dispatcher worker background notifications; do
+for service in dispatcher worker background links notifications; do
   code=$(docker inspect --format '{{.State.ExitCode}}' "$("${compose[@]}" ps -aq "$service")")
   [[ $code == 0 ]] || { echo "$service exited with $code instead of draining." >&2; exit 1; }
 done
@@ -781,7 +781,7 @@ User.objects.create_user(username='reset-smoke', email='reset-smoke@example.com'
                          password='reset-smoke-sign-in-4c1e9a')
 PY
 application_running() {
-  "${compose[@]}" ps --services --status running api web dispatcher worker background notifications
+  "${compose[@]}" ps --services --status running api web dispatcher worker background links notifications
 }
 "${reset_tool[@]}" prepare
 [[ -f "$temporary/release-blocked" ]]

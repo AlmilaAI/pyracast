@@ -41,7 +41,7 @@ test("proof request stays outside AppRoot, switches language cleanly, and explai
         "Compare our KGÜP forecast and your KGÜP (production plan) as published by EPİAŞ with output for the same hours on one page.",
     );
     await expect(page.locator("main header")).toContainText(
-        "The first comparisons cover January 2027 and are prepared once settlement is final, on 16 February 2027 at the earliest.",
+        "The comparison for January 2027 is prepared from 16 February 2027, once EPİAŞ settlement is final.",
     );
     await expect(page.locator("main header")).not.toContainText("authority");
     await expect(page.locator("main")).toContainText(
@@ -64,7 +64,7 @@ test("proof request stays outside AppRoot, switches language cleanly, and explai
         "KGÜP tahminini ve EPİAŞ’ın yayımladığı KGÜP’ünüzü aynı saatlerin üretimiyle tek sayfada karşılaştırırız.",
     );
     await expect(page.locator("main header")).toContainText(
-        "İlk karşılaştırmalar Ocak 2027 içindir ve uzlaştırma kesinleşince, en erken 16 Şubat 2027'de hazırlanır.",
+        "Ocak 2027 karşılaştırması, EPİAŞ uzlaştırması kesinleşince, 16 Şubat 2027'den itibaren hazırlanır.",
     );
     await expect(page.locator("main header")).not.toContainText("yetkiniz");
 
@@ -119,7 +119,7 @@ test("form keeps edits across mode switches and privacy notice tab, guards doubl
             json: {
                 status: "received",
                 message:
-                    "Önce santral adına yetkinizi ve uzlaştırma verisini kontrol ederiz. Karşılaştırma hazırlanırsa bağlantısını iş e-postanıza göndeririz.",
+                    "Santral adına yetkinizi ve uzlaştırma verisini doğrularız. Karşılaştırma hazır olunca bağlantısını iş e-postanıza göndeririz.",
             },
         });
     });
@@ -183,7 +183,7 @@ test("form keeps edits across mode switches and privacy notice tab, guards doubl
         page.getByRole("heading", { name: "Talebiniz alındı" }),
     ).toBeVisible();
     await expect(page.locator("main")).toContainText(
-        "Önce santral adına yetkinizi ve uzlaştırma verisini kontrol ederiz. Karşılaştırma hazırlanırsa bağlantısını iş e-postanıza göndeririz.",
+        "Santral adına yetkinizi ve uzlaştırma verisini doğrularız. Karşılaştırma hazır olunca bağlantısını iş e-postanıza göndeririz.",
     );
 
     expect(calls).toHaveLength(1);
@@ -461,7 +461,7 @@ test("form handles client errors, server 400/stale/403/429/503/malformed/network
             json: {
                 status: "received",
                 message:
-                    "We first check your authority for the plant and its settled data. If a comparison is prepared, we send its link to your work email.",
+                    "We confirm your authority for the plant and its settled data. Once the comparison is ready, we send its link to your work email.",
             },
         }),
     );
@@ -499,7 +499,7 @@ test("stale notice recovery loads the updated notice version without wiping edit
             json: {
                 status: "received",
                 message:
-                    "We first check your authority for the plant and its settled data. If a comparison is prepared, we send its link to your work email.",
+                    "We confirm your authority for the plant and its settled data. Once the comparison is ready, we send its link to your work email.",
             },
         });
     });
@@ -620,7 +620,7 @@ test("response body timeout reports timeout instead of malformed reply and keeps
             json: {
                 status: "received",
                 message:
-                    "We first check your authority for the plant and its settled data. If a comparison is prepared, we send its link to your work email.",
+                    "We confirm your authority for the plant and its settled data. Once the comparison is ready, we send its link to your work email.",
             },
         }),
     );
@@ -660,7 +660,7 @@ test("following the 403 guidance keeps every field and succeeds on resend in bot
             expected403:
                 "İstek kabul edilmedi. Yazdıklarınız duruyor, yeniden göndermeyi deneyin.",
             receivedMessage:
-                "Önce santral adına yetkinizi ve uzlaştırma verisini kontrol ederiz. Karşılaştırma hazırlanırsa bağlantısını iş e-postanıza göndeririz.",
+                "Santral adına yetkinizi ve uzlaştırma verisini doğrularız. Karşılaştırma hazır olunca bağlantısını iş e-postanıza göndeririz.",
         },
         {
             path: "/proof-request/",
@@ -673,7 +673,7 @@ test("following the 403 guidance keeps every field and succeeds on resend in bot
             expected403:
                 "The request was not accepted. Your entries are still here, try sending it again.",
             receivedMessage:
-                "We first check your authority for the plant and its settled data. If a comparison is prepared, we send its link to your work email.",
+                "We confirm your authority for the plant and its settled data. Once the comparison is ready, we send its link to your work email.",
         },
     ] as const) {
         const bodies: Record<string, unknown>[] = [];

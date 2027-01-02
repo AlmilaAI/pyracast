@@ -141,3 +141,39 @@ def deviation_cost(
 ) -> Decimal:
     """KÜPST deviation charge in TL (positive is a cost)."""
     return -deviation_amount(output, reference, prices, terms)
+
+
+class NoSupportPrice(StrEnum):
+    # The plant earns the market price that day, or has no licence.
+    NOT_SUPPORTED = "not_supported"
+    # A licensed plant whose pay is not known, which is not the market price.
+    PAY_NOT_KNOWN = "pay_not_known"
+    NOT_ENTERED = "not_entered"
+    RATE_NOT_THERE = "rate_not_there"
+
+
+@dataclass(frozen=True, slots=True)
+class SupportTerms:
+    threshold: Decimal
+    solar_j: Decimal
+    limits: PriceLimits
+
+
+def support_loss(
+    output: Decimal,
+    reference: Decimal,
+    prices: HourPrices,
+    support_price: Decimal | None,
+    threshold: Decimal,
+    solar_j: Decimal,
+) -> tuple[Decimal, Decimal | None]:
+    # YEK 23(6), without instructions. Without K only the potential excess is known.
+    qualifies = (
+        prices.direction == Direction.SURPLUS
+        and prices.lower < threshold
+        and (support_price is None or prices.day_ahead < support_price)
+    )
+    excess = max(ZERO, output - reference) if qualifies else ZERO
+    if support_price is None:
+        return excess, None
+    return excess, excess * (support_price - solar_j * prices.day_ahead)

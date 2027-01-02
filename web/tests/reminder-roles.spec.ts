@@ -3228,7 +3228,7 @@ test("the forecast email history shows its columns, the data time of a stale lat
     ]);
     const late = rows.first();
     await expect(
-        late.getByText("Newer forecast data was not available.", {
+        late.getByText("Prepared with the previous forecast.", {
             exact: true,
         }),
     ).toBeVisible();

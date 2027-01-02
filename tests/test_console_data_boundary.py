@@ -179,6 +179,7 @@ PAGES = (
     ("workspace_tenant_administrator", ("tenant_id",), 200),
     ("workspace_tenant_mail", ("tenant_id",), 200),
     ("workspace_invitation_new", ("tenant_id",), 200),
+    ("workspace_member", ("tenant_id", "user_id"), 200),
     ("workspace_member_removal", ("tenant_id", "user_id"), 200),
     ("workspace_plant_new", ("tenant_id",), 200),
     ("workspace_plant_evidence_pack", ("tenant_id", "plant_id"), 200),

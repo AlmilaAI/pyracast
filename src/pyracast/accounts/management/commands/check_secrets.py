@@ -15,6 +15,7 @@ from pyracast.accounts.stored_secrets import (
     secret_table_exists,
     stored_secrets,
 )
+from pyracast.links.rotation import link_secrets
 
 
 def creating_migrations(
@@ -43,7 +44,8 @@ def not_created_yet() -> bool:
 
 class Command(BaseCommand):
     help = (
-        "Prove that every stored MFA secret decrypts with the configured keys. A secret table "
+        "Prove that every stored MFA and plant link secret decrypts with the configured keys. "
+        "A secret table "
         "none of whose creating migrations is applied yet holds no secret. Exit 1: a secret is "
         "unreadable or malformed, or the secret table its applied migration created is missing; "
         "exit 2: --require-primary and a secret still needs a fallback key."
@@ -75,6 +77,17 @@ class Command(BaseCommand):
             f"{AUTHENTICATORS}: {counted['primary']} primary, {counted['fallback']} fallback, "
             f"{counted['unreadable']} unreadable"
         )
+        links = Counter[str]()
+        for result, label in link_secrets():
+            links[result] += 1
+            if result == "unreadable":
+                unreadable.append(f"Unreadable: {label}")
+        if links:
+            self.stdout.write(
+                f"links: {links['primary']} primary, {links['fallback']} fallback, "
+                f"{links['unreadable']} unreadable"
+            )
+            counted.update(links)
         if unreadable:
             raise CommandError(
                 "\n".join([*unreadable, "These secrets do not decrypt with the configured keys."]),

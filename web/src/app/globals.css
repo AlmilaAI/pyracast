@@ -967,6 +967,9 @@ button.capacity-row:hover {
 .capacity-layout-facts > div {
     min-width: 0;
 }
+.capacity-layout-facts + .form-grid {
+    margin-top: var(--space-4);
+}
 .capacity-layout-facts > .capacity-layout-wide {
     grid-column: 1 / -1;
 }

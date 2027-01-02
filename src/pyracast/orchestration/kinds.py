@@ -9,6 +9,9 @@ from dramatiq import Actor, Broker
 from pyracast.background.actor import job_actor
 from pyracast.background.deadlines import DISPATCH_RESERVATION
 from pyracast.background.lease import claimable
+from pyracast.links.runtime import ACTOR as LINKS_ACTOR
+from pyracast.links.runtime import collect
+from pyracast.market_rules.dollar_rates import deliver_dollar_rates
 from pyracast.metering.acquisition import deliver_meter_period
 from pyracast.metering.market_directory import deliver_market_directory
 from pyracast.metering.market_prices import deliver_market_price
@@ -204,8 +207,10 @@ COUNTRY_RUN = JobKind(
     partial(deliver_country_run, pause=country_run_pause),
     priority=95,
 )
+DOLLAR_RATES = JobKind("read_dollar_rates", BACKGROUND_QUEUE, deliver_dollar_rates, priority=90)
 STOP_JUDGEMENT = JobKind("judge_stops", "outages", deliver_stop_judgement, priority=55)
 OUTREACH_MAIL = JobKind("send_outreach_mail", "outreach", deliver_outreach_mail, priority=90)
+LINKS = JobKind(LINKS_ACTOR, "links", collect)
 KINDS = (
     REMINDER,
     OUTBOUND_MAIL,
@@ -222,11 +227,13 @@ KINDS = (
     STOP_JUDGEMENT,
     CENTRE_RUN,
     COUNTRY_RUN,
+    DOLLAR_RATES,
     OUTREACH_MAIL,
+    LINKS,
 )
 QUEUES = tuple(dict.fromkeys(kind.queue for kind in KINDS))
 # The mail queue has a worker service of its own (deploy/compose.yaml), as BACKGROUND_QUEUE has.
-WORKER_QUEUES = tuple(queue for queue in QUEUES if queue != MAIL_QUEUE)
+WORKER_QUEUES = tuple(queue for queue in QUEUES if queue not in (MAIL_QUEUE, LINKS.queue))
 
 
 def register_actors(

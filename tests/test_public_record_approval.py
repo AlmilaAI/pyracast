@@ -848,6 +848,45 @@ def test_licence_power_mwe_is_compared_against_record_not_only_export_limit() ->
     assert "6 MWe (Export limit: 9 MW)" in html
 
 
+@pytest.mark.parametrize(
+    ("later", "differs", "steps"),
+    [
+        ({}, set(), None),
+        ({"licence_power_mwe": 6.0}, {"permitted_power_mw"}, None),
+        ({"seller": "self"}, {"licence"}, 2),
+    ],
+    ids=["price alone", "licence power", "seller"],
+)
+def test_a_new_support_price_is_no_difference_from_the_public_record(
+    later: dict[str, Any], differs: set[str], steps: int | None
+) -> None:
+    region, plant = _register_short_way(make_system(), _hamal_payload())
+    regime = plant_regime(plant)
+    capacity = plant_capacity(plant)
+    assert regime is not None
+    assert capacity is not None
+    cents: dict[str, Any] = {"licence_power_mwe": 9.0, "support_price_unit": "us_cent_kwh"}
+    first = replace(regime[1][0], support_price=Decimal("13.3"), **cents)
+    second = replace(
+        first, entry=2, first_day=date(2026, 1, 1), support_price=Decimal("12.9"), **later
+    )
+    third = replace(second, entry=3, first_day=date(2026, 7, 1), support_price=Decimal("12.5"))
+    compared = compare_public_record(
+        region,
+        plant,
+        plant.submission,
+        capacity[1],
+        (first, second, third),
+        eic=HAMAL_EIC,
+        verified_eic=True,
+    )
+    assert compared is not None
+    facts = {fact.key: fact for fact in compared.facts}
+    assert {key for key, fact in facts.items() if fact.status == "differs"} == differs
+    assert isinstance(facts["licence"].entry, dict)
+    assert facts["licence"].entry.get("steps") == steps
+
+
 def test_unaccepted_epias_proposal_and_pending_switch_in_card() -> None:
     system = make_system(label="unaccepted-epias")
     payload = _hamal_payload()
