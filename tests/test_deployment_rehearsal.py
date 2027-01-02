@@ -22,6 +22,8 @@ POPEN = subprocess.Popen
 
 OBJECT = "postgres/2026/11/20/20261120T030000Z-hourly-0123456789abcdef.dump"
 COUNTS = {"django_migrations": 40, "plants_plant": 3}
+RESTORED_SIZES = {"plants_plant": 16384, "django_migrations": 8192}
+LIVE_SIZES = {"method_forecasts_keptpast": 65536, "plants_plant": 24576}
 SECRETS = "mfa_authenticator: 1 primary, 1 fallback, 0 unreadable\n"
 BOOTSTRAP = "-- bootstrap fixture\nSELECT 1;\n"
 FLOOR = int(10**12 * backup.FREE_FLOOR_FRACTION)
@@ -66,6 +68,10 @@ class Docker:
             raise subprocess.TimeoutExpired(command, timeout)
         if self.failing == "secrets-error" and command[-1] == "check_secrets":
             raise subprocess.CalledProcessError(1, command)
+        if self.failing == "live-sizes-timeout" and script == rehearsal.LIVE_SIZES_SCRIPT:
+            raise subprocess.TimeoutExpired(command, timeout)
+        if self.failing == "live-sizes-invalid" and script == rehearsal.LIVE_SIZES_SCRIPT:
+            return "[]"
         if command[:2] == ["docker", "info"]:
             return "/var/lib/docker\n"
         if command[-3:] == ["config", "--format", "json"]:
@@ -76,6 +82,10 @@ class Docker:
             return self.leftovers["volume"]
         if reset_database.COUNT_SQL in command:
             return self.counts
+        if rehearsal.LARGEST_TABLES_SQL in command:
+            return json.dumps(RESTORED_SIZES)
+        if script == rehearsal.LIVE_SIZES_SCRIPT:
+            return json.dumps(LIVE_SIZES)
         if command[-1] == "check_secrets":
             return self.secrets
         return ""
@@ -115,11 +125,15 @@ class Docker:
 
     def removed(self) -> bool:
         container = self.container()
-        return self.commands[-3:] == [
+        removal = [
             ["docker", "rm", "--force", f"{container}-probe"],
             ["docker", "rm", "--force", container],
             ["docker", "volume", "rm", f"{container}-data"],
         ]
+        return any(
+            self.commands[position : position + 3] == removal
+            for position in range(len(self.commands) - 2)
+        )
 
 
 class Rehearsed:
@@ -150,10 +164,11 @@ class Rehearsed:
         self.now += seconds
 
     def point(self, **changes: object) -> None:
-        pointer = {
+        pointer: dict[str, object] = {
             "object": OBJECT,
             "kind": "hourly",
             "size": 1000,
+            "dump_seconds": 12.4,
             "counts": COUNTS,
             "mark": {"boot_id": "boot-a", "uptime_seconds": 10.0},
         }
@@ -228,6 +243,11 @@ def test_the_rehearsal_restores_the_latest_backup_with_its_roles_and_records_the
     assert status == {
         "status": "passed",
         "object": OBJECT,
+        "dump_bytes": 1000,
+        "dump_seconds": 12.4,
+        "restored_largest_tables": RESTORED_SIZES,
+        "live_largest_tables": LIVE_SIZES,
+        "live_sizes_error": None,
         "tables": 2,
         "rows": 43,
         "secrets": 2,
@@ -235,7 +255,18 @@ def test_the_rehearsal_restores_the_latest_backup_with_its_roles_and_records_the
     }
     ((event, severity, details),) = rehearsed.events
     assert (event, severity) == ("pyracast_rehearsal_passed", "INFO")
-    assert details.keys() == {"object", "recovery_seconds", "tables", "rows", "secrets"}
+    assert details.keys() == {
+        "object",
+        "recovery_seconds",
+        "dump_bytes",
+        "dump_seconds",
+        "restored_largest_tables",
+        "live_largest_tables",
+        "live_sizes_error",
+        "tables",
+        "rows",
+        "secrets",
+    }
     ((name, state),) = docker.downloads
     assert name == OBJECT
     assert state != rehearsed.root / "reset"
@@ -272,6 +303,14 @@ def test_the_rehearsal_restores_the_latest_backup_with_its_roles_and_records_the
     decrypted = index(docker.commands, lambda c: c[-1] == "check_secrets")
     assert bootstraps[1] < roles < counted < migrated < decrypted
     assert docker.removed()
+    (live_sizes_position,) = [
+        position
+        for position, script in docker.scripts.items()
+        if script == rehearsal.LIVE_SIZES_SCRIPT
+    ]
+    assert "SET statement_timeout = '5s';" in rehearsal.LIVE_SIZES_SCRIPT
+    assert docker.timeouts[live_sizes_position] == rehearsal.LIVE_SIZES_COMMAND_TIMEOUT_SECONDS
+    assert live_sizes_position > decrypted
 
 
 def test_the_throwaway_database_has_no_network_bounded_resources_and_its_own_volume(
@@ -298,14 +337,19 @@ def test_the_throwaway_database_has_no_network_bounded_resources_and_its_own_vol
         assert "/var/lib/pyracast" not in joined
         if "compose" in command:
             action = command[command.index("compose") + 5 :]
-            assert action[:1] == ["config"] or action[2:8] == [
-                "run",
-                "--rm",
-                "--no-deps",
-                "--name",
-                f"{container}-probe",
-                "api",
-            ]
+            assert (
+                action[:1] == ["config"]
+                or action[2:8]
+                == [
+                    "run",
+                    "--rm",
+                    "--no-deps",
+                    "--name",
+                    f"{container}-probe",
+                    "api",
+                ]
+                or action[:4] == ["exec", "-T", "postgres", "psql"]
+            )
 
 
 def test_the_probe_reaches_only_the_throwaway_and_takes_its_secrets_from_the_release(
@@ -454,6 +498,66 @@ def test_nothing_is_removed_when_no_rehearsal_left_anything(rehearsed: Rehearsed
     ]
 
 
+def test_a_pre_upgrade_backup_pointer_without_dump_seconds_still_passes(
+    rehearsed: Rehearsed,
+) -> None:
+    rehearsed.pointer.write_text(
+        json.dumps(
+            {
+                "object": OBJECT,
+                "kind": "hourly",
+                "size": 1000,
+                "counts": COUNTS,
+                "mark": {"boot_id": "boot-a", "uptime_seconds": 10.0},
+            }
+        )
+    )
+
+    assert rehearsed.run() == 0
+
+    ((event, severity, details),) = rehearsed.events
+    assert (event, severity) == ("pyracast_rehearsal_passed", "INFO")
+    assert details["dump_bytes"] == 1000
+    assert details["dump_seconds"] is None
+    assert details["restored_largest_tables"] == RESTORED_SIZES
+    assert details["live_largest_tables"] == LIVE_SIZES
+    assert details["live_sizes_error"] is None
+
+
+@pytest.mark.parametrize(
+    ("failure", "error"),
+    [("live-sizes-timeout", "TimeoutExpired"), ("live-sizes-invalid", "ValueError")],
+)
+def test_a_failed_live_size_sample_is_reported_without_failing_the_rehearsal(
+    rehearsed: Rehearsed, failure: str, error: str
+) -> None:
+    rehearsed.docker.fail(failure)
+
+    assert rehearsed.run() == 0
+
+    ((event, severity, details),) = rehearsed.events
+    assert (event, severity) == ("pyracast_rehearsal_passed", "INFO")
+    assert details["restored_largest_tables"] == RESTORED_SIZES
+    assert details["live_largest_tables"] is None
+    assert details["live_sizes_error"] == error
+    assert rehearsed.recorded()["status"] == "passed"
+
+
+@pytest.mark.parametrize(
+    "raw",
+    [
+        "[]",
+        json.dumps({"t": -1}),
+        json.dumps({"t": True}),
+        json.dumps({"t": "1"}),
+        json.dumps({f"t{i}": i for i in range(11)}),
+    ],
+)
+def test_parse_table_sizes_rejects_malformed_outputs(raw: str) -> None:
+    with pytest.raises(ValueError, match="Table sizes output"):
+        rehearsal.parse_table_sizes(raw)
+
+
 @pytest.mark.parametrize(
     "pointer",
     [
@@ -466,6 +570,18 @@ def test_nothing_is_removed_when_no_rehearsal_left_anything(rehearsed: Rehearsed
         *(
             json.dumps({"object": OBJECT, "kind": "hourly", "size": size, "counts": COUNTS})
             for size in (0, -(10**12), True, "1000", 1000.5, None)
+        ),
+        *(
+            json.dumps(
+                {
+                    "object": OBJECT,
+                    "kind": "hourly",
+                    "size": 1000,
+                    "dump_seconds": seconds,
+                    "counts": COUNTS,
+                }
+            )
+            for seconds in (-1, True, "1.0")
         ),
     ],
 )
@@ -654,7 +770,7 @@ def test_one_rehearsal_reads_one_release_while_another_is_promoted(rehearsed: Re
     composed = [
         command for command in rehearsed.docker.commands if command[:2] == ["docker", "compose"]
     ]
-    assert len(composed) == 3
+    assert len(composed) == 4
     assert all(command[3] == str(first / "deploy/release.env") for command in composed)
     assert [script for script in rehearsed.docker.scripts.values() if script.startswith("--")] == [
         BOOTSTRAP,
