@@ -28,8 +28,10 @@ recovery lives in [DEPLOYMENT.md](../DEPLOYMENT.md#operations-and-recovery).
    newer/serving commit. Light releases (unchanged healthy support images, no migration/unit/
    runtime-password change) swap `api`/`web` while the gateway briefly holds traffic; full
    upgrades keep the read-only web container serving [public pages](edge-gateway-and-tls.md)
-   through the dump and migration. Stop every writer first. Publish market files before
-   replacing web and reopen once both HTTP services are healthy.
+   through migration. Check dump and Docker disk space before closing. Stop writers, sync
+   the dump, verify upload and [row counts](../DATABASE.md#roles-retention-and-recovery) on a
+   parallel disposable restore before migrating. Live restores stay transactional. Publish
+   market files before replacing web and reopen once both HTTP services are healthy.
 4. Normal upgrades run preflight before maintenance. A failure before `migrate` (or before a
    light release becomes `current`) restarts the previous release only when no prior blocked
    marker or recovery record prevents it; a failure after `migrate` and before promotion

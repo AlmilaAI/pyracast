@@ -18,7 +18,7 @@ from typing import Any, Literal, TypedDict, TypeGuard
 if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from deploy import backup, host, offsite, probe_origin_pull, restart_budget
+from deploy import host, offsite, probe_origin_pull, restart_budget
 from deploy.backup import compose_command
 from deploy.operations_log import report
 
@@ -272,10 +272,7 @@ def check_offsite() -> None:
 
 
 def check_backup_age() -> None:
-    # Hourly backups skip while a marker stands, so the bound also counts from a maintenance's end.
-    backed_up = host.minimum_age(recorded(host.LAST_BACKUP).get("mark"))
-    unblocked = host.minimum_age(recorded(host.LAST_RELEASE_BLOCK).get("mark"))
-    if min(backed_up, unblocked) > host.BACKUP_MAX_AGE_SECONDS:
+    if host.minimum_age(recorded(host.LAST_BACKUP).get("mark")) > host.BACKUP_MAX_AGE_SECONDS:
         report(
             "pyracast_backup_failed", "ERROR", reason="last_verified_backup_older_than_90_minutes"
         )
@@ -292,10 +289,6 @@ def check_content_sync(run: Run) -> None:
     mark = succeeded.get("mark") if isinstance(succeeded, dict) else None
     if host.minimum_age(mark) > host.CONTENT_SYNC_MAX_AGE_SECONDS:
         report("pyracast_content_sync_unhealthy", "WARNING", reason="stale_check")
-
-
-def record_release_block() -> None:
-    backup.write_atomically(host.LAST_RELEASE_BLOCK, json.dumps({"mark": host.clock_mark()}))
 
 
 def check_release_blocked() -> None:
@@ -807,11 +800,10 @@ def check_origin_pull(release: Path) -> None:
 def supervise(run: Run, release: Path) -> dict[str, object]:
     run.step("capacity", check_capacity)
     run.step("offsite", check_offsite)
+    run.step("backup_age", check_backup_age)
     if host.RELEASE_BLOCKED.exists():
         run.step("release_blocked", check_release_blocked)
-        run.step("release_block_mark", record_release_block)
         return {"state": "blocked"}
-    run.step("backup_age", check_backup_age)
     run.step("content_sync", check_content_sync, run)
     run.step("rehearsal", check_rehearsal)
     run.step("reboot_required", check_reboot_required)

@@ -216,7 +216,11 @@ class FakeCommands:
             named = set(command[command.index("--wait-timeout") + 2 :])
             self.running |= named or APPLICATION | EDGE | SUPPORT
         elif "pg_dump" in command:
-            kwargs["stdout"].write(json.dumps(self.live).encode())
+            dumped = {
+                table: 0 if f"--exclude-table-data=public.{table}" in command else rows
+                for table, rows in self.live.items()
+            }
+            kwargs["stdout"].write(json.dumps(dumped).encode())
         elif "pg_restore" in command:
             restored: dict[str, int] = json.loads(kwargs["stdin"].read())
             if "--no-owner" in command:

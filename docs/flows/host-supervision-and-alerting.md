@@ -47,8 +47,9 @@ holds. Operator commands live in [DEPLOYMENT.md](../DEPLOYMENT.md#operations-and
 
 ## Backups
 
-- Hourly and pre-release dumps exclude [kept pasts](kept-past.md) (no WAL archiving); weekly
-  rehearsals verify the newest dump. The host can create and read Google backups. Restoring: [DEPLOYMENT.md](../DEPLOYMENT.md#restore-a-backup).
+- Maintenance never resets the [backup alarm](../DEPLOYMENT.md#alert-events). After upload,
+  each hourly run retries one pending pre-release dump under its original name. Weekly
+  rehearsals verify the newest [backup](../DATABASE.md#roles-retention-and-recovery).
 - [Offsite](../DEPLOYMENT.md#offsite-rehearsal) streams the first hourly dump each UTC day.
   `deploy/offsite.py` keeps seven nights after readback (size and SHA-256).
   A snapshot overdue by the 36-hour limit alerts once. The next send checks for failed

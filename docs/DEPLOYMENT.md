@@ -105,7 +105,7 @@ Test alert: `sudo python3 /opt/pyracast/current/deploy/operations_events.py --te
 | `pyracast_origin_pull_unenforced` | Origin pull required, but port 443 did not refuse a handshake without edge cert (`observation` names what happened) | Gateway logs, `python3 /opt/pyracast/current/deploy/probe_origin_pull.py DOMAIN` | Redeploy `main`; check `origin_pull_ca` |
 | `pyracast_backup_succeeded` | Dump uploaded | None | None |
 | `pyracast_backup_skipped` | Release lock held or marker present (`reason`) | Active release or reset | None; next hour backs up |
-| `pyracast_backup_failed` | Dump failed, none verified within 90 min of backup or maintenance end, or `offsite_overdue` | `journalctl -u pyracast-backup.service`, bucket, [offsite](#offsite-rehearsal) | Fix cause, run `systemctl start pyracast-backup.service` |
+| `pyracast_backup_failed` | Dump failed, verified snapshot older than 90 min (including maintenance), `pending_upload` or `offsite_overdue` | `journalctl -u pyracast-backup.service`, bucket, [offsite](#offsite-rehearsal) | Keep `/var/lib/pyracast/reset/*-pending-*.dump` for retry. Fix cause, run `systemctl start pyracast-backup.service` |
 | `pyracast_backup_setting_invalid` | `daily_backups` in `/etc/pyracast/host.json` not boolean | File + `backup_daily_tier` in Terraform | Rerun startup script |
 | `pyracast_backup_daily_copied` | First daily dump copied to `daily/` | None | None |
 | `pyracast_backup_daily_copy_failed` | Hourly dump succeeded, `daily/` copy failed | Bucket and IAM | Next hourly run retries same UTC day |

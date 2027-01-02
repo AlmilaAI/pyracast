@@ -1649,9 +1649,12 @@ def test_the_advice_for_an_unchanged_database_keeps_the_abort(tmp_path: Path) ->
 
 
 def test_the_released_helper_restores_a_quiet_session_this_checkout_recorded(
-    tmp_path: Path,
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     root = released_helper(tmp_path / "released")
+    monkeypatch.setitem(
+        COUNTS, "current", COUNTS["current"] + "\ndjango_session 0\nusersessions_usersession 0"
+    )
     maintenance = Maintenance(tmp_path / "host")
     maintenance.release(migrates=True)
 

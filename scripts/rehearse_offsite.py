@@ -23,13 +23,6 @@ CONTEXTS = {
     "postgres": "deploy/postgres",
     "rabbitmq": "deploy/rabbitmq",
 }
-# Count even the tables pg_dump omits. The source's expected zero must be measured here.
-COUNTS = """
-SELECT c.relname || ' ' || (xpath('/row/n/text()', query_to_xml(
-    format('SELECT count(*) AS n FROM public.%I', c.relname), false, true, '')))[1]::text
-FROM pg_class c JOIN pg_namespace s ON s.oid = c.relnamespace
-WHERE s.nspname = 'public' AND c.relkind = 'r' ORDER BY c.relname
-"""
 PROBE = """
 import django
 django.setup()
@@ -159,7 +152,7 @@ def restore(directory: Path, images: dict[str, str], manifest: dict[str, Any]) -
         rehearsal.start(database, images["postgres"], label=LABEL)
         rehearsal.restore(database, directory / "database.dump")
         database.psql(script=reset_database.ROLE_CHECK_SQL)
-        actual = reset_database.parse_counts(database.psql("-At", "-c", COUNTS))
+        actual = reset_database.parse_counts(database.psql("-At", "-c", reset_database.COUNT_SQL))
         reset_database.require_equal_counts(manifest["counts"], actual, "Offsite")
         output = database.capture(
             [

@@ -81,8 +81,10 @@ one-line update here, and an independent reviewer, never its author.
 - Every `public` table belongs to one policy in `tests/support/table_policies.py`, backed by
   scheduled sweeps in `src/pyracast/retention.py` (500 rows per cycle) and 30-day purge of trashed
   plants and workspaces (`src/pyracast/trash.py`, `src/pyracast/workspace_deletion.py`).
-  `method_forecasts_keptpast` (`UNLOGGED`) and `links_sourcereply` (35-day sweep) are excluded from
-  dumps.
+  Dumps keep the schemas but omit kept pasts (`UNLOGGED`), source replies (35-day sweep) and
+  both session tables (`EXCLUDED_DATA` in `deploy/backup.py`). Users sign in again after restore.
+  Only source counts project these exclusions to zero. Count every restored table, including
+  sessions in older archives, and reject any difference from the archive's expected counts.
 - Weekly rehearsals (`deploy/rehearsal.py`) sample live sizes outside backups and log live and
   restored top-ten sizes, dump bytes, dump seconds and recovery seconds in
   `pyracast_rehearsal_passed` (`deploy/operations_events.py`).

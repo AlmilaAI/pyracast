@@ -28,7 +28,7 @@ from urllib.parse import quote
 if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from deploy.backup import OMIT_PAST, OMIT_REPLIES, ROW_COUNT, compose_command, upload_backup
+from deploy.backup import DUMP_OPTIONS, EXCLUDED_DATA, ROW_COUNT, compose_command, upload_backup
 from deploy.host import LOCAL_HTTPS_PORT, RELEASE_LOCK, open_lock
 from deploy.operations_log import access_token
 
@@ -863,10 +863,7 @@ def dump_database(host: Host) -> tuple[str, Path]:
                 "postgres",
                 "-d",
                 "pyracast",
-                "--format=custom",
-                "--compress=zstd:3",
-                OMIT_PAST,
-                OMIT_REPLIES,
+                *DUMP_OPTIONS,
             ],
             stdout=stream,
             check=True,
@@ -905,7 +902,7 @@ def throwaway_database(host: Host, archive: Path) -> Iterator[str]:
                 "--network",
                 "none",
                 "--memory",
-                "768m",
+                "2g",
                 "--pids-limit",
                 "100",
                 "--security-opt",
@@ -917,6 +914,20 @@ def throwaway_database(host: Host, archive: Path) -> Iterator[str]:
                 "--volume",
                 f"{volume}:/var/lib/postgresql",
                 image,
+                # Only this disposable cluster can lose writes. Four jobs build indexes together.
+                "postgres",
+                "-c",
+                "fsync=off",
+                "-c",
+                "full_page_writes=off",
+                "-c",
+                "wal_level=minimal",
+                "-c",
+                "max_wal_senders=0",
+                "-c",
+                "maintenance_work_mem=128MB",
+                "-c",
+                "max_parallel_maintenance_workers=0",
             ],
             check=True,
             capture_output=True,
@@ -929,12 +940,18 @@ def throwaway_database(host: Host, archive: Path) -> Iterator[str]:
                     "exec",
                     "-i",
                     container,
+                    # Parallel restore needs a seekable file. Keep it on the private volume.
+                    "sh",
+                    "-ec",
+                    'cat > /var/lib/postgresql/verify.dump && exec "$@"',
+                    "restore",
                     "pg_restore",
                     *connection,
                     "--exit-on-error",
-                    "--single-transaction",
+                    "--jobs=4",
                     "--no-owner",
                     "--no-acl",
+                    "/var/lib/postgresql/verify.dump",
                 ],
                 stdin=stream,
                 check=True,
@@ -1263,10 +1280,14 @@ def prepare(host: Host) -> None:
         digest = file_sha256(archive)
         step(f"Uploading gs://{host.bucket}/{name}")
         upload_backup(host.bucket, name, archive)
-        live = table_counts(host)
+        expected = {
+            table: 0 if table in EXCLUDED_DATA else rows
+            for table, rows in table_counts(host).items()
+        }
         step("Restoring the archive into a throwaway PostgreSQL")
-        require_equal_counts(live, verify_archive(host, archive), "Live and restored")
-        record = Record(object=name, sha256=digest, counts=live)
+        restored = verify_archive(host, archive)
+        require_equal_counts(expected, restored, "Live and restored")
+        record = Record(object=name, sha256=digest, counts=restored)
         save_record(host, record)
         save_session(
             host,

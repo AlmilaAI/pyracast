@@ -40,13 +40,28 @@ DAILY_PREFIX = "daily/"
 REWRITE_CALLS = 10
 COUNTS_LINE = "pyracast-counts "
 APPLIED_MIGRATIONS = "SELECT count(*) FROM public.django_migrations"
-OMIT_PAST = "--exclude-table-data=public.method_forecasts_keptpast"
-OMIT_REPLIES = "--exclude-table-data=public.links_sourcereply"
+EXCLUDED_DATA = (
+    "method_forecasts_keptpast",
+    "links_sourcereply",
+    "django_session",
+    "usersessions_usersession",
+)
+DUMP_OPTIONS = (
+    "--format=custom",
+    "--compress=zstd:1",
+    *(f"--exclude-table-data=public.{table}" for table in EXCLUDED_DATA),
+)
 ROW_COUNT = (
-    "CASE WHEN c.relname = 'method_forecasts_keptpast' THEN '0' "
-    "WHEN c.relname = 'links_sourcereply' THEN '0' ELSE "
     "(xpath('/row/n/text()', query_to_xml("
-    "format('SELECT count(*) AS n FROM public.%I', c.relname), false, true, '')))[1]::text END"
+    "format('SELECT count(*) AS n FROM public.%I', c.relname), false, true, '')))[1]::text"
+)
+DUMP_COUNT = f"CASE WHEN c.relname IN {EXCLUDED_DATA} THEN 0 ELSE {ROW_COUNT}::bigint END"
+DUMP_COUNTS_SQL = (
+    f"SELECT coalesce(json_object_agg(c.relname, {DUMP_COUNT} "  # noqa: S608 -- Fixed query.
+    "ORDER BY c.relname), '{}') "
+    "AS counts "
+    "FROM pg_class c JOIN pg_namespace s ON s.oid = c.relnamespace "
+    "WHERE s.nspname = 'public' AND c.relkind = 'r'"
 )
 # One REPEATABLE READ transaction counts every table and exports its snapshot to pg_dump, so the
 # counts describe exactly the rows the archive holds. psql -q prints no command tags, and \gset
@@ -54,14 +69,11 @@ ROW_COUNT = (
 DUMP_SCRIPT = (
     "BEGIN ISOLATION LEVEL REPEATABLE READ, READ ONLY;\n"
     "SELECT pg_export_snapshot() AS snapshot \\gset\n"
-    f"SELECT coalesce(json_object_agg(c.relname, {ROW_COUNT}::bigint ORDER BY c.relname), '{{}}') "
-    "AS counts "
-    "FROM pg_class c JOIN pg_namespace s ON s.oid = c.relnamespace "
-    "WHERE s.nspname = 'public' AND c.relkind = 'r' \\gset\n"
+    f"{DUMP_COUNTS_SQL} \\gset\n"
     "\\warn pyracast-counts :counts\n"
     "\\setenv PYRACAST_SNAPSHOT :snapshot\n"
-    "\\! pg_dump -U postgres -d pyracast --format=custom --compress=zstd:3 "
-    f'{OMIT_PAST} {OMIT_REPLIES} --snapshot="$PYRACAST_SNAPSHOT"\n'
+    f"\\! pg_dump -U postgres -d pyracast {' '.join(DUMP_OPTIONS)} "
+    '--snapshot="$PYRACAST_SNAPSHOT"\n'
     "\\if :SHELL_ERROR\n"
     "DO $$ BEGIN RAISE EXCEPTION 'pg_dump failed'; END $$;\n"
     "\\endif\n"
@@ -304,7 +316,25 @@ def sync_directory(path: Path) -> None:
         os.close(descriptor)
 
 
+def upload_prerelease(bucket: str, name: str, pending: Path) -> None:
+    with pending.open("rb") as stream:
+        os.fsync(stream.fileno())
+    sync_directory(pending.parent)
+    upload_backup(bucket, name, pending)
+
+
+def retry_pending_upload(bucket: str) -> None:
+    # One retry per hourly run, after its own pointer is safe. Never advance it to an older dump.
+    for pending in sorted(host.RECOVERY_STATE.glob("*-pending-*.dump")):
+        filename = pending.name.replace("-pending-", "-prerelease-")
+        day = datetime.datetime.strptime(filename[:8], "%Y%m%d")
+        upload_prerelease(bucket, f"postgres/{day:%Y/%m/%d}/{filename}", pending)
+        pending.unlink()
+        break
+
+
 def store_backup(release: Path, bucket: str, kind: str, directory: Path) -> tuple[str, Path]:
+    mark = host.clock_mark()
     stamp = datetime.datetime.now(datetime.UTC).strftime("%Y/%m/%d/%Y%m%dT%H%M%SZ")
     name = f"postgres/{stamp}-{kind}-{uuid.uuid4().hex}.dump"
     archive = directory / name.rsplit("/", 1)[-1]
@@ -313,18 +343,24 @@ def store_backup(release: Path, bucket: str, kind: str, directory: Path) -> tupl
         dump_started = time.monotonic()
         counts = dump_database(release, partial)
         dump_seconds = round(time.monotonic() - dump_started, 1)
-        partial.replace(archive)
-        upload_backup(bucket, name, archive)
         if kind == "prerelease":
+            # Even an older installer's cleanup only removes files named *-prerelease-*.
+            pending = partial.replace(directory / archive.name.replace("-prerelease-", "-pending-"))
+            upload_prerelease(bucket, name, pending)
+            pending.replace(archive)
+            sync_directory(directory)
             record = {"object": name, "counts": counts}
             write_atomically(release / host.PRERELEASE_RECORD, json.dumps(record))
+        else:
+            partial.replace(archive)
+            upload_backup(bucket, name, archive)
         pointer = {
             "object": name,
             "kind": kind,
             "size": archive.stat().st_size,
             "dump_seconds": dump_seconds,
             "counts": counts,
-            "mark": host.clock_mark(),
+            "mark": mark,
         }
         write_atomically(host.LAST_BACKUP, json.dumps(pointer))
     except BaseException:
@@ -334,11 +370,32 @@ def store_backup(release: Path, bucket: str, kind: str, directory: Path) -> tupl
     return name, archive
 
 
-def applied_migrations(release: Path) -> int:
+def database_integer(release: Path, statement: str) -> int:
     query = [*compose_command(release), "exec", "-T", "postgres", "psql", "-X", "-At"]
-    query += ["-U", "postgres", "-d", "pyracast", "-c", APPLIED_MIGRATIONS]
+    query += ["-U", "postgres", "-d", "pyracast", "-c", statement]
     listed = subprocess.run(query, check=True, capture_output=True, text=True, timeout=60)
     return int(listed.stdout)
+
+
+def require_room(path: Path, needed: int) -> None:
+    usage = shutil.disk_usage(path)
+    if usage.free - usage.total * FREE_FLOOR_FRACTION < needed:
+        raise CapacityError(f"{path} lacks {needed} bytes above its free-space floor.")
+
+
+def require_release_room(release: Path) -> None:
+    size = database_integer(release, "SELECT pg_database_size(current_database())")
+    command = ["docker", "info", "--format", "{{.DockerRootDir}}"]
+    root = subprocess.run(command, check=True, capture_output=True, text=True, timeout=30)
+    docker = Path(root.stdout.strip())
+    if not docker.is_absolute() or size <= 0:
+        raise CapacityError("Cannot establish the Docker directory or database size.")
+    local = host.RECOVERY_STATE
+    local.mkdir(mode=0o700, parents=True, exist_ok=True)
+    # Budget one database for the dump, three on Docker for its copy, restore and WAL.
+    require_room(local, size)
+    shared = local.stat().st_dev == docker.stat().st_dev
+    require_room(docker, (4 if shared else 3) * size)
 
 
 def recent_backup_age(release: Path, within: float) -> float | None:
@@ -350,7 +407,7 @@ def recent_backup_age(release: Path, within: float) -> float | None:
         dumped = pointer["counts"]["django_migrations"]
     except (OSError, ValueError, KeyError, TypeError):
         return None
-    if age is None or age >= within or dumped != applied_migrations(release):
+    if age is None or age >= within or dumped != database_integer(release, APPLIED_MIGRATIONS):
         return None
     return age
 
@@ -404,6 +461,15 @@ def _store_hourly_backup(
             report("pyracast_backup_skipped", "WARNING", reason="release_blocked")
             return None
         name, archive = store_backup(release, bucket, kind, directory)
+        try:
+            retry_pending_upload(bucket)
+        except Exception as error:
+            report(
+                "pyracast_backup_failed",
+                "ERROR",
+                reason="pending_upload",
+                error=type(error).__name__,
+            )
         return name, archive, offsite.prepare(release, name)
 
 
@@ -471,7 +537,11 @@ def main(arguments: list[str] | None = None) -> int:
     parser.add_argument("--kind", choices=("hourly", "prerelease"), default="hourly")
     parser.add_argument("--lock-fd", type=int)
     parser.add_argument("--unless-verified-within", type=int, metavar="SECONDS")
+    parser.add_argument("--check-room", action="store_true")
     options = parser.parse_args(arguments)
+    if options.check_room:
+        require_release_room(options.release_dir)
+        return 0
     if options.unless_verified_within is not None:
         age = recent_backup_age(options.release_dir, options.unless_verified_within)
         if age is not None:
@@ -540,7 +610,9 @@ def run(arguments: list[str] | None = None) -> int:
         if stopped.code == 143:
             report("pyracast_backup_failed", "ERROR", reason="terminated")
         raise
-    except Exception:
+    except Exception as error:
+        if isinstance(error, CapacityError):
+            print(error, file=sys.stderr)
         report("pyracast_backup_failed", "ERROR")
         return 1
 

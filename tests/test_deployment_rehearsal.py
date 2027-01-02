@@ -87,7 +87,7 @@ class Docker:
             return json.dumps(RESTORED_SIZES)
         if script == rehearsal.LIVE_SIZES_SCRIPT:
             return json.dumps(LIVE_SIZES)
-        if command[-1] == "check_secrets":
+        if command[-1] in ("check_secrets", rehearse_offsite.PROBE):
             return self.secrets
         return ""
 
@@ -903,17 +903,36 @@ def test_the_download_is_bounded_by_the_objects_size_the_free_space_floor_and_th
         assert 0 < timeout <= rehearsal.DEADLINE_SECONDS
 
 
+@pytest.mark.parametrize("sessions", [0, 2])
+def test_offsite_restore_accepts_counts_from_either_dump_generation(
+    rehearsed: Rehearsed, sessions: int, capsys: pytest.CaptureFixture[str]
+) -> None:
+    rehearsed.release.rename(rehearsed.root / "source")
+    (rehearsed.root / "database.dump").write_bytes(b"PGDMP")
+    rehearsed.docker.counts += f"django_session {sessions}\nusersessions_usersession {sessions}\n"
+    rehearse_offsite.restore(
+        rehearsed.root,
+        {"postgres": "local-postgres", "backend": "local-backend"},
+        {
+            "counts": COUNTS | {"django_session": sessions, "usersessions_usersession": sessions},
+            "runtime": {"PYRACAST_SECRET_KEY": "test"},
+        },
+    )
+    assert f"4 tables, {43 + 2 * sessions} rows" in capsys.readouterr().out
+
+
 def test_offsite_restore_rejects_wrong_counts_and_removes_the_isolated_database(
     rehearsed: Rehearsed,
 ) -> None:
     rehearsed.release.rename(rehearsed.root / "source")
     (rehearsed.root / "database.dump").write_bytes(b"PGDMP")
-    with pytest.raises(RuntimeError, match="row counts differ"):
+    rehearsed.docker.counts += "django_session 1\n"
+    with pytest.raises(RuntimeError, match="django_session: expected 0, found 1"):
         rehearse_offsite.restore(
             rehearsed.root,
             {"postgres": "local-postgres"},
             {
-                "counts": COUNTS,
+                "counts": COUNTS | {"django_session": 0},
                 "runtime": {"PYRACAST_SECRET_KEY": "test", "EPIAS_USERNAME": "outside"},
             },
         )
