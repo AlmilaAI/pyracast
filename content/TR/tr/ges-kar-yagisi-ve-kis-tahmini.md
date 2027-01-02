@@ -6,7 +6,7 @@ description: "Kış sabahı düşük GES üretiminde kar, sis, sayaç sessizliğ
 market: TR
 language: tr
 published: "2026-12-29"
-updated: "2027-01-01"
+updated: "2027-01-02"
 checked: "2027-01-01"
 sources:
   - epiasDayAheadProcess
@@ -86,11 +86,11 @@ Tüm kapı saatleri [KGÜP rehberinde](/tr/rehber/kgup/) ayrıntılıdır. Ekipm
 
 Kar örtüsü sabah saatlerinde üretimi neredeyse sıfırlayabilir. Sıcaklık yükselir, güneş açar veya rüzgâr çıkarsa paneller birkaç saatte temizlenir. Dünkü kar görüntüsüne bakıp yarının tamamını yarıya indirmek, erime gününde ters yönde büyük sapma doğurur.
 
-Aşağıda gerçek bir tesis kaydı olmayan, tamamen sentetik bir 10 MW (AC) santral örneği var.
+Aşağıda sentetik bir 10 MW (AC) santral örneği var.
 
-{% image src="kis-erime-gunu-sentetik-ornek.svg" alt="Sentetik 10 MW AC güneş santralinde kar sabahı sonrası kör {example:blindCutShare} kesinti ve erime günü karşılaştırması. Hava tahmini toplam 40,0 MWh, kör {example:blindCutShare} kesilmiş plan 20,0 MWh, saat 10:00'dan sonra panellerin açıldığı gerçekleşen üretim 34,0 MWh. 08:00-10:00 açığı 5,0 MWh'ten 2,0 MWh'e inerken 10:00-16:00 arasında gerçekleşen üretim planı 16,0 MWh aşar; toplam saatlik mutlak sapma 6,0 MWh'ten 18,0 MWh'e çıkar." caption="Sentetik örnek (gerçek tesis verisi değildir). Sabah açığını küçültmek için yapılan kör kesinti, erime sonrası gerçekleşen üretimin planı aşmasına yol açabilir." /%}
+{% image src="kis-erime-gunu-sentetik-ornek.svg" alt="Sentetik 10 MW AC güneş santralinde kar sabahı sonrası kör {example:blindCutShare} kesinti ve erime günü karşılaştırması. Hava tahmini toplam 40,0 MWh, kör {example:blindCutShare} kesilmiş plan 20,0 MWh, saat 10:00'dan sonra panellerin açıldığı gerçekleşen üretim 34,0 MWh. 08:00-10:00 açığı 5,0 MWh'ten 2,0 MWh'e inerken 10:00-16:00 arasında gerçekleşen üretim planı 16,0 MWh aşar; toplam saatlik mutlak sapma 6,0 MWh'ten 18,0 MWh'e çıkar." caption="Sabah açığını küçültmek için yapılan kör kesinti, erime sonrası gerçekleşen üretimin planı aşmasına yol açabilir." /%}
 
-Bu sentetik günde hava tahmini 08:00–16:00 arasında toplam **40,0 MWh** bekliyor. Dünkü kar nedeniyle planı ve teklifi körlemesine {example:blindCutShare} düşürdüğünüzde toplam **20,0 MWh** yazarsınız.
+Bu örnekte hava tahmini 08:00–16:00 arasında toplam **40,0 MWh** bekliyor. Dünkü kar nedeniyle planı ve teklifi körlemesine {example:blindCutShare} düşürdüğünüzde toplam **20,0 MWh** yazarsınız.
 
 Ertesi sabah 08:00–10:00 arasında kar panelleri tutar; üretim toplam 1,0 MWh'te kalır. Saat 10:00'dan sonra erime hızlanır ve santral gün sonunda **34,0 MWh** üretir.
 
