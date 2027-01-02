@@ -85,6 +85,7 @@ const SITE_STATUSES: readonly SiteStatus[] = [
 type Station = components["schemas"]["StationOutput"];
 
 function AddFromStation({
+    index,
     tenant,
     account,
     revision,
@@ -92,6 +93,7 @@ function AddFromStation({
     tenant: number;
     account: number;
     revision: number;
+    index: number;
 }) {
     const t = useTranslations("Connections");
     const navigate = useNavigate();
@@ -115,7 +117,7 @@ function AddFromStation({
                     const row = data.accounts.find(
                         (a) => a.id === account && a.revision === revision,
                     );
-                    const station = row?.stations.find((s) => s.location);
+                    const station = row?.stations[index - 1];
                     setState(
                         station
                             ? { kind: "ready", station }
@@ -129,7 +131,7 @@ function AddFromStation({
         return () => {
             current = false;
         };
-    }, [account, tenant, revision]);
+    }, [account, tenant, revision, index]);
     return (
         <>
             <AppLink href={back}>← {t("links")}</AppLink>
@@ -161,10 +163,12 @@ export function Portfolio() {
     const { write } = useWorkspaceCapabilities();
     const account = routeId(search.get("connection") ?? undefined);
     const revision = routeId(search.get("revision") ?? undefined);
-    if (tenant.plant_links && write && account && revision)
+    const index = routeId(search.get("station") ?? undefined);
+    if (tenant.plant_links && write && account && revision && index)
         return (
             <AddFromStation
-                key={`${tenant.id}-${account}-${revision}`}
+                key={`${tenant.id}-${account}-${revision}-${index}`}
+                index={index}
                 tenant={tenant.id}
                 account={account}
                 revision={revision}

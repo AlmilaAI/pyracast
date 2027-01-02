@@ -10,7 +10,7 @@ import type { Account } from "./setup";
 type State =
     | { kind: "idle" | "opening" | "failed" }
     | {
-          kind: "open" | "sending" | "queued" | "refused";
+          kind: "open" | "sending" | "refused";
           url: string;
           expires: string;
       };
@@ -29,7 +29,11 @@ export function Share({
     const t = useTranslations("Connections");
     const locale = useLocale();
     const [state, setState] = useState<State>({ kind: "idle" });
-    const waiting = account.installer_until;
+    const replacing =
+        !!site && !!account.installer_until && site !== account.installer_site;
+    const waiting = replacing ? undefined : account.installer_until;
+    const name = account.plants.find((p) => p.site === site)?.name;
+    const delivery = account.installer_delivery;
     const [confirm, setConfirm] = useState(false);
     const busy = state.kind === "opening" || state.kind === "sending";
     async function submit(withdraw: boolean, email?: string) {
@@ -58,7 +62,7 @@ export function Share({
             );
             if (result.url && result.expires)
                 setState({
-                    kind: email ? "queued" : "open",
+                    kind: "open",
                     url: result.url,
                     expires: result.expires,
                 });
@@ -90,6 +94,7 @@ export function Share({
     const expires = waiting;
     return (
         <section className="panel">
+            {name && <strong>{name}</strong>}
             {waiting && <h2>{t("invited")}</h2>}
             {expires ? (
                 <p>
@@ -101,7 +106,7 @@ export function Share({
                     })}
                 </p>
             ) : (
-                <p>{t("private")}</p>
+                <p>{t(replacing ? "replacing" : "private")}</p>
             )}
             {state.kind === "failed" && <Notice error>{t("error")}</Notice>}
             {"url" in state && state.expires === waiting ? (
@@ -128,9 +133,7 @@ export function Share({
                         <button className="button" disabled={busy || !waiting}>
                             {t("send")}
                         </button>
-                        {state.kind === "queued" && (
-                            <Notice>{t("sent")}</Notice>
-                        )}
+
                         {state.kind === "refused" && (
                             <Notice error>{t("later")}</Notice>
                         )}
@@ -144,6 +147,19 @@ export function Share({
                 >
                     {t(waiting ? "resend" : "installer")}
                 </button>
+            )}
+            {waiting && delivery && (
+                <Notice>
+                    {t(
+                        delivery === "sent"
+                            ? "delivered"
+                            : delivery === "uncertain"
+                              ? "uncertain"
+                              : ["failed", "skipped"].includes(delivery)
+                                ? "mailFailed"
+                                : "sent",
+                    )}
+                </Notice>
             )}
             {waiting && (
                 <div className="link-actions">

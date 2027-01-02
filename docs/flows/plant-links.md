@@ -12,7 +12,7 @@ Default off (404). Set `PYRACAST_PLANT_LINKS=1` in runtime and web Compose inter
 
 Check [eligibility](../PLANTS.md#maker-accounts). Exclude public bodies. Require security clearance for black-start, TEİAŞ IP telecontrol or ≥100 MWe. Self-service blocks that capacity using inverter or export power, otherwise DC.
 
-Settings offers guided FusionSolar setup or a private installer link. Only the collector logs in. Settings polls for results. Only administrator confirmation grants collection. Add plant re-lists stations for the selected location, prefills standard registration and preserves quota checks. Match after approval.
+Settings polls for FusionSolar setup results. Only the collector logs in. Add plant prefills standard registration from the encrypted day list, preserving matches and quota checks. Only administrator confirmation after approval grants collection.
 
 Operators run `uv run --locked pyracast link_source fusionsolar HOST USER --grant CODE PLANT_ID ADMIN_ID`, supplying one code on stdin. Repeat `--grant` per station. Revoke by ID with `pyracast.links.accounts.revoke`.
 
@@ -20,9 +20,9 @@ Inventory on connection and daily at 02:30 local. Budget endpoints separately, o
 
 ## Must hold
 
-- `/installer/` clears the fragment. Cookie-free, uncached previews cannot submit. Lock submissions by account and revision. Recheck issuing administrator, ownership, withdrawal and 14-day expiry. Inspection acknowledgment never resolves silence.
-- Store only the link digest and issuance metadata. The [mailer](email-transport.md) reconstructs the same link after revalidation. Account connection intents with a subject identify installer links by subject and workspaces by provider. Keep `/fusionsolar/` closed until every Turkish label in `web/src/features/workspace/connections/fusionsolar.ts` is verified.
-- Only owners see setup credentials or retry login. Hide accepted codes. Replace on success. Encrypt station names, codes, capacities and selected coordinates until selection or 24 hours. Enforce expiry even disabled.
+- `/installer/` keeps the token in the fragment for reloads. Cookie-free, uncached previews cannot submit. Lock submissions by account and revision. Recheck issuing administrator, ownership, withdrawal and 14-day expiry. Inspection acknowledges one silence without resolving it.
+- Store only the link digest and issuance metadata. The [mailer](email-transport.md) reconstructs the same link after revalidation. Installer mail shares invitation budgets. The dispatcher emails the requesting administrator once when plants await selection. No reminders. Keep `/fusionsolar/` closed until every Turkish label in `web/src/features/workspace/connections/fusionsolar.ts` is verified.
+- Only owners see setup credentials or retry login. Rotate pending codes on withdrawal, replacement or expiry. Keep accepted credentials hidden until disconnection. Encrypt all listed stations’ names, codes, capacities and coordinates until selection or 24 hours, even when disabled.
 - Fence sends and writes by approved active grants. Split before storage. Retain consent and revocation user IDs. Revocation preserves history, clearing credentials on last grant. Purging it deletes login. Rotate discovery and compressed slices with application keys. Keep slices outside dumps 35 days.
 - Preserve collection through selection, cancellation and listing failure. Show retry times. Keep missing stations until removed or relisted.
 - Limit logins to four per ten minutes. Retry interruptions once after 30 minutes, then resume from Settings or `pyracast link_source --retry ACCOUNT_ID`. Alert operators on blocks, day-long silence or quota delays.

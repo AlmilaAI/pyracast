@@ -27,8 +27,10 @@ const guide = {
         scopeHelp:
             "İlişkili kullanıcı olarak yönetici hesabınızı seçin. Bitiş tarihini olabildiğince ileri alın. İzinlerden yalnızca Basic’i (temel okuma), cihaz türlerinin hepsini seçin.",
         finish: "Santralleri seçip kaydedin",
-        finishHelp:
-            "Santral listesinde yalnızca bu çalışma alanına ait santralleri seçin. » ile sağa taşıyıp Tamam’a basın.",
+        finishHelp: (firm?: string) =>
+            firm
+                ? `Yalnızca ${firm} için gereken santralleri seçin. » ile sağa taşıyıp Tamam’a basın.`
+                : "Santralleri » ile sağa taşıyıp Tamam’a basın.",
         associated: "Associated user",
         portalDeadline: "Deadline",
         basic: "Basic APIs",
@@ -52,8 +54,10 @@ const guide = {
         scopeHelp:
             "Select your administrator account as Associated user. Choose the latest available deadline. Enable only Basic APIs and all device types.",
         finish: "Choose and save the plants",
-        finishHelp:
-            "Select only plants belonging to this workspace in Plant list. Move them right with » and press OK.",
+        finishHelp: (firm?: string) =>
+            firm
+                ? `Select only the plants for ${firm}. Move them right with » and press OK.`
+                : "Move the selected plants right with » and press OK.",
         associated: "Associated user",
         portalDeadline: "Deadline",
         basic: "Basic APIs",

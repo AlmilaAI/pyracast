@@ -1,8 +1,9 @@
 "use client";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { useLocale, useTranslations } from "next-intl";
 import { formatDay, plantDay } from "@/lib/format/time";
 import type { components } from "@/lib/schema";
+import { useLinkToken } from "@/lib/link-token";
 import { Brand } from "@/ui/brand";
 import { Notice } from "@/ui/ui";
 import { Guide, Repair } from "./connections/guide";
@@ -70,6 +71,8 @@ function Steps({
             });
     }
     switch (page.phase) {
+        case "inspected":
+            return <Notice>{t("inspectionSaved")}</Notice>;
         case "done":
             return <Notice>{t("success")}</Notice>;
         case "silent":
@@ -98,21 +101,25 @@ function Steps({
             );
         case "repair":
             return (
-                <Repair
-                    account={{
-                        ...page,
-                        owned: true,
-                        failure: page.failure ?? "",
-                        phase: page.host ? "checking" : "active",
-                        next_attempt: null,
-                    }}
-                    hosts={page.hosts ?? []}
-                    act={act}
-                />
+                <>
+                    {page.site && <h2>{page.site}</h2>}
+                    <Repair
+                        account={{
+                            ...page,
+                            owned: true,
+                            failure: page.failure ?? "",
+                            phase: page.host ? "checking" : "active",
+                            next_attempt: null,
+                        }}
+                        hosts={page.hosts ?? []}
+                        act={act}
+                    />
+                </>
             );
         case "guide":
             return (
                 <Guide
+                    firm={page.firm}
                     account={{ ...page, ...draft }}
                     act={act}
                     hosts={page.hosts ?? []}
@@ -122,25 +129,21 @@ function Steps({
 }
 
 export function Installer() {
+    const token = useLinkToken();
+    return <Invitation key={token} token={token} />;
+}
+
+function Invitation({ token }: { token: string }) {
     const t = useTranslations("Connections");
     const locale = useLocale();
-    const token = useRef<string | null>(null);
     const [state, setState] = useState<State>({ kind: "loading" });
     const [request, setRequest] = useState<Submit>({});
     useEffect(() => {
-        if (token.current === null) {
-            token.current = window.location.hash.slice(1);
-            window.history.replaceState(
-                window.history.state,
-                "",
-                window.location.pathname,
-            );
-        }
         const controller = new AbortController();
         let timer: number | undefined;
         async function read(body: Submit) {
             try {
-                if (!token.current) {
+                if (!token) {
                     setState({ kind: "closed" });
                     return;
                 }
@@ -150,7 +153,7 @@ export function Installer() {
                     cache: "no-store",
                     referrerPolicy: "no-referrer",
                     headers: { "Content-Type": "application/json" },
-                    body: JSON.stringify({ token: token.current, ...body }),
+                    body: JSON.stringify({ token, ...body }),
                     signal: controller.signal,
                 });
                 if (result.status === 404) {
@@ -161,7 +164,7 @@ export function Installer() {
                 const page: Preview = await result.json();
                 if (controller.signal.aborted) return;
                 setState({ kind: "ready", page });
-                if (page.phase !== "done")
+                if (page.phase !== "done" && page.phase !== "inspected")
                     timer = window.setTimeout(
                         () => void read({}),
                         page.phase === "checking" && !page.failure
@@ -169,7 +172,13 @@ export function Installer() {
                             : 15000,
                     );
             } catch {
-                if (!controller.signal.aborted) setState({ kind: "failed" });
+                if (controller.signal.aborted) return;
+                setState((old) =>
+                    "page" in old
+                        ? { kind: "ready", page: old.page }
+                        : { kind: "failed" },
+                );
+                timer = window.setTimeout(() => void read({}), 15000);
             }
         }
         void read(request);
@@ -177,7 +186,7 @@ export function Installer() {
             controller.abort();
             window.clearTimeout(timer);
         };
-    }, [request]);
+    }, [request, token]);
     if (!("page" in state))
         return (
             <Frame>
@@ -208,14 +217,20 @@ export function Installer() {
                     }}
                 />
             </fieldset>
-            <p className="fine">
-                {t("valid", {
-                    date: formatDay(
-                        locale,
-                        plantDay("Europe/Istanbul", 0, new Date(page.expires)),
-                    ),
-                })}
-            </p>
+            {page.phase !== "done" && page.phase !== "inspected" && (
+                <p className="fine">
+                    {t("valid", {
+                        date: formatDay(
+                            locale,
+                            plantDay(
+                                "Europe/Istanbul",
+                                0,
+                                new Date(page.expires),
+                            ),
+                        ),
+                    })}
+                </p>
+            )}
         </Frame>
     );
 }

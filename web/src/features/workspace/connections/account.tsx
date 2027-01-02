@@ -1,5 +1,6 @@
 import { useLocale, useTranslations } from "next-intl";
 import { useSearchParams } from "next/navigation";
+import { useWorkspace } from "../workspace-shell";
 import { Share } from "./share";
 import { useState } from "react";
 import { formatDay, plantDay } from "@/lib/format/time";
@@ -244,11 +245,18 @@ export function Details({
     reload,
 }: Task & { tenant: number; data: Dashboard; reload: () => void }) {
     const t = useTranslations("Connections");
+    const { tenantLabel } = useWorkspace();
     const props = { account, act };
     const repair = account.failure;
     const target = routeId(useSearchParams().get("installer") ?? undefined);
-    const silent = account.plants.find(
-        (p) => p.link.state === "silent" && (!target || target === p.site),
+    const site = target ?? account.installer_site;
+    const affected = account.plants.find((p) =>
+        site
+            ? p.site === site &&
+              (p.link.state === "silent" || p.link.state === "denied")
+            : repair === "owner_disabled"
+              ? p.link.state === "denied"
+              : !repair && p.link.state === "silent",
     );
     const waiting = account.installer_until;
     const inspected =
@@ -260,7 +268,8 @@ export function Details({
             account.phase === "guide" ||
             canRetry(account) ||
             remedy(account) === "wrongHost" ||
-            silent);
+            (account.phase === "choose" && !account.stations.length) ||
+            affected);
     const rechecking =
         !repair && account.plants.some((p) => p.link.state === "denied");
     return (
@@ -276,16 +285,18 @@ export function Details({
                     tenant={tenant}
                     account={account}
                     refresh={reload}
-                    site={repair ? undefined : silent?.site}
+                    key={affected?.site}
+                    site={affected?.site}
                 />
             )}
-            {!waiting && repair && (
+            {!waiting && repair && repair !== "no_plants" && (
                 <Repair key={account.revision} {...props} hosts={data.hosts} />
             )}
             {!waiting && account.phase === "guide" && (
                 <>
                     <h2>{t("myself")}</h2>
                     <Guide
+                        firm={tenantLabel}
                         key={account.revision}
                         {...props}
                         hosts={data.hosts}

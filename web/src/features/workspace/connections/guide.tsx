@@ -112,10 +112,12 @@ function Menus() {
 }
 
 export function Guide({
+    firm,
     account,
     act,
     hosts,
 }: {
+    firm?: string;
     account: Login & { step: number; deadline?: string | null };
     act?: (action: Action) => void;
     hosts: string[];
@@ -168,7 +170,7 @@ export function Guide({
         },
         {
             title: guide.finish,
-            help: guide.finishHelp,
+            help: guide.finishHelp(firm),
             fields: null,
             aside: (
                 <>
@@ -244,6 +246,7 @@ export function Guide({
 
 const advice: Record<
     string,
+    | "none"
     | "blocked"
     | "expired"
     | "permission"
@@ -255,6 +258,7 @@ const advice: Record<
     | undefined
     | "listingFailed"
 > = {
+    no_plants: "none",
     listing_failed: "listingFailed",
     login_uncertain: "busy",
     login_refused: "refused",

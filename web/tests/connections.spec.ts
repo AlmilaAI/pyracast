@@ -861,12 +861,12 @@ test("the installer previews a single setup without a session or implicit submis
                     : { firm, expires, revision: 4, phase: "done" },
         });
     });
-    const response = await page.goto("/installer/#" + token);
+    const response = await page.goto("/installer/#token=" + token);
     expect(response?.headers()["referrer-policy"]).toBe("no-referrer");
     expect(response?.headers()["cache-control"]).toContain("no-store");
     expect(response?.headers()["x-robots-tag"]).toContain("noindex");
     await expect(page.locator(".link-menus button")).toHaveCount(2);
-    expect(new URL(page.url()).hash).toBe("");
+    expect(new URL(page.url()).hash).toBe("#token=" + token);
     await page.locator(".link-menus button").last().click();
     const next = page.getByRole("button", { name: /Next step|Sonraki adım/ });
     await next.click();
@@ -883,7 +883,7 @@ test("the installer previews a single setup without a session or implicit submis
         })
         .click();
     await expect(
-        page.getByText(/Check complete|Kontrol tamamlandı/),
+        page.getByText(/Connection established|Bağlantı kuruldu/),
     ).toBeVisible();
     expect(inputs).toEqual([
         { token },
@@ -891,4 +891,100 @@ test("the installer previews a single setup without a session or implicit submis
     ]);
     await expect(page.locator("code")).toHaveCount(0);
     expect((await page.goto("/fusionsolar/"))?.status()).toBe(404);
+});
+
+test("an installer can reload, change links and keep the address across a failed poll", async ({
+    page,
+}) => {
+    const one = "a".repeat(64);
+    const two = "b".repeat(64);
+    let fail = false;
+    await page.route("**/api/installer/", async (route) => {
+        if (fail) return route.abort();
+        const body = route.request().postDataJSON() as { token: string };
+        await route.fulfill({
+            json: {
+                firm: body.token === one ? "North" : "West",
+                expires: "2026-11-24T12:00:00Z",
+                revision: 1,
+                phase: "guide",
+                username: "demo",
+                code: "sample",
+                host: account.host,
+                hosts: [account.host, "other.example"],
+            },
+        });
+    });
+    await page.goto("/installer/#token=" + one);
+    await expect(page.getByRole("heading", { name: /North/ })).toBeVisible();
+    await page.reload();
+    await expect(page.getByRole("heading", { name: /North/ })).toBeVisible();
+    await page.goto("/installer/#token=" + two);
+    await expect(page.getByRole("heading", { name: /West/ })).toBeVisible();
+    await page.getByRole("combobox").selectOption("other.example");
+    await page.getByRole("button", { name: /Next step|Sonraki adım/ }).click();
+    fail = true;
+    const failed = page.waitForEvent("requestfailed", (r) =>
+        r.url().endsWith("/api/installer/"),
+    );
+    await page.clock.fastForward(16000);
+    await failed;
+    await page
+        .getByRole("button", { name: /Previous step|Önceki adım/ })
+        .click();
+    await expect(page.getByRole("combobox")).toHaveValue("other.example");
+});
+
+test("adding a station preserves other manual matches and requests no new list", async ({
+    page,
+}) => {
+    const stations = ["A", "B"].map((code) => ({
+        ...station,
+        code,
+        name: code,
+        proposal: null,
+        location: { latitude: 40, longitude: 29 },
+    }));
+    await setup(page, [{ ...draft, phase: "choose", stations }]);
+    const writes: string[] = [];
+    page.on("request", (r) => {
+        if (r.method() === "POST" && r.url().includes("/links/"))
+            writes.push(r.url());
+    });
+    await page.goto(detail);
+    const first = page.getByRole("combobox", { name: /FusionSolar A/ });
+    await first.selectOption("1");
+    await page
+        .getByRole("combobox", { name: /FusionSolar B/ })
+        .selectOption("-1");
+    await expect(page.locator('.onboarding input[name="name"]')).toHaveValue(
+        "B",
+    );
+    await page.locator('a[href*="settings/?account="]').first().click();
+    await expect(first).toHaveValue("1");
+    expect(writes).toEqual([]);
+});
+
+test("a notice for a different plant offers to replace the current request", async ({
+    page,
+}) => {
+    const silent = { ...plant, link: { ...plant.link, state: "silent" } };
+    await setup(page, [
+        {
+            ...account,
+            installer_until: "2026-11-24T12:00:00Z",
+            installer_site: 11,
+            failure: "owner_disabled",
+            plants: [
+                { ...plant, link: { ...plant.link, state: "denied" } },
+                { ...silent, site: 12, name: "NE=2", code: "NE=2" },
+            ],
+        },
+    ]);
+    await page.goto(detail + "&installer=12");
+    await expect(
+        page.getByText("Önceki bağlantı iptal edilecek."),
+    ).toBeVisible();
+    await expect(button(page, "Kurulumcuya gönder")).toBeVisible();
+    await expect(button(page, "Yeniden gönder")).toHaveCount(0);
 });

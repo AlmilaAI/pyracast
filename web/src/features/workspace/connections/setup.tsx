@@ -1,6 +1,7 @@
 import { useTranslations } from "next-intl";
 import { routes } from "@/lib/routes";
-import { Replace } from "../redirect";
+import { useNavigate } from "@/lib/leave-guard";
+import { useStationMatches } from "../workspace-shell";
 import { useState } from "react";
 import { useFormat } from "@/lib/format/use-format";
 
@@ -99,18 +100,16 @@ export function Choose({
         plants.filter((p) => !p.restricted).map((p) => p.id),
     );
     const matches = initialMatches(account, eligible);
-    const [edits, setEdits] = useState(new Map<string, number>());
-    const [expanded, setExpanded] = useState(false);
-    const [adding, setAdding] = useState<string>();
-    if (adding && account.phase === "checking" && !account.failure)
-        return <p role="status">{t("locating")}</p>;
+    const { matches: previous, saveMatches } = useStationMatches();
+    const edits =
+        previous?.tenant === tenant &&
+        previous.account === account.id &&
+        previous.revision === account.revision
+            ? previous.choices
+            : new Map<string, number>();
+    const [expanded, setExpanded] = useState(edits.size > 0);
+    const navigate = useNavigate();
     if (account.phase !== "choose") return null;
-    if (adding && account.stations.some((s) => s.code === adding && s.location))
-        return (
-            <Replace
-                href={`${routes.portfolio(tenant)}?connection=${account.id}&revision=${account.revision}`}
-            />
-        );
     const choice = (s: Station) => {
         const id = edits.get(s.code) ?? matches.get(s.code) ?? 0;
         return eligible.has(id) ? id : 0;
@@ -127,11 +126,19 @@ export function Choose({
             sites={sites}
             plants={plants}
             choice={choice}
-            onAdd={(s) => {
-                setAdding(s.code);
-                if (!s.location) act({ action: "locate", station: s.code });
-            }}
-            onChange={(code, id) => setEdits(new Map(edits).set(code, id))}
+            onAdd={(s) =>
+                navigate(
+                    `${routes.portfolio(tenant)}?connection=${account.id}&revision=${account.revision}&station=${account.stations.indexOf(s) + 1}`,
+                )
+            }
+            onChange={(code, id) =>
+                saveMatches({
+                    tenant,
+                    account: account.id,
+                    revision: account.revision,
+                    choices: new Map(edits).set(code, id),
+                })
+            }
         />
     );
     return (
@@ -143,7 +150,9 @@ export function Choose({
                         {p.name} · {t("missing")}
                     </Notice>
                 ))}
-            {!account.stations.length && <p>{t("none")}</p>}
+            {!account.stations.length && (
+                <p>{t(account.list_expired ? "listExpired" : "none")}</p>
+            )}
             {manual.length > 0 && (
                 <>
                     <h2>{t("manualMatch", { count: manual.length })}</h2>
@@ -155,6 +164,7 @@ export function Choose({
             )}
             {matched.length > 0 && (
                 <details
+                    open={expanded}
                     className="link-matches"
                     onToggle={(e) => setExpanded(e.currentTarget.open)}
                 >
