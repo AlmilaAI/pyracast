@@ -22,7 +22,7 @@ Inventory runs on connection and daily at 02:30 local. Budget each endpoint sepa
 
 ## Must hold
 
-- Hide each code after acceptance. Replace only after successful login. Encrypt station names, codes and capacities until selection or 24 hours, whichever comes first.
+- Hide each code after acceptance. Replace only after successful login. Encrypt station names, codes and capacities until selection or 24 hours. Retention enforces expiry even when disabled.
 - Fence sends and writes by active grants on approved locations. Split replies before storage. Revocation preserves history and clears credentials on the last grant. Purging the last grant deletes its login. Rotate encrypted compressed slices and discovery with application keys. Keep slices outside dumps for 35 days.
 - Selection, failure and cancellation preserve collection. Show retry times for refused lists. Mark missing stations until explicitly removed or listed again. Retain numeric user IDs for consent and removal.
 - After an interrupted login wait 30 minutes and retry once. After two interruptions resume from Settings or `pyracast link_source --retry ACCOUNT_ID` with the stored code. Allow at most four logins per ten minutes.

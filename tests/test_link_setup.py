@@ -972,3 +972,46 @@ def test_cancelling_a_draft_during_sign_in_leaves_no_login(firm: System) -> None
 
     collect(row["id"], transport=httpx.MockTransport(cancel))
     assert not SourceAccount.objects.exists()
+
+
+def test_a_cut_after_the_last_grant_leaves_only_its_login_for_the_next_purge(
+    firm: System, linked: tuple[Client, Simulator, int], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from pyracast import trash
+
+    client, _, pk = linked
+    other = make_system(approved=True, label="other")
+    draft = start(admin(other.member), other)
+    assert send(client, firm, "remove", details(client, firm, pk)).status_code == 200
+    trash.trash_region(Member(firm.member), firm.tenant.pk, firm.region.pk)
+    due = NOW + trash.RETENTION
+    with monkeypatch.context() as cut:
+        cut.setattr(trash, "PURGE_STATEMENT_BUDGET", 1)
+        assert trash.purge_expired(due)["plants"] == 0
+    assert not SourceGrant.objects.exists()
+    assert SourceAccount.objects.filter(pk=pk).exists()
+    assert trash.purge_expired(due)["plants"] == 1
+    assert SourceAccount.objects.get().pk == draft["id"]
+
+
+def test_turning_links_off_does_not_extend_a_choice(firm: System) -> None:
+    from pyracast.retention import RETENTION
+    from tests.support.budgets import query_budget
+
+    sweep = next(entry for entry in RETENTION if entry.rows == "station_lists")
+    with override_settings(PYRACAST_PLANT_LINKS=True):
+        client = admin(firm.member)
+        row = start(client, firm)
+        send(client, firm, "check", row)
+        collect(row["id"], transport=httpx.MockTransport(Simulator(setup=True)))
+        with query_budget(0):
+            assert sweep.run(NOW) == 0
+    expires = NOW + timedelta(days=1)
+    assert sweep.run(NOW) == 0
+    with query_budget(0):
+        assert sweep.run(expires - timedelta(seconds=1)) == 0
+    assert SourceAccount.objects.get().discovery
+    assert sweep.run(expires) == 1
+    assert not SourceAccount.objects.get().discovery
+    with query_budget(0):
+        assert sweep.run(expires + timedelta(minutes=1)) == 0
