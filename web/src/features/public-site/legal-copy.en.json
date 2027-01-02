@@ -108,7 +108,7 @@
     "privacy": {
         "title": "Privacy notice",
         "intro": "What personal data we hold, why and for how long, which providers receive them and how to exercise your rights. This page is our notice under Turkish Law 6698 (KVKK) Art. 10.",
-        "updated": "2026-12-30",
+        "updated": "2027-01-02",
         "summaryTitle": "In short",
         "summary": [
             "We act as data controller for account security, plant comparison requests, offers, billing and support, and as data processor for members, files and recipient lists in your workspace.",
@@ -176,12 +176,6 @@
                             "Cache 24 hours, system logs 30 days, security logs 1 year."
                         ],
                         [
-                            "Home page sky and sun path",
-                            "Country, region, approximate city, coordinates and time zone derived by Cloudflare from the IP address",
-                            "Legitimate interest in showing the sky and sun path for your area on the home page (KVKK Art. 5(2)(f) · GDPR Art. 6(1)(f)). You can change the city on the page.",
-                            "Not stored by Pyracast; used only while the page is open. We do not use it for profiling or tracking."
-                        ],
-                        [
                             "Offers and billing",
                             "Authorized contact name, work email, offer PDF, acceptance and invoice record",
                             "Legitimate interest and statutory retention (KVKK Art. 5(2)(ç), (e), (f), TTK Art. 82, Law 6563 Art. 11(3) · GDPR Art. 6(1)(f))",
@@ -246,7 +240,7 @@
                         ],
                         [
                             "Cloudflare",
-                            "Traffic routing, security, approximate location for the home page and default language",
+                            "Traffic routing, security and default language",
                             "Web traffic, IP address, request headers; IP-derived country, region, approximate city, coordinates and time zone",
                             "United States and other countries"
                         ],
