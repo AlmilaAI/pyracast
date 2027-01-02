@@ -27,11 +27,13 @@ recovery lives in [DEPLOYMENT.md](../DEPLOYMENT.md#operations-and-recovery).
    held by `/var/lib/pyracast/release-blocked` (trigger/retry dependent), `4` overtaken by a
    newer/serving commit. Light releases (unchanged healthy support images, no migration/unit/
    runtime-password change) swap `api`/`web` while the gateway briefly holds traffic; full
-   releases open maintenance and dump the database.
+   upgrades keep the read-only web container serving [public pages](edge-gateway-and-tls.md)
+   through the dump and migration. Stop every writer first. Publish market files before
+   replacing web and reopen once both HTTP services are healthy.
 4. Normal upgrades run preflight before maintenance. A failure before `migrate` (or before a
    light release becomes `current`) restarts the previous release only when no prior blocked
    marker or recovery record prevents it; a failure after `migrate` and before promotion
-   leaves the site stopped for an operator
+   stops all writers and keeps public pages open while the maintenance route is active
    ([DEPLOYMENT.md](../DEPLOYMENT.md#a-release-that-fails-during-maintenance)); a failure
    after `current` is promoted leaves the new release serving under the marker while
    `deploy/release_recovery.py` finishes promotion (operator-opened maintenance is never
@@ -51,7 +53,7 @@ recovery lives in [DEPLOYMENT.md](../DEPLOYMENT.md#operations-and-recovery).
   bounds lock waits, rejects unknown ledger migrations even in `--plan`, and forbids
   `COMMIT`/`ROLLBACK` in atomic `RunSQL`. Non-atomic migrations must be idempotent (pinned by
   test). Extensions live in idempotent `deploy/bootstrap.sql`; model regeneration rules live
-  in [ARCHITECTURE.md](../ARCHITECTURE.md#database).
+  in [DATABASE.md](../DATABASE.md).
 - **Public probe & recovery:** with `PYRACAST_PUBLIC_ORIGIN` set, a failed probe fails
   `deploy` without a marker. The recovery timer restarts `current` only when no DB change or
   broker-image switch occurred.

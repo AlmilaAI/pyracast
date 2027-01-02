@@ -63,7 +63,11 @@ from pyracast.method_forecasts.models import MethodSlotJob
 from pyracast.method_forecasts.retrospective import start_retrospective
 from pyracast.method_forecasts.retrospective_throttle import live_work_open
 from pyracast.orchestration.background import dispatch_background
-from pyracast.orchestration.dispatcher import _publish_between_cycles, _publish_market_turn
+from pyracast.orchestration.dispatcher import (
+    MarketTurns,
+    _publish_between_cycles,
+    _publish_market_turn,
+)
 from pyracast.orchestration.kinds import _worker_turn_waiting
 from pyracast.plants.models import ForecastUpdateLane, ForecastUpdateState, Plant
 from pyracast.regions.customer_order import CustomerRank
@@ -937,7 +941,7 @@ def test_mail_and_outage_at_01_00_are_not_delayed_by_a_running_meter_batch(
             METER,
         )
     }
-    _publish_between_cycles(actors, MagicMock())
+    _publish_between_cycles(actors, MagicMock(), MarketTurns(actors, failed=False))
     actors["send_outbound_mail"].send.assert_called_once_with(mail.pk)
 
 

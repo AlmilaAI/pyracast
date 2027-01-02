@@ -1,3 +1,4 @@
+from datetime import timedelta
 from io import StringIO
 from typing import Any, ClassVar, NoReturn
 
@@ -11,8 +12,12 @@ from django.db.migrations.loader import MigrationLoader
 from django.db.migrations.operations.base import Operation
 from django.db.migrations.recorder import MigrationRecorder
 from django.test import override_settings
+from django.utils import timezone
 
+from pyracast.accounts.mail_intents import enqueue_mail
 from pyracast.accounts.mfa import MFAAdapter
+from pyracast.accounts.models import OutboundMail, OutboundMailKind
+from pyracast.notifications.outbox import unseal_code
 from tests.support.domain import System, make_system
 
 pytestmark = pytest.mark.django_db
@@ -256,3 +261,54 @@ def test_verification_failure_rolls_back_the_reencryption(
     assert error.value.returncode == 2
     assert f"mfa_authenticator {totp.pk}" in str(error.value)
     assert rows() == before
+
+
+def test_waiting_code_survives_retirement_of_the_fallback() -> None:
+    now = timezone.now()
+    with override_settings(SECRET_KEY=OLD_KEY):
+        enqueue_mail(
+            OutboundMailKind.PASSWORD_RESET_CODE,
+            "test@example.invalid",
+            language="en",
+            expires_at=now + timedelta(minutes=10),
+            now=now,
+            code="246801",
+        )
+    with override_settings(**ROTATING):
+        status, output = check("--require-primary")
+        assert status == 2
+        assert "outbox: 0 primary, 1 fallback, 0 unreadable" in output
+        assert "246801" not in output
+        call_command("reencrypt_secrets", "--verify", stdout=StringIO())
+    with override_settings(SECRET_KEY=NEW_KEY, SECRET_KEY_FALLBACKS=[]):
+        assert check("--require-primary")[0] == 0
+        assert unseal_code(OutboundMail.objects.get().sealed_code) == "246801"
+
+
+def test_unreadable_code_blocks_rotation_and_preserves_old_ciphertexts() -> None:
+    stored(OLD_KEY)
+    before = rows()
+    now = timezone.now()
+    with override_settings(SECRET_KEY=OTHER_KEY):
+        enqueue_mail(
+            OutboundMailKind.LOGIN_CODE,
+            "test@example.invalid",
+            language="en",
+            expires_at=now + timedelta(minutes=10),
+            now=now,
+            code="246801",
+        )
+    with override_settings(**ROTATING):
+        status, output = check()
+        assert status == 1
+        assert "outbox: 0 primary, 0 fallback, 1 unreadable" in output
+        with pytest.raises(CommandError, match=OutboundMail._meta.db_table):
+            call_command("reencrypt_secrets", "--verify", stdout=StringIO())
+    assert rows() == before
+
+
+def test_missing_outbox_is_accepted_only_before_its_migration() -> None:
+    dropped(OutboundMail._meta.db_table)
+    assert check()[0] == 1
+    MigrationRecorder(connection).record_unapplied("notifications", "0001_initial")
+    assert check()[0] == 0

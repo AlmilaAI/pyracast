@@ -75,7 +75,12 @@ def test_files_are_replaced_atomically_and_only_when_their_content_differs() -> 
 
 def test_packages_are_installed_only_while_a_pinned_version_is_missing() -> None:
     install = block("if ! pinned_packages_installed; then")
-    outside = TEMPLATE.replace(install, "")
+    offsite = block(
+        "if [[ -f /var/lib/pyracast/offsite-store.json ]] &&\n"
+        "   [[ -z $(installed_version age) || -z $(installed_version python3-boto3) ]]; then"
+    )
+    assert "apt-get install --yes --no-install-recommends age python3-boto3" in offsite
+    outside = TEMPLATE.replace(install, "").replace(offsite, "")
 
     assert "apt-get" not in outside
     assert "docker-ce=5:29.9.3-1~ubuntu.24.04~noble" in TEMPLATE
