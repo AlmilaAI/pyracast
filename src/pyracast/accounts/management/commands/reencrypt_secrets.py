@@ -8,6 +8,7 @@ from django.views.decorators.debug import sensitive_variables
 from pyracast.accounts.mfa import MFAAdapter
 from pyracast.accounts.stored_secrets import (
     ENCRYPTED_AUTHENTICATORS,
+    outbox_codes,
     readability,
     stored_secrets,
 )
@@ -22,7 +23,7 @@ class SecretRotationError(Exception):
 
 class Command(BaseCommand):
     help = (
-        "Re-encrypt MFA and plant link secrets with the current primary application key in one "
+        "Re-encrypt MFA, plant link and outbox secrets with the primary key in one "
         "transaction. Exit 1: a secret is unreadable or malformed; exit 2: --verify found a "
         "secret the primary key alone cannot read. Either way nothing is committed."
     )
@@ -56,6 +57,7 @@ def reencrypt_secrets(*, verify: bool = False) -> int:
     )
     unreadable = [secret.row for secret in stored_secrets() if readability(secret) == "unreadable"]
     unreadable.extend(label for state, label in link_secrets(rotate=True) if state == "unreadable")
+    unreadable.extend(label for state, label in outbox_codes(rotate=True) if state == "unreadable")
     if unreadable:
         raise SecretRotationError("Unreadable or malformed secrets", unreadable, 1)
     adapter = MFAAdapter()
@@ -74,6 +76,7 @@ def reencrypt_secrets(*, verify: bool = False) -> int:
     if verify:
         failed = [secret.row for secret in stored_secrets() if readability(secret) != "primary"]
         failed.extend(label for state, label in link_secrets() if state != "primary")
+        failed.extend(label for state, label in outbox_codes() if state != "primary")
         if failed:
             raise SecretRotationError("Not readable with the primary key alone", failed, 2)
     return len(authenticators)
