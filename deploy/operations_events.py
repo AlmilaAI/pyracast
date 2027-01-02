@@ -52,6 +52,17 @@ EVENTS: Mapping[str, Event] = {
     "pyracast_runtime_restarted": Event(
         "WARNING", "rate", {"services": ["worker"], "states": {"worker": "unhealthy"}}
     ),
+    "pyracast_container_restarted": Event(
+        "ERROR",
+        "match",
+        {
+            "container": "background",
+            "restarts": 1,
+            "restart_count": 1,
+            "oom_killed": True,
+            "exit_code": 137,
+        },
+    ),
     "pyracast_delivery_unreadable": Event("WARNING", "rate", {"reason": "timeout"}),
     "pyracast_fault_began": Event(
         "ERROR",

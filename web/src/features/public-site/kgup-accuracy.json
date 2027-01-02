@@ -204,6 +204,1695 @@
             }
         }
     ],
+    "days": [
+        {
+            "day": "2026-04-04",
+            "plants": 48,
+            "output_wh": 8965550000,
+            "model_error_wh": 2330355000,
+            "plan_error_wh": 2003330000
+        },
+        {
+            "day": "2026-04-05",
+            "plants": 48,
+            "output_wh": 4254120000,
+            "model_error_wh": 1252832000,
+            "plan_error_wh": 1584400000
+        },
+        {
+            "day": "2026-04-06",
+            "plants": 48,
+            "output_wh": 4911800000,
+            "model_error_wh": 2658232000,
+            "plan_error_wh": 3518260000
+        },
+        {
+            "day": "2026-04-07",
+            "plants": 48,
+            "output_wh": 5632160000,
+            "model_error_wh": 1633753000,
+            "plan_error_wh": 2256600000
+        },
+        {
+            "day": "2026-04-08",
+            "plants": 48,
+            "output_wh": 6870010000,
+            "model_error_wh": 2271535000,
+            "plan_error_wh": 2605280000
+        },
+        {
+            "day": "2026-04-09",
+            "plants": 48,
+            "output_wh": 6976780000,
+            "model_error_wh": 2384201000,
+            "plan_error_wh": 2949770000
+        },
+        {
+            "day": "2026-04-10",
+            "plants": 48,
+            "output_wh": 7336000000,
+            "model_error_wh": 1905942000,
+            "plan_error_wh": 2591640000
+        },
+        {
+            "day": "2026-04-11",
+            "plants": 48,
+            "output_wh": 6728500000,
+            "model_error_wh": 2607071000,
+            "plan_error_wh": 2888950000
+        },
+        {
+            "day": "2026-04-12",
+            "plants": 48,
+            "output_wh": 3909710000,
+            "model_error_wh": 1301555000,
+            "plan_error_wh": 1556180000
+        },
+        {
+            "day": "2026-04-13",
+            "plants": 48,
+            "output_wh": 8702350000,
+            "model_error_wh": 1660871000,
+            "plan_error_wh": 1630950000
+        },
+        {
+            "day": "2026-04-14",
+            "plants": 48,
+            "output_wh": 10542810000,
+            "model_error_wh": 1887726000,
+            "plan_error_wh": 1551770000
+        },
+        {
+            "day": "2026-04-15",
+            "plants": 48,
+            "output_wh": 11122950000,
+            "model_error_wh": 1946436000,
+            "plan_error_wh": 1924420000
+        },
+        {
+            "day": "2026-04-16",
+            "plants": 48,
+            "output_wh": 8816270000,
+            "model_error_wh": 1344885000,
+            "plan_error_wh": 1622840000
+        },
+        {
+            "day": "2026-04-17",
+            "plants": 48,
+            "output_wh": 5829340000,
+            "model_error_wh": 2371629000,
+            "plan_error_wh": 2549530000
+        },
+        {
+            "day": "2026-04-18",
+            "plants": 48,
+            "output_wh": 4848620000,
+            "model_error_wh": 2232155000,
+            "plan_error_wh": 2408240000
+        },
+        {
+            "day": "2026-04-19",
+            "plants": 48,
+            "output_wh": 1896480000,
+            "model_error_wh": 851573000,
+            "plan_error_wh": 1042680000
+        },
+        {
+            "day": "2026-04-20",
+            "plants": 48,
+            "output_wh": 5592910000,
+            "model_error_wh": 2589256000,
+            "plan_error_wh": 3049280000
+        },
+        {
+            "day": "2026-04-21",
+            "plants": 48,
+            "output_wh": 7534530000,
+            "model_error_wh": 1077336000,
+            "plan_error_wh": 1449830000
+        },
+        {
+            "day": "2026-04-22",
+            "plants": 48,
+            "output_wh": 7289400000,
+            "model_error_wh": 1091302000,
+            "plan_error_wh": 1249380000
+        },
+        {
+            "day": "2026-04-23",
+            "plants": 48,
+            "output_wh": 5751720000,
+            "model_error_wh": 908166000,
+            "plan_error_wh": 2306400000
+        },
+        {
+            "day": "2026-04-24",
+            "plants": 48,
+            "output_wh": 8004370000,
+            "model_error_wh": 3529019000,
+            "plan_error_wh": 2639840000
+        },
+        {
+            "day": "2026-04-25",
+            "plants": 48,
+            "output_wh": 5724650000,
+            "model_error_wh": 1582822000,
+            "plan_error_wh": 1329600000
+        },
+        {
+            "day": "2026-04-26",
+            "plants": 48,
+            "output_wh": 3180060000,
+            "model_error_wh": 2373825000,
+            "plan_error_wh": 2561990000
+        },
+        {
+            "day": "2026-04-27",
+            "plants": 48,
+            "output_wh": 5113450000,
+            "model_error_wh": 1322148000,
+            "plan_error_wh": 1394480000
+        },
+        {
+            "day": "2026-04-28",
+            "plants": 48,
+            "output_wh": 6400830000,
+            "model_error_wh": 1168282000,
+            "plan_error_wh": 1012620000
+        },
+        {
+            "day": "2026-04-29",
+            "plants": 48,
+            "output_wh": 6634840000,
+            "model_error_wh": 1134738000,
+            "plan_error_wh": 1209410000
+        },
+        {
+            "day": "2026-04-30",
+            "plants": 48,
+            "output_wh": 7047260000,
+            "model_error_wh": 1633276000,
+            "plan_error_wh": 1627400000
+        },
+        {
+            "day": "2026-05-01",
+            "plants": 48,
+            "output_wh": 5664280000,
+            "model_error_wh": 859494000,
+            "plan_error_wh": 1048270000
+        },
+        {
+            "day": "2026-05-02",
+            "plants": 48,
+            "output_wh": 3872130000,
+            "model_error_wh": 1246814000,
+            "plan_error_wh": 1301230000
+        },
+        {
+            "day": "2026-05-03",
+            "plants": 48,
+            "output_wh": 1862340000,
+            "model_error_wh": 925012000,
+            "plan_error_wh": 983600000
+        },
+        {
+            "day": "2026-05-04",
+            "plants": 48,
+            "output_wh": 6054970000,
+            "model_error_wh": 2411268000,
+            "plan_error_wh": 2720580000
+        },
+        {
+            "day": "2026-05-05",
+            "plants": 48,
+            "output_wh": 7256330000,
+            "model_error_wh": 2075647000,
+            "plan_error_wh": 2524700000
+        },
+        {
+            "day": "2026-05-06",
+            "plants": 48,
+            "output_wh": 6851420000,
+            "model_error_wh": 2460465000,
+            "plan_error_wh": 2671330000
+        },
+        {
+            "day": "2026-05-07",
+            "plants": 48,
+            "output_wh": 7836040000,
+            "model_error_wh": 1334915000,
+            "plan_error_wh": 1140420000
+        },
+        {
+            "day": "2026-05-08",
+            "plants": 48,
+            "output_wh": 6918790000,
+            "model_error_wh": 716222000,
+            "plan_error_wh": 1367570000
+        },
+        {
+            "day": "2026-05-09",
+            "plants": 48,
+            "output_wh": 6283080000,
+            "model_error_wh": 1212575000,
+            "plan_error_wh": 1227000000
+        },
+        {
+            "day": "2026-05-10",
+            "plants": 48,
+            "output_wh": 5635980000,
+            "model_error_wh": 1277339000,
+            "plan_error_wh": 1398740000
+        },
+        {
+            "day": "2026-05-11",
+            "plants": 48,
+            "output_wh": 7420680000,
+            "model_error_wh": 1191032000,
+            "plan_error_wh": 1335760000
+        },
+        {
+            "day": "2026-05-12",
+            "plants": 48,
+            "output_wh": 6501770000,
+            "model_error_wh": 1044480000,
+            "plan_error_wh": 1060960000
+        },
+        {
+            "day": "2026-05-13",
+            "plants": 48,
+            "output_wh": 6666090000,
+            "model_error_wh": 796410000,
+            "plan_error_wh": 939390000
+        },
+        {
+            "day": "2026-05-14",
+            "plants": 48,
+            "output_wh": 6989790000,
+            "model_error_wh": 1425757000,
+            "plan_error_wh": 1384830000
+        },
+        {
+            "day": "2026-05-15",
+            "plants": 48,
+            "output_wh": 7369000000,
+            "model_error_wh": 2960507000,
+            "plan_error_wh": 2745000000
+        },
+        {
+            "day": "2026-05-16",
+            "plants": 48,
+            "output_wh": 6617370000,
+            "model_error_wh": 744230000,
+            "plan_error_wh": 891940000
+        },
+        {
+            "day": "2026-05-17",
+            "plants": 48,
+            "output_wh": 5347450000,
+            "model_error_wh": 1153343000,
+            "plan_error_wh": 3029030000
+        },
+        {
+            "day": "2026-05-18",
+            "plants": 48,
+            "output_wh": 7017030000,
+            "model_error_wh": 1642338000,
+            "plan_error_wh": 2418950000
+        },
+        {
+            "day": "2026-05-19",
+            "plants": 48,
+            "output_wh": 6172800000,
+            "model_error_wh": 1114896000,
+            "plan_error_wh": 2593190000
+        },
+        {
+            "day": "2026-05-20",
+            "plants": 48,
+            "output_wh": 5762560000,
+            "model_error_wh": 2746257000,
+            "plan_error_wh": 2992930000
+        },
+        {
+            "day": "2026-05-21",
+            "plants": 48,
+            "output_wh": 6061460000,
+            "model_error_wh": 2348095000,
+            "plan_error_wh": 2550860000
+        },
+        {
+            "day": "2026-05-22",
+            "plants": 48,
+            "output_wh": 7911830000,
+            "model_error_wh": 2423036000,
+            "plan_error_wh": 2472100000
+        },
+        {
+            "day": "2026-05-23",
+            "plants": 48,
+            "output_wh": 5193130000,
+            "model_error_wh": 1837958000,
+            "plan_error_wh": 2081820000
+        },
+        {
+            "day": "2026-05-24",
+            "plants": 48,
+            "output_wh": 4382080000,
+            "model_error_wh": 1301708000,
+            "plan_error_wh": 1799980000
+        },
+        {
+            "day": "2026-05-25",
+            "plants": 48,
+            "output_wh": 4414620000,
+            "model_error_wh": 1504248000,
+            "plan_error_wh": 2052670000
+        },
+        {
+            "day": "2026-05-26",
+            "plants": 48,
+            "output_wh": 4532600000,
+            "model_error_wh": 2056140000,
+            "plan_error_wh": 2737740000
+        },
+        {
+            "day": "2026-05-27",
+            "plants": 48,
+            "output_wh": 3721140000,
+            "model_error_wh": 3115451000,
+            "plan_error_wh": 3976640000
+        },
+        {
+            "day": "2026-05-28",
+            "plants": 48,
+            "output_wh": 3505390000,
+            "model_error_wh": 1595200000,
+            "plan_error_wh": 3031890000
+        },
+        {
+            "day": "2026-05-29",
+            "plants": 48,
+            "output_wh": 3799020000,
+            "model_error_wh": 1588221000,
+            "plan_error_wh": 2634520000
+        },
+        {
+            "day": "2026-05-30",
+            "plants": 48,
+            "output_wh": 5016000000,
+            "model_error_wh": 2025375000,
+            "plan_error_wh": 2759760000
+        },
+        {
+            "day": "2026-05-31",
+            "plants": 48,
+            "output_wh": 4606780000,
+            "model_error_wh": 2711189000,
+            "plan_error_wh": 3413720000
+        },
+        {
+            "day": "2026-06-01",
+            "plants": 48,
+            "output_wh": 9091010000,
+            "model_error_wh": 1515616000,
+            "plan_error_wh": 1658400000
+        },
+        {
+            "day": "2026-06-02",
+            "plants": 48,
+            "output_wh": 9474280000,
+            "model_error_wh": 1762519000,
+            "plan_error_wh": 1174330000
+        },
+        {
+            "day": "2026-06-03",
+            "plants": 48,
+            "output_wh": 8150650000,
+            "model_error_wh": 1589049000,
+            "plan_error_wh": 1251240000
+        },
+        {
+            "day": "2026-06-04",
+            "plants": 48,
+            "output_wh": 10142620000,
+            "model_error_wh": 2127262000,
+            "plan_error_wh": 1439480000
+        },
+        {
+            "day": "2026-06-05",
+            "plants": 48,
+            "output_wh": 12200820000,
+            "model_error_wh": 2672531000,
+            "plan_error_wh": 2286440000
+        },
+        {
+            "day": "2026-06-06",
+            "plants": 48,
+            "output_wh": 8485850000,
+            "model_error_wh": 1968834000,
+            "plan_error_wh": 2571210000
+        },
+        {
+            "day": "2026-06-07",
+            "plants": 48,
+            "output_wh": 6927070000,
+            "model_error_wh": 786864000,
+            "plan_error_wh": 977570000
+        },
+        {
+            "day": "2026-06-08",
+            "plants": 48,
+            "output_wh": 9711380000,
+            "model_error_wh": 2301521000,
+            "plan_error_wh": 1722110000
+        },
+        {
+            "day": "2026-06-09",
+            "plants": 48,
+            "output_wh": 12522220000,
+            "model_error_wh": 1528979000,
+            "plan_error_wh": 1150690000
+        },
+        {
+            "day": "2026-06-10",
+            "plants": 48,
+            "output_wh": 12061830000,
+            "model_error_wh": 2024579000,
+            "plan_error_wh": 1819570000
+        },
+        {
+            "day": "2026-06-11",
+            "plants": 48,
+            "output_wh": 13496560000,
+            "model_error_wh": 1246382000,
+            "plan_error_wh": 1017300000
+        },
+        {
+            "day": "2026-06-12",
+            "plants": 48,
+            "output_wh": 12887490000,
+            "model_error_wh": 1833553000,
+            "plan_error_wh": 1712650000
+        },
+        {
+            "day": "2026-06-13",
+            "plants": 48,
+            "output_wh": 8755580000,
+            "model_error_wh": 3026421000,
+            "plan_error_wh": 1905110000
+        },
+        {
+            "day": "2026-06-14",
+            "plants": 48,
+            "output_wh": 5668840000,
+            "model_error_wh": 1709601000,
+            "plan_error_wh": 1551650000
+        },
+        {
+            "day": "2026-06-15",
+            "plants": 48,
+            "output_wh": 13752900000,
+            "model_error_wh": 1280443000,
+            "plan_error_wh": 1273560000
+        },
+        {
+            "day": "2026-06-16",
+            "plants": 48,
+            "output_wh": 12550950000,
+            "model_error_wh": 1333378000,
+            "plan_error_wh": 1204810000
+        },
+        {
+            "day": "2026-06-17",
+            "plants": 48,
+            "output_wh": 12959090000,
+            "model_error_wh": 1181589000,
+            "plan_error_wh": 1120420000
+        },
+        {
+            "day": "2026-06-18",
+            "plants": 48,
+            "output_wh": 11233860000,
+            "model_error_wh": 1711524000,
+            "plan_error_wh": 1229010000
+        },
+        {
+            "day": "2026-06-19",
+            "plants": 48,
+            "output_wh": 10391040000,
+            "model_error_wh": 2522406000,
+            "plan_error_wh": 2499480000
+        },
+        {
+            "day": "2026-06-20",
+            "plants": 48,
+            "output_wh": 8771800000,
+            "model_error_wh": 1794665000,
+            "plan_error_wh": 1295130000
+        },
+        {
+            "day": "2026-06-21",
+            "plants": 48,
+            "output_wh": 7170080000,
+            "model_error_wh": 1158777000,
+            "plan_error_wh": 1172890000
+        },
+        {
+            "day": "2026-06-22",
+            "plants": 48,
+            "output_wh": 11389840000,
+            "model_error_wh": 1442230000,
+            "plan_error_wh": 2120740000
+        },
+        {
+            "day": "2026-06-23",
+            "plants": 48,
+            "output_wh": 12311440000,
+            "model_error_wh": 1834152000,
+            "plan_error_wh": 2352800000
+        },
+        {
+            "day": "2026-06-24",
+            "plants": 48,
+            "output_wh": 13317580000,
+            "model_error_wh": 1091155000,
+            "plan_error_wh": 1317010000
+        },
+        {
+            "day": "2026-06-25",
+            "plants": 48,
+            "output_wh": 12900070000,
+            "model_error_wh": 1483764000,
+            "plan_error_wh": 1627180000
+        },
+        {
+            "day": "2026-06-26",
+            "plants": 48,
+            "output_wh": 12588510000,
+            "model_error_wh": 1468909000,
+            "plan_error_wh": 1543620000
+        },
+        {
+            "day": "2026-06-27",
+            "plants": 48,
+            "output_wh": 10741290000,
+            "model_error_wh": 2989122000,
+            "plan_error_wh": 1442120000
+        },
+        {
+            "day": "2026-06-28",
+            "plants": 48,
+            "output_wh": 8025950000,
+            "model_error_wh": 1070473000,
+            "plan_error_wh": 888080000
+        },
+        {
+            "day": "2026-06-29",
+            "plants": 48,
+            "output_wh": 14605740000,
+            "model_error_wh": 446387000,
+            "plan_error_wh": 775670000
+        },
+        {
+            "day": "2026-06-30",
+            "plants": 48,
+            "output_wh": 14457920000,
+            "model_error_wh": 521230000,
+            "plan_error_wh": 810400000
+        },
+        {
+            "day": "2026-07-01",
+            "plants": 48,
+            "output_wh": 14072810000,
+            "model_error_wh": 605446000,
+            "plan_error_wh": 1057760000
+        },
+        {
+            "day": "2026-07-02",
+            "plants": 48,
+            "output_wh": 13091380000,
+            "model_error_wh": 1065850000,
+            "plan_error_wh": 1462490000
+        },
+        {
+            "day": "2026-07-03",
+            "plants": 48,
+            "output_wh": 12754610000,
+            "model_error_wh": 990221000,
+            "plan_error_wh": 1327440000
+        },
+        {
+            "day": "2026-07-04",
+            "plants": 48,
+            "output_wh": 11376010000,
+            "model_error_wh": 2172608000,
+            "plan_error_wh": 2280330000
+        },
+        {
+            "day": "2026-07-05",
+            "plants": 48,
+            "output_wh": 10052680000,
+            "model_error_wh": 1971140000,
+            "plan_error_wh": 1521040000
+        },
+        {
+            "day": "2026-07-06",
+            "plants": 48,
+            "output_wh": 12463860000,
+            "model_error_wh": 1457031000,
+            "plan_error_wh": 1585160000
+        },
+        {
+            "day": "2026-07-07",
+            "plants": 48,
+            "output_wh": 12567060000,
+            "model_error_wh": 1446163000,
+            "plan_error_wh": 2031680000
+        },
+        {
+            "day": "2026-07-08",
+            "plants": 48,
+            "output_wh": 12899190000,
+            "model_error_wh": 1332721000,
+            "plan_error_wh": 1545190000
+        },
+        {
+            "day": "2026-07-09",
+            "plants": 48,
+            "output_wh": 13313020000,
+            "model_error_wh": 870219000,
+            "plan_error_wh": 1125540000
+        },
+        {
+            "day": "2026-07-10",
+            "plants": 48,
+            "output_wh": 13363460000,
+            "model_error_wh": 690610000,
+            "plan_error_wh": 1035420000
+        },
+        {
+            "day": "2026-07-11",
+            "plants": 48,
+            "output_wh": 13254750000,
+            "model_error_wh": 893356000,
+            "plan_error_wh": 1215770000
+        },
+        {
+            "day": "2026-07-12",
+            "plants": 48,
+            "output_wh": 11192870000,
+            "model_error_wh": 1108608000,
+            "plan_error_wh": 1578880000
+        },
+        {
+            "day": "2026-07-13",
+            "plants": 48,
+            "output_wh": 13665960000,
+            "model_error_wh": 502202000,
+            "plan_error_wh": 906780000
+        },
+        {
+            "day": "2026-07-14",
+            "plants": 48,
+            "output_wh": 13345480000,
+            "model_error_wh": 647184000,
+            "plan_error_wh": 1023800000
+        },
+        {
+            "day": "2026-07-15",
+            "plants": 48,
+            "output_wh": 13293080000,
+            "model_error_wh": 683019000,
+            "plan_error_wh": 1309800000
+        },
+        {
+            "day": "2026-07-16",
+            "plants": 47,
+            "output_wh": 13404300000,
+            "model_error_wh": 581033000,
+            "plan_error_wh": 936900000
+        },
+        {
+            "day": "2026-07-17",
+            "plants": 47,
+            "output_wh": 13603430000,
+            "model_error_wh": 411556000,
+            "plan_error_wh": 675790000
+        },
+        {
+            "day": "2026-07-18",
+            "plants": 47,
+            "output_wh": 13597710000,
+            "model_error_wh": 488352000,
+            "plan_error_wh": 808320000
+        },
+        {
+            "day": "2026-07-19",
+            "plants": 47,
+            "output_wh": 13416110000,
+            "model_error_wh": 427000000,
+            "plan_error_wh": 818430000
+        },
+        {
+            "day": "2026-07-20",
+            "plants": 47,
+            "output_wh": 13319490000,
+            "model_error_wh": 503492000,
+            "plan_error_wh": 824550000
+        },
+        {
+            "day": "2026-07-21",
+            "plants": 47,
+            "output_wh": 13424150000,
+            "model_error_wh": 448857000,
+            "plan_error_wh": 820730000
+        },
+        {
+            "day": "2026-07-22",
+            "plants": 47,
+            "output_wh": 13261420000,
+            "model_error_wh": 489286000,
+            "plan_error_wh": 940930000
+        },
+        {
+            "day": "2026-07-23",
+            "plants": 47,
+            "output_wh": 13053490000,
+            "model_error_wh": 604467000,
+            "plan_error_wh": 990630000
+        },
+        {
+            "day": "2026-07-24",
+            "plants": 47,
+            "output_wh": 12725050000,
+            "model_error_wh": 761200000,
+            "plan_error_wh": 1136330000
+        },
+        {
+            "day": "2026-07-25",
+            "plants": 47,
+            "output_wh": 11139350000,
+            "model_error_wh": 1764176000,
+            "plan_error_wh": 2034080000
+        },
+        {
+            "day": "2026-07-26",
+            "plants": 47,
+            "output_wh": 12479040000,
+            "model_error_wh": 1219543000,
+            "plan_error_wh": 1532650000
+        },
+        {
+            "day": "2026-07-27",
+            "plants": 47,
+            "output_wh": 13826080000,
+            "model_error_wh": 486492000,
+            "plan_error_wh": 775940000
+        },
+        {
+            "day": "2026-07-28",
+            "plants": 47,
+            "output_wh": 13726620000,
+            "model_error_wh": 413236000,
+            "plan_error_wh": 798150000
+        },
+        {
+            "day": "2026-07-29",
+            "plants": 47,
+            "output_wh": 13468710000,
+            "model_error_wh": 534722000,
+            "plan_error_wh": 877260000
+        },
+        {
+            "day": "2026-07-30",
+            "plants": 47,
+            "output_wh": 12978390000,
+            "model_error_wh": 676904000,
+            "plan_error_wh": 906010000
+        },
+        {
+            "day": "2026-07-31",
+            "plants": 47,
+            "output_wh": 12938920000,
+            "model_error_wh": 614743000,
+            "plan_error_wh": 944200000
+        },
+        {
+            "day": "2026-08-01",
+            "plants": 47,
+            "output_wh": 12833920000,
+            "model_error_wh": 726779000,
+            "plan_error_wh": 1013830000
+        },
+        {
+            "day": "2026-08-02",
+            "plants": 47,
+            "output_wh": 13405090000,
+            "model_error_wh": 487801000,
+            "plan_error_wh": 813550000
+        },
+        {
+            "day": "2026-08-03",
+            "plants": 47,
+            "output_wh": 13419550000,
+            "model_error_wh": 499907000,
+            "plan_error_wh": 821840000
+        },
+        {
+            "day": "2026-08-04",
+            "plants": 47,
+            "output_wh": 13065640000,
+            "model_error_wh": 539294000,
+            "plan_error_wh": 949710000
+        },
+        {
+            "day": "2026-08-05",
+            "plants": 47,
+            "output_wh": 12839890000,
+            "model_error_wh": 531084000,
+            "plan_error_wh": 982470000
+        },
+        {
+            "day": "2026-08-06",
+            "plants": 47,
+            "output_wh": 12927140000,
+            "model_error_wh": 423271000,
+            "plan_error_wh": 824990000
+        },
+        {
+            "day": "2026-08-07",
+            "plants": 47,
+            "output_wh": 12755870000,
+            "model_error_wh": 626308000,
+            "plan_error_wh": 995910000
+        },
+        {
+            "day": "2026-08-08",
+            "plants": 47,
+            "output_wh": 12343130000,
+            "model_error_wh": 883405000,
+            "plan_error_wh": 1244370000
+        },
+        {
+            "day": "2026-08-09",
+            "plants": 47,
+            "output_wh": 10323630000,
+            "model_error_wh": 1430682000,
+            "plan_error_wh": 1332690000
+        },
+        {
+            "day": "2026-08-10",
+            "plants": 47,
+            "output_wh": 12074480000,
+            "model_error_wh": 1055425000,
+            "plan_error_wh": 1213290000
+        },
+        {
+            "day": "2026-08-11",
+            "plants": 47,
+            "output_wh": 12744660000,
+            "model_error_wh": 634341000,
+            "plan_error_wh": 1061840000
+        },
+        {
+            "day": "2026-08-12",
+            "plants": 47,
+            "output_wh": 12342490000,
+            "model_error_wh": 676664000,
+            "plan_error_wh": 1028520000
+        },
+        {
+            "day": "2026-08-13",
+            "plants": 47,
+            "output_wh": 12382770000,
+            "model_error_wh": 614364000,
+            "plan_error_wh": 944010000
+        },
+        {
+            "day": "2026-08-14",
+            "plants": 47,
+            "output_wh": 11546030000,
+            "model_error_wh": 963192000,
+            "plan_error_wh": 1260980000
+        },
+        {
+            "day": "2026-08-15",
+            "plants": 47,
+            "output_wh": 11781760000,
+            "model_error_wh": 1182523000,
+            "plan_error_wh": 1498320000
+        },
+        {
+            "day": "2026-08-16",
+            "plants": 47,
+            "output_wh": 11688230000,
+            "model_error_wh": 1252738000,
+            "plan_error_wh": 1328840000
+        },
+        {
+            "day": "2026-08-17",
+            "plants": 47,
+            "output_wh": 11614920000,
+            "model_error_wh": 1385539000,
+            "plan_error_wh": 1602840000
+        },
+        {
+            "day": "2026-08-18",
+            "plants": 47,
+            "output_wh": 12759310000,
+            "model_error_wh": 672461000,
+            "plan_error_wh": 802900000
+        },
+        {
+            "day": "2026-08-19",
+            "plants": 47,
+            "output_wh": 12049210000,
+            "model_error_wh": 908899000,
+            "plan_error_wh": 1130590000
+        },
+        {
+            "day": "2026-08-20",
+            "plants": 47,
+            "output_wh": 12763240000,
+            "model_error_wh": 501763000,
+            "plan_error_wh": 752970000
+        },
+        {
+            "day": "2026-08-21",
+            "plants": 47,
+            "output_wh": 12826680000,
+            "model_error_wh": 599597000,
+            "plan_error_wh": 790780000
+        },
+        {
+            "day": "2026-08-22",
+            "plants": 47,
+            "output_wh": 12594770000,
+            "model_error_wh": 428747000,
+            "plan_error_wh": 730120000
+        },
+        {
+            "day": "2026-08-23",
+            "plants": 47,
+            "output_wh": 11516740000,
+            "model_error_wh": 1026877000,
+            "plan_error_wh": 1209550000
+        },
+        {
+            "day": "2026-08-24",
+            "plants": 48,
+            "output_wh": 12154540000,
+            "model_error_wh": 755256000,
+            "plan_error_wh": 1188460000
+        },
+        {
+            "day": "2026-08-25",
+            "plants": 48,
+            "output_wh": 12151190000,
+            "model_error_wh": 731988000,
+            "plan_error_wh": 1110240000
+        },
+        {
+            "day": "2026-08-26",
+            "plants": 48,
+            "output_wh": 12355500000,
+            "model_error_wh": 554112000,
+            "plan_error_wh": 954210000
+        },
+        {
+            "day": "2026-08-27",
+            "plants": 48,
+            "output_wh": 11799970000,
+            "model_error_wh": 798889000,
+            "plan_error_wh": 1141750000
+        },
+        {
+            "day": "2026-08-28",
+            "plants": 48,
+            "output_wh": 10487500000,
+            "model_error_wh": 1606892000,
+            "plan_error_wh": 1894550000
+        },
+        {
+            "day": "2026-08-29",
+            "plants": 48,
+            "output_wh": 8588810000,
+            "model_error_wh": 2107181000,
+            "plan_error_wh": 2715800000
+        },
+        {
+            "day": "2026-08-30",
+            "plants": 48,
+            "output_wh": 8785360000,
+            "model_error_wh": 2571314000,
+            "plan_error_wh": 2957850000
+        },
+        {
+            "day": "2026-08-31",
+            "plants": 48,
+            "output_wh": 10876940000,
+            "model_error_wh": 1332224000,
+            "plan_error_wh": 1654120000
+        },
+        {
+            "day": "2026-09-01",
+            "plants": 48,
+            "output_wh": 11392740000,
+            "model_error_wh": 1062910000,
+            "plan_error_wh": 1386310000
+        },
+        {
+            "day": "2026-09-02",
+            "plants": 48,
+            "output_wh": 12050280000,
+            "model_error_wh": 972550000,
+            "plan_error_wh": 1245440000
+        },
+        {
+            "day": "2026-09-03",
+            "plants": 48,
+            "output_wh": 12616690000,
+            "model_error_wh": 451836000,
+            "plan_error_wh": 806240000
+        },
+        {
+            "day": "2026-09-04",
+            "plants": 48,
+            "output_wh": 11858130000,
+            "model_error_wh": 758969000,
+            "plan_error_wh": 1017820000
+        },
+        {
+            "day": "2026-09-05",
+            "plants": 48,
+            "output_wh": 12031490000,
+            "model_error_wh": 560791000,
+            "plan_error_wh": 843110000
+        },
+        {
+            "day": "2026-09-06",
+            "plants": 48,
+            "output_wh": 9872630000,
+            "model_error_wh": 1290962000,
+            "plan_error_wh": 1959600000
+        },
+        {
+            "day": "2026-09-07",
+            "plants": 48,
+            "output_wh": 12453470000,
+            "model_error_wh": 432266000,
+            "plan_error_wh": 839030000
+        },
+        {
+            "day": "2026-09-08",
+            "plants": 48,
+            "output_wh": 12585420000,
+            "model_error_wh": 782520000,
+            "plan_error_wh": 1090990000
+        },
+        {
+            "day": "2026-09-09",
+            "plants": 48,
+            "output_wh": 12628650000,
+            "model_error_wh": 426324000,
+            "plan_error_wh": 941340000
+        },
+        {
+            "day": "2026-09-10",
+            "plants": 48,
+            "output_wh": 11872320000,
+            "model_error_wh": 823651000,
+            "plan_error_wh": 1190570000
+        },
+        {
+            "day": "2026-09-11",
+            "plants": 48,
+            "output_wh": 11448840000,
+            "model_error_wh": 846323000,
+            "plan_error_wh": 1284130000
+        },
+        {
+            "day": "2026-09-12",
+            "plants": 48,
+            "output_wh": 11139700000,
+            "model_error_wh": 989420000,
+            "plan_error_wh": 1339530000
+        },
+        {
+            "day": "2026-09-13",
+            "plants": 48,
+            "output_wh": 10721970000,
+            "model_error_wh": 937409000,
+            "plan_error_wh": 1134560000
+        },
+        {
+            "day": "2026-09-14",
+            "plants": 48,
+            "output_wh": 11119430000,
+            "model_error_wh": 739041000,
+            "plan_error_wh": 1115760000
+        },
+        {
+            "day": "2026-09-15",
+            "plants": 48,
+            "output_wh": 11244480000,
+            "model_error_wh": 982532000,
+            "plan_error_wh": 1305230000
+        },
+        {
+            "day": "2026-09-16",
+            "plants": 48,
+            "output_wh": 11242670000,
+            "model_error_wh": 781284000,
+            "plan_error_wh": 982050000
+        },
+        {
+            "day": "2026-09-17",
+            "plants": 48,
+            "output_wh": 9902270000,
+            "model_error_wh": 938535000,
+            "plan_error_wh": 1137280000
+        },
+        {
+            "day": "2026-09-18",
+            "plants": 48,
+            "output_wh": 7955630000,
+            "model_error_wh": 2480667000,
+            "plan_error_wh": 2448280000
+        },
+        {
+            "day": "2026-09-19",
+            "plants": 48,
+            "output_wh": 9845380000,
+            "model_error_wh": 1509747000,
+            "plan_error_wh": 1760070000
+        },
+        {
+            "day": "2026-09-20",
+            "plants": 48,
+            "output_wh": 8008170000,
+            "model_error_wh": 1510178000,
+            "plan_error_wh": 1834290000
+        },
+        {
+            "day": "2026-09-21",
+            "plants": 48,
+            "output_wh": 9704830000,
+            "model_error_wh": 1105174000,
+            "plan_error_wh": 1340870000
+        },
+        {
+            "day": "2026-09-22",
+            "plants": 48,
+            "output_wh": 10487350000,
+            "model_error_wh": 968245000,
+            "plan_error_wh": 1212860000
+        },
+        {
+            "day": "2026-09-23",
+            "plants": 48,
+            "output_wh": 9819530000,
+            "model_error_wh": 1324916000,
+            "plan_error_wh": 1630000000
+        },
+        {
+            "day": "2026-09-24",
+            "plants": 48,
+            "output_wh": 9308590000,
+            "model_error_wh": 1400994000,
+            "plan_error_wh": 1732330000
+        },
+        {
+            "day": "2026-09-25",
+            "plants": 48,
+            "output_wh": 10667780000,
+            "model_error_wh": 753503000,
+            "plan_error_wh": 1122540000
+        },
+        {
+            "day": "2026-09-26",
+            "plants": 48,
+            "output_wh": 9771070000,
+            "model_error_wh": 1082329000,
+            "plan_error_wh": 1377230000
+        },
+        {
+            "day": "2026-09-27",
+            "plants": 48,
+            "output_wh": 7684740000,
+            "model_error_wh": 1937432000,
+            "plan_error_wh": 1463880000
+        },
+        {
+            "day": "2026-09-28",
+            "plants": 48,
+            "output_wh": 7940550000,
+            "model_error_wh": 1492773000,
+            "plan_error_wh": 1879060000
+        },
+        {
+            "day": "2026-09-29",
+            "plants": 48,
+            "output_wh": 8012620000,
+            "model_error_wh": 1508238000,
+            "plan_error_wh": 1806410000
+        },
+        {
+            "day": "2026-09-30",
+            "plants": 48,
+            "output_wh": 8948470000,
+            "model_error_wh": 1794085000,
+            "plan_error_wh": 1923540000
+        },
+        {
+            "day": "2026-10-01",
+            "plants": 49,
+            "output_wh": 5784270000,
+            "model_error_wh": 2204907000,
+            "plan_error_wh": 2539860000
+        },
+        {
+            "day": "2026-10-02",
+            "plants": 49,
+            "output_wh": 5245020000,
+            "model_error_wh": 2066262000,
+            "plan_error_wh": 2405750000
+        },
+        {
+            "day": "2026-10-03",
+            "plants": 49,
+            "output_wh": 7749310000,
+            "model_error_wh": 2366759000,
+            "plan_error_wh": 2373790000
+        },
+        {
+            "day": "2026-10-04",
+            "plants": 49,
+            "output_wh": 5616230000,
+            "model_error_wh": 2088780000,
+            "plan_error_wh": 2197820000
+        },
+        {
+            "day": "2026-10-05",
+            "plants": 49,
+            "output_wh": 6816240000,
+            "model_error_wh": 2087970000,
+            "plan_error_wh": 2303490000
+        },
+        {
+            "day": "2026-10-06",
+            "plants": 49,
+            "output_wh": 6020310000,
+            "model_error_wh": 2117771000,
+            "plan_error_wh": 2405970000
+        },
+        {
+            "day": "2026-10-07",
+            "plants": 49,
+            "output_wh": 10343360000,
+            "model_error_wh": 924915000,
+            "plan_error_wh": 1355680000
+        },
+        {
+            "day": "2026-10-08",
+            "plants": 49,
+            "output_wh": 10046050000,
+            "model_error_wh": 987857000,
+            "plan_error_wh": 1217800000
+        },
+        {
+            "day": "2026-10-09",
+            "plants": 49,
+            "output_wh": 9558030000,
+            "model_error_wh": 855225000,
+            "plan_error_wh": 1218140000
+        },
+        {
+            "day": "2026-10-10",
+            "plants": 49,
+            "output_wh": 10619520000,
+            "model_error_wh": 454629000,
+            "plan_error_wh": 856300000
+        },
+        {
+            "day": "2026-10-11",
+            "plants": 49,
+            "output_wh": 6236480000,
+            "model_error_wh": 1241662000,
+            "plan_error_wh": 1538880000
+        },
+        {
+            "day": "2026-10-12",
+            "plants": 49,
+            "output_wh": 5756540000,
+            "model_error_wh": 2267729000,
+            "plan_error_wh": 2436880000
+        },
+        {
+            "day": "2026-10-13",
+            "plants": 49,
+            "output_wh": 7118120000,
+            "model_error_wh": 2013166000,
+            "plan_error_wh": 2281540000
+        },
+        {
+            "day": "2026-10-14",
+            "plants": 49,
+            "output_wh": 3028360000,
+            "model_error_wh": 1094803000,
+            "plan_error_wh": 1471440000
+        },
+        {
+            "day": "2026-10-15",
+            "plants": 49,
+            "output_wh": 5330410000,
+            "model_error_wh": 1884376000,
+            "plan_error_wh": 2053250000
+        },
+        {
+            "day": "2026-10-16",
+            "plants": 49,
+            "output_wh": 4694940000,
+            "model_error_wh": 2327418000,
+            "plan_error_wh": 2577910000
+        },
+        {
+            "day": "2026-10-17",
+            "plants": 49,
+            "output_wh": 6325330000,
+            "model_error_wh": 1335095000,
+            "plan_error_wh": 1607680000
+        },
+        {
+            "day": "2026-10-18",
+            "plants": 49,
+            "output_wh": 7063840000,
+            "model_error_wh": 1423093000,
+            "plan_error_wh": 1743390000
+        },
+        {
+            "day": "2026-10-19",
+            "plants": 49,
+            "output_wh": 8981340000,
+            "model_error_wh": 992071000,
+            "plan_error_wh": 1395990000
+        },
+        {
+            "day": "2026-10-20",
+            "plants": 49,
+            "output_wh": 9225470000,
+            "model_error_wh": 1199780000,
+            "plan_error_wh": 1429640000
+        },
+        {
+            "day": "2026-10-21",
+            "plants": 49,
+            "output_wh": 7331110000,
+            "model_error_wh": 1465139000,
+            "plan_error_wh": 1851580000
+        },
+        {
+            "day": "2026-10-22",
+            "plants": 49,
+            "output_wh": 8979810000,
+            "model_error_wh": 786275000,
+            "plan_error_wh": 1086390000
+        },
+        {
+            "day": "2026-10-23",
+            "plants": 49,
+            "output_wh": 9522710000,
+            "model_error_wh": 448417000,
+            "plan_error_wh": 996600000
+        },
+        {
+            "day": "2026-10-24",
+            "plants": 49,
+            "output_wh": 8397190000,
+            "model_error_wh": 627170000,
+            "plan_error_wh": 1166840000
+        },
+        {
+            "day": "2026-10-25",
+            "plants": 49,
+            "output_wh": 7165620000,
+            "model_error_wh": 474461000,
+            "plan_error_wh": 972590000
+        },
+        {
+            "day": "2026-10-26",
+            "plants": 49,
+            "output_wh": 6450760000,
+            "model_error_wh": 1520881000,
+            "plan_error_wh": 1608180000
+        },
+        {
+            "day": "2026-10-27",
+            "plants": 49,
+            "output_wh": 3445730000,
+            "model_error_wh": 2193708000,
+            "plan_error_wh": 2400260000
+        },
+        {
+            "day": "2026-10-28",
+            "plants": 49,
+            "output_wh": 3140580000,
+            "model_error_wh": 1425361000,
+            "plan_error_wh": 1586550000
+        },
+        {
+            "day": "2026-10-29",
+            "plants": 49,
+            "output_wh": 2485340000,
+            "model_error_wh": 1597118000,
+            "plan_error_wh": 2617120000
+        },
+        {
+            "day": "2026-10-30",
+            "plants": 49,
+            "output_wh": 5146300000,
+            "model_error_wh": 1539647000,
+            "plan_error_wh": 2035720000
+        },
+        {
+            "day": "2026-10-31",
+            "plants": 49,
+            "output_wh": 4967920000,
+            "model_error_wh": 1493827000,
+            "plan_error_wh": 1677850000
+        },
+        {
+            "day": "2026-11-01",
+            "plants": 49,
+            "output_wh": 6063820000,
+            "model_error_wh": 2135811000,
+            "plan_error_wh": 2020600000
+        },
+        {
+            "day": "2026-11-02",
+            "plants": 49,
+            "output_wh": 6703610000,
+            "model_error_wh": 1360630000,
+            "plan_error_wh": 1301660000
+        },
+        {
+            "day": "2026-11-03",
+            "plants": 49,
+            "output_wh": 6958270000,
+            "model_error_wh": 1242434000,
+            "plan_error_wh": 1556800000
+        },
+        {
+            "day": "2026-11-04",
+            "plants": 49,
+            "output_wh": 4924600000,
+            "model_error_wh": 2366821000,
+            "plan_error_wh": 2490540000
+        },
+        {
+            "day": "2026-11-05",
+            "plants": 49,
+            "output_wh": 3982920000,
+            "model_error_wh": 1238235000,
+            "plan_error_wh": 1847900000
+        },
+        {
+            "day": "2026-11-06",
+            "plants": 49,
+            "output_wh": 2327170000,
+            "model_error_wh": 1282187000,
+            "plan_error_wh": 1579780000
+        },
+        {
+            "day": "2026-11-07",
+            "plants": 49,
+            "output_wh": 4107710000,
+            "model_error_wh": 1207182000,
+            "plan_error_wh": 1293020000
+        },
+        {
+            "day": "2026-11-08",
+            "plants": 49,
+            "output_wh": 5252260000,
+            "model_error_wh": 1929646000,
+            "plan_error_wh": 2468280000
+        },
+        {
+            "day": "2026-11-09",
+            "plants": 49,
+            "output_wh": 8912510000,
+            "model_error_wh": 767574000,
+            "plan_error_wh": 1405290000
+        },
+        {
+            "day": "2026-11-10",
+            "plants": 49,
+            "output_wh": 5842520000,
+            "model_error_wh": 1160481000,
+            "plan_error_wh": 1646450000
+        },
+        {
+            "day": "2026-11-11",
+            "plants": 49,
+            "output_wh": 7820450000,
+            "model_error_wh": 868840000,
+            "plan_error_wh": 1122650000
+        },
+        {
+            "day": "2026-11-12",
+            "plants": 49,
+            "output_wh": 5910360000,
+            "model_error_wh": 1365578000,
+            "plan_error_wh": 1398530000
+        },
+        {
+            "day": "2026-11-13",
+            "plants": 49,
+            "output_wh": 5044600000,
+            "model_error_wh": 1675422000,
+            "plan_error_wh": 1670350000
+        },
+        {
+            "day": "2026-11-14",
+            "plants": 49,
+            "output_wh": 4299460000,
+            "model_error_wh": 1116050000,
+            "plan_error_wh": 1651470000
+        },
+        {
+            "day": "2026-11-15",
+            "plants": 49,
+            "output_wh": 6814980000,
+            "model_error_wh": 1139381000,
+            "plan_error_wh": 1303610000
+        },
+        {
+            "day": "2026-11-16",
+            "plants": 49,
+            "output_wh": 6777080000,
+            "model_error_wh": 1100003000,
+            "plan_error_wh": 1177650000
+        },
+        {
+            "day": "2026-11-17",
+            "plants": 49,
+            "output_wh": 4936170000,
+            "model_error_wh": 946582000,
+            "plan_error_wh": 1211880000
+        },
+        {
+            "day": "2026-11-18",
+            "plants": 49,
+            "output_wh": 4188130000,
+            "model_error_wh": 1566028000,
+            "plan_error_wh": 1580100000
+        },
+        {
+            "day": "2026-11-19",
+            "plants": 49,
+            "output_wh": 1704300000,
+            "model_error_wh": 889895000,
+            "plan_error_wh": 1331110000
+        },
+        {
+            "day": "2026-11-20",
+            "plants": 49,
+            "output_wh": 3525710000,
+            "model_error_wh": 945231000,
+            "plan_error_wh": 1155700000
+        },
+        {
+            "day": "2026-11-21",
+            "plants": 49,
+            "output_wh": 3745050000,
+            "model_error_wh": 1235525000,
+            "plan_error_wh": 1430180000
+        },
+        {
+            "day": "2026-11-22",
+            "plants": 49,
+            "output_wh": 4116410000,
+            "model_error_wh": 1104573000,
+            "plan_error_wh": 1065060000
+        },
+        {
+            "day": "2026-11-23",
+            "plants": 49,
+            "output_wh": 6801960000,
+            "model_error_wh": 1248392000,
+            "plan_error_wh": 1519780000
+        },
+        {
+            "day": "2026-11-24",
+            "plants": 49,
+            "output_wh": 4126670000,
+            "model_error_wh": 1916174000,
+            "plan_error_wh": 1970420000
+        },
+        {
+            "day": "2026-11-25",
+            "plants": 49,
+            "output_wh": 6402410000,
+            "model_error_wh": 1275441000,
+            "plan_error_wh": 1393620000
+        },
+        {
+            "day": "2026-11-26",
+            "plants": 49,
+            "output_wh": 7404200000,
+            "model_error_wh": 585188000,
+            "plan_error_wh": 827560000
+        },
+        {
+            "day": "2026-11-27",
+            "plants": 49,
+            "output_wh": 6704370000,
+            "model_error_wh": 938157000,
+            "plan_error_wh": 1378840000
+        },
+        {
+            "day": "2026-11-28",
+            "plants": 49,
+            "output_wh": 4061720000,
+            "model_error_wh": 896572000,
+            "plan_error_wh": 820420000
+        },
+        {
+            "day": "2026-11-29",
+            "plants": 49,
+            "output_wh": 2285500000,
+            "model_error_wh": 462018000,
+            "plan_error_wh": 1173070000
+        },
+        {
+            "day": "2026-11-30",
+            "plants": 49,
+            "output_wh": 2453180000,
+            "model_error_wh": 1041779000,
+            "plan_error_wh": 1172190000
+        }
+    ],
     "plant_days": 11590,
     "daylight_hours": 162001
 }

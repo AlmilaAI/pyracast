@@ -240,8 +240,8 @@
                         ],
                         [
                             "Cloudflare",
-                            "Traffic routing, security and default language",
-                            "Web traffic, IP address, request headers; IP-derived country, region, approximate city, coordinates and time zone",
+                            "Traffic routing, security and language on the first visit",
+                            "Web traffic, IP address, request headers; IP-derived country",
                             "United States and other countries"
                         ],
                         [

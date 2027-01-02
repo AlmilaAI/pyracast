@@ -28,8 +28,8 @@ const heldNotice = (tr: boolean) =>
         : "Pyracast stopped the EIC code connection. Write to Pyracast to connect it again.";
 const fileLength = (tr: boolean) =>
     tr
-        ? "Dosyada en az son üç haftanın saatlik üretimi olsun. Üç ay ve daha uzun bir dosya geçmiş günlerinizi Karşılaştırma'da da gösterir."
-        : "The file should cover at least the last three weeks of hourly production. A file of three months or longer also shows your past days in Comparison.";
+        ? "İlk tahmin için dosyada en az son 7 günün saatlik üretimi olsun (önerimiz 3 hafta). Üç ay ve daha uzun bir dosya geçmiş günlerinizi Karşılaştırma'da da gösterir."
+        : "For a first forecast, include at least the last 7 days of hourly production (ideally 3 weeks). A file of three months or longer also shows your past days in Comparison.";
 const waitsForMeter = (tr: boolean) =>
     tr
         ? "İlk tahmin için piyasa sayacından en az 7 günlük üretim gerekir; geçmiş günler de sayılır."
@@ -364,8 +364,8 @@ for (const language of ["en", "tr"] as const)
                 ? "Tahmin için 7 günlük üretim gerekiyor, şu an 3 gün var."
                 : "Production so far: 3 of the 7 days a forecast needs.";
             const longer = tr
-                ? "En az son üç haftanın üretim dosyasını yükleyin."
-                : "Upload a production file of at least the last three weeks.";
+                ? "En az son 14 günün saatlik üretimini yükleyin (önerimiz 3 hafta)."
+                : "Upload hourly production for at least the last 14 days (ideally 3 weeks).";
             const short = {
                 code: "gathering_history",
                 actor: "workspace_admin",
@@ -398,8 +398,8 @@ for (const language of ["en", "tr"] as const)
                 [short],
                 `${counted} ${
                     tr
-                        ? "Çalışma alanı yöneticisinin en az son üç haftanın üretim dosyasını yüklemesi gerekiyor."
-                        : "The workspace administrator needs to upload a production file of at least the last three weeks."
+                        ? "Çalışma alanı yöneticisinin en az son 14 günün saatlik üretimini yüklemesi gerekiyor (önerimiz 3 hafta)."
+                        : "The workspace administrator needs to upload hourly production for at least the last 14 days (ideally 3 weeks)."
                 }`,
             );
             await expect(link).toHaveCount(0);

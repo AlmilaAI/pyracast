@@ -1,12 +1,14 @@
 import type { Language } from "@/i18n/language";
 import type { AccuracyFile } from "@/lib/kgup-accuracy-file";
 import { inPartOf } from "@/lib/format/turkish-number";
-import { accuracyFrom, utc, type AccuracyMonth } from "../kgup-accuracy";
+import {
+    accuracyFrom,
+    errorReduction,
+    utc,
+    type AccuracyMonth,
+} from "../kgup-accuracy";
 import { dateLocales } from "../date-locales";
 import { kgupAccuracyCopy } from "../kgup-accuracy-copy";
-
-const whole = (value: number, language: Language) =>
-    new Intl.NumberFormat(language, { maximumFractionDigits: 0 }).format(value);
 
 const monthName = (language: Language, { firstDay }: AccuracyMonth) =>
     new Intl.DateTimeFormat(dateLocales[language], {
@@ -59,23 +61,16 @@ export function accuracyClaims(file: AccuracyFile, language: Language) {
     )!.months;
     const overall = groups[0]!.ofAcPower;
     const lower = Math.round(-100 * (overall.change ?? 0));
-    const { yekdem, other } = file.total;
-    const avoidedGwh = Math.round(
-        (yekdem.plan_error_wh +
-            other.plan_error_wh -
-            yekdem.model_error_wh -
-            other.model_error_wh) /
-            1e9,
-    );
-    const avoided = whole(avoidedGwh, language);
     // Counted month by month: the file may lack one between its first and its last day.
-    const days = months.reduce(
-        (sum, { firstDay, lastDay }) =>
-            sum +
-            (utc(lastDay).getTime() - utc(firstDay).getTime()) / dayMs +
-            1,
-        0,
-    );
+    const days =
+        file.days?.length ??
+        months.reduce(
+            (sum, { firstDay, lastDay }) =>
+                sum +
+                (utc(lastDay).getTime() - utc(firstDay).getTime()) / dayMs +
+                1,
+            0,
+        );
     const closerPart = inPartOf(closer).replaceAll("'", "’");
     return {
         firstDay: accuracy.firstDay,
@@ -91,11 +86,7 @@ export function accuracyClaims(file: AccuracyFile, language: Language) {
         lower:
             lower > 0 ? (tr ? `%${lower} daha az` : `${lower}% lower`) : null,
         heading:
-            avoidedGwh > 0
-                ? tr
-                    ? `İlk KGÜP’e göre ${avoided}\u00a0GWh daha az hata`
-                    : `${avoided}\u00a0GWh less error than the first KGÜP`
-                : copy.resultHeading,
+            errorReduction(file.total, language)?.full ?? copy.resultHeading,
         days: tr ? `${days} günlük karşılaştırma` : `${days}-day comparison`,
         audience: copy.audience,
         method: [

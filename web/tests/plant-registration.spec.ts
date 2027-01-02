@@ -24,8 +24,8 @@ const waitsForHistory = (tr: boolean) =>
         : "The first forecast needs at least 7 days of market meter readings; past days count too.";
 const fileLength = (tr: boolean) =>
     tr
-        ? "Dosyada en az son üç haftanın saatlik üretimi olsun. Üç ay ve daha uzun bir dosya geçmiş günlerinizi Karşılaştırma'da da gösterir."
-        : "The file should cover at least the last three weeks of hourly production. A file of three months or longer also shows your past days in Comparison.";
+        ? "İlk tahmin için dosyada en az son 7 günün saatlik üretimi olsun (önerimiz 3 hafta). Üç ay ve daha uzun bir dosya geçmiş günlerinizi Karşılaştırma'da da gösterir."
+        : "For a first forecast, include at least the last 7 days of hourly production (ideally 3 weeks). A file of three months or longer also shows your past days in Comparison.";
 
 type PreviewPayload = {
     name: string;
@@ -734,7 +734,7 @@ for (const [language, mount, width] of [
                 name: tr ? "Onaya gönder" : "Send for approval",
             })
             .click();
-        expect(calls.createdPayloads).toHaveLength(1);
+        await expect.poll(() => calls.createdPayloads).toHaveLength(1);
         expect(calls.createdPayloads[0]?.mount_card).toBe(mount);
         expect(calls.createdPayloads[0]?.direction).toBeUndefined();
         expect(calls.createdPayloads[0]?.array_overrides).toBeUndefined();
@@ -884,7 +884,7 @@ for (const language of ["en", "tr"] as const) {
                 name: tr ? "Onaya gönder" : "Send for approval",
             })
             .click();
-        expect(calls.createdPayloads).toHaveLength(1);
+        await expect.poll(() => calls.createdPayloads).toHaveLength(1);
         expect(calls.createdPayloads[0]?.dc_capacity_mw).toBe(1.2);
         expect(calls.createdPayloads[0]?.permitted_power_mw).toBe(1);
 
@@ -2503,7 +2503,7 @@ test("changing mount card from land to roof from Review keeps MW and sends megaw
     await expect(
         page.getByRole("heading", { level: 1, name: "Unit Lock Land First" }),
     ).toBeVisible();
-    expect(calls.createdPayloads).toHaveLength(1);
+    await expect.poll(() => calls.createdPayloads).toHaveLength(1);
     expect(calls.createdPayloads[0]?.mount_card).toBe("roof");
     expect(calls.createdPayloads[0]?.dc_capacity_mw).toBe(14);
     expect(calls.createdPayloads[0]?.permitted_power_mw).toBe(12);
@@ -2562,7 +2562,7 @@ test("changing mount card from roof to tracker from Review keeps kW and sends me
     await expect(
         page.getByRole("heading", { level: 1, name: "Unit Lock Roof First" }),
     ).toBeVisible();
-    expect(calls.createdPayloads).toHaveLength(1);
+    await expect.poll(() => calls.createdPayloads).toHaveLength(1);
     expect(calls.createdPayloads[0]?.mount_card).toBe("tracker");
     expect(calls.createdPayloads[0]?.dc_capacity_mw).toBe(0.8);
     expect(calls.createdPayloads[0]?.permitted_power_mw).toBe(0.6);

@@ -446,6 +446,23 @@ for (const name of [fixture, published].filter((name) => existsSync(name)))
                             ? `Modelimiz ${compared} santralin ${inPartOf(closer)} üretime ilk KGÜP'ten daha yakın.`
                             : `At ${closer} of ${compared} plants, our model is closer to output than the first KGÜP.`,
                     );
+                    if (file.days) {
+                        await page.setViewportSize({ width: 390, height: 844 });
+                        const list = page.locator(
+                            '[aria-labelledby="accuracy-daily"] details',
+                        );
+                        await list.locator("summary").click();
+                        await expect(
+                            list.locator("tbody td:first-of-type"),
+                        ).toHaveText(
+                            file.days.map((day) => String(day.plants)),
+                        );
+                        expect(
+                            await list.evaluate(
+                                (el) => el.scrollWidth - el.clientWidth,
+                            ),
+                        ).toBe(0);
+                    }
                     await page.setViewportSize({ width: 320, height: 640 });
                     expect(await wideTo(page), language).toBeLessThanOrEqual(0);
                     await page.setViewportSize({ width: 1280, height: 720 });
@@ -717,4 +734,242 @@ test("the accuracy page has no accessibility violation", async ({ page }) => {
         },
         open,
     );
+});
+
+function withDays() {
+    const file = readFile(fixture);
+    // One tie, one day for the plan and 29 for the model. Same monthly sums.
+    const days = Array.from({ length: 31 }, (_, i) => ({
+        day: i ? `2099-06-${String(i).padStart(2, "0")}` : "2099-05-31",
+        plants: 10,
+        output_wh: (i ? 68 : 76) * 1e6,
+        model_error_wh: (i ? 7 : 16) * 1e6,
+        plan_error_wh: (i === 0 ? 16 : i === 1 ? 5 : i === 2 ? 21 : 13) * 1e6,
+    }));
+    // On these days the displayed errors differ by one more MWh than the rounded gap.
+    days[1]!.model_error_wh -= 499_000;
+    days[1]!.plan_error_wh += 499_000;
+    days[2]!.model_error_wh += 499_000;
+    days[2]!.plan_error_wh -= 499_000;
+    days[1]!.output_wh -= 500_000;
+    days[2]!.output_wh += 500_000;
+    return { ...file, days };
+}
+
+test("daily rows are optional, ordered, anonymous and reconcile with months and totals", () => {
+    const file = withDays();
+    expect(isAccuracyFile(readFile(fixture))).toBe(true);
+    expect(isAccuracyFile(file)).toBe(true);
+    const { days } = file;
+    for (const broken of [
+        null,
+        [],
+        days.slice(1),
+        days.toReversed(),
+        days.with(2, days[1]!),
+        ...[
+            { plants: 4 },
+            { plants: 11 },
+            { day: "2099-06-31" },
+            { plant: 1 },
+            { output_wh: 0 },
+            { model_error_wh: -1 },
+            { plan_error_wh: 1.5 },
+        ].map((change) => days.with(1, { ...days[1]!, ...change })),
+    ])
+        expect(isAccuracyFile({ ...file, days: broken })).toBe(false);
+    file.months[0]!.other.output_wh++;
+    file.months[1]!.other.output_wh--;
+    expect(isAccuracyFile(file)).toBe(false);
+    file.months = readFile(fixture).months;
+    file.total.yekdem.plan_error_wh++;
+    expect(isAccuracyFile(file)).toBe(false);
+});
+
+test("the comparison still works with a file without days", async ({
+    page,
+}) => {
+    const file = readFile(fixture);
+    file.total.other.plan_error_wh += 59e9;
+    await withAccuracyFile(file, async (origin) => {
+        for (const language of languages) {
+            await page.goto(origin + paths[language]);
+            await expect(page.locator("#accuracy-daily")).toHaveText(
+                language === "tr" ? "59 GWh daha az hata" : "59 GWh less error",
+            );
+            await expect(page.locator("#accuracy-daily + p")).toHaveText(
+                language === "tr"
+                    ? "Bugünkü modelimizin ve ilk KGÜP'ün gündüz saatlerindeki mutlak hatalarını her santral için saat saat topladık."
+                    : "We summed the absolute errors of our current model and the first KGÜP for each plant and daylight hour.",
+            );
+            await expect(page.locator("main input[type=range]")).toHaveCount(0);
+            await expect(
+                page.locator('[aria-labelledby="accuracy-result"] table'),
+            ).toBeVisible();
+        }
+    });
+});
+
+test.describe("Daily errors on a phone", () => {
+    test.use({ hasTouch: true, viewport: { width: 390, height: 844 } });
+    test("a day opens with both absolute errors by keyboard, mouse and touch", async ({
+        page,
+    }) => {
+        await withAccuracyFile(withDays(), async (origin) => {
+            for (const language of languages) {
+                const tr = language === "tr";
+                await page.goto(origin + paths[language]);
+                const field = page.locator(
+                    '[aria-labelledby="accuracy-daily"]',
+                );
+                const slider = field.getByRole("slider", {
+                    name: tr ? "Karşılaştırma günü" : "Comparison day",
+                });
+                await expect(field).toContainText(tr ? "29 gün" : "29 days");
+                await expect(field).toContainText(
+                    tr ? "1 gün Eşit" : "1 day Equal",
+                );
+                const read = async (
+                    date: string,
+                    model: number,
+                    plan: number,
+                ) => {
+                    await expect(field.locator("time")).toHaveText(date);
+                    const reading = field.locator('[aria-live="polite"]');
+                    await expect(reading).toContainText(
+                        `${tr ? "Model hatası" : "Model error"} ${model} MWh`,
+                    );
+                    await expect(reading).toContainText(
+                        `${tr ? "İlk KGÜP hatası" : "First KGÜP error"} ${plan} MWh`,
+                    );
+                    const delta = plan - model;
+                    const change =
+                        delta > 0
+                            ? tr
+                                ? "daha az hata"
+                                : "less error"
+                            : tr
+                              ? "daha çok hata"
+                              : "more error";
+                    await expect(reading).toContainText(
+                        delta
+                            ? `${Math.abs(delta)} MWh ${change}`
+                            : tr
+                              ? "Hatalar eşit"
+                              : "Equal errors",
+                    );
+                    await expect(slider).toHaveAttribute(
+                        "aria-valuetext",
+                        new RegExp(`${date}.*${model} MWh.*${plan} MWh`),
+                    );
+                };
+                await read(tr ? "2 Haziran 2099" : "2 June 2099", 7, 21);
+                await expect(
+                    field.locator('[aria-live="polite"]'),
+                ).toContainText("69 MWh");
+                await slider.press("ArrowLeft");
+                await read(tr ? "1 Haziran 2099" : "1 June 2099", 7, 5);
+                await slider.press("Home");
+                await read(tr ? "31 Mayıs 2099" : "31 May 2099", 16, 16);
+                await slider.press("ArrowRight");
+                await read(tr ? "1 Haziran 2099" : "1 June 2099", 7, 5);
+                await field
+                    .getByRole("button", {
+                        name: tr ? "Sonraki gün" : "Next day",
+                    })
+                    .click();
+                await read(tr ? "2 Haziran 2099" : "2 June 2099", 7, 21);
+                await field
+                    .getByRole("button", {
+                        name: tr ? "Önceki gün" : "Previous day",
+                    })
+                    .click();
+                await read(tr ? "1 Haziran 2099" : "1 June 2099", 7, 5);
+                await slider.press("End");
+                await read(tr ? "30 Haziran 2099" : "30 June 2099", 7, 13);
+                await slider.scrollIntoViewIfNeeded();
+                const box = (await slider.boundingBox())!;
+                const y = box.y + box.height / 2;
+                await page.mouse.click(box.x + 2, y);
+                await read(tr ? "31 Mayıs 2099" : "31 May 2099", 16, 16);
+                await page.touchscreen.tap(box.x + (box.width * 2.5) / 31, y);
+                await read(tr ? "2 Haziran 2099" : "2 June 2099", 7, 21);
+                expect(await accessibilityViolations(page)).toEqual([]);
+            }
+        });
+    });
+});
+
+test("without scripts all days remain in the plot and the table", async ({
+    browser,
+}) => {
+    const context = await browser.newContext({
+        javaScriptEnabled: false,
+        viewport: { width: 320, height: 700 },
+    });
+    const page = await context.newPage();
+    try {
+        await withAccuracyFile(withDays(), async (origin) => {
+            for (const language of languages) {
+                const tr = language === "tr";
+                await page.goto(origin + paths[language]);
+                const field = page.locator(
+                    '[aria-labelledby="accuracy-daily"]',
+                );
+                await expect(
+                    field.getByRole("img", {
+                        name: tr
+                            ? "Günlük hata farkı, MWh"
+                            : "Daily error difference, MWh",
+                    }),
+                ).toBeVisible();
+                await expect(field.getByRole("slider")).toHaveCount(0);
+                await expect(field.locator("time")).toHaveAttribute(
+                    "datetime",
+                    "2099-06-02",
+                );
+                await expect(
+                    field.locator('[aria-live="polite"]'),
+                ).toContainText(
+                    tr ? "14 MWh daha az hata" : "14 MWh less error",
+                );
+                await field.locator("summary").click();
+                const table = field.getByRole("table", {
+                    name: tr ? "Tüm günler, MWh" : "All days, MWh",
+                });
+                await expect(table.locator("tbody tr")).toHaveCount(31);
+                await expect(
+                    table
+                        .getByRole("row", { name: /^1 (Haz|Jun) 2099 / })
+                        .locator("td"),
+                ).toHaveText(["10", "68", "7", "5"]);
+                expect(await wideTo(page)).toBeLessThanOrEqual(0);
+                expect(
+                    await page
+                        .locator("main :is(td, time, b, strong)")
+                        .evaluateAll((elements) =>
+                            elements.some((element) =>
+                                getComputedStyle(
+                                    element,
+                                ).fontVariantNumeric.includes("tabular-nums"),
+                            ),
+                        ),
+                ).toBe(false);
+                const monthly = page.locator('section[data-group="yekdem"]');
+                const bars = field.getByRole("img").locator("path");
+                const stroke = (element: Element) =>
+                    getComputedStyle(element).stroke;
+                for (const [index, series] of ["model", "plan"].entries()) {
+                    const line = monthly.locator(
+                        `[data-series="${series}"] polyline`,
+                    );
+                    expect(await line.evaluate(stroke)).toBe(
+                        await bars.nth(index + 1).evaluate(stroke),
+                    );
+                }
+            }
+        });
+    } finally {
+        await context.close();
+    }
 });
