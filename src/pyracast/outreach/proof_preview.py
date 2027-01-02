@@ -49,7 +49,7 @@ class Preview:
             return ""
         if language == "en":
             if self.payload["status"] == "insufficient_history":
-                return "We do not yet have enough data to compare your plant for this period."
+                return "There is not enough data to compare your plant for this period."
             return "We cannot provide a comparison for this period."
         return "\n".join(
             [self.payload["message"], *(item["message"] for item in self.payload["refusals"])]

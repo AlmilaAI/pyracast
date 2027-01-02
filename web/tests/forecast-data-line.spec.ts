@@ -66,7 +66,7 @@ test("a forecast whose newer data did not come shows a warning notice", async ({
     );
     await expect(panel.getByText(`Prepared ${shown}`)).toBeVisible();
     await expect(panel.locator(".notice.warning")).toHaveText([
-        "No newer forecast could be made; the one shown is older.",
+        "Showing the previous forecast; it updates by itself once the new one is ready.",
     ]);
     await expect(panel.locator(".tag")).toHaveCount(0);
 });

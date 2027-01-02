@@ -121,13 +121,11 @@ test("Settings opens Forecast email first with one-line deliveries and labeled q
     await expect(sentSummary).toContainText("Sent");
     await expect(sentItem).not.toContainText("08:45");
     await expect(sentItem).not.toContainText("09:01");
-    await expect(sentItem).not.toContainText(
-        "The email service could not be reached.",
-    );
+    await expect(sentItem).not.toContainText("The email could not be sent.");
     await expect(failedSummary).toContainText("2 Jun 2026, 09:00");
     await expect(failedSummary).toContainText("Not sent");
     await expect(
-        failedItem.getByText("The email service could not be reached."),
+        failedItem.getByText("The email could not be sent."),
     ).toBeVisible();
     await expect(sentItem.getByText("owner@example.com")).toBeHidden();
     await sentSummary.click();

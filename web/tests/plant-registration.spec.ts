@@ -706,7 +706,7 @@ for (const [language, mount, width] of [
         await expect(page.locator("details input, details select")).toHaveCount(
             0,
         );
-        // Not known yet lists only EIC code, with an Add button back to step 3's EIC field.
+        // Missing details lists only EIC code, with an Add button back to step 3's EIC field.
         await expect(
             page.getByText(
                 tr
@@ -1055,7 +1055,7 @@ for (const language of ["en", "tr"] as const) {
         await page.getByLabel("kW / kWp").check();
         await expect(dcInput).toHaveValue("1200");
 
-        // (b) A device that lets nothing out records 0 MW and does NOT list export_limit under Not known yet.
+        // (b) A device that lets nothing out records 0 MW and does NOT list export_limit under Missing details.
         await page
             .getByRole("button", { name: tr ? "Devam et" : "Continue" })
             .click();
@@ -1115,8 +1115,8 @@ for (const language of ["en", "tr"] as const) {
         await expect(
             page.getByText(
                 tr
-                    ? "Bu kurulum şekli için henüz tahmin yapılmıyor. Pyracast açıklamanızı okuyacaktır."
-                    : "No forecast for this mounting yet. Pyracast will read your description.",
+                    ? "Bu kurulum şekli için tahmin yapılmıyor; açıklamanızı Pyracast inceler."
+                    : "No forecast is made for this mounting; Pyracast reviews your description.",
             ),
         ).toBeVisible();
         // V1: Review footer does NOT contradict a non-forecast notice.
@@ -1130,8 +1130,8 @@ for (const language of ["en", "tr"] as const) {
         await expect(
             page.getByText(
                 tr
-                    ? "Bu kurulum şekli için henüz tahmin yapılmıyor. Pyracast açıklamanızı okuyacaktır."
-                    : "No forecast for this mounting yet. Pyracast will read your description.",
+                    ? "Bu kurulum şekli için tahmin yapılmıyor; açıklamanızı Pyracast inceler."
+                    : "No forecast is made for this mounting; Pyracast reviews your description.",
             ),
         ).toBeVisible();
         await expect(
@@ -1591,7 +1591,7 @@ test("V1, V3, V7, V8, V11: honest several-directions notice, inline refresh keep
     await page.locator('input[name="permitted_power_text"]').fill("400");
     await page.getByRole("button", { name: "Continue" }).click();
 
-    // Undeclared direction appears under "Not known yet" instead of assumed "South" under "What we assumed".
+    // Undeclared direction appears under "Missing details" instead of assumed "South" under "Values we filled in for you".
     await expect(
         page.getByText(
             "The panels face several directions. The main direction is not known yet.",
@@ -1599,7 +1599,9 @@ test("V1, V3, V7, V8, V11: honest several-directions notice, inline refresh keep
     ).toBeVisible();
     await expect(
         page.locator(".review-block").filter({
-            has: page.getByRole("heading", { name: "What we assumed" }),
+            has: page.getByRole("heading", {
+                name: "Values we filled in for you",
+            }),
         }),
     ).not.toContainText(/south/i);
 
@@ -1611,7 +1613,7 @@ test("V1, V3, V7, V8, V11: honest several-directions notice, inline refresh keep
     await cancelTilt.click();
     await expect(tiltChange).toBeFocused();
 
-    // V3: saving tilt while preview reloads keeps "What we assumed" and open Technical assumptions mounted,
+    // V3: saving tilt while preview reloads keeps "Values we filled in for you" and open Technical assumptions mounted,
     // shows "Updating…", returns focus to Change: Tilt, and shows inline error next to the row on failure.
     const details = page.locator("details.review-technical-details");
     await details.locator("summary").click();
@@ -1878,7 +1880,7 @@ test("pending mounting and power refusals both identify their date", async ({
 
     await expect(
         page.getByText(
-            "From 1 October 2025: No forecast for this mounting yet. Pyracast will read your description.",
+            "From 1 October 2025: No forecast is made for this mounting; Pyracast reviews your description.",
         ),
     ).toBeVisible();
     await expect(
@@ -1962,7 +1964,7 @@ test("wizard validation, warnings, east-west share override, preview 400 jump, s
     await expect(page.getByText("Write one sentence.")).toBeVisible();
     await expect(
         page.getByText(
-            "No forecast for this mounting yet. Pyracast will read your description.",
+            "No forecast is made for this mounting; Pyracast reviews your description.",
         ),
     ).toBeVisible();
 
@@ -2115,7 +2117,7 @@ test("wizard validation, warnings, east-west share override, preview 400 jump, s
     await page.locator('input[name="zero_export_device"][value="yes"]').check();
     await expect(
         page.getByText(
-            "No forecast yet when a device stops energy going to the grid.",
+            "No forecast is made when a device stops energy going to the grid.",
         ),
     ).toBeVisible();
     await page
@@ -2288,7 +2290,7 @@ test("undeclared direction shows not known yet instead of assumed South on revie
     await page.getByRole("button", { name: "Continue" }).click();
 
     const assumedSection = page.locator(".review-block").filter({
-        has: page.getByRole("heading", { name: "What we assumed" }),
+        has: page.getByRole("heading", { name: "Values we filled in for you" }),
     });
     await expect(assumedSection).not.toContainText("South");
     await expect(
@@ -2296,7 +2298,7 @@ test("undeclared direction shows not known yet instead of assumed South on revie
     ).toHaveCount(0);
 
     const notKnownSection = page.locator(".review-block").filter({
-        has: page.getByRole("heading", { name: "Not known yet" }),
+        has: page.getByRole("heading", { name: "Missing details" }),
     });
     await expect(notKnownSection).toContainText(
         "The panels face several directions. The main direction is not known yet.",
@@ -3015,7 +3017,7 @@ test("failed compass direction correction keeps entered direction across row, Se
     );
     await page.getByRole("button", { name: "Cancel: Direction" }).click();
 
-    // Retry succeeds and moves West into What we assumed.
+    // Retry succeeds and moves West into Values we filled in for you.
     await notKnownList.getByRole("button", { name: "Try again" }).click();
     await expect(
         page.getByRole("button", { name: "Set direction" }),
@@ -4739,7 +4741,9 @@ for (const language of ["en", "tr"] as const) {
 
         const assumedBlock = page.locator(".review-block").filter({
             has: page.getByRole("heading", {
-                name: tr ? "Varsaydıklarımız" : "What we assumed",
+                name: tr
+                    ? "Sizin için doldurduğumuz değerler"
+                    : "Values we filled in for you",
             }),
         });
         await expect(

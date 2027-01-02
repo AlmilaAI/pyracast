@@ -38,10 +38,10 @@ from pyracast.notifications.formats import energy_number
 from pyracast.notifications.jobs import process_notification
 from pyracast.notifications.models import NotificationDelivery
 from pyracast.notifications.operations import configure_reminders
-from pyracast.notifications.reminder_notice import due_line, reminder_footer
+from pyracast.notifications.reminder_notice import reminder_footer
 from pyracast.notifications.rendering import (
     ForecastMail,
-    not_ready_text,
+    not_in_email_text,
     render_forecast,
     render_no_forecast,
 )
@@ -355,7 +355,7 @@ def test_stale_notice_partial_loss_question_no_forecast_and_duplicate_filename(
             MailIdentity(3, "Hayat Kimya", 3, "Bor GES", show_plant_id=False),
             date(2026, 12, 22),
             ForecastMail(footer="Footer", plant_url=f"{ORIGIN}/app/w/3/plants/3/forecast/"),
-            not_ready=not_ready_text(datetime(2026, 12, 21, 12, 25, tzinfo=UTC), TZ),
+            not_ready=not_in_email_text(),
             units=display_units_for(100.0, "licensed"),
         )
 
@@ -382,9 +382,9 @@ def test_stale_notice_partial_loss_question_no_forecast_and_duplicate_filename(
     assert "Varsay\u0131m:" not in body
 
     expected_stale = (
-        "The forecast could not be updated. Last update: 21 Dec 2026, 08:00"
+        "Showing the previous forecast. Last update: 21 Dec 2026, 08:00"
         if language == "en"
-        else "Tahmin güncellenemedi. Son güncelleme: 21 Aral\u0131k 2026, 08:00"
+        else "Önceki tahmin gösteriliyor. Son güncelleme: 21 Aral\u0131k 2026, 08:00"
     )
     preview, visible = html.split('class="mail-preheader"', 1)[1].split("</div>", 1)
     tomorrow, today = ("135.80", "120.55") if language == "en" else ("135,80", "120,55")
@@ -411,7 +411,7 @@ def test_stale_notice_partial_loss_question_no_forecast_and_duplicate_filename(
             ),
         )
     expected_headline = (
-        "The forecast could not be updated." if language == "en" else "Tahmin güncellenemedi."
+        "Showing the previous forecast." if language == "en" else "Önceki tahmin gösteriliyor."
     )
     assert expected_headline in no_slot_rendered["body"]
     assert "Last update:" not in no_slot_rendered["body"]
@@ -427,19 +427,17 @@ def test_stale_notice_partial_loss_question_no_forecast_and_duplicate_filename(
 
     # Shortened no-forecast sentence and preheader.
     expected_no_data = (
-        "Tomorrow's forecast is not ready yet. If it becomes ready, we will email you again by "
-        "15:25."
+        "This email has no forecast for tomorrow; the latest is in Pyracast."
         if language == "en"
-        else "Yar\u0131n\u0131n tahmini henüz haz\u0131r değil. "
-        "Haz\u0131r olursa en geç 15:25'te yeniden e-posta göndeririz."
+        else "Bu e-postada yar\u0131n\u0131n tahmini yok; en güncel hâli Pyracast'te."
     )
     assert expected_no_data in no_data["body"]
     assert "no figures" not in no_data["body"]
     assert "rakam yoktur" not in no_data["body"]
     no_data_preheader = (
-        "Tomorrow&#x27;s forecast is not ready yet."
+        "This email has no forecast for tomorrow."
         if language == "en"
-        else "Yar\u0131n\u0131n tahmini henüz haz\u0131r değil."
+        else "Bu e-postada yar\u0131n\u0131n tahmini yok."
     )
     assert f">{no_data_preheader}</div>" in no_data["html"]
 
@@ -685,7 +683,7 @@ def test_body_workbook_and_forecast_page_agree_hour_by_hour(
 
 
 @pytest.mark.parametrize("language", ["en", "tr"])
-def test_kept_stop_figures_stale_notice_late_line_and_hourly_precision(language: str) -> None:
+def test_kept_stop_figures_stale_notice_and_hourly_precision(language: str) -> None:
     ctx = _forecast_context(
         whole_plant=True,
         outage=_hourly_payload(date(2026, 12, 22), [0.0, 25.61725, 84.5674, 0.0]),
@@ -699,9 +697,6 @@ def test_kept_stop_figures_stale_notice_late_line_and_hourly_precision(language:
                 footer=FOOTERS[language],
                 plant_url=f"{ORIGIN}/app/w/3/plants/3/forecast/",
                 outages_url=f"{ORIGIN}/app/w/3/plants/3/outages/",
-                due_line="Sent late (due at 08:00)."
-                if language == "en"
-                else "Geç gönderildi (planlanan saat 08:00).",
             ),
         )
     body = rendered["body"]
@@ -720,14 +715,9 @@ def test_kept_stop_figures_stale_notice_late_line_and_hourly_precision(language:
         else [("09:00", "25,617"), ("10:00", "84,567")]
     )
     stale_text = (
-        "The forecast could not be updated. Last update: 21 Dec 2026, 08:00"
+        "Showing the previous forecast. Last update: 21 Dec 2026, 08:00"
         if language == "en"
-        else "Tahmin güncellenemedi. Son güncelleme: 21 Aral\u0131k 2026, 08:00"
-    )
-    late_text = (
-        "Sent late (due at 08:00)."
-        if language == "en"
-        else "Geç gönderildi (planlanan saat 08:00)."
+        else "Önceki tahmin gösteriliyor. Son güncelleme: 21 Aral\u0131k 2026, 08:00"
     )
     assert with_stop in body
     assert without_stop_note in body
@@ -737,8 +727,6 @@ def test_kept_stop_figures_stale_notice_late_line_and_hourly_precision(language:
     assert _parse_html_hours(html) == expected_hours
     assert stale_text in body
     assert stale_text.replace(". ", ".</strong> ") in html
-    assert late_text in body
-    assert late_text in html
 
     book = load_workbook(BytesIO(b64decode(rendered["attachment_base64"])))
     sheet = book.worksheets[0]
@@ -934,31 +922,9 @@ def test_invitation_mail_names_workspace_and_inviter_and_hides_member_role(
     assert "ops@pyracast.example" not in admin_mail.body
 
 
-@pytest.mark.django_db(transaction=True)
 @pytest.mark.parametrize("language", ["en", "tr"])
-def test_shortened_footer_and_due_line(language: str) -> None:
-    system = make_system(approved=True)
-    schedule = configure_reminders(
-        Member(system.member),
-        system.tenant.pk,
-        system.region.pk,
-        expected_member_set=member_set(system.tenant.pk),
-        language=language,
-        enabled=True,
-        recipients=["reader@example.com"],
-        now=NOW,
-    )
-    delivery = NotificationDelivery(
-        schedule=schedule,
-        scheduled_for=datetime(2026, 12, 21, 5, 0, tzinfo=UTC),
-        preparation_deadline=datetime(2026, 12, 21, 5, 30, tzinfo=UTC),
-    )
+def test_shortened_footer(language: str) -> None:
     with translation.override(language):
-        assert due_line(delivery) == (
-            "Sent late (due at 08:00)."
-            if language == "en"
-            else "Geç gönderildi (planlanan saat 08:00)."
-        )
         assert reminder_footer() == FOOTERS[language]
 
 

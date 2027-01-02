@@ -261,9 +261,7 @@ def firm_step(region: Region, reasons: tuple[ForecastReason, ...]) -> Step | Non
 def _forecast_steps(region: Region, reasons: tuple[ForecastReason, ...]) -> tuple[Step, ...]:
     if any(map(_beyond_the_reader, reasons)):
         return (
-            _open_plant(
-                region, _("No forecast can be made for this plant yet; its page says why.")
-            ),
+            _open_plant(region, _("No forecast is made for this plant now; its page says why.")),
         )
     step = firm_step(region, reasons)
     return (step,) if step else ()
@@ -272,7 +270,9 @@ def _forecast_steps(region: Region, reasons: tuple[ForecastReason, ...]) -> tupl
 def _collecting(reason: ForecastReason) -> str:
     if (progress := reason.progress) is None:
         if reason.code == ForecastWaitCode.WAITING_FOR_WEATHER_DATA:
-            return str(_("Waiting for weather data at the plant's location."))
+            return str(
+                _("The forecast follows once the weather data at the plant's location is complete.")
+            )
         return ""
     if progress.meter_days < progress.required_meter_days:
         returning = _(

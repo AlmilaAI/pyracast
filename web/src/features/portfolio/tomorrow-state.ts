@@ -132,7 +132,7 @@ type TomorrowPlant = {
     kind: DayTotal["kind"] | "waiting" | "unreadable";
     dayTotalMwh: number | null;
     previous: boolean;
-    provisional: boolean;
+    provisionalRecordDays: number | null;
     measurementBasis: ExportBasis | null;
 };
 
@@ -217,7 +217,7 @@ export function tomorrowSnapshot(
         const state = read && tomorrowReadState(read, stalled);
         if (read && isRecomputing(read, stalled)) recomputing = true;
         const total: DayTotal = data ? dayTotal(data) : { kind: "none" };
-        const included = total.kind !== "none";
+        const included = data !== undefined && total.kind !== "none";
         plants.push({
             site,
             read,
@@ -234,8 +234,10 @@ export function tomorrowSnapshot(
             dayTotalMwh: total.kind === "total" ? total.energy : null,
             previous:
                 included &&
-                (state === "superseded" || data?.freshness === "stale"),
-            provisional: included && data?.provisional_record_days != null,
+                (state === "superseded" || data.freshness === "stale"),
+            provisionalRecordDays: included
+                ? (data.provisional_record_days ?? null)
+                : null,
             measurementBasis: measurementBasisOf(site, read, included),
         });
     }

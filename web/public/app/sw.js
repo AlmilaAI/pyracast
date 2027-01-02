@@ -109,14 +109,14 @@ const TEXTS = {
         calculatedAfterwards: "Model forecast",
         latestUsableProduction: (day) => `Latest usable production: ${day}`,
         latestUsableProductionStale:
-            "The forecast is corrected with production up to that day. Until newer data arrives, it can become less accurate.",
+            "The forecast updates automatically as new production data arrives.",
         provisionalForecast: (days) =>
-            `Provisional forecast, based on ${days} days of the plant's production.`,
+            `Calculated with ${days} days of the plant's production.`,
         forecastEmailLater:
-            "The forecast email starts with 14 days of production.",
+            "It fits your plant better as new production arrives; the forecast emails start once there are 14 days.",
         updatedAt: (when) => `Updated ${when}`,
         checkOnline: "Connect to the internet to check this day's forecast.",
-        forecastOverdue: "Newer forecast data was not available.",
+        forecastOverdue: "Showing the previous forecast.",
         reasons: {
             configuration_unavailable: "No forecast data for this day.",
             forecast_unavailable: "No forecast data for this day.",
@@ -238,14 +238,15 @@ const TEXTS = {
         calculatedAfterwards: "Model tahmini",
         latestUsableProduction: (day) => `Son kullanılabilir üretim: ${day}`,
         latestUsableProductionStale:
-            "Tahmin o tarihe kadarki üretimle düzeltiliyor. Yeni üretim verisi gelene kadar doğruluğu azalabilir.",
+            "Yeni üretim verisi geldikçe tahmin otomatik güncellenir.",
         provisionalForecast: (days) =>
-            `Geçici tahmin: santralin ${days} günlük üretimiyle hesaplandı.`,
-        forecastEmailLater: "Tahmin e-postası 14 günlük üretimle başlar.",
+            `Santralin ${days} günlük üretimiyle hesaplandı.`,
+        forecastEmailLater:
+            "Yeni üretim geldikçe tahmin santralinize daha iyi uyar; tahmin e-postaları 14 gün tamamlanınca başlar.",
         updatedAt: (when) => `Güncellendi ${when}`,
         checkOnline:
             "Bu günün tahminini kontrol etmek için internete bağlanın.",
-        forecastOverdue: "Daha yeni tahmin verisi alınamadı.",
+        forecastOverdue: "Önceki tahmin gösteriliyor.",
         reasons: {
             configuration_unavailable: "Bu gün için tahmin verisi yok.",
             forecast_unavailable: "Bu gün için tahmin verisi yok.",

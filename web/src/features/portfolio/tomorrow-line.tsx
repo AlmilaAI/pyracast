@@ -87,7 +87,9 @@ function Shown({
                       strong: (chunks: ReactNode) => <strong>{chunks}</strong>,
                   })}
             {forecast.provisional_record_days != null &&
-                ` · ${t("tomorrowProvisional")}`}
+                ` · ${t("tomorrowProvisional", {
+                    days: forecast.provisional_record_days,
+                })}`}
             <MadeAt forecast={forecast} retrying={retrying} />
             {needsLongerFile(forecast) &&
                 ` · ${config(`forecastNotice.longer_file${canWrite ? "" : "_readonly"}`)}`}

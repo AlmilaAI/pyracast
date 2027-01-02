@@ -519,7 +519,7 @@ def test_comparison_tracks_the_failed_live_call_and_its_replacement(
                 state.refresh_from_db()
                 assert state.attempts == attempt
     assert set(states.values_list("status", flat=True)) == {"failed"}
-    check("failed", "Forecast update failed.")
+    check("failed", "The forecast update was not completed.")
     now += timedelta(minutes=1)
     rp.cancel(full, now)
     rp.cancel(partial, now)

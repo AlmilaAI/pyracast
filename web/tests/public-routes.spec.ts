@@ -156,3 +156,38 @@ test("security.txt is served directly with RFC 9116 fields, revalidating cache, 
         ).toThrow();
     }
 });
+
+test("robots.txt welcomes named assistants under the rules of every other crawler", async ({
+    request,
+}) => {
+    const response = await request.get("/robots.txt");
+    expect(response.status()).toBe(200);
+    expect(response.headers()["content-type"]).toContain("text/plain");
+    const [everyone, assistants, sitemap, ...rest] = (await response.text())
+        .trim()
+        .split("\n\n")
+        .map((group) =>
+            group.split("\n").filter((line) => !line.startsWith("#")),
+        );
+    const named = (group: string[]) =>
+        group.filter((line) => line.startsWith("User-Agent: "));
+    const rules = (group: string[]) =>
+        group.filter((line) => !line.startsWith("User-Agent: "));
+    expect(rest).toEqual([]);
+    expect(named(everyone!)).toEqual(["User-Agent: *"]);
+    expect(rules(everyone!)).toEqual([
+        "Allow: /",
+        "Disallow: /api/",
+        "Disallow: /admin/",
+        "Disallow: /health/",
+    ]);
+    expect(rules(assistants!)).toEqual(rules(everyone!));
+    expect(named(assistants!)).toEqual(
+        expect.arrayContaining([
+            "User-Agent: OAI-SearchBot",
+            "User-Agent: Google-Extended",
+            "User-Agent: __usage_ai-training",
+        ]),
+    );
+    expect(sitemap).toEqual([`Sitemap: ${siteOrigin}/sitemap.xml`]);
+});

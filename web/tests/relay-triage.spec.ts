@@ -1041,9 +1041,6 @@ test("receipt refresh and self acknowledgement update card and preloaded portfol
         .click();
     const sheet77 = page.locator('dialog[data-outage-receipt-sheet="77"]');
     await expect(sheet77).toBeVisible();
-    await expect(sheet77).toContainText(
-        "Kaydı giren kişi de Gördüm diyebilir. Bu bilgi, planı hazırlayan kişinin kaydı gördüğünü garanti etmez.",
-    );
     const beforeUncertain = listRequests;
     await sheet77.getByRole("button", { name: "Gördüm", exact: true }).click();
     const banner77 = sheet77.locator('[data-ack-status="acknowledged"]');

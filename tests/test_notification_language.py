@@ -64,15 +64,15 @@ def test_schedule_pins_explicit_language_for_every_recipient_and_defaults_to_eng
     [
         (
             "en",
-            "no forecast for Wed 11 Nov",
-            "Tomorrow's forecast is not ready yet. If it becomes ready, we will email you again "
-            "by 15:25.",
+            "no forecast for Wed 11 Nov in this email",
+            "This email has no forecast for tomorrow; the latest is in Pyracast. "
+            "If it is ready by 15:24, we will email you again.",
         ),
         (
             "tr",
-            "11 Kas\u0131m Çarşamba tahmini henüz yok",
-            "Yar\u0131n\u0131n tahmini henüz haz\u0131r değil. "
-            "Haz\u0131r olursa en geç 15:25'te yeniden e-posta göndeririz.",
+            "bu e-postada 11 Kas\u0131m Çarşamba tahmini yok",
+            "Bu e-postada yar\u0131n\u0131n tahmini yok; en güncel hâli Pyracast'te. "
+            "15:24 öncesinde haz\u0131r olursa yeniden e-posta göndeririz.",
         ),
     ],
 )
@@ -113,7 +113,7 @@ def test_mail_rendering_restores_the_caller_language_and_preserves_typed_workboo
     assert "Yar\u0131n · 11 Kas\u0131m 2026 \u00c7ar\u015famba: 150,00 MWh" in message.body
     sheet = attached_sheet(message)
     assert sheet.title == "Tahmin"
-    assert str(sheet["A6"].value).startswith("Tahmin güncellenemedi.")
+    assert str(sheet["A6"].value).startswith("Önceki tahmin gösteriliyor.")
     assert sheet["A8"].value == datetime(2026, 11, 11)
     assert sheet["A8"].number_format == "dd mmm yyyy"
     assert sheet["C8"].value == 150
@@ -150,7 +150,7 @@ def test_an_old_forecast_shows_its_localized_time_under_the_unavailable_sentence
     delivery.language = "tr"
     prepare_without_wait(delivery, SLOT)
     message = build_message(delivery)
-    expected = f"Tahmin güncellenemedi. Son güncelleme: {9 - days} Kas\u0131m 2026, 16:00"
+    expected = f"Önceki tahmin gösteriliyor. Son güncelleme: {9 - days} Kas\u0131m 2026, 16:00"
     assert expected in message.body
     assert (
         selected.slot_at.astimezone(ZoneInfo(system.region.timezone)).strftime("%H:%M") == "16:00"

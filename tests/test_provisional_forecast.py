@@ -2,6 +2,7 @@ from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
 from dataclasses import replace
 from datetime import date, timedelta
+from io import BytesIO
 from typing import Any
 
 import pytest
@@ -10,6 +11,7 @@ from django.contrib.auth.models import User
 from django.db import connection
 from django.test import Client
 from django.test.utils import CaptureQueriesContext
+from openpyxl import load_workbook
 
 from pyracast.accounts.models import Membership, Tenant, WorkspaceRole
 from pyracast.forecast_method.contract import MethodInput, MethodOutput
@@ -161,6 +163,29 @@ def test_comparison_marks_each_past_day_by_its_own_record(
     assert [day["provisional_record_days"] for day in unmarked] == [None, None, None]
     assert [day["provisional_record_days"] for day in marked] == [13, None, None]
     assert len(after) == len(before)
+
+
+@pytest.mark.parametrize(
+    ("record_days", "said"),
+    [
+        (1, "Calculated with 1 day of the plant's production."),
+        (9, "Calculated with 9 days of the plant's production."),
+        (14, None),
+    ],
+)
+def test_the_excel_file_of_a_day_says_how_much_production_its_forecast_rests_on(
+    series_reads: SeriesReads, record_days: int, said: str | None
+) -> None:
+    _on_short_record(series_reads.issue(1), record_days)
+
+    file = series_reads.client.get(
+        series_reads.path("forecast/export"), {"date": local_day(1).isoformat()}
+    )
+
+    assert file.status_code == 200
+    sheet = load_workbook(BytesIO(file.content)).worksheets[0]
+    notes = [str(cell.value) for cell in sheet["A"] if "production." in str(cell.value)]
+    assert notes == ([said] if said else [])
 
 
 def test_the_mark_follows_workspace_access(series_reads: SeriesReads) -> None:
