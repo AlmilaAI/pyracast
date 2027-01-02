@@ -1186,6 +1186,85 @@ test("found-plant review shows refresh failure with retry while keeping older as
     expect(previewCalls).toBe(3);
 });
 
+for (const language of ["en", "tr"] as const) {
+    const tr = language === "tr";
+
+    test(`found-plant review corrects, keeps and clears the inverter capacity it sends (${language})`, async ({
+        page,
+    }) => {
+        const { submitted } = await openOnboarding(page, { language });
+        const previewed: unknown[] = [];
+        await page.route("**/api/tenants/1/sites/preview/", (route) => {
+            const body = route.request().postDataJSON() as Record<
+                string,
+                unknown
+            >;
+            const inverter = body.inverter_capacity_mw ?? null;
+            previewed.push(inverter);
+            return route.fulfill({
+                json: {
+                    ...previewResponse(body),
+                    inverter_capacity_mw: inverter,
+                },
+            });
+        });
+        await page
+            .getByRole("searchbox", {
+                name: tr
+                    ? "Santral adı veya EIC kodu"
+                    : "Plant name or EIC code",
+            })
+            .fill(HAMAL_EIC);
+        await page.getByRole("button", { name: /Hamal GES/ }).click();
+
+        const assumptions = page.locator("details.review-technical-details");
+        await assumptions.locator("summary").click();
+        const field = assumptions.getByRole("textbox", {
+            name: tr ? "İnverter gücü" : "Inverter capacity",
+        });
+        const button = (name: string) =>
+            assumptions.getByRole("button", { name, exact: true });
+        const change = button(tr ? "Değiştir" : "Change");
+        const save = button(tr ? "Kaydet" : "Save");
+
+        await button(tr ? "Ekle" : "Add").click();
+        await field.fill("0");
+        await save.click();
+        await expect(assumptions.getByRole("alert")).toHaveText(
+            tr ? "0'dan büyük bir değer girin." : "Enter a value above 0.",
+        );
+        await field.fill(tr ? "9,8" : "9.8");
+        await expect(assumptions.getByRole("alert")).toHaveCount(0);
+        await field.press("Enter");
+        await expect(assumptions).toContainText(
+            tr ? "9,8\u00a0MW AC" : "9.8\u00a0MW AC",
+        );
+        expect(previewed.at(-1)).toBe(9.8);
+
+        // A cancelled edit leaves the saved value, an emptied one takes it back.
+        await change.click();
+        await field.fill("7");
+        await button(tr ? "Vazgeç" : "Cancel").click();
+        await expect(assumptions).toContainText(tr ? "9,8" : "9.8");
+        await change.click();
+        await field.fill("");
+        await save.click();
+        await expect(button(tr ? "Ekle" : "Add")).toBeVisible();
+        expect(previewed.at(-1)).toBeNull();
+
+        await button(tr ? "Ekle" : "Add").click();
+        await field.fill("8");
+        await save.click();
+        await expect(change).toBeVisible();
+        await page
+            .getByRole("button", {
+                name: tr ? "Onaya gönder" : "Send for approval",
+            })
+            .click();
+        await expect.poll(() => submitted[0]?.inverter_capacity_mw).toBe(8);
+    });
+}
+
 test("found-plant inline location editor pastes map URLs and updates the map verification link", async ({
     page,
 }) => {

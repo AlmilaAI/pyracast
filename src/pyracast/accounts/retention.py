@@ -120,6 +120,7 @@ def _abandoned(cutoff: datetime) -> QuerySet[User]:
         User.objects.filter(
             is_active=True,
             last_login__isnull=True,
+            useractivity__isnull=True,
             date_joined__lte=cutoff,
             is_staff=False,
             is_superuser=False,

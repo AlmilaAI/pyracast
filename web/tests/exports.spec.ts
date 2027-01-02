@@ -1413,12 +1413,11 @@ test("in mixed-basis exports a suspended plant blanks only its own basis total a
         "2026-08-06",
         [
             {
-                name: "Depot · provisional forecast",
+                name: "Depot · from 9 days of production",
                 displayUnits: defaultDisplayUnits,
                 measurementBasis: "ac_generation",
                 hours: singleHour(3),
                 dayTotalMwh: 3,
-                provisional: true,
             },
             {
                 name: "East",
@@ -1450,12 +1449,12 @@ test("in mixed-basis exports a suspended plant blanks only its own basis total a
             "Date",
             "Start",
             "End",
-            "Depot · provisional forecast · Inverter output (MWh)",
+            "Depot · from 9 days of production · Inverter output (MWh)",
             "East · Energy delivered to the grid (MWh)",
             "Roof · previous forecast · Inverter output (MWh)",
             "Suspended · Energy delivered to the grid (MWh)",
             "Energy delivered to the grid · Total (MWh)",
-            "Inverter output · Total · includes provisional and previous forecasts (MWh)",
+            "Inverter output · Total · includes a previous forecast (MWh)",
         ],
         ["2026-08-06", "08:00", "09:00", 3, 6, 4, "No forecast", null, 7],
     ]);
@@ -1463,7 +1462,7 @@ test("in mixed-basis exports a suspended plant blanks only its own basis total a
         readable(partialMixed, fileTexts("en")).facts?.rows.slice(3),
     ).toEqual([
         [
-            "Depot · provisional forecast · Inverter output (MWh)",
+            "Depot · from 9 days of production · Inverter output (MWh)",
             { kind: "number", value: 3, decimals: 2 },
         ],
         [
@@ -1475,7 +1474,7 @@ test("in mixed-basis exports a suspended plant blanks only its own basis total a
             { kind: "number", value: 4, decimals: 2 },
         ],
         [
-            "Inverter output · Total · includes provisional and previous forecasts (MWh)",
+            "Inverter output · Total · includes a previous forecast (MWh)",
             { kind: "number", value: 7, decimals: 2 },
         ],
     ]);

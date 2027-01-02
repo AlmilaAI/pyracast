@@ -1822,8 +1822,8 @@ for (const language of ["en", "tr"] as const) {
         await expect(
             page.getByText(
                 tr
-                    ? "8 Mart 2026 tarihinden itibaren: Şebekeye veriş sınırı inverter gücünün altındayken henüz tahmin yapılmıyor. Bu sınırı uygulayan bir cihaz yoksa sınırı Ayarlar → Teknik bilgiler bölümünden silin."
-                    : "From 8 March 2026: Forecasts are not yet available while the grid export limit is below the inverter capacity. If no device applies this limit, clear it in Settings → Technical details.",
+                    ? "8 Mart 2026 tarihinden itibaren: Şebekeye veriş sınırı inverter gücünün altında olan santraller için tahmin yapılmıyor. Bu sınırı uygulayan bir cihaz yoksa sınırı Ayarlar → Teknik bilgiler bölümünden silin."
+                    : "From 8 March 2026: No forecast is made for plants whose grid export limit is below the inverter capacity. If no device applies this limit, clear it in Settings → Technical details.",
                 { exact: true },
             ),
         ).toBeVisible();
@@ -1946,8 +1946,8 @@ for (const language of ["en", "tr"] as const) {
         );
 
         const genericUnsupported = tr
-            ? "Şebekeye veriş sınırı inverter gücünün altındayken henüz tahmin yapılmıyor."
-            : "Forecasts are not yet available while the grid export limit is below the inverter capacity.";
+            ? "Şebekeye veriş sınırı inverter gücünün altında olan santraller için tahmin yapılmıyor."
+            : "No forecast is made for plants whose grid export limit is below the inverter capacity.";
         const clearLimit = tr
             ? "Bu sınırı uygulayan bir cihaz yoksa sınırı Ayarlar → Teknik bilgiler bölümünden silin."
             : "If no device applies this limit, clear it in Settings → Technical details.";
@@ -2097,7 +2097,7 @@ test("capacity keeps past and current blockers under the corresponding dates", a
     await expect(
         warnings.filter({
             hasText:
-                "Forecasts are not yet available when the grid export limit is zero.",
+                "No forecast is made for plants with a grid export limit of zero.",
         }),
     ).toHaveCount(1);
 });

@@ -61,10 +61,8 @@ def span_name(first: date, last: date) -> str:
 _VERDICTS = {
     Verdict.CLOSER: "hatamız %{percent} daha az",  # noqa: RUF001 -- Turkish copy.
     Verdict.NO_CLEAR_DIFFERENCE: "belirgin bir fark yok",
-    Verdict.FEW_DAYS: (
-        "farkın çoğu birkaç günden geliyor; o günler olmadan belirgin bir fark yok"  # noqa: RUF001 -- Turkish copy.
-    ),
-    Verdict.NOT_LASTING: "hatamız daha azdı, ama bu fark kalıcı değil",  # noqa: RUF001 -- Turkish copy.
+    Verdict.FEW_DAYS: "hatamız %{percent} daha az, farkın çoğu birkaç günden geliyor",  # noqa: RUF001 -- Turkish copy.
+    Verdict.NOT_LASTING: "hatamız %{percent} daha az, bazı dönemlerde bu fark yok",  # noqa: RUF001 -- Turkish copy.
     Verdict.PLAN_CLOSER: "KGÜP üretime bizden yakındı",  # noqa: RUF001 -- Turkish copy.
     Verdict.STOPPED: (
         "hesaba katılan {when} {what}, "  # noqa: RUF001 -- Turkish copy.
@@ -72,6 +70,7 @@ _VERDICTS = {
     ),
     Verdict.UNDECIDED: "bir sonuç için veri yeterli değil",
 }
+_NO_LEAD_BELOW = "hatamız %{percent} daha az, daha uzun dönem aşağıda"  # noqa: RUF001 -- Turkish copy.
 
 
 def _what_stopped(period: Period) -> str:
@@ -91,8 +90,10 @@ def _when_stopped(period: Period) -> str:
     return f"{_number(counted)} saatin {_number(stopped)} saatinde"
 
 
-def verdict_text(period: Period) -> str:
-    return _VERDICTS[period.verdict].format(
+def verdict_text(period: Period, *, no_lead_below: bool = False) -> str:
+    """A lead that does not last says so, or points to the longer period below that shows it."""
+    points_below = no_lead_below and period.verdict == Verdict.NOT_LASTING
+    return (_NO_LEAD_BELOW if points_below else _VERDICTS[period.verdict]).format(
         percent=period.percent,
         when=_when_stopped(period),
         what=_what_stopped(period),
@@ -143,14 +144,17 @@ def _later_outages(period: Period) -> str:
     return f"Bu günlerin hesabına sonradan kaydedilen bir arıza girdi: {_day_spans(days)}."  # noqa: RUF001 -- Turkish copy.
 
 
-def _block(period: Period, largest: Decimal, *, with_origin: bool) -> Block:
+def _block(period: Period, largest: Decimal, *, with_origin: bool, no_lead_below: bool) -> Block:
     plan, ours = shown_errors(period)
 
     def width(error: Decimal) -> int:
         return max(1, round(100 * error / largest)) if largest else 1
 
     return Block(
-        title=f"{span_name(period.first, period.last)}: {verdict_text(period)}",
+        title=(
+            f"{span_name(period.first, period.last)}: "
+            f"{verdict_text(period, no_lead_below=no_lead_below)}"
+        ),
         origin=_ORIGINS[period.origin] if with_origin else "",
         plan=f"{_number(plan)} MWh",
         forecast_label=forecast_label(period.origin),
@@ -188,7 +192,10 @@ def write_statement(plant_name: str, chosen: Period, longest: Period, *, public:
     apart = len({period.origin for period in periods}) > 1
     largest = max(error for period in periods for error in shown_errors(period))
     with translation.override("tr"):
-        blocks = [_block(period, largest, with_origin=apart) for period in periods]
+        blocks = [
+            _block(period, largest, with_origin=apart, no_lead_below=periods[-1].errors.lead <= 0)
+            for period in periods
+        ]
         if longest.span != chosen.span and longest.clock_doubted:
             blocks.append(_block_without_errors(longest))
         return Statement(

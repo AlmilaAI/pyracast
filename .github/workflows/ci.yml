@@ -742,6 +742,10 @@ jobs:
         if: ${{ !cancelled() && steps.uv.outcome == 'success' && steps.web_dependencies.outcome == 'success' }}
         run: npm run check:static
         working-directory: web
+      - name: Test the mail policy service
+        id: mail_policy
+        if: ${{ !cancelled() && steps.checkout.outcome == 'success' && steps.node.outcome == 'success' }}
+        run: node --test infra/cloudflare/mail-policy/worker.test.js
       - name: Summarize step outcomes
         id: summary
         if: *not-cancelled
@@ -753,9 +757,11 @@ jobs:
           OUTCOME_node: ${{ steps.node.outcome }}
           OUTCOME_web_dependencies: ${{ steps.web_dependencies.outcome }}
           OUTCOME_source_checks: ${{ steps.source_checks.outcome }}
+          OUTCOME_mail_policy: ${{ steps.mail_policy.outcome }}
           PREREQUISITES: >-
             {"checkout": [], "uv": ["checkout"], "node_release": ["checkout"], "node": ["node_release"],
-            "web_dependencies": ["checkout", "node"], "source_checks": ["uv", "web_dependencies"]}
+            "web_dependencies": ["checkout", "node"], "source_checks": ["uv", "web_dependencies"],
+            "mail_policy": ["checkout", "node"]}
         run: *report-step-outcomes
 
   python_part:

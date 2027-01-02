@@ -70,7 +70,7 @@ def test_unexpected_render_failure_sends_a_frozen_plain_unavailable_notice(
     assert delivery.status == "sent"
     assert len(messages) == 2
     assert messages[0].body == messages[1].body
-    assert "Tomorrow's forecast is not ready yet." in messages[0].body
+    assert "This email has no forecast for tomorrow; the latest is in Pyracast." in messages[0].body
     assert not messages[0].attachments
     assert delivery.method_issue_id is None
     assert delivery.today_issue_id is None
@@ -83,8 +83,7 @@ def test_a_broken_html_template_still_sends_the_same_frozen_plain_notice_on_retr
     region = delivery.schedule.region
     notice = (
         "Site\nWorkspace: Tenant\n\n"
-        "Tomorrow's forecast is not ready yet. If it becomes ready, we will email you again by "
-        "15:25."
+        "This email has no forecast for tomorrow; the latest is in Pyracast."
         "\n\nOpen plant in Pyracast:\n"
         f"{settings.PYRACAST_PUBLIC_ORIGIN}/app/w/{region.tenant_id}/plants/{region.pk}/forecast/"
         "\n\n--\n"
@@ -117,7 +116,7 @@ def test_a_broken_html_template_still_sends_the_same_frozen_plain_notice_on_retr
         assert delivery.status == "retry"
         assert prepared == {
             "format": "plain",
-            "subject": "Site: no forecast for Wed 11 Nov · Tenant",
+            "subject": "Site: no forecast for Wed 11 Nov in this email · Tenant",
             "body": notice,
             "stop_footer": True,
         }
@@ -127,7 +126,7 @@ def test_a_broken_html_template_still_sends_the_same_frozen_plain_notice_on_retr
     assert delivery.prepared_message == prepared
     assert delivery.status == "sent"
     assert [(message.subject, message.body) for message in messages] == [
-        ("Site: no forecast for Wed 11 Nov · Tenant", notice)
+        ("Site: no forecast for Wed 11 Nov in this email · Tenant", notice)
     ] * 2
     assert all(message.body.count(forecast_stop_url(delivery)) == 1 for message in messages)
     assert not any(getattr(message, "alternatives", None) for message in messages)
@@ -383,7 +382,7 @@ def test_open_loss_refresh_non_database_failure_keeps_frozen_forecast_and_logs(
     assert len(sent) == 1
     assert sent[0].body == frozen["body"]
     assert len(sent[0].attachments) == 1
-    assert "Tomorrow's forecast is not ready yet." not in str(sent[0].body)
+    assert "This email has no forecast" not in str(sent[0].body)
     assert "notification_open_loss_refresh_failed" in caplog.text
     assert "notification_preparation_failed" not in caplog.text
 
@@ -539,7 +538,7 @@ def test_open_loss_refresh_write_failure_before_sql_keeps_frozen_forecast(
     ((attachment_name, attachment_bytes, _mime),) = delivered.attachments
     assert attachment_name == frozen["attachment_name"]
     assert attachment_bytes == b64decode(frozen["attachment_base64"])
-    assert "Tomorrow's forecast is not ready yet." not in str(delivered.body)
+    assert "This email has no forecast" not in str(delivered.body)
     assert any(
         isinstance(r.msg, dict)
         and r.msg.get("event") == "notification_open_loss_refresh_failed"
@@ -651,7 +650,7 @@ def test_first_preparation_open_loss_failure_sends_ordinary_forecast_and_logs(
     assert delivered_xlsx == control_xlsx
     assert "/outages/" not in str(delivered.body)
     assert "/outages/" not in delivered_html
-    assert "Tomorrow's forecast is not ready yet." not in str(delivered.body)
+    assert "This email has no forecast" not in str(delivered.body)
     assert (
         sum(
             isinstance(r.msg, dict)
@@ -762,7 +761,9 @@ def test_open_loss_guard_preserves_db_errors_other_prep_failures_and_retry_d2(
     assert wb_delivery.forecast_kind == "unavailable"
     assert wb_delivery.prepared_message is not None
     assert wb_delivery.prepared_message["format"] == "plain"
-    assert "Tomorrow's forecast is not ready yet." in str(wb_sent[0].body)
+    assert "This email has no forecast for tomorrow; the latest is in Pyracast." in str(
+        wb_sent[0].body
+    )
     assert any(
         isinstance(r.msg, dict)
         and r.msg.get("event") == "notification_preparation_failed"

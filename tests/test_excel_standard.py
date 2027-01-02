@@ -383,7 +383,7 @@ def _build_server_portfolio() -> bytes:
         measurement_basis=MeasurementBasis.NET_EXPORT,
         status=PortfolioForecastStatus.READY,
         outage_status=PortfolioOutageStatus.LIMITED,
-        provisional=False,
+        provisional_record_days=None,
         issued_at=datetime(2026, 11, 9, 6, tzinfo=UTC),
         daylight_hours=(h8, h9),
         hours={
@@ -413,7 +413,7 @@ def _build_server_portfolio() -> bytes:
         measurement_basis=MeasurementBasis.NET_EXPORT,
         status=PortfolioForecastStatus.MISSING,
         outage_status=PortfolioOutageStatus.NONE,
-        provisional=False,
+        provisional_record_days=None,
         issued_at=None,
         daylight_hours=(h8, h9),
         hours={},

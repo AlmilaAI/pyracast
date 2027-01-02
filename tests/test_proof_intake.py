@@ -52,12 +52,12 @@ def submit(*, ip: str = "127.0.0.1", **changes: object) -> Any:
 
 EXPECTED_RECEIPT = {
     "tr": (
-        "Önce santral adına yetkinizi ve uzlaştırma verisini kontrol ederiz. "  # noqa: RUF001 -- Turkish copy.
-        "Karşılaştırma hazırlanırsa bağlantısını iş e-postanıza göndeririz."  # noqa: RUF001 -- Turkish copy.
+        "Santral adına yetkinizi ve uzlaştırma verisini doğrularız. "  # noqa: RUF001 -- Turkish copy.
+        "Karşılaştırma hazır olunca bağlantısını iş e-postanıza göndeririz."  # noqa: RUF001 -- Turkish copy.
     ),
     "en": (
-        "We first check your authority for the plant and its settled data. "
-        "If a comparison is prepared, we send its link to your work email."
+        "We confirm your authority for the plant and its settled data. "
+        "Once the comparison is ready, we send its link to your work email."
     ),
 }
 

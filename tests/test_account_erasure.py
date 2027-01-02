@@ -135,6 +135,7 @@ ERASED = frozenset(
         "mfa.Authenticator.user",
         "usersessions.UserSession.user",
         "accounts.Membership.user",
+        "accounts.UserActivity.user",
         "accounts.UserLanguagePreference.user",
         "accounts.WorkspaceInvitation.accepted_by",
         "notifications.OutboundMail.recipient_user",

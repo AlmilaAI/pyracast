@@ -473,8 +473,8 @@ for (const language of ["en", "tr"] as const)
             await expect(
                 page.getByText(
                     tr
-                        ? "Santralin konumu için hava verileri bekleniyor."
-                        : "Waiting for weather data at the plant's location.",
+                        ? "Santralinizin tahmini hazırlanıyor."
+                        : "Your plant's forecast is being prepared.",
                 ),
             ).toHaveCount(0);
             await expect(
@@ -539,8 +539,8 @@ for (const language of ["en", "tr"] as const)
             await show(
                 [{ code: "export_limit_zero", first_day: "2025-10-01" }],
                 tr
-                    ? "1 Ekim 2025 tarihinden itibaren: Şebekeye veriş sınırı sıfırken henüz tahmin yapılmıyor."
-                    : "From 1 October 2025: Forecasts are not yet available when the grid export limit is zero.",
+                    ? "1 Ekim 2025 tarihinden itibaren: Şebekeye veriş sınırı sıfır olan santraller için tahmin yapılmıyor."
+                    : "From 1 October 2025: No forecast is made for plants with a grid export limit of zero.",
             );
             await show(
                 [],
@@ -893,10 +893,9 @@ test("forecast tab renders measured progress, either-source, connecting and unsu
         panel.getByRole("link", { name: "Upload production file" }),
     ).toBeVisible();
     await expect(
-        panel.getByText(
-            "Forecasts are not yet available for this panel mounting.",
-            { exact: true },
-        ),
+        panel.getByText("No forecast is made for this panel mounting.", {
+            exact: true,
+        }),
     ).toBeVisible();
 
     await page.getByLabel("Day", { exact: true }).fill("2026-12-14");

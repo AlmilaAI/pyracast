@@ -72,7 +72,11 @@ export function LatestUsableProductionNotice({
                     })}
                 </div>
                 <div>
-                    {t("latestUsableProductionStale")}
+                    {t(
+                        importHref
+                            ? "oldProductionRecordAdvice"
+                            : "latestUsableProductionStale",
+                    )}
                     {importHref && (
                         <>
                             {" "}

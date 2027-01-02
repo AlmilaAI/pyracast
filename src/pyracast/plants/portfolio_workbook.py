@@ -7,7 +7,7 @@ from typing import IO
 from zoneinfo import ZoneInfo
 
 from django.utils.translation import gettext as _
-from django.utils.translation import pgettext
+from django.utils.translation import ngettext, pgettext
 
 from pyracast.plants.models import MeasurementBasis
 from pyracast.plants.portfolio_csv import portfolio_flat_rows
@@ -61,12 +61,16 @@ def _status_label(plant: PortfolioPlantForecast) -> str:
         PortfolioForecastStatus.INCOMPLETE: _("Incomplete forecast"),
         PortfolioForecastStatus.STALE: _("Previous forecast"),
         PortfolioForecastStatus.UPDATING: _("Updating"),
-        PortfolioForecastStatus.UPDATE_FAILED: _("Forecast update failed."),
+        PortfolioForecastStatus.UPDATE_FAILED: _("Previous forecast · Update not completed"),
     }
     label = labels[plant.status]
-    if plant.provisional and plant.status is not PortfolioForecastStatus.MISSING:
-        return f"{label} · {_('Provisional')}"
-    return label
+    record_days = plant.provisional_record_days
+    if record_days is None or plant.status is PortfolioForecastStatus.MISSING:
+        return label
+    basis = ngettext("%(days)s day of production", "%(days)s days of production", record_days) % {
+        "days": record_days
+    }
+    return f"{label} · {basis}"
 
 
 def _outage_label(status: PortfolioOutageStatus) -> str:
@@ -310,9 +314,15 @@ def _summary_sheet(portfolio: PortfolioDay, zone: ZoneInfo) -> FactsSheet:
         ),
         FactRow(_("Plant count"), integer(len(plants))),
         FactRow(_("Plants with a forecast"), integer(complete_count)),
-        FactRow(_("Plants without a forecast"), integer(missing_count)),
-        FactRow(_("Plants with previous forecast"), integer(stale_count)),
-        FactRow(_("Plants updating"), integer(updating_count)),
+        *(
+            FactRow(label, integer(count))
+            for label, count in (
+                (_("Plants without a forecast"), missing_count),
+                (_("Plants with previous forecast"), stale_count),
+                (_("Plants updating"), updating_count),
+            )
+            if count
+        ),
         FactRow(_("Plants with outages"), integer(outage_plant_count)),
         FactRow(
             _("Latest forecast issued"),
@@ -491,7 +501,7 @@ def _import_sheet(portfolio: PortfolioDay, zone: ZoneInfo) -> TableSheet:
             text(row.measurement_basis.value),
             number(row.forecast_mwh, decimals=_MWH_DECIMALS),
             text(row.status.value),
-            text("true" if row.provisional else "false"),
+            text("false" if row.provisional_record_days is None else "true"),
             text(row.outage_status.value),
             number(row.outage_impact_mwh, decimals=_MWH_DECIMALS),
         )

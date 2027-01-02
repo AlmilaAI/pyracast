@@ -928,7 +928,7 @@ def test_public_mailboxes_cannot_prove_company_authority(
 @pytest.mark.parametrize(
     ("mapped", "reply"),
     [
-        (False, "We do not yet have enough data to compare your plant for this period."),
+        (False, "There is not enough data to compare your plant for this period."),
         (True, "We cannot provide a comparison for this period."),
     ],
 )

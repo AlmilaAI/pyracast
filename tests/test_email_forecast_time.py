@@ -53,15 +53,15 @@ def test_email_and_workbook_put_tomorrow_first_and_label_only_the_saved_slot(
         assert "07:53" not in body
         if updates != "today-only":
             expected_stale = (
-                "The forecast could not be updated."
+                "Showing the previous forecast."
                 if language == "en"
-                else "Tahmin güncellenemedi."
+                else "Önceki tahmin gösteriliyor."
             )
             if updates == "different":
                 expected_stale = (
-                    "Tomorrow\u2019s forecast could not be updated."
+                    "Showing the previous forecast for tomorrow."
                     if language == "en"
-                    else "Yar\u0131n\u0131n tahmini güncellenemedi."
+                    else "Yar\u0131n için önceki tahmin gösteriliyor."
                 )
             assert expected_stale in body
             assert "08:50" in body

@@ -261,6 +261,12 @@ msgid_plural "%(counter)s recipients per plant"
 msgstr[0] "Santral başına %(counter)s alıcı"
 msgstr[1] "Santral başına %(counter)s alıcı"
 
+#, python-format
+msgid "%(counter)s session"
+msgid_plural "%(counter)s sessions"
+msgstr[0] "%(counter)s oturum"
+msgstr[1] "%(counter)s oturum"
+
 msgid "%(counter)s visit"
 msgid_plural "%(counter)s visits"
 msgstr[0] "%(counter)s ziyaret"
@@ -589,6 +595,9 @@ msgstr "Kabul edilen piyasa önerisi"
 
 msgid "Accepted: send the confirmation"
 msgstr "Kabul edildi: teyidi gönderin"
+
+msgid "Account"
+msgstr "Hesap"
 
 msgid "Account and alarm emails"
 msgstr "Hesap ve alarm e-postaları"
@@ -994,6 +1003,9 @@ msgstr "Deneme sınırına ulaşıldı"
 
 msgid "Audit trail"
 msgstr "Denetim kaydı"
+
+msgid "Authenticator app"
+msgstr "Doğrulama uygulaması"
 
 msgid "Authenticator code"
 msgstr "Doğrulama kodu"
@@ -1587,6 +1599,9 @@ msgstr "Önce gönderen bilgilerini tamamlayın."
 msgid "Completion time unavailable"
 msgstr "Tamamlanma süresi hesaplanamıyor"
 
+msgid "Computer"
+msgstr "Bilgisayar"
+
 msgid "Concurrent requests: %(slots)s"
 msgstr "Eşzamanlı istek: %(slots)s"
 
@@ -1940,6 +1955,9 @@ msgstr "Bu çalışma alanını sil"
 
 msgid "Delete workspace"
 msgstr "Çalışma alanını sil"
+
+msgid "Deleted"
+msgstr "Silindi"
 
 msgctxt "reset"
 msgid "Deleted"
@@ -3044,6 +3062,13 @@ msgstr "%(first)s tarihinden itibaren · %(basis)s"
 msgid "From date (YYYY-MM-DD)"
 msgstr "Başlangıç tarihi (YYYY-AA-GG)"
 
+msgid ""
+"From the review day on, check the readings against the final statement and "
+"enter its reference; the trial closes only then."
+msgstr ""
+"İnceleme gününden sonra ölçümün nihai bildirimle eşleştiğini doğrulayıp "
+"bildirimin referansını girin; deneme ancak o zaman kapanır."
+
 msgid "From us"
 msgstr "Bizden"
 
@@ -3206,6 +3231,14 @@ msgstr "Nasıl söylediler?"
 
 msgid "How did you confirm authority?"
 msgstr "Yetkiyi nasıl doğruladınız?"
+
+#, python-format
+msgid ""
+"I am also sending you the hourly comparison for %(span)s in a separate "
+"email."
+msgstr ""
+"%(span)s döneminin saat saat karşılaştırmasını da ayrı bir e-postayla "
+"gönderiyorum."
 
 msgid "I checked the first day, source and rates."
 msgstr "İlk günü, dayanağı ve oranları kontrol ettim."
@@ -3485,6 +3518,9 @@ msgstr ""
 msgid "Its recipients see each other. Change it in the plant's settings."
 msgstr "Alıcıları birbirini görüyor. Santralin ayarlarından değiştirin."
 
+msgid "Joined"
+msgstr "Kayıt tarihi"
+
 msgid "KGÜP (production plan) %(plan)s, KGÜP forecast %(ours)s MWh"
 msgstr "KGÜP %(plan)s, KGÜP tahmini %(ours)s MWh"
 
@@ -3593,6 +3629,9 @@ msgstr "Son başarı"
 
 msgid "Last updated %(time)s. Reconnecting."
 msgstr "Son güncelleme %(time)s. Yeniden bağlanılıyor."
+
+msgid "Last use"
+msgstr "Son kullanım"
 
 msgid "Last used %(date)s"
 msgstr "Son kullanım: %(date)s"
@@ -4083,9 +4122,13 @@ msgstr "İşlem gerekiyor"
 msgid "Never"
 msgstr "Hiçbir zaman"
 
-msgctxt "last sign-in"
+msgctxt "last use"
 msgid "Never"
-msgstr "Hiç oturum açmadı"
+msgstr "Hiç kullanmadı"
+
+msgctxt "workspace last use"
+msgid "Never"
+msgstr "Hiç kullanılmadı"
 
 msgid "Never saved"
 msgstr "Hiç kaydedilmedi"
@@ -4792,6 +4835,10 @@ msgstr "Eski hava modeli çıktıları gelmiyor"
 msgid "Oldest due"
 msgstr "En eski bekleyen"
 
+msgctxt "forecast email"
+msgid "On"
+msgstr "Açık"
+
 msgctxt "paid weather"
 msgid "On"
 msgstr "Açık"
@@ -4944,6 +4991,9 @@ msgstr "Açık kayıt"
 
 msgid "Open operations"
 msgstr "İşlemleri aç"
+
+msgid "Open sessions"
+msgstr "Açık oturumlar"
 
 msgid "Open the list"
 msgstr "Listeyi aç"
@@ -5133,6 +5183,10 @@ msgstr "Kısmi tahmin"
 msgid "Partially overlaps saved hour"
 msgstr "Kayıtlı saatle kısmen çakışıyor"
 
+msgctxt "sign-in method"
+msgid "Passkey"
+msgstr "Geçiş anahtarı"
+
 msgid "Passkey %(number)s"
 msgstr "Geçiş anahtarı %(number)s"
 
@@ -5147,6 +5201,10 @@ msgstr "Geçiş anahtarı kaldırıldı."
 
 msgid "Passkeys"
 msgstr "Geçiş anahtarları"
+
+msgctxt "sign-in method"
+msgid "Password"
+msgstr "Şifre"
 
 msgid "Past days"
 msgstr "Geçmiş günler"
@@ -5206,6 +5264,10 @@ msgstr "Güncellemeyi durdur"
 msgid "Paused"
 msgstr "Ara verildi"
 
+msgctxt "forecast email"
+msgid "Paused"
+msgstr "Duraklatıldı"
+
 msgid "Paused by directory"
 msgstr "Dizin nedeniyle duraklatıldı"
 
@@ -5262,6 +5324,10 @@ msgstr "Kişi"
 
 msgid "Phase"
 msgstr "Aşama"
+
+msgctxt "device kind"
+msgid "Phone"
+msgstr "Telefon"
 
 msgid "Phone call"
 msgstr "Telefon görüşmesi"
@@ -5458,13 +5524,6 @@ msgstr "Tahminleri kapalı santraller"
 
 msgid "Platform administrator accounts cannot join a workspace."
 msgstr "Platform yöneticisi hesapları bir çalışma alanına katılamaz."
-
-msgid ""
-"Please look at this: does the email come on time, does the file fit your "
-"work, do the outages you enter show in the forecast."
-msgstr ""
-"Bu sürede şunlara bakın: e-posta saatinde geliyor mu, dosya işinize uyuyor "
-"mu, girdiğiniz duruşlar tahmine yansıyor mu."
 
 msgid "Positive value (MW)"
 msgstr "Pozitif değer (MW)"
@@ -6695,6 +6754,9 @@ msgstr "Devam etmek için giriş yapın."
 msgid "Sign out"
 msgstr "Çıkış yap"
 
+msgid "Sign-in methods"
+msgstr "Giriş yöntemleri"
+
 msgid "Signed in as"
 msgstr "Oturum açan kullanıcı:"
 
@@ -6852,6 +6914,10 @@ msgstr "Birim toplamayı durdur"
 msgid "Stopped"
 msgstr "Durduruldu"
 
+msgctxt "forecast email"
+msgid "Stopped"
+msgstr "Durdurdu"
+
 #, python-format
 msgid ""
 "Stopped collection for unit %(eic)s. Any open incidents stay recorded "
@@ -6975,6 +7041,9 @@ msgstr "Ücretli servisi kapat"
 
 msgid "Switch paid service on"
 msgstr "Ücretli servisi aç"
+
+msgid "Tablet"
+msgstr "Tablet"
 
 msgid "Take the last day away"
 msgstr "Son günü kaldır"
@@ -8159,14 +8228,6 @@ msgstr "Bu sayfa güncel değil."
 msgid "This page was out of date. Nothing was deleted."
 msgstr "Bu sayfa eskimişti. Hiçbir şey silinmedi."
 
-#, python-format
-msgid ""
-"This period alone does not show how close we are to your plan; for that I am"
-" sending the hourly comparison for %(span)s separately."
-msgstr ""
-"Bu süre, planınıza ne kadar yakın olduğumuzu tek başına göstermez; bunun "
-"için %(span)s döneminin saat saat karşılaştırmasını ayrıca gönderiyorum."
-
 msgid "This person can get no emails from us any more."
 msgstr "Bu kişiye artık e-posta gönderemeyiz."
 
@@ -8541,6 +8602,9 @@ msgstr "Santrale göre birimler"
 msgid "Unknown"
 msgstr "Bilinmiyor"
 
+msgid "Unknown device"
+msgstr "Bilinmeyen cihaz"
+
 msgid "Unlicensed distribution · coefficient"
 msgstr "Lisanssız dağıtım · katsayı"
 
@@ -8652,6 +8716,13 @@ msgstr "Geçiş anahtarını kullan"
 
 msgid "Use selected unit"
 msgstr "Seçilen birimi kullan"
+
+msgid ""
+"Use the daily forecast email and its Excel file in your work during the "
+"trial; the outages you enter show in the forecast."
+msgstr ""
+"Deneme boyunca günlük tahmin e-postasını ve Excel dosyasını işinizde "
+"kullanın; girdiğiniz duruşlar tahmine yansır."
 
 msgid "Use the exact unit ID or EIC to find a unit beyond these results."
 msgstr ""

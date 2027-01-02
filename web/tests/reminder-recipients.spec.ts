@@ -412,7 +412,7 @@ test("Adding and removing an address keep keyboard focus in the edited fields", 
 });
 
 for (const [kind, label] of [
-    ["saved_complete", "Newer forecast data was not available."],
+    ["saved_complete", "Prepared with the previous forecast."],
     ["unavailable", "No forecast data."],
 ] as const) {
     test(`delivered ${kind} is distinguished from the send outcome`, async ({
