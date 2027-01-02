@@ -42,7 +42,7 @@ from pyracast.method_forecasts.readiness import (
     ProductionDataRemedy,
     plant_forecast_reasons,
 )
-from pyracast.orchestration.dispatcher import _publish_between_cycles
+from pyracast.orchestration.dispatcher import MarketTurns, _publish_between_cycles
 from pyracast.orchestration.onboarding import reconcile_production
 from pyracast.plants.models import Plant
 from pyracast.plants.regime import plant_regime, record_regime_evidence
@@ -540,7 +540,7 @@ def test_between_cycle_tick_resolves_pending_proposal_without_slow_round() -> No
         "collect_epias": MagicMock(),
         "refresh_market_directory": MagicMock(),
     }
-    _publish_between_cycles(actors, MagicMock())
+    _publish_between_cycles(actors, MagicMock(), MarketTurns(actors, failed=False))
     assert isinstance(workspace_code_state(plant).proposal, AcceptedProposal)
 
 
@@ -842,7 +842,7 @@ def test_between_cycle_tick_dispatches_directory_refresh_when_list_is_missing(
         "collect_epias": MagicMock(),
         "refresh_market_directory": refresh_actor,
     }
-    _publish_between_cycles(actors, MagicMock())
+    _publish_between_cycles(actors, MagicMock(), MarketTurns(actors, failed=False))
     assert refresh_actor.send.call_count == 1
     assert isinstance(workspace_code_state(plant).proposal, CheckingProposal)
 

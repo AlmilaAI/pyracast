@@ -215,10 +215,11 @@ async function attempt(request: LaneRequest, tag: Tag, retried = false) {
     return attempt(request, tag, true);
 }
 
-function upstreamLost(status: number, data: unknown) {
+function upstreamLost(response: Response, data: unknown) {
     return isContractBody(data)
-        ? data.code === MAINTENANCE
-        : UPSTREAM_LOST.has(status);
+        ? data.code === MAINTENANCE &&
+              response.headers.get("X-Pyracast-Write") !== "refused"
+        : UPSTREAM_LOST.has(response.status);
 }
 
 async function deliver(request: LaneRequest, tag: Tag): Promise<Exchange> {
@@ -290,7 +291,7 @@ async function deliver(request: LaneRequest, tag: Tag): Promise<Exchange> {
     }
     if (status === 204) return { status, ok, data: null };
     const data: unknown = await response.json().catch(() => unreadable);
-    if (unsafe(method) && !ok && upstreamLost(status, data))
+    if (unsafe(method) && !ok && upstreamLost(response, data))
         throw new UnconfirmedError(t("unconfirmed"), { status });
     if (data !== unreadable)
         return {

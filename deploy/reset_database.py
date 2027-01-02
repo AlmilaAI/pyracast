@@ -1127,6 +1127,7 @@ def start_release(host: Host) -> None:
     identity = host.marker.read_text()
     mark_served(host)
     try:
+        (host.marker.parent / "gateway-maintenance" / "notice.yml").unlink(missing_ok=True)
         subprocess.run(
             [*compose(host), "up", "--detach", "--wait", "--wait-timeout", "180"],
             check=True,

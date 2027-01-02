@@ -22,6 +22,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 from urllib.parse import urlsplit
+from wsgiref.simple_server import make_server
 
 import pytest
 import yaml
@@ -370,12 +371,13 @@ def test_release_drains_every_application_service_within_its_stop_grace_period()
     services = compose_services()
     application = long_running_services() - SUPPORT_SERVICES - EDGE_SERVICES
 
-    assert stop_groups("stop_application") == drain
-    assert sorted(name for _, group in drain for name in group) == sorted(application)
+    cleanup = stop_groups("stop_application")
+    assert sorted(name for _, group in cleanup for name in group) == sorted(application)
+    assert drain == [(timeout, group) for timeout, group in cleanup if group != ("web",)]
     assert sorted(name for _, group in light for name in group) == sorted(
         application - {"api", "web"}
     )
-    for timeout, group in drain + light:
+    for timeout, group in cleanup + light:
         for name in group:
             assert timeout == seconds(services[name]["stop_grace_period"]), name
 
@@ -1891,7 +1893,6 @@ def test_release_drains_producers_and_workers_while_the_site_still_serves() -> N
     assert [group for _, group in stop_groups("release_in_full")] == [
         ("dispatcher",),
         ("worker", "background", "links", "notifications"),
-        ("web",),
         ("api",),
     ]
 
@@ -1953,7 +1954,7 @@ def test_only_a_light_release_may_leave_out_its_dump() -> None:
 
 
 def test_reset_tool_stops_the_application_in_the_installers_drain_order() -> None:
-    drain = stop_groups("release_in_full")
+    drain = stop_groups("stop_application")
 
     assert [(int(timeout), group) for timeout, group in reset_database.STOP_ORDER] == drain
 
@@ -1976,7 +1977,10 @@ def test_an_ordinary_release_records_the_maintenance_recovery_point_before_migra
         '"${compose[@]}" up -d --wait --wait-timeout 180 --scale background=0 '
         "--scale links=0\nready\n"
     )
-    assert script.index(migrate) < script.index(serving, script.index(migrate)) < start
+    readers = script.index("up -d --no-deps --wait --wait-timeout 180 api web")
+    reopen = script.index('rm -f "$notice_dir/notice.yml"')
+    assert script.index(migrate) < script.index(serving, script.index(migrate)) < readers
+    assert script.index("publish_market_rules") < readers < reopen < start
     assert installer().count(host.PRERELEASE_RECORD) == 2
     assert f'rm -f "$release/{host.PRERELEASE_RECORD}"' in dump[: dump.index("--kind prerelease")]
 
@@ -2136,7 +2140,7 @@ def test_gateway_serves_the_maintenance_notice_only_while_the_application_is_unr
     # A notice page that is slow to turn healthy must not keep the whole site closed.
     assert services["gateway"]["depends_on"] == {"maintenance": {"condition": "service_started"}}
     assert services["maintenance"]["image"] == services["api"]["image"]
-    assert "from pyracast.maintenance import main" in services["maintenance"]["command"][-1]
+    assert services["maintenance"]["command"][-1] == "pyracast.maintenance:application"
     assert "env_file" not in services["maintenance"]
 
 
@@ -2172,7 +2176,7 @@ def test_the_maintenance_check_passes_only_on_a_served_health_answer(
     path: str, status: int
 ) -> None:
     test = compose_services()["maintenance"]["healthcheck"]["test"]
-    with maintenance.server("127.0.0.1", 0) as notice:
+    with make_server("127.0.0.1", 0, maintenance.application) as notice:
         thread = threading.Thread(target=notice.serve_forever, args=(0.01,), daemon=True)
         thread.start()
         address = f"'127.0.0.1', {notice.server_address[1]}"
@@ -2226,12 +2230,12 @@ def test_each_release_reads_the_secrets_staged_for_it() -> None:
     assert "environment_files" not in script
 
 
-def test_the_new_gateway_answers_with_the_notice_before_api_and_web_stop() -> None:
+def test_the_new_gateway_answers_with_the_notice_before_api_stops() -> None:
     script = full_release()
     failure = function_body(installer(), "stop_application")
     edge = '"${compose[@]}" up -d --no-deps --wait --wait-timeout 180 maintenance gateway'
     drain = script.index('  "${compose[@]}" stop -t 660 worker background links notifications\n')
-    stop = script.index('  "${compose[@]}" stop -t 30 web\n')
+    stop = script.index('  "${compose[@]}" stop -t 100 api\n')
     cleanup = failure.index('"${compose[@]}" stop -t 30 web || stopped=0')
 
     assert drain < script.index(f"  {edge}\n") < stop
@@ -2281,7 +2285,7 @@ def failure_path() -> str:
     return cleanup[cleanup.index("elif (( maintenance_started == 1 )); then") :]
 
 
-def test_the_normal_path_switches_the_runtime_role_once_the_serving_api_and_web_stopped() -> None:
+def test_the_normal_path_switches_the_runtime_role_once_the_serving_api_stopped() -> None:
     body = full_release()
     switch = body.index("\nswitch_runtime\nswitched=1\nprobe_database api\n")
 
@@ -2320,7 +2324,14 @@ def test_a_resume_starts_the_previous_release_as_pyracast_service_starts_it() ->
     assert unit["ExecStart"].endswith(
         "docker compose --env-file deploy/release.env -f deploy/compose.yaml up --detach'"
     )
-    assert resume.index(render) < resume.index(start) < resume.index("rm -f")
+    assert (
+        resume.index(render) < resume.index('rm -f "$notice_dir/notice.yml"') < resume.index(start)
+    )
+    assert (
+        resume.index(start)
+        < resume.index("&& ready")
+        < resume.index("rm -f /var/lib/pyracast/release-blocked")
+    )
 
 
 def test_a_failure_before_migrate_resumes_the_previous_release() -> None:
@@ -2583,6 +2594,13 @@ def test_gunicorn_keeps_idle_connections_longer_than_the_gateway_reuses_them() -
     )
 
     assert gunicorn["keepalive"] > gateway_idle
+    assert gateway_idle <= 5
+
+
+def test_gateway_keeps_missing_service_names_local_without_cutting_acme_dns_timeouts() -> None:
+    gateway = compose_services()["gateway"]
+    assert gateway["dns_search"] == ["."]
+    assert gateway["dns_opt"] == ["ndots:1"]
 
 
 def per_second(limit: dict[str, Any]) -> float:
@@ -2856,7 +2874,7 @@ def test_with_origin_pulls_required_the_site_answers_through_the_edge_before_it_
         "    edge_answers\n"
         "    gated=1\n"
         "  fi\n"
-        '  "${compose[@]}" stop -t 30 web\n'
+        "  show_maintenance\n"
         '  "${compose[@]}" stop -t 100 api\n'
     )
     final = "\nready\nif (( gated == 0 )); then edge_answers; fi\n"
