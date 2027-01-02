@@ -239,6 +239,10 @@ class Host:
         return self.marker.with_name("frozen.json")
 
     @property
+    def frozen_backup(self) -> Path:
+        return self.marker.with_name("frozen-backup.json")
+
+    @property
     def session(self) -> Path:
         return self.state / "session.json"
 
@@ -909,9 +913,10 @@ def sweep_throwaways(label: str) -> None:
 
 
 @contextmanager
-def throwaway_database(host: Host, archive: Path) -> Iterator[str]:
+def throwaway_database(host: Host, archive: Path, *, background: bool = False) -> Iterator[str]:
     """The name of a container whose database pyracast is archive's copy, owned by postgres."""
-    sweep_throwaways(THROWAWAY_LABEL)
+    label = "pyracast.frozen" if background else THROWAWAY_LABEL
+    sweep_throwaways(label)
     configuration = json.loads(capture([*compose(host), "config", "--format", "json"]))
     image = configuration["services"]["postgres"]["image"]
     container = "pyracast-reset-" + uuid.uuid4().hex
@@ -919,7 +924,7 @@ def throwaway_database(host: Host, archive: Path) -> Iterator[str]:
     connection = ["-h", "127.0.0.1", "-U", "postgres", "-d", "pyracast"]
     try:
         subprocess.run(
-            ["docker", "volume", "create", "--label", THROWAWAY_LABEL, volume],
+            ["docker", "volume", "create", "--label", label, volume],
             check=True,
             capture_output=True,
         )
@@ -931,13 +936,14 @@ def throwaway_database(host: Host, archive: Path) -> Iterator[str]:
                 "--name",
                 container,
                 "--label",
-                THROWAWAY_LABEL,
+                label,
                 "--mount",
                 f"type=bind,source={archive},target=/verify.dump,readonly",
                 "--network",
                 "none",
                 "--memory",
                 "2g",
+                *(["--cpus=1", "--cpu-shares=128", "--blkio-weight=100"] if background else []),
                 "--pids-limit",
                 "100",
                 "--security-opt",
@@ -949,7 +955,7 @@ def throwaway_database(host: Host, archive: Path) -> Iterator[str]:
                 "--volume",
                 f"{volume}:/var/lib/postgresql",
                 image,
-                # Only this disposable cluster can lose writes. Four jobs build indexes together.
+                # Only this disposable cluster can lose writes.
                 "postgres",
                 "-c",
                 "fsync=off",
@@ -979,7 +985,7 @@ def throwaway_database(host: Host, archive: Path) -> Iterator[str]:
                 "pg_restore",
                 *connection,
                 "--exit-on-error",
-                "--jobs=4",
+                "--jobs=2" if background else "--jobs=4",
                 "--no-owner",
                 "--no-acl",
                 "/verify.dump",
@@ -994,8 +1000,8 @@ def throwaway_database(host: Host, archive: Path) -> Iterator[str]:
         subprocess.run(["docker", "volume", "rm", volume], capture_output=True, check=False)
 
 
-def verify_archive(host: Host, archive: Path) -> dict[str, int]:
-    with throwaway_database(host, archive) as container:
+def verify_archive(host: Host, archive: Path, *, background: bool = False) -> dict[str, int]:
+    with throwaway_database(host, archive, background=background) as container:
         query = ["docker", "exec", container, "psql", "-X", "-v", "ON_ERROR_STOP=1"]
         connection = ["-h", "127.0.0.1", "-U", "postgres", "-d", "pyracast"]
         return parse_counts(capture([*query, *connection, "-At", "-c", COUNT_SQL]))

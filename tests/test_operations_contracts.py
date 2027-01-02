@@ -1594,6 +1594,8 @@ def test_release_ships_the_watchdog_backup_and_rehearsal_units_and_the_host_keep
         "pyracast-backup.timer",
         "pyracast-content.service",
         "pyracast-content.timer",
+        "pyracast-frozen.service",
+        "pyracast-frozen.timer",
         "pyracast-rehearsal.service",
         "pyracast-rehearsal.timer",
         "pyracast-release-recovery.service",
@@ -1628,6 +1630,20 @@ def test_the_release_recovery_runs_from_current_a_minute_after_boot_and_after_ea
     assert timer["OnUnitInactiveSec"] == ["60"]
     assert timer["AccuracySec"] == ["1s"]
     assert timer["WantedBy"] == ["timers.target"]
+
+
+def test_only_the_independent_timer_starts_a_pending_proof_outside_maintenance() -> None:
+    service = shipped_unit("pyracast-frozen.service")
+    assert service["ConditionPathExists"] == [
+        "/var/lib/pyracast/frozen-backup.json",
+        "!/var/lib/pyracast/release-blocked",
+    ]
+    assert service["ExecStart"] == [
+        "/usr/bin/python3 /opt/pyracast/current/deploy/release_recovery.py "
+        "/etc/pyracast/host.json prove-frozen"
+    ]
+    assert service["Nice"] == ["15"]
+    assert shipped_unit("pyracast-frozen.timer")["OnCalendar"] == ["*:03/10"]
 
 
 def test_the_weekly_rehearsal_runs_detached_from_the_site_and_outlasts_its_deadline() -> None:
@@ -1966,7 +1982,7 @@ def test_only_a_light_release_may_leave_out_its_dump() -> None:
     assert script.endswith("\n  reason=$(full_release_reason)\nfi")
     assert "dump_database" not in function_body(installer(), "release_lightly")
     full = full_release()
-    assert full.index("stop -t 100 api\n") < full.index("\ndump_database\n")
+    assert full.index("stop -t 100 api\n") < full.index("\n  dump_database\n")
     # An hourly backup, at most five minutes late, keeps the newest one well inside the alarm.
     assert host.BACKUP_MAX_AGE_SECONDS > 3600 + 300
 
@@ -1982,12 +1998,12 @@ def test_an_ordinary_release_records_the_maintenance_recovery_point_before_migra
     record = function_body(installer(), "record_recovery")
     dump = function_body(installer(), "dump_database")
     command = f'record "$release/{host.PRERELEASE_RECORD}"'
-    guard = "if [[ -n $previous ]]; then record_recovery; fi"
+    guard = "if [[ -n $previous && $strategy != frozen ]]; then record_recovery; fi"
     migrate = '"${compose[@]}" run --rm --no-deps migrate\n'
     assert script.index("--check-room") < script.index("begin_maintenance")
     assert command in record
     assert record.index(command) < record.index("recorded=1")
-    assert script.index("\ndump_database\n") < script.index('"${compose[@]}" up -d postgres')
+    assert script.index("\n  dump_database\n") < script.index('"${compose[@]}" up -d postgres')
     assert script.index('"${compose[@]}" up -d rabbitmq') < script.index(guard)
     assert script.index(guard) < script.index(migrate)
     assert installer().count("release_record.py") == 6
@@ -2000,6 +2016,13 @@ def test_an_ordinary_release_records_the_maintenance_recovery_point_before_migra
     reopen = script.index('rm -f "$notice_dir/notice.yml"')
     assert script.index(migrate) < script.index(serving, script.index(migrate)) < readers
     assert script.index("publish_market_rules") < readers < reopen < start
+    freeze = script.index("--lock-fd 9 freeze")
+    assert script.index("resumable=0") < freeze < script.index(migrate)
+    fence = script.index("SET default_transaction_read_only")
+    probe = script.index("127.0.0.1:8000/health/ready/")
+    promoted = script.index("\n  promote\n")
+    assert script.index("publish_market_rules") < fence < readers < probe < promoted
+    assert promoted < script.index("--lock-fd 9 enable-writes") < reopen
     assert installer().count(host.PRERELEASE_RECORD) == 2
     assert f'rm -f "$release/{host.PRERELEASE_RECORD}"' in dump[: dump.index("--kind prerelease")]
 
@@ -2055,7 +2078,7 @@ def test_background_starts_only_once_the_host_recovers_with_a_release_that_knows
     beside_the_previous = script.index("--scale background=0 --scale links=0\n")
     alone = script.index("up -d --no-deps --wait --wait-timeout 180 background links\n")
 
-    assert beside_the_previous < script.index("\npromote\n") < alone
+    assert beside_the_previous < script.index("if (( promoted == 0 )); then promote; fi") < alone
 
 
 def test_every_printed_recovery_reads_the_maintenance_session() -> None:
@@ -2309,7 +2332,7 @@ def test_the_normal_path_switches_the_runtime_role_once_the_serving_api_stopped(
     switch = body.index("\nswitch_runtime\nswitched=1\nprobe_database api\n")
 
     assert body.index('  "${compose[@]}" stop -t 100 api\n') < switch
-    assert switch < body.index("\ndump_database\n")
+    assert switch < body.index("\n  dump_database\n")
     assert function_body(installer(), "switch_runtime").endswith(
         'switch-runtime "$release" "$secrets"'
     )
@@ -2356,9 +2379,11 @@ def test_a_resume_starts_the_previous_release_as_pyracast_service_starts_it() ->
 def test_a_failure_before_migrate_resumes_the_previous_release() -> None:
     script = installer()
     full = full_release()
-    recorded = full.index("\nif [[ -n $previous ]]; then record_recovery; fi\n")
+    recorded = full.index(
+        "\nif [[ -n $previous && $strategy != frozen ]]; then record_recovery; fi\n"
+    )
 
-    assert full.index("resumable=1") < full.index("\ndump_database\n")
+    assert full.index("resumable=1") < full.index("\n  dump_database\n")
     assert full.index('"${compose[@]}" up -d rabbitmq') < recorded
     assert recorded < full.index('"${compose[@]}" run --rm --no-deps migrate\n')
     assert "record_recovery" not in function_body(script, "release_lightly")
@@ -2905,7 +2930,7 @@ def test_with_origin_pulls_required_the_site_answers_through_the_edge_before_it_
     assert upgrade in script
     assert script.index(upgrade) < script.index('"${compose[@]}" run --rm --no-deps migrate\n')
     assert final in script
-    assert script.index(final) < script.index("\npromote\n")
+    assert script.index(final) < script.index("if (( promoted == 0 )); then promote; fi")
     assert re.findall(r"gated=\d", installer()) == ["gated=0", "gated=1"]
 
 

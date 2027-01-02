@@ -175,8 +175,7 @@ helper_marker() {
 cleanup() {
   result=$?
   trap - EXIT
-  # Only the lock wait asks the Release job to try the same release again, and only admit ends it as
-  # overtaken: both come before this trap, so the same status of a later command is a failure.
+  # Lock waits and admission precede this trap. Later commands cannot request retry or supersession.
   if (( result == 75 || result == 4 )); then result=1; fi
   if (( result != 0 )); then
     if (( promoted == 0 && recorded == 0 && maintenance_started == 1 )); then
@@ -333,8 +332,25 @@ show_maintenance() {
   echo 'The gateway did not show the maintenance notice.' >&2
   return 1
 }
+same_database_images() {
+  local service container image
+  for service in postgres rabbitmq; do
+    grep -Fxq "${service^^}_IMAGE=${!service}" "$previous/deploy/release.env" || return 1
+    container=$("${old[@]}" ps --quiet "$service") || return 1
+    image=$(docker inspect --format '{{.Config.Image}}' "$container") || return 1
+    [[ $image == "${!service}" ]] || return 1
+  done
+}
 release_in_full() {
-  python3 "$release/deploy/backup.py" /etc/pyracast/host.json --release-dir "$release" --check-room
+  local strategy
+  local -a copy=()
+  # The serving helper runs until promotion. Neither support service may need a downgrade.
+  if (( blocked_before == 0 )) && [[ -n $previous && -f $previous/deploy/frozen.py ]] \
+    && [[ ! -e /var/lib/pyracast/frozen-backup.json ]] && same_database_images; then
+    sync -f "$release"
+    copy=(--allow-copy)
+  fi
+  strategy=$(python3 "$release/deploy/backup.py" /etc/pyracast/host.json --release-dir "$release" "${copy[@]}" --check-room)
   begin_maintenance
   if [[ -L /opt/pyracast/current ]]; then
     if (( blocked_before == 0 )); then resumable=1; fi
@@ -352,14 +368,18 @@ release_in_full() {
   switch_runtime
   switched=1
   probe_database api
-  # Back up the running database before a new support image can modify its data directory.
-  dump_database
+  if [[ $strategy == frozen ]]; then
+    resumable=0
+    python3 "$release/deploy/release_recovery.py" /etc/pyracast/host.json --lock-fd 9 freeze "${release##*/}"
+  else
+    dump_database
+  fi
   "${compose[@]}" up -d postgres
   wait_for_database
   # RabbitMQ does not guarantee downgrades: the host's recovery reads which images opened this data.
   python3 "$release/deploy/release_recovery.py" /etc/pyracast/host.json opening-broker "$rabbitmq"
   "${compose[@]}" up -d rabbitmq
-  if [[ -n $previous ]]; then record_recovery; fi
+  if [[ -n $previous && $strategy != frozen ]]; then record_recovery; fi
   "${compose[@]}" run --rm --no-deps migrate
   "${compose[@]}" run --rm --no-deps migrate pyracast migrate --check
   # Migrate creates the ledger table with the runtime role's default privileges; converge again.
@@ -367,13 +387,22 @@ release_in_full() {
   rm -f "$secrets/migration.env"
 
   "${compose[@]}" run --rm --no-deps dispatcher pyracast publish_market_rules
-  # From here an application may send, so a restore of the recorded dump must hold until lifted.
-  if (( recorded == 1 )); then
+  if [[ $strategy == frozen ]]; then
+    # Keep both the maintenance route and a database write fence until current is durable.
+    "${compose[@]}" exec -T postgres psql -X -v ON_ERROR_STOP=1 -U postgres -d postgres -c \
+      'ALTER ROLE pyracast_app IN DATABASE pyracast SET default_transaction_read_only = on'
+  elif (( recorded == 1 )); then
     python3 "$release/deploy/release_record.py" /etc/pyracast/host.json serving
   fi
   # Reopen as soon as the HTTP services are healthy, while the workers start.
   if [[ -n $previous ]]; then
     "${compose[@]}" up -d --no-deps --wait --wait-timeout 180 api web
+  fi
+  if [[ $strategy == frozen ]]; then
+    "${compose[@]}" exec -T api python -c \
+      'import sys, urllib.request; sys.exit(urllib.request.urlopen("http://127.0.0.1:8000/health/ready/", timeout=8).read() != b"ok")'
+    promote
+    python3 "$release/deploy/release_recovery.py" /etc/pyracast/host.json --lock-fd 9 enable-writes
   fi
   rm -f "$notice_dir/notice.yml"
   # Until this release is current, the host recovers with the previous one, which may not know
@@ -381,7 +410,7 @@ release_in_full() {
   "${compose[@]}" up -d --wait --wait-timeout 180 --scale background=0 --scale links=0
   ready
   if (( gated == 0 )); then edge_answers; fi
-  promote
+  if (( promoted == 0 )); then promote; fi
   "${compose[@]}" up -d --no-deps --wait --wait-timeout 180 background links
 }
 trap cleanup EXIT

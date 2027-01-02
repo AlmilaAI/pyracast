@@ -32,7 +32,7 @@ cp -R /source/systemd /source/gateway /source/postgres /source/rabbitmq /fixture
 export LIGHT='Light release: only the application containers are replaced.'
 # The installer's look for running api one-offs, as the docker mock receives it.
 export ONE_OFF_SCAN='ps --filter label=com.docker.compose.project=pyracast --filter label=com.docker.compose.service=api --filter label=com.docker.compose.oneoff=True --format {{.Names}} {{.Label "pyracast.rehearsal"}}'
-units=(pyracast-backup.service pyracast-backup.timer pyracast-content.service pyracast-content.timer pyracast-rehearsal.service pyracast-rehearsal.timer pyracast-release-recovery.service pyracast-release-recovery.timer pyracast-watchdog.service pyracast-watchdog.timer)
+units=(pyracast-backup.service pyracast-backup.timer pyracast-content.service pyracast-content.timer pyracast-frozen.service pyracast-frozen.timer pyracast-rehearsal.service pyracast-rehearsal.timer pyracast-release-recovery.service pyracast-release-recovery.timer pyracast-watchdog.service pyracast-watchdog.timer)
 # State model: host.json names the runtime secret "new-runtime"; the serving release staged the
 # earlier "old-runtime". /role holds the secret the runtime role's password was last set to, and
 # /app-running exists while the API runs.
@@ -65,6 +65,10 @@ elif [[ ${1:-} == */bootstrap_database.py || ${1:-} == */backup.py ]]; then
   if [[ ${1:-} == */backup.py ]]; then
     if [[ ${!#} == --check-room ]]; then
       if [[ $MODE == low-disk ]]; then exit 53; fi
+      if [[ " $* " == *' --allow-copy '* && $MODE != frozen-room ]]; then
+        mkdir -p /var/lib/pyracast/reset
+        echo frozen
+      fi
       exit 0
     fi
     # A dump with the site open is a light release's, taken before it is announced; any other one
@@ -104,6 +108,23 @@ elif [[ ${1:-} == */bootstrap_database.py || ${1:-} == */backup.py ]]; then
     printf '{"object": "%s", "counts": {"django_migrations": 40, "plants_plant": 3}}\n' "$object" \
       >"$release_dir/prerelease-backup.json"
   fi
+elif [[ $MODE == frozen-* && ${1:-} == */release_recovery.py && ${3:-} == prove-frozen ]]; then
+  exec /usr/local/bin/python3 - "$@" <<'PYTHON'
+import os, sys
+from pathlib import Path
+sys.path.insert(0, str(Path(sys.argv[1]).resolve().parents[1]))
+from deploy import backup, operations_log, release_recovery
+def upload(bucket, name, archive):
+    assert not Path('/var/lib/pyracast/release-blocked').exists()
+    if os.environ['MODE'] == 'frozen-upload' and not Path('/retry').exists():
+        raise OSError('upload failed')
+    Path('/uploaded').write_bytes(archive.read_bytes())
+backup.upload_backup = upload
+def offline(path):
+    raise OSError('metadata unavailable')
+operations_log.metadata = offline
+sys.exit(release_recovery.main(sys.argv[2:]))
+PYTHON
 elif [[ ${1:-} == */release_recovery.py && ${3:-} =~ ^(opening-broker|advice)$ ]]; then
   printf 'python3 %s\n' "$*" >>/calls
   exec /usr/local/bin/python3 "$@"
@@ -272,6 +293,59 @@ if [[ -e /postgres-stopped ]]; then
     *' python -c import django'* | *' migrate python -c '*check_release* | *' run --rm --no-deps migrate' | *'exec -T postgres'*) exit 1 ;;
   esac
 fi
+if [[ $MODE == frozen-* && $MODE != frozen-room && $MODE != frozen-image && $MODE != frozen-old ]]; then
+  case "$*" in
+    *"SELECT oid FROM pg_database WHERE datname='pyracast'"*) echo 42; exit 0 ;;
+    *"SELECT oid FROM pg_database WHERE datname='pyracast_before'"*) test -f /before && echo 42; exit 0 ;;
+    *' -d pyracast_before')
+      [[ $MODE != frozen-dump || -e /retry ]] || exit 44
+      grep -Fq 'pg_dump' || exit 45
+      cat /before
+      echo 'pyracast-counts {"django_migrations":40,"plants_plant":3}' >&2
+      exit 0 ;;
+    *'psql '*' -d postgres'|*'psql '*' -d postgres -v original=42')
+      script=$(cat)
+      case $script in
+        *'STRATEGY FILE_COPY'*)
+          [[ ! -e /app-running && -s /var/lib/pyracast/frozen.json ]] || exit 90
+          mv /database.rows /before
+          if [[ $MODE == frozen-copy ]]; then kill -KILL "$(cat /installer-pid)"; exit 1; fi
+          if [[ $MODE == frozen-full ]]; then echo 'No space left on device' >&2; exit 1; fi
+          cp /before /database.rows
+          touch /backup-complete ;;
+        *'RENAME TO pyracast_discard'*)
+          [[ ! -e /app-running ]] || exit 93
+          if [[ -e /before ]]; then mv /before /database.rows; fi
+          if [[ $MODE == frozen-twice && ! -e /retry ]]; then kill -KILL "$PPID"; fi ;;
+        *'RESET default_transaction_read_only'*)
+          [[ $(readlink /opt/pyracast/current) == "$NEW_RELEASE" ]] || exit 96
+          rm -f /fenced ;;
+        *'DROP DATABASE pyracast_before'*)
+          [[ -f /uploaded && -f /verified ]] || exit 97
+          rm -f /before
+          if [[ $MODE == frozen-drop && ! -e /retry ]]; then kill -KILL "$PPID"; fi ;;
+      esac
+      exit 0 ;;
+    *'SET default_transaction_read_only = on') touch /fenced ;;
+    *' exec -T api python -c '*'/health/ready/'*)
+      [[ -e /fenced && -f /var/lib/pyracast/gateway-maintenance/notice.yml ]] || exit 94
+      if [[ $MODE == frozen-health ]]; then exit 44; fi ;;
+    *' run --rm --no-deps migrate')
+      if [[ $RUN == 1 ]]; then echo migrated; else echo repaired; fi >>/database.rows
+      if [[ $MODE == frozen-migrate || $MODE == frozen-twice ]]; then kill -KILL "$PPID"; fi ;;
+    *' up --detach --wait --wait-timeout 180')
+      if [[ $MODE == frozen-worker && $RUN == 1 ]]; then exit 44; fi ;;
+    *' up -d --wait --wait-timeout 180 --scale background=0 --scale links=0')
+      if [[ $RUN == 2 ]]; then exit 0; fi
+      [[ ! -e /fenced && $(readlink /opt/pyracast/current) == "$NEW_RELEASE" ]] || exit 95
+      echo committed >>/database.rows
+      if [[ $MODE == frozen-worker ]]; then exit 44; fi
+      if [[ $MODE == frozen-reopened ]]; then kill -KILL "$PPID"; fi ;;
+    *pg_restore*)
+      if [[ $MODE == frozen-restore && ! -e /retry ]]; then exit 44; fi
+      touch /verified ;;
+  esac
+fi
 # The database as rows: a rewind copies back the dump of the object the session names.
 case "$*" in
   *pg_restore* | *'DROP DATABASE'*)
@@ -280,7 +354,7 @@ case "$*" in
     ;;
 esac
 # The candidate's writers commit once its full stack starts.
-if [[ $1 == compose && " $* " == *' up '* && ${!#} =~ ^(180|links=0)$ && $(realpath -m "$file") == "$NEW_RELEASE/deploy/compose.yaml" ]]; then
+if [[ $1 == compose && " $* " == *' up '* && ${!#} =~ ^(180|links=0)$ && ! -e /fenced && $(realpath -m "$file") == "$NEW_RELEASE/deploy/compose.yaml" ]]; then
   ups=$(( $(cat /candidate-ups 2>/dev/null || echo 0) + 1 ))
   echo "$ups" >/candidate-ups
   echo "written-by-candidate-$RUN-$ups" >>/database.rows
@@ -335,7 +409,7 @@ case "$MODE:$*" in
     ;;
   light-hash-unreadable:*' config --hash '*) exit 14 ;;
   *:*' exec -T postgres psql '*' -c SELECT count(*) FROM public.django_migrations') echo 40 ;;
-  light-migration*:*' migrate python -c '*check_release*) exit 3 ;;
+  light-migration*:*' migrate python -c '*check_release* | frozen-upload:*' migrate python -c '*check_release*) exit 3 ;;
   light-migration-fails:*' run --rm --no-deps migrate') exit 43 ;;
   held-then-rebooted:*' run --rm --no-deps migrate') if [[ $RUN == 1 ]]; then exit 43; fi ;;
   stray-tempfail:*' run --rm --no-deps migrate') exit 75 ;;
@@ -388,6 +462,11 @@ case "$*" in
   *' up -d --wait --wait-timeout 180') test -f /var/lib/pyracast/gateway-maintenance/routes.yml || exit 95 ;;
   *' config --hash '*) printf '%s %s\n' "${!#}" "$(service_hash "${!#}")" ;;
   *' ps --quiet postgres' | *' ps --quiet rabbitmq' | *' ps --quiet gateway') printf '%s-container\n' "${!#}" ;;
+  'inspect --format {{.Config.Image}} '*)
+    service=${!#}
+    service=${service%-container}
+    sed -n "s/^${service^^}_IMAGE=//p" /opt/pyracast/current/deploy/release.env
+    ;;
   'inspect --format {{.State.Health.Status}} '*)
     if [[ ! -e /support/${!#} ]]; then exit 1; fi
     cat "/support/${!#}"
@@ -422,6 +501,11 @@ SH
 cat >/mock-bin/sync <<'SH'
 #!/bin/bash
 printf 'sync %s\n' "$*" >>/calls
+if [[ $MODE == frozen-promote && $2 == /opt/pyracast ]]; then
+  /usr/bin/sync "$@"
+  kill -KILL "$PPID"
+  exit 0
+fi
 exec /usr/bin/sync "$@"
 SH
 cat >/mock-bin/install <<'SH'
@@ -571,7 +655,7 @@ units_installed() {
   for unit in "${units[@]}"; do cmp "/source/systemd/$unit" "/etc/systemd/system/$unit"; done
   cmp /source/needrestart-pyracast.conf /etc/needrestart/conf.d/pyracast.conf
   grep -Fxq 'host-owned unit' /etc/systemd/system/pyracast.service
-  grep -Fxq 'systemctl enable --now pyracast-backup.timer pyracast-content.timer pyracast-rehearsal.timer pyracast-release-recovery.timer pyracast-watchdog.timer' /calls
+  grep -Fxq 'systemctl enable --now pyracast-backup.timer pyracast-content.timer pyracast-frozen.timer pyracast-rehearsal.timer pyracast-release-recovery.timer pyracast-watchdog.timer' /calls
 }
 
 no_prerelease_files() {
@@ -630,7 +714,7 @@ recover() {
 # The recovery timer's run, from the helpers of the release in /opt/pyracast/current.
 run_recovery() {
   : >/calls
-  if python3 /opt/pyracast/current/deploy/release_recovery.py /etc/pyracast/host.json >/recovery-run 2>&1; then
+  if python3 /opt/pyracast/current/deploy/release_recovery.py /etc/pyracast/host.json "$@" >/recovery-run 2>&1; then
     recovery_result=0
   else
     recovery_result=$?
@@ -803,8 +887,10 @@ previous_serves() {
   cmp /role "$PREVIOUS_SECRETS/runtime.env"
   no_rewind
 }
-for MODE in killed-recovery-cleanup resume-after-broker-failed mixed-handoff interrupted-restore postgres-major low-disk preflight release-check secrets units-invalid metadata image public-broker live-artifact redeploy-preflight drain backup support-postgres support-rabbit resume-failed resume-unready stop-failed switch maintenance-backup migration health tls response success prune first-success first-stale-notice redeploy final-start first-backup killed-backup killed lock-wait lock-timeout maintenance-success maintenance-migration maintenance-replaced maintenance-prepared maintenance-record-invalid record-invalid retry-migration retry-held retry-backup recovered cancelled origin-pull origin-pull-edge origin-pull-challenge first-origin-pull first-origin-pull-edge lock-error stray-tempfail stray-overtaken killed-before-swap killed-migration-locked reboot-preflight-fails second-try-after-reset second-try-after-restore second-try-after-stale-withdrawal second-try-operator-marker second-try-after-prepare held-then-rebooted killed-promoted killed-promoted-retry-first killed-promoted-recovery-fails killed-promoted-after-reset units-fail-after-promotion units-fail-after-promotion-uuid finished-unacknowledged finished-unacknowledged-unready invalid-try one-off-wait one-off-timeout orphaned-one-off older-than-production light light-preflight light-release-check light-backup light-killed-dump light-migration-fails light-unready light-worker-unhealthy light-killed light-killed-promoted light-retry light-unhealthy light-hash-unreadable light-routes light-gateway light-gateway-stops light-units light-secret light-migration light-dispatch light-young-backup light-earlier-boot light-backup-before-migration light-migration-young-backup; do
+for MODE in frozen-copy frozen-full frozen-migrate frozen-twice frozen-health frozen-promote frozen-reopened frozen-worker frozen-dump frozen-upload frozen-restore frozen-drop frozen-success frozen-room frozen-image frozen-old killed-recovery-cleanup resume-after-broker-failed mixed-handoff interrupted-restore postgres-major low-disk preflight release-check secrets units-invalid metadata image public-broker live-artifact redeploy-preflight drain backup support-postgres support-rabbit resume-failed resume-unready stop-failed switch maintenance-backup migration health tls response success prune first-success first-stale-notice redeploy final-start first-backup killed-backup killed lock-wait lock-timeout maintenance-success maintenance-migration maintenance-replaced maintenance-prepared maintenance-record-invalid record-invalid retry-migration retry-held retry-backup recovered cancelled origin-pull origin-pull-edge origin-pull-challenge first-origin-pull first-origin-pull-edge lock-error stray-tempfail stray-overtaken killed-before-swap killed-migration-locked reboot-preflight-fails second-try-after-reset second-try-after-restore second-try-after-stale-withdrawal second-try-operator-marker second-try-after-prepare held-then-rebooted killed-promoted killed-promoted-retry-first killed-promoted-recovery-fails killed-promoted-after-reset units-fail-after-promotion units-fail-after-promotion-uuid finished-unacknowledged finished-unacknowledged-unready invalid-try one-off-wait one-off-timeout orphaned-one-off older-than-production light light-preflight light-release-check light-backup light-killed-dump light-migration-fails light-unready light-worker-unhealthy light-killed light-killed-promoted light-retry light-unhealthy light-hash-unreadable light-routes light-gateway light-gateway-stops light-units light-secret light-migration light-dispatch light-young-backup light-earlier-boot light-backup-before-migration light-migration-young-backup; do
   export MODE RUN=1
+  pending=/var/lib/pyracast/frozen-backup.json
+  rm -f /var/lib/pyracast/frozen.json "$pending" /before /fenced /retry /uploaded /verified
   new_release=$usual_release
   if [[ $MODE == light-gateway ]]; then new_release=$rebuilt_gateway_release; fi
   export NEW_RELEASE=$new_release
@@ -915,7 +1001,7 @@ PY
     # The release $old_release runs another broker image than the candidate, until a release starts
     # that one. In mode recovered both run the same, so the printed recovery may restore.
     live_rabbitmq_image=$rabbitmq_image
-    if [[ $live == "$old_release" && $MODE != recovered && $MODE != light* ]]; then
+    if [[ $live == "$old_release" && $MODE != recovered && $MODE != light* && $MODE != frozen-* ]]; then
       live_rabbitmq_image=$previous_rabbitmq_image
     fi
     printf 'RABBITMQ_IMAGE=%s\n' "$live_rabbitmq_image" >>"$live/deploy/release.env"
@@ -930,7 +1016,7 @@ PY
       cp /source/__init__.py /source/backup.py /source/offsite.py /source/host.py /source/operations_log.py \
         /source/reset_database.py /source/bootstrap.sql "$live/deploy/"
     fi
-    if [[ $recovery_modes == *" $MODE "* ]]; then
+    if [[ $recovery_modes == *" $MODE "* || $MODE == frozen-* ]]; then
       # The serving release's real recovery; its runtime secrets helper is the python3 mock.
       cp /source/__init__.py /source/backup.py /source/offsite.py /source/host.py /source/operations_log.py \
         /source/reset_database.py /source/release_record.py /source/release_recovery.py /source/frozen.py \
@@ -943,7 +1029,11 @@ PY
     printf 'POSTGRES_PASSWORD=old-password\n' >"$PREVIOUS_SECRETS/database.env"
     cp "$PREVIOUS_SECRETS/runtime.env" /role
     if [[ $MODE != maintenance-* && ! -e /var/lib/pyracast/release-blocked ]]; then touch /app-running; fi
-    if [[ $MODE == light* ]]; then unchanged_support; fi
+    if [[ $MODE == light* || $MODE == frozen-* ]]; then unchanged_support; fi
+    if [[ $MODE == frozen-old ]]; then rm "$live/deploy/frozen.py"; fi
+    if [[ $MODE == frozen-image ]]; then
+      sed -i "s#^POSTGRES_IMAGE=.*#POSTGRES_IMAGE=$rebuilt_postgres_image#" "$live/deploy/release.env"
+    fi
     # The no-marker already-live branch runs the live release's own unit installer.
     if [[ $MODE == live-artifact ]]; then cp -a /fixture/deploy/. "$live/deploy/"; fi
   fi
@@ -981,6 +1071,92 @@ PY
     result=0
   else
     result=$?
+  fi
+  if [[ $MODE == frozen-* ]]; then
+    case "$MODE" in
+      frozen-room|frozen-image|frozen-old)
+        [[ $result == 0 && -f /backup-entered && ! -e /var/lib/pyracast/frozen.json ]]
+        grep -q pg_restore /calls
+        if [[ $MODE == frozen-room ]]; then grep -q -- --allow-copy /calls; else absent --allow-copy; fi
+        ;;
+      frozen-*)
+        absent '--kind prerelease'
+        [[ -s /var/lib/pyracast/frozen.json || -s $pending ]]
+        case $MODE in
+          frozen-copy|frozen-full|frozen-migrate|frozen-twice|frozen-health)
+            [[ $result != 0 && -e /var/lib/pyracast/release-blocked ]]
+            [[ $(readlink /opt/pyracast/current) == "$old_release" ]]
+            seeded_rows | cmp - /before
+            run_recovery
+            if [[ $MODE == frozen-twice ]]; then
+              [[ $recovery_result == 137 && -e /var/lib/pyracast/frozen.json ]]
+              touch /retry
+              run_recovery
+            fi
+            [[ $recovery_result == 0 && ! -e /var/lib/pyracast/release-blocked ]]
+            [[ $(readlink /opt/pyracast/current) == "$old_release" ]]
+            seeded_rows | cmp - /database.rows
+            ;;
+          *)
+            [[ $(readlink /opt/pyracast/current) == "$new_release" ]]
+            if [[ $MODE == frozen-worker ]]; then
+              [[ $result == 44 && -s $pending ]]
+              for _ in 1 2 3; do
+                run_recovery
+                [[ $recovery_result == 1 ]]
+              done
+              run_recovery
+              grep -q attempts_spent /recovery-run
+              revision=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb RELEASE_AUTOMATIC=1 next_run 2
+              [[ $result == 0 && -e /backup-entered ]]
+              absent --allow-copy
+            elif [[ $MODE == frozen-reopened || $MODE == frozen-promote ]]; then
+              [[ $result == 137 ]]
+              run_recovery
+              [[ $recovery_result == 0 ]]
+            else
+              [[ $result == 0 ]]
+            fi
+            [[ ! -e /var/lib/pyracast/release-blocked ]]
+            if [[ $MODE == frozen-promote ]]; then
+              [[ ! -e /fenced ]]
+              grep -Fxq migrated /database.rows
+            else
+              grep -Fxq committed /database.rows
+            fi
+            seeded_rows | cmp - /before
+            [[ -s $pending && ! -e /var/lib/pyracast/frozen.json ]]
+            cp /database.rows /rows-before
+            run_recovery prove-frozen
+            case $MODE in
+              frozen-dump|frozen-upload|frozen-restore|frozen-drop)
+                [[ $recovery_result != 0 && -s $pending ]]
+                if [[ $MODE != frozen-drop ]]; then
+                  grep -q pyracast_backup_failed /recovery-run
+                  seeded_rows | cmp - /before
+                fi
+                if [[ $MODE == frozen-upload ]]; then
+                  run_recovery prove-frozen
+                  [[ $recovery_result == 1 && -s $pending ]]
+                  revision=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb RELEASE_AUTOMATIC=1 next_run 2
+                  [[ $result == 0 && -e /backup-entered ]]
+                  grep -q pg_restore /calls
+                  absent --allow-copy
+                  rows_kept
+                  cp /database.rows /rows-before
+                fi
+                touch /retry
+                run_recovery prove-frozen ;;
+            esac
+            [[ $recovery_result == 0 && -e /verified ]]
+            seeded_rows | cmp - /uploaded
+            cmp /rows-before /database.rows ;;
+        esac
+        [[ ! -e /before && ! -e $pending && ! -e /var/lib/pyracast/frozen.json && ! -e /var/lib/pyracast/reset/frozen.reserve ]]
+        ;;
+    esac
+    echo "Release regression passed: $MODE (status $result)"
+    continue
   fi
   case "$MODE" in
     interrupted-restore)
@@ -1331,7 +1507,7 @@ PY
       fi
       [[ "$result" == 0 ]]
       grep -Fxq "$already_live" /result
-      grep -Fxq 'systemctl enable --now pyracast-backup.timer pyracast-content.timer pyracast-rehearsal.timer pyracast-release-recovery.timer pyracast-watchdog.timer' /calls
+      grep -Fxq 'systemctl enable --now pyracast-backup.timer pyracast-content.timer pyracast-frozen.timer pyracast-rehearsal.timer pyracast-release-recovery.timer pyracast-watchdog.timer' /calls
       [[ "$(grep -n '^systemctl reset-failed pyracast.service$' /calls | cut -d: -f1)" -lt "$(grep -n '^systemctl start pyracast.service$' /calls | cut -d: -f1)" ]]
       grep -q '^curl .*https://example.com:8443/health/ready/' /calls
       only_waited_for_health

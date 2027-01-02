@@ -1,8 +1,8 @@
 # Production deployment
 
-One Compute Engine VM runs all services under Docker Compose behind Cloudflare; PostgreSQL, RabbitMQ and gateway certificates live on a persistent data disk. Hourly and pre-release dumps upload to a private bucket (7-day generations; first UTC daily dump kept 30 days under `daily/`); the data disk snapshots daily for 3 days. No point-in-time recovery or failover. Public pages stay open during migrations. The app shows a maintenance notice. Gateway restarts can briefly interrupt both.
+One Compute Engine VM runs Docker Compose behind Cloudflare. The persistent disk holds PostgreSQL, RabbitMQ and gateway certificates (three daily snapshots). Private hourly and pre-release dumps retain seven days of generations, each UTC day's first hourly dump 30 days under `daily/`. No point-in-time recovery or failover. Migrations close the app. Gateway restarts can interrupt public pages too.
 
-**Where**: `deploy/` (Compose, units, host scripts), `infra/terraform/` (GCP VM, bucket, alerts). Jump to: [First setup](#first-setup) · [Operations](#operations-and-recovery) · [Key rotation](#key-rotation) · [Alerts](#alert-events) · [Restore](#restore-a-backup) · [Failed maintenance](#a-release-that-fails-during-maintenance).
+See `deploy/` for host scripts and `infra/terraform/` for infrastructure. [Alerts](#alert-events) · [Restore](#restore-a-backup) · [Failed maintenance](#a-release-that-fails-during-maintenance).
 
 **Shorthand** (run as root in `/opt/pyracast/current`): `compose` = `docker compose --env-file deploy/release.env -f deploy/compose.yaml`; `pyracast` = `compose exec api pyracast`; `bash deploy/one-off.sh pyracast replay_forecast_method` (with its required flags, `--help`) runs a one-off ignored by the watchdog and waited on by releases.
 
@@ -61,9 +61,9 @@ The VM reads pinned secret versions, never `latest`. Store an off-backup copy of
 - `/var/lib/pyracast/release-blocked` blocks `pyracast.service` across reboots; remove only per [failed maintenance](#a-release-that-fails-during-maintenance).
 - Releases, backups, watchdog heals, DB resets, recovery and `pyracast.service` stop share `/var/lib/pyracast/release.lock`.
 - Manual app stop order: `dispatcher`, `worker`, `background`, `links`, `notifications`, `web`, `api` (leave `postgres`, `rabbitmq`, `gateway`, `maintenance` up).
-- Redeploy `main`: **Actions → Release → Run workflow → main** (run CI on `main` first if images expired). On exit 3, follow [failed maintenance](#a-release-that-fails-during-maintenance).
+- Redeploy `main`: **Actions → Release → Run workflow → main** (CI first for expired images). Exit 3 → [failed maintenance](#a-release-that-fails-during-maintenance).
 - Never run `migrate --fake` or automatic reverse migrations; never delete or prune a data volume (`postgres` and `rabbitmq` use persistent disk directories).
-- Rollback is a reviewed revert on `main` matching the current schema. Never revert [stopped plant delivery](flows/forecast-email.md#settings) (older code mails again). Before reverting to a release without `links`, drain and remove its container manually, as for any service dropped from Compose.
+- Use a reviewed revert on `main` matching the serving schema. Never revert [stopped plant delivery](flows/forecast-email.md#settings) (older code mails again). Before reverting, drain and remove containers dropped from Compose (including `links`).
 - Account erasure is irreversible: `pyracast erase_account --account ID` (dry run) -> `systemctl start pyracast-backup.service` (verify upload) -> rerun with `--execute`.
 - Never mount a Debian PostgreSQL data dir into PostgreSQL 19.0 on Alpine (dump/restore instead). Installer refuses a new PostgreSQL major: plan and rehearse migration first.
 - Authenticated Origin Pulls: verify `curl https://DOMAIN/health/live/` returns `ok` via Cloudflare, enable zone-level origin-pull cert in Cloudflare, set `origin_pull_ca` PEM in Terraform, apply, rerun startup script and release (set `""` to revert).
@@ -105,7 +105,7 @@ Test alert: `sudo python3 /opt/pyracast/current/deploy/operations_events.py --te
 | `pyracast_origin_pull_unenforced` | Origin pull required, but port 443 did not refuse a handshake without edge cert (`observation` names what happened) | Gateway logs, `python3 /opt/pyracast/current/deploy/probe_origin_pull.py DOMAIN` | Redeploy `main`; check `origin_pull_ca` |
 | `pyracast_backup_succeeded` | Dump uploaded | None | None |
 | `pyracast_backup_skipped` | Release lock held or marker present (`reason`) | Active release or reset | None; next hour backs up |
-| `pyracast_backup_failed` | Dump failed, verified snapshot older than 90 min (including maintenance), `pending_upload` or `offsite_overdue` | `journalctl -u pyracast-backup.service`, bucket, [offsite](#offsite-rehearsal) | Keep `/var/lib/pyracast/reset/*-pending-*.dump` for retry. Fix cause, run `systemctl start pyracast-backup.service` |
+| `pyracast_backup_failed` | Failed, >90 min old (including maintenance), `pending_upload`, `offsite_overdue` or [frozen](#a-release-that-fails-during-maintenance) | `journalctl -u pyracast-backup.service`, bucket, [offsite](#offsite-rehearsal) | Keep `/var/lib/pyracast/reset/*-pending-*.dump` for retry. Fix cause, run `systemctl start pyracast-backup.service` |
 | `pyracast_backup_setting_invalid` | `daily_backups` in `/etc/pyracast/host.json` not boolean | File + `backup_daily_tier` in Terraform | Rerun startup script |
 | `pyracast_backup_daily_copied` | First daily dump copied to `daily/` | None | None |
 | `pyracast_backup_daily_copy_failed` | Hourly dump succeeded, `daily/` copy failed | Bucket and IAM | Next hourly run retries same UTC day |
@@ -150,20 +150,24 @@ Run `python3 /opt/pyracast/current/deploy/reset_database.py /etc/pyracast/host.j
 
 ### A release that fails during maintenance
 
-If refused before maintenance or resumed, fix and redeploy. Otherwise (including exit 3) check [Host recovery states](#host-recovery-states). Public pages can still work during maintenance.
+If refused before maintenance or resumed, fix and redeploy. Otherwise check [Host recovery states](#host-recovery-states), including exit 3.
 
-1. **Quiesce**: stop enqueueing PRs, cancel every queued/running Release run and wait for all to stop. Run `systemctl stop pyracast-release-recovery.timer` and wait until both `systemctl list-jobs 'pyracast-release-[0-9a-f]*.service' pyracast-release-recovery.service` and `systemctl list-units --state=activating,active,deactivating 'pyracast-release-[0-9a-f]*.service' pyracast-release-recovery.service` return empty. Act alone, start no release, and run `systemctl start pyracast-release-recovery.timer` when finished.
+While `/var/lib/pyracast/frozen.json` exists, preserve markers and databases. Check `journalctl -u pyracast-release-recovery.service`. After `attempts_spent`, repair and reboot. Promotion ends automatic rollback. Restoring loses subsequent writes.
+
+With `frozen-backup.json`, a forward release can repair failed workers. Check `journalctl -u pyracast-frozen.service` for backup failures or delays over 30 minutes. Preserve the helper and database through verification. For `unregistered_database`, follow [orphan recovery](flows/release-pipeline.md#orphan-recovery).
+
+1. **Quiesce** PRs. Cancel queued/running releases and await termination. Run `systemctl stop pyracast-release-recovery.timer` and wait until both `systemctl list-jobs 'pyracast-release-[0-9a-f]*.service' pyracast-release-recovery.service` and `systemctl list-units --state=activating,active,deactivating 'pyracast-release-[0-9a-f]*.service' pyracast-release-recovery.service` return empty. Act alone, start no release, and run `systemctl start pyracast-release-recovery.timer` when finished.
 2. **Inspect state**:
    - `cat /var/lib/pyracast/release-blocked`: JSON with `revision` = installer; empty or 32 hex = operator; anything else = find writer first.
    - `cat /var/lib/pyracast/reset/session.json`: matches this maintenance if `marker` equals the marker text (`"restoring": true` = `restore` claim, `object` = archive, `release` = old, `target` = next).
    - `readlink -f /opt/pyracast/current`: moved if it no longer ends in `release`.
-3. **Take the first matching branch**:
+3. **Without `frozen.json`, take the first match**
    - **Marker gone**: if `pyracast.service` is inactive, run `systemctl reset-failed pyracast.service && systemctl start pyracast.service`; verify `curl -f https://DOMAIN/health/ready/`; end any leftover session via `python3 /opt/pyracast/current/deploy/release_record.py /etc/pyracast/host.json end`.
    - **Restore claim**: if marker stands and `docker ps` shows no app container (`…-run-…` excluded), rerun `restore` under step 4. Otherwise it reached startup: do not replay; `rm -f /var/lib/pyracast/release-blocked`, then take the first branch.
    - **`current` moved to `target`**: host auto-finishes (`promoted`). Under a uuid marker or `attempts_spent`, run `bash /opt/pyracast/current/deploy/install-units.sh install /opt/pyracast/current && rm -f /var/lib/pyracast/release-blocked`, then take the first branch. Otherwise keep marker (default applies).
    - **Operator marker with no release**: continue that operator procedure.
    - **Default (forward release)**: after reboot, first run `python3 /opt/pyracast/current/deploy/runtime_secrets.py /etc/pyracast/host.json`; then dispatch **Actions → Release → Run workflow → main** (after CI on `main` if images expired).
-   - **No branch applies or condition unmet**: stop and keep the marker so production stays intact until evidence is reviewed.
+   - **Unmet conditions** require stopping and retaining the marker pending review.
 4. **Exception**: run `python3 /opt/pyracast/current/deploy/reset_database.py /etc/pyracast/host.json abort` or `python3 /opt/pyracast/current/deploy/reset_database.py /etc/pyracast/host.json restore --confirm OBJECT` only when **all** hold:
    - Step 3 reached default or a claim for its own `restore`;
    - `docker ps` shows no app or `migrate` container (stop a lone `web` first);

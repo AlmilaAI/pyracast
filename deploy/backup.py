@@ -35,6 +35,7 @@ REFUSED_EXIT_STATUS = 2
 # A dump or restore stops before its file system has less than this share free; the watchdog
 # warns at 15 percent.
 FREE_FLOOR_FRACTION = 0.05
+RECOVERY_RESERVE = 64 * 1024 * 1024
 DAILY_PREFIX = "daily/"
 # Within one location and storage class Cloud Storage finishes a rewrite in its first call.
 REWRITE_CALLS = 10
@@ -72,7 +73,8 @@ DUMP_SCRIPT = (
     f"{DUMP_COUNTS_SQL} \\gset\n"
     "\\warn pyracast-counts :counts\n"
     "\\setenv PYRACAST_SNAPSHOT :snapshot\n"
-    f"\\! pg_dump -U postgres -d pyracast {' '.join(DUMP_OPTIONS)} "
+    "\\setenv PGDATABASE :DBNAME\n"
+    f"\\! pg_dump -U postgres {' '.join(DUMP_OPTIONS)} "
     '--snapshot="$PYRACAST_SNAPSHOT"\n'
     "\\if :SHELL_ERROR\n"
     "DO $$ BEGIN RAISE EXCEPTION 'pg_dump failed'; END $$;\n"
@@ -226,8 +228,9 @@ def dumped_counts(errors: str) -> dict[str, int]:
     return {str(table): int(count) for table, count in counts.items()}
 
 
-def dump_database(release: Path, archive: Path) -> dict[str, int]:
+def dump_database(release: Path, archive: Path, *, frozen: bool = False) -> dict[str, int]:
     compose = compose_command(release)
+    database = "pyracast_before" if frozen else "pyracast"
     session = [
         *compose,
         "exec",
@@ -235,6 +238,7 @@ def dump_database(release: Path, archive: Path) -> dict[str, int]:
         "--env",
         "PGAPPNAME=pyracast-backup",
         "postgres",
+        *(["nice", "-n", "15"] if frozen else []),
         "psql",
         "-X",
         "-q",
@@ -244,7 +248,7 @@ def dump_database(release: Path, archive: Path) -> dict[str, int]:
         "-U",
         "postgres",
         "-d",
-        "pyracast",
+        database,
     ]
     with (
         tempfile.TemporaryFile() as script,
@@ -276,10 +280,10 @@ def dump_database(release: Path, archive: Path) -> dict[str, int]:
                     "-U",
                     "postgres",
                     "-d",
-                    "pyracast",
+                    database,
                     "-c",
                     "SELECT pg_terminate_backend(pid) FROM pg_stat_activity "
-                    "WHERE application_name = 'pyracast-backup'",
+                    "WHERE application_name = 'pyracast-backup' AND datname = current_database()",
                 ],
                 capture_output=True,
                 check=False,
@@ -385,23 +389,40 @@ def require_room(path: Path, needed: int) -> None:
         raise CapacityError(f"{path} lacks {needed} bytes above its free-space floor.")
 
 
-def require_release_room(release: Path, *, restore: bool) -> None:
+def require_release_room(
+    release: Path, *, restore: bool, copy: bool = False, pending: bool = False
+) -> bool:
     size = database_integer(release, "SELECT pg_database_size(current_database())")
     if size <= 0:
         raise CapacityError("Cannot establish the database size.")
     local = host.RECOVERY_STATE
     local.mkdir(mode=0o700, parents=True, exist_ok=True)
-    require_room(local, size)
+    frozen_size = 0
+    if pending:
+        frozen_size = database_integer(
+            release,
+            "SELECT COALESCE((SELECT pg_database_size(oid) FROM pg_database "
+            "WHERE datname='pyracast_before'), 0)",
+        )
+    dumps = size if (local / "frozen.dump").exists() else size + frozen_size
+    require_room(local, dumps)
     if not restore:
-        return
+        return False
     command = ["docker", "info", "--format", "{{.DockerRootDir}}"]
     root = subprocess.run(command, check=True, capture_output=True, text=True, timeout=30)
     docker = Path(root.stdout.strip())
     if not docker.is_absolute():
         raise CapacityError("Cannot establish the Docker directory.")
-    # Two databases for the disposable cluster and WAL, plus the dump if on the same disk.
+    # Each concurrent restore needs its own disposable cluster and WAL.
     shared = local.stat().st_dev == docker.stat().st_dev
-    require_room(docker, (3 if shared else 2) * size)
+    require_room(docker, 2 * (size + frozen_size) + (dumps if shared else 0))
+    if pending or not copy:
+        return False
+    try:
+        require_room(local, (4 if shared else 2) * size + RECOVERY_RESERVE)
+    except CapacityError:
+        return False
+    return True
 
 
 def recent_backup_age(release: Path, within: float) -> float | None:
@@ -544,12 +565,20 @@ def main(arguments: list[str] | None = None) -> int:
     parser.add_argument("--lock-fd", type=int)
     parser.add_argument("--unless-verified-within", type=int, metavar="SECONDS")
     parser.add_argument("--check-room", action="store_true")
+    parser.add_argument("--allow-copy", action="store_true")
     options = parser.parse_args(arguments)
     if options.check_room:
+        from deploy import frozen
         from deploy.release_record import admission_host, held_session
 
-        session = held_session(admission_host(options.host_config))
-        require_release_room(options.release_dir, restore=session is None)
+        machine = admission_host(options.host_config)
+        if require_release_room(
+            options.release_dir,
+            restore=held_session(machine) is None,
+            copy=options.allow_copy,
+            pending=machine.frozen_backup.exists(),
+        ) and not frozen.leftover_files(machine):
+            print("frozen")
         return 0
     if options.unless_verified_within is not None:
         age = recent_backup_age(options.release_dir, options.unless_verified_within)
