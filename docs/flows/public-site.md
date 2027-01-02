@@ -12,10 +12,10 @@ the language link).
 - `web/src/features/public-site/use-plant-search.ts` — search of both plant finders.
 - `web/src/proxy.ts` — canonical redirects, trailing slashes, language negotiation, CSP and
   withdrawn/missing content responses.
-- `web/src/lib/public-metadata.ts`, `web/src/app/sitemap.ts` — static public route metadata
-  and dynamic sitemap.
-- Standalone app-shipped routes (outside `public-metadata.ts`, registered in `web/src/proxy.ts`
-  and `web/src/app/sitemap.ts`): `/tr/hesapla/kirpma/` (`clipping-lab-metadata.ts`),
+- `web/src/lib/public-metadata.ts`, `web/src/app/sitemap.ts` — static route metadata and
+  dynamic sitemap.
+- Standalone routes (outside `public-metadata.ts`, registered in `web/src/proxy.ts` and
+  `web/src/app/sitemap.ts`): `/tr/hesapla/kirpma/` (`clipping-lab-metadata.ts`),
   `/tr/hesapla/tahmin-dosyasi/` (`forecast-file-metadata.ts`), `/eu-15min/`
   (`eu15-metadata.ts`), `/how-we-measure-forecasts/` (`methodology-metadata.ts`),
   `/solar-timestamp-alignment/` (`timestamp-alignment-metadata.ts`) under
@@ -32,26 +32,25 @@ the language link).
    `content/media/`, compiled by `npm --prefix web run content:build`) load `bundle.json`
    through the `current` symlink in `PYRACAST_CONTENT_DIR` and combine at runtime with
    [console rates](publishing.md#market-rates). Unknown paths send `X-Robots-Tag: noindex, nofollow`.
-3. Plant finders load `web/src/features/public-site/licensed-plants.json` on focus. Sign-up
-   passes EIC and name through `web/src/lib/chosen-plant.ts` and `?plant=<eic>` to
-   `web/src/features/auth/auth.tsx`. Home page links always carry `plant`; empty, it makes
-   sign-up forget an older choice.
+3. Plant finders load `web/src/features/public-site/licensed-plants.json` on focus. Sign-up links
+   pass `?plant=<eic>` to `web/src/lib/chosen-plant.ts`, with a session too. Home page links
+   always carry `plant`; empty, it drops an older choice.
 4. `web/src/features/public-site/home/claims.ts` omits sentences `kgup-accuracy.json` no longer
    supports. Without that file the home page has no comparison, without the sampled day's
    [settlement rules](../MARKET.md#what-an-error-costs) no cost section, and without
    tomorrow's [deadlines](../MARKET.md#clock) it names none.
-5. `.github/workflows/market-rules-watch.yml` runs `scripts/watch_market_rules.py`, the rule
-   watcher, twice daily to scan Resmî Gazete indexes and Mükerrer editions, opening `market-rules` issues for
-   matches and warning ahead of expiring `validUntil` rows or `balancing.quarterHour`.
+5. `.github/workflows/market-rules-watch.yml` runs the rule watcher
+   `scripts/watch_market_rules.py` twice daily over Resmî Gazete indexes and Mükerrer editions:
+   `market-rules` issues for matches, warnings before `validUntil` rows or
+   `balancing.quarterHour` expire.
 
 ## Must hold
 
 - **NotFound preload hazard:** `web/src/app/not-found.tsx` MUST pass `includeMotion={false}` to
-  `SiteShell`: Next.js serializes `NotFound` into every route and would preload an unused
+  `SiteShell`: Next.js serializes `NotFound` into every route and would preload
   `/solar/motion.css` on `/app/`.
-- **Language:** path decides page language; `web/src/proxy.ts` overwrites
-  any client language header and redirects `/` to `/tr/` only on cookie or `Accept-Language`
-  (never by country or IP location).
+- **Language:** the path decides; `web/src/proxy.ts` overwrites any client language header and
+  redirects `/` to `/tr/` only on cookie or `Accept-Language` (never by country or IP).
 - **Accuracy figures stay on the server:** browser parts of the home page import neither
   `home-copy.ts` nor `kgup-accuracy.json`.
 - **One seam for the field:** the page works without `web/src/features/public-site/home/field/`.
@@ -59,16 +58,16 @@ the language link).
   verbatim; mails, files and app screens carry none.
 - **Origin parity:** update the site origin in `web/src/lib/public-metadata.ts` and
   `web/src/app/layout.tsx` together.
-- **Last-good bundle:** if the content symlink is missing, broken or incompatible, the server
-  keeps the last valid bundle in memory (or returns 503 `Retry-After: 60` on cold start).
+- **Last-good bundle:** without a valid content symlink the server keeps the last valid bundle in
+  memory (on cold start: 503 `Retry-After: 60`).
 - **Rule verification honesty:** `checked-on.tsx` shows the earliest `readOn` across active
   register rows; quiet watcher runs never advance `readOn`, `updated` or `lastmod`.
 - **Security contact renewal:** `web/public/.well-known/security.txt` carries one fixed UTC
   `Expires` under a year ahead; CI fails once `expires - now <= 60` days. The release coordinator
-  owns renewal and records a calendar reminder at least 75 days before expiry so a quiet CI period
-  cannot hide it. To renew: verify who reads the published `Contact` mailbox, edit `Expires` in
-  `web/public/.well-known/security.txt`, release, and recheck `https://pyracast.app/.well-known/security.txt`
-  for a direct `200` with `text/plain; charset=utf-8`.
+  owns renewal, with a calendar reminder at least 75 days before expiry for quiet CI periods.
+  To renew: verify who reads the `Contact` mailbox, edit `Expires`, release, and recheck
+  `https://pyracast.app/.well-known/security.txt` for a direct `200` with
+  `text/plain; charset=utf-8`.
 
 ## Check
 
