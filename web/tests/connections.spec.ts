@@ -830,3 +830,65 @@ test("the replacement button clears the login box on a phone", async ({
     const control = await replace.boundingBox();
     expect(control!.y).toBeGreaterThan(box!.y + box!.height);
 });
+
+test("the installer previews a single setup without a session or implicit submission", async ({
+    page,
+}) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    const token = "b".repeat(64);
+    const inputs: unknown[] = [];
+    await page.route("**/api/installer/", async (route) => {
+        const request = route.request();
+        expect(request.method()).toBe("POST");
+        expect(request.headers().referer).toBeUndefined();
+        expect(request.url()).not.toContain(token);
+        inputs.push(request.postDataJSON());
+        const firm = "Test";
+        const expires = "2026-11-24T12:00:00Z";
+        await route.fulfill({
+            json:
+                inputs.length === 1
+                    ? {
+                          firm,
+                          expires,
+                          revision: 3,
+                          phase: "guide",
+                          username: "demo",
+                          code: "sample",
+                          host: account.host,
+                          hosts: [account.host],
+                      }
+                    : { firm, expires, revision: 4, phase: "done" },
+        });
+    });
+    const response = await page.goto("/installer/#" + token);
+    expect(response?.headers()["referrer-policy"]).toBe("no-referrer");
+    expect(response?.headers()["cache-control"]).toContain("no-store");
+    expect(response?.headers()["x-robots-tag"]).toContain("noindex");
+    await expect(page.locator(".link-menus button")).toHaveCount(2);
+    expect(new URL(page.url()).hash).toBe("");
+    await page.locator(".link-menus button").last().click();
+    const next = page.getByRole("button", { name: /Next step|Sonraki adım/ });
+    await next.click();
+    await expect(page.locator(".link-copy code")).toHaveText([
+        "demo",
+        "sample",
+    ]);
+    await next.click();
+    await next.click();
+    expect(inputs).toEqual([{ token }]);
+    await page
+        .getByRole("button", {
+            name: /Saved, find plants|Kaydettim, santralleri bul/,
+        })
+        .click();
+    await expect(
+        page.getByText(/Check complete|Kontrol tamamlandı/),
+    ).toBeVisible();
+    expect(inputs).toEqual([
+        { token },
+        { token, revision: 3, host: account.host },
+    ]);
+    await expect(page.locator("code")).toHaveCount(0);
+    expect((await page.goto("/fusionsolar/"))?.status()).toBe(404);
+});

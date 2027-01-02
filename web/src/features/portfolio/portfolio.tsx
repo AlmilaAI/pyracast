@@ -8,7 +8,10 @@ import { useOffline } from "@/lib/connection";
 import { useFormat } from "@/lib/format/use-format";
 import { useNavigate } from "@/lib/leave-guard";
 import { sectionUnavailable } from "@/lib/on-demand";
-import { routes } from "@/lib/routes";
+import { useSearchParams } from "next/navigation";
+import { api } from "@/lib/api/client";
+import { AppLink } from "@/ui/app-link";
+import { routes, routeId } from "@/lib/routes";
 import type { components } from "@/lib/schema";
 import { useSessionState } from "@/lib/session-client";
 import { useKeptFiguresPreference } from "@/features/saved/saved-figures";
@@ -79,7 +82,98 @@ const SITE_STATUSES: readonly SiteStatus[] = [
     "suspended",
 ];
 
+type Station = components["schemas"]["StationOutput"];
+
+function AddFromStation({
+    tenant,
+    account,
+    revision,
+}: {
+    tenant: number;
+    account: number;
+    revision: number;
+}) {
+    const t = useTranslations("Connections");
+    const navigate = useNavigate();
+    const refresh = useRefresh();
+    const back = routes.settings(tenant, account);
+    const [state, setState] = useState<
+        | { kind: "loading" | "failed" }
+        | { kind: "ready"; station: Station }
+        | { kind: "saved"; name: string }
+    >({ kind: "loading" });
+    useEffect(() => {
+        let current = true;
+        void api
+            .get("/api/tenants/{tenant_id}/links/", {
+                path: { tenant_id: tenant },
+                query: { account },
+            })
+            .then(
+                (data) => {
+                    if (!current) return;
+                    const row = data.accounts.find(
+                        (a) => a.id === account && a.revision === revision,
+                    );
+                    const station = row?.stations.find((s) => s.location);
+                    setState(
+                        station
+                            ? { kind: "ready", station }
+                            : { kind: "failed" },
+                    );
+                },
+                () => {
+                    if (current) setState({ kind: "failed" });
+                },
+            );
+        return () => {
+            current = false;
+        };
+    }, [account, tenant, revision]);
+    return (
+        <>
+            <AppLink href={back}>← {t("links")}</AppLink>
+            {state.kind !== "ready" && <h1>{t("add")}</h1>}
+            {state.kind === "loading" && <progress />}
+            {state.kind === "failed" && <Notice error>{t("error")}</Notice>}
+            {state.kind === "saved" && (
+                <Notice>{t("created", { name: state.name })}</Notice>
+            )}
+            {state.kind === "ready" && (
+                <PlantOnboarding
+                    tenant={tenant}
+                    station={state.station}
+                    onOpen={(site) => navigate(routes.plant(tenant, site))}
+                    onCancel={() => navigate(back, "replace")}
+                    onCreated={(site) => {
+                        setState({ kind: "saved", name: site.name });
+                        void refresh.workspace(tenant);
+                    }}
+                />
+            )}
+        </>
+    );
+}
+
 export function Portfolio() {
+    const { tenant } = useWorkspace();
+    const search = useSearchParams();
+    const { write } = useWorkspaceCapabilities();
+    const account = routeId(search.get("connection") ?? undefined);
+    const revision = routeId(search.get("revision") ?? undefined);
+    if (tenant.plant_links && write && account && revision)
+        return (
+            <AddFromStation
+                key={`${tenant.id}-${account}-${revision}`}
+                tenant={tenant.id}
+                account={account}
+                revision={revision}
+            />
+        );
+    return <Plants />;
+}
+
+function Plants() {
     const t = useTranslations("Dashboard");
     const exportsT = useTranslations("PortfolioExports");
     const onboarding = useTranslations("PlantOnboarding");

@@ -1,22 +1,16 @@
 import { useLocale, useTranslations } from "next-intl";
+import { useSearchParams } from "next/navigation";
+import { Share } from "./share";
 import { useState } from "react";
 import { formatDay, plantDay } from "@/lib/format/time";
-import { routes } from "@/lib/routes";
+import { routes, routeId } from "@/lib/routes";
 import { AppLink } from "@/ui/app-link";
 import { ConfirmAction } from "@/ui/action";
 import { LinkLine } from "@/ui/plant-link";
 import { Notice } from "@/ui/ui";
-import {
-    Guide,
-    canRetry,
-    remedy,
-    field,
-    Choose,
-    Repair,
-    type Account,
-    type Dashboard,
-    type Task,
-} from "./setup";
+import { field, Guide, canRetry, remedy, Repair } from "./guide";
+import { fusionSolar } from "./fusionsolar";
+import { Choose, type Account, type Dashboard, type Task } from "./setup";
 
 function plantCount(account: Account) {
     return new Set(account.plants.map((p) => p.plant)).size;
@@ -24,14 +18,22 @@ function plantCount(account: Account) {
 
 function Status({ account }: { account: Account }) {
     const t = useTranslations("Connections");
+    const guide = fusionSolar(useLocale());
     const { plants } = account;
+    if (account.installer_until) return t("invited");
+    if (account.phase === "choose" && account.owned) return t("choose");
     const lost = plants.find((p) => p.link.state === "lost");
     if (lost) return <LinkLine link={lost.link} />;
     const denied = new Set(
         plants.filter((p) => p.link.state === "denied").map((p) => p.plant),
     ).size;
     if (denied) return t("deniedCount", { count: denied });
-    if (account.failure) return t(remedy(account));
+    if (account.failure) {
+        const kind = remedy(account);
+        return kind === "permission" || kind === "owner"
+            ? guide[kind]
+            : t(kind);
+    }
     if (account.phase !== "active" && !plants.length) return t("resume");
     const silent = plants.filter((p) => p.link.state === "silent").length;
     if (silent) return t("silentCount", { count: silent });
@@ -79,10 +81,18 @@ export function Accounts({
                     </strong>
                     <span>{t("plants", { count: plantCount(account) })}</span>
                     <Status account={account} />
-                    {canRetry(account) && (
-                        <strong>
-                            {t(account.plants.length ? "reconnect" : "retry")}
-                        </strong>
+                    {account.installer_until ? (
+                        <strong>{t("resend")}</strong>
+                    ) : (
+                        canRetry(account) && (
+                            <strong>
+                                {t(
+                                    account.plants.length
+                                        ? "reconnect"
+                                        : "retry",
+                                )}
+                            </strong>
+                        )
                     )}
                     <span className="capacity-chevron" aria-hidden="true" />
                 </AppLink>
@@ -231,10 +241,26 @@ export function Details({
     act,
     tenant,
     data,
-}: Task & { tenant: number; data: Dashboard }) {
+    reload,
+}: Task & { tenant: number; data: Dashboard; reload: () => void }) {
     const t = useTranslations("Connections");
     const props = { account, act };
     const repair = account.failure;
+    const target = routeId(useSearchParams().get("installer") ?? undefined);
+    const silent = account.plants.find(
+        (p) => p.link.state === "silent" && (!target || target === p.site),
+    );
+    const waiting = account.installer_until;
+    const inspected =
+        !waiting &&
+        account.plants.find((p) => p.site === account.installer_site);
+    const share =
+        account.owned &&
+        (waiting ||
+            account.phase === "guide" ||
+            canRetry(account) ||
+            remedy(account) === "wrongHost" ||
+            silent);
     const rechecking =
         !repair && account.plants.some((p) => p.link.state === "denied");
     return (
@@ -242,13 +268,31 @@ export function Details({
             <div className="page-heading">
                 <h1>Huawei FusionSolar</h1>
             </div>
-            {repair && <Repair {...props} hosts={data.hosts} />}
-            {account.phase === "guide" && (
-                <Guide {...props} hosts={data.hosts} />
+            {inspected && (
+                <Notice>{t("checkedSite", { name: inspected.name })}</Notice>
             )}
-            {account.phase === "choose" && (
-                <Choose {...props} plants={data.plants} />
+            {share && (
+                <Share
+                    tenant={tenant}
+                    account={account}
+                    refresh={reload}
+                    site={repair ? undefined : silent?.site}
+                />
             )}
+            {!waiting && repair && (
+                <Repair key={account.revision} {...props} hosts={data.hosts} />
+            )}
+            {!waiting && account.phase === "guide" && (
+                <>
+                    <h2>{t("myself")}</h2>
+                    <Guide
+                        key={account.revision}
+                        {...props}
+                        hosts={data.hosts}
+                    />
+                </>
+            )}
+            <Choose tenant={tenant} {...props} plants={data.plants} />
             {!repair &&
                 (rechecking ||
                     account.phase === "checking" ||

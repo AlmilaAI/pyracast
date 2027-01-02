@@ -116,6 +116,17 @@ export function PlantDataNotice({
                         {t(silent ? "outage" : "reconnect")}
                     </AppLink>
                 )}
+                {manage && keep && (
+                    <AppLink
+                        href={
+                            routes.settings(tenant, link.account) +
+                            "&installer=" +
+                            region.id
+                        }
+                    >
+                        {t("installer")}
+                    </AppLink>
+                )}
             </div>
         </Notice>
     );
