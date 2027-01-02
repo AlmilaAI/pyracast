@@ -13,6 +13,24 @@ export function dayRange(language: Language, first: string, last: string) {
     }).formatRange(utc(first), utc(last));
 }
 
+export function errorReduction(
+    { yekdem, other }: AccuracyFile["total"],
+    language: Language,
+) {
+    const avoidedGwh = Math.round(
+        (yekdem.plan_error_wh +
+            other.plan_error_wh -
+            yekdem.model_error_wh -
+            other.model_error_wh) /
+            1e9,
+    );
+    if (avoidedGwh <= 0) return null;
+    const avoided = new Intl.NumberFormat(language).format(avoidedGwh);
+    return language === "tr"
+        ? `İlk KGÜP’e göre ${avoided}\u00a0GWh daha az hata`
+        : `${avoided}\u00a0GWh less error than the first KGÜP`;
+}
+
 export const accuracyGroups = ["yekdem", "other", "all"] as const;
 type AccuracyGroup = (typeof accuracyGroups)[number];
 

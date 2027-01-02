@@ -1,3 +1,11 @@
+[data-page="kgup-accuracy"]:has(.page) {
+    --paper: var(--white);
+    --ink: var(--blue-869);
+    --muted: var(--blue-643);
+    --rule: var(--blue-169);
+    --article-link: var(--blue-586);
+}
+
 .page {
     max-width: 1240px;
     padding: var(--space-4) var(--space-5) var(--space-12);
@@ -12,9 +20,8 @@
 }
 
 .page h1 em {
-    font:
-        italic 450 1em/1 News,
-        serif;
+    font-style: normal;
+    color: var(--blue-586);
 }
 
 .page.page h2 {
@@ -33,6 +40,34 @@
     padding-top: var(--space-5);
     margin-top: var(--space-5);
     border-top: 1px solid var(--rule);
+}
+
+.daily > div:first-child {
+    display: grid;
+    gap: var(--space-2) var(--space-10);
+    align-items: center;
+}
+
+.page .daily h2 {
+    font-size: clamp(1.55rem, 2.6vw, 2.5rem);
+    letter-spacing: -0.045em;
+    line-height: 1.1;
+}
+
+.daily p {
+    line-height: 1.4;
+}
+
+.daily > p {
+    font-weight: 600;
+    color: var(--ink);
+    text-wrap: balance;
+}
+
+@media (min-width: 52rem) {
+    .daily > div:first-child {
+        grid-template-columns: 1.2fr 1fr;
+    }
 }
 
 /* Figures and what they mean share one type size: nothing here sets another. */

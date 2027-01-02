@@ -438,12 +438,12 @@ for (const { wait, startsOn, line, sentence, readonly, link, href } of [
         startsOn: null,
         line: reason("gathering_history", "production_file"),
         sentence: {
-            en: "Upload a production file of at least the last three weeks.",
-            tr: "En az son üç haftanın üretim dosyasını yükleyin.",
+            en: "Upload hourly production for at least the last 7 days (ideally 3 weeks).",
+            tr: "En az son 7 günün saatlik üretimini yükleyin (önerimiz 3 hafta).",
         },
         readonly: {
-            en: "The workspace administrator needs to upload a production file of at least the last three weeks.",
-            tr: "Çalışma alanı yöneticisinin en az son üç haftanın üretim dosyasını yüklemesi gerekiyor.",
+            en: "The workspace administrator needs to upload hourly production for at least the last 7 days (ideally 3 weeks).",
+            tr: "Çalışma alanı yöneticisinin en az son 7 günün saatlik üretimini yüklemesi gerekiyor (önerimiz 3 hafta).",
         },
         link: { en: "Upload production file", tr: "Üretim dosyası yükle" },
         href: `/app/w/1/plants/${region.id}/production/#production-import`,

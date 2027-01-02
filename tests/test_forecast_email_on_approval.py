@@ -352,7 +352,7 @@ def no_production(remedy: ProductionDataRemedy) -> ForecastReason:
             (no_production(ProductionDataRemedy.PRODUCTION_FILE),),
             "tr",
             "Geçmiş üretim dosyan\u0131z\u0131 yükleyin. "
-            "Dosyada en az son üç haftan\u0131n saatlik üretimi olsun. "
+            "İlk tahmin için dosyada en az son 7 günün saatlik üretimi olsun (önerimiz 3 hafta). "
             "Üç ay ve daha uzun bir dosya geçmiş "
             "günlerinizi Karş\u0131laşt\u0131rma'da da gösterir.",
             "Üretim dosyas\u0131 yükle",
@@ -361,9 +361,9 @@ def no_production(remedy: ProductionDataRemedy) -> ForecastReason:
         (
             (no_production(ProductionDataRemedy.PRODUCTION_FILE),),
             "en",
-            "Upload your past production file. It should cover at least the last three weeks of "
-            "hourly production. A file of three months or longer also shows your past days in "
-            "Comparison.",
+            "Upload your past production file. For a first forecast, include at least the last "
+            "7 days of hourly production (ideally 3 weeks). A file of three months or longer "
+            "also shows your past days in Comparison.",
             "Upload production file",
             "production/",
         ),
@@ -412,9 +412,9 @@ def no_production(remedy: ProductionDataRemedy) -> ForecastReason:
                 ),
             ),
             "en",
-            "Upload your past production file. It should cover at least the last three weeks of "
-            "hourly production. A file of three months or longer also shows your past days in "
-            "Comparison.",
+            "Upload your past production file. For a first forecast, include at least the last "
+            "7 days of hourly production (ideally 3 weeks). A file of three months or longer "
+            "also shows your past days in Comparison.",
             "Upload production file",
             "production/",
         ),

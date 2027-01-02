@@ -1,0 +1,227 @@
+.days {
+    --height: clamp(10rem, 16vw, 15rem);
+    display: grid;
+    gap: var(--space-3) var(--space-10);
+    font-variant-numeric: tabular-nums;
+    line-height: 1.35;
+}
+.field {
+    position: relative;
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    grid-template-rows: auto var(--height) auto;
+    align-content: center;
+    user-select: none;
+    min-width: 0;
+}
+.legend {
+    grid-column: 1 / -1;
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-2) var(--space-5);
+    justify-content: space-between;
+    padding-bottom: var(--space-3);
+    color: var(--muted);
+}
+.legend b {
+    color: var(--ink);
+}
+.legend span:first-child b {
+    color: var(--blue-586);
+}
+.axis {
+    grid-row: 2;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    text-align: end;
+    font-size: 0.75rem;
+    color: var(--muted);
+    padding-right: var(--space-2);
+}
+.months {
+    display: flex;
+    grid-row: 2/4;
+    grid-column: 2;
+    text-align: center;
+    color: var(--muted);
+    font-size: 0.875rem;
+}
+.months span {
+    padding-top: calc(var(--height) + var(--space-2));
+    flex-basis: 0;
+    min-width: 0;
+    overflow: hidden;
+    border-left: 1px solid var(--rule);
+}
+.months span:last-child {
+    border-right: 1px solid var(--rule);
+}
+.plot,
+.control {
+    grid-row: 2;
+    grid-column: 2;
+    width: 100%;
+    height: 100%;
+}
+.control {
+    position: relative;
+    touch-action: pan-y;
+    cursor: ew-resize;
+}
+.control input {
+    width: 100%;
+    height: 100%;
+    pointer-events: none;
+    margin: 0;
+    opacity: 0;
+}
+.cursor {
+    position: absolute;
+    top: 0;
+    height: 100%;
+    border-left: 2px solid var(--ink);
+    transform: translateX(-50%);
+}
+.cursor::after {
+    content: "";
+    width: 12px;
+    height: 12px;
+    position: absolute;
+    top: 50%;
+    left: -1px;
+    transform: translate(-50%, -50%);
+    background: var(--orange-273);
+    border: 2px solid var(--ink);
+    border-radius: 50%;
+}
+.control:has(:focus-visible),
+.date button:focus-visible {
+    outline: 3px solid var(--blue-586);
+    outline-offset: 3px;
+}
+.reading {
+    display: grid;
+    align-content: center;
+    gap: var(--space-2);
+    background: var(--blue-27);
+    padding: var(--space-4) var(--space-5) var(--space-6);
+}
+.date {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 1.2rem;
+    font-weight: 650;
+}
+.date button {
+    font-size: 1.4rem;
+    width: 44px;
+    height: 44px;
+    border: 1px solid var(--blue-220);
+    border-radius: 50%;
+    background: var(--white);
+    color: inherit;
+    cursor: pointer;
+}
+.date button:disabled {
+    opacity: 0.45;
+    cursor: default;
+}
+.date button:enabled:hover {
+    background: var(--blue-53);
+}
+.reading p {
+    text-align: center;
+    font-size: 0.9375rem;
+}
+.model,
+.plan {
+    display: flex;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: var(--space-1);
+    margin-top: var(--space-4);
+}
+.model b,
+.plan b {
+    font-size: 1.17rem;
+    letter-spacing: -0.02em;
+}
+.model svg,
+.plan svg {
+    height: 0.65rem;
+    color: var(--blue-586);
+    background: var(--blue-104);
+}
+.plan svg {
+    color: var(--blue-604);
+}
+.list {
+    grid-column: 1/-1;
+    min-width: 0;
+    overflow-x: auto;
+    color: var(--ink);
+}
+.list summary {
+    cursor: pointer;
+    font-weight: 600;
+    padding-block: var(--space-2);
+    color: var(--blue-586);
+}
+.list table {
+    width: 100%;
+}
+@media (min-width: 55rem) {
+    .days {
+        grid-template-columns: minmax(0, 1fr) 22rem;
+    }
+}
+@media (max-width: 43rem) {
+    .legend {
+        font-size: 0.875rem;
+    }
+    .legend b {
+        display: block;
+        font-size: 1rem;
+    }
+    .months {
+        font-size: 0.75rem;
+    }
+    .reading {
+        padding: var(--space-3);
+    }
+    .days .list table {
+        font-size: 0.8rem;
+    }
+    .days .list table :is(th, td) {
+        padding-inline: var(--space-0-75);
+    }
+}
+@media (max-width: 23rem) {
+    .days .list table {
+        font-size: 0.75rem;
+    }
+    .days .list table :is(th, td) {
+        padding-inline: var(--space-0-5);
+    }
+    .date {
+        font-size: 1rem;
+    }
+    .legend {
+        column-gap: var(--space-1);
+    }
+}
+@media print, (scripting: none) {
+    .date button,
+    .control input {
+        display: none;
+    }
+    .date {
+        justify-content: center;
+    }
+    .control {
+        cursor: auto;
+    }
+}

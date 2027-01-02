@@ -163,8 +163,9 @@ type StepText = tuple[StrPromise, StrPromise, Callable[[Region], str]]
 
 UPLOAD_PRODUCTION: StepText = (
     _(
-        "Upload your past production file. It should cover at least the last three weeks of hourly "
-        "production. A file of three months or longer also shows your past days in Comparison."
+        "Upload your past production file. For a first forecast, include at least the last 7 days "
+        "of hourly production (ideally 3 weeks). A file of three months or longer also shows "
+        "your past days in Comparison."
     ),
     _("Upload production file"),
     production_url,

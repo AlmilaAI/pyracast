@@ -169,8 +169,38 @@ def test_figures_equal_the_case_counted_by_hand(inputs: Inputs) -> None:
     entry = inputs.rows[0]
     entry["outages"], entry["stops"] = [7], [stop(MAY)]
     entry["learned_settled"], entry["weather_proven"] = True, False
-    inputs.run()
-    assert inputs.out.read_text(encoding="utf-8") == FIXTURE.read_text(encoding="utf-8")
+    published = inputs.run()
+    assert_daily_sums(published)
+    days = published.pop("days")
+    assert published == json.loads(FIXTURE.read_text(encoding="utf-8"))
+    assert days == [
+        {
+            "day": MAY,
+            "plants": 10,
+            "output_wh": 76_000_000,
+            "model_error_wh": 16_000_000,
+            "plan_error_wh": 16_000_000,
+        },
+        *(
+            {
+                "day": day,
+                "plants": 10,
+                "output_wh": 68_000_000,
+                "model_error_wh": 7_000_000,
+                "plan_error_wh": 13_000_000,
+            }
+            for day in JUNE
+        ),
+    ]
+
+
+def test_a_day_with_too_few_plants_cannot_be_published(inputs: Inputs) -> None:
+    for entry in inputs.rows:
+        if entry["day"] == JUNE[0] and entry["plant"] > 4:
+            entry["plan"] = hours({})
+    with pytest.raises(ValueError, match=r"fewer than five plants.*2099-06-01"):
+        inputs.run()
+    assert not inputs.out.exists()
 
 
 def test_another_period_needs_no_change_of_code(inputs: Inputs) -> None:
@@ -259,6 +289,7 @@ def test_days_with_settled_output_in_the_dark_are_left_out_and_named(inputs: Inp
     evidence = json.loads(inputs.evidence.read_text())
     assert published["output_in_the_dark"] == {"plants": 2, "days": 3}
     assert evidence["days_in_the_dark"] == {"2": [JUNE[0], JUNE[1]], "7": [JUNE[2]]}
+    assert_daily_sums(published)
     assert published["plant_days"] == at_limit["plant_days"] - 3
     # Plant 2's two days each had 10 MWh output, 1 MWh model error and 2 MWh plan error.
     assert published["total"]["yekdem"]["output_wh"] == (
@@ -486,11 +517,28 @@ def test_malformed_input_is_refused(inputs: Inputs, case: str) -> None:
     assert not inputs.out.exists()
 
 
+def assert_daily_sums(published: Row) -> None:
+    rows = published["days"]
+    dates = [row["day"] for row in rows]
+    assert dates == sorted(set(dates))
+    assert sum(row["plants"] for row in rows) == published["plant_days"]
+    energies = {"output_wh", "model_error_wh", "plan_error_wh"}
+    for row in rows:
+        assert row.keys() == energies | {"day", "plants"}
+        assert row["plants"] >= kgup_accuracy.FEWEST_PLANTS
+    for period in [published["total"], *published["months"]]:
+        days = [row for row in rows if period["first_day"] <= row["day"] <= period["last_day"]]
+        for key in energies:
+            assert sum(row[key] for row in days) == period["yekdem"][key] + period["other"][key]
+
+
 @pytest.mark.parametrize("path", [FIXTURE, *([PUBLISHED] if PUBLISHED.exists() else [])], ids=str)
 def test_the_page_gets_aggregates_that_agree_with_each_other(path: Path) -> None:
     published = json.loads(path.read_text(encoding="utf-8"))
     total, months = published["total"], published["months"]
-    assert published.keys() == {
+    if "days" in published:
+        assert_daily_sums(published)
+    assert published.keys() - {"days"} == {
         "calculated_on",
         "method",
         "after_prices",

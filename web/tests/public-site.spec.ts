@@ -373,8 +373,8 @@ test("search discovery contains only public canonical pages", async ({
         }),
     );
     expect(entries).toEqual([
-        { loc: "https://pyracast.app/", lastmod: "2027-01-02" },
-        { loc: "https://pyracast.app/tr/", lastmod: "2027-01-02" },
+        { loc: "https://pyracast.app/", lastmod: "2027-01-03" },
+        { loc: "https://pyracast.app/tr/", lastmod: "2027-01-03" },
         {
             loc: "https://pyracast.app/privacy/",
             lastmod: legalCopy("en", "privacy").updated,
@@ -739,19 +739,22 @@ test("the legal pages keep app names, avoid legalese and placeholders, and revea
         [
             "en",
             [
-                "Traffic routing, security and default language",
-                "country, region, approximate city, coordinates and time zone",
+                "Traffic routing, security and language on the first visit",
+                "Web traffic, IP address, request headers; IP-derived country",
             ],
         ],
         [
             "tr",
             [
-                "Trafik yönlendirme, güvenlik ve varsayılan dil",
-                "ülke, bölge, yaklaşık şehir, koordinatlar ve saat dilimi",
+                "Trafik yönlendirme, güvenlik ve ilk ziyarette dil seçimi",
+                "İnternet trafiği, IP adresi, istek başlıkları; IP'den türetilen ülke",
             ],
         ],
     ] as const) {
-        const privacyText = JSON.stringify(legalCopy(language, "privacy"));
+        const privacy = legalCopy(language, "privacy");
+        expect(privacy.updated).toBe("2027-01-03");
+        const privacyText = JSON.stringify(privacy);
+        expect(privacyText).not.toMatch(/approximate city|yaklaşık şehir/);
         for (const phrase of expected) {
             expect(privacyText, `${language}: ${phrase}`).toContain(phrase);
         }
