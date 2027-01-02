@@ -5,7 +5,7 @@ from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
 from datetime import date, timedelta
 from pathlib import Path
-from typing import Any, ClassVar
+from typing import TYPE_CHECKING, Any, ClassVar
 
 import django.core.management.commands.migrate as django_migrate
 import pytest
@@ -278,18 +278,10 @@ def test_the_migrate_command_applies_with_the_ledgered_executor_only_while_it_ru
 BASELINE_CUTOFF = ("accounts", "0006_user_activity")
 BASELINE_ADDITIVE = frozenset(
     {
-        ("accounts", "0002_terms_acceptance"),
-        ("accounts", "0003_workspace_trial_roles"),
-        ("accounts", "0004_portfolio_feed_token"),
-        ("incidents", "0002_partiallosscontradiction"),
         ("market_rules", "0005_dollar_rates"),
         ("metering", "0004_market_history_pause"),
         ("metering", "0008_directory_conflict"),
         ("method_forecasts", "0003_keptpast_finished_at"),
-        ("method_forecasts", "0005_settled_terms_month"),
-        ("orchestration", "0002_health_faults"),
-        ("outreach", "0003_workspace_call_record"),
-        ("outreach", "0004_proof_request"),
         ("plants", "0003_plant_stop_judgement_dispatched_at"),
         ("weather_centres", "0004_centrerunstate"),
         ("weather_centres", "0008_countryrun"),
@@ -337,9 +329,67 @@ def _migration(operations: list[Operation], *, atomic: bool = True) -> Migration
     return _ClassifiedMigration("0002_test", "probe")
 
 
+if TYPE_CHECKING:
+    _DomainFieldBase = models.TextField[Any, Any]
+else:
+    _DomainFieldBase = models.TextField
+
+
+class _CustomDomainField(_DomainFieldBase):
+    def db_type(self, connection: Any) -> str:
+        return "custom_domain"
+
+
+class _UnknownOperation(Operation):
+    def state_forwards(self, app_label: str, state: ProjectState) -> None:
+        pass
+
+    def database_forwards(
+        self, app_label: str, schema_editor: Any, from_state: ProjectState, to_state: ProjectState
+    ) -> None:
+        pass
+
+
 @pytest.mark.parametrize(
     ("operations", "expected"),
     [
+        pytest.param(
+            [
+                CreateModel(
+                    "Standalone",
+                    [("id", models.BigAutoField(primary_key=True, serialize=False))],
+                ),
+                migrations.AddField("Standalone", "label", models.CharField(max_length=20)),
+                migrations.AddIndex(
+                    "Standalone", models.Index(fields=["label"], name="standalone_lbl_idx")
+                ),
+                migrations.AddConstraint(
+                    "Standalone",
+                    models.CheckConstraint(
+                        condition=~models.Q(label=""), name="standalone_lbl_nonempty_chk"
+                    ),
+                ),
+            ],
+            "additive",
+            id="create-standalone-table-with-field-index-constraint",
+        ),
+        pytest.param(
+            [
+                CreateModel(
+                    "NewParent",
+                    [("id", models.BigAutoField(primary_key=True, serialize=False))],
+                ),
+                CreateModel(
+                    "NewChild",
+                    [
+                        ("id", models.BigAutoField(primary_key=True, serialize=False)),
+                        ("parent", models.ForeignKey("probe.NewParent", on_delete=models.PROTECT)),
+                    ],
+                ),
+            ],
+            "additive",
+            id="create-tables-referencing-only-each-other",
+        ),
         pytest.param(
             [
                 CreateModel(
@@ -348,31 +398,86 @@ def _migration(operations: list[Operation], *, atomic: bool = True) -> Migration
                         ("id", models.BigAutoField(primary_key=True, serialize=False)),
                         ("parent", models.ForeignKey("probe.Parent", on_delete=models.PROTECT)),
                     ],
-                ),
-                migrations.AddField("Child", "label", models.CharField(max_length=20)),
-                migrations.AddIndex("Child", models.Index(fields=["label"], name="child_lbl_idx")),
-                migrations.AddConstraint(
-                    "Child",
-                    models.CheckConstraint(
-                        condition=~models.Q(label=""), name="child_lbl_nonempty_chk"
-                    ),
-                ),
+                )
             ],
-            "additive",
-            id="create-table-with-fk-field-index-constraint",
-        ),
-        pytest.param(
-            [migrations.AddField("Parent", "note", models.DateTimeField(null=True))],
-            "additive",
-            id="nullable-column-no-default",
+            "closing",
+            id="create-table-with-fk-to-existing-table",
         ),
         pytest.param(
             [
-                migrations.AlterModelOptions("Parent", {"ordering": ["id"]}),
-                migrations.AlterModelManagers("Parent", []),
+                CreateModel(
+                    "Child",
+                    [
+                        ("id", models.BigAutoField(primary_key=True, serialize=False)),
+                        (
+                            "parent",
+                            models.OneToOneField("probe.Parent", on_delete=models.PROTECT),
+                        ),
+                    ],
+                )
+            ],
+            "closing",
+            id="create-table-with-onetoone-to-existing-table",
+        ),
+        pytest.param(
+            [
+                CreateModel(
+                    "Tag",
+                    [
+                        ("id", models.BigAutoField(primary_key=True, serialize=False)),
+                        ("parents", models.ManyToManyField("probe.Parent")),
+                    ],
+                )
+            ],
+            "closing",
+            id="create-table-with-m2m-to-existing-table",
+        ),
+        pytest.param(
+            [
+                CreateModel(
+                    "Child",
+                    [("id", models.BigAutoField(primary_key=True, serialize=False))],
+                ),
+                migrations.AddField(
+                    "Child",
+                    "parent",
+                    models.ForeignKey("probe.Parent", null=True, on_delete=models.PROTECT),
+                ),
+            ],
+            "closing",
+            id="add-fk-on-new-table-to-existing-table",
+        ),
+        pytest.param(
+            [
+                migrations.AddField("Parent", "when", models.DateTimeField(null=True)),
+                migrations.AddField("Parent", "note", models.TextField(null=True)),
+                migrations.AddField(
+                    "Parent",
+                    "amount",
+                    models.DecimalField(max_digits=10, decimal_places=2, null=True),
+                ),
+                migrations.AddField("Parent", "flag", models.BooleanField(null=True)),
+                migrations.AddField("Parent", "payload", models.JSONField(null=True)),
             ],
             "additive",
-            id="metadata-only",
+            id="nullable-plain-columns-no-default",
+        ),
+        pytest.param(
+            [migrations.AddField("Parent", "custom", _CustomDomainField(null=True))],
+            "closing",
+            id="nullable-custom-domain-column",
+        ),
+        pytest.param(
+            [
+                migrations.SeparateDatabaseAndState(
+                    database_operations=[],
+                    state_operations=[
+                        migrations.AddField("Parent", "ghost", models.TextField(null=True))
+                    ],
+                )
+            ],
+            "closing",
+            id="state-only-add-field",
         ),
         pytest.param(
             [
@@ -385,21 +490,42 @@ def _migration(operations: list[Operation], *, atomic: bool = True) -> Migration
                     ],
                 )
             ],
-            "additive",
-            id="separate-db-and-state-additive",
-        ),
-        pytest.param(
-            [CreateModel("ParentProxy", [], options={"proxy": True}, bases=("probe.Parent",))],
-            "additive",
-            id="proxy-model-only",
+            "closing",
+            id="separate-db-and-state-always-closing",
         ),
         pytest.param(
             [
-                CreateModel("ParentProxy", [], options={"proxy": True}, bases=("probe.Parent",)),
-                migrations.AddField("Parent", "required", models.IntegerField(default=0)),
+                migrations.AlterModelOptions("Parent", {"ordering": ["id"]}),
+                migrations.AlterModelManagers("Parent", []),
             ],
             "closing",
-            id="proxy-cannot-mask-existing-table",
+            id="metadata-only-closing",
+        ),
+        pytest.param(
+            [CreateModel("ParentProxy", [], options={"proxy": True}, bases=("probe.Parent",))],
+            "closing",
+            id="proxy-model-closing",
+        ),
+        pytest.param(
+            [
+                CreateModel(
+                    "Unmanaged",
+                    [("id", models.BigAutoField(primary_key=True, serialize=False))],
+                    options={"managed": False},
+                )
+            ],
+            "closing",
+            id="unmanaged-model-closing",
+        ),
+        pytest.param(
+            [_UnknownOperation()],
+            "closing",
+            id="unknown-operation-closing",
+        ),
+        pytest.param(
+            [],
+            "closing",
+            id="empty-operations-closing",
         ),
         pytest.param(
             [migrations.AddField("Parent", "count", models.IntegerField(default=0))],
@@ -539,5 +665,9 @@ def test_migration_classifier_rejects_non_atomic_backwards_and_compound_sql() ->
     assert not _additive_statement(
         'ALTER TABLE "probe_parent" ADD COLUMN "x" integer DEFAULT 0 NULL;',
         frozenset(),
+    )
+    assert not _additive_statement(
+        'CREATE TABLE "probe_child" ("id" bigint, "p_id" bigint REFERENCES "probe_parent" ("id"));',
+        frozenset({"probe_child"}),
     )
     assert not _additive_statement('DROP TABLE "probe_parent";', frozenset())

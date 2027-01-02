@@ -12,7 +12,6 @@ import pytest
 from deploy import backup, host, release_record
 
 COUNTS = {"django_migrations": 40, "plants_plant": 3}
-SIZES = {"plants_plant": 16384, "django_migrations": 8192}
 
 
 class BackupHost:
@@ -72,7 +71,6 @@ class BackupHost:
             raise self.dump_error
         stdout.write(b"PGDMP")
         stderr.write(f"pyracast-counts {json.dumps(COUNTS)}\n".encode())
-        stderr.write(f"pyracast-sizes {json.dumps(SIZES)}\n".encode())
 
     def upload(self, _bucket: str, name: str, archive: Path) -> None:
         assert archive.read_bytes() == b"PGDMP"
@@ -123,7 +121,7 @@ def test_hourly_backup_holds_the_release_lock_until_the_pointer_names_its_upload
     assert re.fullmatch(r"postgres/\d{4}/\d{2}/\d{2}/\d{8}T\d{6}Z-hourly-[0-9a-f]{32}\.dump", name)
     marker = json.loads(backup_host.last_backup.read_text())
     assert marker["object"] == name
-    assert marker["largest_tables"] == SIZES
+    assert "largest_tables" not in marker
     assert isinstance(marker["dump_seconds"], float)
     ((event, severity, details),) = backup_host.events
     assert (event, severity) == ("pyracast_backup_succeeded", "INFO")
@@ -201,7 +199,6 @@ def test_prerelease_backup_after_an_hourly_one_leaves_the_pointer_on_the_prerele
         "kind",
         "size",
         "dump_seconds",
-        "largest_tables",
         "counts",
         "mark",
     }
@@ -223,7 +220,6 @@ def test_the_pointer_names_the_dump_its_counts_and_an_uptime_mark_but_no_wall_cl
         "object": name,
         "kind": kind,
         "size": 5,
-        "largest_tables": SIZES,
         "counts": COUNTS,
         "mark": {"boot_id": "boot-a", "uptime_seconds": 5000.0},
     }

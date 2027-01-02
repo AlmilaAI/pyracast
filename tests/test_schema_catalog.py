@@ -1,13 +1,17 @@
+import ast
+import importlib
+import inspect
 import re
 from collections import defaultdict
-from collections.abc import Iterable, Mapping, Sequence
-from typing import Any
+from collections.abc import Callable, Iterable, Sequence
+from typing import Any, cast
 
 import pytest
 from django.apps import apps
 from django.db import connection, models
 
-from pyracast.retention import TABLE_RETENTION
+from pyracast.outreach.queue import forget_notes_of_deleted_workspaces
+from pyracast.retention import RETENTION, TABLE_RETENTION, PolicyGroup, SweepTarget, Swept
 from pyracast.schema_catalog import read_catalog
 from pyracast.schema_objects import (
     SCHEMA_OBJECTS,
@@ -182,56 +186,147 @@ def test_forecasts_reference_facts_capacity_and_configuration_of_the_same_plant(
     }
 
 
-_INDEX_HEADER = re.compile(r"^CREATE (?:UNIQUE )?INDEX \S+ ON \S+ (USING .+)$", re.S)
-_PLACEHOLDER_RETENTION = re.compile(r"\b(?:unknown|tbd|todo|n/a|none)\b", re.IGNORECASE)
-# Pre-existing FK indexes repeated by a unique index; drop each when its table next migrates.
-KNOWN_DUPLICATE_INDEXES: frozenset[tuple[str, tuple[str, ...]]] = frozenset(
-    {
-        (
-            "notifications_reminderschedule",
-            ("notifications_reminderschedule_region_id_42f96b0f", "reminderschedule_region_uniq"),
-        ),
-        (
-            "plants_plant",
-            ("plant_region_uniq", "plants_plant_region_id_d02a3966"),
-        ),
-    }
-)
+_INDEX_HEADER = re.compile(r"^CREATE (UNIQUE )?INDEX \S+ ON \S+ (USING .+)$", re.S)
 
 
 def duplicate_indexes(rows: Iterable[Sequence[str]]) -> frozenset[tuple[str, tuple[str, ...]]]:
-    groups: dict[tuple[str, str, str, str], list[str]] = defaultdict(list)
+    groups: dict[tuple[str, bool, str, str, str], list[str]] = defaultdict(list)
     for row in rows:
         table, name, definition = row[0], row[1], row[2]
         options, tablespace = row[11], row[12]
         match = _INDEX_HEADER.fullmatch(definition)
         assert match is not None, definition
-        groups[(table, match.group(1), options, tablespace)].append(name)
+        groups[(table, bool(match.group(1)), match.group(2), options, tablespace)].append(name)
     return frozenset(
         (table, tuple(sorted(names)))
-        for (table, _, _, _), names in groups.items()
+        for (table, _, _, _, _), names in groups.items()
         if len(names) > 1
     )
 
 
-def retention_registry_problems(tables: Iterable[str], registry: Mapping[str, str]) -> list[str]:
+def _resolve_sweep(target: SweepTarget) -> Callable[..., Any]:
+    if isinstance(target, str):
+        module_name, attr = target.rsplit(".", 1)
+        resolved = getattr(importlib.import_module(module_name), attr)
+        assert callable(resolved), target
+        return cast(Callable[..., Any], resolved)
+    return target
+
+
+def _module_symbols(
+    module: Any,
+) -> tuple[str, dict[str, ast.AST], dict[str, str]]:
+    module_source = inspect.getsource(module)
+    tree = ast.parse(module_source)
+    definitions: dict[str, ast.AST] = {}
+    constants: dict[str, str] = {}
+    for node in tree.body:
+        if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef):
+            definitions[node.name] = node
+        elif isinstance(node, ast.ClassDef):
+            for item in node.body:
+                if isinstance(item, ast.FunctionDef | ast.AsyncFunctionDef):
+                    definitions[f"{node.name}.{item.name}"] = item
+        elif (
+            isinstance(node, ast.Assign)
+            and isinstance(node.value, ast.Constant)
+            and isinstance(node.value.value, str)
+        ):
+            for target in node.targets:
+                if isinstance(target, ast.Name):
+                    constants[target.id] = node.value.value
+    return module_source, definitions, constants
+
+
+def _reachable_source(function: Callable[..., Any]) -> str:
+    """Source text of `function` plus project helpers and string constants it references."""
+    chunks: list[str] = []
+    seen: set[tuple[str, str]] = set()
+    pending: list[Callable[..., Any]] = [function]
+    while pending:
+        current_fn = pending.pop()
+        module = inspect.getmodule(current_fn)
+        assert module is not None, current_fn
+        key = (module.__name__, current_fn.__qualname__)
+        if key in seen:
+            continue
+        seen.add(key)
+        module_source, definitions, constants = _module_symbols(module)
+        start = definitions.get(current_fn.__qualname__) or definitions.get(current_fn.__name__)
+        assert start is not None, current_fn
+        queue: list[ast.AST] = [start]
+        seen_names: set[str] = set()
+        while queue:
+            current = queue.pop()
+            chunks.append(ast.get_source_segment(module_source, current) or "")
+            for child in ast.walk(current):
+                if isinstance(child, ast.Name):
+                    if child.id in definitions and child.id not in seen_names:
+                        seen_names.add(child.id)
+                        queue.append(definitions[child.id])
+                    elif child.id in constants and child.id not in seen_names:
+                        seen_names.add(child.id)
+                        chunks.append(constants[child.id])
+                    elif inspect.isfunction(
+                        target := vars(module).get(child.id)
+                    ) and target.__module__.startswith("pyracast."):
+                        pending.append(target)
+    return "\n".join(chunks)
+
+
+def _sweep_names_table(sweep: SweepTarget, table: str, model_names: dict[str, str]) -> bool:
+    source = _reachable_source(_resolve_sweep(sweep))
+    tokens = {table}
+    if model_name := model_names.get(table):
+        tokens.add(model_name)
+    return any(re.search(rf"\b{re.escape(token)}\b", source) for token in tokens)
+
+
+def retention_registry_problems(
+    tables: Iterable[str],
+    policies: Sequence[Swept | PolicyGroup],
+    *,
+    scheduled: Sequence[Callable[..., Any]] = (),
+    model_names: dict[str, str] | None = None,
+) -> list[str]:
     schema_tables = set(tables)
-    problems = [
-        f"{table}: missing retention entry" for table in sorted(schema_tables - registry.keys())
-    ]
-    problems += [
-        f"{table}: retention entry for absent table"
-        for table in sorted(registry.keys() - schema_tables)
-    ]
-    for table in sorted(schema_tables & registry.keys()):
-        reason = registry[table].strip()
-        if not reason or _PLACEHOLDER_RETENTION.search(reason):
-            problems.append(f"{table}: invalid retention reason {registry[table]!r}")
+    seen: set[str] = set()
+    problems: list[str] = []
+    linked_sweeps: set[Callable[..., Any]] = set()
+    names = (
+        model_names
+        if model_names is not None
+        else {
+            model._meta.db_table: model.__name__
+            for model in apps.get_models(include_auto_created=True)
+        }
+    )
+    for entry in policies:
+        for table in entry.tables:
+            if table in seen:
+                problems.append(f"{table}: listed in more than one policy")
+            seen.add(table)
+        if isinstance(entry, Swept):
+            if not entry.sweeps:
+                problems.append(f"{entry.tables}: swept policy names no function")
+            for sweep in entry.sweeps:
+                resolved = _resolve_sweep(sweep)
+                linked_sweeps.add(resolved)
+                for table in entry.tables:
+                    if not _sweep_names_table(resolved, table, names):
+                        problems.append(f"{table}: sweep {resolved.__name__} does not name it")
+    for table in sorted(schema_tables - seen):
+        problems.append(f"{table}: missing retention policy")
+    for table in sorted(seen - schema_tables):
+        problems.append(f"{table}: retention policy for absent table")
+    for sweep in scheduled:
+        if sweep not in linked_sweeps:
+            problems.append(f"{sweep.__name__}: scheduled sweep is not linked to any table")
     return problems
 
 
 def test_no_table_adds_an_index_with_an_identical_definition() -> None:
-    assert duplicate_indexes(read_catalog(connection)["indexes"]) == KNOWN_DUPLICATE_INDEXES
+    assert duplicate_indexes(read_catalog(connection)["indexes"]) == frozenset()
 
 
 def test_duplicate_index_guard_catches_exact_duplicates_and_allows_prefixes() -> None:
@@ -255,6 +350,9 @@ def test_duplicate_index_guard_catches_exact_duplicates_and_allows_prefixes() ->
     sample = [
         row("t", "idx_a", "CREATE INDEX idx_a ON public.t USING btree (plant_id)"),
         row("t", "idx_b", "CREATE INDEX idx_b ON public.t USING btree (plant_id)"),
+        row("t", "idx_u1", "CREATE UNIQUE INDEX idx_u1 ON public.t USING btree (slug)"),
+        row("t", "idx_u2", "CREATE UNIQUE INDEX idx_u2 ON public.t USING btree (slug)"),
+        # A plain index and a unique index on the same columns have distinct definitions.
         row("t", "idx_u", "CREATE UNIQUE INDEX idx_u ON public.t USING btree (code)"),
         row("t", "idx_p", "CREATE INDEX idx_p ON public.t USING btree (code)"),
         # Overlapping prefix, distinct opclass, sort order and partial predicate must pass.
@@ -269,25 +367,45 @@ def test_duplicate_index_guard_catches_exact_duplicates_and_allows_prefixes() ->
     ]
 
     assert duplicate_indexes(sample) == frozenset(
-        {("t", ("idx_a", "idx_b")), ("t", ("idx_p", "idx_u"))}
+        {("t", ("idx_a", "idx_b")), ("t", ("idx_u1", "idx_u2"))}
     )
 
 
 def test_every_table_in_the_schema_names_its_retention_or_why_it_stays() -> None:
     tables = [row[0] for row in read_catalog(connection)["tables"]]
 
-    assert retention_registry_problems(tables, TABLE_RETENTION) == []
+    assert (
+        retention_registry_problems(
+            tables, TABLE_RETENTION, scheduled=[entry.sweep for entry in RETENTION]
+        )
+        == []
+    )
+    by_table = {table: entry for entry in TABLE_RETENTION for table in entry.tables}
+    mail_policy = by_table["notifications_outboundmail"]
+    assert isinstance(mail_policy, Swept)
+    assert "last_told" in mail_policy.note
+    outreach_policy = by_table["outreach_outreachmail"]
+    assert isinstance(outreach_policy, Swept)
+    assert forget_notes_of_deleted_workspaces in outreach_policy.sweeps
+    call_policy = by_table["outreach_workspacecallrecord"]
+    assert isinstance(call_policy, PolicyGroup)
+    assert call_policy.policy == "workspace"
 
 
-def test_retention_registry_guard_catches_missing_extra_and_placeholder_entries() -> None:
+def test_retention_registry_guard_catches_unlisted_duplicate_and_mismatched_sweeps() -> None:
     problems = retention_registry_problems(
-        ["a", "b", "c", "d"],
-        {"a": "Kept permanently.", "b": "unknown", "c": "  ", "e": "Removed table."},
+        ["a", "outreach_workspacecallrecord", "d"],
+        (
+            PolicyGroup("evidence", ("a",)),
+            PolicyGroup("reference", ("a", "e")),
+            Swept(0, (forget_notes_of_deleted_workspaces,), ("outreach_workspacecallrecord",)),
+        ),
+        scheduled=[forget_notes_of_deleted_workspaces],
     )
 
     assert problems == [
-        "d: missing retention entry",
-        "e: retention entry for absent table",
-        "b: invalid retention reason 'unknown'",
-        "c: invalid retention reason '  '",
+        "a: listed in more than one policy",
+        "outreach_workspacecallrecord: sweep forget_notes_of_deleted_workspaces does not name it",
+        "d: missing retention policy",
+        "e: retention policy for absent table",
     ]

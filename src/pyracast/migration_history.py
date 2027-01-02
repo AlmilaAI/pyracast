@@ -1,5 +1,5 @@
 import re
-from collections.abc import Iterable, Sequence
+from collections.abc import Sequence
 from typing import Any, Literal
 
 from django.db import migrations, models
@@ -88,12 +88,17 @@ _CREATE_INDEX = re.compile(r'^CREATE (?:UNIQUE )?INDEX "[^"]+" ON "([^"]+)" ')
 _ALTER_CREATED_TABLE = re.compile(
     r'^ALTER TABLE "([^"]+)" (?:ADD CONSTRAINT |ADD COLUMN |ALTER COLUMN "[^"]+" DROP DEFAULT$)'
 )
-_ADD_NULLABLE_COLUMN = re.compile(
-    r'^ALTER TABLE "([^"]+)" ADD COLUMN "[^"]+" ([a-z][a-z0-9_ ,()\[\]]*) NULL$'
-)
-_DISALLOWED_COLUMN_TOKENS = re.compile(
-    r"\b(?:check|collate|constraint|default|generated|not|primary|references|unique)\b",
+_TABLE_REFERENCE = re.compile(
+    r'\b(?:REFERENCES|INHERITS|LIKE)\s+(?:"[^"]+"\.)?"([^"]+)"',
     re.IGNORECASE,
+)
+_ADD_NULLABLE_COLUMN = re.compile(r'^ALTER TABLE "([^"]+)" ADD COLUMN "[^"]+" (.+) NULL$')
+_PLAIN_COLUMN_TYPE = re.compile(
+    r"^(?:"
+    r"boolean|smallint|integer|bigint|double precision|text|bytea"
+    r"|date|time|timestamp with time zone|interval|uuid|jsonb|inet"
+    r"|varchar(?:\(\d+\))?|numeric(?:\(\d+, \d+\))?"
+    r")$"
 )
 
 
@@ -110,6 +115,15 @@ def _table_of(state: ProjectState, app_label: str, model_name: str) -> str:
     return str(state.apps.get_model(app_label, model_name)._meta.db_table)
 
 
+def _references_existing(model: type[models.Model], created_tables: set[str]) -> bool:
+    for field in (*model._meta.local_fields, *model._meta.local_many_to_many):
+        if (remote := field.remote_field) is not None and (
+            remote.model._meta.db_table not in created_tables
+        ):
+            return True
+    return False
+
+
 def _additive_field(field: models.Field[Any, Any]) -> bool:
     return (
         field.null is True
@@ -123,34 +137,35 @@ def _additive_field(field: models.Field[Any, Any]) -> bool:
     )
 
 
-def _additive_operations(
-    operations: Iterable[Operation],
+def _additive_operation(
+    operation: Operation,
     app_label: str,
     before: ProjectState,
     after: ProjectState,
     created_tables: set[str],
 ) -> bool:
-    for operation in operations:
-        if isinstance(operation, migrations.SeparateDatabaseAndState):
-            if not _additive_operations(
-                operation.database_operations, app_label, before, after, created_tables
-            ):
-                return False
-        elif isinstance(operation, migrations.CreateModel):
-            created_tables.update(_new_tables(before, after))
-        elif isinstance(operation, migrations.AddField):
-            if _table_of(before, app_label, operation.model_name) not in created_tables and (
-                not _additive_field(operation.field)
-            ):
-                return False
-        elif isinstance(operation, migrations.AddIndex | migrations.AddConstraint):
-            if _table_of(before, app_label, operation.model_name) not in created_tables:
-                return False
-        elif not isinstance(
-            operation, migrations.AlterModelOptions | migrations.AlterModelManagers
-        ):
+    if isinstance(operation, migrations.CreateModel):
+        added = _new_tables(before, after)
+        if not added:
             return False
-    return True
+        created_tables.update(added)
+        return not any(
+            _references_existing(after.apps.get_model(app, name), created_tables)
+            for app, name in after.models.keys() - before.models.keys()
+        )
+    if isinstance(operation, migrations.AddField):
+        if _table_of(before, app_label, operation.model_name) in created_tables:
+            model = after.apps.get_model(app_label, operation.model_name)
+            return not _references_existing(model, created_tables)
+        return _additive_field(operation.field)
+    if isinstance(operation, migrations.AddIndex | migrations.AddConstraint):
+        return _table_of(before, app_label, operation.model_name) in created_tables
+    return False
+
+
+def _references_only(statement: str, created_tables: frozenset[str]) -> bool:
+    unquoted = _QUOTED_LITERALS.sub("''", statement)
+    return all(match.group(1) in created_tables for match in _TABLE_REFERENCE.finditer(unquoted))
 
 
 def _additive_statement(statement: str, created_tables: frozenset[str]) -> bool:
@@ -160,10 +175,10 @@ def _additive_statement(statement: str, created_tables: frozenset[str]) -> bool:
     for pattern in (_CREATE_TABLE, _CREATE_INDEX, _ALTER_CREATED_TABLE):
         if match := pattern.match(normalized):
             if match.group(1) in created_tables:
-                return True
+                return _references_only(normalized, created_tables)
             break
     if match := _ADD_NULLABLE_COLUMN.match(normalized):
-        return _DISALLOWED_COLUMN_TOKENS.search(match.group(2)) is None
+        return _PLAIN_COLUMN_TYPE.fullmatch(match.group(2)) is not None
     return False
 
 
@@ -172,9 +187,10 @@ def classify_migration(
     before_state: ProjectState,
     connection: BaseDatabaseWrapper,
 ) -> MigrationClass:
-    """Sort a forward migration into `additive` (creates tables or adds plain nullable columns
-    without default rewriting) or `closing` (everything else), checking operations and SQL."""
-    if not migration.atomic:
+    """Sort a forward migration into `additive` (creates tables referencing no existing table or
+    adds plain-type nullable columns without defaults, checks, indexes, foreign keys or
+    generation) or `closing` (everything else), checking operations and SQL."""
+    if not migration.atomic or not migration.operations:
         return "closing"
     created_tables: set[str] = set()
     steps: list[tuple[Operation, ProjectState, ProjectState]] = []
@@ -182,8 +198,8 @@ def classify_migration(
     for operation in migration.operations:
         next_state = state.clone()
         operation.state_forwards(migration.app_label, next_state)
-        if not _additive_operations(
-            (operation,), migration.app_label, state, next_state, created_tables
+        if not _additive_operation(
+            operation, migration.app_label, state, next_state, created_tables
         ):
             return "closing"
         steps.append((operation, state, next_state))

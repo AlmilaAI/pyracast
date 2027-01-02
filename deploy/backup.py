@@ -39,19 +39,9 @@ DAILY_PREFIX = "daily/"
 # Within one location and storage class Cloud Storage finishes a rewrite in its first call.
 REWRITE_CALLS = 10
 COUNTS_LINE = "pyracast-counts "
-SIZES_LINE = "pyracast-sizes "
 APPLIED_MIGRATIONS = "SELECT count(*) FROM public.django_migrations"
 OMIT_PAST = "--exclude-table-data=public.method_forecasts_keptpast"
 OMIT_REPLIES = "--exclude-table-data=public.links_sourcereply"
-LARGEST_TABLES_SQL = (
-    "SELECT coalesce(json_object_agg(relname, bytes ORDER BY bytes DESC, relname), '{}') "
-    "FROM ("
-    "SELECT c.relname, pg_total_relation_size(c.oid) AS bytes "
-    "FROM pg_class c JOIN pg_namespace s ON s.oid = c.relnamespace "
-    "WHERE s.nspname = 'public' AND c.relkind = 'r' "
-    "ORDER BY bytes DESC, c.relname LIMIT 10"
-    ") AS largest"
-)
 ROW_COUNT = (
     "CASE WHEN c.relname = 'method_forecasts_keptpast' THEN '0' "
     "WHEN c.relname = 'links_sourcereply' THEN '0' ELSE "
@@ -69,8 +59,6 @@ DUMP_SCRIPT = (
     "FROM pg_class c JOIN pg_namespace s ON s.oid = c.relnamespace "
     "WHERE s.nspname = 'public' AND c.relkind = 'r' \\gset\n"
     "\\warn pyracast-counts :counts\n"
-    f"SELECT ({LARGEST_TABLES_SQL}) AS sizes \\gset\n"
-    "\\warn pyracast-sizes :sizes\n"
     "\\setenv PYRACAST_SNAPSHOT :snapshot\n"
     "\\! pg_dump -U postgres -d pyracast --format=custom --compress=zstd:3 "
     f'{OMIT_PAST} {OMIT_REPLIES} --snapshot="$PYRACAST_SNAPSHOT"\n'
@@ -215,18 +203,18 @@ def bounded_run(
         raise subprocess.CalledProcessError(status, command)
 
 
-def dumped_map(errors: str, prefix: str, what: str) -> dict[str, int]:
-    lines = [line for line in errors.splitlines() if line.startswith(prefix)]
+def dumped_counts(errors: str) -> dict[str, int]:
+    lines = [line for line in errors.splitlines() if line.startswith(COUNTS_LINE)]
     try:
-        values = json.loads(lines[0].removeprefix(prefix))
+        counts = json.loads(lines[0].removeprefix(COUNTS_LINE))
     except (IndexError, ValueError):
-        values = None
-    if not isinstance(values, dict):
-        raise ValueError(f"The dump reported no {what}.")
-    return {str(table): int(value) for table, value in values.items()}
+        counts = None
+    if not isinstance(counts, dict):
+        raise ValueError("The dump reported no table counts.")
+    return {str(table): int(count) for table, count in counts.items()}
 
 
-def dump_database(release: Path, archive: Path) -> tuple[dict[str, int], dict[str, int]]:
+def dump_database(release: Path, archive: Path) -> dict[str, int]:
     compose = compose_command(release)
     session = [
         *compose,
@@ -289,17 +277,10 @@ def dump_database(release: Path, archive: Path) -> tuple[dict[str, int], dict[st
         finally:
             errors.seek(0)
             output = errors.read().decode(errors="replace")
-            journal = [
-                line
-                for line in output.splitlines()
-                if not line.startswith((COUNTS_LINE, SIZES_LINE))
-            ]
+            journal = [line for line in output.splitlines() if not line.startswith(COUNTS_LINE)]
             if journal:
                 print("\n".join(journal), file=sys.stderr, flush=True)
-    return (
-        dumped_map(output, COUNTS_LINE, "table counts"),
-        dumped_map(output, SIZES_LINE, "table sizes"),
-    )
+    return dumped_counts(output)
 
 
 def write_atomically(path: Path, content: str) -> None:
@@ -330,7 +311,7 @@ def store_backup(release: Path, bucket: str, kind: str, directory: Path) -> tupl
     partial = archive.with_suffix(".partial")
     try:
         dump_started = time.monotonic()
-        counts, largest_tables = dump_database(release, partial)
+        counts = dump_database(release, partial)
         dump_seconds = round(time.monotonic() - dump_started, 1)
         partial.replace(archive)
         upload_backup(bucket, name, archive)
@@ -342,7 +323,6 @@ def store_backup(release: Path, bucket: str, kind: str, directory: Path) -> tupl
             "kind": kind,
             "size": archive.stat().st_size,
             "dump_seconds": dump_seconds,
-            "largest_tables": largest_tables,
             "counts": counts,
             "mark": host.clock_mark(),
         }

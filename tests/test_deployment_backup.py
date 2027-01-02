@@ -766,18 +766,16 @@ def test_the_dump_counts_every_table_in_the_snapshot_it_exports_to_pg_dump(
         assert timeout == backup.DUMP_TIMEOUT_SECONDS
         stdout.write(b"PGDMP")
         stderr.write(b'pyracast-counts { "plants_plant" : 3, "django_migrations" : 40 }\n')
-        stderr.write(b'pyracast-sizes { "plants_plant" : 16384, "django_migrations" : 8192 }\n')
         stderr.write(b"pg_dump: warning: fixture\n")
 
     monkeypatch.setattr(backup, "bounded_run", run)
     monkeypatch.setattr(subprocess, "run", forbidden)
     archive = tmp_path / "database.dump"
 
-    counts, sizes = backup.dump_database(tmp_path, archive)
+    counts = backup.dump_database(tmp_path, archive)
 
     ((command, script, disk),) = calls
     assert counts == {"plants_plant": 3, "django_migrations": 40}
-    assert sizes == {"plants_plant": 16384, "django_migrations": 8192}
     assert archive.read_bytes() == b"PGDMP"
     assert disk == tmp_path
     assert command[command.index("exec") :] == [
@@ -800,8 +798,8 @@ def test_the_dump_counts_every_table_in_the_snapshot_it_exports_to_pg_dump(
     lines = script.decode().splitlines()
     assert lines[0] == "BEGIN ISOLATION LEVEL REPEATABLE READ, READ ONLY;"
     assert lines[1] == "SELECT pg_export_snapshot() AS snapshot \\gset"
-    assert backup.LARGEST_TABLES_SQL in script.decode()
-    assert "\\warn pyracast-sizes :sizes" in lines
+    assert "pg_total_relation_size" not in script.decode()
+    assert "pyracast-sizes" not in script.decode()
     assert lines.index("\\setenv PYRACAST_SNAPSHOT :snapshot") < next(
         index for index, line in enumerate(lines) if line.startswith("\\! pg_dump ")
     )
@@ -814,18 +812,9 @@ def test_the_dump_counts_every_table_in_the_snapshot_it_exports_to_pg_dump(
     assert capsys.readouterr().err == "pg_dump: warning: fixture\n"
 
 
-@pytest.mark.parametrize(
-    ("errors", "expected"),
-    [
-        ("", "no table counts"),
-        ("pyracast-counts not json\n", "no table counts"),
-        ("pyracast-counts []\n", "no table counts"),
-        ("pyracast-counts {}\n", "no table sizes"),
-        ("pyracast-counts {}\npyracast-sizes []\n", "no table sizes"),
-    ],
-)
-def test_a_dump_that_reports_no_table_counts_or_sizes_fails(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, errors: str, expected: str
+@pytest.mark.parametrize("errors", ["", "pyracast-counts not json\n", "pyracast-counts []\n"])
+def test_a_dump_that_reports_no_table_counts_fails(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, errors: str
 ) -> None:
     def run(command: list[str], *, stderr: BinaryIO, **_options: object) -> None:
         stderr.write(errors.encode())
@@ -833,7 +822,7 @@ def test_a_dump_that_reports_no_table_counts_or_sizes_fails(
     monkeypatch.setattr(backup, "bounded_run", run)
     monkeypatch.setattr(subprocess, "run", forbidden)
 
-    with pytest.raises(ValueError, match=expected):
+    with pytest.raises(ValueError, match="no table counts"):
         backup.dump_database(tmp_path, tmp_path / "database.dump")
 
 

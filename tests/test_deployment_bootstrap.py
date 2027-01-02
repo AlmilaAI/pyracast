@@ -1,4 +1,5 @@
 import re
+import shutil
 import subprocess
 import sys
 import uuid
@@ -13,7 +14,7 @@ from django.conf import settings
 from psycopg import sql
 from psycopg.conninfo import conninfo_to_dict
 
-from deploy import bootstrap_database, host_contract, reset_database
+from deploy import backup, bootstrap_database, host_contract, reset_database
 
 ROOT = Path(__file__).resolve().parents[1]
 BOOTSTRAP = (ROOT / "deploy/bootstrap.sql").read_text()
@@ -187,10 +188,63 @@ def test_provisioned_sessions_write_no_statement_text_into_the_server_log(
         ).fetchone() == ("panic", "16MB", "on", "on")
 
 
+def _postgres_command(tool: str, *arguments: str) -> list[str]:
+    default = settings.DATABASES["default"]
+    port = str(default["PORT"])
+    docker = shutil.which("docker")
+    if docker is not None:
+        listed = subprocess.run(  # noqa: S603 -- Fixed Docker container lookup for local Postgres.
+            [docker, "ps", "--filter", f"publish={port}", "--format", "{{.Names}}"],
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=15,
+        )
+        containers = listed.stdout.split()
+        if listed.returncode == 0 and containers:
+            return [docker, "exec", "-i", containers[0], tool, *arguments]
+    return [tool, "-h", str(default["HOST"]), "-p", port, *arguments]
+
+
 def test_track_io_timing_survives_the_reset_database_restore_path(
-    scratch_database: str,
+    scratch_database: str, tmp_path: Path
 ) -> None:
     provision(scratch_database)
+    as_owner(
+        scratch_database,
+        "CREATE TABLE django_migrations (id bigserial PRIMARY KEY, app varchar(255), "
+        "name varchar(255), applied timestamptz);"
+        "CREATE TABLE accounts_probe (id bigserial PRIMARY KEY, label text NOT NULL);"
+        "CREATE TABLE method_forecasts_keptpast (id bigserial PRIMARY KEY);"
+        "CREATE TABLE links_sourcereply (id bigserial PRIMARY KEY);"
+        "INSERT INTO django_migrations (app, name, applied) VALUES ('accounts', '0001', now());"
+        "INSERT INTO accounts_probe (label) VALUES ('kept');"
+        "INSERT INTO method_forecasts_keptpast DEFAULT VALUES;"
+        "INSERT INTO links_sourcereply DEFAULT VALUES;",
+    )
+    user = str(settings.DATABASES["default"]["USER"])
+    archive = tmp_path / "backup.dump"
+    dump_script = backup.DUMP_SCRIPT.replace(
+        "-U postgres -d pyracast", f"-U {user} -d {scratch_database}"
+    )
+    dumped = subprocess.run(  # noqa: S603 -- Fixed PostgreSQL client command on scratch DB.
+        _postgres_command(
+            "psql", "-X", "-q", "-At", "-v", "ON_ERROR_STOP=1", "-U", user, "-d", scratch_database
+        ),
+        input=dump_script.encode(),
+        capture_output=True,
+        check=True,
+        timeout=60,
+    )
+    archive.write_bytes(dumped.stdout)
+    expected_counts = backup.dumped_counts(dumped.stderr.decode(errors="replace"))
+    assert expected_counts == {
+        "accounts_probe": 1,
+        "django_migrations": 1,
+        "links_sourcereply": 0,
+        "method_forecasts_keptpast": 0,
+    }
+
     with psycopg.connect(**server_parameters("postgres"), autocommit=True) as server:
         server.execute(
             sql.SQL("DROP DATABASE {} WITH (FORCE)").format(sql.Identifier(scratch_database))
@@ -200,12 +254,31 @@ def test_track_io_timing_survives_the_reset_database_restore_path(
         assert connection.execute("SELECT current_setting('track_io_timing')").fetchone() == (
             "off",
         )
-    # Matches reset_database.restore: recreate + provision, restore objects, provision, role check.
+
+    # Matches reset_database.restore: bootstrap, real pg_restore, bootstrap, role and count checks.
     provision(scratch_database)
-    as_owner(scratch_database, "CREATE TABLE accounts_probe (id bigserial PRIMARY KEY)")
+    with archive.open("rb") as stream:
+        subprocess.run(  # noqa: S603 -- Fixed PostgreSQL client command on scratch DB.
+            _postgres_command(
+                "pg_restore",
+                "-U",
+                user,
+                "-d",
+                scratch_database,
+                "--exit-on-error",
+                "--single-transaction",
+            ),
+            stdin=stream,
+            capture_output=True,
+            check=True,
+            timeout=60,
+        )
     provision(scratch_database)
     with psycopg.connect(**server_parameters(scratch_database)) as connection:
         assert connection.execute("SELECT current_setting('track_io_timing')").fetchone() == ("on",)
+        rows = connection.execute(reset_database.COUNT_SQL.encode()).fetchall()
+        restored_counts = reset_database.parse_counts("\n".join(row[0] for row in rows))
+    reset_database.require_equal_counts(expected_counts, restored_counts, "Dumped and restored")
     role_check(scratch_database)
 
     with psycopg.connect(**server_parameters("postgres"), autocommit=True) as server:
