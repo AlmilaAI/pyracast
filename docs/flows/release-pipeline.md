@@ -13,7 +13,7 @@
 3. Under the release lock, `deploy/release_record.py` admits (0), fails recording (1),
    refuses (2), holds (3), skips superseded runs (4) or defers to recovery (75).
    `deploy/install-release.sh` preflights before maintenance. Healthy unchanged support
-   containers, units, schema and runtime password allow a light API/web swap behind held requests.
+   containers, units, schema and runtime passwords allow a light API/web swap behind held requests.
 4. Check disk space before closing. Keep public pages open. Drain writers, migrate,
    publish market files and verify HTTP health before reopening.
 5. With `deploy/frozen.py` already serving, unchanged PostgreSQL and broker images, spare
