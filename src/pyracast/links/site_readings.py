@@ -82,7 +82,7 @@ def _exceptions(grants: list[Monitored], now: datetime) -> Row:
                     row[key] = datetime.fromisoformat(row[key])
             powers, connected = row.pop("powers"), row.pop("connected")
             device = cast(
-                "Unit", Device(grant_id=grant.pk, latest={"power_kw": row.pop("power_kw")}, **row)
+                Unit, Device(grant_id=grant.pk, latest={"power_kw": row.pop("power_kw")}, **row)
             )
             device.powers = powers
             device.connected = connected
