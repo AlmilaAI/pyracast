@@ -345,8 +345,8 @@ for (const language of ["en", "tr"] as const) {
         );
         const layout = capacity.locator(".capacity-layout");
         const noticeText = tr
-            ? "Şebekeye veriş sınırı sıfırken henüz tahmin yapılmıyor."
-            : "Forecasts are not yet available when the grid export limit is zero.";
+            ? "Şebekeye veriş sınırı sıfır olan santraller için tahmin yapılmıyor."
+            : "No forecast is made for plants with a grid export limit of zero.";
 
         await expect(layout).toBeVisible();
         await expect(
@@ -561,8 +561,8 @@ for (const language of ["en", "tr"] as const) {
         );
         const notice = capacity.getByText(
             tr
-                ? "Şebekeye veriş sınırı sıfırken henüz tahmin yapılmıyor."
-                : "Forecasts are not yet available when the grid export limit is zero.",
+                ? "Şebekeye veriş sınırı sıfır olan santraller için tahmin yapılmıyor."
+                : "No forecast is made for plants with a grid export limit of zero.",
             { exact: true },
         );
         await expect(emptyLine).toBeVisible();
@@ -573,8 +573,8 @@ for (const language of ["en", "tr"] as const) {
             ),
         ).toHaveText(
             tr
-                ? "Şebekeye veriş sınırı sıfırken henüz tahmin yapılmıyor."
-                : "Forecasts are not yet available when the grid export limit is zero.",
+                ? "Şebekeye veriş sınırı sıfır olan santraller için tahmin yapılmıyor."
+                : "No forecast is made for plants with a grid export limit of zero.",
         );
         const noticeBeforeEmpty = await notice.evaluate(
             (noticeNode, emptyNode) =>

@@ -626,8 +626,8 @@ for (const language of ["en", "tr"] as const) {
             await expect(
                 capacity.getByText(
                     tr
-                        ? "Şebekeye veriş sınırı sıfırken henüz tahmin yapılmıyor."
-                        : "Forecasts are not yet available when the grid export limit is zero.",
+                        ? "Şebekeye veriş sınırı sıfır olan santraller için tahmin yapılmıyor."
+                        : "No forecast is made for plants with a grid export limit of zero.",
                     { exact: true },
                 ),
             ).toBeVisible();
@@ -1113,33 +1113,32 @@ const declaredRoofRow: LayoutRow = {
 
 const forecastReasonCopy = {
     en: {
-        unsupported_mounting:
-            "Forecasts are not yet available for this panel mounting.",
+        unsupported_mounting: "No forecast is made for this panel mounting.",
         undeclared_array_direction:
             "Forecasts wait until Pyracast records the direction your fixed panels face.",
         export_limit_below_inverter_capacity:
-            "Forecasts are not yet available while the grid export limit is below the inverter capacity. If no device applies this limit, clear it in Settings → Technical details.",
+            "No forecast is made for plants whose grid export limit is below the inverter capacity. If no device applies this limit, clear it in Settings → Technical details.",
         missing_inverter_capacity:
             "Enter the inverter capacity in Settings → Technical details to get forecasts.",
         missing_inverter_capacity_readonly:
             "Forecasts wait until the workspace administrator enters the inverter capacity.",
         unsupported_site_equipment:
-            "Forecasts are not yet available while storage or other generation shares this meter.",
+            "No forecast is made for plants that share their meter with storage or other generation.",
         storageLabel: "Storage on site",
         otherGenLabel: "Other generation on site",
     },
     tr: {
-        unsupported_mounting: "Bu panel montajı için henüz tahmin yapılmıyor.",
+        unsupported_mounting: "Bu panel montajı için tahmin yapılmıyor.",
         undeclared_array_direction:
             "Sabit panellerinizin baktığı yön Pyracast tarafından kaydedilene kadar tahminler bekler.",
         export_limit_below_inverter_capacity:
-            "Şebekeye veriş sınırı inverter gücünün altındayken henüz tahmin yapılmıyor. Bu sınırı uygulayan bir cihaz yoksa sınırı Ayarlar → Teknik bilgiler bölümünden silin.",
+            "Şebekeye veriş sınırı inverter gücünün altında olan santraller için tahmin yapılmıyor. Bu sınırı uygulayan bir cihaz yoksa sınırı Ayarlar → Teknik bilgiler bölümünden silin.",
         missing_inverter_capacity:
             "Tahmin için Ayarlar → Teknik bilgiler bölümünden inverter gücünü girin.",
         missing_inverter_capacity_readonly:
             "Çalışma alanı yöneticisi inverter gücünü girene kadar tahminler bekler.",
         unsupported_site_equipment:
-            "Bu ölçüm noktasında depolama veya başka üretim bulunurken henüz tahmin yapılmıyor.",
+            "Depolama veya başka üretimle aynı sayaçtan ölçülen santraller için tahmin yapılmıyor.",
         storageLabel: "Sahada depolama",
         otherGenLabel: "Sahada başka üretim",
     },

@@ -257,11 +257,17 @@ def trial_pack_workbook(pack: TrialPack) -> bytes:
     facts += [
         FactRow("Tahmin beklenen gün", integer(tr.expected_days)),
         FactRow("Zamanında (gün)", integer(tr.on_time_days)),
-        FactRow("Geç (gün)", integer(tr.late_days)),
-        FactRow("Kullanılabilir tahmin yok (gün)", integer(tr.missed_days)),
-        FactRow("Model tahmini olan gün sayısı", integer(tr.recalculated_days)),
+        *((FactRow("Geç (gün)", integer(tr.late_days)),) if tr.late_days else ()),
         *(
-            (FactRow("Model tahmini", text(MODEL_FORECAST_METHOD)),)
+            (FactRow("Kullanılabilir tahmin yok (gün)", integer(tr.missed_days)),)
+            if tr.missed_days
+            else ()
+        ),
+        *(
+            (
+                FactRow("Model tahmini olan gün sayısı", integer(tr.recalculated_days)),
+                FactRow("Model tahmini", text(MODEL_FORECAST_METHOD)),
+            )
             if tr.recalculated_days > 0
             else ()
         ),

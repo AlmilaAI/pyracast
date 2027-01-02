@@ -36,7 +36,7 @@ from pyracast.notifications.operations import configure_reminders
 from pyracast.notifications.preparation import ProductionDays
 from pyracast.notifications.reminder_slot import method_waiting
 from pyracast.notifications.scheduler import enqueue_due
-from pyracast.notifications.send_window import regular_deadline, regular_slot
+from pyracast.notifications.send_window import is_late, regular_deadline, regular_slot
 from pyracast.orchestration.delivery_health import Window, check, listed
 from pyracast.plants.capacity import capacity_rows
 from pyracast.plants.issued_forecasts import day_ahead_issues
@@ -222,7 +222,7 @@ def test_the_email_leaves_at_nine_whatever_weather_is_missing(
     assert dispatch(morning, "08:40", "10:30", each=quiet) == ["09:00"]
 
     assert len(mail.outbox) == 1
-    assert "Sent late" not in str(mail.outbox[0].body)
+    assert not is_late(regular_email())
     assert regular_email().forecast_kind == "current"
     assert carries_the_icon_run(regular_email()) is carried
     assert newest_forecast_has_the_icon_run(morning) is renewed
@@ -438,7 +438,7 @@ def test_a_dispatcher_that_returns_after_the_wait_sends_at_once(morning: Morning
 
     assert dispatch(morning, "09:14", "10:30") == ["09:14"]
 
-    assert "Sent late (due at 09:00)." in str(mail.outbox[0].body)
+    assert is_late(regular_email())
 
 
 @pytest.mark.parametrize(

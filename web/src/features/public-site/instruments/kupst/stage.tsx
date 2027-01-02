@@ -281,10 +281,9 @@ function PriceNote({ view, period }: { view: View; period: string }) {
         return <>{period} fiyatları tarihle gelir. </>;
     return (
         <strong>
-            Bu günün fiyatı burada yok
-            {examplePriceDay &&
-                `, ${formatDay("tr", examplePriceDay)} fiyatları örnektir`}
-            . PTF ve SMF&apos;yi girin.{" "}
+            {examplePriceDay
+                ? `${formatDay("tr", examplePriceDay)} fiyatları örnek olarak yüklü; kendi gününüz için PTF ve SMF'yi girin.`
+                : "Bu günün fiyatı burada yok. PTF ve SMF'yi girin."}{" "}
         </strong>
     );
 }

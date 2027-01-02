@@ -133,7 +133,7 @@ test("shows Turkish calculating tag and keeps figures on refresh failure", async
     });
     await expect(
         page.getByText(
-            "Yeni hesap başarısız; son geçerli tahmin gösteriliyor.",
+            "Yeni hesap tamamlanamadı; son geçerli tahmin gösteriliyor.",
             { exact: true },
         ),
     ).toBeVisible();
@@ -152,9 +152,12 @@ test(`${view} owns the forecast time without live status or empty totals`, async
     });
     {
         await expect(
-            page.getByText("Could not update; showing the 10:50 forecast.", {
-                exact: true,
-            }),
+            page.getByText(
+                "The update was not completed; showing the 10:50 forecast.",
+                {
+                    exact: true,
+                },
+            ),
         ).toBeVisible();
         await expect(totals).toHaveCount(0);
     }

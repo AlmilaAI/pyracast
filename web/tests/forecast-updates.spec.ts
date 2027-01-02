@@ -125,16 +125,16 @@ test.describe("Forecast update copy and offline contracts", () => {
         expect(enForecast.Forecast.updating).toBe("Updating");
         expect(trForecast.Forecast.updating).toBe("Güncelleniyor");
         expect(enForecast.Forecast.updateRetrying).toBe(
-            "Not updated yet; showing the {when} forecast.",
+            "Retrying the update; showing the {when} forecast.",
         );
         expect(trForecast.Forecast.updateRetrying).toBe(
-            "Henüz güncellenemedi; {when} tahmini gösteriliyor.",
+            "Güncelleme yeniden deneniyor; {when} tahmini gösteriliyor.",
         );
         expect(enForecast.Forecast.updateFailed).toBe(
-            "Could not update; showing the {when} forecast.",
+            "The update was not completed; showing the {when} forecast.",
         );
         expect(trForecast.Forecast.updateFailed).toBe(
-            "Güncellenemedi; {when} tahmini gösteriliyor.",
+            "Güncelleme tamamlanamadı; {when} tahmini gösteriliyor.",
         );
         expect(
             enForecast.ForecastPerformance.full_outage_unscored,
@@ -271,7 +271,7 @@ test.describe("Forecast update copy and offline contracts", () => {
             "Today, Wednesday 11 November",
         );
         const retryNotice = page.locator(".notice.warning").filter({
-            hasText: "Not updated yet; showing the 10:15 forecast.",
+            hasText: "Retrying the update; showing the 10:15 forecast.",
         });
         await expect(retryNotice).toBeVisible();
         await expect(page.getByText(/^Prepared /)).toHaveCount(0);
@@ -341,7 +341,7 @@ test.describe("Forecast update copy and offline contracts", () => {
         await expect(
             page.locator(".notice.warning").filter({
                 hasText:
-                    "Could not update; showing the 10 Nov, 08:45 forecast.",
+                    "The update was not completed; showing the 10 Nov, 08:45 forecast.",
             }),
         ).toBeVisible();
         await expect(page.getByText(/^Prepared /)).toHaveCount(0);
@@ -351,7 +351,8 @@ test.describe("Forecast update copy and offline contracts", () => {
         await dateInput.fill("2026-11-13");
         await expect(
             page.locator(".notice.warning").filter({
-                hasText: "Could not update; showing the 09:10 forecast.",
+                hasText:
+                    "The update was not completed; showing the 09:10 forecast.",
             }),
         ).toBeVisible();
 
@@ -361,7 +362,7 @@ test.describe("Forecast update copy and offline contracts", () => {
             "Tuesday 11 November 2025",
         );
         await expect(page.locator(".notice.warning")).toHaveText(
-            "Could not update; showing the 08:40 forecast.",
+            "The update was not completed; showing the 08:40 forecast.",
         );
         await expect(page.locator(".day-totals")).toContainText("0.000");
     });
@@ -391,7 +392,7 @@ test.describe("Forecast update copy and offline contracts", () => {
 
         await page.goto(`${plantPath}/forecast/?date=2026-11-12`);
         await expect(page.locator(".notice.warning")).toHaveText(
-            "Could not update; showing the 08:45 forecast.",
+            "The update was not completed; showing the 08:45 forecast.",
         );
         await expect(page.getByText(/^Prepared /)).toHaveCount(0);
         await expect(page.locator(".day-totals .tag")).toHaveCount(0);

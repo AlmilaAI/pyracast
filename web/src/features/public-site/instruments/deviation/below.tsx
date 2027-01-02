@@ -1,7 +1,6 @@
 "use client";
 
 import type { Language } from "@/i18n/language";
-import { firstComparisonMonth } from "@/features/proof-request/proof-request-copy";
 import { guidePath, instrumentSlugs, kupstPath } from "@/lib/content/paths";
 import type { MarketMonth } from "@/lib/market-month";
 import { proofRequestPath } from "@/lib/proof-request-metadata";
@@ -355,8 +354,8 @@ export function BelowFold({
                     </h2>
                     <p>
                         {tr
-                            ? `KGÜP tahminimiz, ilk KGÜP'ünüz ve üretiminiz tek sayfada. İlk karşılaştırmalar ${firstComparisonMonth.tr} için.`
-                            : `Our KGÜP forecast, your first KGÜP and your output on one page. First comparisons are for ${firstComparisonMonth.en}.`}
+                            ? "KGÜP tahminimiz, ilk KGÜP'ünüz ve üretiminiz tek sayfada."
+                            : "Our KGÜP forecast, your first KGÜP and your output on one page."}
                     </p>
                 </div>
                 <a className={styles.btn} href={proofRequestPath(language)}>

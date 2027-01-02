@@ -5,6 +5,7 @@ import {
     turkishMethodologyPath,
 } from "@/lib/methodology-metadata";
 import { publicPath } from "@/lib/public-metadata";
+import { signUpPath } from "@/lib/sign-up-path";
 import {
     trialOtherLanguage,
     trialPaths,
@@ -79,9 +80,7 @@ export async function TrialPage({ language }: { language: PublicLanguage }) {
                     <li>{t.step2}</li>
                     <li>
                         {t.step3Prefix}
-                        <a href={publicPath(language, "contact")}>
-                            {t.step3Link}
-                        </a>
+                        <a href={signUpPath(language)}>{t.step3Link}</a>
                         {t.step3Suffix}
                     </li>
                 </ol>

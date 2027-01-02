@@ -65,7 +65,7 @@ def test_the_email_uses_the_newest_available_today_and_anchors_its_kind_to_tomor
     rows = send.prepared_message["report_context"]["days"]
     assert [row["issue_id"] for row in rows] == [previous.pk, tomorrow.pk]
     (message,) = mail.outbox
-    assert "The forecast could not be updated." not in message.body
+    assert "Showing the previous forecast." not in message.body
 
 
 @pytest.mark.parametrize("failure", ["provider", "calculation"])
@@ -129,7 +129,7 @@ def test_the_email_keeps_a_tomorrow_issued_in_the_morning_window(
         assert first["issue_id"] == saved.pk
     (message,) = mail.outbox
     assert message.extra_headers["Message-ID"] == message_id(send)
-    assert "The forecast could not be updated." not in message.body
+    assert "Showing the previous forecast." not in message.body
     sheet = attached_sheet(message)
     if failure == "calculation":
         assert sheet["C8"].value == 110
