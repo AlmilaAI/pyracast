@@ -114,10 +114,10 @@ def notice(environ: WSGIEnvironment, start_response: StartResponse) -> list[byte
 
 
 # The backend image holds collectstatic's files even when Django is stopped.
-static_root = os.environ.get("PYRACAST_STATIC_ROOT", "")
+STATIC_ROOT = "/app/staticfiles"
 application = WhiteNoise(
     notice,
-    root=static_root if os.path.isdir(static_root) else None,
+    root=STATIC_ROOT if os.path.isdir(STATIC_ROOT) else None,
     prefix="static/",
     max_age=60,
     immutable_file_test=r"\.[0-9a-f]{12}\.",
