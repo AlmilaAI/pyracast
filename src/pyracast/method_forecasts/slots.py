@@ -32,12 +32,13 @@ def _open_slot(
     now: datetime,
     *,
     start: datetime | None,
-    enrolled: datetime,
+    enrolled: datetime | None,
 ) -> datetime | None:
     slot = morning_of(now)
     region = facts.plant.region
     if (
         start is None
+        or enrolled is None
         or (facts.latitude, facts.longitude) != (region.latitude, region.longitude)
         or slot < max(enrolled, start)
         or morning_day_over(slot, region.timezone, now)
@@ -49,13 +50,14 @@ def _open_slot(
 def morning_to_open(facts: PlantMethodFacts, now: datetime) -> datetime | None:
     """The morning whose job the dispatcher opens for these facts at `now`, if any; reads only."""
     start = began_at(facts.plant.region, now)
-    enrolled = facts.recorded_at
+    enrolled: datetime | None = facts.recorded_at
     if facts.effective_from:
         enrolled = (
             site_epoch_facts_queryset()
             .filter(plant_id=facts.plant_id)
             .order_by("revision")
-            .values_list("recorded_at", flat=True)[0]
+            .values_list("recorded_at", flat=True)
+            .first()
         )
     return _open_slot(facts, now, start=start, enrolled=enrolled)
 
@@ -71,7 +73,7 @@ def mornings_to_open(facts_rows: Sequence[PlantMethodFacts], now: datetime) -> d
         .order_by("revision")
         .values("recorded_at")[:1]
     )
-    resolved: dict[int, tuple[datetime | None, datetime]] = {
+    resolved: dict[int, tuple[datetime | None, datetime | None]] = {
         pk: (start, enrolled)
         for pk, start, enrolled in PlantMethodFacts.objects.filter(
             pk__in=[facts.pk for facts in candidates]
@@ -86,7 +88,9 @@ def mornings_to_open(facts_rows: Sequence[PlantMethodFacts], now: datetime) -> d
     }
     opened: dict[int, datetime] = {}
     for facts in candidates:
-        start, enrolled = resolved[facts.pk]
+        if (row := resolved.get(facts.pk)) is None:
+            continue
+        start, enrolled = row
         if (slot := _open_slot(facts, now, start=start, enrolled=enrolled)) is not None:
             opened[facts.plant_id] = slot
     return opened

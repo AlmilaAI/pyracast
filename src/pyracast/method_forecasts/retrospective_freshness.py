@@ -222,10 +222,7 @@ SELECT
 FROM plants_methodissue m
 LEFT JOIN plants_plantconfiguration c ON c.id = m.configuration_id
 CROSS JOIN LATERAL (
-    SELECT jsonb_path_query_first(
-        m.inputs,
-        'strict $ ? (@.type() == "object")'
-    ) AS j
+    SELECT jsonb_path_query_first(m.inputs, 'strict $') AS j
     OFFSET 0
 ) u
 WHERE m.plant_id = %s

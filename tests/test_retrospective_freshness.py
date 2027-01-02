@@ -379,3 +379,192 @@ def test_classify_slots_statement_count_is_invariant_at_5_and_50_plants(
     at_50 = measure()
 
     assert len(at_5) == len(at_50)
+
+
+@pytest.mark.django_db
+def test_estimates_unpack_matches_old_operators_for_all_jsonb_types_and_sql_null(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import json
+
+    from django.db.models import JSONField, Q, Value
+
+    from pyracast.json_transforms import KeyTransform
+    from pyracast.plants.models import MethodIssue
+
+    _, plant, facts = retrospective_plant(monkeypatch)
+    capacity = capacity_of(plant)
+    now = datetime(2026, 12, 1, 10, 0, tzinfo=UTC)
+    stamp = now.isoformat()
+    base_day = date(2026, 11, 10)
+
+    # 1. Prove SQL-level equivalence across object, array, bare string, number, JSON null, SQL NULL.
+    sql_cases: tuple[tuple[str, str | None], ...] = (
+        (
+            "object",
+            json.dumps(
+                {
+                    "as_of": stamp,
+                    "meter_known_by": None,
+                    "incident_revision_ids": [1, 2],
+                    "false_zeros": [],
+                    "calculation": {"fit": {"v": "abc"}},
+                    "weather_until": stamp,
+                }
+            ),
+        ),
+        ("array_matching_keys", json.dumps(["weather_until", "meter_known_by", "facts_sha256"])),
+        ("array_non_matching", json.dumps([1, "other"])),
+        ("bare_string_weather_until", json.dumps("weather_until")),
+        ("bare_string_meter_known_by", json.dumps("meter_known_by")),
+        ("bare_string_incident_ids", json.dumps("incident_revision_ids")),
+        ("bare_string_other", json.dumps("other")),
+        ("number", json.dumps(42)),
+        ("json_null", "null"),
+        ("sql_null", None),
+    )
+
+    old_sql = """
+        SELECT
+            COALESCE(v.inputs ?| ARRAY['incident_revision_ids', 'facts_sha256'], FALSE),
+            v.inputs -> 'as_of',
+            COALESCE(v.inputs ? 'meter_known_by', FALSE),
+            v.inputs -> 'meter_known_by',
+            v.inputs -> 'incident_revision_ids',
+            v.inputs -> 'false_zeros',
+            v.inputs #> ARRAY['calculation', 'fit'],
+            COALESCE(v.inputs ? 'weather_until', FALSE)
+        FROM (SELECT %s::jsonb AS inputs) v
+    """
+    new_sql = """
+        SELECT jsonb_build_object(
+            'pinned', COALESCE(u.j ?| ARRAY['incident_revision_ids', 'facts_sha256'], FALSE),
+            'as_of', u.j -> 'as_of',
+            'has_meter_cutoff', COALESCE(u.j ? 'meter_known_by', FALSE),
+            'meter_cutoff', u.j -> 'meter_known_by',
+            'incidents', u.j -> 'incident_revision_ids',
+            'zeros', u.j -> 'false_zeros',
+            'fit', (u.j -> 'calculation') -> 'fit',
+            'for_closing', COALESCE(u.j ? 'weather_until', FALSE)
+        )
+        FROM (SELECT %s::jsonb AS inputs) v
+        CROSS JOIN LATERAL (
+            SELECT jsonb_path_query_first(v.inputs, 'strict $') AS j
+            OFFSET 0
+        ) u
+    """
+    assert "jsonb_path_query_first(m.inputs, 'strict $') AS j" in (
+        retrospective_freshness._ESTIMATES_SQL
+    )
+
+    with connection.cursor() as cursor:
+        for label, raw_json in sql_cases:
+            cursor.execute(old_sql, [raw_json])
+            old_row = cursor.fetchone()
+            assert old_row is not None
+            old_dict = {
+                "pinned": old_row[0],
+                "as_of": json.loads(old_row[1]) if old_row[1] is not None else None,
+                "has_meter_cutoff": old_row[2],
+                "meter_cutoff": json.loads(old_row[3]) if old_row[3] is not None else None,
+                "incidents": json.loads(old_row[4]) if old_row[4] is not None else None,
+                "zeros": json.loads(old_row[5]) if old_row[5] is not None else None,
+                "fit": json.loads(old_row[6]) if old_row[6] is not None else None,
+                "for_closing": old_row[7],
+            }
+            cursor.execute(new_sql, [raw_json])
+            new_row = cursor.fetchone()
+            assert new_row is not None
+            assert json.loads(new_row[0]) == old_dict, f"mismatch for {label}"
+
+    # 2. Prove end-to-end `_estimates` matches the old Django ORM query on real MethodIssue rows.
+    row_cases: tuple[tuple[str, Any], ...] = (
+        (
+            "object",
+            {
+                "as_of": stamp,
+                "meter_known_by": stamp,
+                "incident_revision_ids": [],
+                "weather_until": stamp,
+            },
+        ),
+        ("array", ["weather_until", "meter_known_by", "facts_sha256"]),
+        ("bare_string", "weather_until"),
+        ("number", 42),
+        ("json_null", Value(None, output_field=JSONField())),
+    )
+    slots: list[Slot] = []
+    for index, (_label, inputs) in enumerate(row_cases):
+        day = base_day + timedelta(days=index)
+        slot_at = datetime(day.year, day.month, day.day, 5, 40, tzinfo=UTC) - timedelta(days=1)
+        slots.append(Slot(day, slot_at))
+        MethodIssue.objects.create(
+            plant=plant,
+            capacity=capacity,
+            configuration=plant.current_configuration,
+            facts=facts,
+            version=present_version.PRESENT_VERSION,
+            slot_at=slot_at,
+            reference_at=slot_at,
+            target_date=day,
+            cutoff_at=slot_at + timedelta(days=1),
+            issued_at=now,
+            mode="paid",
+            origin=MethodIssueOrigin.RETROSPECTIVE,
+            status="issued",
+            inputs=inputs,
+            diagnostics={},
+            payloads={"60": {}},
+            outage_scenarios={"60": {}},
+            steps=[{}],
+        )
+
+    days = [slot.target_date for slot in slots]
+    old_rows = list(
+        MethodIssue.objects.filter(
+            plant=plant, origin=MethodIssueOrigin.RETROSPECTIVE, target_date__in=days
+        )
+        .annotate(
+            pinned=Q(inputs__has_any_keys=["incident_revision_ids", "facts_sha256"]),
+            as_of=KeyTransform("as_of", "inputs"),
+            has_meter_cutoff=Q(inputs__has_key="meter_known_by"),
+            meter_cutoff=KeyTransform("meter_known_by", "inputs"),
+            incidents=KeyTransform("incident_revision_ids", "inputs"),
+            zeros=KeyTransform("false_zeros", "inputs"),
+            fit=KeyTransform("fit", KeyTransform("calculation", "inputs")),
+            for_closing=Q(inputs__has_key="weather_until"),
+        )
+        .order_by("issued_at", "slot_at", "pk")
+        .values_list(
+            "target_date",
+            "slot_at",
+            "pk",
+            "mode",
+            "capacity_id",
+            "facts_id",
+            "pinned",
+            "as_of",
+            "has_meter_cutoff",
+            "meter_cutoff",
+            "incidents",
+            "zeros",
+            "configuration__measurement_basis",
+            "version",
+            "fit",
+            "for_closing",
+        )
+    )
+    expected = [(day, at, retrospective_freshness._Stored(*pins)) for day, at, *pins in old_rows]
+    actual = retrospective_freshness._estimates(plant.pk, days)
+    assert actual == expected
+    assert retrospective_freshness._estimates(plant.pk, ()) == []
+    # Confirm non-object rows with "weather_until" keep for_closing=True through classify_slots.
+    by_day = {day: row for day, _at, row in actual}
+    assert by_day[slots[1].target_date].for_closing is True
+    assert by_day[slots[1].target_date].pinned is True
+    assert by_day[slots[1].target_date].has_meter_cutoff is True
+    assert by_day[slots[2].target_date].for_closing is True
+    assert by_day[slots[3].target_date].for_closing is False
+    assert by_day[slots[4].target_date].for_closing is False
+    assessments = classify_slots(plant, facts, capacity, slots, now, archive=lambda *_: True)
+    assert len(assessments) == len(slots)

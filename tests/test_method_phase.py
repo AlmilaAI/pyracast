@@ -471,6 +471,8 @@ def test_one_failing_plant_does_not_stop_the_others_from_getting_morning_slots(
 def test_two_dispatchers_open_morning_slots_for_multiple_plants_at_once(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    import structlog.testing
+
     from pyracast.method_forecasts.models import MethodSlotJob, SlotStatus
 
     system, _ = make_plant(monkeypatch)
@@ -492,12 +494,13 @@ def test_two_dispatchers_open_morning_slots_for_multiple_plants_at_once(
         finally:
             connections.close_all()
 
-    with ThreadPoolExecutor(max_workers=2) as workers:
+    with structlog.testing.capture_logs() as logs, ThreadPoolExecutor(max_workers=2) as workers:
         outcomes = [
             future.result(timeout=15)
             for future in (workers.submit(dispatch), workers.submit(dispatch))
         ]
     assert [o.error for o in outcomes] == ["", ""]
+    assert not [entry for entry in logs if entry.get("event") == "method_plants_batch_failed"]
     assert list(
         MethodSlotJob.objects.filter(slot_at=SLOT)
         .order_by("plant_id")
@@ -535,3 +538,233 @@ def test_mornings_to_open_matches_morning_to_open_for_revised_and_ineligible_pla
     # After Istanbul midnight the morning's day is over for every plant.
     after_midnight = SLOT.replace(hour=21, minute=30)
     assert mornings_to_open(rows, after_midnight) == {}
+
+
+@pytest.mark.django_db(transaction=True, databases=["default", "auth_cache"])
+def test_opening_morning_slots_does_not_deadlock_with_a_worker_locking_the_plant(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from django.db import transaction
+
+    from pyracast.method_forecasts import scheduler
+    from pyracast.method_forecasts.models import MethodSlotJob, SlotStatus
+    from pyracast.method_forecasts.runtime import Scope
+
+    system, _ = make_plant(monkeypatch)
+    plant = enrolled_plant(system, monkeypatch)
+    yesterday = SLOT - timedelta(days=1)
+    old_job = MethodSlotJob.objects.create(plant=plant, slot_at=yesterday, available_at=yesterday)
+    facts = PlantMethodFacts.objects.select_related("plant__region").get(plant=plant)
+    scope = Scope(old_job.pk, plant.pk, plant.region_id, system.tenant.pk)
+
+    worker_holds_plant = Event()
+    let_worker_lock_job = Event()
+
+    def worker() -> SlotStatus:
+        conn = connections["default"]
+
+        def pause_before_job_lock(
+            execute: Callable[..., object],
+            sql: str,
+            params: object,
+            many: bool,
+            context: dict[str, object],
+        ) -> object:
+            if '"method_forecasts_methodslotjob"' in sql and "FOR UPDATE" in sql:
+                worker_holds_plant.set()
+                assert let_worker_lock_job.wait(timeout=5)
+            return execute(sql, params, many, context)
+
+        try:
+            with conn.execute_wrapper(pause_before_job_lock), transaction.atomic():
+                locked = scope.lock()
+                assert locked is not None
+                return SlotStatus(locked.status)
+        finally:
+            connections.close_all()
+
+    def dispatcher() -> list[str]:
+        conn = connections["default"]
+        locks: list[str] = []
+
+        def release_worker(
+            execute: Callable[..., object],
+            sql: str,
+            params: object,
+            many: bool,
+            context: dict[str, object],
+        ) -> object:
+            if '"plants_plant"' in sql and "FOR " in sql:
+                locks.append(sql)
+                let_worker_lock_job.set()
+            elif 'UPDATE "method_forecasts_methodslotjob"' in sql:
+                locks.append(sql)
+            result = execute(sql, params, many, context)
+            if 'UPDATE "method_forecasts_methodslotjob"' in sql:
+                let_worker_lock_job.set()
+            return result
+
+        try:
+            assert worker_holds_plant.wait(timeout=5)
+            with conn.execute_wrapper(release_worker):
+                scheduler._schedule_batch([facts], SLOT)
+            return locks
+        finally:
+            let_worker_lock_job.set()
+            connections.close_all()
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        worker_future = pool.submit(worker)
+        dispatcher_future = pool.submit(dispatcher)
+        worker_status = worker_future.result(timeout=15)
+        dispatcher_locks = dispatcher_future.result(timeout=15)
+
+    assert len(dispatcher_locks) == 2
+    assert '"plants_plant"."id"' in dispatcher_locks[0]
+    assert "ORDER BY 1 ASC FOR NO KEY UPDATE" in dispatcher_locks[0]
+    assert 'UPDATE "method_forecasts_methodslotjob"' in dispatcher_locks[1]
+    assert worker_status == SlotStatus.PENDING
+    old_job.refresh_from_db()
+    assert old_job.status == SlotStatus.STALE
+    assert MethodSlotJob.objects.filter(plant=plant, slot_at=SLOT).exists()
+
+
+@pytest.mark.django_db(transaction=True, databases=["default", "auth_cache"])
+def test_pk_conflict_fails_batch_logs_once_without_row_values_and_keeps_old_job(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import structlog.testing
+
+    from pyracast.method_forecasts import scheduler
+    from pyracast.method_forecasts.models import MethodSlotJob, SlotStatus
+
+    system, _ = make_plant(monkeypatch)
+    first = enrolled_plant(system, monkeypatch)
+    second = enrolled_plant(system, monkeypatch)
+    Region.objects.filter(pk=first.region_id).update(name="Canary Alpha Site")
+    Region.objects.filter(pk=second.region_id).update(name="Canary Beta Site")
+    yesterday = SLOT - timedelta(days=1)
+    old_first, old_second = MethodSlotJob.objects.bulk_create(
+        [
+            MethodSlotJob(plant=first, slot_at=yesterday, available_at=yesterday),
+            MethodSlotJob(plant=second, slot_at=yesterday, available_at=yesterday),
+        ]
+    )
+    assert old_second.pk == old_first.pk + 1
+
+    with connections["default"].cursor() as cursor:
+        cursor.execute(
+            "SELECT setval("
+            "pg_get_serial_sequence('method_forecasts_methodslotjob', 'id'), %s, false)",
+            [old_first.pk],
+        )
+
+    monkeypatch.setattr(timezone, "now", lambda: SLOT)
+    monkeypatch.setattr(scheduler.DEFERRED, "_until", {})
+
+    with structlog.testing.capture_logs() as logs:
+        _, dispatch = method_phase()
+        outcome = dispatch()
+
+    assert outcome.error == "method_plants_failed:1"
+    batch_logs = [entry for entry in logs if entry.get("event") == "method_plants_batch_failed"]
+    assert len(batch_logs) == 1
+    assert set(batch_logs[0]) == {
+        "event",
+        "log_level",
+        "plants",
+        "error_type",
+        "origin",
+        "cause_types",
+        "sqlstate",
+        "constraint_name",
+    }
+    assert batch_logs[0]["log_level"] == "error"
+    assert batch_logs[0]["sqlstate"] == "23505"
+    assert batch_logs[0]["constraint_name"] == "method_forecasts_methodslotjob_pkey"
+    assert batch_logs[0]["plants"] == 2
+    assert "Canary" not in str(batch_logs[0])
+
+    # Batch failure is logged before single-plant fallback failures.
+    plant_log_indices = [
+        index for index, entry in enumerate(logs) if entry.get("event") == "method_plant_failed"
+    ]
+    batch_log_index = logs.index(batch_logs[0])
+    assert len(plant_log_indices) == 1
+    assert batch_log_index < plant_log_indices[0]
+
+    # First plant failed to insert, so its old job stays PENDING; second plant succeeded.
+    old_first.refresh_from_db()
+    old_second.refresh_from_db()
+    assert old_first.status == SlotStatus.PENDING
+    assert not MethodSlotJob.objects.filter(plant=first, slot_at=SLOT).exists()
+    assert old_second.status == SlotStatus.STALE
+    assert MethodSlotJob.objects.filter(plant=second, slot_at=SLOT).exists()
+
+
+@pytest.mark.django_db(transaction=True, databases=["default", "auth_cache"])
+def test_existing_morning_slot_keeps_its_old_job_unchanged_in_batch(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from pyracast.method_forecasts import scheduler
+    from pyracast.method_forecasts.models import MethodSlotJob, SlotStatus
+
+    system, _ = make_plant(monkeypatch)
+    already = enrolled_plant(system, monkeypatch)
+    fresh = enrolled_plant(system, monkeypatch)
+    yesterday = SLOT - timedelta(days=1)
+    old_already = MethodSlotJob.objects.create(
+        plant=already, slot_at=yesterday, available_at=yesterday
+    )
+    old_fresh = MethodSlotJob.objects.create(plant=fresh, slot_at=yesterday, available_at=yesterday)
+    facts_rows = list(
+        PlantMethodFacts.objects.select_related("plant__region")
+        .filter(plant__in=(already, fresh))
+        .order_by("plant_id")
+    )
+    # Another writer opens `already` between the enrolled read and the batch lock.
+    MethodSlotJob.objects.create(plant=already, slot_at=SLOT, available_at=SLOT)
+
+    scheduler._schedule_batch(facts_rows, SLOT)
+
+    old_already.refresh_from_db()
+    old_fresh.refresh_from_db()
+    assert old_already.status == SlotStatus.PENDING
+    assert old_fresh.status == SlotStatus.STALE
+    assert MethodSlotJob.objects.filter(plant=fresh, slot_at=SLOT).exists()
+
+    # When every plant already has the morning slot, the batch is a no-op.
+    scheduler._schedule_batch(facts_rows, SLOT)
+    old_already.refresh_from_db()
+    assert old_already.status == SlotStatus.PENDING
+
+
+@pytest.mark.django_db(transaction=True, databases=["default", "auth_cache"])
+def test_mornings_to_open_skips_plants_whose_facts_vanish_between_reads(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from pyracast.method_forecasts import scheduler
+    from pyracast.method_forecasts.models import MethodSlotJob
+    from pyracast.method_forecasts.slots import morning_to_open, mornings_to_open
+
+    system, _ = make_plant(monkeypatch)
+    kept = enrolled_plant(system, monkeypatch)
+    vanished_row = enrolled_plant(system, monkeypatch)
+    vanished_epoch = enrolled_plant(system, monkeypatch)
+    epoch_facts = _revise_facts_for_withdrawal(system, vanished_epoch, at=SLOT - timedelta(days=1))
+    epoch_facts.plant = vanished_epoch
+
+    kept_facts = PlantMethodFacts.objects.select_related("plant__region").get(plant=kept)
+    deleted_facts = PlantMethodFacts.objects.select_related("plant__region").get(plant=vanished_row)
+
+    # Between the first and second reads: one facts row is deleted, and another plant's region moves
+    # so its site-epoch query matches nothing.
+    PlantMethodFacts.objects.filter(pk=deleted_facts.pk).delete()
+    Region.objects.filter(pk=vanished_epoch.region_id).update(
+        latitude=vanished_epoch.region.latitude + 1.0
+    )
+
+    assert mornings_to_open([kept_facts, deleted_facts, epoch_facts], SLOT) == {kept.pk: SLOT}
+    assert morning_to_open(epoch_facts, SLOT) is None
+    scheduler._schedule(epoch_facts, SLOT)
+    assert not MethodSlotJob.objects.filter(plant=vanished_epoch, slot_at=SLOT).exists()
