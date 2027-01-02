@@ -255,6 +255,19 @@ def _clear_reservation(account: MarketAccount) -> None:
     account.save(update_fields=("kind", "work_id", "reserved_until"))
 
 
+@transaction.atomic
+def withdraw_reservation(kind: str, work_id: int, reserved_at: datetime) -> None:
+    """Frees the account for the next turn when a job was not handed over; the expiry is for
+    crashes. A claim ends the reservation first, so a message that did arrive keeps its permit."""
+    account = (
+        MarketAccount.objects.select_for_update()
+        .filter(pk=1, kind=kind, work_id=work_id, reserved_until=reserved_at + DISPATCH_RESERVATION)
+        .first()
+    )
+    if account is not None:
+        _clear_reservation(account)
+
+
 def _probe_unlocked(kind: str, work_id: int) -> bool:
     # Always roll back the probe transaction or savepoint so its row lock never outlives the probe.
     with transaction.atomic():
@@ -353,12 +366,15 @@ def reserve(
         )
         if not chosen:
             return None
-        if _confirm_reservation(*chosen, now):
+        try:
+            confirmed = _confirm_reservation(*chosen, now)
+        except Exception:
+            withdraw_reservation(*chosen, now)
+            raise
+        if confirmed:
             return chosen
         # A purge, row lock or cooldown can win between the account reservation and the job update.
-        MarketAccount.objects.filter(
-            pk=1, kind=chosen[0], work_id=chosen[1], reserved_until=now + DISPATCH_RESERVATION
-        ).update(kind="", work_id=None, reserved_until=None)
+        withdraw_reservation(*chosen, now)
         skipped.setdefault(chosen[0], []).append(chosen[1])
     return None
 

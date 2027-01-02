@@ -42,7 +42,7 @@ from pyracast.metering.jobs import (
     release_epias_dispatch,
     reserve_epias_dispatch,
 )
-from pyracast.metering.market_admission import reserve
+from pyracast.metering.market_admission import reserve, withdraw_reservation
 from pyracast.metering.market_prices import watch_market_prices
 from pyracast.metering.market_priority import ExtraLiveDue
 from pyracast.metering.official_schedule_discovery import enqueue_discovery
@@ -236,6 +236,21 @@ def _publish_projections(
     return published
 
 
+def _hand_over_market_job(
+    actors: Mapping[str, Actor[[int], None]], now: datetime, extra_live_due: ExtraLiveDue
+) -> int:
+    chosen = reserve(now, extra_live_due=extra_live_due)
+    if chosen is None:
+        return 0
+    kind, work_id = chosen
+    try:
+        actors[kind].send(work_id)
+    except Exception:
+        withdraw_reservation(kind, work_id, now)
+        raise
+    return 1
+
+
 def _publish_market(
     actors: Mapping[str, Actor[[int], None]],
     now: datetime,
@@ -260,11 +275,7 @@ def _publish_market(
         include_background=allow_background,
         admission=active_admission,
     )
-    if chosen := reserve(now, extra_live_due=live_due):
-        kind, work_id = chosen
-        actors[kind].send(work_id)
-        published += 1
-    return published
+    return published + _hand_over_market_job(actors, now, live_due)
 
 
 def dispatch_epias(
@@ -463,9 +474,7 @@ def _publish_market_turn(actors: Mapping[str, Actor[[int], None]]) -> None:
         return
     now = timezone.now()
     _publish_projections(actors, now, include_background=False, admission=CycleAdmission(now))
-    if chosen := reserve(now, extra_live_due=morning_opportunity_open):
-        kind, work_id = chosen
-        actors[kind].send(work_id)
+    _hand_over_market_job(actors, now, morning_opportunity_open)
 
 
 def _publish_between_cycles(
