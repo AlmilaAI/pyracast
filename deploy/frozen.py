@@ -39,7 +39,8 @@ def read(host: Host, content: bytes) -> Point:
     data = json.loads(host.frozen.read_text())
     if not isinstance(data, dict):
         raise ValueError("Invalid frozen database record.")
-    point = Point(**{field.name: data.get(field.name) for field in dataclasses.fields(Point)})
+    fields = {field.name for field in dataclasses.fields(Point)}
+    point = Point(**{key: value for key, value in data.items() if key in fields})
     if not (
         reset_database.MARKER_DIGEST.fullmatch(point.marker)
         and reset_database.RELEASE_NAME.fullmatch(point.release)
