@@ -330,6 +330,62 @@ def test_publication_rechecks_the_grants_and_their_revisions(
         assert recorded_inputs_match(row, recorded_call(row).prepare())
 
 
+def test_linked_comparison_and_export_stop_when_market_readings_exist(
+    series_reads: SeriesReads,
+) -> None:
+    from io import BytesIO
+
+    from django.utils.translation import override
+    from openpyxl import load_workbook
+
+    from pyracast.method_forecasts.other_figure import current_outage_figure
+    from pyracast.plants.comparison_workbook import comparison_workbook
+    from pyracast.plants.performance import ComparisonResult, plant_production_comparison
+    from pyracast.plants.plant_export import plant_export_data
+    from tests.support.meter_periods import meter_source
+    from tests.support.provisional_measurements import acquisition
+
+    user, plant = series_reads.system.member, series_reads.plant
+    configuration = plant.current_configuration
+    assert configuration
+    grant = _grant(plant, "a")
+    day = local_day(-2)
+    start = START.replace(year=day.year, month=day.month, day=day.day)
+    _reading(grant, 7, start)
+    _enable(user, plant, grant, start=start)
+    series_reads.issue(-2, power_mw=9)
+    scope = (Member(user), plant.region.tenant_id, plant.region_id, plant.pk)
+
+    def comparison() -> ComparisonResult:
+        return plant_production_comparison(
+            *scope, linked_reader=comparison_hours, start_date=day, end_date=day
+        )
+
+    score = comparison()
+    assert score.days[0].production_sources == {"linked"}
+    assert score.days[0].compared_production_mwh == 7
+    with override("en"):
+        book = load_workbook(BytesIO(comparison_workbook(score)))
+    try:
+        assert ("Production", "Production data connection") in [
+            row[:2] for row in book.worksheets[-1].values
+        ]
+    finally:
+        book.close()
+    result = plant_export_data(*scope, linked_reader=comparison_hours, replay=current_outage_figure)
+    assert [
+        hour.actual_mwh
+        for exported in result.days
+        for hour in exported.intervals
+        if hour.actual_mwh is not None
+    ] == [7]
+    acquisition((configuration, meter_source(plant, user)), day=day - DAY)
+    after = comparison().days[0]
+    assert not after.production_sources
+    assert after.compared_production_mwh is None
+    assert not prepare(_site(plant), REFERENCE, {}).manifest.get("linked_hours")
+
+
 def test_inverter_coverage_and_capacity_confirmation(
     linked: tuple[User, Plant, SourceGrant],
 ) -> None:

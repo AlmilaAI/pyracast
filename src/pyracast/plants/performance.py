@@ -81,6 +81,7 @@ from pyracast.plants.plan_source import (
     plan_submission_deadline,
 )
 from pyracast.plants.production import (
+    LinkedReader,
     NativeProductionDay,
     NativeSlot,
     ProvisionalProduction,
@@ -539,6 +540,7 @@ def plant_production_comparison(
     region_id: int,
     plant_id: int,
     *,
+    linked_reader: LinkedReader | None = None,
     official_plan_read: OfficialPlanRead | None = None,
     replay: OutageReplay | None = None,
     pending_calls: PendingCallsReader | None = None,
@@ -563,6 +565,7 @@ def plant_production_comparison(
         return production_comparison(
             plant,
             configuration=plant.current_configuration,
+            linked_reader=linked_reader,
             official_plan_read=official_plan_read,
             pending_calls=pending_calls,
             failed_replacements=failed_replacements,
@@ -583,6 +586,7 @@ def production_comparison(
     plant: Plant,
     *,
     configuration: PlantConfiguration | None = None,
+    linked_reader: LinkedReader | None = None,
     official_plan_read: OfficialPlanRead | None = None,
     replay: OutageReplay | None = None,
     pending_calls: PendingCallsReader | None = None,
@@ -613,11 +617,22 @@ def production_comparison(
     yesterday = today - timedelta(days=1)
     read_last = yesterday if last >= today - timedelta(days=DEFAULT_WINDOW_DAYS) else last
     with stored_data("plant", plant.pk, first, "production"):
+        linked = (
+            linked_reader(
+                configuration,
+                local_day_bounds(first, configuration.timezone)[0],
+                local_day_bounds(read_last, configuration.timezone)[1],
+                now,
+            )
+            if configuration and linked_reader
+            else []
+        )
         production = native_production_days(
             plant,
             first,
             read_last,
             now,
+            linked=linked,
             configuration=configuration,
         )
     waiting = _waiting_days(production.days, yesterday)

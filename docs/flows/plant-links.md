@@ -1,10 +1,10 @@
 # Plant links
 
-Readings bypass forecasting and settlement.
+Connecting alone leaves forecasts and settlement unchanged.
 
 ## Where
 
-Under `src/pyracast/links/`, see `connections.py` (grants), `installers.py` (delegation), `runtime.py` (leases), `makers/` (adapters), `inverters.py` (member readings) and `site_readings.py` (portfolio counts).
+Under `src/pyracast/links/`, see `connections.py` (grants), `installers.py` (delegation), `runtime.py` (leases), `makers/` (adapters) and `hours.py` ([measurement policy](production-values.md)).
 
 ## How it works
 
@@ -29,8 +29,8 @@ Inventory on connection and daily at 02:30 local. Budget endpoints separately, o
 - Limit logins to four per 10 minutes. Retry interruptions once after 30 minutes, then resume from Settings or `pyracast link_source --retry ACCOUNT_ID`. Alert operators on blocks, day-long silence or quota delays.
 - Preserve double-precision UTC arrays, nulls and units. Undated positive readings require per-inverter movement. Two daylight hours of misses ≤60 minutes apart establish silence until data returns. Discount recorded outages.
 - Production → Inverters totals the latest observed quarter with its count. Date old readings. Show daily kWh overnight. Draft outages from continuous zeros, noting rated AC. Never infer available DC or stations.
-- Require metered export. Never guess scale or direction. Gross hours require every inverter throughout five-minute slots. Honor latest revisions including withdrawals.
+- Require metered export or every inverter throughout five-minute slots. Never guess scale or direction. Only `record_use` can authorize use. No route calls it.
 
 ## Check
 
-Run `tests/test_{link_setup,plant_links,fusionsolar}.py` on PostgreSQL and `web/tests/{connections,inverters}.spec.ts`. Simulate with `uv run --locked pyracast fusionsolar_simulator --setup --sites 50` at `127.0.0.1:8765`. Without setup use code `simulation`.
+Run `tests/test_{link_setup,plant_links,linked_hours,fusionsolar}.py` on PostgreSQL and `web/tests/{connections,inverters}.spec.ts`. Simulate with `uv run --locked pyracast fusionsolar_simulator --setup --sites 50` at `127.0.0.1:8765`. Without setup use code `simulation`.

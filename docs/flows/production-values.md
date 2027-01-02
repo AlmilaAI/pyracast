@@ -15,12 +15,18 @@ Entering, importing, validating, selecting and exporting plant meter readings.
 
 ## How it works
 
-1. **Selection:** every reader shares one policy (replays pin the recorded one). Manual entries
-   mask overlapping provider hours; later code runs beat earlier ones; settlement (UEVM) beats
-   real-time. Only `net_export` plants with EPİAŞ enabled read provider values
+1. **Selection:** Manual entries mask overlapping provider hours. Later code runs win. Settlement
+   (UEVM) beats real-time. Only `net_export` plants with EPİAŞ enabled read market values
    ([epias-collection.md](epias-collection.md)). Per configuration, period, product and day,
    use the latest complete publication by cutoff, else latest partial with readings (zeros
    count); withdrawn hours fall back to older same-kind readings, then real-time or gap.
+   Without EPİAŞ readings, an administrator’s [link decision](plant-links.md) admits whole hours
+   for forecasts, comparison and plant exports. V5 ranks links between settlement and real-time.
+   Confirm inverter rating differences over 2%. Each grant needs one hour or four quarters
+   at the agreed cadence. Latest visible revisions win even when incomplete.
+   Forecasts pin the decision, gaps and revisions before exclusions. Recheck grants and
+   counters under publication locks. Disconnection ends new use.
+   Replay retains evidence until plant purge. Detection, prices and settled scoring ignore links.
 2. **Manual edits:** saves append actor-named revisions in the active code run; removals
    append reversions revealing earlier entries, meter readings or gaps. Edits accept aligned
    15-, 30- and 60-minute plant-local intervals, enforce `hourly_step`, store exact MWh

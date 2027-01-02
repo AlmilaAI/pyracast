@@ -1,6 +1,6 @@
 from bisect import bisect_left, bisect_right
 from collections import defaultdict
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from functools import lru_cache
@@ -58,7 +58,9 @@ def _value(row: Measurement) -> dict[str, Any]:
         "energy_mwh": row.energy_mwh,
         "quality": row.quality,
         "source": row.source,
-        "source_kind": row.snapshot.source_kind if row.snapshot else "manual",
+        "source_kind": row.snapshot.source_kind
+        if row.snapshot
+        else ("linked" if row.pk is None else "manual"),
         "provisional": row.snapshot is not None
         and row.snapshot.source_kind == "realtime_generation",
         "aggregated": False,
@@ -248,6 +250,11 @@ def production_timezone(plant: Plant) -> str:
     return configuration.timezone if configuration else plant.region.timezone
 
 
+type LinkedReader = Callable[
+    [PlantConfiguration, datetime | None, datetime, datetime], list[Measurement]
+]
+
+
 def native_production_days(
     plant: Plant,
     start_date: date,
@@ -255,6 +262,7 @@ def native_production_days(
     now: datetime,
     *,
     configuration: PlantConfiguration | None = None,
+    linked: Sequence[Measurement] = (),
 ) -> NativeProduction:
     configuration = configuration or _current_configuration(plant)
     location = configuration or plant.region
@@ -262,7 +270,7 @@ def native_production_days(
     range_start, _ = local_day_bounds(start_date, zone)
     _, range_end = local_day_bounds(end_date, zone)
     effective = select_production_measurements(
-        plant, configuration, range_start, range_end, now
+        plant, configuration, range_start, range_end, now, linked=linked
     ).selection.effective
     local_zone = ZoneInfo(zone)
     rows_by_day: defaultdict[date, list[Measurement]] = defaultdict(list)
