@@ -97,6 +97,8 @@ class Decision:
     suspect: dict[date, int]
     support: dict[date, tuple[date, ...]]
     since: date | None
+    # A suspect day remains excluded until the day that proves recovery.
+    released: dict[date, date]
 
 
 def previous(month: date) -> date:
@@ -113,6 +115,7 @@ def decision(
     recent: deque[tuple[date, float]] = deque(maxlen=3)
     since = month = anchor = None
     shifted = last_vote = None
+    released: dict[date, date] = {}
     recovered = date.min
     for day in sorted(d for d in observations if d <= through):
         row = observations[day]
@@ -140,7 +143,8 @@ def decision(
             ):
                 # Incomplete days cast no vote but belong to the same recovery interval.
                 while suspect and next(reversed(suspect)) >= recent[0][0]:
-                    suspect.popitem()
+                    earlier, _ = suspect.popitem()
+                    released[earlier] = day
                 since = shifted = None
                 recovered = day
         if (
@@ -157,4 +161,4 @@ def decision(
             support[anchor] = tuple(months[anchor])
             suspect[day] = shifted
             since = since or day
-    return Decision(suspect, support, since)
+    return Decision(suspect, support, since, released)

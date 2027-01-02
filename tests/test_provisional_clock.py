@@ -1,4 +1,4 @@
-from datetime import date, timedelta
+from datetime import UTC, date, datetime, timedelta
 
 import pytest
 
@@ -36,6 +36,16 @@ def test_weak_month_and_bad_settlement_veto() -> None:
     days[START] = assess((), PROFILE[:1], (7, 19))
     days[APRIL] = blank
     assert not decision(days, APRIL, frozenset({1})).suspect
+
+
+def test_an_unidentified_meter_excludes_no_hours_at_any_cutoff() -> None:
+    from pyracast.method_forecasts.clock_evidence import clock_groups, clock_mask
+    from pyracast.plants.measurements import PairedReadings
+
+    paired = PairedReadings(frozenset())
+    cutoff = datetime(2026, 4, 2, tzinfo=UTC)
+    assert clock_mask(paired, (), 38, 32, APRIL, cutoff, {}) is None
+    assert list(clock_groups(paired, (), 38, 32, {APRIL, START})) == [([START, APRIL], frozenset())]
 
 
 def test_recovery_is_dated_only_with_visible_evidence() -> None:
