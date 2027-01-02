@@ -18,7 +18,7 @@ from pyracast.links.contract import Row
 from pyracast.links.discovery import clear_stations, stations
 from pyracast.links.makers.fusionsolar import EU_HOSTS, HOSTS
 from pyracast.links.models import InstallerLink, SourceAccount, SourceGrant, State
-from pyracast.links.overview import summaries
+from pyracast.links.overview import monitored, summaries
 from pyracast.links.schedule import ZONE
 from pyracast.plants.capacity import in_force, plant_capacity, with_latest_capacity
 from pyracast.plants.models import Plant, active_plant, eligible_update_plant
@@ -114,11 +114,12 @@ def dashboard(tenant: int, pk: int | None) -> Row:
     accounts = _accounts(tenant).order_by("pk")
     if pk:
         accounts = accounts.filter(pk=pk)
-    grants = list(
+    grants = monitored(
         _granted(tenant)
         .filter(active_plant("plant__"), account__in=accounts)
         .select_related("plant__region", "account")
-        .defer("account__secret", "account__candidate", "account__session", "account__discovery")
+        .defer("account__secret", "account__candidate", "account__session", "account__discovery"),
+        now,
     )
     states = summaries(grants, now)
     issues = {
@@ -459,6 +460,8 @@ def change(
         and _granted(tenant).filter(account=row).exists()
     ):
         clear_stations(row)
+        if row.failure == "no_plants":
+            row.failure = ""
         row.phase = "active"
     elif (
         action == "replace"

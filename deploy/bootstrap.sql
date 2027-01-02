@@ -79,11 +79,14 @@ BEGIN
       status, refusal, attempts, lease_token, lease_expires_at, due_at, dispatched_at,
       last_success) ON public.links_sourceaccount TO pyracast_links;
   GRANT SELECT (id, account_id, external_id, plant_id, revoked_at, missing, refusal, progress,
-                denied_at, last_data_at, last_poll_at, missed_since),
+                denied_at, repaired_at, last_data_at, last_poll_at, missed_since, data_since,
+                login_notice_at, permission_notice_at),
         UPDATE (refusal, progress, denied_at, repaired_at, last_data_at, last_poll_at,
-                missed_since, missing) ON public.links_sourcegrant TO pyracast_links;
+                missed_since, missing, data_since, login_notice_at, permission_notice_at)
+      ON public.links_sourcegrant TO pyracast_links;
   GRANT SELECT, INSERT, UPDATE (retired_at, serial, last_seen, model, rated_kw, repair,
-      polled_at, sample_at, fresh, latest) ON public.links_device TO pyracast_links;
+      polled_at, sample_at, fresh, latest, last_data_at, missed_since, open_time, close_time)
+      ON public.links_device TO pyracast_links;
   GRANT SELECT, INSERT, UPDATE ("values", revision, arrived_at)
       ON public.links_deviceday TO pyracast_links;
   GRANT SELECT, INSERT ON public.links_linkedhour TO pyracast_links;

@@ -1,5 +1,5 @@
 from concurrent.futures import ThreadPoolExecutor
-from datetime import timedelta
+from datetime import datetime, timedelta
 from threading import Barrier
 from typing import Any
 from unittest.mock import MagicMock
@@ -233,12 +233,10 @@ def test_shared_removal(firm: System) -> None:
 
 @override_settings(PYRACAST_PLANT_LINKS=True)
 def test_site_queries_and_confirmation_with_fifty_plants(firm: System) -> None:
-    from django.db import connection
-    from django.test.utils import CaptureQueriesContext
-
     from pyracast.regions.models import RegionStatus
     from pyracast.regions.operations import submit_region
     from pyracast.regions.review import set_review_status
+    from tests.support.budgets import query_budget
 
     client = admin(firm.member)
     pk = start(client, firm)["id"]
@@ -256,7 +254,7 @@ def test_site_queries_and_confirmation_with_fifty_plants(firm: System) -> None:
         assert len(choices) == count
         assert send(client, firm, "choose", found, choices=choices).status_code == 200
         assert send(client, firm, "choose", found, choices=choices).status_code == 400
-        with CaptureQueriesContext(connection) as captured:
+        with query_budget(19) as captured:
             rows = client.get(path).json()["results"]
         assert len(rows) == count
         assert {r["link"]["state"] for r in rows} == {"waiting"}
@@ -428,6 +426,7 @@ def test_daylight_silence_and_lost_login_recovery(
     sim.refuse = {"login": 20400}
     collect(pk, transport=transport)
     assert state() == "lost"
+    assert installer(token).status_code == 404
     lost = details(client, firm, pk)
     assert "code" not in lost
     assert send(client, firm, "replace", lost).status_code == 200
@@ -506,12 +505,16 @@ def test_listing_does_not_block_live(
     assert any(op == "getDevRealKpi" for _, op, _ in sim.calls)
 
 
-def test_cancel_selection(firm: System, linked: tuple[Client, Simulator, int]) -> None:
+@pytest.mark.parametrize("empty", [False, True])
+def test_cancel_selection(firm: System, linked: tuple[Client, Simulator, int], empty: bool) -> None:
     client, sim, pk = linked
+    if empty:
+        sim.sites = ()
     send(client, firm, "check", details(client, firm, pk))
     collect(pk, transport=httpx.MockTransport(sim))
     assert send(client, firm, "cancel", details(client, firm, pk)).status_code == 200
     assert not SourceAccount.objects.get().discovery
+    assert not details(client, firm, pk).get("failure")
     assert details(client, firm, pk)["phase"] == "active"
 
 
@@ -1542,3 +1545,473 @@ def test_installer_mail_rechecks_the_request_before_delivery(
         )
     assert not send_outbound_mail(mail.pk, NOW)
     assert not mailoutbox
+
+
+@pytest.mark.parametrize("case", ["omitted", "frozen", "zero", "times"])
+def test_individual_live_evidence(
+    firm: System, linked: tuple[Client, Simulator, int], monkeypatch: pytest.MonkeyPatch, case: str
+) -> None:
+    from pyracast.links.inverters import plant_readings
+    from pyracast.links.models import Device
+
+    client, sim, pk = linked
+    start_at = NOW + timedelta(hours=20)
+    at = start_at
+    monkeypatch.setattr(timezone, "now", lambda: at)
+    opened = start_at - timedelta(hours=1)
+
+    def reply(request: httpx.Request) -> httpx.Response:
+        response = sim(request)
+        if not request.url.path.endswith("getDevRealKpi"):
+            return response
+        body = response.json()
+        for item in body["data"] or []:
+            if item["sn"] not in {"S11", "S12"}:
+                continue
+            values = item["dataItemMap"]
+            if case == "zero":
+                values.update(active_power=0, day_cap=0)
+            elif item["sn"] == "S11":
+                if case == "times":
+                    item["collectTime"] = int((at - timedelta(minutes=1)).timestamp() * 1000)
+                    values.update(
+                        open_time=str(int(opened.timestamp() * 1000)),
+                        close_time=int(start_at.timestamp() * 1000),
+                    )
+                elif at > start_at + timedelta(minutes=15):
+                    if case == "omitted":
+                        body["data"].remove(item)
+                    else:
+                        values.update(active_power=57, day_cap=12 * 50 + 15)
+        return httpx.Response(200, json=body)
+
+    for n in range(11):
+        at = start_at + timedelta(minutes=15 * n)
+        collect(pk, transport=httpx.MockTransport(reply))
+    link = details(client, firm, pk)["plants"][0]["link"]
+    unit = Device.objects.get(serial="S11")
+    if case == "times":
+        assert unit.last_data_at == at - timedelta(minutes=1)
+        assert unit.open_time == opened
+        assert unit.close_time == start_at
+    elif case == "zero":
+        assert link["state"] == "latest"
+        assert unit.last_data_at == at
+        assert unit.missed_since is None
+    else:
+        assert link["state"] == "delayed"
+        assert unit.last_data_at == start_at + timedelta(minutes=15)
+        assert unit.missed_since == start_at + timedelta(minutes=30)
+        assert datetime.fromisoformat(link["last"]) == unit.last_data_at
+        readings = plant_readings(firm.tenant.pk, unit.grant.plant_id, at)
+        assert readings
+        assert readings.missing == {unit.pk}
+        assert readings.observed == 1
+        assert readings.power_kw is None
+
+
+def verified_user(user: User, language: str) -> None:
+    from allauth.account.models import EmailAddress
+
+    from pyracast.accounts.models import UserLanguagePreference
+
+    user.email = f"{user.username}@example.org"
+    user.save()
+    EmailAddress.objects.create(user=user, email=user.email, verified=True, primary=True)
+    UserLanguagePreference.objects.create(user=user, language=language)
+
+
+@pytest.mark.parametrize("language", ["tr", "en"])
+@pytest.mark.parametrize("cause", ["lost", "denied"])
+def test_connection_warning(
+    firm: System,
+    linked: tuple[Client, Simulator, int],
+    monkeypatch: pytest.MonkeyPatch,
+    mailoutbox: list[Any],
+    cause: str,
+    language: str,
+) -> None:
+    from pyracast.accounts.models import OutboundMail
+    from pyracast.notifications.mail_queue import scoped_mail
+    from pyracast.notifications.outbox import send_outbound_mail
+
+    client, sim, pk = linked
+    verified_user(firm.member, language)
+    viewer = User.objects.create(username="reader")
+    verified_user(viewer, "en")
+    Membership.objects.create(tenant=firm.tenant, user=viewer, role=WorkspaceRole.VIEWER)
+    at = NOW + timedelta(hours=1)
+    monkeypatch.setattr(timezone, "now", lambda: at)
+    sim.refuse = {"login": 20400} if cause == "lost" else {"getDevList": 20056}
+    collect(pk, transport=httpx.MockTransport(sim))
+    assert details(client, firm, pk)["plants"][0]["link"]["state"] == cause
+
+    barrier = Barrier(2)
+
+    def sweep() -> None:
+        try:
+            barrier.wait(10)
+            dispatch(MagicMock(), at)
+        finally:
+            connections.close_all()
+
+    with ThreadPoolExecutor(max_workers=2) as workers:
+        jobs = [workers.submit(sweep) for _ in range(2)]
+        for job in jobs:
+            job.result(20)
+    dispatch(MagicMock(), at)
+    mails = list(scoped_mail().order_by("recipient"))
+    assert [m.recipient for m in mails] == [firm.member.email]
+    for mail in mails:
+        assert mail.workspace_key == firm.tenant.pk
+        assert mail.available_at == at
+        assert send_outbound_mail(mail.pk, at)
+        assert not send_outbound_mail(mail.pk, at)
+    if language == "tr":
+        assert mailoutbox[0].subject == (
+            "FusionSolar bağlantısı koptu: 1 santral"  # noqa: RUF001 -- Turkish copy.
+            if cause == "lost"
+            else "FusionSolar izni kaldırılmış: 1 santral"  # noqa: RUF001 -- Turkish copy.
+        )
+    else:
+        assert mailoutbox[0].subject == (
+            "FusionSolar connection lost: 1 plant"
+            if cause == "lost"
+            else "FusionSolar permission removed: 1 plant"
+        )
+    for message in mailoutbox:
+        for body in (message.body, message.alternatives[0].content):
+            assert "NE=1" in body
+            assert f"/app/w/{firm.tenant.pk}/settings/?account={pk}" in body
+    at += timedelta(minutes=5)
+    assert send(client, firm, "retry", details(client, firm, pk)).status_code == 200
+    collect(pk, transport=httpx.MockTransport(sim))
+    dispatch(MagicMock(), at)
+    assert OutboundMail.objects.count() == 1
+
+
+@pytest.mark.parametrize(
+    "change", ["restored", "left", "disabled", "removed", "night", "late", "returned"]
+)
+def test_pending_warning_rechecks(
+    firm: System,
+    linked: tuple[Client, Simulator, int],
+    monkeypatch: pytest.MonkeyPatch,
+    mailoutbox: list[Any],
+    change: str,
+    settings: Any,
+) -> None:
+    from pyracast.accounts.models import OutboundMail
+    from pyracast.notifications.outbox import send_outbound_mail
+
+    client, sim, pk = linked
+    verified_user(firm.member, "tr")
+    at = NOW + timedelta(hours=1 if change == "late" else 2)
+    monkeypatch.setattr(timezone, "now", lambda: at)
+    sim.refuse = {"login": 20400}
+    collect(pk, transport=httpx.MockTransport(sim))
+    dispatch(MagicMock(), at)
+    mail = OutboundMail.objects.get()
+    morning = NOW + timedelta(hours=16, minutes=30)
+    if change == "late":
+        assert mail.available_at == at
+        at += timedelta(hours=1)
+    assert not send_outbound_mail(mail.pk, at)
+    mail.refresh_from_db()
+    assert mail.available_at == morning
+    at = morning
+    if change == "restored":
+        sim.refuse = {}
+        assert send(client, firm, "retry", details(client, firm, pk)).status_code == 200
+        collect(pk, transport=httpx.MockTransport(sim))
+    elif change == "returned":
+        from tests.support.mail_returns import paused
+
+        paused(firm, firm.member.email)
+    elif change == "left":
+        Membership.objects.filter(user=firm.member).delete()
+    elif change == "disabled":
+        settings.PYRACAST_PLANT_LINKS = False
+    elif change == "removed":
+        assert send(client, firm, "remove", details(client, firm, pk)).status_code == 200
+    expected = change in {"night", "late"}
+    assert send_outbound_mail(mail.pk, at) is expected
+    assert len(mailoutbox) == int(expected)
+
+
+def test_inverter_day(
+    firm: System,
+    linked: tuple[Client, Simulator, int],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from pyracast.incidents.models import IncidentKind, OutageEffect
+    from pyracast.incidents.operations import create_incident
+    from pyracast.links.inverters import plant_readings
+    from tests.support.budgets import query_budget
+
+    _, sim, pk = linked
+    plant = Plant.objects.get()
+    tenant = firm.tenant.pk
+    dawn = NOW + timedelta(hours=16)
+    at = dawn
+    monkeypatch.setattr(timezone, "now", lambda: at)
+    with override_settings(PYRACAST_PLANT_LINKS=False), query_budget(0):
+        assert plant_readings(tenant, plant.pk, at) is None
+    assert plant_readings(tenant + 1, plant.pk, at) is None
+    assert (empty := plant_readings(tenant, plant.pk, at))
+    assert empty.power_kw is None
+
+    def reply(request: httpx.Request) -> httpx.Response:
+        response = sim(request)
+        if not request.url.path.endswith("getDevRealKpi"):
+            return response
+        body = response.json()
+        for item in body["data"] or []:
+            if item["sn"] == "S11":
+                item["dataItemMap"].update(
+                    active_power=20 if slot == 20 else 0, run_state=int(slot != 19)
+                )
+            if item["sn"] == "S12" and slot in {3, 15, 21}:
+                item["dataItemMap"].update(active_power=9)
+        return httpx.Response(200, json=body)
+
+    flagged = []
+    for slot in range(41):
+        at = dawn + timedelta(minutes=slot * 15)
+        if slot == 24:
+            create_incident(
+                Member(firm.member),
+                tenant,
+                firm.region.pk,
+                plant.pk,
+                kind=IncidentKind.PRICE,
+                title="Price",
+                notes="",
+                starts_at=at,
+                ends_at=at + timedelta(hours=1),
+                effect=OutageEffect.PLANT_STOPPED,
+                stations_out=[],
+                available_dc_mw=None,
+            )
+        collect(pk, transport=httpx.MockTransport(reply))
+        with query_budget(3 if slot in {3, 15, 21} else 2):
+            readings = plant_readings(tenant, plant.pk, at)
+        assert readings
+        if readings.idle:
+            assert readings.idle == {readings.devices[0].pk}
+            assert readings.idle_kw == 100
+            flagged.append(slot)
+        if slot == 16:
+            assert readings.power_kw == 50
+            assert readings.observed == 2
+        if slot == 19:
+            assert readings.power_kw is None
+            assert readings.observed == 1
+    assert flagged == [i for i in range(4, 36) if i not in {19, 20, 21, 24, 25, 26, 27}]
+    assert (night := plant_readings(tenant, plant.pk, at + timedelta(hours=2)))
+    assert not night.idle
+    assert night.power_kw is None
+
+
+def test_large_field_batches(
+    firm: System, linked: tuple[Client, Simulator, int], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from pyracast.links.inverters import plant_readings
+    from tests.support.budgets import query_budget
+
+    _, sim, pk = linked
+    plant = Plant.objects.get()
+    sim.fleet = [
+        dict(sim.inventory[0], id=i, esnCode=f"unit-{i}", invType=None if i == 1 else "INV-100KTL")
+        for i in range(1, 401)
+    ]
+    sim.refuse = {"getDevHistoryKpi": 401}
+    at = NOW + timedelta(hours=20)
+    monkeypatch.setattr(timezone, "now", lambda: at)
+    batches: list[int] = []
+    limit = sim._limit
+
+    def allowance(user: str, op: str, now: datetime) -> int:
+        return 0 if op == "getDevRealKpi" else limit(user, op, now)
+
+    monkeypatch.setattr(sim, "_limit", allowance)
+
+    def reply(request: httpx.Request) -> httpx.Response:
+        response = sim(request)
+        if not request.url.path.endswith("getDevRealKpi"):
+            return response
+        body = response.json()
+        if len(batches) == 11:
+            partial = plant_readings(firm.tenant.pk, plant.pk, at)
+            assert partial
+            assert not partial.idle
+            assert partial.power_kw is None
+        batches.append(len(body["data"]))
+        for item in body["data"]:
+            i = item["devId"]
+            if i == 1 or (minute == 15 and i > 200):
+                item["dataItemMap"].update(active_power=0)
+        return httpx.Response(200, json=body)
+
+    for minute in (0, 15, 30):
+        at = NOW + timedelta(hours=20, minutes=minute)
+        collect(pk, transport=httpx.MockTransport(reply))
+        with query_budget(3 if minute == 15 else 2):
+            readings = plant_readings(firm.tenant.pk, plant.pk, at)
+        assert readings
+        assert len(readings.devices) == 400
+        if minute == 30:
+            assert readings.idle == {readings.devices[0].pk}
+            assert readings.idle_kw is None
+            assert readings.observed == 400
+            assert readings.power_kw == 399 * 65
+        else:
+            assert not readings.idle
+    assert batches == [100] * 12
+
+
+def test_warning_needs_a_day_of_new_data_to_rearm(
+    firm: System,
+    linked: tuple[Client, Simulator, int],
+    monkeypatch: pytest.MonkeyPatch,
+    mailoutbox: list[Any],
+) -> None:
+    from pyracast.accounts.models import OutboundMail
+    from pyracast.mail.errors import NotSentError
+    from pyracast.notifications.outbox import send_outbound_mail
+    from tests.support.notification_transmission import replying
+
+    client, sim, pk = linked
+    verified_user(firm.member, "en")
+    start_at = NOW + timedelta(hours=20)
+    at = start_at
+    monkeypatch.setattr(timezone, "now", lambda: at)
+
+    def poll(minutes: int, *, refused: bool = False, retry: bool = False) -> None:
+        nonlocal at
+        at = start_at + timedelta(minutes=minutes)
+        if retry:
+            assert send(client, firm, "retry", details(client, firm, pk)).status_code == 200
+        sim.refuse = {"login": 20400} if refused else {}
+        collect(pk, transport=httpx.MockTransport(sim))
+        dispatch(MagicMock(), at)
+
+    poll(0, refused=True)
+    first = OutboundMail.objects.get()
+
+    def unsent(message: object) -> None:
+        raise NotSentError()
+
+    with replying(unsent):
+        assert not send_outbound_mail(first.pk, at)
+    first.refresh_from_db()
+    assert send_outbound_mail(first.pk, first.available_at)
+    poll(5, retry=True)
+    poll(15)
+    poll(45, refused=True)
+    assert SourceAccount.objects.get().lost_at == at
+    assert OutboundMail.objects.count() == 1
+    poll(60, retry=True)
+    for minute in (*range(75, 346, 45), *range(1260, 1501, 30), 1515):
+        poll(minute)
+    assert SourceGrant.objects.get().data_since == start_at + timedelta(minutes=75)
+    poll(1560, refused=True)
+    second = OutboundMail.objects.exclude(pk=first.pk).get()
+    assert send_outbound_mail(second.pk, at)
+    assert len(mailoutbox) == 2
+
+
+@override_settings(PYRACAST_PLANT_LINKS=True)
+def test_warning_groups_only_the_workspaces_own_plants(
+    firm: System, monkeypatch: pytest.MonkeyPatch, mailoutbox: list[Any]
+) -> None:
+    from pyracast.accounts.models import OutboundMail
+    from pyracast.notifications.outbox import send_outbound_mail
+    from tests.support.mail_returns import another_plant
+
+    foreign = make_system(approved=True, label="other")
+    verified_user(firm.member, "en")
+    verified_user(foreign.member, "tr")
+    first = Plant.objects.get()
+    second = plants(another_plant(firm))
+    third = plants(foreign)
+    second.name = "Second"
+    second.save(update_fields=["name"])
+    third.name = "Third"
+    third.save(update_fields=["name"])
+    account = connect(
+        "fusionsolar",
+        "eu5.fusionsolar.huawei.com",
+        "shared",
+        "simulation",
+        [
+            ("NE=1", first.pk, firm.member.pk),
+            ("NE=2", second.pk, firm.member.pk),
+            ("NE=3", third.pk, foreign.member.pk),
+            ("NE=4", first.pk, firm.member.pk),
+        ],
+    )
+    sim = Simulator(sites=4)
+    collect(account.pk, transport=httpx.MockTransport(sim))
+    at = NOW + timedelta(hours=1)
+    monkeypatch.setattr(timezone, "now", lambda: at)
+    sim.refuse = {"login": 20400}
+    collect(account.pk, transport=httpx.MockTransport(sim))
+    dispatch(MagicMock(), at)
+    for mail in OutboundMail.objects.all():
+        assert send_outbound_mail(mail.pk, at)
+    assert len(mailoutbox) == 2
+    messages = {m.to[0]: m for m in mailoutbox}
+    own = messages[firm.member.email]
+    assert own.subject == "FusionSolar connection lost: 2 plants"
+    assert own.body.count("NE=1") == 1
+    assert "Second" in own.body
+    assert "Third" not in own.body
+    assert "Third" in messages[foreign.member.email].body
+    assert "Second" not in messages[foreign.member.email].body
+
+
+@override_settings(PYRACAST_PLANT_LINKS=True)
+def test_permissions_lost_in_successive_batches_share_one_warning(
+    firm: System, monkeypatch: pytest.MonkeyPatch, mailoutbox: list[Any]
+) -> None:
+    from pyracast.accounts.models import OutboundMail
+    from pyracast.notifications.outbox import send_outbound_mail
+    from tests.support.mail_returns import another_plant
+
+    verified_user(firm.member, "en")
+    foreign = make_system(approved=True, label="other")
+    verified_user(foreign.member, "tr")
+    first = Plant.objects.get()
+    second = plants(another_plant(firm))
+    third = plants(foreign)
+    account = connect(
+        "fusionsolar",
+        "eu5.fusionsolar.huawei.com",
+        "shared",
+        "simulation",
+        [
+            ("NE=1", first.pk, firm.member.pk),
+            ("NE=2", second.pk, firm.member.pk),
+            ("NE=3", third.pk, foreign.member.pk),
+        ],
+    )
+    sim = Simulator()
+    original = sim._data
+
+    def denied(op: str, body: dict[str, Any], now: datetime) -> httpx.Response:
+        if op == "getDevList" and body["stationCodes"] != "NE=3":
+            return httpx.Response(200, json={"failCode": 20056})
+        return original(op, body, now)
+
+    monkeypatch.setattr(sim, "_data", denied)
+    at = NOW
+    monkeypatch.setattr(timezone, "now", lambda: at)
+    for minute in range(6):
+        at = NOW + timedelta(minutes=minute)
+        collect(account.pk, transport=httpx.MockTransport(sim))
+        dispatch(MagicMock(), at)
+    mail = OutboundMail.objects.get()
+    assert send_outbound_mail(mail.pk, at)
+    assert mailoutbox[0].to == [firm.member.email]
+    assert mailoutbox[0].subject == "FusionSolar permission removed: 2 plants"

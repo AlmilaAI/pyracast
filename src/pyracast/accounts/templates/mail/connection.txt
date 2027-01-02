@@ -4,6 +4,6 @@
 
 {{ text }}
 
-{% translate "Valid until" %}: {{ expires }}
+{% if plants %}{{ plants|join:", " }}{% else %}{% translate "Valid until" %}: {{ expires }}{% endif %}
 
 {{ action_label }}: {{ action_url }}{% endautoescape %}

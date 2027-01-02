@@ -42,9 +42,10 @@ type ScopedMail = WithAnnotations[OutboundMail, MailScope]
 
 
 WORKSPACE_KINDS = (*EVENT_MAIL, Kind.WORKSPACE_INVITATION)
-# Only installer requests have a subject among account connection mails.
-INSTALLER_MAIL = Q(kind=Kind.ACCOUNT_CONNECTED, context__has_key="subject_id")
-WORKSPACE_MAIL = Q(kind__in=WORKSPACE_KINDS) | INSTALLER_MAIL
+# A subject distinguishes plant links from changes to a personal sign-in provider.
+LINK_KINDS = (Kind.ACCOUNT_CONNECTED, Kind.ACCOUNT_DISCONNECTED)
+LINK_MAIL = Q(kind__in=LINK_KINDS, context__has_key="subject_id")
+WORKSPACE_MAIL = Q(kind__in=WORKSPACE_KINDS) | LINK_MAIL
 WAITING_OUTBOUND = (OutboundMailStatus.PENDING, OutboundMailStatus.RETRY)
 
 
@@ -93,7 +94,7 @@ def scoped_mail() -> QuerySet[ScopedMail]:
                 output_field=BigIntegerField(),
             ),
             workspace_key=Case(
-                When(INSTALLER_MAIL, then=Cast(KT("context__provider"), BigIntegerField())),
+                When(LINK_MAIL, then=Cast(KT("context__provider"), BigIntegerField())),
                 When(kind=Kind.WORKSPACE_INVITATION, then=F("invitation__tenant_id")),
                 When(kind__in=PLANT_NOTICE_MAIL, then=F("tenant_id")),
                 When(

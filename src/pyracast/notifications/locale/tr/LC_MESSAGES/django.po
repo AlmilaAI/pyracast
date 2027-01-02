@@ -54,6 +54,9 @@ msgid_plural "%(count)d inverter stations count as in service again."
 msgstr[0] "%(count)d inverter istasyonu yeniden devrede sayılıyor."
 msgstr[1] "%(count)d inverter istasyonu yeniden devrede sayılıyor."
 
+msgid "%(count)s plants"
+msgstr "%(count)s santral"
+
 #, python-format
 msgid "%(count)s plants are approved"
 msgstr "%(count)s santral onaylandı"
@@ -164,6 +167,9 @@ msgstr ""
 msgid "%(working)d/%(count)d stations, %(panels)s"
 msgstr "%(working)d/%(count)d istasyon, %(panels)s"
 
+msgid "1 plant"
+msgstr "1 santral"
+
 msgid "15-minute values"
 msgstr "15 dakikalık değerler"
 
@@ -197,6 +203,13 @@ msgstr ""
 msgid "An outage of unknown effect is not included."
 msgstr "Etkisi bilinmeyen kesinti dahil değildir."
 
+msgid ""
+"Ask your installer to restore read access to these plants, then check the "
+"connection."
+msgstr ""
+"Kurulumcunuzdan aşağıdaki santraller için okuma iznini geri vermesini "
+"isteyin. Ardından bağlantıyı kontrol edin."
+
 msgid "Before 12:30 bids"
 msgstr "12:30 teklif öncesi"
 
@@ -229,8 +242,14 @@ msgstr "Son güvenli gönderim saatinden sonra değişti"
 msgid "Check EIC code"
 msgstr "EIC kodunu kontrol et"
 
+msgid "Check connection"
+msgstr "Bağlantıyı kontrol et"
+
 msgid "Check the plant's details"
 msgstr "Santral bilgilerini kontrol et"
+
+msgid "Check the read-only account with your installer, then reconnect."
+msgstr "Kurulumcunuzla birlikte okuma hesabını kontrol edip yeniden bağlanın."
 
 msgid "Check the technical details; the forecast is waiting for them."
 msgstr "Teknik bilgileri kontrol edin; tahmin bunları bekliyor."
@@ -365,8 +384,14 @@ msgstr "%(start)s itibarıyla"
 msgid "Full outage"
 msgstr "Tam kesinti"
 
+msgid "FusionSolar connection lost: %(plants)s"
+msgstr "FusionSolar bağlantısı koptu: %(plants)s"
+
 msgid "FusionSolar connection request"
 msgstr "FusionSolar bağlantı talebi"
+
+msgid "FusionSolar permission removed: %(plants)s"
+msgstr "FusionSolar izni kaldırılmış: %(plants)s"
 
 msgid "FusionSolar plants are ready to match"
 msgstr "FusionSolar santralleri bulundu"

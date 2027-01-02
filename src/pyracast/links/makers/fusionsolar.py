@@ -163,6 +163,7 @@ def sample(row: Row, kind: str, *, live: bool) -> Sample | None:
     at = stamp(row.get("collectTime"))
     if at is None and (not live or row.get("collectTime") is not None):
         return None
+    times = keep(data, "open_time", "close_time") if live and POINTS.get(kind) == "inverter" else {}
     return Sample(
         row.get("stationCode"),
         identifier(row.get("devId")),
@@ -170,7 +171,9 @@ def sample(row: Row, kind: str, *, live: bool) -> Sample | None:
         at,
         {key: number(data[name]) for key, name in keys.items() if name in data},
         keep(row, "stationCode", "devId", "sn", "collectTime")
-        | {"dataItemMap": keep(data, *keys.values())},
+        | {"dataItemMap": keep(data, *keys.values()) | times},
+        stamp(times.get("open_time")),
+        stamp(times.get("close_time")),
     )
 
 

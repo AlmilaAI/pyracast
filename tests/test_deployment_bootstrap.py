@@ -166,6 +166,10 @@ def test_links_collects_under_its_role_on_the_migrated_schema(
             "ALTER TABLE links_device RENAME COLUMN old_repair TO repair",
         ),
         (
+            "ALTER TABLE links_device RENAME COLUMN close_time TO old_close_time",
+            "ALTER TABLE links_device RENAME COLUMN old_close_time TO close_time",
+        ),
+        (
             "ALTER TABLE links_sourcereply RENAME TO old_reply",
             "ALTER TABLE old_reply RENAME TO links_sourcereply",
         ),
@@ -258,7 +262,7 @@ def test_links_privileges_cover_only_collection_even_after_restore() -> None:
                     "links_device",
                     "UPDATE",
                     "retired_at serial last_seen model rated_kw repair polled_at sample_at "
-                    "fresh latest",
+                    "fresh latest last_data_at missed_since open_time close_time",
                 ),
                 (
                     "links_sourceaccount",
@@ -271,13 +275,14 @@ def test_links_privileges_cover_only_collection_even_after_restore() -> None:
                     "links_sourcegrant",
                     "SELECT",
                     "id account_id external_id plant_id revoked_at missing refusal progress "
-                    "denied_at last_data_at last_poll_at missed_since",
+                    "denied_at repaired_at last_data_at last_poll_at missed_since data_since "
+                    "login_notice_at permission_notice_at",
                 ),
                 (
                     "links_sourcegrant",
                     "UPDATE",
                     "refusal progress denied_at repaired_at last_data_at last_poll_at "
-                    "missed_since missing",
+                    "missed_since missing data_since login_notice_at permission_notice_at",
                 ),
             ]
             for column in columns.split()

@@ -4,6 +4,7 @@ from collections.abc import Callable, Collection
 from datetime import datetime, timedelta
 from typing import cast
 
+from django.conf import settings
 from django.core.mail import EmailMultiAlternatives
 from django.db import connection, transaction
 from django.db.models import (
@@ -52,6 +53,7 @@ from pyracast.background.lease import carries, expired, release, take
 from pyracast.background.retry_policy import MAIL
 from pyracast.encryption import secret_cipher
 from pyracast.links.installers import compose_installer_mail
+from pyracast.links.notices import compose_notice, next_window
 from pyracast.mail.errors import (
     DeliveryUncertainError,
     MailFailure,
@@ -63,6 +65,7 @@ from pyracast.mail.send import send
 from pyracast.notifications.event_messages import compose_approvals_mail, compose_event_mail
 from pyracast.notifications.first_email import record_step_mail
 from pyracast.notifications.mail_queue import (
+    LINK_KINDS,
     WAITING_OUTBOUND,
     WORKSPACE_KINDS,
     WORKSPACE_MAIL,
@@ -75,7 +78,7 @@ from pyracast.notifications.mail_queue import (
     scoped_mail,
 )
 from pyracast.notifications.transmitting import sender_at_work
-from pyracast.notifications.unreachable import record_told
+from pyracast.notifications.unreachable import GONE, open_entries, record_told
 from pyracast.outreach.waiting_mail import compose_waiting_tasks, last_told
 from pyracast.plants.approval import locked_plant_id
 from pyracast.regions.models import Region
@@ -319,7 +322,7 @@ def _claim(
         tier = mail_tier(
             mail.kind,
             internal=bool(tenant and tenant.is_internal),
-            installer=_installer_request(mail),
+            installer=_plant_link(mail),
         )
         if (respect_forecasts or tier == MailTier.INTERNAL_NOTICE) and preceding_work_due(
             tier, now
@@ -367,13 +370,22 @@ def _signup_code_budget_exhausted(clock: Callable[[], datetime]) -> str | None:
     return None
 
 
-def _installer_request(mail: OutboundMail) -> bool:
-    return mail.kind == OutboundMailKind.ACCOUNT_CONNECTED and "subject_id" in mail.context
+def _plant_link(mail: OutboundMail) -> bool:
+    return mail.kind in LINK_KINDS and "subject_id" in mail.context
 
 
 @sensitive_variables()
 def _compose(mail: OutboundMail, now: datetime) -> EmailMultiAlternatives | OutboundMailError:
-    if _installer_request(mail):
+    if _plant_link(mail):
+        if mail.kind == OutboundMailKind.ACCOUNT_DISCONNECTED:
+            if (
+                not settings.PYRACAST_PLANT_LINKS
+                or open_entries(int(mail.context["provider"]))
+                .filter(GONE, key__iexact=mail.recipient)
+                .exists()
+            ):
+                return OutboundMailError.RECIPIENT_UNAVAILABLE
+            return compose_notice(mail)
         return compose_installer_mail(mail, now)
     if mail.invitation_id is not None:
         return compose_invitation(mail.invitation_id, mail.language, now)
@@ -391,6 +403,16 @@ def _ended(mail: OutboundMail, now: datetime) -> bool:
         return True
     if mail.expires_at <= now:
         _finish(mail, OutboundMailStatus.SKIPPED, OutboundMailError.EXPIRED, now)
+        return True
+    if (
+        _plant_link(mail)
+        and mail.kind == OutboundMailKind.ACCOUNT_DISCONNECTED
+        and next_window(now) > now
+    ):
+        mail.available_at = next_window(now)
+        mail.status = OutboundMailStatus.PENDING
+        release(mail)
+        mail.save()
         return True
     return False
 
@@ -462,7 +484,7 @@ def _lock_for_transmission(mail_id: int, now: datetime) -> tuple[OutboundMail | 
             plant_id=plant_id,
             audit_event__region_id=region_id,
         )
-    elif kind in WORKSPACE_KINDS or kind == OutboundMailKind.ACCOUNT_CONNECTED:
+    elif kind in WORKSPACE_KINDS or kind in LINK_KINDS:
         _lock_workspace(mail_id)
     return rows.filter(kind=kind).select_for_update(of=("self",)).first(), beside
 

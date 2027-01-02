@@ -366,6 +366,7 @@ def _login(before: SourceAccount, token: UUID, task: Task, adapter: Reader) -> b
         if account.lost_at:
             _grants(account.pk).update(
                 repaired_at=account.accepted_at,
+                data_since=None,
                 last_data_at=None,
                 last_poll_at=None,
                 missed_since=None,
@@ -415,6 +416,10 @@ def _turn(pk: int, token: UUID, client: httpx.Client, deadline: datetime) -> boo
             "external_id",
             "progress",
             "denied_at",
+            "repaired_at",
+            "data_since",
+            "login_notice_at",
+            "permission_notice_at",
             "last_data_at",
             "last_poll_at",
             "missed_since",
