@@ -107,8 +107,12 @@ export function Opening({
                             {copy.day} <time dateTime={time}>{time}</time>
                         </p>
                         <p className={styles.reading}>
-                            <b>{energy}</b> MWh{" "}
-                            <span>{`${clockHour(hour)}–${clockHour(hour + 1)}`}</span>
+                            <span className={styles.energy}>
+                                <b>{energy}</b> MWh
+                            </span>{" "}
+                            <span className={styles.hour}>
+                                {`${clockHour(hour)}–${clockHour(hour + 1)}`}
+                            </span>
                         </p>
                         <div className={styles.track} {...track}>
                             <HourBars kwh={kwh} hour={hour} />

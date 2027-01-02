@@ -439,24 +439,28 @@
     font-weight: 550;
     line-height: 1;
 }
+/* Figures of any width stand in boxes of one width, so that nothing beside them moves. */
 .time time {
     display: inline-block;
-    min-width: 2.9em;
+    width: 3em;
     font-weight: 680;
     text-align: right;
 }
 .reading {
-    min-width: 6.4em;
     font-size: 0.9375rem;
     white-space: nowrap;
+}
+.energy {
+    display: block;
+    width: 6.7em;
 }
 .reading b {
     color: var(--accent);
     font-size: 1.125rem;
 }
-.reading span {
+.hour {
     display: block;
-    min-width: 6em;
+    width: 6.4em;
     margin-top: var(--space-0-75);
     color: var(--muted);
     font-size: 0.8125rem;
@@ -1397,17 +1401,18 @@
         flex: 1;
         align-items: baseline;
         justify-content: center;
-        gap: var(--space-1);
+        gap: var(--space-1-5);
         min-width: min-content;
         font-size: 0.875rem;
     }
     .reading b {
         font-size: 1rem;
     }
-    .reading span {
-        display: inline;
-        min-width: 0;
-        margin: 0 0 0 var(--space-0-5);
+    .energy {
+        text-align: right;
+    }
+    .hour {
+        margin: 0;
         font-size: 0.75rem;
     }
     /* Under the track the target grows downwards: above, a tap chooses an hour of the night. */
@@ -1623,14 +1628,27 @@
         row-gap: var(--space-3);
     }
 }
-@media (max-width: 380px) {
+@media (max-width: 420px) {
     .reading:lang(en) {
-        display: block;
+        flex-direction: column;
+        align-items: center;
+        gap: var(--space-0-25);
+    }
+    .reading:lang(en) > span {
         text-align: center;
     }
-    .reading:lang(en) span {
-        display: block;
-        margin: var(--space-0-25) 0 0;
+}
+@media (max-width: 380px) {
+    .stage {
+        width: 88%;
+    }
+    .reading {
+        flex-direction: column;
+        align-items: center;
+        gap: var(--space-0-25);
+    }
+    .reading > span {
+        text-align: center;
     }
     .bar {
         min-height: 3rem;
@@ -1713,14 +1731,6 @@
 @media (max-width: 340px) {
     .bar {
         column-gap: var(--space-1);
-    }
-    .reading {
-        display: block;
-        text-align: center;
-    }
-    .reading span {
-        display: block;
-        margin: var(--space-0-25) 0 0;
     }
     .proof h2,
     .proof h2 b {
