@@ -6,7 +6,6 @@ import { formatClockMinutes } from "@/lib/format/time";
 import { useExample } from "./example";
 import {
     clockHour,
-    momentAt,
     mwhFormat,
     openingMinute,
     outageSpan,
@@ -71,11 +70,15 @@ export function Opening({
     intro: ReactNode;
     children?: ReactNode;
 }) {
-    const { solar, kwh, now, outage } = useExample();
-    const [chosen, setChosen] = useState<number | null>(null);
+    const { solar, kwh, now, readClock, outage } = useExample();
+    /** A minute stays; "now" follows the clock, day and night. */
+    const [chosen, setChosen] = useState<number | "now" | null>(null);
     const [smooth, setSmooth] = useState(true);
     const [drawnSky, setDrawnSky] = useState<Sky | null>(null);
-    const minute = chosen ?? openingMinute(solar, now.minute);
+    const minute =
+        chosen === "now"
+            ? now.minute
+            : (chosen ?? openingMinute(solar, now.minute));
     const hour = Math.floor(minute / 60);
     const time = formatClockMinutes(minute);
     const energy = mwhFormat(language)(kwh[hour]!);
@@ -140,7 +143,11 @@ export function Opening({
                         <button
                             type="button"
                             className={styles.now}
-                            onClick={() => seek(momentAt(new Date()).minute)}
+                            onClick={() => {
+                                readClock();
+                                setChosen("now");
+                                setSmooth(true);
+                            }}
                         >
                             {copy.now}
                         </button>

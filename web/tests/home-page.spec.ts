@@ -591,6 +591,39 @@ test("the example moves on at midnight in Türkiye and when a kept page returns"
     await expect(clockOf(page, "tr")).toHaveValue("740");
 });
 
+test("this hour follows the clock until the visitor chooses another", async ({
+    page,
+}) => {
+    const clock = clockOf(page, "tr");
+    const restore = (now: string) =>
+        page.clock.setSystemTime(now).then(() =>
+            page.evaluate(() =>
+                window.dispatchEvent(
+                    new PageTransitionEvent("pageshow", {
+                        persisted: true,
+                    }),
+                ),
+            ),
+        );
+    await page.clock.setSystemTime("2026-11-10T20:20:00Z");
+    await page.goto("/tr/");
+    await expect(page.locator("figure canvas")).toBeVisible();
+    await page.clock.setSystemTime("2026-11-10T20:59:00Z");
+    await button(page, words.tr.now).click();
+    await expect(clock).toHaveValue("1439");
+    // The next morning the browser shows the kept page again.
+    await restore("2026-11-11T07:53:00Z");
+    await expect(clock).toHaveValue("653");
+    await page.clock.runFor(7 * 60_000 + 1000);
+    await expect(clock).toHaveValue("660");
+
+    await clock.focus();
+    await page.keyboard.press("ArrowRight");
+    await expect(clock).toHaveValue("675");
+    await restore("2026-11-11T12:30:00Z");
+    await expect(clock).toHaveValue("675");
+});
+
 test("the table names the hour of the highest output only when it stands alone", async ({
     page,
 }) => {

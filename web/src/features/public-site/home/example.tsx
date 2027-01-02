@@ -18,6 +18,8 @@ import {
 
 type Example = ExampleDay & {
     now: Moment;
+    /** Takes up the present minute; by itself `now` moves only from hour to hour. */
+    readClock: () => void;
     /** True while the visitor tries an outage; `kwh` then holds its zeros. */
     outage: boolean;
     setOutage: (outage: boolean) => void;
@@ -31,17 +33,14 @@ export function useExample() {
     return example;
 }
 
-const dayMs = 86_400_000;
-const istanbulOffsetMs = 3 * 3_600_000;
-const untilMidnight = (now: number) =>
-    dayMs - ((now + istanbulOffsetMs) % dayMs);
+const hourMs = 3_600_000;
 
 const sameHour = (a: Moment, b: Moment) =>
     a.day === b.day && Math.floor(a.minute / 60) === Math.floor(b.minute / 60);
 
 /**
  * Renders the server's moment first. A page left open or restored from the browser's cache
- * takes up the present one; within the same hour it stays as it is, so nothing moves on load.
+ * takes up the present hour; within the same hour it stays as it is, so nothing moves on load.
  */
 export function ExampleProvider({
     initial,
@@ -59,7 +58,7 @@ export function ExampleProvider({
             const date = new Date();
             const next = momentAt(date);
             setNow((shown) => (sameHour(shown, next) ? shown : next));
-            timer = setTimeout(refresh, untilMidnight(date.getTime()));
+            timer = setTimeout(refresh, hourMs - (date.getTime() % hourMs));
         }
         window.addEventListener("pageshow", refresh);
         document.addEventListener("visibilitychange", refresh);
@@ -75,6 +74,7 @@ export function ExampleProvider({
             ...day,
             kwh: outage ? withOutage(day.kwh) : day.kwh,
             now,
+            readClock: () => setNow(momentAt(new Date())),
             outage,
             setOutage,
         }),
