@@ -193,8 +193,8 @@ for (const entry of pages) {
                 ).toHaveCount(1);
                 await expect(page.getByRole("combobox")).toHaveCount(0);
                 await expect(
-                    page.locator('main form[action="/app/"]'),
-                ).toBeVisible();
+                    page.locator('main form[action="/app/"]:visible'),
+                ).toHaveCount(1);
                 const schema = await page
                     .locator('script[type="application/ld+json"]')
                     .textContent();

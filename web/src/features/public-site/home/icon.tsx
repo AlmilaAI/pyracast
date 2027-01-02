@@ -3,6 +3,7 @@ const drawings = {
     search: "M17 10a7 7 0 1 1-14 0 7 7 0 1 1 14 0Zm-2 5 6 6",
     download: "M12 3v12m-6-6 6 6 6-6M4 15v5h16v-5",
     copy: "M8 8h13v13H8zM16 4V2H2v14h2",
+    close: "M5 5l14 14M19 5 5 19",
     mail: "M2 5h20v14H2zM2 6l10 7 10-7",
 };
 

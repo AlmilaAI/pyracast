@@ -373,6 +373,7 @@
     color: inherit;
     font-size: 1.0625rem;
     letter-spacing: inherit;
+    text-overflow: ellipsis;
 }
 .entry input:focus-visible {
     outline: none;
@@ -380,6 +381,22 @@
 .entry input::placeholder {
     color: var(--blue-643);
     opacity: 1;
+}
+.clear {
+    display: flex;
+    flex: none;
+    align-items: center;
+    justify-content: center;
+    width: 2.75rem;
+    height: 2.75rem;
+    margin-inline-start: calc(-1 * var(--space-3-5));
+    color: var(--blue-643);
+}
+.clear:hover {
+    color: inherit;
+}
+.entry:has(+ .clear) {
+    padding-inline-end: 0;
 }
 .find .button {
     margin: calc(-1 * var(--space-0-25));

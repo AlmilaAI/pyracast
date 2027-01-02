@@ -1,11 +1,22 @@
 "use client";
 
-import { useEffect, useEffectEvent, useRef, useState } from "react";
+import {
+    useEffect,
+    useEffectEvent,
+    useRef,
+    useState,
+    type ComponentProps,
+} from "react";
 import type { Language } from "@/i18n/language";
 import { checkEic } from "@/lib/eic";
-import type { Plant } from "../match-plant";
+import { clearChosenPlant } from "@/lib/sign-up-path";
 import { usePlantSearch } from "../use-plant-search";
-import { signUpWith, useChosenPlant } from "./chosen-plant";
+import {
+    signUpWith,
+    takeHandedPlant,
+    useChosenPlant,
+    type ChosenPlant,
+} from "./chosen-plant";
 import { Icon } from "./icon";
 import styles from "./home.module.css";
 
@@ -17,14 +28,31 @@ export type FinderCopy = {
     one: string;
     count: string;
     code: string;
+    clear: string;
 };
 
 const longestWaitMs = 5000;
 
-const nameOf = ({ name, province, eic }: Plant) =>
-    [name, province, eic].join(" · ");
+const lineOf = (...parts: string[]) => parts.join(" · ");
+const nameOf = ({ name, province, eic }: ChosenPlant) =>
+    name && province ? lineOf(name, province) : eic;
 
-/** Sign-up, with the plant when the visitor finds it. Without a script the EIC goes in a form. */
+/** Takes what is typed to sign-up without a script; sign-up checks the code. */
+function SignUpForm({
+    language,
+    children,
+    ...form
+}: ComponentProps<"form"> & { language: Language }) {
+    return (
+        <form method="get" action="/app/" {...form}>
+            <input type="hidden" name="signup" value="1" />
+            <input type="hidden" name="language" value={language} />
+            {children}
+        </form>
+    );
+}
+
+/** Sign-up, with the plant when the visitor finds it. */
 export function PlantEntry({
     language,
     copy,
@@ -35,7 +63,7 @@ export function PlantEntry({
     const [chosen, setChosen] = useChosenPlant();
     const [held, setHeld] = useState(false);
     const field = useRef<HTMLInputElement>(null);
-    const start = useRef<HTMLAnchorElement>(null);
+    const start = useRef<HTMLButtonElement>(null);
     const finder = usePlantSearch("plant", false, (plant) => {
         setChosen(plant);
         start.current?.focus({ preventScroll: true });
@@ -47,19 +75,36 @@ export function PlantEntry({
         language,
         chosen ?? (typed.kind === "accepted" ? { eic: typed.code } : null),
     );
-    const takeTyped = useEffectEvent(() => {
+    const begin = useEffectEvent(() => {
         const input = field.current!;
-        if (!input.value) return;
-        finder.search(input.value);
-        if (document.activeElement !== input) finder.close();
+        const handed = takeHandedPlant();
+        // A slow connection lets the visitor write before the script is there: that counts.
+        if (input.value) {
+            finder.search(input.value);
+            if (document.activeElement !== input) finder.close();
+            return;
+        }
+        if (!handed) return;
+        setChosen({ eic: handed });
+        void import("../licensed-plants.json").then(
+            ({ default: plants }) => {
+                const named = plants.find(({ eic }) => eic === handed);
+                setChosen((chosen) =>
+                    named && chosen?.eic === handed ? named : chosen,
+                );
+            },
+            () => undefined,
+        );
     });
-    // A slow connection lets the visitor write before the script is there.
-    useEffect(() => takeTyped(), []);
-    const goOn = useEffectEvent(() => {
-        setHeld(false);
-        if (!loading) return start.current!.click();
+    useEffect(() => begin(), []);
+    function leave() {
         signUp.onClick();
         window.location.assign(signUp.href);
+    }
+    const goOn = useEffectEvent(() => {
+        setHeld(false);
+        if (loading) leave();
+        else start.current!.click();
     });
     useEffect(() => {
         if (!held) return;
@@ -80,12 +125,27 @@ export function PlantEntry({
     }, [held, loading]);
     return (
         <>
-            <div className={`${styles.find} ${styles.scripted}`}>
+            <SignUpForm
+                language={language}
+                className={`${styles.find} ${styles.scripted}`}
+                onSubmit={(event) => {
+                    event.preventDefault();
+                    // A typed name needs a choice first, unless the list has nothing for it.
+                    const open = !chosen && query.trim() !== "";
+                    const waits = open && loading && typed.kind === "refused";
+                    setHeld(waits);
+                    if (waits) return;
+                    if (!open || matches.length === 0) leave();
+                    else if (matches.length === 1) finder.choose(matches[0]!);
+                    else field.current?.focus();
+                }}
+            >
                 <div className={styles.entry}>
                     <Icon name="search" />
                     <input
                         {...finder.input}
                         ref={field}
+                        name="plant"
                         aria-label={copy.label}
                         placeholder={copy.label}
                         spellCheck={false}
@@ -102,26 +162,28 @@ export function PlantEntry({
                         }}
                     />
                 </div>
-                <a
+                {chosen && (
+                    <button
+                        type="button"
+                        className={styles.clear}
+                        aria-label={copy.clear}
+                        onClick={() => {
+                            clearChosenPlant();
+                            setChosen(null);
+                            field.current?.focus();
+                        }}
+                    >
+                        <Icon name="close" />
+                    </button>
+                )}
+                <button
                     ref={start}
+                    type="submit"
                     className={styles.button}
-                    href={signUp.href}
                     aria-busy={held}
-                    onClick={(event) => {
-                        // A typed name needs a choice first, unless the list has nothing for it.
-                        const open = !chosen && query.trim() !== "";
-                        const waits =
-                            open && loading && typed.kind === "refused";
-                        setHeld(waits);
-                        if (!waits && !(open && matches.length > 0))
-                            return signUp.onClick();
-                        event.preventDefault();
-                        if (matches.length === 1) finder.choose(matches[0]!);
-                        else if (!waits) field.current?.focus();
-                    }}
                 >
                     {chosen ? copy.next : copy.start}
-                </a>
+                </button>
                 <p role="status" className={styles.sr}>
                     {listed &&
                         `${matches.length} ${matches.length === 1 ? copy.one : copy.count}`}
@@ -144,19 +206,16 @@ export function PlantEntry({
                                 onMouseDown={(event) => event.preventDefault()}
                                 onClick={() => finder.choose(plant)}
                             >
-                                {nameOf(plant)}
+                                {lineOf(plant.name, plant.province, plant.eic)}
                             </button>
                         ))}
                     </div>
                 </div>
-            </div>
-            <form
+            </SignUpForm>
+            <SignUpForm
+                language={language}
                 className={`${styles.find} ${styles.unscripted}`}
-                method="get"
-                action="/app/"
             >
-                <input type="hidden" name="signup" value="1" />
-                <input type="hidden" name="language" value={language} />
                 <div className={styles.entry}>
                     <input
                         name="plant"
@@ -168,7 +227,7 @@ export function PlantEntry({
                 <button type="submit" className={styles.button}>
                     {copy.start}
                 </button>
-            </form>
+            </SignUpForm>
         </>
     );
 }

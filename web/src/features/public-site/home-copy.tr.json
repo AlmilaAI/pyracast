@@ -32,7 +32,8 @@
             "none": "Eşleşme yok. Santralinizi kayıt sırasında ekleyebilirsiniz.",
             "one": "santral",
             "count": "santral",
-            "code": "EIC kodu"
+            "code": "EIC kodu",
+            "clear": "Temizle"
         },
         "clock": {
             "day": "Yarın",

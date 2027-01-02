@@ -2,7 +2,10 @@ import { readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import type { Locator, Page } from "@playwright/test";
 import plants from "../src/features/public-site/licensed-plants.json";
-import { matchPlants } from "../src/features/public-site/match-plant";
+import {
+    matchPlants,
+    type Plant,
+} from "../src/features/public-site/match-plant";
 import { signUpPath } from "../src/lib/chosen-plant";
 import { accessibilityViolations } from "./support/accessibility";
 import { cutTexts, lowTargets } from "./support/layout";
@@ -22,6 +25,7 @@ const words = {
         plant: "Santral adı veya EIC",
         start: "Ücretsiz deneyin",
         next: "Devam edin",
+        clear: "Temizle",
         signUp: "Hesap açın",
         excel: "Excel indir",
         copy: "24 saati kopyala",
@@ -36,6 +40,7 @@ const words = {
         plant: "Plant name or EIC code",
         start: "Start free trial",
         next: "Continue",
+        clear: "Clear",
         signUp: "Create account",
         excel: "Download Excel",
         copy: "Copy 24 hours",
@@ -113,13 +118,10 @@ for (const language of languages)
     test(`the finder carries a plant chosen by keyboard into sign-up in ${language}`, async ({
         page,
     }) => {
-        const { plant: label, start, next } = words[language];
+        const { plant: label, next } = words[language];
         const plant = plants.find(({ province }) => province !== "Konya")!;
         await open(page, language);
         const input = page.getByRole("combobox", { name: label });
-        await expect(
-            page.getByRole("link", { name: start }).first(),
-        ).toHaveAttribute("href", signUpPath(language, ""));
         await input.fill(plant.province);
         const options = page.getByRole("option");
         await expect(options).toHaveCount(
@@ -135,19 +137,12 @@ for (const language of languages)
         await input.press("ArrowDown");
         await expect(options).toHaveAttribute("aria-selected", "true");
         await input.press("Enter");
-        await expect(input).toHaveValue(
-            `${plant.name} · ${plant.province} · ${plant.eic}`,
-        );
-        const link = page.getByRole("link", { name: next });
-        await expect(link).toBeFocused();
-        await expect(link).toHaveAttribute(
-            "href",
-            signUpPath(language, plant.eic),
-        );
+        await expect(input).toHaveValue(`${plant.name} · ${plant.province}`);
+        await expect(button(page, next)).toBeFocused();
         await page.route("**/app/?signup=1*", (route) =>
             route.fulfill({ body: "" }),
         );
-        await link.press("Enter");
+        await button(page, next).press("Enter");
         await expect(page).toHaveURL(signUpPath(language, plant.eic));
         expect(
             await page.evaluate(() =>
@@ -161,16 +156,14 @@ test("a typed name takes the visitor to its plant first, an unknown one to sign-
 }) => {
     await open(page, "tr");
     const input = page.getByRole("combobox", { name: words.tr.plant });
-    const start = page.getByRole("link", { name: words.tr.start }).first();
+    const start = button(page, words.tr.start);
     await input.fill("konya");
     await expect(page.getByRole("option").first()).toBeVisible();
     await start.click();
     await expect(input).toBeFocused();
     await expect(page.getByRole("option").first()).toBeVisible();
     await page.getByRole("option").first().click();
-    await expect(
-        page.getByRole("link", { name: words.tr.next }),
-    ).toHaveAttribute("href", /plant=40W/);
+    await expect(button(page, words.tr.next)).toBeFocused();
     // Writing again drops the choice.
     await input.fill("böyle bir santral yok");
     await expect(
@@ -191,6 +184,35 @@ test("a typed name takes the visitor to its plant first, an unknown one to sign-
         ),
     ).toBeNull();
 });
+
+for (const language of languages)
+    test(`a chosen plant can be cleared in ${language}`, async ({ page }) => {
+        const { plant: label, start, next, clear } = words[language];
+        const plant = plants[0]!;
+        await page.setViewportSize({ width: 320, height: 640 });
+        await open(page, language);
+        await expect(button(page, clear)).toHaveCount(0);
+        const input = page.getByRole("combobox", { name: label });
+        await input.fill(plant.eic);
+        await page.getByRole("option").click();
+        await expect(button(page, next)).toBeVisible();
+        // As after a way back from sign-up.
+        await page.evaluate(
+            ({ eic, name }) => {
+                sessionStorage.setItem("pyracast.chosenPlant", eic);
+                sessionStorage.setItem("pyracast.chosenPlantName", name);
+            },
+            { eic: plant.eic, name: plant.name },
+        );
+        const { width, height } = await box(button(page, clear));
+        expect(Math.min(width, height)).toBeGreaterThanOrEqual(44);
+        await button(page, clear).click();
+        await expect(input).toHaveValue("");
+        await expect(input).toBeFocused();
+        await expect(button(page, start)).toBeVisible();
+        await expect(button(page, clear)).toHaveCount(0);
+        expect(await page.evaluate(() => sessionStorage.length)).toBe(0);
+    });
 
 for (const language of languages)
     test(`every link to sign-up carries the plant chosen on this visit in ${language}`, async ({
@@ -255,6 +277,29 @@ test("a name typed before the script arrives finds its plant", async ({
     await expect(input).toHaveValue("konya");
 });
 
+for (const language of languages)
+    test(`a code typed before the script arrives reaches sign-up in ${language}`, async ({
+        page,
+    }) => {
+        const { eic } = plants[0]!;
+        await page.route("**/_next/static/chunks/**/*.js*", (route) =>
+            route.abort(),
+        );
+        await page.route("**/app/?signup=1*", (route) =>
+            route.fulfill({ body: "" }),
+        );
+        for (const submit of ["press", "Enter"]) {
+            await page.goto(home[language]);
+            const input = page.getByRole("combobox", {
+                name: words[language].plant,
+            });
+            await input.fill(eic);
+            if (submit === "Enter") await input.press("Enter");
+            else await button(page, words[language].start).click();
+            await expect(page).toHaveURL(signUpPath(language, eic));
+        }
+    });
+
 test("a press before the plant list is there waits for it", async ({
     page,
 }) => {
@@ -270,11 +315,11 @@ test("a press before the plant list is there waits for it", async ({
         await route.continue();
     });
     await page.getByRole("combobox", { name: words.tr.plant }).fill(plant.name);
-    const start = page.getByRole("link", { name: words.tr.start }).first();
+    const start = button(page, words.tr.start);
     await start.click();
     await expect(start).toHaveAttribute("aria-busy", "true");
     list.resolve();
-    const next = page.getByRole("link", { name: words.tr.next });
+    const next = button(page, words.tr.next);
     await expect(next).toBeFocused();
     await next.click();
     await expect(page).toHaveURL(signUpPath("tr", plant.eic));
@@ -283,7 +328,7 @@ test("a press before the plant list is there waits for it", async ({
 test("a plant list that comes late leaves a visitor who went on alone", async ({
     page,
 }) => {
-    const start = page.getByRole("link", { name: words.tr.start }).first();
+    const start = button(page, words.tr.start);
     /** Presses start with a name that no plant has, before the list is there. */
     async function pressEarly() {
         await page.unrouteAll();
@@ -328,25 +373,29 @@ test("a code typed in full goes to sign-up without the plant list", async ({
     page,
 }) => {
     const { eic } = plants[0]!;
-    await open(page, "tr");
-    await expect(page.locator("figure canvas")).toBeVisible();
-    await page.route("**/_next/static/chunks/**", (route) => route.abort());
-    await page.route("**/app/?signup=1*", (route) =>
-        route.fulfill({ body: "" }),
-    );
     const input = page.getByRole("combobox", { name: words.tr.plant });
-    const start = page.getByRole("link", { name: words.tr.start }).first();
     // One wrong character is no code.
-    await input.fill(`${eic.slice(0, -1)}${eic.endsWith("A") ? "B" : "A"}`);
-    await expect(start).toHaveAttribute("href", signUpPath("tr", ""));
-    await input.fill(` ${eic.toLowerCase()} `);
-    await start.click();
-    await expect(page).toHaveURL(signUpPath("tr", eic));
-    expect(
-        await page.evaluate(() =>
-            sessionStorage.getItem("pyracast.chosenPlant"),
-        ),
-    ).toBe(eic);
+    const mistyped = `${eic.slice(0, -1)}${eic.endsWith("A") ? "B" : "A"}`;
+    for (const [typed, carried] of [
+        [` ${eic.toLowerCase()} `, eic],
+        [mistyped, null],
+    ] as const) {
+        await page.unrouteAll();
+        await open(page, "tr");
+        await expect(page.locator("figure canvas")).toBeVisible();
+        await page.route("**/_next/static/chunks/**", (route) => route.abort());
+        await page.route("**/app/?signup=1*", (route) =>
+            route.fulfill({ body: "" }),
+        );
+        await input.fill(typed);
+        await button(page, words.tr.start).click();
+        await expect(page).toHaveURL(signUpPath("tr", carried ?? ""));
+        expect(
+            await page.evaluate(() =>
+                sessionStorage.getItem("pyracast.chosenPlant"),
+            ),
+        ).toBe(carried);
+    }
 });
 
 test("before the script every link says that no plant was chosen", async ({
@@ -366,23 +415,107 @@ test("the chosen plant crosses to the other language and leaves the address", as
     page,
 }) => {
     const plant = plants[0]!;
+    await page.route("**/app/?signup=1*", (route) =>
+        route.fulfill({ body: "" }),
+    );
     await open(page, "tr");
     await page.getByRole("combobox", { name: words.tr.plant }).fill(plant.eic);
     await page.getByRole("option").click();
     await page.getByRole("link", { name: "EN, English" }).click();
-    await expect(
-        page.getByRole("combobox", { name: words.en.plant }),
-    ).toHaveValue(`${plant.name} · ${plant.province} · ${plant.eic}`);
+    const input = page.getByRole("combobox", { name: words.en.plant });
+    await expect(input).toHaveValue(`${plant.name} · ${plant.province}`);
     await expect(page).toHaveURL("/");
-    await expect(
-        page.getByRole("link", { name: words.en.next }),
-    ).toHaveAttribute("href", signUpPath("en", plant.eic));
+    await button(page, words.en.next).click();
+    await expect(page).toHaveURL(signUpPath("en", plant.eic));
 
     await page.goto("/?plant=40W0000000123056");
     await expect(page).toHaveURL("/");
+    await expect(input).toHaveValue("");
+});
+
+test.describe("a plant handed over while the plant list is on its way", () => {
+    const [handed, other] = plants as [Plant, Plant];
+    const input = (page: Page) =>
+        page.getByRole("combobox", { name: words.en.plant });
+    /** Holds back the first file the page asks for after its own scripts: the plant list. */
+    async function withListHeld(page: Page) {
+        const list = Promise.withResolvers<boolean>();
+        const asked = Promise.withResolvers<void>();
+        const own = new Set(
+            (await (await page.request.get("/")).text()).match(
+                /_next\/static\/chunks\/[^"\\]+\.(?:js|css)/g,
+            ),
+        );
+        await page.route("**/_next/static/chunks/**", async (route) => {
+            const { pathname } = new URL(route.request().url());
+            if (own.has(pathname.slice(1))) return route.continue();
+            asked.resolve();
+            await ((await list.promise) ? route.continue() : route.abort());
+        });
+        await page.route("**/app/?signup=1*", (route) =>
+            route.fulfill({ body: "" }),
+        );
+        return { list, asked: asked.promise };
+    }
+
+    test("gives way to what the visitor types", async ({ page }) => {
+        const { list, asked } = await withListHeld(page);
+        await page.goto(`/?plant=${handed.eic}`);
+        await asked;
+        await expect(input(page)).toHaveValue(handed.eic);
+        await input(page).fill(other.name);
+        list.resolve(true);
+        const found = page.getByRole("option").filter({ hasText: other.eic });
+        await expect(found).toBeVisible();
+        await expect(input(page)).toHaveValue(other.name);
+        await found.click();
+        await button(page, words.en.next).click();
+        await expect(page).toHaveURL(signUpPath("en", other.eic));
+    });
+
+    test("stays cleared once the visitor clears it", async ({ page }) => {
+        const { list, asked } = await withListHeld(page);
+        await page.goto(`/?plant=${handed.eic}`);
+        await asked;
+        await button(page, words.en.clear).click();
+        list.resolve(true);
+        await input(page).fill(other.name);
+        await expect(page.getByRole("option").first()).toBeVisible();
+        await input(page).fill("");
+        await button(page, words.en.start).click();
+        await expect(page).toHaveURL(signUpPath("en", ""));
+    });
+
+    test("is not lost when the list fails", async ({ page }) => {
+        const { list, asked } = await withListHeld(page);
+        await page.goto(`/?plant=${handed.eic}`);
+        await asked;
+        list.resolve(false);
+        await expect(page).toHaveURL("/");
+        await expect(input(page)).toHaveValue(handed.eic);
+        await button(page, words.en.next).click();
+        await expect(page).toHaveURL(signUpPath("en", handed.eic));
+    });
+});
+
+test("a name typed before the script arrives outranks the plant handed over", async ({
+    page,
+}) => {
+    const [handed, other] = plants as [Plant, Plant];
+    const scripts = Promise.withResolvers<void>();
+    await page.route("**/_next/static/chunks/**/*.js*", async (route) => {
+        await scripts.promise;
+        await route.continue();
+    });
+    await page.goto(`/?plant=${handed.eic}`, { waitUntil: "commit" });
+    const input = page.getByRole("combobox", { name: words.en.plant });
+    await input.pressSequentially(other.name);
+    scripts.resolve();
     await expect(
-        page.getByRole("combobox", { name: words.en.plant }),
-    ).toHaveValue("");
+        page.getByRole("option").filter({ hasText: other.eic }),
+    ).toBeVisible();
+    await expect(page).toHaveURL("/");
+    await expect(input).toHaveValue(other.name);
 });
 
 test("sign-up stays open when the plant list or the tab's storage fails", async ({
@@ -403,7 +536,7 @@ test("sign-up stays open when the plant list or the tab's storage fails", async 
     await page.route("**/app/?signup=1*", (route) =>
         route.fulfill({ body: "" }),
     );
-    await page.getByRole("link", { name: words.tr.start }).first().click();
+    await button(page, words.tr.start).click();
     await expect(page).toHaveURL(signUpPath("tr", ""));
 });
 

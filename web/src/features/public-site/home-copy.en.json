@@ -32,7 +32,8 @@
             "none": "No match. You can add your plant when you sign up.",
             "one": "plant",
             "count": "plants",
-            "code": "EIC code"
+            "code": "EIC code",
+            "clear": "Clear"
         },
         "clock": {
             "day": "Tomorrow",
