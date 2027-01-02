@@ -130,7 +130,11 @@ export function Share({
                                 autoComplete="off"
                             />
                         </label>
-                        <button className="button" disabled={busy || !waiting}>
+                        <button
+                            type="submit"
+                            className="button"
+                            disabled={busy || !waiting}
+                        >
                             {t("send")}
                         </button>
 

@@ -988,3 +988,140 @@ test("a notice for a different plant offers to replace the current request", asy
     await expect(button(page, "Kurulumcuya gönder")).toBeVisible();
     await expect(button(page, "Yeniden gönder")).toHaveCount(0);
 });
+
+test("an administrator shares the same link by email and confirms withdrawal", async ({
+    page,
+}) => {
+    const rows: object[] = [draft];
+    await setup(page, rows);
+    const expires = "2027-01-16T12:00:00Z";
+    const url = "https://example.test/installer/#token=" + "c".repeat(64);
+    const requests: object[] = [];
+    await page.route("**/api/tenants/1/links/installer/", async (route) => {
+        const body = route.request().postDataJSON();
+        requests.push(body);
+        if (body.withdraw) {
+            rows[0] = { ...draft, revision: 3 };
+            return route.fulfill({ json: {} });
+        }
+        if (requests.length === 2)
+            return route.fulfill({
+                status: 429,
+                json: { code: "invitation_rate_limited" },
+            });
+        rows[0] = {
+            ...draft,
+            revision: 2,
+            installer_until: expires,
+            installer_delivery: body.email ? "sent" : "",
+        };
+        await route.fulfill({ json: { url, expires } });
+    });
+    await page.goto(detail);
+    const share = button(page, "Kurulumcuya gönder");
+    await share.click();
+    await expect(
+        page.getByRole("heading", { name: "Kurulumcu bekleniyor" }),
+    ).toBeVisible();
+    await expect(page.getByText(url)).toBeVisible();
+    const email = "installer@example.test";
+    const address = page.getByLabel("Kurulumcunun e-posta adresi");
+    await address.fill(email);
+    await address.press("Enter");
+    await expect(page.getByText(/E-posta sıraya alınamadı/)).toBeVisible();
+    await expect(address).toHaveValue(email);
+    await button(page, "E-postayla gönder").click();
+    await expect(
+        page.getByText("E-posta gönderildi.", { exact: true }),
+    ).toBeVisible();
+    await page.reload();
+    await button(page, "Yeniden gönder").click();
+    await expect(page.getByText(url)).toBeVisible();
+    const withdraw = button(page, "Bağlantıyı geri çek");
+    await withdraw.click();
+    await button(page, "Vazgeç").click();
+    await expect(page.getByText(url)).toBeVisible();
+    await withdraw.click();
+    await expect(
+        page.getByText("Kurulumcu artık bu sayfayı açamayacak."),
+    ).toBeVisible();
+    await withdraw.click();
+    await expect(share).toBeVisible();
+    await expect(page.getByText(url)).toHaveCount(0);
+    const current = { account: 1, revision: 2, withdraw: false };
+    expect(requests).toEqual([
+        { ...current, revision: 1 },
+        { ...current, email },
+        { ...current, email },
+        current,
+        { ...current, withdraw: true },
+    ]);
+});
+
+test("an installer records one field check without claiming data is back", async ({
+    page,
+}) => {
+    const token = "d".repeat(64);
+    const inputs: object[] = [];
+    await page.route("**/api/installer/", async (route) => {
+        inputs.push(route.request().postDataJSON());
+        await route.fulfill({
+            json: {
+                firm: "Test",
+                expires: "2027-01-16T12:00:00Z",
+                revision: 5,
+                phase: inputs.length === 1 ? "silent" : "inspected",
+                site: "NE=1",
+            },
+        });
+    });
+    await page.goto("/installer/#token=" + token);
+    await expect(page.getByText(/NE=1/)).toBeVisible();
+    await page
+        .getByRole("button", { name: /Kontrol ettim|I’ve checked/ })
+        .click();
+    await expect(
+        page.getByText(/Kontrol kaydedildi|Check recorded/),
+    ).toBeVisible();
+    expect(inputs).toEqual([{ token }, { token, revision: 5 }]);
+});
+
+test("the installer sees only the refused step and can retry an empty list", async ({
+    page,
+}) => {
+    const token = "e".repeat(64);
+    const inputs: object[] = [];
+    await page.route("**/api/installer/", async (route) => {
+        inputs.push(route.request().postDataJSON());
+        if (inputs.length === 3)
+            return route.fulfill({ status: 404, json: { code: "not_found" } });
+        await route.fulfill({
+            json: {
+                firm: "Test",
+                expires: "2027-01-16T12:00:00Z",
+                revision: inputs.length,
+                phase: "repair",
+                ...(inputs.length === 1
+                    ? { failure: "no_plants" }
+                    : { failure: "owner_disabled", site: "NE=2" }),
+            },
+        });
+    });
+    await page.goto("/installer/#token=" + token);
+    await expect(
+        page.getByText(/santralleri seçip kaydedin|Select the plants in/),
+    ).toBeVisible();
+    const retry = page.getByRole("button", { name: /Tekrar dene|Try again/ });
+    await retry.click();
+    await expect(page.getByRole("heading", { name: "NE=2" })).toBeVisible();
+    await expect(page.locator(".link-copy")).toHaveCount(0);
+    await retry.click();
+    await expect(
+        page.getByText(/Bu bağlantı geçerli değil|This link is unavailable/),
+    ).toBeVisible();
+    expect(inputs).toEqual([
+        { token },
+        { token, revision: 1 },
+        { token, revision: 2 },
+    ]);
+});
