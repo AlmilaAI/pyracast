@@ -182,8 +182,40 @@ def test_provisioned_sessions_write_no_statement_text_into_the_server_log(
     with psycopg.connect(**server_parameters(scratch_database)) as connection:
         assert connection.execute(
             "SELECT current_setting('log_min_error_statement'), "
-            "current_setting('log_temp_files'), current_setting('log_lock_waits')"
-        ).fetchone() == ("panic", "16MB", "on")
+            "current_setting('log_temp_files'), current_setting('log_lock_waits'), "
+            "current_setting('track_io_timing')"
+        ).fetchone() == ("panic", "16MB", "on", "on")
+
+
+def test_track_io_timing_survives_the_reset_database_restore_path(
+    scratch_database: str,
+) -> None:
+    provision(scratch_database)
+    with psycopg.connect(**server_parameters("postgres"), autocommit=True) as server:
+        server.execute(
+            sql.SQL("DROP DATABASE {} WITH (FORCE)").format(sql.Identifier(scratch_database))
+        )
+        server.execute(sql.SQL("CREATE DATABASE {}").format(sql.Identifier(scratch_database)))
+    with psycopg.connect(**server_parameters(scratch_database)) as connection:
+        assert connection.execute("SELECT current_setting('track_io_timing')").fetchone() == (
+            "off",
+        )
+    # Matches reset_database.restore: recreate + provision, restore objects, provision, role check.
+    provision(scratch_database)
+    as_owner(scratch_database, "CREATE TABLE accounts_probe (id bigserial PRIMARY KEY)")
+    provision(scratch_database)
+    with psycopg.connect(**server_parameters(scratch_database)) as connection:
+        assert connection.execute("SELECT current_setting('track_io_timing')").fetchone() == ("on",)
+    role_check(scratch_database)
+
+    with psycopg.connect(**server_parameters("postgres"), autocommit=True) as server:
+        server.execute(
+            sql.SQL("ALTER DATABASE {} RESET track_io_timing").format(
+                sql.Identifier(scratch_database)
+            )
+        )
+    with pytest.raises(psycopg.errors.RaiseException, match="track_io_timing"):
+        role_check(scratch_database)
 
 
 def test_role_check_refuses_runtime_writes_to_the_ledger_until_provisioning_converges(

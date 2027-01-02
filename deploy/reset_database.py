@@ -98,6 +98,9 @@ BEGIN
                              'INSERT, UPDATE, DELETE, TRUNCATE') THEN
     RAISE EXCEPTION 'pyracast_app can write the migration ledger';
   END IF;
+  IF current_setting('track_io_timing') <> 'on' THEN
+    RAISE EXCEPTION 'track_io_timing is not on';
+  END IF;
 END $$;
 BEGIN;
 SET ROLE pyracast_owner;
@@ -1124,6 +1127,7 @@ def start_release(host: Host) -> None:
     identity = host.marker.read_text()
     mark_served(host)
     try:
+        (host.marker.parent / "gateway-maintenance" / "notice.yml").unlink(missing_ok=True)
         subprocess.run(
             [*compose(host), "up", "--detach", "--wait", "--wait-timeout", "180"],
             check=True,

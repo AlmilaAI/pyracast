@@ -52,6 +52,10 @@ execute jobs. Shared job guarantees live in
   (`method_forecasts/runtime.py`, `retrospective_runtime.py`, `production_import_runtime.py`,
   `metering/jobs.py`): it may re-raise, refund an attempt conditionally, or wait for lease
   expiry.
+- **Market hand-over:** a job that cannot be queued gives the market account back at once
+  (`withdraw_reservation`); expiry is for crashes. A failed turn is retried once, then by the next
+  cycle (`MarketTurns`). A duplicate message never repeats a successful read; crash recovery may
+  (`tests/test_market_hand_over.py`).
 - **Fencing and registration:** cancelling a claim fences its worker until lease expiry. Every
   job kind needs an actor in `kinds.py` and bounds in `pyracast.background.deadlines.ACTORS`.
   Lock loss exits quietly; escaped exceptions dead-letter.

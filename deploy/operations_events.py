@@ -108,6 +108,11 @@ EVENTS: Mapping[str, Event] = {
         {
             "object": "postgres/2026/11/21/20261121T100000Z-hourly-0123456789abcdef.dump",
             "recovery_seconds": 95.0,
+            "dump_bytes": 1048576,
+            "dump_seconds": 12.4,
+            "restored_largest_tables": {"plants_methodissue": 490000000},
+            "live_largest_tables": {"plants_methodissue": 490000000},
+            "live_sizes_error": None,
             "tables": 51,
             "rows": 3364,
             "secrets": 2,

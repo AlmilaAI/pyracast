@@ -32,7 +32,11 @@ from pyracast.metering.models import (
     MeterSend,
 )
 from pyracast.orchestration import dispatcher
-from pyracast.orchestration.dispatcher import _publish_between_cycles, _publish_market_turn
+from pyracast.orchestration.dispatcher import (
+    MarketTurns,
+    _publish_between_cycles,
+    _publish_market_turn,
+)
 from tests.support.account_sessions import elsewhere
 from tests.support.budgets import captured_statements
 from tests.support.epias import PASSWORD, TICKET, USERNAME
@@ -490,7 +494,7 @@ def test_live_work_takes_the_place_between_cycles_before_a_past_reading(
         )
     }
 
-    _publish_between_cycles(actors, MagicMock())
+    _publish_between_cycles(actors, MagicMock(), MarketTurns(actors, failed=False))
 
     actors[METER].send.assert_called_once_with(live.pk)
 

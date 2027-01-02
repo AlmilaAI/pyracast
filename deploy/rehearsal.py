@@ -37,6 +37,22 @@ DISK_FACTOR = 4
 SECRETS = re.compile(r"^\S+: (\d+) primary, (\d+) fallback, \d+ unreadable$", re.M)
 DOWNLOAD_BLOCK = 1024 * 1024
 DOWNLOAD_READ_TIMEOUT_SECONDS = 300
+LIVE_SIZES_STATEMENT_TIMEOUT = "5s"
+LIVE_SIZES_COMMAND_TIMEOUT_SECONDS = 15
+LARGEST_TABLES_SQL = (
+    "SELECT coalesce(json_object_agg(relname, bytes ORDER BY bytes DESC, relname), '{}') "
+    "FROM ("
+    "SELECT c.relname, pg_total_relation_size(c.oid) AS bytes "
+    "FROM pg_class c JOIN pg_namespace s ON s.oid = c.relnamespace "
+    "WHERE s.nspname = 'public' AND c.relkind = 'r' "
+    "ORDER BY bytes DESC, c.relname LIMIT 10"
+    ") AS largest"
+)
+LIVE_SIZES_SCRIPT = (
+    "SET default_transaction_read_only = on;\n"
+    f"SET statement_timeout = '{LIVE_SIZES_STATEMENT_TIMEOUT}';\n"
+    f"{LARGEST_TABLES_SQL};\n"
+)
 PROBE = (
     reset_database.THROWAWAY_CLIENT
     + """    labels:
@@ -68,6 +84,59 @@ class Pointer:
     kind: str
     size: int
     counts: dict[str, int]
+    dump_seconds: float | None = None
+
+
+def optional_dump_seconds(data: dict[str, object]) -> float | None:
+    value = data.get("dump_seconds")
+    if value is None:
+        return None
+    if isinstance(value, bool) or not isinstance(value, int | float) or value < 0:
+        raise ValueError("The backup pointer names an invalid dump duration.")
+    return float(value)
+
+
+def parse_table_sizes(output: str) -> dict[str, int]:
+    value = json.loads(output)
+    if not isinstance(value, dict) or len(value) > 10:
+        raise ValueError("Table sizes output is not a top-ten mapping.")
+    sizes: dict[str, int] = {}
+    for table, size in value.items():
+        if (
+            not isinstance(table, str)
+            or isinstance(size, bool)
+            or not isinstance(size, int)
+            or size < 0
+        ):
+            raise ValueError("Table sizes output contains an invalid size.")
+        sizes[table] = size
+    return sizes
+
+
+def sample_live_sizes(helper: reset_database.Host) -> tuple[dict[str, int] | None, str | None]:
+    command = [
+        *reset_database.compose(helper),
+        "exec",
+        "-T",
+        "postgres",
+        "psql",
+        "-X",
+        "-q",
+        "-At",
+        "-v",
+        "ON_ERROR_STOP=1",
+        "-U",
+        "postgres",
+        "-d",
+        "pyracast",
+    ]
+    try:
+        output = reset_database.capture(
+            command, script=LIVE_SIZES_SCRIPT, timeout=LIVE_SIZES_COMMAND_TIMEOUT_SECONDS
+        )
+        return parse_table_sizes(output), None
+    except Exception as error:
+        return None, type(error).__name__
 
 
 def load_pointer() -> Pointer:
@@ -83,7 +152,13 @@ def load_pointer() -> Pointer:
     ):
         raise ValueError("The backup pointer names no archive to rehearse.")
     counts = {str(table): int(count) for table, count in data["counts"].items()}
-    return Pointer(object=name, kind=str(data["kind"]), size=size, counts=counts)
+    return Pointer(
+        object=name,
+        kind=str(data["kind"]),
+        size=size,
+        counts=counts,
+        dump_seconds=optional_dump_seconds(data),
+    )
 
 
 class Throwaway:
@@ -110,14 +185,14 @@ class Throwaway:
         return self.capture([*command, *connection, *arguments], script)
 
 
-def sweep() -> None:
+def sweep(label: str = LABEL) -> None:
     containers = reset_database.capture(
-        ["docker", "ps", "--all", "--quiet", "--filter", f"label={LABEL}"], timeout=60
+        ["docker", "ps", "--all", "--quiet", "--filter", f"label={label}"], timeout=60
     ).split()
     if containers:
         reset_database.capture(["docker", "rm", "--force", *containers], timeout=120)
     volumes = reset_database.capture(
-        ["docker", "volume", "ls", "--quiet", "--filter", f"label={LABEL}"], timeout=60
+        ["docker", "volume", "ls", "--quiet", "--filter", f"label={label}"], timeout=60
     ).split()
     if volumes:
         reset_database.capture(["docker", "volume", "rm", *volumes], timeout=120)
@@ -177,13 +252,14 @@ def require_capacity(throwaway: Throwaway, pointer: Pointer, directory: Path) ->
     require_room(throwaway.docker_root, DISK_FACTOR * pointer.size)
 
 
-def start(throwaway: Throwaway) -> None:
-    configuration = throwaway.capture(
-        [*reset_database.compose(throwaway.helper), "config", "--format", "json"]
-    )
-    image = json.loads(configuration)["services"]["postgres"]["image"]
+def start(throwaway: Throwaway, image: str | None = None, *, label: str = LABEL) -> None:
+    if image is None:
+        configuration = throwaway.capture(
+            [*reset_database.compose(throwaway.helper), "config", "--format", "json"]
+        )
+        image = json.loads(configuration)["services"]["postgres"]["image"]
     memory = f"{DATABASE_MEMORY_MB}m"
-    throwaway.capture(["docker", "volume", "create", "--label", LABEL, throwaway.volume])
+    throwaway.capture(["docker", "volume", "create", "--label", label, throwaway.volume])
     throwaway.capture(
         [
             "docker",
@@ -192,7 +268,7 @@ def start(throwaway: Throwaway) -> None:
             "--name",
             throwaway.container,
             "--label",
-            LABEL,
+            label,
             "--network",
             "none",
             "--memory",
@@ -310,6 +386,9 @@ def rehearse(helper: reset_database.Host, directory: Path) -> dict[str, object]:
                 throwaway.psql("-At", "-c", reset_database.COUNT_SQL)
             )
             reset_database.require_equal_counts(pointer.counts, counts, "Dumped and restored")
+            restored_largest_tables = parse_table_sizes(
+                throwaway.psql("-At", "-c", LARGEST_TABLES_SQL)
+            )
         recovery = round(time.monotonic() - started, 1)
         with stage("migrations"):
             check = "--check" if pointer.kind == "hourly" else "--plan"
@@ -318,9 +397,15 @@ def rehearse(helper: reset_database.Host, directory: Path) -> dict[str, object]:
             secrets = decrypted(probe(throwaway, directory, "check_secrets"))
     finally:
         remove(throwaway)
+    live_largest_tables, live_sizes_error = sample_live_sizes(helper)
     return {
         "object": pointer.object,
         "recovery_seconds": recovery,
+        "dump_bytes": pointer.size,
+        "dump_seconds": pointer.dump_seconds,
+        "restored_largest_tables": restored_largest_tables,
+        "live_largest_tables": live_largest_tables,
+        "live_sizes_error": live_sizes_error,
         "tables": len(counts),
         "rows": sum(counts.values()),
         "secrets": secrets,

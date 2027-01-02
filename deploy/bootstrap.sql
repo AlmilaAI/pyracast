@@ -30,6 +30,7 @@ DO $$
 BEGIN
   EXECUTE format('ALTER DATABASE %I SET log_min_error_statement = panic', current_database());
   EXECUTE format('ALTER DATABASE %I SET log_temp_files = %L', current_database(), '16MB');
+  EXECUTE format('ALTER DATABASE %I SET track_io_timing = on', current_database());
 END $$;
 ALTER SCHEMA public OWNER TO pyracast_owner;
 SET LOCAL ROLE pyracast_owner;
