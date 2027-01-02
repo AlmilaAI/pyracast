@@ -22,6 +22,8 @@ import {
     unlicensed800KwUnits,
 } from "./support/workspace";
 
+import { exampleSheet } from "../src/features/public-site/home/sheet";
+import { homeCopy } from "../src/features/public-site/home-copy";
 import { costSheet } from "../src/features/public-site/instruments/deviation/sheet";
 import {
     assumedPlant,
@@ -710,4 +712,38 @@ for (const language of ["en", "tr"] as const)
         expect(facts.flat()).not.toContain(
             language === "tr" ? "Kural" : "Rule",
         );
+    });
+
+for (const language of ["tr", "en"] as const)
+    test(`the home page's example workbook lists the daylight hours in ${language}`, async () => {
+        const kwh = Array.from({ length: 24 }, (_, hour) =>
+            hour === 8 ? 773 : hour === 9 ? 4400 : 0,
+        );
+        // The third hour of light is stopped by the outage.
+        const daylight = kwh.map((_, hour) => hour >= 8 && hour <= 10);
+        const bytes = Buffer.from(
+            await (
+                await workbookBlob(
+                    exampleSheet(
+                        homeCopy[language].home.sheet,
+                        "2027-01-03",
+                        kwh,
+                        daylight,
+                        "10:00–11:00",
+                    ),
+                )
+            ).arrayBuffer(),
+        );
+        const sample = `${samples}/home-example-${language}.xlsx`;
+        if (test.info().config.updateSnapshots === "all")
+            await writeFile(sample, bytes);
+        expect(parts(bytes)).toEqual(parts(await readFile(sample)));
+        expect((await sheetRows(bytes)).slice(2)).toEqual([
+            ["2027-01-03", "08:00", "09:00", 0.773],
+            ["2027-01-03", "09:00", "10:00", 4.4],
+            ["2027-01-03", "10:00", "11:00", 0],
+        ]);
+        const facts = (await sheetRows(bytes, 2)).map(([, value]) => value);
+        expect(facts).toContain("10:00–11:00");
+        expect(facts.at(-1)).toBe(5.173);
     });

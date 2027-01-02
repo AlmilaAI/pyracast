@@ -16,8 +16,8 @@ const tr = {
     lastBeforePlan: "KGÜP'ün son saatinden önceki son tahmin.",
     recordedOutages: "Kayıtlı kesintiler hesaba katıldı.",
     plan: "İlk KGÜP",
-    planMeaning:
-        "Santral için bildirilen ilk üretim programı. Sonraki güncellemeler sayılmadı.",
+    planMeaning: "Santral için bildirilen ilk üretim programı.",
+    planUpdates: "Sonraki güncellemeler sayılmadı.",
     groups: { yekdem: "YEKDEM", other: "Diğer", all: "Tümü" },
     closer: "Model daha yakın",
     errorChange: "KGÜP'e göre hata",
@@ -63,8 +63,8 @@ const en: typeof tr = {
     lastBeforePlan: "The last forecast before the KGÜP deadline.",
     recordedOutages: "Recorded outages were taken into account.",
     plan: "First KGÜP",
-    planMeaning:
-        "The first production plan filed for the plant. Later updates were not counted.",
+    planMeaning: "The first production plan filed for the plant.",
+    planUpdates: "Later updates were not counted.",
     groups: { yekdem: "YEKDEM", other: "Other", all: "All" },
     closer: "Model closer",
     errorChange: "Error vs KGÜP",

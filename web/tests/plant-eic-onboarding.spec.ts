@@ -362,6 +362,47 @@ test("email signup opens review for the remembered plant in the new workspace", 
     ).toHaveValue("");
 });
 
+for (const [address, opened] of [
+    [HAMAL_EIC, true],
+    ["", false],
+] as const)
+    test(`an account that is signed in ${opened ? "registers the plant" : "brings no plant when none"} of the sign-up address`, async ({
+        page,
+    }) => {
+        await mockApi(page, { empty: true });
+        const searches: (string | null)[] = [];
+        await page.route("**/api/tenants/*/registered-plants/?*", (route) => {
+            const { searchParams } = new URL(route.request().url());
+            searches.push(searchParams.get("name"));
+            return route.fulfill({
+                json: { plants: [HAMAL_HIT], more: false, list_held: true },
+            });
+        });
+        await page.goto("/");
+        await page.evaluate(() => {
+            sessionStorage.setItem("pyracast.chosenPlant", "40W0000000123047");
+            sessionStorage.setItem("pyracast.chosenPlantName", "Old Plant");
+        });
+        await page.goto(signUpPath("en", address));
+        await expect(page).toHaveURL(/\/app\/w\/\d+\/$/);
+        const review = page.getByRole("heading", {
+            name: "We found your plant",
+        });
+        const add = page.getByRole("button", { name: "Add plant" }).first();
+        await expect(opened ? review : add).toBeVisible();
+        await expect
+            .poll(() =>
+                page.evaluate(() =>
+                    Object.keys(sessionStorage).filter((key) =>
+                        key.startsWith("pyracast.chosenPlant"),
+                    ),
+                ),
+            )
+            .toEqual([]);
+        await expect(review).toHaveCount(opened ? 1 : 0);
+        expect(searches).toEqual(opened ? [HAMAL_EIC] : []);
+    });
+
 test("a viewer cannot open plant registration from a remembered plant", async ({
     page,
 }) => {

@@ -282,8 +282,8 @@ test("one setting opens both languages, their search entries and the method link
                 expect(home.split(`href="${address}"`)).toHaveLength(2);
                 expect(home).toMatch(
                     language === "tr"
-                        ? /<strong>8\/10<\/strong>[^a-zı]*lisanslı güneş santralinde bugünkü modelimiz/
-                        : /<strong>8\/10<\/strong>[^a-z]*licensed solar plants in Türkiye where our current model/,
+                        ? /10 lisanslı GES’in 8’inde bugünkü modelimiz/
+                        : /At 8 of 10 licensed plants, our current model/,
                 );
                 const method = await (await get(methodPages[language])).text();
                 expect(method.split(`href="${address}"`)).toHaveLength(2);

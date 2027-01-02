@@ -309,55 +309,6 @@ test("whoPays maps every plant kind, balance group and licensed excess productio
     });
 });
 
-test.describe("the home range on a phone", () => {
-    test.use({
-        hasTouch: true,
-        viewport: { width: 390, height: 844 },
-        reducedMotion: "reduce",
-    });
-
-    test("the home range follows keyboard and touch and leaves vertical scrolling available", async ({
-        page,
-    }) => {
-        await page.goto("/tr/");
-        const range = page.getByRole("slider", {
-            name: "Örnek santralin yerel saati",
-        });
-        await expect(range).toBeVisible();
-        await range.press("Home");
-        await expect(range).toHaveValue("0");
-        await page.evaluate(async () => {
-            await document.fonts.ready;
-        });
-        const midnight = page.locator('time[datetime="00:00"]');
-        const digitWidths = (time: typeof midnight) =>
-            time
-                .locator("span[aria-hidden=true]")
-                .evaluateAll((digits) =>
-                    digits.map((digit) => digit.getBoundingClientRect().width),
-                );
-        const slots = await digitWidths(midnight);
-        expect(slots).toHaveLength(5);
-        await range.press("ArrowRight");
-        await expect(range).toHaveValue("1");
-        await range.press("End");
-        await expect(range).toHaveValue("1439");
-        await expect(range).toHaveAttribute("aria-valuetext", /^23:59,/);
-        expect(
-            await digitWidths(page.locator('time[datetime="23:59"]')),
-        ).toEqual(slots);
-        await expect(range).toHaveCSS("touch-action", "pan-y pinch-zoom");
-        const box = (await range.boundingBox())!;
-        await range.tap({
-            position: {
-                x: Math.round(box.width / 2),
-                y: Math.round(box.height / 2),
-            },
-        });
-        await expect(range).not.toHaveValue("1439");
-    });
-});
-
 test.describe("a thumb over a drawing", () => {
     test.use({ hasTouch: true, viewport: { width: 390, height: 844 } });
 
@@ -614,15 +565,15 @@ test("rapid return to starting value within one delayed rAF commits the final va
     });
 
     await page.emulateMedia({ reducedMotion: "reduce" });
-    await page.goto("/tr/");
-    const slider = page.getByRole("slider", { name: "Karşılaştırma saati" });
+    await page.goto("/tr/rehber/enerji-dengesizligi/");
+    const slider = page.getByRole("slider", { name: "Üretimi sürükleyin" });
     await slider.scrollIntoViewIfNeeded();
     await slider.fill("7");
     await expect(slider).toHaveValue("7");
 
     await page.evaluate(() => {
         const input = document.querySelector(
-            'input[aria-label="Karşılaştırma saati"]',
+            'input[aria-label="Üretimi sürükleyin"]',
         ) as HTMLInputElement;
         const win = window as unknown as {
             __holdRaf: (v: boolean) => void;

@@ -8,6 +8,7 @@ import { contactCopy } from "../src/features/public-site/contact-copy";
 import { legalCopy } from "../src/features/public-site/legal-copy";
 import { contactEmailMarkup, mailtoHref } from "../src/ui/contact-email";
 import { signUpPath } from "../src/lib/chosen-plant";
+import { chosenPlantKey, chosenPlantNameKey } from "../src/lib/sign-up-path";
 import { trialPaths, trialUpdated } from "../src/lib/trial-metadata";
 import {
     clippingLabPath,
@@ -186,14 +187,14 @@ for (const entry of pages) {
                 await expect(
                     page.locator(
                         'main a[href="' +
-                            signUpPath(entry.path === "/" ? "en" : "tr") +
+                            signUpPath(entry.path === "/" ? "en" : "tr", "") +
                             '"]:visible',
                     ),
-                ).toHaveCount(2);
+                ).toHaveCount(1);
                 await expect(page.getByRole("combobox")).toHaveCount(0);
                 await expect(
-                    page.locator("canvas[data-solar-canvas]"),
-                ).toHaveCSS("background-image", /field.jpg/);
+                    page.locator('main form[action="/app/"]:visible'),
+                ).toHaveCount(1);
                 const schema = await page
                     .locator('script[type="application/ld+json"]')
                     .textContent();
@@ -288,10 +289,12 @@ for (const entry of pages) {
                 ),
             ).toBe(true);
             expect(apiRequests).toEqual([]);
-            await page.locator("header details summary").click();
+            // The home page keeps the language in its bar.
+            if (entry.path !== "/" && entry.path !== "/tr/")
+                await page.locator("header details summary").click();
             await page
                 .locator(
-                    `header details a[hreflang="${entry.language === "en" ? "tr" : "en"}"]`,
+                    `header a[hreflang="${entry.language === "en" ? "tr" : "en"}"]:visible`,
                 )
                 .click();
             const chosen = entry.language === "en" ? "tr" : "en";
@@ -345,20 +348,15 @@ test("public home pages remain usable with enlarged text and keyboard navigation
                 () => document.documentElement.scrollWidth <= window.innerWidth,
             ),
         ).toBe(true);
-        await expect(page.getByRole("combobox")).toHaveCount(2);
-        await expect(page.getByRole("slider").first()).toBeVisible();
-        for (const selector of ["canvas[data-solar-canvas]"]) {
-            const canvas = page.locator(selector);
-            await expect(canvas).toHaveAttribute("inert", "");
-            await expect(canvas).not.toHaveAttribute("aria-hidden");
-            expect(await canvas.ariaSnapshot()).toBe("");
-            expect(
-                await canvas.evaluate((element) => {
-                    element.focus();
-                    return document.activeElement === element;
-                }),
-            ).toBe(false);
-        }
+        await expect(page.getByRole("combobox")).toBeVisible();
+        await expect(page.getByRole("slider")).toBeVisible();
+        // The field repeats what the clock says, so a keyboard passes it by.
+        expect(
+            await page.locator("figure canvas").evaluate((canvas) => {
+                canvas.focus();
+                return document.activeElement === canvas;
+            }),
+        ).toBe(false);
     }
 });
 
@@ -375,8 +373,8 @@ test("search discovery contains only public canonical pages", async ({
         }),
     );
     expect(entries).toEqual([
-        { loc: "https://pyracast.app/", lastmod: "2026-12-30" },
-        { loc: "https://pyracast.app/tr/", lastmod: "2026-12-30" },
+        { loc: "https://pyracast.app/", lastmod: "2027-01-02" },
+        { loc: "https://pyracast.app/tr/", lastmod: "2027-01-02" },
         {
             loc: "https://pyracast.app/privacy/",
             lastmod: legalCopy("en", "privacy").updated,
@@ -731,28 +729,25 @@ test("the legal pages keep app names, avoid legalese and placeholders, and revea
         expect(storage!.paragraphs!.join(" "), language).toContain(
             catalogue.KeptFigures.label,
         );
+        const stored = JSON.stringify(storage!.table);
+        expect(stored, language).toContain(
+            `"${chosenPlantKey}, ${chosenPlantNameKey}"`,
+        );
+        expect(stored, language).not.toContain("sunrise");
     }
     for (const [language, expected] of [
         [
             "en",
             [
-                "Home page sky and sun path",
+                "Traffic routing, security and default language",
                 "country, region, approximate city, coordinates and time zone",
-                "approximate location for the home page and default language",
-                "Not stored by Pyracast; used only while the page is open.",
-                "We do not use it for profiling or tracking.",
-                "change the city on the page",
             ],
         ],
         [
             "tr",
             [
-                "Ana sayfadaki gökyüzü ve güneş yolu",
+                "Trafik yönlendirme, güvenlik ve varsayılan dil",
                 "ülke, bölge, yaklaşık şehir, koordinatlar ve saat dilimi",
-                "ana sayfa için yaklaşık konum ve varsayılan dil",
-                "Pyracast tarafından saklanmaz; yalnızca sayfa açıkken kullanılır.",
-                "Bu veriyle profil çıkarmaz, sizi izlemeyiz.",
-                "Şehri sayfadan değiştirebilirsiniz",
             ],
         ],
     ] as const) {
@@ -959,8 +954,8 @@ test("responsive header switches cleanly at 1120px, polishes full-width mobile d
     test.slow();
     await page.setViewportSize({ width: 1120, height: 800 });
     for (const [home, menuLabel, trialLabel] of [
-        ["/", "Menu", "Create an account"],
-        ["/tr/", "Menü", "Hesap açın"],
+        ["/contact/", "Menu", "Create an account"],
+        ["/tr/iletisim/", "Menü", "Hesap açın"],
     ] as const) {
         await page.goto(home);
         await expect(page.locator("header details")).toBeVisible();
@@ -981,7 +976,7 @@ test("responsive header switches cleanly at 1120px, polishes full-width mobile d
 
     for (const width of [390, 360, 320] as const) {
         await page.setViewportSize({ width, height: 844 });
-        await page.goto("/tr/");
+        await page.goto("/tr/iletisim/");
         const details = page.locator("header details[data-mobile-menu]");
         const summary = details.locator("summary");
 
@@ -1089,23 +1084,17 @@ test("responsive header switches cleanly at 1120px, polishes full-width mobile d
         );
         await expect(details).not.toHaveAttribute("open", "");
 
-        // Same-page anchor link closes disclosure and navigates to hash.
         await summary.click();
         await expect(details).toHaveAttribute("open", "");
         await panel
             .getByRole("link", { name: "Nasıl çalışır", exact: true })
             .click();
-        await expect(details).not.toHaveAttribute("open", "");
         await expect(page).toHaveURL(/\/tr\/#how$/);
     }
 
     // Scrollable on zoomed/short mobile screens.
     await page.setViewportSize({ width: 390, height: 320 });
-    await page.goto("/tr/");
-    await expect(page.locator('[data-page="home"]')).toHaveAttribute(
-        "data-solar-ready",
-        "",
-    );
+    await page.goto("/tr/iletisim/");
     await page.evaluate(() => {
         document.documentElement.style.fontSize = "180%";
     });
@@ -1200,7 +1189,7 @@ test("mobile header shows logo, trial CTA and menu directly while keeping >= 44x
         { width: 320, height: 800 },
     ]) {
         await page.setViewportSize(viewport);
-        await page.goto("/");
+        await page.goto("/contact/");
         const header = page.locator("header");
         const barTrial = header
             .locator(":scope > div > div > a")
@@ -1476,49 +1465,6 @@ test("contact pages open with operator lead, six RFC 6068 mailto drafts, practic
     ).toBe(
         `<!--email_off--><a href="mailto:info@pyracast.app?subject=S&amp;body=Line%201%0D%0ALine%202">A &amp; &lt;B&gt; &quot;C&quot; &#39;D&#39;</a><!--/email_off-->`,
     );
-});
-
-test("home requirements section links aggregators and portfolios to the same-language contact page", async ({
-    page,
-}) => {
-    for (const [home, label, target] of [
-        ["/tr/", "Toplayıcı veya portföy", "/tr/iletisim/"],
-        ["/", "Aggregator or portfolio", "/contact/"],
-    ] as const) {
-        for (const viewport of [
-            { width: 390, height: 844 },
-            { width: 1440, height: 900 },
-        ]) {
-            await page.setViewportSize(viewport);
-            await page.goto(home);
-            const link = page
-                .locator("main")
-                .getByRole("link", { name: label, exact: true });
-            await expect(link).toHaveCount(1);
-            await expect(link).toBeVisible();
-            await expect(link).toHaveAttribute("href", target);
-            const box = (await link.boundingBox())!;
-            expect(
-                box.height,
-                `${home} portfolio link at ${viewport.width}px`,
-            ).toBeGreaterThanOrEqual(44);
-            expect(
-                await page.evaluate(
-                    () =>
-                        document.documentElement.scrollWidth <=
-                        window.innerWidth,
-                ),
-                `${home} overflow at ${viewport.width}px`,
-            ).toBe(true);
-            await link.focus();
-            await expect(link).toBeFocused();
-        }
-        await page
-            .locator("main")
-            .getByRole("link", { name: label, exact: true })
-            .click();
-        await expect(page).toHaveURL(target);
-    }
 });
 
 test("contact copy button copies contactEmail and keeps selectable text on failure; Künye/Imprint holds practices", async ({

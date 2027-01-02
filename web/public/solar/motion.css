@@ -10,12 +10,6 @@
     --dur-reduced: 80ms;
 }
 
-[data-page="home"]:is([data-sky="dusk"], [data-sky="night"])
-    header
-    :is(a, button, summary):focus-visible {
-    outline-color: var(--amber);
-}
-
 [data-page] address a,
 [data-page] main dl dd a,
 [data-page]:not([data-page="home"])

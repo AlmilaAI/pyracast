@@ -28,7 +28,6 @@ import {
 } from "./calculator-hub-drawings";
 import { KgupHubRow } from "./calculator-hub-kgup-row";
 import styles from "./calculator-hub.module.css";
-import { plantFinderCopy } from "./plant-finder-copy";
 import { SiteClose } from "./site-close";
 import { SiteShell } from "./site-shell";
 import { StructuredData } from "./structured-data";
@@ -446,7 +445,7 @@ export async function CalculatorHubPage() {
                         </span>
                     </a>
 
-                    <SiteClose tr copy={plantFinderCopy.tr} />
+                    <SiteClose />
                 </main>
             </SiteShell>
         </>
