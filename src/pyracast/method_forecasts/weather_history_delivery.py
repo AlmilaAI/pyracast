@@ -1,7 +1,7 @@
 import logging
 import time
 from collections import deque
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager, suppress
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
@@ -27,6 +27,7 @@ from pyracast.hosted_weather.light import check_light
 from pyracast.hosted_weather.models import (
     ACTIVE_CLAIMS,
     AttemptOutcome,
+    HostedRun,
     WeatherExtensionStatus,
     WeatherFeed,
     WeatherFeedStatus,
@@ -34,7 +35,7 @@ from pyracast.hosted_weather.models import (
     WeatherPointSpend,
     WeatherPurchaseAttempt,
 )
-from pyracast.hosted_weather.plan import HistoryItem
+from pyracast.hosted_weather.plan import SINGLE_RUNS_FROM, HistoryItem, only_in_our_copy
 from pyracast.hosted_weather.rechecks import ABSENCE, DeliveryOutcome
 from pyracast.hosted_weather.roads import (
     HISTORY_ENDPOINT,
@@ -53,10 +54,10 @@ from pyracast.openmeteo.client import (
     RequestNotSentError,
 )
 from pyracast.openmeteo.fetch import fetch_runs_from_store
-from pyracast.openmeteo.public_store.child import NOT_READY
-from pyracast.openmeteo.series import ModelSeries, Point
+from pyracast.openmeteo.public_store.child import HELD_UNUSABLE, NOT_READY, HeldSteps
+from pyracast.openmeteo.series import Model, ModelSeries, Point
 from pyracast.update_clock import in_update_window
-from pyracast.weather_centres.country_runs import held_steps
+from pyracast.weather_centres.country_runs import held_steps, refuse_copied
 from pyracast.weather_centres.state import record_hosted_arrival
 
 from .background_admission import BackgroundKind, CycleAdmission, may_claim_background
@@ -477,8 +478,42 @@ def _defer_store_only(lease: DeliveryLease, now: Callable[[], datetime]) -> None
     _defer(lease, now, lambda at: at + STORE_MISS_RETRY)
 
 
+def _copy_not_read(lease: DeliveryLease, now: Callable[[], datetime]) -> None:
+    """No run of our copy came to the point, and no other weather. That is one failure of the
+    point, also where the turn ran out of time: without it such turns would follow for ever."""
+    _delivery_failed(lease, now, WeatherHistoryStop.PROVIDER_UNAVAILABLE)
+
+
 def _defer_contended(lease: DeliveryLease, now: Callable[[], datetime]) -> None:
     _defer(lease, now, lambda at: provider_retry.next_retry_at(at, 0))
+
+
+def _readable(
+    items: tuple[HistoryItem, ...], steps: Mapping[tuple[Model, datetime], HeldSteps]
+) -> tuple[HistoryItem, ...]:
+    """Without the runs whose copy turned out damaged: no store has them."""
+    return tuple(
+        item
+        for item in items
+        if (item.model, item.window.start) in steps or not only_in_our_copy(item)
+    )
+
+
+def _point_failed(
+    feed: WeatherFeed, item: HistoryItem, response: ModelSeries | OpenMeteoError
+) -> bool:
+    """Of a run that only our copy has and that brought no weather, whether another would fare the
+    same: the store gives the ground and the grid beside it. A bad run is left to the copy."""
+    if not only_in_our_copy(item):
+        return False
+    bad = isinstance(response, ModelSeries) or response.code == HELD_UNUSABLE
+    others = HostedRun.objects.filter(
+        **point_fields(feed), kind="single_run", first_hour__lt=SINGLE_RUNS_FROM
+    )
+    if not (bad and others.exists()):
+        return True
+    refuse_copied(item)
+    return False
 
 
 def _read_from_store(
@@ -489,7 +524,10 @@ def _read_from_store(
     now: Callable[[], datetime],
     within: Callable[[], bool],
     previous: DeliveryOutcome,
-) -> Literal["fallback", "lost", "pause"] | DeliveryOutcome:
+) -> Literal["fallback", "unread", "lost", "pause"] | DeliveryOutcome:
+    steps = held_steps(point, (item,))
+    if not _readable((item,), steps):
+        return "fallback"
     reservation = reserve_weather_call(
         lease.feed.pk,
         lease.token,
@@ -514,20 +552,16 @@ def _read_from_store(
     )
     response: ModelSeries | OpenMeteoError
     try:
-        steps = held_steps(point, (item,))
         before_send()
         (response,) = fetch_runs_from_store(
             access.by(Road.STORE), point, [(item.model, item.window)], now=now, held=steps
         )
-        if isinstance(response, OpenMeteoError):
-            raise response
-        if not complete_store_response(point, item, response):
-            raise OpenMeteoError(NOT_READY, retryable=True)
     except RequestNotSentError:
         return "pause"
-    except OpenMeteoError as error:
-        response = error
-    attempt = settle_acquisition_attempt(reservation.token, response, clock=now)
+    answer = response
+    if isinstance(answer, ModelSeries) and not complete_store_response(point, item, answer):
+        answer = OpenMeteoError(NOT_READY, retryable=True)
+    attempt = settle_acquisition_attempt(reservation.token, answer, clock=now)
     if attempt.stored_run_id:
         record_hosted_arrival(item.model, item.window.start, now())
         accepted = _apply_response(lease, now, item, attempt, previous)
@@ -536,7 +570,7 @@ def _read_from_store(
         if locked is None:
             return "lost"
         reconcile_pending_feed_attempt(locked[0], attempt, store_miss=True)
-    return "fallback"
+    return "unread" if _point_failed(lease.feed, item, response) else "fallback"
 
 
 def _unnamed_backoff(
@@ -569,7 +603,7 @@ def _run_slice(  # noqa: C901
     outcome = DeliveryOutcome.NEUTRAL
     remaining: set[HistoryItem] | None = None
     busy = False
-    store_missed = False
+    store_missed = store_failed = False
     filed = _from_open_files(lease, access, items, now())
     for item in items:
         if remaining is not None and item not in remaining:
@@ -587,9 +621,13 @@ def _run_slice(  # noqa: C901
                 if outcome is not DeliveryOutcome.NEW_VERSION_STORED:
                     outcome = stored
                 continue
+            store_failed |= stored == "unread"
             if item_spec(item.kind).endpoint not in open_endpoints:
                 store_missed = True
                 continue
+        if only_in_our_copy(item):
+            store_missed = True
+            continue
         reservation = reserve_weather_call(
             lease.feed.pk,
             lease.token,
@@ -649,17 +687,21 @@ def _run_slice(  # noqa: C901
         if outcome is not DeliveryOutcome.NEW_VERSION_STORED:
             outcome = accepted
     else:
-        if not calls and store_missed and not busy:
+        if not calls and store_missed and not store_failed and not busy:
             _defer_store_only(lease, now)
             return
         if (
             not calls
+            and not store_failed
             and not busy
             and remaining is None
             and set(items).intersection(_items(lease, now()))
         ):
             _delivery_failed(lease, now, WeatherHistoryStop.PROCESSING_FAILED)
             return
+    if store_failed and not calls:
+        _copy_not_read(lease, now)
+        return
     _finish_slice(lease, now, answered=calls > 0)
 
 
@@ -726,7 +768,9 @@ class _SideBySideTurn:
         filed = _from_open_files(lease, access, items, now())
         self._waiting = {
             Road.STORE: deque(item for item in items if item in filed),
-            Road.FREE: deque(item for item in items if item not in filed),
+            Road.FREE: deque(
+                item for item in items if item not in filed and not only_in_our_copy(item)
+            ),
         }
         self._outcome = DeliveryOutcome.NEUTRAL
         self._failed: tuple[ArmedCall, WeatherPurchaseAttempt] | None = None
@@ -747,7 +791,10 @@ class _SideBySideTurn:
         # Requests at the wire that found no place on their road.
         self._ready: list[Departure] = []
         self._calls = 0
-        self._busy = self._store_missed = self._held_back = False
+        self._busy = self._held_back = False
+        self._store_missed = sum(map(len, self._waiting.values())) < len(items)
+        # Whether a run of our copy did not come to the point, and whether any weather did.
+        self._store_failed = self._stored = False
         self._over = self._lost = False
 
     def run(self, within: Callable[[], bool], sleep: Callable[[float], None]) -> None:
@@ -783,7 +830,10 @@ class _SideBySideTurn:
                         lanes.start(road, self._next_request())
                         places -= 1
                 elif items := tuple(waiting.popleft() for _ in range(places)):
-                    lanes.start(road, items, held_steps(self._point, items))
+                    steps = held_steps(self._point, items)
+                    if readable := _readable(items, steps):
+                        lanes.start(road, readable, steps)
+                    self._store_missed |= readable != items
             waited = not self._arrived
             if waited:
                 if not lanes.under_way:
@@ -901,7 +951,7 @@ class _SideBySideTurn:
             self._fall_back(item)
 
     def _fall_back(self, item: HistoryItem) -> None:
-        if item_spec(item.kind).endpoint in self._open:
+        if item_spec(item.kind).endpoint in self._open and not only_in_our_copy(item):
             self._waiting[Road.FREE].appendleft(item)
         else:
             self._store_missed = True
@@ -940,7 +990,9 @@ class _SideBySideTurn:
 
     def _take(self, answer: Answer) -> None:
         call, attempt = answer.call, self._settle(answer)
+        self._stored |= attempt.stored_run_id is not None
         if answer.road == Road.STORE and attempt.stored_run_id is None:
+            self._store_failed |= _point_failed(self._lease.feed, call.item, answer.response)
             self._fall_back(call.item)
             return
         self._calls += 1
@@ -978,6 +1030,9 @@ class _SideBySideTurn:
         if self._failed and not (self._waiting[Road.STORE] and not _lasts(self._failed[1])):
             call, attempt = self._failed
             _apply_response(lease, now, call.item, attempt, self._outcome, beside=call)
+            return
+        if self._store_failed and not self._stored:
+            _copy_not_read(lease, now)
             return
         if not (self._calls or self._busy or self._held_back):
             if self._store_missed:

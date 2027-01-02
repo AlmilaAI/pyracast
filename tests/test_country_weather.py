@@ -40,6 +40,7 @@ from pyracast.weather_centres.archive import (
 )
 from pyracast.weather_centres.country_runs import (
     COPY_AFTER,
+    COUNTS_AS_MISSING_AFTER,
     FIRST_RETRY,
     LONGEST_RETRY,
     OLDER_WEATHER_UNREAD,
@@ -47,7 +48,9 @@ from pyracast.weather_centres.country_runs import (
     dispatch_country_run,
     held_items,
     held_steps,
+    lost_items,
     older_runs,
+    refuse_copied,
     wanted_runs,
 )
 from pyracast.weather_centres.models import CentreRun, CentreRunState, CountryRun, WeatherNextBox
@@ -314,6 +317,24 @@ def test_runs_are_filled_one_after_the_other_newest_first(
     assert (row.downloaded_bytes, row.next_ask_at) == (95_000_000, None)
     assert row.sha256 == digest(bytes(row.content or b""))
     assert _sent() == [second]
+
+
+@pytest.mark.django_db(transaction=True)
+def test_with_the_whole_archive_the_copy_goes_back_to_what_1_january_2026_reads(
+    centre: Centre, at: Callable[[datetime], None], settings: LazySettings
+) -> None:
+    settings.PYRACAST_WEATHERNEXT_PAST = "all"
+    wanted = wanted_runs(NOW)
+    assert wanted[-1] == Run(Source.AIFS, datetime(2025, 12, 30, tzinfo=UTC))
+    keep_the_whole_copy(NOW)
+    last = wanted[-3:]
+    for run in last:
+        CountryRun.objects.filter(source=run.source, starts_at=run.starts_at).delete()
+    for run in last:
+        assert _sent() == [run]
+        _deliver(run.job)
+    assert _sent() == []
+    assert older_runs(NOW).held == len(wanted)
 
 
 @pytest.mark.django_db(transaction=True)
@@ -597,6 +618,67 @@ def test_one_bad_run_among_good_ones_does_not_alarm(
     assert _reads_next(at, now) != bad
     assert CountryRun.objects.get(source=Source.WEATHERNEXT).failures == 1
     assert alarm_count(OLDER_WEATHER_UNREAD, now + 30 * DAY) == 0
+
+
+@pytest.mark.django_db(transaction=True)
+def test_a_run_that_fails_time_and_again_counts_as_missing_is_said_once_and_alarms(
+    centre: Centre,
+    at: Callable[[datetime], None],
+    monkeypatch: pytest.MonkeyPatch,
+    pyracast_logs: pytest.LogCaptureFixture,
+) -> None:
+    bad = wanted_runs(NOW)[0]
+    item = _item(Model.ECMWF_IFS025, bad.starts_at)
+    monkeypatch.setattr(country_runs, "archived_runs", lambda _now: [])
+    monkeypatch.setattr(country_runs, "rest_of_the_archive", lambda _now: [])
+
+    def read(run: Run, *asked: Any, **limits: Any) -> ReadRun:
+        if run == bad:
+            raise OpenMeteoError("provider_run_not_ready", retryable=True)
+        return centre(run, *asked, **limits)
+
+    monkeypatch.setattr(country_runs, "read_apart", read)
+    row = CountryRun.objects.filter(source=bad.source, starts_at=bad.starts_at)
+    now = NOW
+    tries: list[datetime] = []
+    while len(tries) < COUNTS_AS_MISSING_AFTER + 1:
+        assert lost_items(PLACE, [item]) == (
+            {item} if len(tries) == COUNTS_AS_MISSING_AFTER else set()
+        )
+        if _reads_next(at, now) == bad:
+            tries.append(now)
+        due = row.get().next_ask_at
+        assert due
+        now = due if row.get().failures > 1 else now + MINUTE
+    # Within a day, and then once in a while, as it may come yet.
+    assert tries[COUNTS_AS_MISSING_AFTER - 1] - tries[0] < DAY
+    assert pyracast_logs.text.count("country_run_counts_as_missing") == 1
+    # Others of its source are kept after it and leave its alarm.
+    assert _reads_next(at, now - MINUTE) != bad
+    assert alarm_count(OLDER_WEATHER_UNREAD, now + 3 * DAY) == 1
+
+    monkeypatch.setattr(country_runs, "read_apart", centre)
+    due = row.get().next_ask_at
+    assert due
+    # Those that became due since go first.
+    while _reads_next(at, due) != bad:
+        pass
+    assert not lost_items(PLACE, [item])
+    assert alarm_count(OLDER_WEATHER_UNREAD, due + 30 * DAY) == 0
+
+    # What was kept cannot be used: it is missing again, and that is said and alarms again.
+    refuse_copied(item)
+    assert row.get().failures > COUNTS_AS_MISSING_AFTER
+    assert lost_items(PLACE, [item]) == {item}
+    assert pyracast_logs.text.count("country_run_counts_as_missing") == 2
+    assert alarm_count(OLDER_WEATHER_UNREAD, due + 3 * DAY) == 1
+
+
+@pytest.mark.django_db
+def test_of_a_place_outside_the_country_the_copy_lacks_every_run() -> None:
+    items = [_item(Model.ECMWF_IFS025, JUNE)]
+    assert lost_items(Point(42.02, 35.15), items) == set(items)
+    assert not lost_items(Point(42, 35.15), items)
 
 
 @pytest.mark.django_db(transaction=True)

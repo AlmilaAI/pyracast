@@ -20,6 +20,8 @@ MAX_BATCH_POINTS = 200
 RUNS_SIDE_BY_SIDE = 16
 # The service may hold a run that its store lacks, so this is no evidence of absence.
 NOT_READY = "provider_run_not_ready"
+# The steps that came along give no weather; the store beside them did its part.
+HELD_UNUSABLE = "held_run_unusable"
 PROGRAM = program(__package__)
 logger = logging.getLogger(__name__)
 

@@ -13,7 +13,8 @@ from pyracast.plants.models import PastDaysStart
 DAY = timedelta(days=1)
 # Until a platform administrator records another one.
 INITIAL_FIRST_DAY = date(2026, 1, 1)
-# The first day that the collected weather runs can forecast, whatever the setting says.
+# The first day that named runs of all weather models can forecast. Earlier ones rest on ECMWF's
+# runs of our own copy and two days' lead of the others.
 FIRST_DAY_WITH_WEATHER = date(2026, 4, 4)
 # The days with production that a calculated day needs before it.
 PRODUCTION_DAYS_NEEDED = 60
@@ -22,6 +23,13 @@ SHOWN_DAYS = 366
 
 def oldest_first_day() -> date:
     return min(INITIAL_FIRST_DAY, FIRST_DAY_WITH_WEATHER)
+
+
+def first_day_with_weather() -> date:
+    """The first that can be calculated, whatever the setting says. The earliest days open with
+    WeatherNext's whole archive, so that each is calculated once."""
+    whole = settings.PYRACAST_WEATHERNEXT_PAST == "all"
+    return oldest_first_day() if whole else FIRST_DAY_WITH_WEATHER
 
 
 def latest_start() -> PastDaysStart | None:
@@ -35,7 +43,7 @@ def recorded_first_day() -> date:
 
 def first_past_day(setting: date | None = None) -> date:
     """The first past day that is calculated: that of the setting, once there is weather for it."""
-    return max(recorded_first_day() if setting is None else setting, FIRST_DAY_WITH_WEATHER)
+    return max(recorded_first_day() if setting is None else setting, first_day_with_weather())
 
 
 def first_shown_day(today: date) -> date:
@@ -47,12 +55,9 @@ def first_shown_day(today: date) -> date:
 def learning_start(setting: date | None = None) -> date:
     """From when production and weather are read, so that the first past day has enough before it:
     whole months, as the market settles production."""
-    first = recorded_first_day() if setting is None else setting
     # An earlier start renews every past day, as WeatherNext's whole archive does: one switch
     # opens both, so that each day is renewed once.
-    if settings.PYRACAST_WEATHERNEXT_PAST != "all":
-        first = first_past_day(first)
-    return (first - PRODUCTION_DAYS_NEEDED * DAY).replace(day=1)
+    return (first_past_day(setting) - PRODUCTION_DAYS_NEEDED * DAY).replace(day=1)
 
 
 def earliest_learning_start() -> date:
@@ -62,7 +67,7 @@ def earliest_learning_start() -> date:
 
 def back_to_past_days(day: date) -> date:
     """`day`, or the first past day where that is earlier: the setting is read only then."""
-    return min(day, first_past_day()) if day > FIRST_DAY_WITH_WEATHER else day
+    return min(day, first_past_day()) if day > first_day_with_weather() else day
 
 
 def back_to_learning(day: date) -> date:

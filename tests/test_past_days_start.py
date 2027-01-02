@@ -28,11 +28,13 @@ from pyracast.metering.official_schedule_policy import first_plan_day
 from pyracast.metering.requirements import planned_nights, seed_collection
 from pyracast.metering.scheduler import enqueue_due_epias_jobs, follow_the_first_past_day
 from pyracast.metering.subscriptions import read_from
-from pyracast.method_forecasts import operator, retrospective_runtime
+from pyracast.method_forecasts import operator, retrospective, retrospective_runtime
 from pyracast.method_forecasts.history_loading import history_loading
 from pyracast.method_forecasts.models import RetrospectiveRequest, RetrospectiveUnit
 from pyracast.method_forecasts.retrospective import (
+    computable_period,
     day_ahead_slot,
+    missing_work,
     read_selection,
     start_retrospective,
 )
@@ -48,6 +50,7 @@ from pyracast.method_forecasts.weather_feeds import (
     point_fields,
 )
 from pyracast.method_forecasts.weather_history_eligibility import initial_history_start
+from pyracast.openmeteo.series import Model
 from pyracast.plants import past_start
 from pyracast.plants.history import has_forecasts
 from pyracast.plants.models import MethodIssue, PastDaysStart, Plant, PlantMethodFacts
@@ -82,8 +85,8 @@ from tests.support.past_days import (
 )
 from tests.support.past_days import site as site
 from tests.support.past_start import administrator, moved_to
-from tests.support.retrospective import TIMES, held_issue
-from tests.support.weather_loads import weather_feed
+from tests.support.retrospective import TIMES, held_issue, past_day_unit
+from tests.support.weather_loads import WeatherKey, seed_held, weather_feed
 
 pytestmark = pytest.mark.django_db(transaction=True)
 JANUARY = date(2026, 1, 1)
@@ -120,12 +123,15 @@ def test_with_older_weather_the_learning_begins_in_november(weather_since_januar
     assert oldest_first_day() == JANUARY
 
 
-def test_the_whole_archive_moves_the_learning_and_no_first_day(settings: LazySettings) -> None:
+def test_the_whole_archive_opens_the_days_from_january_and_moves_the_learning(
+    settings: LazySettings,
+) -> None:
     november, october = date(2025, 11, 1), date(2026, 10, 1)
     settings.PYRACAST_WEATHERNEXT_PAST = "read"
     assert (learning_start(), earliest_learning_start()) == (date(2026, 2, 1),) * 2
-    settings.PYRACAST_WEATHERNEXT_PAST = "all"
     assert first_past_day() == APRIL
+    settings.PYRACAST_WEATHERNEXT_PAST = "all"
+    assert first_past_day() == JANUARY
     assert (learning_start(), earliest_learning_start()) == (november, november)
     moved_to(october)
     assert (learning_start(), earliest_learning_start()) == (date(2026, 8, 1), november)
@@ -616,6 +622,55 @@ def test_the_past_is_renewed_once_for_the_closing_and_for_the_earlier_learning(
         reconcile_retrospective(later)
     waiting = RetrospectiveUnit.objects.filter(status="pending", request__plant=old)
     assert set(waiting.values_list("target_date", flat=True)) == set(QUALIFYING)
+
+
+def test_the_earliest_days_are_calculated_once_all_their_weather_is_in(
+    site: Morning, monkeypatch: pytest.MonkeyPatch, settings: LazySettings
+) -> None:
+    november = site.facts.history_from
+    assert november == date(2025, 11, 1)
+    kept = five_days_kept(monkeypatch, settings, LAST - DAY, site.now)
+    monkeypatch.setattr(retrospective, "MAX_UNITS", 400)
+    production_arrives(site, november, date(2026, 1, 1))
+    weather_arrives(site)
+    spend = WeatherPointSpend.objects.all()
+    spans = WeatherExtensionSpan.objects.all()
+    admit_extension_spans(point_fields(active_feeds().get()), [(november, LAST)], site.now)
+    assert spans.get().until_day == APRIL
+
+    def oldest() -> tuple[date, date]:
+        """Of the days that can be calculated, and of those that are planned now."""
+        period = computable_period(site.plant, site.now)
+        work = missing_work(site.plant, site.now)
+        assert period is not None
+        assert work is not None
+        return period.first, work.assessments[-1].slot.target_date
+
+    # Named runs of all models begin in April.
+    assert oldest() == (APRIL, APRIL)
+    spend.update(extension_complete_at=site.now)
+    # So an earlier release calls a point that lacks the runs of our copy.
+    assert oldest() == (APRIL, APRIL)
+    seed_held(site.plant, [WeatherKey(Model.ECMWF_IFS025, datetime(2026, 1, 1, tzinfo=UTC))])
+    assert oldest() == (APRIL, APRIL)
+    spend.update(extension_whole_at=site.now)
+    # Calculated before the archive is cut, they would be renewed for the closing.
+    assert oldest() == (JANUARY, APRIL)
+    request = past_day_unit(site.plant, site.facts, day=JANUARY)
+    deliver_retrospective_unit(request.pk)
+    request.refresh_from_db()
+    assert (request.outcome, request.reason) == ("not_computed", "too_few_members")
+    boxes_arrive(site.now, *kept)
+    cut_for(site.plant, site.now, *kept)
+    site.now += timedelta(days=2)
+    assert oldest() == (JANUARY, JANUARY)
+
+    # What a plant learnt from before the span is not in.
+    spans.update(first_day=november + DAY)
+    assert oldest() == (APRIL, APRIL)
+    spans.update(first_day=november)
+    settings.PYRACAST_WEATHERNEXT_PAST = "read"
+    assert oldest() == (APRIL, APRIL)
 
 
 def test_a_new_place_begins_with_a_year_of_weather_and_asks_for_the_rest_after_it(

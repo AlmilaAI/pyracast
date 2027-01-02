@@ -47,7 +47,8 @@ def recorded(inputs: dict[str, Any]) -> dict[str, Run]:
             (inputs.get("centre_runs", {}).get("target", {}), "starts_at"),
         )
         for name, pin in (pins or {}).items()
-        if name in SOURCES
+        # A past day may read a model at a fixed lead, which no newer run of it refreshes.
+        if name in SOURCES and key in pin
     }
 
 

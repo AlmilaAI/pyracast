@@ -59,9 +59,10 @@ class Closing:
         usual = self.until - max(PUBLICATION_LAGS[self.lags].values())
         return min((usual, *late)).astimezone(UTC)
 
-    def admits_fixed_lead(self, member: Member, day: date) -> bool:
-        """That series takes each hour of the UTC day from a run of the day before."""
-        return all(self.admits(member, cycle_at(day - DAY, cycle)) for cycle in (0, 6, 12, 18))
+    def admits_fixed_lead(self, member: Member, day: date, days: int = 1) -> bool:
+        """That series takes each hour of the UTC day from a run so many days before it."""
+        runs = (cycle_at(day - days * DAY, cycle) for cycle in (0, 6, 12, 18))
+        return all(self.admits(member, run) for run in runs)
 
     def record(self) -> dict[str, object]:
         runs: dict[str, dict[str, str]] = {}

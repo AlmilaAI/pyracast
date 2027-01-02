@@ -36,6 +36,7 @@ from pyracast.method_forecasts.background_admission import Resource
 from pyracast.method_forecasts.background_candidates import ranked_background_candidates
 from pyracast.method_forecasts.models import RetrospectiveRequest, RetrospectiveUnit
 from pyracast.method_forecasts.operator import store_facts
+from pyracast.method_forecasts.weather_extension_estimate import estimate_point_weather
 from pyracast.method_forecasts.weather_feed_planning import delivery_items
 from pyracast.method_forecasts.weather_feeds import point_fields
 from pyracast.method_forecasts.weather_history_attempts import stop_extension
@@ -407,7 +408,7 @@ def test_disjoint_interval_plan_and_april_marginal_costs() -> None:
     assert len(set(items)) == len(items) == 68
     assert {item.window.start.date() for item in items} == {start + n * DAY for n in range(-2, 10)}
     assert all(any(start <= d < end for d in candidate_days(item, zone)) for item in items)
-    for offset, cost in enumerate((4, 4, 4, 10, 10, 6, 6)):
+    for offset, cost in enumerate((10, 10, 8, 10, 10, 6, 6)):
         day = date(2026, 4, 1) + offset * DAY
         added = set(interval_plan(day, end, zone, AS_OF)) - set(
             interval_plan(day + DAY, end, zone, AS_OF)
@@ -2269,6 +2270,10 @@ def test_earlier_days_share_their_calls_and_are_kept_one_by_one(
     weather: WeatherScenario,
 ) -> None:
     feed = _lacks_earlier_days(weather, 16, calls=2000)
+    store = WeatherService.objects.filter(mode="store")
+    for open_files_read in (False, True):
+        store.update(in_use=open_files_read)
+        assert estimate_point_weather(point_fields(feed), AS_OF).marginal_calls == 8
     weather.slice(feed.pk)
     assert sorted(_days_asked(weather)) == [2, 2, 2, 2, 14, 14, 14, 14]
     spend = WeatherPointSpend.objects.get()

@@ -47,7 +47,7 @@ from pyracast.method_forecasts.gate import horizons as _horizons
 class StoredWeather:
     id: int
     member: Member
-    kind: Literal["single_run", "fixed_24h"]
+    kind: Literal["single_run", "fixed_24h", "fixed_48h"]
     initialised_at: datetime | None
     hours: tuple[WeatherHour, ...]
     fetched_at: datetime
@@ -155,10 +155,14 @@ class CoverageIndex:
     def __init__(self, rows: Iterable[RunSummary]) -> None:
         self.named: dict[tuple[Member, datetime], list[RunSummary]] = defaultdict(list)
         self.fixed: dict[tuple[Member, datetime], RunSummary] = {}
+        # Only target days read them: what is learnt has the shorter lead.
+        self.two_days_lead: dict[tuple[Member, datetime], RunSummary] = {}
         self._days_by_zone: dict[str, tuple[date, ...]] = {}
         for row in rows:
             if row.kind == "single_run":
                 self.named[row.member, row.first_hour].append(row)
+            elif row.kind == "fixed_48h":
+                self.two_days_lead[row.member, row.first_hour] = row
             else:
                 self.fixed[row.member, row.first_hour] = row
 
@@ -190,6 +194,12 @@ class CoverageIndex:
         for run in candidates:
             if row := newest_complete(self.named.get((member, run), ()), lambda _: daylight):
                 yield row
+
+    def at_two_days_lead(
+        self, member: Member, day: date, daylight: frozenset[datetime]
+    ) -> RunSummary | None:
+        row = self.two_days_lead.get((member, cycle_at(day, 0)))
+        return row if row is not None and row.complete(daylight) else None
 
     def overlapping(self, member: Member, starts: tuple[datetime, ...]) -> Iterator[RunSummary]:
         for day in dict.fromkeys(start.date() for start in starts):
@@ -285,6 +295,8 @@ def _select_targets(
                 index.complete(member, runs_for_target(member, slot, day, closing), daylight[day]),
                 None,
             )
+            if selected is None and closing and closing.admits_fixed_lead(member, day, 2):
+                selected = index.at_two_days_lead(member, day, daylight[day])
             if selected is not None:
                 targets.append(SelectedTargetRun(day, member, selected))
     return tuple(targets)
@@ -451,8 +463,8 @@ def materialize_targets(
         run = MemberRun(
             entry.member,
             entry.day,
-            entry.run.first_hour,
-            "single_run",
+            row.initialised_at,
+            row.kind,
             weather_hours_on(row, starts),
         )
         result.append((run, row))

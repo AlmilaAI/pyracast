@@ -4,9 +4,10 @@ from collections.abc import Collection, Mapping
 from datetime import date, datetime, timedelta
 from decimal import Decimal
 
-from django.db.models import Exists, OuterRef, Q
+from django.db.models import Exists, F, OuterRef, Q
 
-from pyracast.hosted_weather.models import WeatherPointSpend
+from pyracast.hosted_weather.models import WeatherExtensionSpan, WeatherPointSpend
+from pyracast.hosted_weather.plan import FIXED_THROUGH
 from pyracast.hosted_weather.points import coordinate_decimal, coordinate_decimal_sql
 from pyracast.openmeteo.access import Mode
 from pyracast.plants.models import (
@@ -77,6 +78,25 @@ def weather_points(now: datetime, *, point: Point | None = None) -> dict[Point, 
         and (float(latitude), float(longitude)) not in missing
         for (latitude, longitude), complete in entered.items()
     }
+
+
+def earliest_weather_is_in(facts: PlantMethodFacts, learnt_from: date) -> bool:
+    """Whether the point has all that the days before named runs read and learn from."""
+    spans = WeatherExtensionSpan.objects.filter(
+        latitude=OuterRef("latitude"),
+        longitude=OuterRef("longitude"),
+        mode=OuterRef("mode"),
+        first_day__lte=learnt_from,
+        until_day__gte=FIXED_THROUGH,
+    )
+    return WeatherPointSpend.objects.filter(
+        Exists(spans),
+        latitude=coordinate_decimal(facts.latitude),
+        longitude=coordinate_decimal(facts.longitude),
+        mode=Mode.PAID,
+        # An earlier release calls a point complete without the weather of those days.
+        extension_complete_at=F("extension_whole_at"),
+    ).exists()
 
 
 def region_point(region: Region) -> Point:

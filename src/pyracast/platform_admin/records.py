@@ -324,6 +324,12 @@ class PlantEventAdmin(ReadOnlyAdmin):
         )
 
 
+def _lead(run: dict[str, Any]) -> str:
+    if run.get("kind") == "fixed_48h":
+        return _("two days ahead")
+    return str(run.get("initialised_at", ""))
+
+
 class MethodIssueAdmin(ReadOnlyAdmin):
     list_display = ("plant", "origin", "target_date", "slot_at", "issued_at", "status", "mode")
     list_select_related = ("plant",)
@@ -356,7 +362,7 @@ class MethodIssueAdmin(ReadOnlyAdmin):
         if not isinstance(runs, dict) or not runs:
             return ""
         return ", ".join(
-            f"{member}: {entry.get('initialised_at', '')}"
+            f"{member}: {_lead(entry)}"
             for member, entry in sorted(runs.items())
             if isinstance(entry, dict)
         )

@@ -9522,6 +9522,9 @@ msgstr "yarın %(time)s"
 msgid "too few weather runs arrived."
 msgstr "yeterli hava tahmini gelmedi."
 
+msgid "two days ahead"
+msgstr "iki gün önceden"
+
 #, python-format
 msgid "valid until %(day)s"
 msgstr "%(day)s gününe kadar geçerli"

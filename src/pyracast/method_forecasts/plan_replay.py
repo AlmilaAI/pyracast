@@ -8,7 +8,7 @@ from pyracast.forecast_method.weather_selection import daylight_starts, hours_on
 from pyracast.hosted_weather.models import HostedRun
 from pyracast.hosted_weather.points import coordinate_decimal
 from pyracast.hosted_weather.selection import admissible_runs, summaries, summary
-from pyracast.method_forecasts.gate import Closing, runs_for_target
+from pyracast.method_forecasts.gate import Closing, cycle_at, runs_for_target
 from pyracast.method_forecasts.inputs import pinned_ids
 from pyracast.openmeteo.access import Mode
 from pyracast.plants.issued_forecasts import plan_replay_issues
@@ -22,7 +22,8 @@ class _RetrospectiveWeather:
     member: Member
     run_id: int
     sha256: str
-    run_time: datetime
+    kind: str
+    first_hour: datetime
 
 
 @dataclass(frozen=True, slots=True)
@@ -52,7 +53,7 @@ class _RetrospectiveEvidence:
             versions = (
                 row
                 for row in candidates
-                if row.member == run.member and row.first_hour == run.run_time
+                if (row.member, row.kind, row.first_hour) == (run.member, run.kind, run.first_hour)
             )
             chosen = newest_complete(versions, lambda _: daylight)
             if chosen is None or chosen.id != run.run_id or chosen.sha256 != run.sha256:
@@ -70,17 +71,19 @@ def _retrospective_weather(
 ) -> _RetrospectiveWeather:
     run_id = source["id"]
     digest = source["sha256"]
-    run_time = datetime.fromisoformat(source["initialised_at"])
+    kind, day = source["kind"], issue.target_date
     member = Member(model)
-    if (
-        type(run_id) is not int
-        or run_id <= 0
-        or not isinstance(digest, str)
-        or source["kind"] != "single_run"
-        or run_time not in runs_for_target(member, issue.reference_at, issue.target_date, closing)
-    ):
-        raise ValueError("The archived weather must identify an eligible named model run.")
-    return _RetrospectiveWeather(member, run_id, digest, run_time)
+    if kind == "fixed_48h":
+        first_hour = cycle_at(day, 0)
+        eligible = closing is not None and closing.admits_fixed_lead(member, day, 2)
+    else:
+        first_hour = datetime.fromisoformat(source["initialised_at"])
+        eligible = kind == "single_run" and first_hour in runs_for_target(
+            member, issue.reference_at, day, closing
+        )
+    if type(run_id) is not int or run_id <= 0 or not isinstance(digest, str) or not eligible:
+        raise ValueError("The archived weather must identify an eligible model run.")
+    return _RetrospectiveWeather(member, run_id, digest, kind, first_hour)
 
 
 def _retrospective_evidence(issue: MethodIssue) -> _RetrospectiveEvidence | None:
@@ -134,10 +137,12 @@ def verified_plan_replays(plant_id: int, ids: set[int]) -> dict[int, bool]:
         return {}
     weather_ids = {pk for recorded in evidence.values() for pk in recorded.pins}
     cutoff = max(recorded.as_of for recorded in evidence.values())
-    cycles = {run.run_time for recorded in evidence.values() for run in recorded.weather}
+    used = [run for recorded in evidence.values() for run in recorded.weather]
     earliest = min(recorded.as_of for recorded in evidence.values())
     rows = admissible_runs(Mode.PAID, cutoff, earliest=earliest).filter(
-        kind="single_run", pk__in=weather_ids, first_hour__in=cycles
+        kind__in={run.kind for run in used},
+        pk__in=weather_ids,
+        first_hour__in={run.first_hour for run in used},
     )
     archive = {row.pk: row for row in summaries(rows)}
     return {

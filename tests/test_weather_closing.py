@@ -3,14 +3,16 @@
 import json
 from collections.abc import Iterator
 from dataclasses import replace
-from datetime import UTC, datetime, time, timedelta
+from datetime import UTC, date, datetime, time, timedelta
 from hashlib import sha256
 
 import pytest
 from django.conf import LazySettings
+from django.contrib import admin
 from django.utils import timezone
 
 from pyracast.forecast_method.contract import Member
+from pyracast.hosted_weather.models import HostedRun
 from pyracast.hosted_weather.points import coordinate_decimal
 from pyracast.method_forecasts import kept_light
 from pyracast.method_forecasts.centre_weather import SourceReading, pins_of, read_source
@@ -23,10 +25,12 @@ from pyracast.method_forecasts.inputs import (
 )
 from pyracast.method_forecasts.pass_work import PassWork
 from pyracast.method_forecasts.plan_replay import verified_plan_replays
+from pyracast.method_forecasts.refresh import recorded
 from pyracast.method_forecasts.retrospective import day_ahead_slot
 from pyracast.method_forecasts.retrospective_runtime import compute_retrospective
 from pyracast.plants.models import MethodIssue, MethodIssueStatus, Plant, PlantMethodFacts
 from pyracast.plants.plan_source import MarketGate, gate_window
+from pyracast.platform_admin.records import MethodIssueAdmin
 from pyracast.weather_centres import reads
 from pyracast.weather_centres.models import CentreRun, CentreRunState
 from pyracast.weather_centres.runs import (
@@ -180,17 +184,18 @@ def test_a_closing_knows_each_recorded_publication_from_its_earliest_record() ->
     assert Closing.recorded({}) is None
 
 
-def _hosted_run(member: Member, starts_at: datetime) -> None:
+def _hosted_run(member: Member, starts_at: datetime, *, two_days_lead: bool = False) -> HostedRun:
     """The newer a run, the darker it is."""
     factor = morning_history.MODEL_FACTORS[member.value] * (1 if starts_at == EVENING else 0.8)
-    samples = [weather_hour(SITE, starts_at + hour * HOUR, factor) for hour in range(72)]
+    hours = 24 if two_days_lead else 72
+    samples = [weather_hour(SITE, starts_at + hour * HOUR, factor) for hour in range(hours)]
     ghi, dni, dhi, temperature, wind = (list(column) for column in zip(*samples, strict=True))
-    seed_hosted_run(
+    return seed_hosted_run(
         model=member,
-        kind="single_run",
+        kind="fixed_48h" if two_days_lead else "single_run",
         first_hour=starts_at,
-        run_time=starts_at,
-        hour_count=72,
+        run_time=None if two_days_lead else starts_at,
+        hour_count=hours,
         latitude=coordinate_decimal(SITE.latitude),
         longitude=coordinate_decimal(SITE.longitude),
         mode="paid",
@@ -221,14 +226,14 @@ def plant(monkeypatch: pytest.MonkeyPatch, settings: LazySettings) -> Plant:
 
 
 def _calculated(
-    plant: Plant, closes: datetime | None, shared: PassWork | None = None
+    plant: Plant, closes: datetime | None, shared: PassWork | None = None, day: date = TODAY
 ) -> MethodIssue:
     facts = PlantMethodFacts.objects.get(plant=plant)
     result = compute_retrospective(
         plant,
         facts,
         capacity_of(plant),
-        MORNING,
+        day_ahead_slot(day).slot_at,
         REFERENCE,
         lambda: 0,
         shared,
@@ -290,6 +295,89 @@ def test_each_closing_of_a_past_day_has_its_own_weather_and_is_replayed_with_it(
         assert row.pk in verified_plan_replays(plant.pk, {row.pk})
         MethodIssue.objects.filter(pk=row.pk).delete()
     assert [len(group) for group in prepared_together([sale, plan, sale])] == [2, 1]
+
+
+@pytest.fixture
+def lacking() -> Member | None:
+    return None
+
+
+@pytest.fixture
+def before_named_runs(
+    monkeypatch: pytest.MonkeyPatch, settings: LazySettings, lacking: Member | None
+) -> Plant:
+    """ECMWF's runs and, of the other models, the days around at two days' lead."""
+    _, plant = clouded_plant(monkeypatch, settings, 181)
+    monkeypatch.setattr(timezone, "now", lambda: REFERENCE)
+    keep(SITE, *(run for day in (TODAY - DAY, TODAY) for run in weathernext_runs(day)))
+    for offset in (-1, 0, 1):
+        day = datetime.combine(TODAY + offset * DAY, time(), UTC)
+        for member in (Member.ICON_GLOBAL, Member.GFS):
+            _hosted_run(member, day, two_days_lead=True)
+        for member in (Member.IFS025, Member.AIFS025):
+            if (member, day - DAY) != (lacking, MIDNIGHT):
+                _hosted_run(member, day - DAY)
+    return plant
+
+
+def test_a_day_before_named_runs_reads_its_two_days_lead_and_says_so(
+    before_named_runs: Plant,
+) -> None:
+    plant, work = before_named_runs, PassWork(before_named_runs.pk)
+    rows = {}
+    for day in (TODAY, TODAY - DAY):
+        closes = gate_window(MarketGate.SALE, day).deadline
+        rows[day] = _calculated(plant, closes, work, day)
+        assert _calculated(plant, closes, None, day).inputs == rows[day].inputs
+        runs = rows[day].inputs["target_runs"]
+        first_hour = datetime.combine(day, time(), UTC)
+        for member in (Member.ICON_GLOBAL, Member.GFS):
+            held = HostedRun.objects.get(model=member, kind="fixed_48h", first_hour=first_hour)
+            assert runs[member] == {"id": held.pk, "sha256": held.sha256, "kind": "fixed_48h"}
+        ecmwf = {runs[member]["initialised_at"] for member in (Member.IFS025, Member.AIFS025)}
+        assert ecmwf == {(first_hour - DAY).isoformat()}
+        # What is learnt has the shorter lead.
+        learnt = recorded_call(rows[day]).prepare().inputs.history
+        assert {run.kind for run in learnt if run.member == Member.GFS} == {"fixed_24h"}
+
+    for row in rows.values():
+        stored_again(row)
+        row.refresh_from_db()
+        assert recorded_inputs_match(row, recorded_call(row).prepare())
+        assert row.pk in verified_plan_replays(plant.pk, {row.pk})
+        assert recorded(row.inputs).keys() & set(Member) == {Member.IFS025, Member.AIFS025}
+        shown = MethodIssueAdmin(MethodIssue, admin.site).weather_runs(row)
+        assert "gfs_global: two days ahead, icon_global: two days ahead" in shown
+
+
+@pytest.mark.parametrize("lacking", [Member.IFS025])
+def test_a_day_before_named_runs_reads_the_run_before_one_that_our_copy_lacks(
+    before_named_runs: Plant,
+) -> None:
+    row = _calculated(before_named_runs, SALE)
+    assert row.status == MethodIssueStatus.ISSUED
+    runs = row.inputs["target_runs"]
+    assert runs.keys() == {Member.ICON_GLOBAL, Member.GFS, Member.IFS025, Member.AIFS025}
+    assert runs[Member.IFS025]["initialised_at"] == (MIDNIGHT - DAY).isoformat()
+    assert runs[Member.AIFS025]["initialised_at"] == MIDNIGHT.isoformat()
+    stored_again(row)
+    assert row.pk in verified_plan_replays(before_named_runs.pk, {row.pk})
+
+
+def test_two_days_lead_serves_no_live_forecast_and_no_closing_that_it_came_after(
+    before_named_runs: Plant,
+) -> None:
+    ecmwf = {Member.IFS025, Member.AIFS025}
+    assert _calculated(before_named_runs, None).inputs["target_runs"].keys() == ecmwf
+    row = _calculated(before_named_runs, SALE)
+    CentreRunState.objects.create(
+        source=Source.GFS, starts_at=MIDNIGHT - 6 * HOUR, first_seen_at=SALE
+    )
+    late = _calculated(before_named_runs, SALE).inputs
+    assert late["target_runs"].keys() == ecmwf | {Member.ICON_GLOBAL}
+    row.inputs = row.inputs | {"weather_published": late["weather_published"]}
+    stored_again(row)
+    assert not verified_plan_replays(before_named_runs.pk, {row.pk})
 
 
 def test_a_run_that_came_after_a_closing_does_not_teach_it_either(plant: Plant) -> None:
