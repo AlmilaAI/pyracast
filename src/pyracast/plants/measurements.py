@@ -44,14 +44,16 @@ from pyracast.plants.measurement_policy import (
     LEGACY_MEASUREMENT_POLICY as LEGACY_MEASUREMENT_POLICY,
 )
 from pyracast.plants.measurement_policy import (
+    LINKED_POLICY,
+    LinkedPin,
+    prefers_complete_meter_snapshots,
+    uses_scoped_manual_policy,
+)
+from pyracast.plants.measurement_policy import (
     MEASUREMENT_POLICIES as MEASUREMENT_POLICIES,
 )
 from pyracast.plants.measurement_policy import (
     MEASUREMENT_POLICY as MEASUREMENT_POLICY,
-)
-from pyracast.plants.measurement_policy import (
-    prefers_complete_meter_snapshots,
-    uses_scoped_manual_policy,
 )
 from pyracast.plants.meter_outages import NO_OUTAGES, MeterOutages, meter_outages
 from pyracast.plants.models import (
@@ -89,6 +91,7 @@ class PairedReadings:
 
 @dataclass
 class MeterEvidence:
+    linked: LinkedPin | None = None
     unpublished_ids: set[int] = field(default_factory=set)
     snapshot_ids: set[int] = field(default_factory=set)
     withdrawal_ids: set[int] = field(default_factory=set)
@@ -389,6 +392,7 @@ def select_production_measurements(
     end: datetime,
     cutoff: datetime,
     *,
+    linked: Sequence[Measurement] = (),
     marks_outage: Callable[[IncidentEvidence], bool] | None = None,
 ) -> ProductionMeasurements:
     if configuration is None:
@@ -434,6 +438,8 @@ def select_production_measurements(
         other_basis_rows.extend(chosen)
     other_basis_rows.sort(key=lambda row: (row.starts_at, row.measurement_basis, row.pk or 0))
     providers = _provider_selection([configuration], start, end, cutoff)[configuration.pk]
+    if linked:
+        providers = _ranked(providers[0], linked), providers[1]
     # Only readings and their revert previews need outage labels.
     outages = meter_outages(
         configuration.plant_id,
@@ -750,7 +756,7 @@ def _opened_code_run(
 
 
 def meter_configuration_snapshot(
-    plant: Plant, cutoff: datetime
+    plant: Plant, cutoff: datetime, *, linked_use: Subquery | None = None
 ) -> tuple[Sequence[PlantConfiguration], int | None]:
     # Read the configurations and their evidence watermark in one database snapshot.
     latest = EpiasMeterEvidence.objects.filter(
@@ -758,7 +764,12 @@ def meter_configuration_snapshot(
     ).order_by("-pk")
     configurations = list(
         PlantConfiguration.objects.filter(plant=plant, created_at__lte=cutoff)
-        .annotate(evidence_id=Subquery(latest.values("pk")[:1]))
+        .annotate(
+            evidence_id=Subquery(latest.values("pk")[:1]),
+            linked_use=linked_use
+            if linked_use is not None
+            else Value(None, output_field=JSONField()),
+        )
         .filter(Q(evidence_id__isnull=True) | Q(code_run__lte=_opened_code_run(plant, cutoff)))
         .order_by("revision")
     )
@@ -810,6 +821,15 @@ def select_plant_meter(
     )
 
 
+def _ranked(providers: list[Measurement], linked: Sequence[Measurement]) -> list[Measurement]:
+    hours = {row.starts_at: row for row in providers}
+    for row in linked:
+        prior = hours.get(row.starts_at)
+        if prior is None or prior.source == EpiasSourceKind.REALTIME_GENERATION:
+            hours[row.starts_at] = row
+    return [hours[hour] for hour in sorted(hours)]
+
+
 def select_configuration_meter(
     configurations: Sequence[PlantConfiguration],
     start: datetime,
@@ -825,6 +845,7 @@ def select_configuration_meter(
     evidence: MeterEvidence | None = None,
     capacity: PlantCapacity | None = None,
     policy: str = MEASUREMENT_POLICY,
+    linked: Sequence[Measurement] = (),
 ) -> tuple[list[Measurement], int]:
     _source_kinds(policy)
     if not configurations or cutoff <= start:
@@ -869,6 +890,8 @@ def select_configuration_meter(
             evidence=evidence,
             policy=policy,
         )
+    if policy == LINKED_POLICY:
+        provider_rows = _ranked(providers=provider_rows, linked=linked)
     incidents = (
         select_incidents(plant_id, start, end, cutoff, learning=True)
         if incident_revision_ids is None

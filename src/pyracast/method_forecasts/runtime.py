@@ -35,6 +35,7 @@ from pyracast.incidents.models import (
     OutageCandidateKind,
     OutageReviewStatus,
 )
+from pyracast.links.hours import current_use, latest_use
 from pyracast.openmeteo.access import Mode
 from pyracast.openmeteo.client import OpenMeteoError
 from pyracast.plants.capacity import begun_by, capacity_rows, history_start, latest_capacity
@@ -135,7 +136,11 @@ def lock_plant_for_forecast(
     if region is None:
         return None
     region.tenant = tenant
-    plant = Plant.objects.select_for_update(nowait=nowait).get(pk=plant_id, region=region)
+    plant = (
+        Plant.objects.select_for_update(nowait=nowait)
+        .annotate(linked_use=latest_use(plant_id))
+        .get(pk=plant_id, region=region)
+    )
     plant.region = region
     return plant
 
@@ -930,6 +935,32 @@ def _readings_changed(lease: Lease, rows: list[MethodIssue], cutoff: datetime) -
     )
 
 
+def linked_hours_changed(plant: Plant, rows: list[MethodIssue]) -> bool:
+    # The plant lock fences decisions. Collectors and disconnects serialize on the grants.
+    if not getattr(plant, "linked_use", None):
+        return any("linked_hours" in row.inputs for row in rows)
+    reads = [row for row in rows if "measurement_selection_policy" in row.inputs]
+    if not reads:
+        return False
+    first = reads[0]
+    configuration = first.configuration
+    if configuration is None:
+        return True
+    cutoff = datetime.fromisoformat(
+        first.inputs.get("meter_known_by", first.reference_at.isoformat())
+    )
+    scope = current_use(
+        plant.pk, configuration.pk, configuration.measurement_basis, cutoff, lock=True
+    )
+    if not scope:
+        return any("linked_hours" in row.inputs for row in reads)
+    return any(
+        row.inputs.get("linked_hours", {}).get("decision") != scope.use.pk
+        or row.inputs.get("linked_hours", {}).get("revision") != scope.revision
+        for row in reads
+    )
+
+
 def _publish(
     lease: Lease,
     job: MethodSlotJob,
@@ -938,7 +969,9 @@ def _publish(
     plan: RefreshPlan | None = None,
 ) -> str:
     """Recheck the visible issues while lease.current still holds the plant lock."""
-    if _readings_changed(lease, rows, lease.started_at if plan else job.slot_at):
+    if linked_hours_changed(job.plant, rows) or _readings_changed(
+        lease, rows, lease.started_at if plan else job.slot_at
+    ):
         raise ComputationError if plan else PastChangedError
     current = newest_shown_issues([job.plant_id], [r.target_date for r in rows])
     ids = [p.get("id") for r in current.values() for p in (r.inputs["target_runs"] or {}).values()]

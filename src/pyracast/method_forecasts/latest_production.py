@@ -13,6 +13,7 @@ from pyracast.forecast_method.method import DEFAULT_TRACKER
 from pyracast.forecast_method.weather_selection import RunSummary, daylight_starts, hours_on
 from pyracast.hosted_weather.models import HostedRun
 from pyracast.hosted_weather.selection import admissible_runs, at_point, summaries, summary
+from pyracast.links.hours import read_hours
 from pyracast.local_time import local_day_bounds
 from pyracast.method_forecasts.assemble import CoverageIndex, StoredWeather, weather_hours_on
 from pyracast.method_forecasts.clock_evidence import Hours
@@ -27,6 +28,7 @@ from pyracast.method_forecasts.inputs import (
 from pyracast.outage_engine.stops import Span
 from pyracast.plants.capacity import Row, begun_by, covering, local_day
 from pyracast.plants.layout import dated_layouts
+from pyracast.plants.measurement_policy import LinkedPin
 from pyracast.plants.measurements import (
     Measurement,
     meter_configurations_at,
@@ -52,6 +54,7 @@ type _MeterScopeKey = tuple[
     int,
     str,
     str,
+    LinkedPin | None,
     tuple[Span, ...],
     Hours,
     Hours,
@@ -156,6 +159,7 @@ def _meter_hours_in_window(
         call.site.capacity.pk,
         call.meter_policy.value,
         call.measurement_selection_policy,
+        call.linked_pin,
         call.left_out.spans,
         *(
             (call.left_out.clock.suspect, frozenset(call.left_out.clock.energies))
@@ -172,6 +176,16 @@ def _meter_hours_in_window(
         chunk_start = max(window_start, local_day_bounds(lo_day, zone)[0])
         chunk_end = min(window_end, local_day_bounds(hi_day, zone)[1])
         configurations = _configurations(issue, cutoff, call.meter_evidence_id_cutoff, cache)
+        linked: list[Measurement] = []
+        if call.linked_pin:
+            linked, _ = read_hours(
+                call.linked_pin.window(chunk_end, start=chunk_start),
+                issue.plant_id,
+                call.site.measurement_basis,
+                chunk_start,
+                chunk_end,
+                cutoff,
+            )
         rows: list[Measurement]
         rows, _ = select_configuration_meter(
             configurations,
@@ -186,6 +200,7 @@ def _meter_hours_in_window(
             capacity=call.site.capacity,
             meter_policy=call.meter_policy,
             policy=call.measurement_selection_policy,
+            linked=linked,
         )
         grouped: defaultdict[date, set[datetime]] = defaultdict(set)
         for row in call.left_out.learning(rows):

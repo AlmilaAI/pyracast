@@ -97,6 +97,7 @@ class _Meter:
             len(dropped),
             replace(
                 evidence,
+                linked=evidence.linked.window(end) if evidence.linked else None,
                 unpublished_ids=on_time(evidence.unpublished_ids),
                 snapshot_ids=on_time(evidence.snapshot_ids),
                 outage_hours={hour for hour in evidence.outage_hours if hour < end},

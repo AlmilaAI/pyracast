@@ -42,6 +42,7 @@ from pyracast.incidents.evidence import (
     producing_line,
     select_incidents,
 )
+from pyracast.links import hours as linked_hours
 from pyracast.local_time import local_day_bounds
 from pyracast.openmeteo.access import Mode
 from pyracast.openmeteo.series import Point
@@ -52,8 +53,11 @@ from pyracast.plants.incident_policy import excludes_meter_hours, for_meter
 from pyracast.plants.layout import canonical_layout_rows, dated_layouts
 from pyracast.plants.measurement_policy import (
     LEGACY_MEASUREMENT_POLICY,
+    LINKED_POLICY,
     MEASUREMENT_POLICIES,
     MEASUREMENT_POLICY,
+    LinkedPin,
+    prefers_complete_meter_snapshots,
 )
 from pyracast.plants.measurements import (
     Measurement,
@@ -702,6 +706,18 @@ class MeterAsked:
     meter_policy: MeterHourPolicy
     capacity: int | None
     policy: str
+    linked: linked_hours.Scope | LinkedPin | None
+
+
+def _linked_scope(
+    configurations: Sequence[PlantConfiguration],
+    basis: str | None,
+    cutoff: datetime,
+) -> linked_hours.Scope | None:
+    if not configurations or not getattr(configurations[-1], "linked_use", None):
+        return None
+    latest = configurations[-1]
+    return linked_hours.current_use(latest.plant_id, latest.pk, basis, cutoff)
 
 
 def _effective_meter_capacity(
@@ -787,6 +803,7 @@ class SharedWork:
         meter_withdrawal_ids: list[int] | None = None,
         capacity: PlantCapacity | None = None,
         policy: str = MEASUREMENT_POLICY,
+        linked: linked_hours.Scope | LinkedPin | None = None,
     ) -> MeterRead:
         asked = MeterAsked(
             tuple(row.pk for row in configurations),
@@ -798,6 +815,7 @@ class SharedWork:
             meter_policy,
             None if capacity is None else capacity.pk,
             policy,
+            linked,
         )
 
         def read() -> MeterRead:
@@ -805,9 +823,21 @@ class SharedWork:
                 paired=_paired_period(configurations)
                 if snapshot_ids is None
                 and measurement_basis == MeasurementBasis.NET_EXPORT
-                and policy == MEASUREMENT_POLICY
+                and prefers_complete_meter_snapshots(policy)
                 else None
             )
+            extra: list[Measurement] = []
+            if linked:
+                if not configurations:
+                    raise ValueError("Missing linked configuration")
+                extra, evidence.linked = linked_hours.read_hours(
+                    linked,
+                    configurations[-1].plant_id,
+                    measurement_basis,
+                    window.start,
+                    window.end,
+                    window.cutoff,
+                )
             rows, dropped = select_configuration_meter(
                 configurations,
                 window.start,
@@ -822,6 +852,7 @@ class SharedWork:
                 capacity=capacity,
                 meter_policy=meter_policy,
                 policy=policy,
+                linked=extra,
             )
             return tuple(rows), dropped, evidence
 
@@ -1066,7 +1097,10 @@ def history_refusal(
         site, work, window, _outages_read(site, window, target_days), target_days
     )
     revision_ids = sorted(row.revision_id for row in outages)
-    configurations, watermark = meter_configuration_snapshot(site.facts.plant, window.cutoff)
+    configurations, watermark = meter_configuration_snapshot(
+        site.facts.plant, window.cutoff, linked_use=linked_hours.latest_use(site.facts.plant_id)
+    )
+    linked = _linked_scope(configurations, site.measurement_basis, window.cutoff)
     plain = meter_configurations_at(site.facts.plant, window.cutoff)
     same_configs = [row.pk for row in plain] == [row.pk for row in configurations]
     rows, _, _ = work.select_meter(
@@ -1079,7 +1113,8 @@ def history_refusal(
             site.facts.plant_id, window.cutoff, outages, None, MEASUREMENT_POLICY
         ),
         meter_policy=MeterHourPolicy.COMPLETE_HOURS,
-        policy=MEASUREMENT_POLICY,
+        policy=LINKED_POLICY if linked else MEASUREMENT_POLICY,
+        linked=linked,
     )
     # Early refusal must hold even with all the ordinary readings available for fallback.
     through = last_meter_day(site.slot, site.plant.timezone, min(target_days))
@@ -1196,7 +1231,8 @@ def _meter_history(
     meter_evidence_id_cutoff: int | None,
     meter_withdrawal_ids: list[int] | None,
     meter_policy: MeterHourPolicy,
-    measurement_selection_policy: str,
+    measurement_selection_policy: str | None,
+    linked_pin: LinkedPin | None,
     recorded_left_out: LeftOut | None,
     pinned_clock: ClockMask | None,
     days: tuple[date, ...],
@@ -1204,15 +1240,22 @@ def _meter_history(
     read_through: date | None,
     live_readings: LiveReadings,
 ) -> _MeterHistory:
+    linked: linked_hours.Scope | LinkedPin | None = linked_pin
     if snapshot_ids is None and meter_evidence_id_cutoff is None:
         configurations, meter_evidence_id_cutoff = meter_configuration_snapshot(
-            site.facts.plant, window.cutoff
+            site.facts.plant, window.cutoff, linked_use=linked_hours.latest_use(site.facts.plant_id)
         )
+        if measurement_selection_policy is None:
+            linked = _linked_scope(configurations, site.measurement_basis, window.cutoff)
     else:
         configurations = meter_configurations_at(
             site.facts.plant, window.cutoff, evidence_id_cutoff=meter_evidence_id_cutoff
         )
-    if window.end <= window.start:
+    if measurement_selection_policy is None:
+        measurement_selection_policy = LINKED_POLICY if linked else MEASUREMENT_POLICY
+    if (measurement_selection_policy == LINKED_POLICY) != (linked is not None):
+        raise ValueError("Inconsistent linked measurement policy")
+    if window.end <= window.start and linked is None:
         rows: Sequence[Measurement] = ()
         dropped = 0
         evidence = MeterEvidence()
@@ -1234,6 +1277,7 @@ def _meter_history(
             ),
             meter_policy=meter_policy,
             policy=measurement_selection_policy,
+            linked=linked,
         )
     selection = _learning(
         site,
@@ -1258,6 +1302,8 @@ def _meter_history(
         "stood_hours": _encoded(left_out.stood),
         "measurement_selection_policy": measurement_selection_policy,
     }
+    if evidence.linked:
+        pins["linked_hours"] = evidence.linked.record()
     if left_out.false_zeros:
         pins["false_zeros"] = [
             {"asked": _encoded((zeros.asked,))[0], "left_out": _encoded(zeros.left_out)}
@@ -1279,7 +1325,7 @@ def _meter_history(
     if left_out.clock or (
         selection.unlearnt
         and site.measurement_basis == MeasurementBasis.NET_EXPORT
-        and measurement_selection_policy == MEASUREMENT_POLICY
+        and prefers_complete_meter_snapshots(measurement_selection_policy)
     ):
         pins["age_hours_sha256"] = _age_digest(selection.unlearnt)
     return _MeterHistory(
@@ -1340,6 +1386,7 @@ class _PrepareOptions(TypedDict, total=False):
     # None lets the rule decide.
     learns_price_stops: bool | None
     measurement_selection_policy: str
+    linked_pin: LinkedPin | None
     max_meter_end: datetime | None
     read_through: date | None
     live_readings: LiveReadings
@@ -1406,8 +1453,8 @@ def _prepare_base(
     errors: dict[str, str],
     options: _PrepareOptions,
 ) -> _PreparedBase:
-    policy = options.get("measurement_selection_policy", MEASUREMENT_POLICY)
-    if policy not in MEASUREMENT_POLICIES:
+    policy = options.get("measurement_selection_policy")
+    if policy is not None and policy not in MEASUREMENT_POLICIES:
         raise ValueError("Unknown measurement selection policy")
     work = options.get("shared") or SharedWork()
     slot = site.slot
@@ -1457,6 +1504,7 @@ def _prepare_base(
         meter_withdrawal_ids=options.get("meter_withdrawal_ids"),
         meter_policy=options.get("meter_policy", MeterHourPolicy.COMPLETE_HOURS),
         measurement_selection_policy=policy,
+        linked_pin=options.get("linked_pin"),
         recorded_left_out=options.get("recorded_left_out"),
         pinned_clock=options.get("pinned_clock"),
         days=days,
@@ -1704,6 +1752,7 @@ class RecordedCall:
     calculation: Calculation | None = None
     learns_price_stops: bool = False
     closing: Closing | None = None
+    linked_pin: LinkedPin | None = None
 
     @property
     def read_through(self) -> date | None:
@@ -1752,6 +1801,7 @@ class RecordedCall:
                 self.learns_price_stops if incident_revision_ids is None else None
             ),
             "measurement_selection_policy": self.measurement_selection_policy,
+            "linked_pin": self.linked_pin,
             "max_meter_end": self._effective_max_end(
                 incident_revision_ids, options.get("max_meter_end")
             ),
@@ -1871,6 +1921,7 @@ def recorded_call(
         recorded_calculation(row.version, source),
         source.get("learns_price_stops", False),
         Closing.recorded(source),
+        LinkedPin.recorded(source.get("linked_hours")) if policy == LINKED_POLICY else None,
     )
 
 
@@ -1889,6 +1940,8 @@ def prepared_together(rows: Iterable[MethodIssue]) -> list[list[MethodIssue]]:
                 "calculation",
                 "provisional_clock",
                 "meter_sha256",
+                "measurement_selection_policy",
+                "linked_hours",
                 "age_hours_sha256",
             )
         ]
@@ -1899,13 +1952,24 @@ def prepared_together(rows: Iterable[MethodIssue]) -> list[list[MethodIssue]]:
 def has_complete_pre_exclusion_meter_pin(row: MethodIssue) -> bool:
     if row.configuration is None or not pins_reads(row.inputs):
         return False
-    if row.inputs.get("measurement_selection_policy") != MEASUREMENT_POLICY:
+    policy = row.inputs.get("measurement_selection_policy")
+    if policy not in (MEASUREMENT_POLICY, LINKED_POLICY):
         return False
-    if row.configuration.measurement_basis == MeasurementBasis.AC_GENERATION:
+    ac = row.configuration.measurement_basis == MeasurementBasis.AC_GENERATION
+    if ac and policy == MEASUREMENT_POLICY:
         return True
     call = recorded_call(row)
     window = call.window
-    if window.end <= window.start or window.cutoff <= window.start:
+    if call.linked_pin:
+        linked_hours.read_hours(
+            call.linked_pin,
+            row.plant_id,
+            call.site.measurement_basis,
+            window.start,
+            window.end,
+            window.cutoff,
+        )
+    if ac or window.end <= window.start or window.cutoff <= window.start:
         return True
     configurations = meter_configurations_at(
         row.plant, window.cutoff, evidence_id_cutoff=call.meter_evidence_id_cutoff
@@ -2043,6 +2107,9 @@ def recorded_inputs_match(row: MethodIssue, replay: PreparedCall) -> bool:
     return (
         recorded_weather_inputs_match(row, replay)
         and recorded_centre_runs_match(row, replay)
+        and replay.manifest.get("linked_hours") == row.inputs.get("linked_hours")
+        and replay.manifest["measurement_selection_policy"]
+        == row.inputs.get("measurement_selection_policy", LEGACY_MEASUREMENT_POLICY)
         and replay.manifest.get("meter_withdrawal_ids") == row.inputs.get("meter_withdrawal_ids")
         and all(replay.manifest[key] == row.inputs[key] for key in digests)
     )
