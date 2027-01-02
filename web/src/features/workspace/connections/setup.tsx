@@ -219,10 +219,8 @@ const advice: Record<
     | "busy"
     | "quota"
     | "listingFailed"
-    | "uncertain"
 > = {
     listing_failed: "listingFailed",
-    login_abandoned: "uncertain",
     login_uncertain: "busy",
     login_refused: "refused",
     unknown_account: "unknown",
@@ -256,14 +254,9 @@ export function remedy(account: Account) {
 export function canRetry(account: Account) {
     return (
         !!account.failure &&
-        ![
-            "quota",
-            "busy",
-            "shared",
-            "uncertain",
-            "listingFailed",
-            "wrongHost",
-        ].includes(remedy(account))
+        !["quota", "busy", "shared", "listingFailed", "wrongHost"].includes(
+            remedy(account),
+        )
     );
 }
 
@@ -295,13 +288,19 @@ export function Repair({ account, act, hosts }: Task & { hosts: string[] }) {
             <Notice warning>
                 {t(message)}{" "}
                 {account.next_attempt &&
-                    t("nextAttempt", {
-                        time: formatShortTime(
-                            locale,
-                            account.next_attempt,
-                            "Europe/Istanbul",
-                        ),
-                    })}
+                    t(
+                        account.failure === "listing_failed" &&
+                            account.phase === "active"
+                            ? "retryFrom"
+                            : "nextAttempt",
+                        {
+                            time: formatShortTime(
+                                locale,
+                                account.next_attempt,
+                                "Europe/Istanbul",
+                            ),
+                        },
+                    )}
             </Notice>
             {credentials && <Credentials account={account} />}
             {(changeHost ||

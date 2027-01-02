@@ -1,5 +1,6 @@
 import json
 import zlib
+from decimal import Decimal
 from typing import TYPE_CHECKING, Any, cast
 
 from django.contrib.postgres.fields import ArrayField
@@ -209,7 +210,7 @@ class LinkedHour(models.Model):
             models.CheckConstraint(
                 condition=Q(minutes__in=[15, 60], basis__in=["export", "inverter"])
                 & (Q(quality="complete", mwh__isnull=False) | Q(quality="incomplete", mwh=None))
-                & Q(stated_kwh__gte=0),
+                & Q(stated_kwh__gte=0, stated_kwh__lt=Decimal("1e12"), mwh__lt=Decimal("1e9")),
                 name="linkedhour_reading_chk",
             ),
             models.CheckConstraint(

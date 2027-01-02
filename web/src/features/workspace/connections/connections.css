@@ -151,3 +151,7 @@
     background: var(--white);
     padding-bottom: var(--space-3);
 }
+.link-task .link-copy + .button,
+.link-task .notice > .button-group {
+    margin-top: var(--space-3);
+}

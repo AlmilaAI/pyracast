@@ -465,9 +465,14 @@ def test_listing_does_not_block_live(
     collect(pk, transport=httpx.MockTransport(sim))
     row = details(client, firm, pk)
     assert row["phase"] == "active"
+    assert row["next_attempt"]
     assert send(client, firm, "check", row).status_code == 200
     collect(pk, transport=httpx.MockTransport(sim))
-    assert send(client, firm, "cancel", details(client, firm, pk)).status_code == 200
+    waiting = details(client, firm, pk)
+    assert waiting["failure"] == "listing_failed"
+    assert waiting["next_attempt"] == row["next_attempt"]
+    assert send(client, firm, "cancel", waiting).status_code == 200
+    assert not details(client, firm, pk)["next_attempt"]
     assert any(op == "getDevRealKpi" for _, op, _ in sim.calls)
 
 
@@ -775,3 +780,89 @@ def test_delay_uses_daylight_and_recorded_stops(
     assert details(client, firm, pk)["plants"][0]["link"]["state"] == "waiting"
     monkeypatch.setattr(timezone, "now", lambda: NOW - timedelta(days=10))
     assert not client.get(url(firm)).json()["plants"]
+
+
+@pytest.mark.parametrize("stuck", [True, False])
+@override_settings(PYRACAST_PLANT_LINKS=True)
+def test_one_throttle_still_distinguishes_silence(
+    firm: System, monkeypatch: pytest.MonkeyPatch, stuck: bool
+) -> None:
+    at = NOW - timedelta(hours=6)
+    monkeypatch.setattr(timezone, "now", lambda: at)
+    client = admin(firm.member)
+    row = start(client, firm)
+    pk = row["id"]
+    sim = Simulator(setup=True, stuck=stuck)
+    transport = httpx.MockTransport(sim)
+    send(client, firm, "check", row)
+    collect(pk, transport=transport)
+    send(
+        client,
+        firm,
+        "choose",
+        details(client, firm, pk),
+        choices=[{"code": "NE=1", "plant": Plant.objects.get().pk}],
+    )
+    sim.refuse = {"getDevRealKpi": 407}
+    collect(pk, transport=transport)
+    sim.refuse = {}
+    for _ in range(18):
+        at += timedelta(minutes=11)
+        collect(pk, transport=transport)
+    assert details(client, firm, pk)["plants"][0]["link"]["state"] == (
+        "silent" if stuck else "latest"
+    )
+
+
+def test_relisting_renews_an_expired_session(
+    firm: System, linked: tuple[Client, Simulator, int]
+) -> None:
+    client, sim, pk = linked
+    sim.sessions.clear()
+    send(client, firm, "check", details(client, firm, pk))
+    collect(pk, transport=httpx.MockTransport(sim))
+    row = details(client, firm, pk)
+    assert row["phase"] == "choose"
+    assert not row["failure"]
+    assert sum(n for (_, op, _), n in sim.calls.items() if op == "login") == 2
+
+
+@pytest.mark.parametrize("operator", [False, True])
+def test_restart_after_two_interrupted_renewals(
+    firm: System,
+    linked: tuple[Client, Simulator, int],
+    monkeypatch: pytest.MonkeyPatch,
+    operator: bool,
+) -> None:
+    from django.core.management import call_command
+    from django.core.management.base import CommandError
+
+    client, sim, pk = linked
+    original = SourceGrant.objects.get().pk
+    at = NOW + timedelta(hours=1)
+    monkeypatch.setattr(timezone, "now", lambda: at)
+
+    def cut(request: httpx.Request) -> httpx.Response:
+        assert request.url.path.endswith("/login")
+        raise InterruptedError
+
+    for _ in range(2):
+        with pytest.raises(InterruptedError):
+            collect(pk, transport=httpx.MockTransport(cut))
+        at += timedelta(minutes=10)
+        collect(pk, transport=httpx.MockTransport(sim))
+        at += timedelta(minutes=30)
+    failed = details(client, firm, pk)
+    assert failed["failure"] == "login_abandoned"
+    if operator:
+        call_command("link_source", "--retry", str(pk))
+        with pytest.raises(CommandError):
+            call_command("link_source", "--retry", str(pk))
+    else:
+        assert send(client, firm, "retry", failed).status_code == 200
+        assert send(client, firm, "retry", failed).status_code == 400
+    collect(pk, transport=httpx.MockTransport(sim))
+    repaired = details(client, firm, pk)
+    assert not repaired["failure"]
+    assert repaired["phase"] == "active"
+    assert SourceGrant.objects.get(revoked_at=None).pk == original

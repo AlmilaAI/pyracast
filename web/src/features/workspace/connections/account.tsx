@@ -104,11 +104,15 @@ export function Accounts({
     );
 }
 
-function Remove({ account, act }: Task) {
+function Remove({
+    account,
+    act,
+    plant,
+}: Task & { plant?: Account["plants"][number] }) {
     const t = useTranslations("Connections");
     const [confirm, setConfirm] = useState(false);
-    const count = plantCount(account);
-    const label = t(count ? "remove" : "cancelSetup");
+    const count = plant ? 1 : plantCount(account);
+    const label = t(plant ? "unlink" : count ? "remove" : "cancelSetup");
     return confirm ? (
         <ConfirmAction
             label={label}
@@ -117,8 +121,15 @@ function Remove({ account, act }: Task) {
             confirming={label}
             pending={false}
             onCancel={() => setConfirm(false)}
-            onConfirm={() => act({ action: "remove" })}
+            onConfirm={() =>
+                act(
+                    plant
+                        ? { action: "unlink", station: plant.code }
+                        : { action: "remove" },
+                )
+            }
         >
+            {plant && `${plant.name} · `}
             {count ? t("removeHelp", { count }) : label}
         </ConfirmAction>
     ) : (
@@ -203,14 +214,7 @@ function Manage({ account, act, tenant }: Task & { tenant: number }) {
                         <span className="fine">{p.station}</span>
                         {p.missing && <span>{t("missing")}</span>}
                         {p.missing && account.owned && (
-                            <button
-                                className="text-button"
-                                onClick={() =>
-                                    act({ action: "unlink", station: p.code })
-                                }
-                            >
-                                {t("unlink")}
-                            </button>
+                            <Remove account={account} act={act} plant={p} />
                         )}
                         <LinkLine link={p.link} />
                     </div>

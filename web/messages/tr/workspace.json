@@ -77,7 +77,7 @@
         "owner": "Santral sahibinden FusionSolar’da Santral Ayarları → API Erişimi iznini açmasını isteyin.",
         "busy": "Bağlantı şu anda kurulamıyor. Yeniden deneyeceğiz.",
         "quota": "FusionSolar’ın günlük sınırına ulaşıldı. Yeniden deneyeceğiz.",
-        "uncertain": "Giriş doğrulanamadı. Destek ekibine başvurun.",
+        "retryFrom": "Yeniden deneyebileceğiniz saat · {time}",
         "replace": "Yeni sistem kodu oluştur",
         "error": "Güncel durum alınamadı.",
         "associated": "Associated user",

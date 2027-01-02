@@ -274,6 +274,10 @@ def test_authorization_and_stdin(account: SourceAccount, monkeypatch: pytest.Mon
     assert a.granted_by
     assert b.granted_by
     assert a.plant.region.tenant_id != b.plant.region.tenant_id
+    with pytest.raises(CommandError, match="at least one grant"):
+        call_command("link_source", "fusionsolar", account.host, "reader")
+    with pytest.raises(CommandError, match="alone"):
+        call_command("link_source", "fusionsolar", "--retry", str(account.pk))
     for maker, host, code, user, secret in [
         ("../bad", account.host, "NE=4", a.granted_by.user_id, "simulation"),
         ("fusionsolar", "intl.fusionsolar.huawei.com", "NE=4", a.granted_by.user_id, "simulation"),
@@ -1171,3 +1175,23 @@ def test_grant_tenant_guard(account: SourceAccount) -> None:
     a, b = SourceGrant.objects.order_by("pk")
     with pytest.raises(IntegrityError):
         SourceGrant.objects.filter(pk=a.pk).update(granted_by=b.granted_by)
+
+
+@pytest.mark.parametrize("column", ["mwh", "stated_kwh"])
+@pytest.mark.parametrize("value", ["NaN", "Infinity", "-Infinity"])
+def test_hour_rejects_nonfinite_energy(account: SourceAccount, column: str, value: str) -> None:
+    from django.db import DataError, connection
+
+    grant = SourceGrant.objects.filter(account=account).first()
+    assert grant
+    with connection.cursor() as cursor, pytest.raises((DataError, IntegrityError)):
+        cursor.execute(
+            """INSERT INTO links_linkedhour
+            (grant_id,basis,start,minutes,stated_kwh,mwh,reported,expected,quality,revision,arrived_at,available_at)
+            VALUES (%s,'export',now(),60,%s,%s,1,1,'complete',1,now(),now())""",
+            [
+                grant.pk,
+                value if column == "stated_kwh" else "1",
+                value if column == "mwh" else "0.001",
+            ],
+        )

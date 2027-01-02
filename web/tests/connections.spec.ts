@@ -290,7 +290,15 @@ test("a missing plant remains visible through cancellation and can be unlinked",
         page.getByText("1 santral eşleşti", { exact: true }),
     ).toBeVisible();
     await button(page, "Vazgeç").click();
-    await button(page, "Bu santralin bağlantısını kaldır").click();
+    const disconnect = button(page, "Bu santralin bağlantısını kaldır");
+    await disconnect.click();
+    await expect(
+        page.getByText(/NE=1 · 1 santralden artık veri alınmayacak/),
+    ).toBeVisible();
+    await button(page, "Vazgeç").click();
+    expect(posts.at(-1)).toMatchObject({ action: "cancel" });
+    await disconnect.click();
+    await disconnect.click();
     await expect(page).toHaveURL(new RegExp(path + "$"));
     expect(posts.at(-1)).toMatchObject({
         action: "unlink",
@@ -754,4 +762,71 @@ test("two stations proposed for a single plant need a decision", async ({
     await expect(pairs.first()).toHaveValue("0");
     await expect(pairs.last()).toHaveValue("0");
     await expect(button(page, "Seçimi onayla (0)")).toBeDisabled();
+});
+
+test("a refused list shows when it can be requested and when it will run", async ({
+    page,
+}) => {
+    const waiting = {
+        ...account,
+        failure: "listing_failed",
+        next_attempt: "2027-02-01T21:00:00Z",
+    };
+    await transitions(page, waiting, [
+        { ...waiting, phase: "checking" },
+        account,
+    ]);
+    await page.goto(detail);
+    await expect(
+        page.getByText(/Yeniden deneyebileceğiniz saat · .*00:00/),
+    ).toBeVisible();
+    await button(page, "Santralleri seç").click();
+    await expect(page.getByText(/Bir sonraki deneme · .*00:00/)).toBeVisible();
+    await expect(page.getByText(/aranıyor/)).toHaveCount(0);
+    await button(page, "Vazgeç").click();
+    await expect(page.getByText(/Bir sonraki deneme/)).toHaveCount(0);
+});
+
+test("a twice interrupted login can be retried without a code", async ({
+    page,
+}) => {
+    const posts = await transitions(
+        page,
+        { ...account, failure: "login_abandoned" },
+        [account],
+    );
+    await page.goto(detail);
+    await expect(page.locator("code")).toHaveCount(0);
+    await expect(button(page, "Yeniden bağla")).toBeVisible();
+    await button(page, "Yeniden bağla").click();
+    await expect(button(page, "Santralleri seç")).toBeVisible();
+    expect(posts).toEqual([{ action: "retry", account: 1, revision: 1 }]);
+});
+
+test("on a phone the removal controls have space below the warning", async ({
+    page,
+}) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await setup(page, [account]);
+    await page.goto(detail);
+    const remove = button(page, "Bağlantıyı kaldır");
+    await remove.click();
+    const gap = await page
+        .getByRole("region", { name: "Bağlantıyı kaldır" })
+        .locator(".button-group")
+        .evaluate((e) => parseFloat(getComputedStyle(e).marginTop));
+    expect(gap).toBeGreaterThan(0);
+});
+
+test("the replacement button clears the login box on a phone", async ({
+    page,
+}) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await setup(page, [{ ...account, failure: "login_refused" }]);
+    await page.goto(detail);
+    const replace = button(page, "Yeni sistem kodu oluştur");
+    await expect(replace).toBeVisible();
+    const box = await page.locator(".link-copy").boundingBox();
+    const control = await replace.boundingBox();
+    expect(control!.y).toBeGreaterThan(box!.y + box!.height);
 });

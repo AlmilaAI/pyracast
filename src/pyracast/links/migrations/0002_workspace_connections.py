@@ -1,3 +1,5 @@
+from decimal import Decimal
+
 import django.contrib.postgres.fields
 import django.db.models.deletion
 from django.db import migrations, models
@@ -177,7 +179,9 @@ class Migration(migrations.Migration):
                         models.Q(("mwh", None), ("quality", "incomplete")),
                         _connector="OR",
                     ),
+                    ("mwh__lt", Decimal("1E+9")),
                     ("stated_kwh__gte", 0),
+                    ("stated_kwh__lt", Decimal("1E+12")),
                 ),
                 name="linkedhour_reading_chk",
             ),

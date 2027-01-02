@@ -77,7 +77,7 @@
         "owner": "Ask the plant owner to enable Plant Settings → Access to API in FusionSolar.",
         "busy": "The connection is unavailable right now. We will try again.",
         "quota": "FusionSolar reached its daily limit. We will try again.",
-        "uncertain": "We could not verify the login. Contact support.",
+        "retryFrom": "Available to retry from {time}",
         "replace": "Create a new system code",
         "error": "Could not load the current status.",
         "associated": "Associated user",

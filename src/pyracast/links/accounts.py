@@ -75,6 +75,28 @@ def connect(
     return account
 
 
+def resume_login(account: SourceAccount) -> None:
+    if account.phase == "active":
+        account.phase = "reconnect"
+    account.session = b""
+    account.renewing = False
+    account.refusal = ""
+
+
+@transaction.atomic
+def retry_interrupted_login(pk: int) -> SourceAccount:
+    account = SourceAccount.objects.select_for_update().get(
+        pk=pk, status=State.BLOCKED, failure="login_abandoned"
+    )
+    resume_login(account)
+    account.revision += 1
+    account.status = State.READY
+    account.due_at = timezone.now()
+    account.dispatched_at = None
+    account.save()
+    return account
+
+
 def _grant(account: SourceAccount, grants: list[tuple[str, int, int]], candidate: bool) -> None:
     owners = dict(
         Plant.objects.active()

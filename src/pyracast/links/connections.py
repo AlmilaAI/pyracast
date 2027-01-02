@@ -1,6 +1,6 @@
 import secrets
 from collections import defaultdict
-from datetime import date, datetime
+from datetime import UTC, date, datetime
 from string import ascii_letters, digits
 
 from django.conf import settings
@@ -13,7 +13,7 @@ from pyracast.accounts.authorization import Member, authorize_change, own_member
 from pyracast.accounts.models import Membership, WorkspaceRole
 from pyracast.encryption import secret_cipher
 from pyracast.errors import DomainError, ErrorCode
-from pyracast.links.accounts import forget_account, revoke_grants
+from pyracast.links.accounts import forget_account, resume_login, revoke_grants
 from pyracast.links.contract import Row
 from pyracast.links.discovery import clear_stations, stations
 from pyracast.links.makers.fusionsolar import EU_HOSTS, HOSTS
@@ -124,6 +124,13 @@ def dashboard(tenant: int, pk: int | None) -> Row:
             not in {"busy", "unavailable", "throttle", "daily_cap", "login_uncertain"}
         ):
             row["failure"] = ""
+        if row["failure"] == "listing_failed" or (
+            account.phase == "checking" and not row["failure"]
+        ):
+            until = account.pace.get("stations", {}).get("until", 0)
+            if until > now.timestamp() and account.accepted_at and by_account[account.pk]:
+                row["failure"] = "listing_failed"
+                row["next_attempt"] = datetime.fromtimestamp(until, UTC)
         if pk and owned:
             if account.phase == "choose":
                 found = stations(account, now)
@@ -237,17 +244,8 @@ def _recheck(account: SourceAccount, tenant: int) -> None:
                 grant.progress.pop("inventory", None)
             grant.refusal = ""
             grant.save(update_fields=["progress", "refusal"])
-    elif account.failure and account.workspace_id == tenant:
-        if account.status != State.BLOCKED or account.failure in {
-            "login_uncertain",
-            "login_abandoned",
-        }:
-            raise DomainError(ErrorCode.INVALID_REQUEST)
-        if account.phase == "active":
-            account.phase = "reconnect"
-        account.session = b""
-        account.renewing = False
-        account.refusal = ""
+    elif account.failure and account.workspace_id == tenant and account.status == State.BLOCKED:
+        resume_login(account)
     else:
         raise DomainError(ErrorCode.INVALID_REQUEST)
 

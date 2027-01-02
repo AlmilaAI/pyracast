@@ -169,12 +169,16 @@ def _isolate(task: Task) -> None:
 def _failure(account: SourceAccount, task: Task, reason: str, now: datetime) -> None:
     if account.refusal == "login_pending":
         _login_failed(account, reason, now)
+    elif reason == "expired" and not account.renewing:
+        account.renewing = True
+        account.session = b""
     elif (
         task.endpoint == "stations"
         and SourceGrant.objects.filter(account=account, revoked_at=None).exists()
     ):
         clear_stations(account)
         account.phase = "active"
+        account.renewing = False
         account.failure = "listing_failed"
         account.revision += 1
         _pace(account, task, reason, now)
@@ -191,11 +195,7 @@ def _failure(account: SourceAccount, task: Task, reason: str, now: datetime) -> 
     elif reason in BLOCK:
         _block(account, reason)
     elif reason == "expired":
-        if account.renewing:
-            _block(account, "session_lost")
-        else:
-            account.renewing = True
-            account.session = b""
+        _block(account, "session_lost")
     else:
         if reason == "unsupported":
             for device in task.devices:
@@ -430,7 +430,7 @@ def _turn(pk: int, token: UUID, client: httpx.Client, deadline: datetime) -> boo
             _failure(account, task, error.reason, timezone.now())
             account.save()
             return (
-                (not listing or account.phase == "active")
+                (not listing or account.phase == "active" or error.reason == "expired")
                 and account.status == State.RUNNING
                 and account.refusal
                 not in {
