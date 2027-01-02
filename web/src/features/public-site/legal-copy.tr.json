@@ -286,14 +286,9 @@
                         ],
                         ["Dil tercihi", "pyracast_language", "365 gün"],
                         [
-                            "Ana sayfada seçtiğiniz santral",
-                            "pyracast.chosenPlant",
+                            "Sitede seçtiğiniz santral",
+                            "pyracast.chosenPlant, pyracast.chosenPlantName",
                             "Seçim kullanılana veya sekme kapanana kadar"
-                        ],
-                        [
-                            "Gün doğumu animasyonunu bir kez gösterme",
-                            "sunrise",
-                            "Sekme kapanana kadar"
                         ],
                         [
                             "Giriş dönüşü, davet ve tek seferlik uyarılar",

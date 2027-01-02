@@ -286,14 +286,9 @@
                         ],
                         ["Language choice", "pyracast_language", "365 days"],
                         [
-                            "Plant selected on the home page",
-                            "pyracast.chosenPlant",
+                            "Plant selected on the site",
+                            "pyracast.chosenPlant, pyracast.chosenPlantName",
                             "Until the selection is used or the tab closes"
-                        ],
-                        [
-                            "Show the sunrise animation once",
-                            "sunrise",
-                            "Until the tab closes"
                         ],
                         [
                             "Sign-in return, invitations and one-time notices",

@@ -8,6 +8,7 @@ import { contactCopy } from "../src/features/public-site/contact-copy";
 import { legalCopy } from "../src/features/public-site/legal-copy";
 import { contactEmailMarkup, mailtoHref } from "../src/ui/contact-email";
 import { signUpPath } from "../src/lib/chosen-plant";
+import { chosenPlantKey, chosenPlantNameKey } from "../src/lib/sign-up-path";
 import { trialPaths, trialUpdated } from "../src/lib/trial-metadata";
 import {
     clippingLabPath,
@@ -728,6 +729,11 @@ test("the legal pages keep app names, avoid legalese and placeholders, and revea
         expect(storage!.paragraphs!.join(" "), language).toContain(
             catalogue.KeptFigures.label,
         );
+        const stored = JSON.stringify(storage!.table);
+        expect(stored, language).toContain(
+            `"${chosenPlantKey}, ${chosenPlantNameKey}"`,
+        );
+        expect(stored, language).not.toContain("sunrise");
     }
     for (const [language, expected] of [
         [
