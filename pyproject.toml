@@ -85,6 +85,7 @@ line-length = 100
 "deploy/bootstrap_database.py" = "py312"
 "deploy/content_sync.py" = "py312"
 "deploy/edge_gate.py" = "py312"
+"deploy/frozen.py" = "py312"
 "deploy/host.py" = "py312"
 "deploy/host_contract.py" = "py312"
 "deploy/image_rescan.py" = "py312"
