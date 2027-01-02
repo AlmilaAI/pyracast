@@ -17,6 +17,7 @@ from pyracast.plants.production import production_history
 from pyracast.plants.production_changes import ObservationInput
 from pyracast.regions.models import Region
 from tests.support.domain import System, declared_start
+from tests.support.immutable_rows import replace_rows
 from tests.support.plant_operations import make_plant
 from tests.support.production_files import enter_observations
 from tests.support.production_history import upload
@@ -59,7 +60,7 @@ def pacific_plant(monkeypatch: pytest.MonkeyPatch) -> tuple[System, Plant]:
     system, plant = make_plant(monkeypatch)
     location = {"latitude": -20.0, "longitude": -87.5, "timezone": "America/Lima"}
     Region.objects.filter(pk=system.region.pk).update(**location)
-    PlantConfiguration.objects.filter(plant=plant).update(**location)
+    replace_rows(PlantConfiguration.objects.filter(plant=plant), **location)
     plant.refresh_from_db()
     return system, plant
 
@@ -181,7 +182,7 @@ def test_history_preserves_dst_interval_bounds(
     system, plant = make_plant(monkeypatch)
     system.region.timezone = "Europe/Berlin"
     system.region.save(update_fields=("timezone",))
-    PlantConfiguration.objects.filter(plant=plant).update(timezone=system.region.timezone)
+    replace_rows(PlantConfiguration.objects.filter(plant=plant), timezone=system.region.timezone)
     result = production_history(plant, start_date=day, end_date=day, resolution_minutes=30)
     assert len(result["intervals"]) == count
     assert len({row["starts_at"] for row in result["intervals"]}) == count
@@ -388,7 +389,7 @@ def test_dst_quarter_production_history_emits_92_and_100_intervals_with_midnight
     zone = "Europe/Berlin"
     system.region.timezone = zone
     Region.objects.filter(pk=system.region.pk).update(timezone=zone)
-    PlantConfiguration.objects.filter(plant=plant).update(timezone=zone)
+    replace_rows(PlantConfiguration.objects.filter(plant=plant), timezone=zone)
     plant.refresh_from_db()
 
     start, end = local_day_bounds(day, zone)

@@ -71,6 +71,7 @@ from pyracast.regions.models import Region
 from tests.support.budgets import captured_statements
 from tests.support.customer_ranks import mail_to
 from tests.support.epias import PASSWORD, TICKET, USERNAME
+from tests.support.immutable_rows import replace_rows
 from tests.support.market_prices import (
     direction_rows,
     marginal_price_rows,
@@ -1165,7 +1166,7 @@ def test_price_and_batch_edge_cases_never_spin_or_cross_morning_protection(
 
     install_store(monkeypatch)
     connected(monkeypatch)
-    PlantConfiguration.objects.update(production_start=YESTERDAY)
+    replace_rows(PlantConfiguration.objects, production_start=YESTERDAY)
 
     # Low-allowance pause pauses leading() directly as well as reserve().
     MarketAccount.objects.update_or_create(

@@ -47,6 +47,7 @@ from pyracast.regions.models import Region
 from pyracast.trash import restore_region, trash_region
 from tests.support.concurrency import behind_held_statement, paused_in
 from tests.support.domain import System
+from tests.support.immutable_rows import replace_rows
 from tests.support.method_email import (
     MORNING,
     TODAY,
@@ -719,7 +720,7 @@ def test_a_late_reminder_does_not_wait_when_its_figure_is_already_published(
     )
     if published == "old-location":
         assert catch_up.configuration_id is not None
-        PlantConfiguration.objects.filter(pk=catch_up.configuration_id).update(latitude=41.5)
+        replace_rows(PlantConfiguration.objects.filter(pk=catch_up.configuration_id), latitude=41.5)
     morning_job(site, SlotStatus.PENDING, phase=SlotPhase.CATCH_UP, due=local("11:35"))
     delivery_id = reminder(local("11:30"))
     if published != "issued":

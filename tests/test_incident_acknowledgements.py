@@ -54,6 +54,7 @@ from pyracast.shared_correction.part_out import WholeHour, WholePlantDay
 from pyracast.trash import trash_region
 from tests.support.budgets import assert_scale_invariant, query_budget
 from tests.support.domain import NOW, System, make_system
+from tests.support.immutable_rows import replace_rows
 from tests.support.method_email import HOUR, TODAY, TOMORROW, issue
 from tests.support.method_issues import enroll
 from tests.support.support_visits import editing_on, operator_in_visit, support_headers
@@ -1479,8 +1480,9 @@ def test_review_regressions_delivery_cutoff_full_stop_capacity_answered_and_subh
     # 3. Overlapping sub-hourly full stop + non-binding grid limit (8 MW on quarters [2,3,5,6] MW)
     #    must evaluate both scenarios at 15-min resolution -> exact 0.0 MWh (not fake 0.75 MWh!).
     monkeypatch.setattr("django.utils.timezone.now", lambda: noon)
-    PlantConfiguration.objects.filter(pk=plant.current_configuration.pk).update(
-        measurement_basis=MeasurementBasis.NET_EXPORT
+    replace_rows(
+        PlantConfiguration.objects.filter(pk=plant.current_configuration.pk),
+        measurement_basis=MeasurementBasis.NET_EXPORT,
     )
     plant.current_configuration.refresh_from_db()
     MethodIssue.objects.filter(pk=today_issue.pk).delete()

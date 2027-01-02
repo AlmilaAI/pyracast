@@ -53,6 +53,7 @@ from tests.support.api import verified_admin
 from tests.support.approvals import approve_region
 from tests.support.concurrency import behind_open_transaction, committed_elsewhere
 from tests.support.domain import NOW, System, make_system, plant_today
+from tests.support.immutable_rows import replace_rows
 from tests.support.ob4 import SiteFree, site_free_approval
 from tests.support.ob4 import site_free as site_free
 from tests.support.plant_api import layout_codes
@@ -1761,8 +1762,9 @@ def test_console_shows_named_refusal_reasons_instead_of_fixed_panel_notice() -> 
 
     # 3. Missing inverter capacity on ac_generation shows named reason on console and customer API.
     assert plant.current_configuration_id is not None
-    PlantConfiguration.objects.filter(pk=plant.current_configuration_id).update(
-        measurement_basis=MeasurementBasis.AC_GENERATION
+    replace_rows(
+        PlantConfiguration.objects.filter(pk=plant.current_configuration_id),
+        measurement_basis=MeasurementBasis.AC_GENERATION,
     )
     en_missing_ac = admin_client.get(f"/admin/plants/{system.region.pk}/").content.decode()
     assert "Inverter capacity is not known for this inverter-output meter." in en_missing_ac
@@ -1778,8 +1780,9 @@ def test_console_shows_named_refusal_reasons_instead_of_fixed_panel_notice() -> 
     assert layout_codes(params) == ["missing_inverter_capacity"]
 
     # 4. Storage behind net-export meter shows named reason on console and customer API.
-    PlantConfiguration.objects.filter(pk=plant.current_configuration_id).update(
-        measurement_basis=MeasurementBasis.NET_EXPORT
+    replace_rows(
+        PlantConfiguration.objects.filter(pk=plant.current_configuration_id),
+        measurement_basis=MeasurementBasis.NET_EXPORT,
     )
     record_capacity(
         plant,

@@ -182,6 +182,7 @@ from tests.support.domain import NOW, address, labelled, make_system
 from tests.support.epias import TICKET
 from tests.support.filed_plans import declaration, record_for
 from tests.support.hosted_weather import seed_hosted_runs
+from tests.support.immutable_rows import replace_rows
 from tests.support.market_prices import direction_rows, marginal_price_rows, price_rows
 from tests.support.meter_periods import CODE, OTHER_CODE, job_for
 from tests.support.metering import shorten_meter_history
@@ -3893,8 +3894,9 @@ def collect_meter_editions(market: Market, index: int, a: Applicant, b: Applican
         market.settlement_directory = {701: CODE, 802: OTHER_CODE}
         if b is not None:
             assert b.plant.current_configuration_id is not None
-            PlantConfiguration.objects.filter(pk=b.plant.current_configuration_id).update(
-                measurement_basis="ac_generation"
+            replace_rows(
+                PlantConfiguration.objects.filter(pk=b.plant.current_configuration_id),
+                measurement_basis="ac_generation",
             )
         request_directory_refresh([DirectoryScope.SETTLEMENT], now)
         reconcile_directory_at(now)

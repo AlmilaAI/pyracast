@@ -37,6 +37,7 @@ from pyracast.plants.models import Plant
 from tests.support.concurrency import behind_open_transaction
 from tests.support.domain import NOW
 from tests.support.epias import PASSWORD, TICKET, USERNAME
+from tests.support.immutable_rows import replace_rows
 from tests.support.job_states import (
     background_meter_competing,
     complete_meter_requirement,
@@ -487,8 +488,9 @@ def test_non_export_subscription_never_projects_or_waits_for_export_hours(
 
     system, plant = unconnected(monkeypatch)
     assert plant.current_configuration_id
-    PlantConfiguration.objects.filter(pk=plant.current_configuration_id).update(
-        measurement_basis="ac_generation"
+    replace_rows(
+        PlantConfiguration.objects.filter(pk=plant.current_configuration_id),
+        measurement_basis="ac_generation",
     )
     link = connect(plant, system.admin)
     config = link.plant.current_configuration
@@ -528,8 +530,8 @@ def test_three_year_archive_does_not_extend_either_entry_limit(
     assert PROVIDER_PLANT.eic
     old = TARGET - 1095 * DAY
     assert plant.current_configuration_id
-    PlantConfiguration.objects.filter(pk=plant.current_configuration_id).update(
-        production_start=old
+    replace_rows(
+        PlantConfiguration.objects.filter(pk=plant.current_configuration_id), production_start=old
     )
     for product, number in [
         ("realtime_generation", PROVIDER_PLANT.id),
@@ -739,8 +741,10 @@ def test_first_private_day_requires_an_hour_start_after_local_midnight(
 
     system, plant = unconnected(monkeypatch)
     assert plant.current_configuration_id is not None
-    PlantConfiguration.objects.filter(pk=plant.current_configuration_id).update(
-        production_start=TARGET, timezone="Asia/Tehran"
+    replace_rows(
+        PlantConfiguration.objects.filter(pk=plant.current_configuration_id),
+        production_start=TARGET,
+        timezone="Asia/Tehran",
     )
     link = connect(plant, system.admin)
     config = link.plant.current_configuration

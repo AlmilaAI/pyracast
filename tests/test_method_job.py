@@ -25,6 +25,7 @@ from pyracast.plants.models import PlantConfiguration, ProductionObservation
 from pyracast.solar import daylight_window
 from pyracast.update_clock import window_checks
 from tests.support.hosted_weather import recorded_history
+from tests.support.immutable_rows import replace_rows
 from tests.support.method_issues import (
     LIVE_SLOT as SLOT,
 )
@@ -631,7 +632,7 @@ def test_a_slot_failure_saves_the_reason_for_every_target_day(
     assert plant.current_configuration_id is not None
     configuration = PlantConfiguration.objects.filter(pk=plant.current_configuration_id)
     if failure == "no_configuration":
-        configuration.update(created_at=SLOT + timedelta(seconds=1))
+        replace_rows(configuration, created_at=SLOT + timedelta(seconds=1))
     elif failure == "unsupported_mounting":
         latest = latest_capacity(plant.pk)
         assert latest is not None
@@ -719,8 +720,10 @@ def test_a_moved_plant_issues_only_with_an_altitude_recorded_at_its_site(
     latitude, longitude = point
     Region.objects.filter(pk=system.region.pk).update(latitude=latitude, longitude=longitude)
     assert plant.current_configuration_id is not None
-    PlantConfiguration.objects.filter(pk=plant.current_configuration_id).update(
-        latitude=latitude, longitude=longitude
+    replace_rows(
+        PlantConfiguration.objects.filter(pk=plant.current_configuration_id),
+        latitude=latitude,
+        longitude=longitude,
     )
     calls = fake_version(monkeypatch)
     weather_transport(monkeypatch)
@@ -870,8 +873,9 @@ def test_a_polar_night_failure_uses_local_midnight_as_cutoff(
     enroll(system, plant, monkeypatch)
     fake_version(monkeypatch)
     assert plant.current_configuration_id is not None
-    PlantConfiguration.objects.filter(pk=plant.current_configuration_id).update(
-        created_at=SLOT + timedelta(seconds=1)
+    replace_rows(
+        PlantConfiguration.objects.filter(pk=plant.current_configuration_id),
+        created_at=SLOT + timedelta(seconds=1),
     )
     monkeypatch.setattr(timezone, "now", lambda: SLOT)
     deliver_method_issue(pending_slot(plant).pk)

@@ -52,6 +52,7 @@ from tests.support.domain import (
     plant_today,
 )
 from tests.support.errors import raises_code
+from tests.support.immutable_rows import replace_rows
 from tests.support.plant_operations import make_plant
 from tests.support.production_files import enter_observations
 
@@ -533,8 +534,9 @@ def test_plant_put_unchanged_returns_same_configuration(monkeypatch: pytest.Monk
 
 def _set_stale_location_revision(system: System, plant: Plant) -> dict[str, Any]:
     assert plant.current_configuration_id is not None
-    PlantConfiguration.objects.filter(pk=plant.current_configuration_id).update(
-        region_revision=system.region.revision + 1
+    replace_rows(
+        PlantConfiguration.objects.filter(pk=plant.current_configuration_id),
+        region_revision=system.region.revision + 1,
     )
     return {}
 

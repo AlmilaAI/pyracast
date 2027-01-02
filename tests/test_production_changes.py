@@ -57,6 +57,7 @@ from pyracast.plants.production_changes import (
 from tests.support.change_request_boundaries import make_request_case, review_fingerprint
 from tests.support.domain import NOW, System, declared_start, make_system
 from tests.support.errors import raises_code
+from tests.support.immutable_rows import replace_rows
 from tests.support.incidents import incident
 from tests.support.meter_periods import (
     OTHER_CODE,
@@ -3568,7 +3569,7 @@ def test_non_integer_hour_timezone_uses_local_hour_for_coverage_and_revert_outco
     system, plant = make_plant(monkeypatch, label="kolkata-tz")
     system.region.timezone = "Asia/Kolkata"
     system.region.save(update_fields=("timezone",))
-    PlantConfiguration.objects.filter(plant=plant).update(timezone="Asia/Kolkata")
+    replace_rows(PlantConfiguration.objects.filter(plant=plant), timezone="Asia/Kolkata")
     plant.refresh_from_db()
 
     start, _ = local_day_bounds(DAY, "Asia/Kolkata")

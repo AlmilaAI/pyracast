@@ -13,6 +13,7 @@ from pyracast.plants.models import (
     PlantConfiguration,
 )
 from tests.support.domain import NOW
+from tests.support.immutable_rows import replace_rows
 from tests.support.plant_operations import make_plant
 
 pytestmark = pytest.mark.django_db(transaction=True)
@@ -33,7 +34,7 @@ def test_absent_configuration_and_source_are_explicit(monkeypatch: pytest.Monkey
     assert result["freshness"] == "missing"
     assert result["unavailable_reason"] == "forecast_unavailable"
     assert result["result"] is None
-    PlantConfiguration.objects.update(created_at=NOW)
+    replace_rows(PlantConfiguration.objects, created_at=NOW)
     result = plant_outlook(
         access,
         system.tenant.pk,

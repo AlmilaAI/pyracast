@@ -732,8 +732,30 @@ SCHEMA_OBJECTS: tuple[SchemaObject, ...] = (
         ("id", "plant_id"),
     ),
     _immutable("incidents_incidentacknowledgement", "Recorded incident acknowledgements"),
+    _immutable("incidents_incidentrevision", "Recorded incident revisions"),
     _immutable("incidents_pricestopsetting", "Recorded price stop choices"),
     _immutable("links_linkedhour", "Recorded link hours"),
+    RowTrigger(
+        "plantconfiguration_immutable",
+        "plants_plantconfiguration",
+        "BEFORE UPDATE",
+        "refuse_plantconfiguration_update",
+        """
+            BEGIN
+                IF OLD.code_run = 0
+                    AND NEW.code_run > 0
+                    AND btrim(NEW.eic) <> ''
+                    AND (OLD.eic = '' OR NEW.eic = OLD.eic)
+                    AND to_jsonb(NEW) - ARRAY['eic', 'code_run']
+                        = to_jsonb(OLD) - ARRAY['eic', 'code_run']
+                THEN
+                    RETURN NEW;
+                END IF;
+                RAISE EXCEPTION 'Recorded plant configurations are immutable'
+                    USING ERRCODE = '23514';
+            END;
+            """,
+    ),
     CompositeForeignKey(
         "epiascollectionjob_connection_plant_fk",
         "metering_epiascollectionjob",

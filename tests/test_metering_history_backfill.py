@@ -13,6 +13,7 @@ from pyracast.plants.models import PlantConfiguration
 from pyracast.plants.operations import revise_plant
 from pyracast.plants.parameters import PlantParameters
 from tests.support.domain import NOW, declared_start
+from tests.support.immutable_rows import replace_rows
 from tests.support.metering import NEXT_NIGHT, connected
 from tests.support.metering_settlement import link_settlement
 
@@ -132,8 +133,10 @@ def test_initial_settlement_covers_twelve_complete_months_without_extending_real
     linked = attach(monkeypatch, plant, system.admin, initial_at, Meter(settlement=7001))
     EpiasCollectionJob.objects.all().delete()
     assert plant.current_configuration_id is not None
-    PlantConfiguration.objects.filter(pk=plant.current_configuration_id).update(
-        created_at=initial_at - timedelta(days=100), production_start=date(2025, 4, 1)
+    replace_rows(
+        PlantConfiguration.objects.filter(pk=plant.current_configuration_id),
+        created_at=initial_at - timedelta(days=100),
+        production_start=date(2025, 4, 1),
     )
     linked.refresh_from_db()
     identifiers = enqueue_initial_backfill(linked, initial_at)
