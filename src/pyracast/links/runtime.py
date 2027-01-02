@@ -26,7 +26,7 @@ from pyracast.links.accounts import active_grants
 from pyracast.links.connections import code_expired
 from pyracast.links.contract import Reader, RefusalError, reader
 from pyracast.links.discovery import append_page, clear_stations, expire_stations, stations
-from pyracast.links.installers import notify_ready
+from pyracast.links.installers import process_installer_links
 from pyracast.links.models import Device, SourceAccount, SourceGrant, State
 from pyracast.links.overview import record_poll
 from pyracast.links.schedule import DAY, ZONE, Task, budget, plan, route
@@ -49,7 +49,7 @@ def dispatch(actor: Actor[[int], None], now: datetime) -> int:
     if not settings.PYRACAST_PLANT_LINKS:
         return 0
     expire_stations(now)
-    notify_ready(now, PUBLISH_BATCH)
+    process_installer_links(now, PUBLISH_BATCH)
     due = SourceAccount.objects.filter(
         _due(now), Q(dispatched_at=None) | Q(dispatched_at__lte=now - DISPATCH_RESERVATION)
     )

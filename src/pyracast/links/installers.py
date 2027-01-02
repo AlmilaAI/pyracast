@@ -5,7 +5,7 @@ from django.conf import settings
 from django.core.exceptions import ObjectDoesNotExist
 from django.core.mail import EmailMultiAlternatives
 from django.db import transaction
-from django.db.models import Exists, OuterRef
+from django.db.models import Exists, F, OuterRef, Q, QuerySet, Subquery
 from django.template.loader import render_to_string
 from django.utils import timezone, translation
 from django.utils.crypto import salted_hmac
@@ -28,22 +28,54 @@ from pyracast.accounts.models import (
 from pyracast.errors import DomainError, ErrorCode
 from pyracast.links.connections import change, credentials, expire_code, hosts, rotate_pending_code
 from pyracast.links.contract import Row
-from pyracast.links.discovery import stations
+from pyracast.links.discovery import expire_stations, stations
 from pyracast.links.models import InstallerLink, SourceAccount, SourceGrant, State
 from pyracast.links.overview import summaries
+from pyracast.plants.models import active_plant
 
 LIFETIME = timedelta(days=14)
 
 
-def expire_installer_links(now: datetime, limit: int) -> int:
-    expired = InstallerLink.objects.filter(expires_at__lte=now)
-    rows = list(expired.order_by("expires_at").values_list("pk", "account_id")[:limit])
-    for _pk, account_id in rows:
+_next_check: datetime | None = None
+
+
+def _next_expiry() -> datetime | None:
+    stations = SourceAccount.objects.filter(discard_at__isnull=False).order_by("discard_at")
+    links = InstallerLink.objects.order_by("expires_at")
+    return (
+        stations.values_list("discard_at", flat=True)[:1]
+        .union(links.values_list("expires_at", flat=True)[:1], all=True)
+        .order_by("discard_at")
+        .first()
+    )
+
+
+def expire_disabled_setup(now: datetime, limit: int) -> int:
+    # No new setup can arrive while disabled. Both deadlines share the station sweep's lookup.
+    global _next_check
+    if settings.PYRACAST_PLANT_LINKS:
+        _next_check = None
+        return 0
+    if _next_check is None:
+        _next_check = _next_expiry() or now + timedelta(days=1)
+    if now < _next_check:
+        return 0
+    count = expire_stations(now, limit)
+    expired = InstallerLink.objects.filter(expires_at__lte=now).order_by("expires_at")
+    count += _expire_links(list(expired[: limit - count]), now)
+    _next_check = _next_expiry() or now + timedelta(days=1)
+    return count
+
+
+def _expire_links(links: list[InstallerLink], now: datetime) -> int:
+    if not links:
+        return 0
+    for link in links:
         try:
-            expire_code(account_id, now)
+            expire_code(link.account_id, now)
         except SourceAccount.DoesNotExist:
             continue
-    return expired.filter(pk__in=[pk for pk, _ in rows]).delete()[0]
+    return InstallerLink.objects.filter(pk__in=[link.pk for link in links]).delete()[0]
 
 
 def _digest(token: str) -> str:
@@ -78,14 +110,12 @@ def issuer(link: InstallerLink, account: SourceAccount) -> Membership:
 
 
 def _target(account: SourceAccount, site: int | None, now: datetime) -> SourceGrant | None:
-    if account.workspace_id is None:
-        raise SourceGrant.DoesNotExist
     grants = list(
         SourceGrant.objects.filter(
+            active_plant("plant__"),
             account=account,
-            plant__region__tenant_id=account.workspace_id,
+            plant__region__tenant_id=F("account__workspace_id"),
             revoked_at=None,
-            plant__region__deleted_at=None,
         )
         .select_related("account", "plant__region")
         .order_by("pk")
@@ -98,8 +128,6 @@ def _target(account: SourceAccount, site: int | None, now: datetime) -> SourceGr
             site and states[grant.pk]["state"] == "silent"
         ):
             return grant
-    if site:
-        raise SourceGrant.DoesNotExist
     return None
 
 
@@ -138,13 +166,14 @@ def share(
     if withdraw:
         if not link:
             raise DomainError(ErrorCode.INVALID_REQUEST)
-        if row.pace.get("login", {}).get("installer_until"):
-            rotate_pending_code(row)
+        rotate_pending_code(row)
         links.delete()
         row.revision += 1
         row.save()
         return {}
     target = None if repair_needed(row) else _target(row, site, now)
+    if site and not target:
+        raise SourceGrant.DoesNotExist
     site = target.plant.region_id if target else None
     inspection = target.missed_since if target and not target.denied_at else None
     if not link or (
@@ -156,7 +185,7 @@ def share(
         or (inspection and link.submitted_at)
         or _digest(_token(link)) != link.digest
     ):
-        if link and row.pace.get("login", {}).get("installer_until"):
+        if link:
             rotate_pending_code(row)
         empty = row.phase == "choose" and not stations(row, now)
         if not (target or empty or row.phase == "guide" or repair_needed(row)):
@@ -189,20 +218,16 @@ def _state(row: SourceAccount, link: InstallerLink, now: datetime) -> Row:
             return {"phase": "done"}
         raise InstallerLink.DoesNotExist
     if link.site_id:
-        try:
-            grant = _target(row, link.site_id, now)
-        except SourceGrant.DoesNotExist:
+        grant = _target(row, link.site_id, now)
+        if (
+            grant is None
+            or (grant.missed_since if not grant.denied_at else None) != link.inspection_since
+        ):
             return {"phase": "done"}
-        if grant is None:
-            raise InstallerLink.DoesNotExist
         if link.inspection_since:
             if link.submitted_at:
                 return {"phase": "inspected"}
-            if grant.missed_since != link.inspection_since or grant.denied_at:
-                return {"phase": "done"}
             return {"phase": "silent", "site": grant.plant.name}
-        if not grant.denied_at:
-            return {"phase": "done"}
         if grant.refusal == "owner_disabled":
             return {"phase": "repair", "failure": "owner_disabled", "site": grant.plant.name}
         return {"phase": "checking"}
@@ -212,8 +237,6 @@ def _state(row: SourceAccount, link: InstallerLink, now: datetime) -> Row:
         return {"phase": "guide"}
     if repair_needed(row):
         return {"phase": "repair", "failure": row.failure}
-    if row.phase == "active":
-        return {"phase": "done"}
     return {"phase": "checking", "failure": row.failure if row.next_attempt else ""}
 
 
@@ -228,7 +251,7 @@ def visit(
 ) -> Row:
     digest = _digest(token)
     pk = InstallerLink.objects.values_list("account_id", flat=True).get(digest=digest)
-    row = SourceAccount.objects.select_for_update().get(pk=pk, workspace__isnull=False)
+    row = SourceAccount.objects.select_for_update().get(pk=pk)
     link = InstallerLink.objects.get(account_id=pk, digest=digest)
     member = issuer(link, row)
     now = timezone.now()
@@ -308,31 +331,43 @@ def _queue(
     )
 
 
-@transaction.atomic
-def notify_ready(now: datetime, limit: int) -> None:
-    # Only the dispatcher has access to both setup events and the mail queue.
-    ready = SourceAccount.objects.filter(
+def _ready_workspace(now: datetime) -> QuerySet[SourceAccount]:
+    return SourceAccount.objects.filter(
         pk=OuterRef("account_id"),
         revision=OuterRef("revision") + 1,
         phase="choose",
         discard_at__gt=now,
         workspace__isnull=False,
     )
+
+
+def process_installer_links(now: datetime, limit: int) -> None:
+    # Look for both kinds of work before starting a transaction on an otherwise idle cycle.
     pending = InstallerLink.objects.filter(
-        Exists(ready),
-        expires_at__gt=now,
-        submitted_at__isnull=False,
-        notified_at=None,
-        site_id=None,
+        Q(expires_at__lte=now)
+        | Q(
+            Exists(_ready_workspace(now)),
+            submitted_at__isnull=False,
+            notified_at=None,
+            site_id=None,
+        )
     )
-    for link in pending.select_for_update(skip_locked=True).order_by("pk")[:limit]:
-        row = SourceAccount.objects.filter(
-            pk=link.account_id, phase="choose", revision=link.revision + 1
-        ).first()
-        if not row or not row.workspace_id or not stations(row, now):
-            continue
+    batch = list(pending.order_by("expires_at")[:limit])
+    _expire_links([link for link in batch if link.expires_at <= now], now)
+    ids = [link.pk for link in batch if link.expires_at > now]
+    if ids:
+        _notify_ready(ids, now)
+
+
+@transaction.atomic
+def _notify_ready(ids: list[int], now: datetime) -> None:
+    ready = _ready_workspace(now)
+    pending = InstallerLink.objects.filter(Exists(ready), pk__in=ids, notified_at=None).annotate(
+        workspace=Subquery(ready.values("workspace_id"))
+    )
+    for link in pending.select_for_update(skip_locked=True).order_by("pk"):
         member = (
-            reachable_administrators(row.workspace_id)
+            reachable_administrators(link.workspace)
             .select_related("tenant")
             .filter(pk=link.membership_id)
             .first()
@@ -371,10 +406,12 @@ def compose_installer_mail(
             ):
                 return unavailable
             path = f"/app/w/{member.tenant_id}/settings/?account={row.pk}"
+            expires = row.discard_at
             url = settings.PYRACAST_PUBLIC_ORIGIN + path
         else:
             if _state(row, link, now)["phase"] in {"done", "inspected", "checking"}:
                 return unavailable
+            expires = link.expires_at
             url = installer_url(link)
     except ObjectDoesNotExist:
         return unavailable
@@ -390,9 +427,6 @@ def compose_installer_mail(
             else _("%(firm)s asks you to set up or check read-only access in FusionSolar.")
         ) % {"firm": member.tenant.name}
         label = _("Choose plants") if ready else _("Open request")
-        expires = row.discard_at if ready else link.expires_at
-        if not expires:
-            return unavailable
         context = {
             "subject": subject,
             "text": text,

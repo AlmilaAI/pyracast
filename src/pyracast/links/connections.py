@@ -234,8 +234,8 @@ def code_expired(row: SourceAccount, now: datetime) -> bool:
 
 
 def rotate_pending_code(row: SourceAccount) -> None:
-    row.pace.get("login", {}).pop("installer_until", None)
-    if row.accepted_at and not row.candidate:
+    deadline = row.pace.get("login", {}).pop("installer_until", None)
+    if deadline is None or (row.accepted_at and not row.candidate):
         return
     row.failure = row.refusal = ""
     row.next_attempt = row.due_at = None

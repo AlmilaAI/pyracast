@@ -2,7 +2,6 @@ import json
 from datetime import datetime, timedelta
 from typing import cast
 
-from django.conf import settings
 from django.db.models import F
 from django.views.decorators.debug import sensitive_variables
 
@@ -22,27 +21,6 @@ def expire_stations(now: datetime, limit: int | None = None) -> int:
     if limit is not None:
         expired = expired.filter(pk__in=expired.order_by("discard_at").values("pk")[:limit])
     return expired.update(discovery=b"", discard_at=None, page=1, revision=F("revision") + 1)
-
-
-_next_check: dict[str, datetime] = {}
-
-
-def expire_disabled_stations(now: datetime, limit: int) -> int:
-    # While enabled the collector dispatcher expires lists. While off no new list
-    # can arrive, so sleep until the first remaining deadline or check again tomorrow.
-    if settings.PYRACAST_PLANT_LINKS:
-        _next_check.clear()
-        return 0
-    if now < _next_check.get("stations", now):
-        return 0
-    count = expire_stations(now, limit)
-    _next_check["stations"] = (
-        SourceAccount.objects.filter(discard_at__isnull=False)
-        .order_by("discard_at")
-        .values_list("discard_at", flat=True)
-        .first()
-    ) or now + timedelta(days=1)
-    return count
 
 
 @sensitive_variables()
