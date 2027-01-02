@@ -55,14 +55,18 @@ test("a refused write leaves neither an earlier plant nor its name", () => {
     ]) {
         rememberChosenPlant("40W0000000123047", "Old Plant");
         const { sessionStorage } = window;
-        const write = sessionStorage.setItem;
-        sessionStorage.setItem = (key, value) => {
-            if (key === refused)
-                throw new DOMException("Full", "QuotaExceededError");
-            write(key, value);
-        };
+        installWindow({
+            sessionStorage: {
+                ...sessionStorage,
+                setItem(key: string, value: string) {
+                    if (key === refused)
+                        throw new DOMException("Full", "QuotaExceededError");
+                    sessionStorage.setItem(key, value);
+                },
+            },
+        });
         rememberChosenPlant("40W0000000123055", "New Plant");
-        sessionStorage.setItem = write;
+        installWindow({ sessionStorage });
         expect(sessionStorage.getItem("pyracast.chosenPlantName")).toBeNull();
         expect(sessionStorage.getItem("pyracast.chosenPlant")).toBe(
             refused === "pyracast.chosenPlant" ? null : "40W0000000123055",
