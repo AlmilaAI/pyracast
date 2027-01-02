@@ -108,7 +108,7 @@
     "privacy": {
         "title": "Gizlilik ve aydınlatma",
         "intro": "Hangi kişisel verileri neden ve ne kadar süre sakladığımız, hangi sağlayıcıların bu verileri aldığı ve haklarınız. Bu sayfa 6698 sayılı KVKK m. 10 uyarınca aydınlatma metnimizdir.",
-        "updated": "2026-12-30",
+        "updated": "2027-01-02",
         "summaryTitle": "Kısaca",
         "summary": [
             "Hesap güvenliği, santral karşılaştırma talepleri, teklifler, faturalama ve destek için veri sorumlusu biziz. Çalışma alanındaki üyeler, dosyalar ve alıcı listeleri için şirketinizin veri işleyeniyiz.",
@@ -176,12 +176,6 @@
                             "Önbellek 24 saat, sistem kayıtları 30 gün, güvenlik kayıtları 1 yıl."
                         ],
                         [
-                            "Ana sayfadaki gökyüzü ve güneş yolu",
-                            "Cloudflare'in IP adresinden türettiği ülke, bölge, yaklaşık şehir, koordinatlar ve saat dilimi",
-                            "Ana sayfada bulunduğunuz yere uygun gökyüzünü ve güneşin yolunu göstermekteki meşru menfaatimiz (KVKK m. 5/2-f · GDPR m. 6/1-f). Şehri sayfadan değiştirebilirsiniz.",
-                            "Pyracast tarafından saklanmaz; yalnızca sayfa açıkken kullanılır. Bu veriyle profil çıkarmaz, sizi izlemeyiz."
-                        ],
-                        [
                             "Teklifler ve faturalama",
                             "Yetkili adı, iş e-postası, teklif PDF'i, kabul ve fatura kaydı",
                             "Meşru menfaat ve yasal saklama yükümlülüğü (KVKK m. 5/2-ç, e, f, TTK m. 82, 6563 m. 11/3 · GDPR m. 6/1-f)",
@@ -246,7 +240,7 @@
                         ],
                         [
                             "Cloudflare",
-                            "Trafik yönlendirme, güvenlik, ana sayfa için yaklaşık konum ve varsayılan dil",
+                            "Trafik yönlendirme, güvenlik ve varsayılan dil",
                             "İnternet trafiği, IP adresi, istek başlıkları; IP'den türetilen ülke, bölge, yaklaşık şehir, koordinatlar ve saat dilimi",
                             "ABD ve diğer ülkeler"
                         ],
@@ -292,14 +286,9 @@
                         ],
                         ["Dil tercihi", "pyracast_language", "365 gün"],
                         [
-                            "Ana sayfada seçtiğiniz santral",
-                            "pyracast.chosenPlant",
+                            "Sitede seçtiğiniz santral",
+                            "pyracast.chosenPlant, pyracast.chosenPlantName",
                             "Seçim kullanılana veya sekme kapanana kadar"
-                        ],
-                        [
-                            "Gün doğumu animasyonunu bir kez gösterme",
-                            "sunrise",
-                            "Sekme kapanana kadar"
                         ],
                         [
                             "Giriş dönüşü, davet ve tek seferlik uyarılar",

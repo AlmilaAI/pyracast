@@ -1,3 +1,0 @@
-City names, time zones and coordinates adapted from GeoNames, rounded to city centres and supplemented with small capitals.
-https://download.geonames.org/export/dump/
-Creative Commons Attribution 4.0 https://creativecommons.org/licenses/by/4.0/

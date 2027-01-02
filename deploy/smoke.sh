@@ -205,6 +205,8 @@ db.psql(host, "pyracast", "-c", "DELETE FROM django_migrations")
 compose = db.compose(host)
 container = db.capture([*compose, "ps", "-q", "postgres"]).strip()
 db.capture(["docker", "kill", container])
+# The kill returns before the exit; Compose would take the dying container for a running one.
+db.capture(["docker", "wait", container])
 db.capture([*compose, "up", "-d", "--wait", "--no-deps", "postgres"])
 point = frozen.read(host, host.marker.read_bytes())
 def reject_wrong_oid(script):

@@ -325,13 +325,13 @@ test.describe("30-day trial comparison pages", () => {
 
         // All four inbound links (home and contact in both languages) + preserved proof/signup links.
         for (const language of ["en", "tr"] as const) {
-            for (const entryPath of [
-                publicPath(language, "home"),
-                publicPath(language, "contact"),
-            ]) {
-                await page.goto(entryPath);
+            for (const [entry, place] of [
+                ["home", "footer"],
+                ["contact", "main"],
+            ] as const) {
+                await page.goto(publicPath(language, entry));
                 await expect(
-                    page.locator(`main a[href="${trialPaths[language]}"]`),
+                    page.locator(`${place} a[href="${trialPaths[language]}"]`),
                 ).toBeVisible();
                 await expect(
                     page.locator(

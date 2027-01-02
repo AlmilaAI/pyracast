@@ -1,0 +1,115 @@
+.field {
+    position: relative;
+    aspect-ratio: 1000/648;
+    user-select: none;
+    --sun-top: var(--yellow-284);
+    --sun-base: var(--orange-453);
+    --soil: var(--blue-104);
+    --land: var(--blue-41);
+    --wire: var(--blue-667);
+    --steel: var(--blue-431);
+    --road: var(--blue-10);
+    --stone: var(--blue-359);
+    --pine: var(--green-557);
+    --leaf: var(--green-357);
+    --lamp: var(--blue-10);
+    --hut: var(--blue-53);
+    --door: var(--blue-220);
+    --shade: var(--blue-782);
+    --panel: var(--blue-586);
+    --star: var(--blue-27);
+}
+.field:is([data-sky="am"], [data-sky="pm"]) {
+    --sun-top: var(--orange-273);
+    --sun-base: var(--orange-463);
+}
+.field[data-sky="night"] {
+    --soil: var(--blue-780);
+    --land: var(--blue-759);
+    --wire: var(--blue-280);
+    --steel: var(--blue-527);
+    --road: var(--blue-724);
+    --stone: var(--blue-620);
+    --pine: var(--blue-729);
+    --leaf: var(--blue-514);
+    --lamp: var(--orange-225);
+}
+.field > :is(svg, canvas) {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    overflow: visible;
+}
+.field > .sky,
+.field canvas {
+    visibility: hidden;
+    will-change: transform;
+}
+.field canvas {
+    cursor: ew-resize;
+    touch-action: pan-y pinch-zoom;
+}
+.field[data-drawn] > :is(.sky, canvas) {
+    visibility: visible;
+}
+.field:not([data-sky="night"]) .nightly,
+.field[data-sky="night"] .daytime {
+    display: none;
+}
+/* Before its first drawing the field waits at the sunrise from which the day will run. Without a
+   drawing after five seconds it shows the hour. */
+.dawn {
+    --sun-top: var(--orange-273);
+    --sun-base: var(--orange-463);
+    visibility: hidden;
+}
+@media (scripting: enabled) and (prefers-reduced-motion: no-preference) {
+    .now {
+        animation: hidden-at-first 5s step-end;
+    }
+    .dawn {
+        animation: shown-at-first 5s step-end;
+    }
+}
+@keyframes hidden-at-first {
+    from {
+        visibility: hidden;
+    }
+}
+@keyframes shown-at-first {
+    from {
+        visibility: visible;
+    }
+}
+.sunTop {
+    stop-color: var(--sun-top);
+}
+.sunBase {
+    stop-color: var(--sun-base);
+}
+.note {
+    position: absolute;
+    top: 31%;
+    left: 86%;
+    transform: translateY(-50%);
+    font-size: clamp(0.75rem, 1.04vw, 1rem);
+    font-weight: 650;
+    line-height: 1.16;
+    letter-spacing: -0.02em;
+    white-space: nowrap;
+    pointer-events: none;
+}
+.note > span {
+    display: block;
+}
+@media (max-width: 650px) {
+    .disc {
+        transform: scale(0.82);
+    }
+    /* A larger text may take the room beside the field, and no more. */
+    .note {
+        left: 87%;
+        font-size: min(0.75rem, max(12px, 3.5vw));
+    }
+}

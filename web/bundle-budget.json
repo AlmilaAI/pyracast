@@ -1,8 +1,8 @@
 {
     "tolerancePercent": 3,
     "firstLoad": {
-        "/": 647000,
-        "/tr": 647000,
+        "/": 631000,
+        "/tr": 631000,
         "/app": 678228,
         "/app/w/[tenantId]": 759638,
         "/app/w/[tenantId]/inbox": 731543,
@@ -44,8 +44,7 @@
         "marketHours": 4300,
         "copyState": 7452,
         "english": 120498,
-        "turkish": 127358,
-        "CityPicker": 2635
+        "turkish": 127358
     },
     "otherOnDemand": 158500,
     "instruments": {

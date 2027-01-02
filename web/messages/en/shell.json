@@ -1,5 +1,6 @@
 {
     "Bootstrap": {
+        "withoutScript": "Pyracast does not open without JavaScript. Turn it on in your browser or write to info@pyracast.app.",
         "refuseWithoutScript": "Reply to the email and we will not write again.",
         "title": "Pyracast could not be opened",
         "retry": "Try again",

@@ -5,6 +5,7 @@ import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { preload } from "react-dom";
 import { ApiError } from "@/lib/api/errors";
 import { authRequest, type AuthData, type AuthResult } from "@/lib/auth-api";
+import { readChosenPlant } from "@/lib/chosen-plant";
 import { usePasskeySupport } from "@/lib/passkeys";
 import { loadSession, signOut, useSessionState } from "@/lib/session-client";
 import { isLanguage } from "@/i18n/language";
@@ -85,34 +86,6 @@ function continuesProviderReturn(mode: Mode | undefined) {
 
 function callbackOutcome() {
     return appQuery(new URL(window.location.href).searchParams).socialCallback;
-}
-
-function readChosenPlant(): { eic: string; name?: string } | undefined {
-    if (typeof window === "undefined") return undefined;
-    const valid = (raw: string | null) => {
-        const c = raw?.replace(/\s+/g, "").toUpperCase();
-        if (!c || !/^\d\d[XYZWTVA][0-9A-Z-]{12}[0-9A-Z]$/.test(c))
-            return undefined;
-        const a = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ-";
-        let w = 0;
-        for (let i = 0; i < 15; i++) w += a.indexOf(c[i]!) * (16 - i);
-        return c[15] === a[36 - ((w - 1) % 37)] ? c : undefined;
-    };
-    const q = valid(new URLSearchParams(location.search).get("plant"));
-    const key = "pyracast.chosenPlant";
-    try {
-        const stored = sessionStorage.getItem(key);
-        const name = sessionStorage.getItem(`${key}Name`) ?? undefined;
-        if (q) {
-            sessionStorage.setItem(key, q);
-            if (stored !== q) sessionStorage.removeItem(`${key}Name`);
-            return { eic: q, name: stored === q ? name : undefined };
-        }
-        const eic = valid(stored);
-        return eic ? { eic, name } : undefined;
-    } catch {
-        return q ? { eic: q } : undefined;
-    }
 }
 
 function dmLoaded() {

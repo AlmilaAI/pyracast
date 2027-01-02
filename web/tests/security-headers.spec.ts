@@ -219,11 +219,7 @@ test("versioned solar stylesheets and static solar assets send public cache head
             ? "1111111111111111"
             : "0000000000000000";
 
-    for (const file of [
-        "/solar/motion.css",
-        "/solar/scenes.css",
-        "/solar/guides.css",
-    ]) {
+    for (const file of ["/solar/motion.css", "/solar/guides.css"]) {
         const versioned = await request.get(`${file}?v=${activeVersion}`);
         expect(versioned.status(), `${file}?v=${activeVersion}`).toBe(200);
         expect(
@@ -294,8 +290,6 @@ test("versioned solar stylesheets and static solar assets send public cache head
     for (const image of [
         "/solar/eu-15min-cover-og.jpg",
         "/solar/methodology-cover-og.jpg",
-        "/solar/field.jpg",
-        "/solar/dusk.avif",
         "/solar/eu-15min-cover-480.webp",
     ]) {
         const response = await request.get(image);

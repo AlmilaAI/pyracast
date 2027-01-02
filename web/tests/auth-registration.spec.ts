@@ -1495,6 +1495,24 @@ test("auth screens keep inline password toggle, live 0/15 counter, above-fold fo
     await expect(page.locator(".auth-chip")).toContainText("40W0000000123055");
     await expect(page.locator(".auth-chip")).not.toContainText("Old Plant");
 
+    // An address that names no plant, or no valid one, outranks an earlier choice.
+    for (const plant of ["", "40W0000000123056"]) {
+        await page.evaluate(() => {
+            sessionStorage.setItem("pyracast.chosenPlant", "40W0000000123047");
+            sessionStorage.setItem("pyracast.chosenPlantName", "Old Plant");
+        });
+        await page.goto(`/app/?signup=1&plant=${plant}`);
+        await expect(page.locator("form").first()).toBeVisible();
+        await expect(page.locator(".auth-chip")).toHaveCount(0);
+        expect(
+            await page.evaluate(() =>
+                Object.keys(sessionStorage).filter((key) =>
+                    key.startsWith("pyracast.chosenPlant"),
+                ),
+            ),
+        ).toEqual([]);
+    }
+
     // Invalid check-digit EIC is ignored cleanly on a fresh tab.
     await page.evaluate(() => sessionStorage.clear());
     await page.goto("/app/?signup=1&plant=40W0000000123056");
