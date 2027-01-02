@@ -10,7 +10,7 @@ from pathlib import Path
 if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from deploy import reset_database
+from deploy import frozen, reset_database
 from deploy.reset_database import (
     RELEASE_NAME,
     RUN,
@@ -343,11 +343,6 @@ def failed_release_verdict(host: Host, commits: Collection[str]) -> int | None:
 
 
 def admit(host: Host, admission: Admission) -> int:
-    """The installer's one gate under the release lock: 0 admitted, 2 refused, 3 held, 4 overtaken.
-
-    A first try that is admitted claims the maintenance for its run; only a retry of that run
-    passes a marker the hold would keep an automatic release from.
-    """
     if host.frozen.exists():
         print("Release recovery is handling the frozen database. Retry shortly.", file=sys.stderr)
         return 75
@@ -373,7 +368,7 @@ def admit(host: Host, admission: Admission) -> int:
         verdict = retry_verdict(host, admission.run)
         if verdict is not None:
             return verdict
-    if admission.release is not None and host.marker.exists():
+    if admission.release is not None and host.marker.exists() and not frozen.opened_here(host):
         print(
             f"Release {release_commit(admission.release)} was not installed: production is blocked "
             f"by an earlier release or a reset session ({host.marker}). Nothing was changed. "
