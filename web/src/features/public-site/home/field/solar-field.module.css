@@ -57,18 +57,29 @@
 .field[data-sky="night"] .daytime {
     display: none;
 }
-/* Before its first drawing the field waits at the sunrise from which the day will run. */
+/* Before its first drawing the field waits at the sunrise from which the day will run. Without a
+   drawing after five seconds it shows the hour. */
 .dawn {
     --sun-top: var(--orange-273);
     --sun-base: var(--orange-463);
-    display: none;
+    visibility: hidden;
 }
 @media (scripting: enabled) and (prefers-reduced-motion: no-preference) {
     .now {
-        display: none;
+        animation: hidden-at-first 5s step-end;
     }
     .dawn {
-        display: inline;
+        animation: shown-at-first 5s step-end;
+    }
+}
+@keyframes hidden-at-first {
+    from {
+        visibility: hidden;
+    }
+}
+@keyframes shown-at-first {
+    from {
+        visibility: visible;
     }
 }
 .sunTop {

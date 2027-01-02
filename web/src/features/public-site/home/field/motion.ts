@@ -35,13 +35,14 @@ function journey({ sunAt }: SolarDay, from: number, to: number) {
 const smoothStep = (share: number) => share * share * (3 - 2 * share);
 
 /**
- * Keeps the drawing at the minute it is told, and works only then. The first time it comes into
- * view the day runs from sunrise to that minute, unless the visitor wants less motion.
+ * Keeps the drawing at the minute it is told, and works only then. With `opens` the day runs from
+ * sunrise to that minute when it first comes into view, unless the visitor wants less motion.
  */
 export function moveField(
     canvas: HTMLCanvasElement,
     disc: SVGGElement,
     farm: Farm,
+    opens: boolean,
     onSky: (sky: Sky) => void,
 ) {
     const ctx = canvas.getContext("2d");
@@ -57,7 +58,7 @@ export function moveField(
     let sky: Sky | undefined;
     let width = 0;
     let visible = false;
-    let opened = false;
+    let opened = !opens;
     let following = false;
     let frame = 0;
 

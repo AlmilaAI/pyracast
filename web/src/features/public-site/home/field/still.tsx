@@ -1,3 +1,4 @@
+import type { Ref } from "react";
 import type { SolarDay } from "@/features/public-site/solar";
 import { fieldPaint } from "@/styles/tokens";
 import {
@@ -23,6 +24,7 @@ const closed = (points: readonly Point[]) => `${open(points)}Z`;
 
 /** The rows, the sun and the leader at one minute, as the canvas draws them by day. */
 export function Still({
+    ref,
     id,
     className,
     farm,
@@ -31,6 +33,7 @@ export function Still({
     minute,
     leader,
 }: {
+    ref?: Ref<SVGGElement>;
     /** Apart from other pictures on the page. */
     id: string;
     className?: string;
@@ -52,7 +55,7 @@ export function Still({
     const hold = pinned && leader ? faces[tables.indexOf(pinned)]! : null;
     const from = hold && between(hold[0], hold[2], 0.5);
     return (
-        <g className={className}>
+        <g ref={ref} className={className}>
             <defs>
                 <linearGradient
                     id={`${id}-glass`}

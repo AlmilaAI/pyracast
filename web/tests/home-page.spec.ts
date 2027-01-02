@@ -898,9 +898,12 @@ test("the day runs once from sunrise to the visitor's hour and then rests", asyn
     page,
 }) => {
     await page.setViewportSize({ width: 1440, height: 900 });
-    const response = await page.request.get("/tr/");
-    await page.clock.setSystemTime(response.headers().date!);
-    await page.clock.pauseAt(Date.parse(response.headers().date!) + 1000);
+    // 15:00 in Türkiye on the server's day, so that the page keeps the sun of its first picture.
+    const { date } = (await page.request.get("/tr/")).headers();
+    const day = new Date(Date.parse(date!) + 3 * 60 * 60 * 1000);
+    const afternoon = day.setUTCHours(12, 0, 0, 0);
+    await page.clock.setSystemTime(afternoon);
+    await page.clock.pauseAt(afternoon + 1000);
     await page.goto("/tr/");
     const field = (await page.locator("figure canvas").boundingBox())!;
     // Before the script has come and when it starts, the sun is rising.
@@ -914,7 +917,7 @@ test("the day runs once from sunrise to the visitor's hour and then rests", asyn
     }
     expect(way).toEqual(way.toSorted((a, b) => a - b));
     expect(way[0]).toBeLessThan(field.x + field.width * 0.1);
-    expect(way.at(-1)! - way[0]!).toBeGreaterThan(field.width * 0.01);
+    expect(way.at(-1)! - way[0]!).toBeGreaterThan(field.width * 0.3);
     expect(new Set(way).size).toBeGreaterThan(5);
     expect(new Set(way.slice(-2)).size).toBe(1);
 
@@ -924,6 +927,30 @@ test("the day runs once from sunrise to the visitor's hour and then rests", asyn
     await page.clock.runFor(200);
     expect(await sunAt(page)).toBe(way.at(-1));
 });
+
+for (const [failure, fail] of Object.entries({
+    "without its script": (page: Page) =>
+        page.route("**/_next/static/chunks/**/*.js*", (route) => route.abort()),
+    "without a canvas": (page: Page) =>
+        page.addInitScript(() => {
+            HTMLCanvasElement.prototype.getContext = () => null;
+        }),
+}))
+    test(`the field ${failure} shows the hour, not the sunrise`, async ({
+        page,
+    }) => {
+        await fail(page);
+        await page.goto("/tr/");
+        const still = (name: string) =>
+            page.locator(`figure g:has(> defs #field-${name}-glass)`);
+        await expect(still("now").or(still("dawn"))).toHaveCount(2);
+        await page.evaluate(() => {
+            for (const animation of document.getAnimations())
+                animation.finish();
+        });
+        await expect(still("now")).toBeVisible();
+        await expect(still("dawn")).toBeHidden();
+    });
 
 test("the field is at rest at once for a visitor who wants less motion", async ({
     page,

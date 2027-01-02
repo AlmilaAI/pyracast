@@ -61,6 +61,7 @@ export function SolarField({
 }) {
     const canvas = useRef<HTMLCanvasElement>(null);
     const disc = useRef<SVGGElement>(null);
+    const dawn = useRef<SVGGElement>(null);
     const field = useRef<ReturnType<typeof moveField>>(null);
     const [drawn, setDrawn] = useState<Sky | null>(null);
     const farm = useMemo(() => farmOf(plants, closer), [plants, closer]);
@@ -74,6 +75,9 @@ export function SolarField({
             canvas.current!,
             disc.current!,
             farm,
+            // A script that comes late finds the hour in the picture and leaves it there.
+            dawn.current !== null &&
+                getComputedStyle(dawn.current).visibility === "visible",
             (sky) => {
                 setDrawn(sky);
                 onSky(sky);
@@ -110,6 +114,7 @@ export function SolarField({
                         />
                         <Still
                             {...picture}
+                            ref={dawn}
                             id="field-dawn"
                             className={styles.dawn}
                             minute={solar.rise}
