@@ -17,7 +17,7 @@ from pyracast.background.deadlines import DISPATCH_RESERVATION
 from pyracast.epias import TIMEZONE, EpiasDay, EpiasPlant
 from pyracast.metering import acquisition, market_admission, market_directory, official_schedules
 from pyracast.metering.market_admission import reserve, withdraw_reservation
-from pyracast.metering.market_priority import DIRECTORY, METER, PLAN
+from pyracast.metering.market_priority import DIRECTORY, METER, PLAN, Candidate, leading_unpaused
 from pyracast.metering.models import (
     DirectoryRefresh,
     EpiasSourceKind,
@@ -279,6 +279,14 @@ def _end_session() -> None:
     committed_elsewhere(end)
 
 
+def _ends_before_the_choice(market: Market, patch: pytest.MonkeyPatch) -> None:
+    def end_and_lead(now: datetime, **options: Any) -> Candidate | None:
+        _end_session()
+        return leading_unpaused(now, **options)
+
+    patch.setattr(market_admission, "leading_unpaused", end_and_lead)
+
+
 def _ends_after_the_stamp(market: Market, patch: pytest.MonkeyPatch) -> None:
     stamp = market_admission._set_dispatch_time
 
@@ -317,7 +325,12 @@ def _ends_with_the_answer_to_the_reservation(market: Market, patch: pytest.Monke
 
 @pytest.mark.parametrize(
     "ends",
-    [_ends_after_the_stamp, _ends_during_the_send, _ends_with_the_answer_to_the_reservation],
+    [
+        _ends_before_the_choice,
+        _ends_after_the_stamp,
+        _ends_during_the_send,
+        _ends_with_the_answer_to_the_reservation,
+    ],
 )
 def test_a_database_session_that_ends_on_the_way_costs_one_turn(
     market: Market, ends: Callable[[Market, pytest.MonkeyPatch], None]
