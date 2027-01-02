@@ -18,7 +18,7 @@ export function expandPrices(rows: PriceRow[]): MarketHour[] {
     );
 }
 
-// The 510 hours download with the first change of date or hour, not with the page.
+// The 620 hours download with the first change of date or hour, not with the page.
 const sample = () => import("./market-days").catch(() => null);
 
 export async function pricesOf(day: string): Promise<MarketHour[] | null> {

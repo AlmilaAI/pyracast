@@ -4,7 +4,7 @@ import { siteName, siteOrigin } from "./public-metadata";
 export const methodologyPath = "/how-we-measure-forecasts/";
 const turkishMethodologySlug = "gecmis-gunleri-nasil-hesapliyoruz";
 export const turkishMethodologyPath = `/tr/rehber/${turkishMethodologySlug}/`;
-export const methodologyUpdated = "2026-12-30";
+export const methodologyUpdated = "2027-01-02";
 const methodologyPublished = "2026-12-29";
 export const methodologyTitle = "How we measure solar forecast accuracy";
 export const methodologyDescription =
