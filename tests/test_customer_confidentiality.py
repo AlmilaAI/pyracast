@@ -1258,7 +1258,7 @@ def test_customer_surfaces_never_name_a_provider(series_reads: SeriesReads) -> N
         "incident_id": acknowledged_outage.pk,
     }
     routes = sorted(_get_routes(get_resolver().url_patterns))
-    assert len(routes) == 37
+    assert len(routes) == 38
     hits: dict[str, list[str]] = {}
     for language in ("en", "tr"):
         for route in routes:
