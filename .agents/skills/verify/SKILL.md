@@ -9,7 +9,7 @@ Run `scripts/check.py` as `AGENTS.md` directs (`SKIPPED web` appears without `we
 
 - **Tenant access & approval**: authenticated calls as two tenants and an admin.
 - **Transactions, leases, quotas & idempotency**: real PostgreSQL with concurrent writers and restart/redelivery cases (mocks cannot prove DB guarantees).
-- **Database changes**: follow `docs/DATABASE.md` (migration class, plan evidence, locks, retention entry and independent review from another model family).
+- **Database changes**: follow `docs/DATABASE.md` (migration class, plan evidence, locks, retention entry and an independent review).
 - **Provider adapters**: captured/documented fixtures, timeouts and quota accounting; state separately whether authorized live requests ran.
 - **Customer responses**: `tests/test_customer_confidentiality.py`.
 - **Calculations**: check `docs/IRRADIANCE.md` and `docs/FORECAST_METHOD.md`; verify units, missingness, timezones and numerical invariants against independent references.
