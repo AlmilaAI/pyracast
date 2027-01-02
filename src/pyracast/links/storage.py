@@ -5,6 +5,8 @@ from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from typing import cast
 
+from django.db.models import F
+from django.db.models.functions import Coalesce
 from django.utils import timezone
 
 from pyracast.encryption import secret_cipher
@@ -204,6 +206,8 @@ def _hours(
                 )
             )
     LinkedHour.objects.bulk_create(editions)
+    # Add to the locked row with the progress write. A lower hour ID may commit last.
+    grant.hour_revision = Coalesce(F("hour_revision"), 0) + len(editions)
     if start + DAY <= now and set(_daylight_hours(grant, start)) <= finished:
         grant.progress["complete"] = sorted(
             set(grant.progress.get("complete", [])) | {start.date().isoformat()}
@@ -256,7 +260,8 @@ def _site_result(
             grant.progress["past"] = task.label
         else:
             grant.progress[task.endpoint] = task.label
-    SourceGrant.objects.bulk_update(task.grants, ["progress"])
+    fields = ["progress"] if task.endpoint == "inventory" else ["progress", "hour_revision"]
+    SourceGrant.objects.bulk_update(task.grants, fields)
     return split, measured
 
 

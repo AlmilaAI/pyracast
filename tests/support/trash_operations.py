@@ -33,6 +33,7 @@ PURGED = frozenset(
         "incidents.StopDecision",
         "links.Device",
         "links.DeviceDay",
+        "links.HourUse",
         "links.LinkedHour",
         "links.SourceAccount",
         "links.SourceGrant",

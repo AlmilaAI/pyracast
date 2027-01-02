@@ -750,6 +750,7 @@ SCHEMA_OBJECTS: tuple[SchemaObject, ...] = (
     _immutable("incidents_incidentacknowledgement", "Recorded incident acknowledgements"),
     _immutable("incidents_incidentrevision", "Recorded incident revisions"),
     _immutable("incidents_pricestopsetting", "Recorded price stop choices"),
+    _immutable("links_houruse", "Recorded link decisions"),
     _immutable("links_linkedhour", "Recorded link hours"),
     RowTrigger(
         "plantconfiguration_immutable",

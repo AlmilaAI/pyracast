@@ -276,13 +276,14 @@ def test_links_privileges_cover_only_collection_even_after_restore() -> None:
                     "SELECT",
                     "id account_id external_id plant_id revoked_at missing refusal progress "
                     "denied_at repaired_at last_data_at last_poll_at missed_since data_since "
-                    "login_notice_at permission_notice_at",
+                    "login_notice_at permission_notice_at hour_revision",
                 ),
                 (
                     "links_sourcegrant",
                     "UPDATE",
                     "refusal progress denied_at repaired_at last_data_at last_poll_at "
-                    "missed_since missing data_since login_notice_at permission_notice_at",
+                    "missed_since missing data_since login_notice_at permission_notice_at "
+                    "hour_revision",
                 ),
             ]
             for column in columns.split()
