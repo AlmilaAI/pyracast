@@ -272,6 +272,9 @@ def check_offsite() -> None:
 
 
 def check_backup_age() -> None:
+    frozen = host.release_blocked_since(host.RELEASE_BLOCKED.with_name("frozen-backup.json"))
+    if frozen is not None and time.time() - frozen > 1800:
+        report("pyracast_backup_failed", "ERROR", reason="frozen_backup_overdue")
     if host.minimum_age(recorded(host.LAST_BACKUP).get("mark")) > host.BACKUP_MAX_AGE_SECONDS:
         report(
             "pyracast_backup_failed", "ERROR", reason="last_verified_backup_older_than_90_minutes"
@@ -743,14 +746,15 @@ def tell(run: Run, compose: list[str], notice: Notice) -> None:
 
 
 def check_delivery(run: Run, compose: list[str]) -> None:
-    if not delivery_due():
-        return
-    notices = delivery_notices(run, compose)
-    if isinstance(notices, UnreadableDelivery):
-        report("pyracast_delivery_unreadable", "WARNING", reason=str(notices.exit_status))
-        return
-    for notice in notices:
-        tell(run, compose, notice)
+    with host.release_lock(0) as locked:
+        if not locked or host.RELEASE_BLOCKED.exists() or not delivery_due():
+            return
+        notices = delivery_notices(run, compose)
+        if isinstance(notices, UnreadableDelivery):
+            report("pyracast_delivery_unreadable", "WARNING", reason=str(notices.exit_status))
+            return
+        for notice in notices:
+            tell(run, compose, notice)
 
 
 def certificate_validity(

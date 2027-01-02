@@ -382,8 +382,7 @@ def test_application_services_restart_under_the_release_lock_only(watched: Host)
         command[-8:-2] == ["up", "-d", "--no-deps", "--no-recreate", "--wait", "--wait-timeout"]
         for command in watched.locked
     )
-    unlocked = [command for command in watched.commands if command not in watched.locked]
-    assert watched.compose("pyracast", "check_delivery_health", "--record")[0] in unlocked
+    assert watched.compose("pyracast", "check_delivery_health", "--record")[0] in watched.locked
     assert watched.heartbeat() == {"state": "ok"}
 
 
@@ -559,6 +558,8 @@ def label(command: list[str]) -> str:
         return "list"
     if command[:2] == ["docker", "inspect"]:
         return "inspect"
+    if "check_delivery_health" in command:
+        return "delivery"
     if "transmitting_mail" in command:
         return "guard"
     if "pyracast.background.liveness" in command:
@@ -698,6 +699,7 @@ def test_a_stuck_notifications_worker_is_checked_for_mail_then_again_then_restar
         "up",
         "list",
         "inspect",
+        "delivery",
     ]
     assert watched.heals() == heal_commands("notifications")
     assert watched.details("pyracast_runtime_restarted") == restarted(notifications="unhealthy")
@@ -979,6 +981,7 @@ def test_a_confirmed_worker_is_marked_and_stopped_before_the_mail_guard_begins(
         "up",
         "list",
         "inspect",
+        "delivery",
     ]
     assert [command[command.index("-T") + 1] for command in watched.probes()] == [
         "worker",
@@ -1482,7 +1485,9 @@ def test_a_block_that_ends_while_it_is_checked_is_not_reported(
     monkeypatch.setattr(
         host,
         "RELEASE_BLOCKED",
-        SimpleNamespace(exists=lambda: True, read_text=ended, stat=status),
+        SimpleNamespace(
+            exists=lambda: True, read_text=ended, stat=status, with_name=watched.blocked.with_name
+        ),
     )
 
     assert watchdog.main() == 0
@@ -2193,3 +2198,11 @@ def test_a_host_reboot_pending_for_over_seven_days_is_reported(
     ]
     assert reported == expected
     assert watched.heartbeat() == {"state": "ok"}
+
+
+def test_a_stalled_frozen_backup_alerts_even_with_fresh_hourlies(watched: Host) -> None:
+    frozen = watched.blocked.with_name("frozen-backup.json")
+    frozen.write_text('{"started_at":"2026-01-01T00:00:00Z"}')
+    watched.backed_up(age=0)
+    watchdog.check_backup_age()
+    assert watched.details("pyracast_backup_failed") == [{"reason": "frozen_backup_overdue"}]

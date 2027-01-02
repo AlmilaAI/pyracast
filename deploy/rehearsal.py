@@ -130,9 +130,12 @@ def sample_live_sizes(helper: reset_database.Host) -> tuple[dict[str, int] | Non
         "pyracast",
     ]
     try:
-        output = reset_database.capture(
-            command, script=LIVE_SIZES_SCRIPT, timeout=LIVE_SIZES_COMMAND_TIMEOUT_SECONDS
-        )
+        with reset_database.release_lock(helper):
+            if helper.marker.exists():
+                return None, "maintenance"
+            output = reset_database.capture(
+                command, script=LIVE_SIZES_SCRIPT, timeout=LIVE_SIZES_COMMAND_TIMEOUT_SECONDS
+            )
         return parse_table_sizes(output), None
     except Exception as error:
         return None, type(error).__name__

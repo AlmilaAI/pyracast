@@ -26,7 +26,7 @@ cp /source/__init__.py /source/backup.py /source/offsite.py /source/host.py /sou
   /source/reset_database.py /source/install-units.sh /source/release_record.py \
   /source/release_state.py /source/release_environment.py /source/host_contract.py \
   /source/edge_gate.py /source/needrestart-pyracast.conf \
-  /source/release_recovery.py /source/one-off.sh /source/notice.yml /source/routes.yml /source/origin-pull-off.pem \
+  /source/release_recovery.py /source/frozen.py /source/one-off.sh /source/notice.yml /source/routes.yml /source/origin-pull-off.pem \
   /fixture/deploy/
 cp -R /source/systemd /source/gateway /source/postgres /source/rabbitmq /fixture/deploy/
 export LIGHT='Light release: only the application containers are replaced.'
@@ -933,7 +933,7 @@ PY
     if [[ $recovery_modes == *" $MODE "* ]]; then
       # The serving release's real recovery; its runtime secrets helper is the python3 mock.
       cp /source/__init__.py /source/backup.py /source/offsite.py /source/host.py /source/operations_log.py \
-        /source/reset_database.py /source/release_record.py /source/release_recovery.py \
+        /source/reset_database.py /source/release_record.py /source/release_recovery.py /source/frozen.py \
         /source/bootstrap_database.py /source/bootstrap.sql "$live/deploy/"
       printf 'import os\nimport sys\nos.execvp("python3", ["python3", *sys.argv])\n' \
         >"$live/deploy/runtime_secrets.py"

@@ -348,6 +348,9 @@ def admit(host: Host, admission: Admission) -> int:
     A first try that is admitted claims the maintenance for its run; only a retry of that run
     passes a marker the hold would keep an automatic release from.
     """
+    if host.frozen.exists():
+        print("Release recovery is handling the frozen database. Retry shortly.", file=sys.stderr)
+        return 75
     session = restoring_session(host)
     if session is not None:
         recovery = reset_database.next_step_text(

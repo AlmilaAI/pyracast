@@ -13,5 +13,9 @@ flock --shared --nonblock 8 || {
   echo 'A release is running; run this again once it has ended. Nothing was started.' >&2
   exit 75
 }
+if [[ -e /var/lib/pyracast/release-blocked ]]; then
+  echo 'Maintenance is open. Nothing was started.' >&2
+  exit 75
+fi
 exec docker compose --env-file "$deploy/release.env" -f "$deploy/compose.yaml" \
   -f "$deploy/compose.one-off.yaml" run --rm --no-deps -T api "$@"

@@ -182,6 +182,8 @@ class Rehearsed:
             bucket="private-backups",
             runtime_version="1",
             state=self.root / "reset",
+            lock=self.root / "release.lock",
+            marker=self.root / "release-blocked",
         )
 
     def usage(self, path: Path | str) -> Usage:
@@ -947,3 +949,10 @@ def test_offsite_cleanup_reports_a_database_volume_left_behind(rehearsed: Rehear
     rehearsed.docker.leftovers["volume"] = database.volume
     with pytest.raises(RuntimeError, match="cleanup"):
         rehearse_offsite.cleanup(database)
+
+
+def test_rehearsal_skips_live_sizes_during_maintenance(rehearsed: Rehearsed) -> None:
+    helper = rehearsed.helper(rehearsed.config)
+    helper.marker.touch()
+    assert rehearsal.sample_live_sizes(helper) == (None, "maintenance")
+    assert rehearsed.docker.commands == []
