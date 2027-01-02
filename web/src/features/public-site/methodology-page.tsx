@@ -292,9 +292,10 @@ export function MethodologyPage() {
                                         count from their usual publication time.
                                         Forecasts for the next day learn from
                                         meter readings through D−2. Same-day
-                                        updates also use D−1 once yesterday’s
-                                        readings are complete and checked. No
-                                        forecast sees the output of its own day.
+                                        updates can also use D−1 once
+                                        yesterday’s readings are complete and
+                                        checked. No forecast learns from the
+                                        output of its own day.
                                     </li>
                                     <li>
                                         <strong>Daylight-only scoring:</strong>{" "}
@@ -307,11 +308,11 @@ export function MethodologyPage() {
                                         percentage is omitted when production is
                                         zero or too low for a meaningful ratio.
                                         Our public comparison also gives the
-                                        error as a share of AC capacity and the
-                                        difference in MWh for every day. It
-                                        leaves out days whose published output
-                                        slipped into the night, for the forecast
-                                        and the KGÜP alike.
+                                        error of the whole period as a share of
+                                        AC capacity, and the difference in MWh
+                                        for each day. It leaves out days whose
+                                        published output slipped into the night,
+                                        for the forecast and the KGÜP alike.
                                     </li>
                                 </ul>
                             </section>
