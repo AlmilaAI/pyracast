@@ -39,6 +39,7 @@ import {
     type SignOutState,
 } from "@/lib/session-client";
 import { Brand } from "@/ui/brand";
+import { ContactText } from "@/ui/contact-email";
 import { useErrorMessage } from "@/ui/form";
 import { LiveRegion } from "@/ui/live-region";
 import { discardAbandonedPlantArrival } from "@/features/portfolio/power-unit-memory";
@@ -153,7 +154,11 @@ function Bootstrap({
         <LaunchCard
             failure={error ? { error, retry } : undefined}
             withoutScript={
-                refusal ? bootstrap("refuseWithoutScript") : undefined
+                refusal ? (
+                    bootstrap("refuseWithoutScript")
+                ) : (
+                    <ContactText text={bootstrap("withoutScript")} />
+                )
             }
         />
     );
@@ -189,7 +194,7 @@ export function LaunchCard({
     withoutScript,
 }: {
     failure?: { error: string; retry: () => void };
-    withoutScript?: string;
+    withoutScript?: ReactNode;
 }) {
     const t = useTranslations("Bootstrap");
     const page = useTranslations("AppError");

@@ -831,6 +831,7 @@ for (const language of languages)
         const context = await browser.newContext({
             baseURL,
             javaScriptEnabled: false,
+            locale: language,
             viewport: { width: 390, height: 844 },
         });
         const page = await context.newPage();
@@ -859,13 +860,19 @@ for (const language of languages)
                 name: language === "tr" ? "EIC kodu" : "EIC code",
             })
             .fill(plant.eic);
-        await page.route("**/app/?*", (route) => route.fulfill({ body: "" }));
         await button(page, start).click();
         expect(Object.fromEntries(new URL(page.url()).searchParams)).toEqual(
             Object.fromEntries(
                 new URL(signUpPath(language, plant.eic), baseURL).searchParams,
             ),
         );
+        // The app itself needs a script: it says so and names a way to us.
+        const says = page.locator("main noscript p");
+        await expect(says).toBeVisible();
+        await expect(says).toContainText("JavaScript");
+        await expect(
+            says.getByRole("link", { name: "info@pyracast.app" }),
+        ).toHaveAttribute("href", "mailto:info@pyracast.app");
         await context.close();
     });
 
