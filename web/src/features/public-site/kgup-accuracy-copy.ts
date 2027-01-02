@@ -6,6 +6,9 @@ const tr = {
     heading: (closer: number, plants: number) =>
         `Modelimiz ${plants} santralin ${inPartOf(closer)}`,
     headingAccent: "üretime ilk KGÜP'ten daha yakın.",
+    daily: "Günlük hata farkı, MWh",
+    days: "gün",
+    sum: "Bugünkü modelimizin ve ilk KGÜP'ün gündüz saatlerindeki mutlak hatalarını her santral için saat saat topladık.",
     resultHeading: "Gündüz saatlerinde ortalama hata",
     inBrief:
         "lisanslı güneş santralinde bugünkü modelimiz üretime ilk KGÜP'ten daha yakın.",
@@ -53,6 +56,9 @@ const en: typeof tr = {
     heading: (closer, plants) =>
         `At ${closer} of ${plants} plants, our model is`,
     headingAccent: "closer to output than the first KGÜP.",
+    daily: "Daily error difference, MWh",
+    days: "days",
+    sum: "We summed the absolute errors of our current model and the first KGÜP for each plant and daylight hour.",
     resultHeading: "Average error in daylight hours",
     inBrief:
         "licensed solar plants in Türkiye where our current model is closer to output than the first KGÜP.",

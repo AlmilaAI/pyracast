@@ -22,13 +22,13 @@ Inventory on connection and daily at 02:30 local. Budget endpoints separately, o
 
 - `/installer/` retains fragment tokens across reloads. Cookie-free, uncached previews cannot submit. Lock submissions by account and revision. Recheck issuing administrator, ownership, withdrawal and 14-day expiry. Inspection acknowledges one silence without resolving it.
 - Store only digest and issuance metadata. Revalidate before reconstructing installer links. Share invitation budgets. Email requesting administrators once at selection. Keep `/fusionsolar/` closed until every Turkish label in `web/src/features/workspace/connections/fusionsolar.ts` is verified.
-- `notices.py` queues one [mail](email-transport.md) per workspace, account and cause (refused login or withdrawn permission). Send 08:00–18:00 Istanbul, otherwise 08:30. Recheck access and administrator before sending. Rearm after 24 hours’ resumed data.
+- `notices.py` groups [mail](email-transport.md) by workspace, account and cause. Any plant reporting for 24 hours rearms login warnings. Group withdrawals for 30 minutes. After 24 hours new withdrawals warn again. Send 08:00–18:00 Istanbul, otherwise 08:30. Recheck access and administrator. Recovery cancels unsent warnings.
 - Restrict setup credentials and login retries to owners. Rotate pending codes on withdrawal, replacement or expiry. Hide accepted credentials. Encrypt all listed stations’ names, codes, capacities and coordinates until selection or 24 hours, even when disabled.
 - Fence sends and writes by approved active grants. Split before storage. Retain consent and revocation user IDs. Revocation preserves history, clearing credentials on last grant. Purging it deletes login. Rotate discovery and compressed slices with application keys. Keep slices outside dumps 35 days.
 - Preserve collection through selection, cancellation and listing failure. Show retry times. Keep missing stations until removed or relisted.
 - Limit logins to four per 10 minutes. Retry interruptions once after 30 minutes, then resume from Settings or `pyracast link_source --retry ACCOUNT_ID`. Alert operators on blocks, day-long silence or quota delays.
-- Preserve double-precision UTC arrays, nulls and units. Undated positive readings require per-inverter movement. Two daylight hours of misses ≤60 minutes apart establish silence. Distinguish missing units from connected zeros under strong peer output.
-- Production → Inverters totals one complete quarter. Date old readings. Show daily kWh overnight. Draft outages from continuous zeros, noting rated AC. Never infer available DC or stations.
+- Preserve double-precision UTC arrays, nulls and units. Undated positive readings require per-inverter movement. Two daylight hours of misses ≤60 minutes apart establish silence until data returns. Discount recorded outages.
+- Production → Inverters totals the latest observed quarter with its count. Date old readings. Show daily kWh overnight. Draft outages from continuous zeros, noting rated AC. Never infer available DC or stations.
 - Require metered export. Never guess scale or direction. Gross hours require every inverter throughout five-minute slots. Honor latest revisions including withdrawals.
 
 ## Check

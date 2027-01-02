@@ -472,12 +472,12 @@ for (const [language, role, sentence] of [
     [
         "en",
         "admin",
-        "Tomorrow 1.00 MWh · from 9 days of production · 09:15 · Upload a production file of at least the last three weeks.",
+        "Tomorrow 1.00 MWh · from 9 days of production · 09:15 · Upload hourly production for at least the last 14 days (ideally 3 weeks).",
     ],
     [
         "tr",
         "viewer",
-        "Yarın 1,00 MWh · 9 günlük üretimle · 09:15 · Çalışma alanı yöneticisinin en az son üç haftanın üretim dosyasını yüklemesi gerekiyor.",
+        "Yarın 1,00 MWh · 9 günlük üretimle · 09:15 · Çalışma alanı yöneticisinin en az son 14 günün saatlik üretimini yüklemesi gerekiyor (önerimiz 3 hafta).",
     ],
 ] as const)
     test(`the plant list asks for a longer file until one is on its way (${role}, ${language})`, async ({

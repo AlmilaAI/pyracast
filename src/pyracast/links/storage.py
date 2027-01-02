@@ -10,6 +10,7 @@ from django.utils import timezone
 from pyracast.encryption import secret_cipher
 from pyracast.links.contract import Instrument, Reader, RefusalError, Row, Sample, Total
 from pyracast.links.models import Device, DeviceDay, LinkedHour, SourceGrant, SourceReply
+from pyracast.links.overview import WAIT
 from pyracast.links.schedule import DAY, Task, route
 from pyracast.solar import sun_degrees
 
@@ -373,7 +374,10 @@ def _finish_poll(device: Device, received: bool, now: datetime) -> None:
     elif (
         not device.missed_since
         or not device.polled_at
-        or now - device.polled_at > timedelta(hours=1)
+        or (
+            device.polled_at - device.missed_since < WAIT
+            and now - device.polled_at > timedelta(hours=1)
+        )
     ):
         device.missed_since = now
     device.polled_at = now

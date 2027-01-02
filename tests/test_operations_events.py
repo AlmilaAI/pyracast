@@ -610,6 +610,16 @@ def test_the_runbook_says_what_to_do_in_each_state_the_host_reports() -> None:
         assert "within a minute" not in path.read_text(encoding="utf-8"), path
 
 
+def test_the_container_restarted_alert_extracts_the_container_and_shows_it() -> None:
+    assert alert_entries()["container_restart"] == {
+        "event": "pyracast_container_restarted",
+        "description": "Docker restarted a container after it crashed or was killed for memory; "
+        "the line gives restarts, restart_count, oom_killed and exit_code.",
+        "label": "container",
+        "label_title": "Container",
+    }
+
+
 def test_the_policy_texts_say_what_the_lines_say() -> None:
     descriptions = alert_descriptions()
 

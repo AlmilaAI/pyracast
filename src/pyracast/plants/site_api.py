@@ -112,6 +112,7 @@ class SiteQuestionOutput(serializers.Serializer[SiteQuestion]):
 
 
 class SiteLinkOutput(LinkOutput):
+    excess = serializers.BooleanField(required=False)
     idle = serializers.IntegerField(required=False)
     idle_last = serializers.DateTimeField(required=False, allow_null=True)
     missing = serializers.IntegerField(required=False)

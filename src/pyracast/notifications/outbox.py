@@ -53,6 +53,7 @@ from pyracast.background.lease import carries, expired, release, take
 from pyracast.background.retry_policy import MAIL
 from pyracast.encryption import secret_cipher
 from pyracast.links.installers import compose_installer_mail
+from pyracast.links.models import SourceAccount
 from pyracast.links.notices import compose_notice, next_window
 from pyracast.mail.errors import (
     DeliveryUncertainError,
@@ -164,14 +165,19 @@ def claim_and_send_one_urgent_mail(now: datetime, eligible: Q | None = None) -> 
 
 
 def _lock_workspace(mail_id: int) -> Tenant | None:
-    workspace_id = (
+    scope = (
         scoped_mail()
         .filter(WORKSPACE_MAIL, pk=mail_id)
-        .values_list("workspace_key", flat=True)
+        .values_list("workspace_key", "kind", "context__subject_id")
         .first()
     )
+    if not scope:
+        return None
+    workspace_id, kind, subject = scope
     if workspace_id is None:
         return None
+    if settings.PYRACAST_PLANT_LINKS and kind == OutboundMailKind.ACCOUNT_DISCONNECTED:
+        SourceAccount.objects.select_for_update().filter(pk=subject).exists()
     return Tenant.objects.select_for_update(no_key=True).filter(pk=workspace_id).first()
 
 
@@ -385,7 +391,7 @@ def _compose(mail: OutboundMail, now: datetime) -> EmailMultiAlternatives | Outb
                 .exists()
             ):
                 return OutboundMailError.RECIPIENT_UNAVAILABLE
-            return compose_notice(mail)
+            return compose_notice(mail, now)
         return compose_installer_mail(mail, now)
     if mail.invitation_id is not None:
         return compose_invitation(mail.invitation_id, mail.language, now)

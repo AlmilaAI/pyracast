@@ -22948,6 +22948,9 @@
                         "format": "date",
                         "nullable": true
                     },
+                    "excess": {
+                        "type": "boolean"
+                    },
                     "idle": {
                         "type": "integer"
                     },

@@ -203,13 +203,6 @@ msgstr ""
 msgid "An outage of unknown effect is not included."
 msgstr "Etkisi bilinmeyen kesinti dahil değildir."
 
-msgid ""
-"Ask your installer to restore read access to these plants, then check the "
-"connection."
-msgstr ""
-"Kurulumcunuzdan aşağıdaki santraller için okuma iznini geri vermesini "
-"isteyin. Ardından bağlantıyı kontrol edin."
-
 msgid "Before 12:30 bids"
 msgstr "12:30 teklif öncesi"
 
@@ -247,9 +240,6 @@ msgstr "Bağlantıyı kontrol et"
 
 msgid "Check the plant's details"
 msgstr "Santral bilgilerini kontrol et"
-
-msgid "Check the read-only account with your installer, then reconnect."
-msgstr "Kurulumcunuzla birlikte okuma hesabını kontrol edip yeniden bağlanın."
 
 msgid "Check the technical details; the forecast is waiting for them."
 msgstr "Teknik bilgileri kontrol edin; tahmin bunları bekliyor."
@@ -384,11 +374,27 @@ msgstr "%(start)s itibarıyla"
 msgid "Full outage"
 msgstr "Tam kesinti"
 
+#, python-format
+msgid ""
+"FusionSolar access expired at %(time)s. Ask your installer to extend it, "
+"then reconnect."
+msgstr ""
+"%(time)s itibarıyla FusionSolar izninin süresi dolmuş. Kurulumcunuzdan bitiş"
+" tarihini uzatmasını isteyip yeniden bağlayın."
+
 msgid "FusionSolar connection lost: %(plants)s"
 msgstr "FusionSolar bağlantısı koptu: %(plants)s"
 
 msgid "FusionSolar connection request"
 msgstr "FusionSolar bağlantı talebi"
+
+#, python-format
+msgid ""
+"FusionSolar has refused the read-only account since %(time)s. Check with "
+"your installer, then reconnect."
+msgstr ""
+"FusionSolar %(time)s itibarıyla okuma kullanıcısını kabul etmiyor. "
+"Kurulumcunuzla kontrol edip yeniden bağlayın."
 
 msgid "FusionSolar permission removed: %(plants)s"
 msgstr "FusionSolar izni kaldırılmış: %(plants)s"
@@ -691,6 +697,23 @@ msgstr ""
 "Tahmin sütunu, santralin durması beklenen düşük fiyatlı saatlerde sıfır."
 
 #, python-format
+msgid ""
+"The FusionSolar read-only account has been locked since %(time)s. Reconnect "
+"once it is unlocked."
+msgstr ""
+"FusionSolar okuma kullanıcısı %(time)s itibarıyla kilitli. Kilit kalkınca "
+"yeniden bağlayın."
+
+#, python-format
+msgid ""
+"The first loss of FusionSolar read access was at %(time)s. Ask your "
+"installer to restore access to these plants, then reconnect."
+msgstr ""
+"İlk izin kaybı %(time)s itibarıyla görüldü. Kurulumcunuzdan aşağıdaki "
+"santraller için okuma kullanıcısına yeniden izin vermesini isteyip yeniden "
+"bağlayın."
+
+#, python-format
 msgid "The forecast email did not reach %(count)s recipients"
 msgstr "Tahmin e-postası %(count)s alıcıya ulaşmadı"
 
@@ -932,14 +955,15 @@ msgstr "Güncelleniyor"
 msgid "Upload production file"
 msgstr "Üretim dosyası yükle"
 
+#, python-brace-format
 msgid ""
-"Upload your past production file. It should cover at least the last three "
-"weeks of hourly production. A file of three months or longer also shows your"
-" past days in Comparison."
+"Upload your past production file. Include at least the last {days} days of "
+"hourly production (ideally 3 weeks). A file of three months or longer also "
+"shows your past days in Comparison."
 msgstr ""
-"Geçmiş üretim dosyanızı yükleyin. Dosyada en az son üç haftanın saatlik "
-"üretimi olsun. Üç ay ve daha uzun bir dosya geçmiş günlerinizi "
-"Karşılaştırma'da da gösterir."
+"Geçmiş üretim dosyanızı yükleyin. Dosyada en az son {days} günün saatlik "
+"üretimi olsun (önerimiz 3 hafta). Üç ay ve daha uzun bir dosya geçmiş "
+"günlerinizi Karşılaştırma'da da gösterir."
 
 msgid "Waiting for in-flight forecast email"
 msgstr "Gönderimdeki tahmin e-postası bekleniyor"

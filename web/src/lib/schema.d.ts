@@ -6119,6 +6119,7 @@ export interface components {
             last: string | null;
             /** Format: date */
             deadline: string | null;
+            excess?: boolean;
             idle?: number;
             /** Format: date-time */
             idle_last?: string | null;
