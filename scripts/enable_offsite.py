@@ -11,6 +11,10 @@ from typing import Any
 
 from deploy import offsite
 
+ACCOUNT = re.compile(r"[a-f0-9]{32}")
+PROJECT = re.compile(r"[a-z][a-z0-9-]{4,28}[a-z0-9]")
+ZONE = re.compile(r"[a-z]+-[a-z]+[0-9]+-[a-z]")
+VM = re.compile(r"[a-z](?:[a-z0-9-]{0,61}[a-z0-9])?")
 PERMISSION = "Workers R2 Storage Bucket Item Write"
 INSTALL = """set -eu
 mountpoint -q /var/lib/pyracast
@@ -65,7 +69,9 @@ def configure(directory: Path, account: str, bucket: str) -> bytes:
     store = directory / "store.json"
     if not identity.exists() and not store.exists():
         subprocess.run(["age-keygen", "-o", str(identity)], check=True, capture_output=True)
-    recipient = subprocess.check_output(["age-keygen", "-y", str(identity)], text=True).strip()
+    recipient = subprocess.check_output(
+        ["age-keygen", "-y", "--", str(identity)], text=True
+    ).strip()
     if not store.exists():
         settings = create_store(account, bucket)
         settings["RECIPIENT"] = recipient
@@ -86,16 +92,22 @@ def main() -> None:
     for name in ("account", "bucket", "project", "zone", "vm"):
         parser.add_argument(name)
     args = parser.parse_args()
-    if not re.fullmatch("[a-f0-9]{32}", args.account) or not re.fullmatch(
-        "[a-z0-9][a-z0-9-]{1,61}[a-z0-9]", args.bucket
-    ):
-        parser.error("Invalid account or bucket.")
+    if not ACCOUNT.fullmatch(args.account):
+        raise ValueError("Invalid account.")
+    if not offsite.BUCKET.fullmatch(args.bucket):
+        raise ValueError("Invalid bucket.")
+    if not PROJECT.fullmatch(args.project):
+        raise ValueError("Invalid project.")
+    if not ZONE.fullmatch(args.zone):
+        raise ValueError("Invalid zone.")
+    if not VM.fullmatch(args.vm):
+        raise ValueError("Invalid VM.")
     root = Path.home() / ".local/share/pyracast-offsite"
     if not root.samefile(Path.cwd()):
         parser.error(f"Run from the dedicated checkout at {root}.")
     os.umask(0o077)
     os.environ["CLOUDFLARE_ACCOUNT_ID"] = args.account
-    settings = configure(Path.home() / ".config/pyracast-offsite", args.account, args.bucket)
+    settings = configure(offsite.WORKSTATION, args.account, args.bucket)
     subprocess.run(
         [
             "gcloud",

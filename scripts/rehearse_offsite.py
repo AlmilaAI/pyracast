@@ -60,7 +60,8 @@ def require_recent(snapshot: float) -> None:
         raise ValueError("Offsite snapshot outside the last 36 hours.")
 
 
-def fetch(client: Any, bucket: str, identity: Path, directory: Path) -> dict[str, Any]:
+def fetch(client: Any, bucket: str, directory: Path) -> dict[str, Any]:
+    identity = offsite.WORKSTATION / "identity"
     if identity.stat().st_mode & 0o077:
         raise ValueError("Restrict the identity to its owner.")
     prefix = max(offsite.complete(offsite.copies(client, bucket)))
@@ -76,10 +77,11 @@ def fetch(client: Any, bucket: str, identity: Path, directory: Path) -> dict[str
     )
     require_recent(manifest["snapshot"])
     dump = prefix + ".dump.age"
-    if not reset_database.RELEASE_NAME.fullmatch(manifest["release"]) or (
-        Path(manifest["object"]).name + ".age" != Path(dump).name
-    ):
-        raise ValueError("Release or archive mismatch.")
+    release = manifest["release"]
+    if not reset_database.RELEASE_NAME.fullmatch(release):
+        raise ValueError("Invalid release.")
+    if offsite.archive_prefix(manifest["object"]) != prefix:
+        raise ValueError("Archive mismatch.")
     with (
         (directory / "database.dump").open("wb") as output,
         subprocess.Popen(decrypt, stdin=subprocess.PIPE, stdout=output) as age,
@@ -209,12 +211,12 @@ def sweep(root: Path) -> None:
         shutil.rmtree(old)
 
 
-def drill(client: Any, bucket: str, identity: Path, root: Path) -> None:
+def drill(client: Any, bucket: str, root: Path) -> None:
     sweep(root)
     with tempfile.TemporaryDirectory(dir=root, prefix=f"{LABEL}-") as temporary:
         directory = Path(temporary)
         with rehearsal.stage("download and decrypt"):
-            manifest = fetch(client, bucket, identity, directory)
+            manifest = fetch(client, bucket, directory)
         print(f"Rebuilding {manifest['release']} for {manifest['object']}", flush=True)
         with (
             rebuild(directory / "source", manifest) as images,
@@ -225,20 +227,18 @@ def drill(client: Any, bucket: str, identity: Path, root: Path) -> None:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="Rebuild and rehearse the newest offsite backup.")
-    parser.add_argument("settings", type=Path)
-    parser.add_argument("identity", type=Path)
-    args = parser.parse_args()
+    parser.parse_args()
     signal.signal(signal.SIGTERM, rehearsal.terminate)
     started = time.monotonic()
-    config = offsite.settings(args.settings)
+    root = offsite.WORKSTATION
+    config = offsite.settings(root / "store.json")
     client = offsite.storage(config)
     bucket = config["BUCKET"]
-    root = args.settings.parent
     with host.open_lock(root / "drill.lock") as lock:
         if not host.try_lock(lock):
             raise RuntimeError("A rehearsal is already running.")
         try:
-            drill(client, bucket, args.identity, root)
+            drill(client, bucket, root)
         except BaseException:
             client.put_object(Bucket=bucket, Key="drill/failed", Body=b"")
             raise

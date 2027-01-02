@@ -25,7 +25,12 @@ DRILL_ALERT = Path("/var/lib/pyracast/offsite-drill-alert")
 MAX_AGE = 36 * 3600
 KEYS = ("PYRACAST_SECRET_KEY", "PYRACAST_SECRET_KEY_FALLBACKS")
 PREFIX = "nightly/"
-OBJECT = re.compile(r"nightly/([0-9]{8}T[0-9]{6}Z-hourly-[a-f0-9]{32})\.(dump\.age|json\.age|ok)")
+STEM = r"[0-9]{8}T[0-9]{6}Z-hourly-[a-f0-9]{32}"
+OBJECT = re.compile(rf"nightly/{STEM}\.(dump\.age|json\.age|ok)")
+ARCHIVE = re.compile(rf"postgres/[0-9]{{4}}/[0-9]{{2}}/[0-9]{{2}}/{STEM}\.dump")
+BUCKET = re.compile(r"[a-z0-9][a-z0-9-]{1,61}[a-z0-9]")
+RECIPIENT = re.compile(r"age1[023456789acdefghjklmnpqrstuvwxyz]{58}")
+WORKSTATION = Path.home() / ".config/pyracast-offsite"
 BLOCK = 5 * 1024 * 1024
 
 
@@ -76,6 +81,8 @@ def settings(path: Path) -> dict[str, str]:
     if path.stat().st_mode & 0o077:
         raise ValueError("Restrict offsite credentials to their owner.")
     values: dict[str, str] = json.loads(path.read_text())
+    if not BUCKET.fullmatch(values["BUCKET"]):
+        raise ValueError("Invalid bucket.")
     return values
 
 
@@ -142,13 +149,13 @@ class EncryptedStream:
         return data
 
 
-def upload(client: Any, bucket: str, key: str, archive: Path, recipient: str) -> EncryptedStream:
+def upload(client: Any, bucket: str, key: str, archive: int, recipient: str) -> EncryptedStream:
     transfer = importlib.import_module("boto3.s3.transfer")
     config = transfer.TransferConfig(
         multipart_threshold=BLOCK, multipart_chunksize=BLOCK, use_threads=False
     )
     with subprocess.Popen(
-        ["age", "-r", recipient, str(archive)], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL
+        ["age", "-r", recipient], stdin=archive, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL
     ) as process:
         stream = EncryptedStream(cast("IO[bytes]", process.stdout))
         client.upload_fileobj(stream, bucket, key, Config=config)
@@ -183,11 +190,19 @@ def prune(client: Any, bucket: str, newest: str) -> None:
             client.delete_object(Bucket=bucket, Key=key)
 
 
-def send(archive: Path, manifest: dict[str, Any]) -> float | None:
+def archive_prefix(name: str) -> str:
+    if not ARCHIVE.fullmatch(name):
+        raise ValueError("Invalid hourly archive name.")
+    return PREFIX + Path(name).stem
+
+
+def send(archive: int, manifest: dict[str, Any]) -> float | None:
     config = settings(CONFIG)
-    client = storage(config)
     bucket, recipient = config["BUCKET"], config["RECIPIENT"]
-    prefix = PREFIX + archive.stem
+    if not RECIPIENT.fullmatch(recipient):
+        raise ValueError("Invalid age recipient.")
+    prefix = archive_prefix(manifest["object"])
+    client = storage(config)
     stream = upload(client, bucket, prefix + ".dump.age", archive, recipient)
     payload = dict(manifest, size=stream.size, sha256=stream.digest.hexdigest())
     encrypted = subprocess.run(
@@ -211,5 +226,5 @@ def send(archive: Path, manifest: dict[str, Any]) -> float | None:
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Send an hourly archive and read it back.")
-    parser.add_argument("archive", type=Path)
+    parser.add_argument("archive", type=int, help="Inherited hourly dump descriptor")
     print(json.dumps(send(parser.parse_args().archive, json.load(sys.stdin))))

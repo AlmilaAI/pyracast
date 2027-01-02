@@ -407,14 +407,16 @@ def _store_hourly_backup(
 def send_offsite(archive: Path, manifest: dict[str, Any], started: float) -> None:
     # Reserve cleanup time inside the backup unit's 2400 s limit. Only stdin carries secrets.
     try:
-        result = subprocess.run(
-            [sys.executable, "-m", "deploy.offsite", str(archive)],
-            cwd=Path(__file__).resolve().parents[1],
-            input=json.dumps(manifest).encode(),
-            capture_output=True,
-            check=True,
-            timeout=min(1200, 2300 - (time.monotonic() - started)),
-        )
+        with archive.open("rb") as dump:
+            result = subprocess.run(
+                [sys.executable, "-m", "deploy.offsite", str(dump.fileno())],
+                pass_fds=(dump.fileno(),),
+                cwd=Path(__file__).resolve().parents[1],
+                input=json.dumps(manifest).encode(),
+                capture_output=True,
+                check=True,
+                timeout=min(1200, 2300 - (time.monotonic() - started)),
+            )
         record = {"snapshot": manifest["snapshot"], "drill": json.loads(result.stdout)}
         write_atomically(offsite.LAST, json.dumps(record))
     except (Exception, SystemExit) as error:

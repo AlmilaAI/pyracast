@@ -87,6 +87,7 @@ def test_sender_runs_last_outside_lock_and_retries_without_changing_hourly_resul
         with host.release_lock(0) as locked:
             assert locked
         assert 0 < timeout <= 1200
+        assert os.read(int(command[-1]), 5) == b"PGDMP"
         manifest = json.loads(input)
         assert manifest["counts"] == {"rows": 12}
         assert manifest["runtime"] == offsite.fields(runtime)
@@ -167,7 +168,7 @@ def test_completion_marker_follows_both_encrypted_readbacks(
         BUCKET="bucket",
         ACCESS_KEY_ID="test",
         SECRET_ACCESS_KEY=configured.name,
-        RECIPIENT="public",
+        RECIPIENT="age1" + "q" * 58,
     )
     offsite.CONFIG.write_text(json.dumps(settings))
     offsite.CONFIG.chmod(0o600)
@@ -175,7 +176,7 @@ def test_completion_marker_follows_both_encrypted_readbacks(
     client.list_objects_v2.return_value = {}
     cipher = b"encrypted dump"
     archive = configured / ("20270102T010000Z-hourly-" + "a" * 32 + ".dump")
-    archive.write_bytes(b"test archive")
+    manifest = {"object": "postgres/2027/01/02/" + archive.name}
     prefix = "nightly/" + archive.stem
     remote: dict[str, bytes] = {}
 
@@ -225,18 +226,18 @@ def test_completion_marker_follows_both_encrypted_readbacks(
     monkeypatch.setenv("AWS_REQUEST_CHECKSUM_CALCULATION", "when_required")
     if corruption:
         with pytest.raises(ValueError, match=r"Encryption|checksum"):
-            offsite.send(archive, {})
+            offsite.send(3, manifest)
         assert not offsite.complete(offsite.copies(client, "bucket"))
         client.delete_object.assert_not_called()
     else:
-        assert offsite.send(archive, {}) is None
+        assert offsite.send(3, manifest) is None
         process.stdout = io.BytesIO(cipher)
         client.list_objects_v2.return_value = {
             "Contents": [
                 {"Key": "drill/passed", "LastModified": datetime.datetime.now(datetime.UTC)}
             ]
         }
-        assert offsite.send(archive, {})
+        assert offsite.send(3, manifest)
         assert offsite.complete(offsite.copies(client, "bucket")) == [prefix]
         destination = io.BytesIO()
         offsite.verify(
@@ -291,7 +292,9 @@ def test_status_reaches_the_bucket_only_after_the_drill(
     configured: Path, monkeypatch: pytest.MonkeyPatch, passed: bool
 ) -> None:
     client = Mock()
-    monkeypatch.setattr(sys, "argv", ["drill", str(offsite.CONFIG), "unused"])
+    monkeypatch.setattr(sys, "argv", ["drill"])
+    monkeypatch.setattr(offsite, "WORKSTATION", configured)
+    monkeypatch.setattr(offsite, "CONFIG", configured / "store.json")
     offsite.CONFIG.write_text('{"BUCKET":"test"}')
     offsite.CONFIG.chmod(0o600)
     monkeypatch.setattr(offsite, "storage", lambda _: client)
@@ -338,3 +341,33 @@ def test_setup_limits_one_account_token_to_one_bucket(monkeypatch: pytest.Monkey
             "permission_groups": [{"id": "permission"}],
         }
     ]
+
+
+@pytest.mark.parametrize("field", ["RECIPIENT", "BUCKET", "object"])
+def test_invalid_transfer_inputs_stop_before_storage(
+    configured: Path, monkeypatch: pytest.MonkeyPatch, field: str
+) -> None:
+    values = {
+        "RECIPIENT": "age1" + "q" * 58,
+        "BUCKET": "backups",
+        "object": "postgres/2027/01/02/20270102T010000Z-hourly-" + "a" * 32 + ".dump",
+    }
+    values[field] = "../unexpected"
+    manifest = {"object": values.pop("object")}
+    offsite.CONFIG.write_text(json.dumps(values))
+    offsite.CONFIG.chmod(0o600)
+    monkeypatch.setattr(offsite, "storage", Mock(side_effect=AssertionError))
+    with pytest.raises(ValueError, match="Invalid"):
+        offsite.send(3, manifest)
+
+
+@pytest.mark.parametrize("index", range(5))
+def test_setup_rejects_bad_resource_names(index: int, monkeypatch: pytest.MonkeyPatch) -> None:
+    from scripts import enable_offsite
+
+    args = ["a" * 32, "backups", "project-id", "europe-west1-b", "vm"]
+    args[index] = "bad/name"
+    monkeypatch.setattr(sys, "argv", ["setup", *args])
+    monkeypatch.setattr(enable_offsite, "configure", Mock(side_effect=AssertionError))
+    with pytest.raises(ValueError, match="Invalid"):
+        enable_offsite.main()
