@@ -84,6 +84,22 @@ def _powers_at(devices: list[Unit], grants: dict[int, Monitored], at: datetime) 
     return powers
 
 
+def _field_zero(
+    devices: list[Unit], grants: dict[int, Monitored], at: datetime, powers: dict[int, float]
+) -> bool:
+    # A batch can arrive ahead of its peers. Only this reset uses each unit's newest quarter.
+    if not powers or any(powers.values()):
+        return False
+    recent = powers
+    for age in range(1, 4):
+        if len(recent) == len(devices):
+            break
+        recent = _powers_at(devices, grants, at - age * STEP) | recent
+        if any(recent.values()):
+            return False
+    return True
+
+
 def _idle_since(
     devices: list[Unit], grants: dict[int, Monitored], now: datetime, zeros: list[Unit]
 ) -> dict[int, datetime]:
@@ -100,7 +116,7 @@ def _idle_since(
         and sun_degrees(region.latitude, region.longitude, at) > 10
     ):
         powers = _powers_at(devices, grants, at)
-        if powers and not any(powers.values()):
+        if _field_zero(devices, grants, at, powers):
             break
         clear = _clear_output(devices, powers)
         index = at.hour * 4 + at.minute // 15
@@ -124,18 +140,18 @@ def _idle_since(
 
 def _discount(idle: dict[int, datetime], missing: dict[int, datetime], covered: int) -> int:
     # Records carry capacity only. Never split simultaneous starts by serial or fault type.
+    if not covered:
+        return 0
     starts = sorted([*idle.values(), *missing.values()])
     if covered >= len(starts):
         idle.clear()
         missing.clear()
         return 0
-    if starts[covered - 1] == starts[covered]:
-        return len(starts) - covered
     for group in (idle, missing):
         for pk in list(group):
             if group[pk] < starts[covered]:
                 del group[pk]
-    return 0
+    return len(starts) - covered if starts[covered - 1] == starts[covered] else 0
 
 
 def snapshot(devices: list[Unit], grants: dict[int, Monitored], now: datetime) -> Inverters:
@@ -177,7 +193,12 @@ def snapshot(devices: list[Unit], grants: dict[int, Monitored], now: datetime) -
     ):
         idle = _idle_since(reporting, grants, now, candidates)
     covered = sum(g.covered for g in grants.values())
-    unassigned = _discount(idle, missing, covered) if covered else 0
+    if covered and idle and missing:
+        # The first daylight zero cannot establish order against an overnight silence.
+        earliest = min(idle.values())
+        if sun_degrees(region.latitude, region.longitude, earliest - STEP) <= 10:
+            missing = {pk: max(start, earliest) for pk, start in missing.items()}
+    unassigned = _discount(idle, missing, covered)
     ratings = [d.rated_kw for d in devices if d.pk in idle]
     return Inverters(
         devices,

@@ -407,7 +407,7 @@ msgid ""
 "FusionSolar read access was lost at %(time)s. Ask your installer to restore "
 "access to these plants, then reconnect."
 msgstr ""
-"FusionSolar izni yok. İlk tespit saati %(time)s. Kurulumcunuzdan aşağıdaki "
+"FusionSolar izni yok. İlk tespit: %(time)s. Kurulumcunuzdan aşağıdaki "
 "santraller için okuma kullanıcısına yeniden izin vermesini isteyip yeniden "
 "bağlayın."
 

@@ -1744,7 +1744,7 @@ def test_connection_warning(
         for body in (message.body, message.alternatives[0].content):
             if cause == "denied":
                 assert (
-                    "FusionSolar izni yok. İlk tespit saati 17:00."
+                    "FusionSolar izni yok. İlk tespit: 17:00."
                     if language == "tr"
                     else "FusionSolar read access was lost at 17:00."
                 ) in body
@@ -2381,14 +2381,50 @@ def test_inverter_evidence_on_both_screens(
     assert night["devices"][0]["missing"]
 
 
-@pytest.mark.parametrize(
-    "case", ["later", "silent", "rounded", "tie", "mixed", "restart", "gap", "spare"]
-)
-def test_field_exceptions(
-    firm: System, linked: tuple[Client, Simulator, int], monkeypatch: pytest.MonkeyPatch, case: str
-) -> None:
+def record_panel_outage(firm: System, plant: Plant, at: datetime, available: float) -> None:
     from pyracast.incidents.models import IncidentKind, OutageEffect
     from pyracast.incidents.operations import create_incident
+
+    create_incident(
+        Member(firm.member),
+        firm.tenant.pk,
+        firm.region.pk,
+        plant.pk,
+        kind=IncidentKind.FAULT,
+        title="Panels",
+        notes="",
+        starts_at=at,
+        ends_at=None,
+        effect=OutageEffect.REDUCED_CAPACITY,
+        stations_out=[],
+        available_dc_mw=available,
+    )
+
+
+@pytest.mark.parametrize(
+    ("case", "end", "available"),
+    [
+        ("later", 5, 1.15),
+        ("silent", 12, 1.1),
+        ("rounded", 5, 0.96),
+        ("tie", 5, 1.15),
+        ("mixed", 9, 1.15),
+        ("restart", 5, None),
+        ("gap", 16, None),
+        ("spare", 9, None),
+        ("partial", 9, None),
+        ("morning", 10, 1.15),
+        ("boundary", 9, 1.1),
+    ],
+)
+def test_field_exceptions(
+    firm: System,
+    linked: tuple[Client, Simulator, int],
+    monkeypatch: pytest.MonkeyPatch,
+    case: str,
+    end: int,
+    available: float | None,
+) -> None:
     from pyracast.links.inverters import plant_readings
 
     client, sim, pk = linked
@@ -2408,7 +2444,9 @@ def test_field_exceptions(
             item["collectTime"] = int(at.timestamp() * 1000)
             if (
                 (case == "silent" and i == 9 and slot >= 4)
-                or (case == "mixed" and i == 9 and slot >= 1)
+                or (case == "partial" and i != 20 and (slot == 4 or slot >= 6))
+                or (case == "morning" and i == 9 and slot >= 2)
+                or (case in {"boundary", "mixed"} and i == 9 and slot >= 1)
                 or (case == "spare" and i == 24)
                 or (case == "gap" and i == 20 and slot in {4, 7, 8, 10, 11, 12, 16})
             ):
@@ -2416,7 +2454,8 @@ def test_field_exceptions(
             elif case == "gap" and i == 20 and slot == 15:
                 item["dataItemMap"]["run_state"] = 0
             elif (
-                (i == 20 and case in {"later", "silent", "tie", "gap"})
+                (i == 20 and case in {"later", "silent", "tie", "gap", "partial", "morning"})
+                or (case == "boundary" and i in {3, 20} and slot >= 3)
                 or (case == "mixed" and i == 20 and slot >= 1)
                 or (i == 3 and (case == "tie" or (case == "later" and slot >= 4)))
                 or (case == "silent" and i == 21)
@@ -2431,25 +2470,16 @@ def test_field_exceptions(
         report = client.get(inverter_path(firm, plant)).json()
         return line, report
 
-    end = {"silent": 12, "mixed": 9, "spare": 9, "gap": 16}.get(case, 5)
     for slot in range(end + 1):
         at = start_at + timedelta(minutes=15 * slot)
-        if slot == 2 and case in {"later", "silent", "rounded", "tie", "mixed"}:
-            create_incident(
-                Member(firm.member),
-                firm.tenant.pk,
-                firm.region.pk,
-                plant.pk,
-                kind=IncidentKind.FAULT,
-                title="Panels",
-                notes="",
-                starts_at=at,
-                ends_at=None,
-                effect=OutageEffect.REDUCED_CAPACITY,
-                stations_out=[],
-                available_dc_mw={"silent": 1.1, "rounded": 0.96}.get(case, 1.15),
-            )
+        if slot == 2 and available is not None:
+            record_panel_outage(firm, plant, at, available)
         collect(pk, transport=httpx.MockTransport(reply))
+        if case == "partial" and slot in {4, 6, 8}:
+            line, report = read()
+            assert (report["observed"], report["power_kw"]) == (1, 0)
+            assert line["idle"] == 1
+            assert datetime.fromisoformat(report["devices"][19]["since"]) == start_at
         if case == "restart" and slot == 4:
             line, report = read()
             assert not line.get("idle")
@@ -2476,6 +2506,25 @@ def test_field_exceptions(
         assert not idle
         assert line["missing"] == 1
         assert not line.get("idle")
+    elif case == "partial":
+        assert not idle
+        assert not line.get("idle")
+    elif case == "morning":
+        assert (idle, missing) == ([], ["U009"])
+        assert line["missing"] == 1
+        for minute in (0, 15, 30, 45, 60):
+            at = start_at + timedelta(hours=20, minutes=minute)
+            collect(pk, transport=httpx.MockTransport(reply))
+        line, report = read()
+        assert [d["serial"] for d in report["devices"] if d["idle"] or d["missing"]] == [
+            "U009",
+            "U020",
+        ]
+        assert report["unassigned"] == line["unassigned"] == 1
+    elif case == "boundary":
+        assert (idle, missing) == (["U003", "U020"], [])
+        assert report["unassigned"] == line["idle"] == 1
+        assert not line.get("missing")
     elif case == "rounded":
         assert not idle
         assert not line.get("idle")
@@ -2495,3 +2544,77 @@ def test_field_exceptions(
         readings = plant_readings(firm.tenant.pk, plant.pk, at)
         assert readings
         assert readings.observed == readings.expected == 23
+
+
+def test_no_allowance_keeps_a_single_exception_identified() -> None:
+    from pyracast.links.inverters import _discount
+
+    idle = {1: NOW}
+    assert _discount(idle, {}, 0) == 0
+    assert idle == {1: NOW}
+
+
+@pytest.mark.parametrize("first", ["S11", "S21"])
+@override_settings(PYRACAST_PLANT_LINKS=True)
+def test_silence_order_across_grants(
+    firm: System, monkeypatch: pytest.MonkeyPatch, first: str
+) -> None:
+    plant = Plant.objects.get()
+    client = admin(firm.member)
+    sim = Simulator()
+    account = connect(
+        "fusionsolar",
+        "eu5.fusionsolar.huawei.com",
+        "shared",
+        "simulation",
+        [(code, plant.pk, firm.member.pk) for code in ("NE=1", "NE=2")],
+    )
+    start = NOW + timedelta(hours=20)
+    at = start
+    monkeypatch.setattr(timezone, "now", lambda: at)
+    record_panel_outage(firm, plant, at, 0.9)
+
+    def reply(request: httpx.Request) -> httpx.Response:
+        response = sim(request)
+        if not request.url.path.endswith("getDevRealKpi"):
+            return response
+        body = response.json()
+        for item in list(body["data"] or []):
+            item["collectTime"] = int(at.timestamp() * 1000)
+            if item["sn"] in {"S11", "S21"} and slot >= (1 if item["sn"] == first else 2):
+                body["data"].remove(item)
+        return httpx.Response(200, json=body)
+
+    for slot in range(11):
+        at = start + timedelta(minutes=15 * slot)
+        collect(account.pk, transport=httpx.MockTransport(reply))
+    report = client.get(inverter_path(firm, plant)).json()
+    [later] = [d for d in report["devices"] if d["missing"]]
+    assert later["serial"] != first
+    assert datetime.fromisoformat(later["last"]) == start + timedelta(minutes=15)
+    line = client.get(url(firm).replace("links/", "sites/")).json()["results"][0]["link"]
+    assert line["missing"] == 1
+    assert line["missing_last"] == later["last"]
+
+
+def test_overnight_permission_notice(
+    firm: System,
+    linked: tuple[Client, Simulator, int],
+    monkeypatch: pytest.MonkeyPatch,
+    mailoutbox: list[Any],
+) -> None:
+    from pyracast.accounts.models import OutboundMail
+    from pyracast.notifications.outbox import send_outbound_mail
+
+    _, sim, pk = linked
+    verified_user(firm.member, "tr")
+    at = NOW + timedelta(hours=3, minutes=15)
+    monkeypatch.setattr(timezone, "now", lambda: at)
+    sim.refuse = {"getDevList": 20056}
+    collect(pk, transport=httpx.MockTransport(sim))
+    dispatch(MagicMock(), at)
+    mail = OutboundMail.objects.get()
+    at = mail.available_at
+    assert send_outbound_mail(mail.pk, at)
+    phrase = "FusionSolar izni yok. İlk tespit: 9 Kasım 2026 19:15."  # noqa: RUF001
+    assert phrase in mailoutbox[0].body
