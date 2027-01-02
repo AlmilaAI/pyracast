@@ -31,6 +31,7 @@ from pyracast.plants.models import MethodIssue, Plant
 from pyracast.plants.morning_work import SlotStatus
 from tests.support.deferrals import reset_deferrals
 from tests.support.delivery_health import health_count
+from tests.support.immutable_rows import replace_rows
 from tests.support.invariants import stored_again
 from tests.support.method_email import TODAY, TOMORROW, issue
 from tests.support.method_email import local_mail as local_mail
@@ -440,7 +441,7 @@ def test_a_plant_behind_a_failed_read_gets_its_checked_email_once_the_lock_is_go
 
 def _damage(stop: PlantIncident, **fields: object) -> None:
     record = IncidentRevision.objects.filter(incident=stop, revision=1)
-    record.update(snapshot=record.get().snapshot | fields)
+    replace_rows(record, snapshot=record.get().snapshot | fields)
 
 
 def _process(m: Morning, clock: str, gate: str = "") -> list[str]:
@@ -582,14 +583,14 @@ def test_a_damaged_outage_record_does_not_hide_the_stored_forecast(morning: Morn
     stop = m.outage(at("08:50"))
     record = IncidentRevision.objects.filter(incident=stop)
     intact = record.get().snapshot
-    record.update(snapshot={})
+    replace_rows(record, snapshot={})
 
     assert _dispatch(m, SLOT, at("10:00"), 3 * MINUTE) == ["09:06"]
 
     assert _unchecked_mails(at("10:00")) == 1
     assert UNCHECKED["en"] in str(mail.outbox[0].body)
     assert "100.00 MWh" in str(mail.outbox[0].body)
-    record.update(snapshot=intact)
+    replace_rows(record, snapshot=intact)
     assert len(_dispatch(m, at("10:01"), at("10:20"))) == 1
     assert " 0.00 MWh" in str(mail.outbox[1].body)
     assert _unchecked_mails(at("10:20")) == 0

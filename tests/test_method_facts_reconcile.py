@@ -92,6 +92,7 @@ from tests.support.concurrency import (
 from tests.support.delivery_health import answering_broker
 from tests.support.domain import System, make_system
 from tests.support.hosted_weather import seed_hosted_runs
+from tests.support.immutable_rows import replace_rows
 from tests.support.method_facts import CELL_A, QUIET_NOW, START, make_site, seed_run
 from tests.support.method_issues import capacity_of
 from tests.support.past_start import moved_to
@@ -351,8 +352,11 @@ def test_reconcile_enforces_eligibility_unqualified_zone_isolation_live_priority
     Region.objects.filter(pk=berlin_region.pk).update(
         latitude=52.52, longitude=13.40, timezone="Europe/Berlin"
     )
-    PlantConfiguration.objects.filter(plant=berlin).update(
-        latitude=52.52, longitude=13.40, timezone="Europe/Berlin"
+    replace_rows(
+        PlantConfiguration.objects.filter(plant=berlin),
+        latitude=52.52,
+        longitude=13.40,
+        timezone="Europe/Berlin",
     )
     berlin_region.refresh_from_db()
     assert berlin_region.timezone == "Europe/Berlin"

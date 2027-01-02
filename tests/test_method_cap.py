@@ -27,6 +27,7 @@ from pyracast.plants.models import (
     PlantConfiguration,
 )
 from tests.support.forecast_replay import prepare_recorded_issue, replay_json
+from tests.support.immutable_rows import replace_rows
 from tests.support.method_issues import (
     HISTORY_FROM,
     TRACKING_ARRAYS,
@@ -120,8 +121,9 @@ def test_one_cap_function_serves_net_export_and_inverter_output_across_all_paths
     assert tuple(f.name for f in fields(DatedFacts)) == ("first_day", "dc_mw", "export_limit_mw")
 
     assert morning.plant.current_configuration_id is not None
-    PlantConfiguration.objects.filter(pk=morning.plant.current_configuration_id).update(
-        measurement_basis=basis
+    replace_rows(
+        PlantConfiguration.objects.filter(pk=morning.plant.current_configuration_id),
+        measurement_basis=basis,
     )
     morning.plant.refresh_from_db()
     configuration = morning.plant.current_configuration

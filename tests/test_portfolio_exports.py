@@ -39,6 +39,7 @@ from pyracast.xlsx import XLSX_MIME
 from tests.support.approvals import approve_region
 from tests.support.domain import NOW, System, make_system, plant_today
 from tests.support.excel_standard import Profile, evaluate_own_rules
+from tests.support.immutable_rows import replace_rows
 from tests.support.method_email import issue
 from tests.support.method_issues import enroll
 from tests.support.support_visits import operator_in_visit, support_headers
@@ -96,7 +97,7 @@ def _add_plant(
     if eic and plant.current_configuration_id is not None:
         from pyracast.plants.models import PlantConfiguration
 
-        PlantConfiguration.objects.filter(pk=plant.current_configuration_id).update(eic=eic)
+        replace_rows(PlantConfiguration.objects.filter(pk=plant.current_configuration_id), eic=eic)
     if verified_eic is not None:
         EpiasConnection.objects.create(
             plant=plant,
@@ -1108,7 +1109,7 @@ def test_review_fixes_past_day_parity_dirty_update_counted_losses_and_damaged_ou
         stations_out=[],
         available_dc_mw=None,
     )
-    IncidentRevision.objects.filter(incident=dmg_inc).update(snapshot={"broken": True})
+    replace_rows(IncidentRevision.objects.filter(incident=dmg_inc), snapshot={"broken": True})
 
     # Verify load_portfolio_day succeeds, isolates p_dmg, flags p_dirty as UPDATING,
     # and runs zero SQL queries during _build_plant_forecast (F09).

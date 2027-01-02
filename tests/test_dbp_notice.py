@@ -39,6 +39,7 @@ from pyracast.plants.models import (
     PlantCapacity,
     PlantCapacityArray,
     PlantCapacityRow,
+    PlantConfiguration,
     PlantRegime,
     PlantRegimeRow,
     RegimeOrigin,
@@ -48,6 +49,7 @@ from pyracast.plants.operations import create_plant
 from pyracast.plants.parameters import PlantParameters
 from pyracast.regions.models import Region
 from tests.support.domain import System, make_system
+from tests.support.immutable_rows import replace_rows
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -801,8 +803,11 @@ def test_60mw_limit_with_two_50mw_stations_loses_10mw_not_30mw(
         licence_power_mwe=60.0,
     )
     assert f_exp.plant.current_configuration is not None
-    f_exp.plant.current_configuration.eic = "40W000009999999X"
-    f_exp.plant.current_configuration.save(update_fields=["eic"])
+    replace_rows(
+        PlantConfiguration.objects.filter(pk=f_exp.plant.current_configuration.pk),
+        eic="40W000009999999X",
+    )
+    f_exp.plant.current_configuration.refresh_from_db()
     EpiasConnection.objects.create(
         plant=f_exp.plant,
         provider_plant_id=9,

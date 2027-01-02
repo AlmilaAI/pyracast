@@ -26,6 +26,7 @@ from pyracast.plants.registration_rules import (
     ZeroExportDevice,
     build_registration,
 )
+from tests.support.immutable_rows import replace_rows
 from tests.support.method_issues import HISTORY_FROM, capacity_of, enrol_capacity, fake_version
 from tests.support.morning import DAY, HOUR, REFERENCE, TICK, TODAY, TOMORROW, Morning
 from tests.support.morning import morning as morning
@@ -40,8 +41,9 @@ def _extend_own_site_plant(morning: Morning) -> tuple[Row, ...]:
     """Registration's own-site row (inverter power assumed from the agreement), then doubled."""
     configuration_id = morning.plant.current_configuration_id
     assert configuration_id is not None
-    PlantConfiguration.objects.filter(pk=configuration_id).update(
-        measurement_basis=MeasurementBasis.AC_GENERATION
+    replace_rows(
+        PlantConfiguration.objects.filter(pk=configuration_id),
+        measurement_basis=MeasurementBasis.AC_GENERATION,
     )
     registered = Row(1, HISTORY_FROM, 0.8, 1.0, inverter_capacity_mw=0.8, provenance=ASSUMED)
     enrol_capacity(morning.plant, morning.system.admin, REFERENCE - 3 * DAY, (registered,))
@@ -184,8 +186,9 @@ def test_a_raised_permitted_power_lifts_the_forecast_past_the_assumed_inverter_p
     assert built.candidate_row.provenance["inverter_capacity_mw"] == "assumed"
     plant = morning.plant
     assert plant.current_configuration_id is not None
-    PlantConfiguration.objects.filter(pk=plant.current_configuration_id).update(
-        measurement_basis=built.measurement_basis
+    replace_rows(
+        PlantConfiguration.objects.filter(pk=plant.current_configuration_id),
+        measurement_basis=built.measurement_basis,
     )
     plant.refresh_from_db()
     stored = record_capacity(

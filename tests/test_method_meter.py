@@ -39,6 +39,7 @@ from pyracast.plants.parameters import PlantParameters
 from pyracast.plants.production import production_history
 from tests.support.domain import System, plant_today
 from tests.support.forecast_replay import prepare_recorded_issue
+from tests.support.immutable_rows import replace_rows
 from tests.support.metering import FixtureClient, connect
 from tests.support.method_issues import SLOT, capacity_of, enrol_capacity, enroll, neutral_plant
 from tests.support.production_changes import provider
@@ -1029,7 +1030,9 @@ def test_a_code_switch_straddling_the_cutoff_keeps_the_last_known_run_on_replay(
     interval(config, PAIR_START, 2, duration=HOUR)
     after = SLOT + timedelta(microseconds=1)
     attach(monkeypatch, plant, system.admin, after, Meter(12, code=OTHER_CODE))
-    saved = PlantConfiguration.objects.filter(plant=plant, code_run=2).update(created_at=SLOT)
+    saved = replace_rows(
+        PlantConfiguration.objects.filter(plant=plant, code_run=2), created_at=SLOT
+    )
     assert saved == 1
     site.facts.plant.refresh_from_db()
 

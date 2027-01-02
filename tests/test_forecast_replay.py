@@ -51,6 +51,7 @@ from tests.support.forecast_replay import (
     without,
 )
 from tests.support.hosted_weather import seed_hosted_runs
+from tests.support.immutable_rows import replace_rows
 from tests.support.method_issues import (
     FACTS,
     HISTORY_FROM,
@@ -1188,9 +1189,9 @@ def test_the_command_refuses_what_it_cannot_replay(replay: ReplayPlant) -> None:
     assert "invalid choice: 'unknown-version'" in str(unknown)
     zone = "The day-ahead decision time is defined only for plants in Europe/Istanbul."
     current = PlantConfiguration.objects.filter(pk=replay.configuration.pk)
-    current.update(timezone="Europe/Berlin")
+    replace_rows(current, timezone="Europe/Berlin")
     assert refusal(replay, yesterday, yesterday, *pick) == zone
-    current.update(timezone="Europe/Istanbul")
+    replace_rows(current, timezone="Europe/Istanbul")
     Region.objects.filter(pk=replay.system.region.pk).update(timezone="Europe/Berlin")
     assert refusal(replay, yesterday, yesterday, *pick) == zone
     Region.objects.filter(pk=replay.system.region.pk).update(

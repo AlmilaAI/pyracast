@@ -21,6 +21,7 @@ from pyracast.plants.models import (
 )
 from pyracast.regions.models import Region
 from tests.support.domain import NOW, System, make_system, plant_today
+from tests.support.immutable_rows import replace_rows
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -134,8 +135,11 @@ def test_epias_job_requires_connection_and_configuration_to_share_plant(
             case "connection_parent":
                 EpiasConnection.objects.filter(pk=linked.pk).update(plant=second.plant)
             case "configuration_parent":
-                PlantConfiguration.objects.filter(pk=first.pk).update(
-                    plant=second.plant, region=second.region, revision=2
+                replace_rows(
+                    PlantConfiguration.objects.filter(pk=first.pk),
+                    plant=second.plant,
+                    region=second.region,
+                    revision=2,
                 )
 
 
@@ -186,7 +190,7 @@ def test_database_rechecks_parent_configuration_ownership(
         pytest.raises(IntegrityError, match="plant_current_configuration_fk"),
         transaction.atomic(),
     ):
-        PlantConfiguration.objects.filter(pk=first.pk).update(plant=second.plant, revision=2)
+        replace_rows(PlantConfiguration.objects.filter(pk=first.pk), plant=second.plant, revision=2)
 
 
 @pytest.mark.parametrize(

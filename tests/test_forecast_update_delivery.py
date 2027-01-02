@@ -70,6 +70,7 @@ from tests.support.api import verified_admin
 from tests.support.concurrency import row_locked_elsewhere, short_lock_timeout
 from tests.support.delivery_health import health_count
 from tests.support.domain import NOW, System
+from tests.support.immutable_rows import replace_rows
 from tests.support.invariants import stored_again
 from tests.support.method_email import (
     HOUR,
@@ -710,7 +711,8 @@ def _enroll_moved_facts(
     system: System, facts: PlantMethodFacts, *, at: datetime
 ) -> PlantMethodFacts:
     assert facts.plant.current_configuration_id is not None
-    PlantConfiguration.objects.filter(pk=facts.plant.current_configuration_id).update(
+    replace_rows(
+        PlantConfiguration.objects.filter(pk=facts.plant.current_configuration_id),
         latitude=system.region.latitude,
         longitude=system.region.longitude,
     )

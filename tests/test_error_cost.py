@@ -60,6 +60,7 @@ from pyracast.plants.models import (
 from pyracast.plants.performance import ComparedInterval
 from pyracast.plants.regime import RegimeRow
 from tests.support.domain import NOW, make_system
+from tests.support.immutable_rows import replace_rows
 from tests.support.method_issues import enrol_capacity
 from tests.support.official_schedule_jobs import Bulk
 from tests.support.production_changes import provider
@@ -359,7 +360,7 @@ def test_outage_marks_do_not_double_count_or_suppress_plan_cost(series_reads: Se
     before_gate = datetime.combine(
         d_timely - timedelta(days=1), time(8, 0), MARKET_ZONE
     ).astimezone(UTC)
-    timely_inc.revisions.update(created_at=before_gate)
+    replace_rows(timely_inc.revisions, created_at=before_gate)
 
     d_late_price = _seed_day_data(
         read, mapping, -6, actual_mwh=9, plan_mwh=10, forecast_mwh=9.5, skip_smf=True
@@ -1468,7 +1469,7 @@ def test_month_without_forecasts_still_excludes_rejected_false_zeros_and_keeps_f
     early_time = datetime.combine(d_stop - timedelta(days=1), time(8, 0), MARKET_ZONE).astimezone(
         UTC
     )
-    IncidentRevision.objects.filter(incident=stop_inc).update(created_at=early_time)
+    replace_rows(IncidentRevision.objects.filter(incident=stop_inc), created_at=early_time)
 
     body = read.read("error-cost", month="2026-11")
     by_day = {d["date"]: d for d in body["days"]}

@@ -99,6 +99,7 @@ from pyracast.weather_centres.runs import Source, cloud_run, weathernext_runs
 from tests.support.admin_setup import form_fields
 from tests.support.api import expired_admin, verified_admin
 from tests.support.concurrency import behind_open_transaction
+from tests.support.immutable_rows import replace_rows
 from tests.support.method_issues import open_point_feed
 from tests.support.morning import (
     DAY,
@@ -207,7 +208,7 @@ def test_morning_with_paid_road_off_stores_identical_runs_to_paid_on(
 
     system, plant = neutral_plant(monkeypatch, label="off")
     Region.objects.filter(pk=system.region.pk).update(longitude=Decimal("35.05"))
-    PlantConfiguration.objects.filter(plant=plant).update(longitude=Decimal("35.05"))
+    replace_rows(PlantConfiguration.objects.filter(plant=plant), longitude=Decimal("35.05"))
     system.region.refresh_from_db()
     plant.refresh_from_db()
     facts = enroll(system, plant, monkeypatch, at=REFERENCE - 4 * DAY)

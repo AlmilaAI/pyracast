@@ -56,6 +56,7 @@ from pyracast.metering.models import (
 from pyracast.plants.models import PlantConfiguration
 from tests.support.delivery_health import health_count
 from tests.support.epias import PASSWORD, TICKET, USERNAME
+from tests.support.immutable_rows import replace_rows
 from tests.support.market_prices import (
     DIRECTIONS,
     direction_row,
@@ -239,7 +240,7 @@ def test_tomorrow_is_collected_once_the_provisional_prices_are_final() -> None:
 @pytest.mark.django_db(transaction=True)
 @pytest.mark.usefixtures("balancing_held", "plant_connected")
 def test_a_late_day_waits_from_the_evening_until_the_morning_collection_has_ended() -> None:
-    PlantConfiguration.objects.update(production_start=TODAY)
+    replace_rows(PlantConfiguration.objects, production_start=TODAY)
     market = Market(published_through=TODAY, balancing_through=YESTERDAY)
     assert market.visit_all(at("13:00")) == [True, True]
     assert market.visit(at("19:59")) is True
@@ -353,7 +354,7 @@ def test_a_repeated_message_sends_nothing() -> None:
 @pytest.mark.django_db(transaction=True)
 @pytest.mark.usefixtures("plant_connected")
 def test_a_turn_reached_after_the_evening_close_is_given_back() -> None:
-    PlantConfiguration.objects.update(production_start=TODAY)
+    replace_rows(PlantConfiguration.objects, production_start=TODAY)
     market = Market(published_through=TODAY, balancing_through=YESTERDAY)
     assert market.visit_all(at("13:00")) == [True, True]
     market.asked.clear()
@@ -476,7 +477,7 @@ def test_a_day_the_provider_leaves_out_does_not_hold_back_earlier_history() -> N
 @pytest.mark.django_db(transaction=True)
 @pytest.mark.usefixtures("balancing_held", "plant_connected")
 def test_history_does_not_ask_for_days_before_the_market_opened() -> None:
-    PlantConfiguration.objects.update(production_start=date(1990, 1, 1))
+    replace_rows(PlantConfiguration.objects, production_start=date(1990, 1, 1))
     market = Market(published_through=TOMORROW)
     assert market.visit(at("14:02")) is True
     assert market.visit(at("14:02")) is True
@@ -1154,7 +1155,7 @@ def test_smf_history_reaches_january_then_follows_only_earlier_active_plans(
 def test_sparse_history_and_incomplete_hours_stay_named_without_retries(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    PlantConfiguration.objects.update(production_start=JANUARY[0])
+    replace_rows(PlantConfiguration.objects, production_start=JANUARY[0])
     market = Market(published_through=MARCH)
     isolated = date(2025, 1, 9)
     client = market.client()
@@ -1367,7 +1368,7 @@ def test_first_operational_gap_stays_due_after_ageing_while_history_runs_in_back
     assert market.visit(at("10:22", MARCH))
     assert market.direction_asked[-1] == (missed, missed)
     may = date(2025, 5, 4)
-    PlantConfiguration.objects.update(production_start=MARCH)
+    replace_rows(PlantConfiguration.objects, production_start=MARCH)
     _drain(market, at("09:21", may))
     assert missing_prices(at("10:00", may)) == 1
     market.direction_edit = lambda rows: None
@@ -1646,7 +1647,7 @@ def test_an_incomplete_settlement_re_read_does_not_mark_the_month_done(
 def test_incomplete_settlement_leaves_turns_for_repairs_and_history_until_verified(
     error_body: bool,
 ) -> None:
-    PlantConfiguration.objects.update(production_start=date(2025, 3, 1))
+    replace_rows(PlantConfiguration.objects, production_start=date(2025, 3, 1))
     market = _march_market()
     today = date(2025, 5, 19)
     market.published_through = today
@@ -1831,7 +1832,7 @@ def test_the_review_day_does_not_re_read_an_unheld_previous_month() -> None:
 @pytest.mark.django_db(transaction=True)
 @pytest.mark.usefixtures("balancing_held", "plant_connected")
 def test_day_ahead_rereads_during_price_hours_and_skips_reserved_future_feed() -> None:
-    PlantConfiguration.objects.update(production_start=TODAY)
+    replace_rows(PlantConfiguration.objects, production_start=TODAY)
     market = Market(published_through=TOMORROW, balancing_through=YESTERDAY)
     assert market.visit_all(at("14:02")) == [True, True]
     feed = MarketPriceFeed.objects.get(series=PriceSeries.DAY_AHEAD)

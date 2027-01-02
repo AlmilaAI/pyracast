@@ -52,6 +52,7 @@ from pyracast.plants.models import (
 from pyracast.plants.parameters import PlantParameters
 from tests.support.delivery_health import answering_broker
 from tests.support.forecast_replay import prepare_recorded_issue, without_reconcile_time_budget
+from tests.support.immutable_rows import replace_rows
 from tests.support.method_issues import (
     HISTORY_FROM,
     TRACKING_ARRAYS,
@@ -92,8 +93,9 @@ def test_a_change_planned_for_march_leaves_the_december_forecast(
     morning.now = REFERENCE - DAY
     if planned != "battery":
         assert plant.current_configuration_id is not None
-        PlantConfiguration.objects.filter(pk=plant.current_configuration_id).update(
-            measurement_basis=MeasurementBasis.AC_GENERATION
+        replace_rows(
+            PlantConfiguration.objects.filter(pk=plant.current_configuration_id),
+            measurement_basis=MeasurementBasis.AC_GENERATION,
         )
         rows = capacity_rows(capacity_of(plant))
         enrol_capacity(
@@ -138,8 +140,9 @@ def test_a_change_planned_for_march_leaves_the_december_forecast(
 def _own_site(morning: Morning) -> None:
     configuration_id = morning.plant.current_configuration_id
     assert configuration_id is not None
-    PlantConfiguration.objects.filter(pk=configuration_id).update(
-        measurement_basis=MeasurementBasis.AC_GENERATION
+    replace_rows(
+        PlantConfiguration.objects.filter(pk=configuration_id),
+        measurement_basis=MeasurementBasis.AC_GENERATION,
     )
     morning.plant.refresh_from_db()
     row = Row(1, HISTORY_FROM, 80, 100, inverter_capacity_mw=80)
@@ -398,8 +401,9 @@ def test_the_query_and_the_rule_agree_on_which_dated_rows_count(
     ]
     for basis, fault in faults:
         assert plant.current_configuration_id is not None
-        PlantConfiguration.objects.filter(pk=plant.current_configuration_id).update(
-            measurement_basis=basis
+        replace_rows(
+            PlantConfiguration.objects.filter(pk=plant.current_configuration_id),
+            measurement_basis=basis,
         )
         enrol_capacity(plant, system.admin, JUST_AFTER_MIDNIGHT - DAY, (good, fault))
         held = Plant.objects.get(pk=plant.pk)

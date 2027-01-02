@@ -29,6 +29,7 @@ from pyracast.plants.parameters import declared_parameters
 from pyracast.regions.models import Region, RegionStatus
 from tests.support.api import verified_admin
 from tests.support.domain import NOW
+from tests.support.immutable_rows import replace_rows
 from tests.support.meter_periods import job_for, snapshot_of
 from tests.support.metering import connect, connected, disconnect
 from tests.support.notifications import SLOT, configured
@@ -166,7 +167,7 @@ def test_a_stop_that_the_satellites_stay_silent_about_raises_an_alarm(
 
 def test_a_plant_outside_the_satellites_area_raises_nothing(site: StandingPlant) -> None:
     site.measure(MONDAY)
-    PlantConfiguration.objects.update(longitude=80)
+    replace_rows(PlantConfiguration.objects, longitude=80)
     assert alarms(site.at(WEDNESDAY + 5 * DAY, 3)) == {}
 
 
@@ -295,9 +296,9 @@ def test_a_plant_that_awaits_no_meter_days_raises_nothing(
     if case == "disconnected":
         disconnect(plant, system.admin)
     elif case == "measured elsewhere":
-        configurations.update(measurement_basis=MeasurementBasis.AC_GENERATION)
+        replace_rows(configurations, measurement_basis=MeasurementBasis.AC_GENERATION)
     else:
-        configurations.update(production_start=later.date())
+        replace_rows(configurations, production_start=later.date())
     assert alarms(later) == {}
 
 

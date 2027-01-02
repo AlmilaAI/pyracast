@@ -31,6 +31,7 @@ from pyracast.plants.models import (
 from pyracast.regions.models import Region
 from tests.support.domain import System
 from tests.support.hosted_weather import recorded_history, refuse_socket
+from tests.support.immutable_rows import replace_rows
 from tests.support.plant_operations import make_plant
 
 if TYPE_CHECKING:
@@ -142,7 +143,8 @@ def neutral_plant(
     system.region.save(update_fields=("latitude", "longitude"))
     system.region.refresh_from_db()
     assert plant.current_configuration_id is not None
-    PlantConfiguration.objects.filter(pk=plant.current_configuration_id).update(
+    replace_rows(
+        PlantConfiguration.objects.filter(pk=plant.current_configuration_id),
         latitude=system.region.latitude,
         longitude=system.region.longitude,
     )

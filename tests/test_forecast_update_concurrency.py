@@ -49,6 +49,7 @@ from tests.support.forecast_replay import (
     replay_plant,
     without_reconcile_time_budget,
 )
+from tests.support.immutable_rows import replace_rows
 from tests.support.method_issues import (
     LIVE_SLOT,
     VERSION,
@@ -181,7 +182,7 @@ def test_morning_issue_publishing_behind_late_outage_wakes_reconciliation(
             inc = rp.outage(
                 start, None, recorded_at=save_at, effect="reduced_capacity", panels_mw=60.0
             )
-            IncidentRevision.objects.filter(incident=inc).update(created_at=save_at)
+            replace_rows(IncidentRevision.objects.filter(incident=inc), created_at=save_at)
             Plant.objects.filter(pk=rp.plant.pk).update(forecast_updates_dirty_since=save_at)
             reconcile_forecast_updates(sweep_at)
             rp.plant.refresh_from_db()
@@ -260,7 +261,7 @@ def test_morning_issue_publishing_behind_late_outage_wakes_reconciliation(
             inc_b = rp_b.outage(
                 start, None, recorded_at=save_at, effect="reduced_capacity", panels_mw=60.0
             )
-            IncidentRevision.objects.filter(incident=inc_b).update(created_at=save_at)
+            replace_rows(IncidentRevision.objects.filter(incident=inc_b), created_at=save_at)
             Plant.objects.filter(pk=rp_b.plant.pk).update(forecast_updates_dirty_since=save_at)
             rp_b.at(LIVE_SLOT)
         except Exception as exc:
@@ -655,7 +656,9 @@ def test_due_since_tracks_revision_introducing_target_not_unrelated_dirty_or_pri
         stations_out=[],
         available_dc_mw=40.0,
     )
-    IncidentRevision.objects.filter(incident=inc, revision=inc.revision + 1).update(created_at=t2)
+    replace_rows(
+        IncidentRevision.objects.filter(incident=inc, revision=inc.revision + 1), created_at=t2
+    )
     rp.at(t2 + timedelta(minutes=1))
     reconcile_forecast_updates(t2 + timedelta(minutes=1))
     state.refresh_from_db()
