@@ -4,13 +4,15 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import type { Plant, PlantScope } from "@/lib/api";
 import { ApiError, DisplayError, UnconfirmedError } from "@/lib/api/errors";
-import { useApiList } from "@/lib/api/query";
+import { useApiList, useApiQuery } from "@/lib/api/query";
 import { outagesExport } from "@/lib/exports";
+import { useFormat } from "@/lib/format/use-format";
 import { plantDay } from "@/lib/format/time";
 import { useLeaveGuard } from "@/lib/leave-guard";
 import { focusFragmentTarget, revealElement } from "@/lib/on-demand";
 import { isCheckedLoss, isPartial, questionId } from "@/lib/outages";
 import { ExportDownload } from "@/ui/export-download";
+import type { components } from "@/lib/schema";
 import { routes } from "@/lib/routes";
 import { useExportPlant } from "@/ui/export-plant";
 import { UnconfirmedNotice, type Submitted } from "@/ui/form";
@@ -25,6 +27,7 @@ import {
     outageControls,
     reduceOutages,
     type Hold,
+    type InverterReport,
     type Live,
     type OutageChange,
     type OutageEvent,
@@ -89,14 +92,50 @@ function returnFocus(screen: HTMLElement, closed: Workflow) {
     }
 }
 
+function draftInverters(
+    data: components["schemas"]["InvertersOutput"] | undefined,
+    t: ReturnType<typeof useTranslations<"Connections">>,
+    format: ReturnType<typeof useFormat>,
+): InverterReport {
+    const devices = data?.devices.filter((d) => d.idle || d.missing) ?? [];
+    const since = devices[0]?.since;
+    const start = since && devices.every((d) => d.since === since) ? since : "";
+    // Rated AC cannot establish available panel DC or a station number.
+    const power = data?.idle_kw;
+    const lines =
+        power == null
+            ? []
+            : [t("affected", { power: format.recordedQuantity(power, "kW") })];
+    for (const device of devices) {
+        const label = device.address
+            ? t("deviceAddress", { address: device.serial })
+            : device.serial;
+        lines.push(
+            [device.station, label, device.idle ? "0 kW" : t("silent")]
+                .filter(Boolean)
+                .join(" · "),
+        );
+    }
+    const notes = lines.join("\n");
+    return {
+        start,
+        notes:
+            notes.length <= 2000
+                ? notes
+                : notes.slice(0, notes.lastIndexOf("\n", 1998)) + "\n…",
+    };
+}
+
 export function Outages({
     scope,
+    inverterProblem,
     timezone,
     onChanged,
     configuration,
     capacity,
 }: {
     scope: PlantScope;
+    inverterProblem: boolean;
     timezone: string;
     onChanged: () => Promise<unknown>;
     configuration?: Configuration | null;
@@ -108,7 +147,7 @@ export function Outages({
     const reason = useCodeLabel("Outages.proposalReasons");
     const label = useLabel();
     const receipt = useReceipt({ outage: true });
-    const { manage: direct, propose } = useWorkspaceCapabilities();
+    const { manage: direct, propose, write, keep } = useWorkspaceCapabilities();
     const plant = useExportPlant();
     const [screen, setScreen] = useState(INITIAL_OUTAGES);
     const [reconciled, setReconciled] = useState<Live>();
@@ -152,6 +191,21 @@ export function Outages({
         "/api/tenants/{tenant_id}/regions/{region_id}/plants/{plant_id}/outages/",
         { path: scope },
     );
+    const [requested, setRequested] = useState(
+        () =>
+            write &&
+            keep &&
+            inverterProblem &&
+            !!configuration &&
+            window.location.hash === "#inverters",
+    );
+    const readings = useApiQuery(
+        "/api/tenants/{tenant_id}/regions/{region_id}/plants/{plant_id}/inverters/",
+        { path: scope },
+        { enabled: requested && write && keep },
+    );
+    const connections = useTranslations("Connections");
+    const format = useFormat();
     const offer = resource.data;
     const live: Live = { offer, direct, configured: !!configuration };
     const apply = (event: OutageEvent) =>
@@ -175,6 +229,20 @@ export function Outages({
               }
             : { ...controls, acts: false, offered: new Set<number>() };
     const { workflow } = screen;
+    if (requested && !readings.fetching) {
+        setRequested(false);
+        if (write && keep && derived.create && derived.acts && !workflow) {
+            const data = readings.error ? undefined : readings.data;
+            apply({
+                type: "open",
+                live,
+                target: {
+                    kind: "create",
+                    inverters: draftInverters(data, connections, format),
+                },
+            });
+        }
+    }
     const section = useRef<HTMLElement>(null);
     const shown = useRef(workflow);
     useEffect(() => {
@@ -472,6 +540,11 @@ export function Outages({
                     key={editing.kind === "create" ? "new" : editing.outage.id}
                     outage={
                         editing.kind === "create" ? undefined : editing.outage
+                    }
+                    inverters={
+                        editing.kind === "create"
+                            ? editing.inverters
+                            : undefined
                     }
                     foundStop={
                         editing.kind === "create"

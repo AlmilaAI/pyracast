@@ -74,10 +74,13 @@ export type FoundStop = Pick<
     "id" | "starts_at" | "ends_at"
 >;
 
+export type InverterReport = { start: string; notes: string };
+
 export type OutageTarget =
     | {
           kind: "create";
           foundStop?: FoundStop;
+          inverters?: InverterReport;
       }
     | { kind: "update" | "resolve" | "cancel"; outage: Outage };
 

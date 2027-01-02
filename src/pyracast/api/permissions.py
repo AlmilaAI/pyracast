@@ -203,6 +203,7 @@ ROUTE_POLICIES: Mapping[str, Mapping[str, Policy]] = {
     PLANT + "filed-plan/retract/": {"POST": Policy(Access.PERSONAL, Throttle.SUBMISSION)},
     PLANT + "production-plan/": {"POST": Policy(Access.ADMIN, Throttle.PRODUCTION_IMPORT)},
     PLANT + "production-source/": {"GET": MEMBER},
+    PLANT + "inverters/": {"GET": MEMBER},
     PLANT + "production/": {"GET": MEMBER},
     PLANT + "production/changes/": {"POST": Policy(Access.ADMIN, Throttle.PRODUCTION_IMPORT)},
     PLANT + "production/changes/preview/": {"POST": MEMBER},

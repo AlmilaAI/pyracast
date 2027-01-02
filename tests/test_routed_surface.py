@@ -112,6 +112,7 @@ API_ROUTES = sorted(
         (PLANT + "performance/export/", ("GET",)),
         (PLANT + "production-plan/", ("POST",)),
         (PLANT + "production-source/", ("GET",)),
+        (PLANT + "inverters/", ("GET",)),
         (PLANT + "production/", ("GET",)),
         (PLANT + "production/changes/", ("POST",)),
         (PLANT + "production/changes/preview/", ("POST",)),

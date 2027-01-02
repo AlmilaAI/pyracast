@@ -43,6 +43,7 @@ from pyracast.plants.api import (
 from pyracast.plants.code_api import PlantCodeView
 from pyracast.plants.epias_api import EpiasConnectionView
 from pyracast.plants.filed_plan_api import FiledPlanRetractView, FiledPlanView
+from pyracast.plants.inverter_api import InvertersView
 from pyracast.plants.production_import_api import (
     ImportAnswersView,
     ImportCancelView,
@@ -91,6 +92,7 @@ urlpatterns = [
         "<int:plant_id>/outages/<int:incident_id>/acknowledgements/",
         OutageAcknowledgementHistoryView.as_view(),
     ),
+    path("<int:plant_id>/inverters/", InvertersView.as_view()),
     path("<int:plant_id>/production/", ProductionView.as_view()),
     path("<int:plant_id>/production/changes/", ProductionChangesView.as_view()),
     path("<int:plant_id>/production/changes/preview/", ProductionChangesPreviewView.as_view()),

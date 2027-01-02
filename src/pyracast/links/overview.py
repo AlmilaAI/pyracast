@@ -6,7 +6,6 @@ from django.contrib.postgres.expressions import ArraySubquery
 from django.db.models import Exists, F, OuterRef, Q, QuerySet
 
 from pyracast.incidents.models import OutageEffect, PlantIncident
-from pyracast.links.accounts import active_grants
 from pyracast.links.contract import Row
 from pyracast.links.models import Device, SourceGrant
 from pyracast.links.schedule import Task
@@ -142,29 +141,3 @@ def summaries(grants: list[Monitored], now: datetime) -> dict[int, Row]:
                 "deadline": grant.account.deadline,
             }
     return result
-
-
-def site_links(tenant: int, now: datetime) -> dict[int, Row]:
-    grants = monitored(
-        active_grants()
-        .filter(plant__region__tenant_id=tenant)
-        .select_related("account", "plant__region")
-        .defer(
-            "account__secret",
-            "account__candidate",
-            "account__session",
-            "account__discovery",
-            "account__username",
-            "account__pace",
-        ),
-        now,
-    )
-    rows = summaries(grants, now)
-    by_plant: dict[int, Row] = {}
-
-    for grant in grants:
-        next_row = rows[grant.pk]
-        current = by_plant.get(grant.plant_id)
-        if current is None or STATES.index(next_row["state"]) < STATES.index(current["state"]):
-            by_plant[grant.plant_id] = next_row
-    return by_plant

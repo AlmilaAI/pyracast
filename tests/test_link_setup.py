@@ -1804,6 +1804,10 @@ def test_inverter_day(
         if slot == 16:
             assert readings.power_kw == 50
             assert readings.observed == 2
+            report = linked[0].get(inverter_path(firm, plant)).json()
+            assert datetime.fromisoformat(report["devices"][0]["since"]) == dawn + timedelta(
+                minutes=45
+            )
         if slot == 19:
             assert readings.power_kw is None
             assert readings.observed == 1
@@ -2015,3 +2019,104 @@ def test_permissions_lost_in_successive_batches_share_one_warning(
     assert send_outbound_mail(mail.pk, at)
     assert mailoutbox[0].to == [firm.member.email]
     assert mailoutbox[0].subject == "FusionSolar permission removed: 2 plants"
+
+
+def inverter_path(system: System, plant: Plant) -> str:
+    return (
+        f"/api/tenants/{system.tenant.pk}/regions/{system.region.pk}/plants/{plant.pk}/inverters/"
+    )
+
+
+def test_inverter_access_across_a_shared_login(
+    firm: System, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    other = make_system(approved=True, label="other")
+    foreign = plants(other)
+    own = Plant.objects.get(region=firm.region)
+    viewer = User.objects.create_user(username="reader")
+    Membership.objects.create(user=viewer, tenant=firm.tenant, role=WorkspaceRole.VIEWER)
+    client = admin(viewer)
+    path = inverter_path(firm, own)
+    with override_settings(PYRACAST_PLANT_LINKS=True):
+        assert client.get(path).status_code == 404
+        shared = connect(
+            "fusionsolar",
+            "eu5.fusionsolar.huawei.com",
+            "shared",
+            "simulation",
+            [("NE=1", own.pk, firm.member.pk), ("NE=2", foreign.pk, other.member.pk)],
+        )
+        assert client.get(path).json()["devices"] == []
+        monkeypatch.setattr(timezone, "now", lambda: NOW + timedelta(hours=20))
+        collect(shared.pk, transport=httpx.MockTransport(Simulator()))
+        assert client.get(inverter_path(other, foreign)).status_code == 403
+        assert client.get(inverter_path(firm, foreign)).status_code == 404
+        assert [d["serial"] for d in client.get(path).json()["devices"]] == ["S11", "S12"]
+        second = admin(other.member).get(inverter_path(other, foreign)).json()
+        assert [d["serial"] for d in second["devices"]] == ["S21", "S22"]
+        assert second["observed"] == 0
+        assert second["power_kw"] is None
+    assert Client().get(path).status_code == 404
+    assert client.get(path).status_code == 404
+
+
+def test_inverter_evidence_on_both_screens(
+    firm: System, linked: tuple[Client, Simulator, int], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from tests.support.budgets import query_budget
+
+    client, sim, pk = linked
+    path = inverter_path(firm, Plant.objects.get())
+    start_at = NOW + timedelta(hours=20)
+    at = start_at
+    monkeypatch.setattr(timezone, "now", lambda: at)
+
+    def reply(request: httpx.Request) -> httpx.Response:
+        response = sim(request)
+        if not request.url.path.endswith("getDevRealKpi"):
+            return response
+        body = response.json()
+        for item in body["data"] or []:
+            if item["sn"] == "S11" and 1 <= slot <= 2:
+                item["dataItemMap"]["active_power"] = 0
+            elif item["sn"] == "S12" and slot == 2:
+                item["dataItemMap"]["active_power"] = 4
+            elif item["sn"] == "S11" and slot > 3:
+                body["data"].remove(item)
+        return httpx.Response(200, json=body)
+
+    for slot in range(13):
+        at = start_at + timedelta(minutes=15 * slot)
+        collect(pk, transport=httpx.MockTransport(reply))
+        with query_budget(19):
+            link = client.get(url(firm).replace("links/", "sites/")).json()["results"][0]["link"]
+        with query_budget(18):
+            reading = client.get(path).json()
+        first, _second = reading["devices"]
+        assert first["serial"] == "S11"
+        assert "serial" not in str(link)
+        if slot in {1, 2}:
+            assert link["idle"] == 1
+            assert datetime.fromisoformat(link["idle_last"]) == at
+            assert first["idle"]
+            assert first["power_kw"] == 0
+            assert datetime.fromisoformat(first["since"]) == start_at + timedelta(minutes=15)
+            assert reading["idle_kw"] == 100
+            assert reading["power_kw"] == (57 if slot == 1 else 4)
+        elif slot == 12:
+            assert link["missing"] == 1
+            assert datetime.fromisoformat(link["missing_last"]) == start_at + timedelta(minutes=45)
+            assert first["missing"]
+            assert first["power_kw"] is None
+            assert reading["observed"] == 1
+            assert reading["power_kw"] is None
+        else:
+            assert not link.get("idle")
+            assert not link.get("missing")
+    at += timedelta(hours=6)
+    night = client.get(path).json()
+    assert not night["daylight"]
+    assert night["power_kw"] is None
+    assert night["devices"][0]["day_kwh"] == 645
+    assert night["devices"][1]["day_kwh"] == 750
+    assert not night["devices"][0]["missing"]
