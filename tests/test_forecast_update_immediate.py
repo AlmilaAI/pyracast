@@ -826,8 +826,7 @@ def test_between_cycles_dispatches_forward_update_once_morning_hold_ends(
     monkeypatch.setattr(dispatcher_mod, "publish_outreach_mail", lambda _actor: 0)
     monkeypatch.setattr(dispatcher_mod, "reconcile_pending_proposals", lambda _now: None)
     monkeypatch.setattr(dispatcher_mod, "reconcile_production", lambda: None)
-    monkeypatch.setattr(dispatcher_mod, "_publish_market_turn", lambda _actors: None)
-    dispatcher_mod._publish_between_cycles(actors, BackgroundRefill({}))
+    dispatcher_mod._publish_between_cycles(actors, BackgroundRefill({}), lambda: None)
     state.refresh_from_db()
     assert state.dispatched_at is not None
 
