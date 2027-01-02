@@ -73,6 +73,7 @@ from tests.support.forecast_replay import (
     replay_plant,
     without_reconcile_time_budget,
 )
+from tests.support.immutable_rows import replace_rows
 from tests.support.invariants import stored_again
 from tests.support.lock_order import lock_order
 from tests.support.method_email import TODAY, TOMORROW, earlier_forecast, issue
@@ -983,8 +984,8 @@ def test_a_market_midnight_dispatch_keeps_the_target_day_across_a_local_date_bou
     zone = "Europe/Berlin"
     Region.objects.filter(pk=m.system.region.pk).update(timezone=zone)
     assert m.facts.plant.current_configuration_id is not None
-    PlantConfiguration.objects.filter(pk=m.facts.plant.current_configuration_id).update(
-        timezone=zone
+    replace_rows(
+        PlantConfiguration.objects.filter(pk=m.facts.plant.current_configuration_id), timezone=zone
     )
     m.system.region.refresh_from_db()
     m.configure(NOW)

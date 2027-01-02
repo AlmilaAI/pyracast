@@ -69,11 +69,12 @@ export function webServer(
     const origin = serverOrigin(!!run, env);
     const start = `npm start -- --port ${new URL(origin).port}`;
     const settings = { timeout: 120_000 };
+    const flags = { PYRACAST_PLANT_LINKS: "1" };
     return run
         ? {
               ...settings,
               command: `${start} --inspect=${serverInspector.host}:${serverInspector.port}`,
-              env: { NODE_V8_COVERAGE: serverSnapshots(run) },
+              env: { ...flags, NODE_V8_COVERAGE: serverSnapshots(run) },
               url: `${origin}${coverageReadinessPath}`,
               reuseExistingServer: false,
           }
@@ -82,7 +83,7 @@ export function webServer(
               command: servesProductionBuild(env)
                   ? start
                   : `npm run dev -- --port ${new URL(origin).port}`,
-              env: {},
+              env: flags,
               url: origin,
               reuseExistingServer: !env.CI,
           };

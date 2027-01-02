@@ -19,6 +19,7 @@ import {
 import { OwnPendingRequests } from "@/features/inbox/own-pending-requests";
 import { useShownPlant } from "@/features/saved/saved-figures";
 import { useWorkspace } from "@/features/workspace/workspace-shell";
+import { PlantDataNotice } from "@/ui/plant-link";
 import { ViewNav } from "@/ui/action";
 import { ExportPlant } from "@/ui/export-plant";
 import { useAnnounce } from "@/ui/live-region";
@@ -351,6 +352,7 @@ export function PlantWorkspace({
                     </p>
                 )}
                 <PlantConnectionNotice />
+                <PlantDataNotice tenant={tenant.id} region={region} />
                 <ReviewNotice
                     region={region}
                     scope={scope}

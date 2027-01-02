@@ -3,6 +3,7 @@ import type { Site } from "@/lib/api";
 import { useFormat } from "@/lib/format/use-format";
 import { questionLink } from "@/lib/outages";
 import { routes } from "@/lib/routes";
+import { LinkLine } from "@/ui/plant-link";
 import { AppLink } from "@/ui/app-link";
 import { StatusTag, useLabel } from "@/ui/vocabulary";
 import { useCanManageWorkspace } from "@/ui/workspace-access";
@@ -118,10 +119,12 @@ export function PlantList({
     tenant,
     sites,
     tomorrow,
+    connected,
 }: {
     tenant: number;
     sites: Site[];
     tomorrow: TomorrowSnapshot;
+    connected: boolean;
 }) {
     const t = useTranslations("Dashboard");
     const format = useFormat();
@@ -129,9 +132,14 @@ export function PlantList({
     const rows = sites.map((site) => ({ site, problem: problemOf(site) }));
     const needsAttention = ({ site, problem }: (typeof rows)[number]) =>
         problem !== null || site.status === "rejected";
+    const remaining = rows.filter((row) => !needsAttention(row));
+    const marked = ({ site }: (typeof rows)[number]) =>
+        site.link?.state === "silent" || site.link?.state === "denied";
+    const links = useTranslations("Connections");
     const ordered = [
         ...rows.filter(needsAttention),
-        ...rows.filter((row) => !needsAttention(row)),
+        ...remaining.filter(marked),
+        ...remaining.filter((row) => !marked(row)),
     ];
     return (
         <ul
@@ -242,6 +250,17 @@ export function PlantList({
                                         {problem}
                                     </span>
                                 </>
+                            )}
+                            {site.link !== undefined && connected && (
+                                <span className="plant-data-line">
+                                    {site.link ? (
+                                        <LinkLine link={site.link} />
+                                    ) : (
+                                        <span className="fine">
+                                            {links("unlinked")}
+                                        </span>
+                                    )}
+                                </span>
                             )}
                         </AppLink>
                         <TomorrowRetry item={item} stalled={tomorrow.stalled} />

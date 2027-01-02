@@ -56,6 +56,7 @@ from tests.support.concurrency import behind_open_transaction, committed_elsewhe
 from tests.support.delivery_health import alarm_count, health_count
 from tests.support.domain import NOW, System
 from tests.support.hosted_weather import seed_hosted_runs
+from tests.support.immutable_rows import replace_rows
 from tests.support.job_states import (
     complete_meter_requirement,
     fail_meter_requirements,
@@ -270,7 +271,7 @@ def test_nightly_rolling_and_repair_preserve_initial_slot_classification(
     linked = meter(system, plant, settlement=True)
     configuration = plant.current_configuration
     assert configuration is not None
-    PlantConfiguration.objects.filter(pk=configuration.pk).update(created_at=NEXT_NIGHT)
+    replace_rows(PlantConfiguration.objects.filter(pk=configuration.pk), created_at=NEXT_NIGHT)
     configuration.refresh_from_db()
 
     seed_activation(linked)

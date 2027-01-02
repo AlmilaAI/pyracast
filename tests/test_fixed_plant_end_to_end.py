@@ -31,6 +31,7 @@ from pyracast.plants.models import (
     ThermalClass,
 )
 from tests.support.hosted_weather import seed_hosted_runs
+from tests.support.immutable_rows import replace_rows
 from tests.support.morning_history import _solar_answer, _solar_point
 from tests.support.weather_loads import DAY, HOUR, WeatherScenario
 from tests.support.weather_loads import weather as weather
@@ -153,8 +154,9 @@ def test_fixed_roof_plant_reaches_first_issue_through_automatic_backfill(
         mounting="fixed",
     )
     assert plant.current_configuration_id is not None
-    PlantConfiguration.objects.filter(pk=plant.current_configuration_id).update(
-        measurement_basis=MeasurementBasis.AC_GENERATION
+    replace_rows(
+        PlantConfiguration.objects.filter(pk=plant.current_configuration_id),
+        measurement_basis=MeasurementBasis.AC_GENERATION,
     )
     plant.refresh_from_db()
     configuration = plant.current_configuration

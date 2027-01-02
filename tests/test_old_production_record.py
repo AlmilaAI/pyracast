@@ -37,6 +37,7 @@ from pyracast.regions.models import Region
 from tests.support.api import verified_admin
 from tests.support.domain import NOW
 from tests.support.forecast_replay import HOUR
+from tests.support.immutable_rows import replace_rows
 from tests.support.method_email import TODAY, TOMORROW
 from tests.support.method_email import local_mail as local_mail
 from tests.support.notification_transmission import replying
@@ -216,8 +217,10 @@ def test_the_newest_reading_the_forecast_learns_from_dates_the_record_of_an_ende
 def test_a_reading_marked_invalid_under_a_later_plant_code_hides_the_earlier_one(
     morning: Morning, earlier_run: int
 ) -> None:
-    PlantConfiguration.objects.filter(plant_id=morning.facts.plant_id).update(
-        code_run=2, eic="40X000000000001R"
+    replace_rows(
+        PlantConfiguration.objects.filter(plant_id=morning.facts.plant_id),
+        code_run=2,
+        eic="40X000000000001R",
     )
     newest = TODAY - 20 * DAY
     _upload(morning, newest, code_run=earlier_run)
@@ -230,8 +233,9 @@ def test_a_reading_marked_invalid_under_a_later_plant_code_hides_the_earlier_one
 def test_a_market_connection_does_not_count_for_production_measured_at_the_inverters(
     morning: Morning,
 ) -> None:
-    PlantConfiguration.objects.filter(plant_id=morning.facts.plant_id).update(
-        measurement_basis=MeasurementBasis.AC_GENERATION
+    replace_rows(
+        PlantConfiguration.objects.filter(plant_id=morning.facts.plant_id),
+        measurement_basis=MeasurementBasis.AC_GENERATION,
     )
     _upload(morning, TODAY - 30 * DAY)
     provider(morning.system, _plant(morning))
@@ -298,7 +302,7 @@ def test_damage_on_the_requested_day_cannot_be_skipped(morning: Morning) -> None
     from pyracast.stored_data import DamagedStoredDataError
 
     stop = morning.outage(SLOT, since=TODAY - DAY)
-    IncidentRevision.objects.filter(incident=stop).update(snapshot={})
+    replace_rows(IncidentRevision.objects.filter(incident=stop), snapshot={})
     for day in (TODAY, TOMORROW):
         with pytest.raises(DamagedStoredDataError):
             known_by_day(_plant(morning), [day], SLOT, {})
@@ -312,7 +316,7 @@ def test_an_unreadable_outage_of_today_costs_the_page_only_the_line(
     stop = morning.outage(SLOT, since=TODAY - DAY)
     ends_at = local_day_bounds(TODAY, "Europe/Istanbul")[1]
     PlantIncident.objects.filter(pk=stop.pk).update(ends_at=ends_at)
-    IncidentRevision.objects.filter(incident=stop).update(snapshot={})
+    replace_rows(IncidentRevision.objects.filter(incident=stop), snapshot={})
     Plant.objects.filter(pk=morning.facts.plant_id).update(forecast_updates_dirty_since=None)
 
     forecast = _forecast(morning, TOMORROW)

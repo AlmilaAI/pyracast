@@ -3,6 +3,7 @@ from collections.abc import Callable, Sequence
 from datetime import datetime
 from typing import Any, cast
 
+from django.conf import settings
 from django.db.models import QuerySet, Value
 from django.utils import timezone
 from drf_spectacular.utils import extend_schema, extend_schema_field
@@ -17,11 +18,13 @@ from pyracast.accounts.authorization import (
     access_of,
     is_workspace_administrator,
 )
+from pyracast.api.links import LinkOutput
 from pyracast.api.schema import LOCATION_REFUSAL
 from pyracast.api.serializers import LocationInput, RegionInput
 from pyracast.background.failures import limited_read
 from pyracast.incidents.models import OutageEffect
 from pyracast.incidents.open_losses import OpenLossQuestionKind, SiteQuestion, site_questions
+from pyracast.links.overview import site_links
 from pyracast.metering.plant_codes import plant_code_state, propose_code, workspace_code_state
 from pyracast.method_forecasts.production_record import READ_LIMIT
 from pyracast.method_forecasts.readiness import (
@@ -108,6 +111,18 @@ class SiteQuestionOutput(serializers.Serializer[SiteQuestion]):
     effect = serializers.ChoiceField(choices=OutageEffect.choices, allow_null=True)
 
 
+class SiteLinkOutput(LinkOutput):
+    def get_attribute(self, instance: object) -> Any:
+        site = cast(Site, instance)
+        if (
+            "links" not in self.context
+            or not site.plant
+            or site.region.status != RegionStatus.APPROVED
+        ):
+            raise serializers.SkipField
+        return self.context["links"].get(site.plant.pk)
+
+
 class SiteOutput(serializers.Serializer[Site]):
     id = serializers.IntegerField(source="region.id", read_only=True)
     name = serializers.CharField(source="region.name", read_only=True)
@@ -137,6 +152,7 @@ class SiteOutput(serializers.Serializer[Site]):
         read_only=True,
         help_text="Why the plant's technical details cannot change now; none when they can.",
     )
+    link = SiteLinkOutput(required=False, allow_null=True)
     reminder = serializers.SerializerMethodField()
     open_question = serializers.SerializerMethodField()
 
@@ -205,6 +221,7 @@ class SitesView(GenericAPIView[Region]):
             records,
             child=SiteOutput(),
             context={
+                **({"links": site_links(tenant_id, now)} if settings.PYRACAST_PLANT_LINKS else {}),
                 "reminders": reminders,
                 "forecast_reasons": reasons,
                 "open_questions": open_questions,

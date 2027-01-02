@@ -32,6 +32,7 @@ from pyracast.weather_centres.models import CentreRun
 from pyracast.weather_centres.runs import Source, ensemble_run, morning_run, weathernext_runs
 from tests.support.centre_weather import keep, stored_run
 from tests.support.domain import System
+from tests.support.immutable_rows import replace_rows
 from tests.support.method_issues import capacity_of, enroll, neutral_plant
 from tests.support.production_changes import provider
 from tests.support.provisional_measurements import acquisition, published_acquisition
@@ -191,7 +192,9 @@ def published_hour_taken_back(held: Held) -> None:
 
 def inverter_output(held: Held) -> None:
     basis = MeasurementBasis.AC_GENERATION
-    PlantConfiguration.objects.filter(pk=held.configuration.pk).update(measurement_basis=basis)
+    replace_rows(
+        PlantConfiguration.objects.filter(pk=held.configuration.pk), measurement_basis=basis
+    )
     held.configuration.refresh_from_db()
     for offset in range(14):
         held.enter(morning(FIRST + offset * ONE_DAY) + 12 * HOUR, 30 + offset)

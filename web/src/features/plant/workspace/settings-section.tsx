@@ -1,4 +1,5 @@
 "use client";
+import { PlantDataCard } from "@/ui/plant-link";
 import { useQueryClient } from "@tanstack/react-query";
 import { useLocale, useTranslations } from "next-intl";
 import { useRef, useState } from "react";
@@ -168,6 +169,12 @@ export function SettingsSection({
                                         ) ?? false
                                 }
                                 onChanged={onChanged}
+                            />
+                        )}
+                        {canManage && (
+                            <PlantDataCard
+                                tenant={scope.tenant_id}
+                                region={region}
                             />
                         )}
                         {editable && (

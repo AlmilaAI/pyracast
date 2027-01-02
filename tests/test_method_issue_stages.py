@@ -21,6 +21,7 @@ from pyracast.notifications.models import NotificationDelivery
 from pyracast.plants.models import PlantConfiguration
 from pyracast.plants.operations import revise_plant
 from pyracast.plants.parameters import PlantParameters
+from tests.support.immutable_rows import replace_rows
 from tests.support.metering import connect
 from tests.support.method_email import fixed_stop_token as fixed_stop_token
 from tests.support.method_issues import capacity_of, pending_slot, sample_stages
@@ -92,7 +93,9 @@ def test_a_day_that_cannot_issue_has_no_stage_record(morning: Morning, status: s
     elif status == "no_configuration":
         configuration_id = morning.plant.current_configuration_id
         assert configuration_id is not None
-        PlantConfiguration.objects.filter(pk=configuration_id).update(created_at=REFERENCE + TICK)
+        replace_rows(
+            PlantConfiguration.objects.filter(pk=configuration_id), created_at=REFERENCE + TICK
+        )
     else:
         from tests.support.method_issues import fake_version
 

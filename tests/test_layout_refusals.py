@@ -44,6 +44,7 @@ from pyracast.plants.models import (
 from tests.support.api import verified_admin
 from tests.support.delivery_health import answering_broker
 from tests.support.domain import System
+from tests.support.immutable_rows import replace_rows
 from tests.support.method_issues import (
     HISTORY_FROM,
     TRACKING_ARRAYS,
@@ -265,8 +266,9 @@ def test_every_ruling_3_refusal_stops_before_compute_and_lists_with_reason(
     from pyracast.method_forecasts.models import RetrospectiveRequest
 
     assert plant.current_configuration_id is not None
-    PlantConfiguration.objects.filter(pk=plant.current_configuration_id).update(
-        measurement_basis=basis
+    replace_rows(
+        PlantConfiguration.objects.filter(pk=plant.current_configuration_id),
+        measurement_basis=basis,
     )
     refused_cap = record_capacity(
         plant,
@@ -459,8 +461,9 @@ def test_served_controls_and_actionable_failures_keep_alarming(
             PlantCapacity.objects.filter(plant=plant).delete()
             enrol_capacity(plant, system.admin, REFERENCE + timedelta(seconds=1))
         else:
-            PlantConfiguration.objects.filter(plant=plant).update(
-                created_at=REFERENCE + timedelta(days=1)
+            replace_rows(
+                PlantConfiguration.objects.filter(plant=plant),
+                created_at=REFERENCE + timedelta(days=1),
             )
             plant.current_configuration = None
             plant.save(update_fields=("current_configuration",))

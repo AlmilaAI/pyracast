@@ -1114,6 +1114,7 @@ def test_csrf_refusal_on_a_provider_navigation_returns_to_the_sign_in_callback(p
 
 @pytest.mark.django_db(transaction=True, databases=["default", "auth_cache"])
 @pytest.mark.parametrize("mode", ["navigate", "cors"])
+@override_settings(PYRACAST_PLANT_LINKS=True)
 def test_csrf_refusal_on_every_other_api_route_is_the_coded_body(mode: str) -> None:
     client = Client(enforce_csrf_checks=True)
     client.force_login(User.objects.create_user(username="person"))

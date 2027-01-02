@@ -25,6 +25,7 @@ from tests.support.change_request_boundaries import (
     production_request,
 )
 from tests.support.domain import NOW, System, plant_today
+from tests.support.immutable_rows import replace_rows
 from tests.support.method_issues import count_stations
 from tests.support.notification_groups import second_workspace
 from tests.support.outage_records import local_midnight
@@ -116,8 +117,9 @@ def _other_workspace(case: RequestCase) -> tuple[System, Plant]:
         Values(100, 130),
     )
     assert plant.current_configuration_id is not None
-    PlantConfiguration.objects.filter(pk=plant.current_configuration_id).update(
-        created_at=NOW - timedelta(days=100)
+    replace_rows(
+        PlantConfiguration.objects.filter(pk=plant.current_configuration_id),
+        created_at=NOW - timedelta(days=100),
     )
     plant.refresh_from_db()
     Membership.objects.create(user=case.proposer, tenant=other.tenant)

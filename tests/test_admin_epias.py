@@ -50,7 +50,7 @@ from pyracast.orchestration import dispatcher
 from pyracast.orchestration.kinds import register_actors
 from pyracast.orchestration.waiting_steps import WaitingStep, waiting_steps
 from pyracast.plants.capacity import Values
-from pyracast.plants.models import Plant, PlantEvent
+from pyracast.plants.models import Plant, PlantConfiguration, PlantEvent
 from pyracast.plants.operations import create_plant
 from pyracast.plants.parameters import PlantParameters
 from pyracast.plants.production_changes import (
@@ -67,6 +67,7 @@ from tests.support.approvals import approve_region
 from tests.support.customer_ranks import mail_to, only_pyracast_looks
 from tests.support.delivery_health import health_count
 from tests.support.domain import NOW, System, make_system
+from tests.support.immutable_rows import replace_rows
 from tests.support.market_directory import check_proposal, publish
 from tests.support.meter_periods import attach, release
 from tests.support.metering import PROVIDER_PLANT, FixtureClient, connect
@@ -1113,8 +1114,11 @@ def test_replacement_preview_and_collection_use_only_the_verified_pair(
     monkeypatch.setattr(timezone, "now", lambda: NOW)
     _, plant = _console_plant(monkeypatch, approved=True, eic="")
     assert plant.current_configuration is not None
-    plant.current_configuration.production_start = NOW.date() - timedelta(days=40)
-    plant.current_configuration.save(update_fields=("production_start",))
+    replace_rows(
+        PlantConfiguration.objects.filter(pk=plant.current_configuration.pk),
+        production_start=NOW.date() - timedelta(days=40),
+    )
+    plant.current_configuration.refresh_from_db()
     client, operator = verified_admin()
     from tests.support.meter_periods import Meter
 

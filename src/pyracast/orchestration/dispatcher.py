@@ -8,6 +8,7 @@ from pathlib import Path
 from uuid import uuid4
 
 import structlog
+from django.conf import settings
 from django.core.management.base import CommandError
 from django.db import close_old_connections
 from django.utils import timezone
@@ -350,14 +351,16 @@ def _background(
 
     published = 0
     failure = ""
-    for name, part in (
-        ("forward_updates", forward_updates),
-        ("kept_pasts", kept_pasts),
-        ("work", partial(dispatch_background, _background_actors(actors), admission=admission)),
-        ("weather_runs", weather_runs),
-        ("links", partial(dispatch_links, actors[LINKS.actor], now)),
-        ("dollar_rates", partial(dispatch_dollar_rates, actors[DOLLAR_RATES.actor], now=now)),
-    ):
+    parts: dict[str, Callable[[], int]] = {
+        "forward_updates": forward_updates,
+        "kept_pasts": kept_pasts,
+        "work": partial(dispatch_background, _background_actors(actors), admission=admission),
+        "weather_runs": weather_runs,
+        "dollar_rates": partial(dispatch_dollar_rates, actors[DOLLAR_RATES.actor], now=now),
+    }
+    if settings.PYRACAST_PLANT_LINKS:
+        parts["links"] = partial(dispatch_links, actors[LINKS.actor], now)
+    for name, part in parts.items():
         try:
             published += part()
         except Exception as error:

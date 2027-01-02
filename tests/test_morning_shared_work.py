@@ -24,6 +24,7 @@ from pyracast.openmeteo.access import Mode
 from pyracast.plants.capacity import Correct, capacity_rows, current_capacity
 from pyracast.plants.measurements import meter_configuration_snapshot, meter_configurations_at
 from pyracast.plants.models import PlantConfiguration
+from tests.support.immutable_rows import replace_rows
 from tests.support.meter_periods import attach
 from tests.support.method_issues import capacity_of
 from tests.support.morning import (
@@ -381,7 +382,7 @@ def test_shared_work_isolates_outage_capacity_configuration_and_weather_differen
         measurement_basis=current.measurement_basis,
         created_by=morning.system.member,
     )
-    PlantConfiguration.objects.filter(pk=unopened.pk).update(created_at=REFERENCE - DAY)
+    replace_rows(PlantConfiguration.objects.filter(pk=unopened.pk), created_at=REFERENCE - DAY)
     snap_configs, _ = meter_configuration_snapshot(morning.plant, REFERENCE)
     plain_configs = meter_configurations_at(morning.plant, REFERENCE)
     assert [row.pk for row in plain_configs] != [row.pk for row in snap_configs]

@@ -46,6 +46,7 @@ from pyracast.shared_correction.part_out import WholeHour, WholePlantDay
 from tests.support.approvals import approve_region
 from tests.support.domain import make_system, plant_today
 from tests.support.filed_plans import HOUR, filed_url, record_for, signed_in
+from tests.support.immutable_rows import replace_rows
 from tests.support.invariants import stored_again
 from tests.support.method_email import TODAY, TOMORROW, enroll_reminder, issue
 from tests.support.method_email import local_mail as local_mail
@@ -477,7 +478,7 @@ def test_unlicensed_days_exclude_kgup_even_for_transmission_and_aggregator(
     # Non-Istanbul timezone is not KGÜP-eligible.
     small.system.region.timezone = "Europe/Berlin"
     small.system.region.save(update_fields=("timezone",))
-    PlantConfiguration.objects.filter(plant=plant).update(timezone="Europe/Berlin")
+    replace_rows(PlantConfiguration.objects.filter(plant=plant), timezone="Europe/Berlin")
     berlin = page(small, CLOSE, day=TOMORROW)
     assert berlin["kgup_eligible"] is False
     assert berlin["plan_deadlines"] is None
@@ -514,8 +515,8 @@ def test_isolation_sibling_plant_two_firms_sharing_code_support_and_access_loss(
     firm2 = mail_plant(monkeypatch, label="firm2")
     firm2_sys = firm2.system
     eic = "40W000000000123A"
-    PlantConfiguration.objects.filter(plant=morning.facts.plant).update(eic=eic)
-    PlantConfiguration.objects.filter(plant=firm2.facts.plant).update(eic=eic)
+    replace_rows(PlantConfiguration.objects.filter(plant=morning.facts.plant), eic=eic)
+    replace_rows(PlantConfiguration.objects.filter(plant=firm2.facts.plant), eic=eic)
     firm2.publish(READY, power=25)
     assert reference(firm2, CLOSE, "kgup_forecast", READY)[9] == 25
 
@@ -714,8 +715,9 @@ def test_damaged_reference_records_drop_only_the_reference(
 
     before = IncidentRevision.objects.get(incident=stop, revision=1)
     whole = dict(before.snapshot)
-    IncidentRevision.objects.filter(pk=before.pk).update(
-        snapshot={key: value for key, value in whole.items() if key != "stations_out"}
+    replace_rows(
+        IncidentRevision.objects.filter(pk=before.pk),
+        snapshot={key: value for key, value in whole.items() if key != "stations_out"},
     )
     only_the_forecast_is_left("incident_revision")
 

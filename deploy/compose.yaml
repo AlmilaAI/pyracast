@@ -178,6 +178,7 @@ services:
       - ${DATA_ROOT:-/var/lib/pyracast}/market-rules:/market-rules:ro
     environment:
       NODE_ENV: production
+      PYRACAST_PLANT_LINKS: ${PYRACAST_PLANT_LINKS:-0}
       NEXT_TELEMETRY_DISABLED: "1"
       PYRACAST_CONTENT_DIR: /content
       PYRACAST_KGUP_ACCURACY: src/features/public-site/kgup-accuracy.json
@@ -216,8 +217,13 @@ services:
   background:
     <<: *process
     command: [pyracast, worker, --threads, "6", --liveness-dir, /tmp/worker-liveness, --queues, retrospective]
+    environment:
+      <<: *application-environment
+      # By default glibc keeps the memory of a pass over past days once for each thread that ran one.
+      MALLOC_ARENA_MAX: "2"
     stop_grace_period: 660s
-    mem_limit: 1024m
+    # The program, the readers of weather beside it and /tmp: test_operations_contracts.py.
+    mem_limit: 2048m
     cpus: 1.0
     # The readers of live and of past weather with their threads: test_operations_contracts.py.
     pids_limit: 300

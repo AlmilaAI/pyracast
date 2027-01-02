@@ -19,6 +19,7 @@ from pyracast.plants.production_changes import (
     prepare_production_changes,
 )
 from tests.support.domain import declared_start
+from tests.support.immutable_rows import replace_rows
 from tests.support.plant_operations import make_plant
 from tests.support.production_changes import edit, provider, revert_token, write
 from tests.support.production_files import enter_observations
@@ -637,7 +638,7 @@ def test_native_production_exposes_quarters_gaps_dst_and_stored_empty_day_cadenc
         ("Europe/Berlin", date(2026, 10, 25), 100),
         ("Antarctica/Troll", date(2026, 10, 25), 104),
     ):
-        PlantConfiguration.objects.filter(pk=cfg.pk).update(timezone=tz_name)
+        replace_rows(PlantConfiguration.objects.filter(pk=cfg.pk), timezone=tz_name)
         plant.refresh_from_db()
         cfg.refresh_from_db()
         dst_start, dst_end = local_day_bounds(dst_day, tz_name)

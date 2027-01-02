@@ -44,6 +44,7 @@ from tests.support.forecast_replay import (
     replay_plant,
     without_reconcile_time_budget,
 )
+from tests.support.immutable_rows import replace_rows
 from tests.support.method_issues import LIVE_SLOT, VERSION, count_stations, for_days, sample_stages
 
 HISTORY_DAYS = (date(2026, 11, 25), date(2026, 11, 26), date(2026, 11, 27))
@@ -567,8 +568,9 @@ def test_history_start_moves_in_both_directions_refuse_without_crashing_reconcil
     # Direction 1: Adding an earlier capacity entry moves history_start earlier than issued rows.
     rp1 = _seed_plant(monkeypatch, settings, label="r9_earlier", seed_weather=True)
     # rp1.facts.history_from is already 2025-11-01; start initial capacity at 2026-11-24.
-    PlantConfiguration.objects.filter(pk=rp1.configuration.pk).update(
-        production_start=date(2026, 11, 15)
+    replace_rows(
+        PlantConfiguration.objects.filter(pk=rp1.configuration.pk),
+        production_start=date(2026, 11, 15),
     )
     rp1.configuration.refresh_from_db()
     cap0 = latest_capacity(rp1.plant.pk, as_of=LIVE_SLOT)
@@ -624,8 +626,9 @@ def test_history_start_moves_in_both_directions_refuse_without_crashing_reconcil
     rp3.morning(LIVE_SLOT)
     t2 = LIVE_SLOT + timedelta(days=5)
     rp3.at(t2)
-    PlantConfiguration.objects.filter(pk=rp3.configuration.pk).update(
-        production_start=date(2026, 11, 15)
+    replace_rows(
+        PlantConfiguration.objects.filter(pk=rp3.configuration.pk),
+        production_start=date(2026, 11, 15),
     )
     cap3 = latest_capacity(rp3.plant.pk, as_of=t2)
     assert cap3 is not None
@@ -878,8 +881,9 @@ def test_later_invalid_station_does_not_change_an_earlier_call_target(
     later, _ = local_day_bounds(FIRST + timedelta(days=2), ZONE)
     loss = rp.outage(later, None, recorded_at=now, effect="reduced_capacity", panels_mw=50)
     rev = IncidentRevision.objects.get(incident=loss)
-    IncidentRevision.objects.filter(pk=rev.pk).update(
-        snapshot={**rev.snapshot, "effect": "stations_out", "stations_out": [11]}
+    replace_rows(
+        IncidentRevision.objects.filter(pk=rev.pk),
+        snapshot={**rev.snapshot, "effect": "stations_out", "stations_out": [11]},
     )
     ForecastUpdateState.objects.filter(plant=rp.plant).delete()
     rp.plant.refresh_from_db()

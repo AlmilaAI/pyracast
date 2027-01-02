@@ -6,6 +6,7 @@ from unittest.mock import MagicMock
 
 import pytest
 from django.core.management import CommandError, call_command
+from django.test import override_settings
 from django.utils import timezone
 from dramatiq.brokers.stub import StubBroker
 
@@ -193,6 +194,20 @@ def recorded_phases(record: MagicMock) -> dict[str, tuple[str, int | None, int]]
         call.args[0]: (call.args[2], call.kwargs["published"], call.kwargs["duration_ms"])
         for call in record.call_args_list
     }
+
+
+@pytest.mark.parametrize("enabled", [False, True])
+def test_link_dispatch_runs_only_when_enabled(
+    monkeypatch: pytest.MonkeyPatch, enabled: bool
+) -> None:
+    links = MagicMock(return_value=1)
+    monkeypatch.setattr(command, "dispatch_links", links)
+    monkeypatch.setattr(command, "dispatch_dollar_rates", MagicMock(return_value=0))
+    actors = register_actors(StubBroker())
+    with override_settings(PYRACAST_PLANT_LINKS=enabled):
+        result = dict(command.phases(actors, NOW))["background"]()
+    assert links.call_count == int(enabled)
+    assert result == PhaseOutcome(published=int(enabled))
 
 
 def test_phase_records_duration_and_published_count(

@@ -114,6 +114,7 @@ from tests.support.delivery_health import dispatched, health_count
 from tests.support.domain import System, make_system
 from tests.support.forecast_replay import without_reconcile_time_budget
 from tests.support.hosted_weather import seed_hosted_run
+from tests.support.immutable_rows import replace_rows
 from tests.support.job_states import seed_completed_meter_history
 from tests.support.meter_periods import second_plant, seed_activation
 from tests.support.method_issues import capacity_of, enroll, neutral_plant
@@ -899,9 +900,12 @@ def test_reconcile_writes_and_partial_failures_invalidate_cycle_admission(
     monkeypatch.setattr(timezone, "now", lambda: at)
     Region.objects.filter(pk=plant_bad.region_id).update(latitude=37.5, longitude=30.5)
     assert plant_bad.current_configuration is not None
-    plant_bad.current_configuration.latitude = 37.5
-    plant_bad.current_configuration.longitude = 30.5
-    plant_bad.current_configuration.save(update_fields=("latitude", "longitude"))
+    replace_rows(
+        PlantConfiguration.objects.filter(pk=plant_bad.current_configuration.pk),
+        latitude=37.5,
+        longitude=30.5,
+    )
+    plant_bad.current_configuration.refresh_from_db()
     plant_bad.region.refresh_from_db()
     _seed_hosted_run(float(plant_ok.region.latitude), float(plant_ok.region.longitude), at - HOUR)
     _seed_hosted_run(37.5, 30.5, at - HOUR)

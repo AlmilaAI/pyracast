@@ -275,6 +275,11 @@ export function proxy(request: NextRequest) {
     const development = process.env.NODE_ENV === "development";
     const policy = contentSecurityPolicy(nonce, development);
     const pathname = request.nextUrl.pathname;
+    if (
+        /^\/app\/w\/[^/]+\/settings(?:\/|$)/u.test(pathname) &&
+        process.env.PYRACAST_PLANT_LINKS !== "1"
+    )
+        return new NextResponse(null, { status: 404 });
     const withSlash = pathname.endsWith("/") ? pathname : `${pathname}/`;
     const aliasTarget = permanentAliases.get(withSlash);
     if (aliasTarget)
