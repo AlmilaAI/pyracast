@@ -1,9 +1,9 @@
 import type { Language } from "@/i18n/language";
 import { deviationPath } from "@/lib/deviation-metadata";
 import { formatDay } from "@/lib/format/time";
+import { dateLocales } from "../date-locales";
 import { homeCopy } from "../home-copy";
 import { marketSample } from "../instruments/market-days";
-import { dateLocales } from "../kgup-accuracy";
 import { clockHour } from "./example-day";
 import styles from "./home.module.css";
 import { Bar, Icon } from "./icon";

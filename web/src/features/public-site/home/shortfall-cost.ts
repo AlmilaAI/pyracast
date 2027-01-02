@@ -8,12 +8,12 @@ import {
 import { imbalanceOfHour, imbalanceRules } from "@/lib/imbalance";
 import { kupstOfHour, kupstRules } from "@/lib/kupst";
 import type { MarketRuleBook } from "@/lib/market-rules";
+import { dateLocales } from "../date-locales";
 import {
     marketHours,
     marketSample,
     type MarketHour,
 } from "../instruments/market-days";
-import { dateLocales } from "../kgup-accuracy";
 
 const soldMwh = 4;
 const producedMwh = 3;
@@ -71,7 +71,7 @@ export function shortfallDay(rules: MarketRuleBook) {
 }
 export type ShortfallDay = NonNullable<ReturnType<typeof shortfallDay>>;
 
-const turkish = (ending: string) => ending.replace("'", "’");
+const turkish = (ending: string) => ending.replaceAll("'", "’");
 
 /** The day, then what the cheapest and the dearest hour cost. */
 export function shortfallHeading(

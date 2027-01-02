@@ -1,12 +1,8 @@
 import type { Language } from "@/i18n/language";
 import type { AccuracyFile } from "@/lib/kgup-accuracy-file";
 import { inPartOf } from "@/lib/format/turkish-number";
-import {
-    accuracyFrom,
-    dateLocales,
-    utc,
-    type AccuracyMonth,
-} from "../kgup-accuracy";
+import { accuracyFrom, utc, type AccuracyMonth } from "../kgup-accuracy";
+import { dateLocales } from "../date-locales";
 import { kgupAccuracyCopy } from "../kgup-accuracy-copy";
 
 const whole = (value: number, language: Language) =>
@@ -71,7 +67,7 @@ export function accuracyClaims(file: AccuracyFile, language: Language) {
         (utc(accuracy.lastDay).getTime() - utc(accuracy.firstDay).getTime()) /
             86_400_000 +
         1;
-    const closerPart = inPartOf(closer).replace("'", "’");
+    const closerPart = inPartOf(closer).replaceAll("'", "’");
     return {
         firstDay: accuracy.firstDay,
         lastDay: accuracy.lastDay,

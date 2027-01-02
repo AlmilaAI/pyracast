@@ -139,7 +139,9 @@ export function PlantEntry({
                         autoComplete="off"
                     />
                 </div>
-                <button className={styles.button}>{copy.start}</button>
+                <button type="submit" className={styles.button}>
+                    {copy.start}
+                </button>
             </form>
         </>
     );
