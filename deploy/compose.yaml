@@ -234,6 +234,9 @@ services:
 
   links:
     <<: *process
+    env_file:
+      - path: ${LINKS_ENV_FILE:-/run/pyracast/links.env}
+        format: raw
     command: [pyracast, worker, --threads, "1", --liveness-dir, /tmp/worker-liveness, --queues, links]
     stop_grace_period: 660s
     mem_limit: 320m

@@ -25,14 +25,20 @@ from pyracast.links.models import (
     SourceGrant,
     SourceReply,
 )
-from pyracast.links.runtime import collect, dispatch
+from pyracast.links.runtime import dispatch
 from pyracast.links.schedule import pending
 from pyracast.links.simulator import Simulator
 from pyracast.retention import RETENTION
 from pyracast.trash import purge_expired, trash_region
+from tests.support.database_roles import collect
+from tests.support.database_roles import links_role as links_role
+from tests.support.database_roles import offline as offline
 from tests.support.plant_operations import make_plant
 
-pytestmark = pytest.mark.django_db(transaction=True)
+pytestmark = [
+    pytest.mark.django_db(transaction=True),
+    pytest.mark.usefixtures("links_role"),
+]
 NOON = datetime(2026, 6, 15, 9, 12, tzinfo=UTC)
 
 
@@ -49,7 +55,7 @@ def account(monkeypatch: pytest.MonkeyPatch) -> SourceAccount:
 
 
 def test_default_off(account: SourceAccount) -> None:
-    collect(account.pk)
+    collect(account.pk, transport=httpx.MockTransport(lambda _: pytest.fail("disabled")))
     assert not SourceReply.objects.exists()
     assert b"simulation" not in account.secret
 

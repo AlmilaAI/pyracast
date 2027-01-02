@@ -16,15 +16,21 @@ from pyracast.accounts.models import Membership, WorkspaceRole
 from pyracast.links.accounts import connect
 from pyracast.links.makers.fusionsolar import REFUSALS
 from pyracast.links.models import SourceAccount, SourceGrant
-from pyracast.links.runtime import collect, dispatch
+from pyracast.links.runtime import dispatch
 from pyracast.links.simulator import Simulator
 from pyracast.plants.capacity import Values
 from pyracast.plants.models import Plant
 from pyracast.plants.operations import create_plant
 from pyracast.plants.parameters import PlantParameters
+from tests.support.database_roles import collect
+from tests.support.database_roles import links_role as links_role
+from tests.support.database_roles import offline as offline
 from tests.support.domain import NOW, System, established_start, make_system
 
-pytestmark = pytest.mark.django_db(transaction=True, databases=["default", "auth_cache"])
+pytestmark = [
+    pytest.mark.django_db(transaction=True, databases=["default", "auth_cache"]),
+    pytest.mark.usefixtures("links_role"),
+]
 
 
 def plants(system: System, limit: float = 1) -> Plant:

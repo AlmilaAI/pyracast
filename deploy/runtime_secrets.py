@@ -1,5 +1,6 @@
 import argparse
 import base64
+import hmac
 import http.client
 import json
 import os
@@ -127,7 +128,18 @@ def runtime_files(values: Mapping[str, str]) -> Files:
         "RABBITMQ_DEFAULT_USER": host_contract.BROKER_USER,
         "RABBITMQ_DEFAULT_PASS": broker_password,
     }
-    return {"runtime.env": application, "broker.env": broker}
+    # Derive a separate login from the pinned random password. Restarts and older releases
+    # use the same secret version, and rotating the app password rotates both logins.
+    links = {
+        "PGUSER": host_contract.LINKS_ROLE,
+        "PGPASSWORD": hmac.digest(values["PGPASSWORD"].encode(), b"pyracast_links", "sha256").hex(),
+        "PYRACAST_RABBITMQ_URL": application["PYRACAST_RABBITMQ_URL"],
+        "PYRACAST_SECRET_KEY": application["PYRACAST_SECRET_KEY"],
+    }
+    for key in ("PYRACAST_SECRET_KEY_FALLBACKS", "PYRACAST_PLANT_LINKS"):
+        if key in application:
+            links[key] = application[key]
+    return {"runtime.env": application, "links.env": links, "broker.env": broker}
 
 
 def database_files(payload: object) -> Files:

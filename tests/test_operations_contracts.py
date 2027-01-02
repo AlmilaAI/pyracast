@@ -2256,6 +2256,7 @@ def test_each_release_reads_the_secrets_staged_for_it() -> None:
 
     assert variables == {
         "RUNTIME_ENV_FILE",
+        "LINKS_ENV_FILE",
         "BROKER_ENV_FILE",
         "DATABASE_ENV_FILE",
         "MIGRATION_ENV_FILE",
@@ -2481,7 +2482,7 @@ def test_postgresql_admits_the_superuser_only_over_its_local_socket() -> None:
     )
     assert rules == [
         ["local", "all", "postgres", "trust"],
-        ["host", "pyracast", "pyracast_owner,pyracast_app", "all", "scram-sha-256"],
+        ["host", "pyracast", "pyracast_owner,pyracast_app,pyracast_links", "all", "scram-sha-256"],
     ]
     assert "-h" not in postgres["healthcheck"]["test"]
 
@@ -3119,6 +3120,14 @@ def test_operations_template_table_regions_omit_noninteractive_tabindex() -> Non
 def test_link_service_has_one_thread_and_a_private_queue() -> None:
     services = compose_services()
     links = services["links"]
+    assert links["env_file"] == [
+        {"path": "${LINKS_ENV_FILE:-/run/pyracast/links.env}", "format": "raw"}
+    ]
+    assert all(
+        "LINKS_ENV_FILE" not in str(service)
+        for name, service in services.items()
+        if name != "links"
+    )
     assert links["command"][-2:] == ["--queues", "links"]
     assert links["command"][3] == "1"
     assert links["mem_limit"] == "320m"

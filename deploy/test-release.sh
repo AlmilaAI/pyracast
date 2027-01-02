@@ -487,7 +487,7 @@ case "$*" in
     ;;
   'image inspect --format {{.Id}} '*) printf 'id:%s\n' "${!#}" ;;
   *query_to_xml*) printf 'django_migrations 40\nplants_plant 3\n' ;;
-  *'FROM pg_roles WHERE rolname IN'*) printf '2\n' ;;
+  *'FROM pg_roles WHERE rolname IN'*) printf '3\n' ;;
 esac
 if [[ $1 == compose && " $* " == *' up '* ]]; then
   case ${!#} in
