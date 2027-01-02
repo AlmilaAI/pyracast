@@ -1,3 +1,4 @@
+import json
 from bisect import bisect_left
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, replace
@@ -9,7 +10,8 @@ from typing import Any, cast
 from zoneinfo import ZoneInfo
 
 from django.conf import settings
-from django.db.models import Max, Q, QuerySet
+from django.db import connection
+from django.db.models import Max, QuerySet
 from django.db.models.functions import TruncDate
 
 from pyracast.incidents.evidence import (
@@ -19,7 +21,6 @@ from pyracast.incidents.evidence import (
     newest_incident_intervals,
 )
 from pyracast.incidents.models import IncidentRevision
-from pyracast.json_transforms import KeyTransform
 from pyracast.local_time import local_day_bounds
 from pyracast.outage_engine.stops import Span
 from pyracast.plants import present_version
@@ -196,40 +197,76 @@ def _taken(rows: QuerySet[MethodIssue], slots: Sequence[Slot]) -> dict[Slot, str
     return {Slot(day, at): status for day, at, status in live}
 
 
-def _estimates(rows: QuerySet[MethodIssue]) -> QuerySet[MethodIssue, tuple[Any, ...]]:
-    return (
-        rows.filter(origin=MethodIssueOrigin.RETROSPECTIVE)
-        .annotate(
-            pinned=Q(inputs__has_any_keys=["incident_revision_ids", "facts_sha256"]),
-            as_of=KeyTransform("as_of", "inputs"),
-            has_meter_cutoff=Q(inputs__has_key="meter_known_by"),
-            meter_cutoff=KeyTransform("meter_known_by", "inputs"),
-            incidents=KeyTransform("incident_revision_ids", "inputs"),
-            zeros=KeyTransform("false_zeros", "inputs"),
-            fit=KeyTransform("fit", KeyTransform("calculation", "inputs")),
-            for_closing=Q(inputs__has_key="weather_until"),
-        )
-        # The last of a day is the one readers show, unless one has the present morning's slot.
-        .order_by("issued_at", "slot_at", "pk")
-        .values_list(
-            "target_date",
-            "slot_at",
-            "pk",
-            "mode",
-            "capacity_id",
-            "facts_id",
-            "pinned",
-            "as_of",
-            "has_meter_cutoff",
-            "meter_cutoff",
-            "incidents",
-            "zeros",
-            "configuration__measurement_basis",
-            "version",
-            "fit",
-            "for_closing",
-        )
+# Unpack `inputs` once per row via a materialized single-row lateral projection so PostgreSQL
+# detoasts the wide JSONB column once while keeping key-presence flags distinct from JSON null.
+_ESTIMATES_SQL = """
+SELECT
+    m.target_date,
+    m.slot_at,
+    m.id,
+    m.mode,
+    m.capacity_id,
+    m.facts_id,
+    c.measurement_basis,
+    m.version,
+    jsonb_build_object(
+        'pinned', COALESCE(u.j ?| ARRAY['incident_revision_ids', 'facts_sha256'], FALSE),
+        'as_of', u.j -> 'as_of',
+        'has_meter_cutoff', COALESCE(u.j ? 'meter_known_by', FALSE),
+        'meter_cutoff', u.j -> 'meter_known_by',
+        'incidents', u.j -> 'incident_revision_ids',
+        'zeros', u.j -> 'false_zeros',
+        'fit', (u.j -> 'calculation') -> 'fit',
+        'for_closing', COALESCE(u.j ? 'weather_until', FALSE)
     )
+FROM plants_methodissue m
+LEFT JOIN plants_plantconfiguration c ON c.id = m.configuration_id
+CROSS JOIN LATERAL (
+    SELECT jsonb_path_query_first(
+        m.inputs,
+        'strict $ ? (@.type() == "object")'
+    ) AS j
+    OFFSET 0
+) u
+WHERE m.plant_id = %s
+  AND m.origin = %s
+  AND m.target_date = ANY(%s::date[])
+ORDER BY m.issued_at ASC, m.slot_at ASC, m.id ASC
+"""
+
+
+def _estimates(plant_id: int, days: Collection[date]) -> list[tuple[date, datetime, _Stored]]:
+    if not days:
+        return []
+    with connection.cursor() as cursor:
+        cursor.execute(_ESTIMATES_SQL, (plant_id, MethodIssueOrigin.RETROSPECTIVE, list(days)))
+        fetched = cursor.fetchall()
+    rows: list[tuple[date, datetime, _Stored]] = []
+    for day, at, pk, mode, capacity_id, facts_id, basis, version, raw_pins in fetched:
+        pins = json.loads(raw_pins)
+        rows.append(
+            (
+                day,
+                at,
+                _Stored(
+                    pk=pk,
+                    mode=mode,
+                    capacity_id=capacity_id,
+                    facts_id=facts_id,
+                    pinned=pins["pinned"],
+                    as_of=pins["as_of"],
+                    has_meter_cutoff=pins["has_meter_cutoff"],
+                    meter_cutoff=pins["meter_cutoff"],
+                    incident_ids=pins["incidents"],
+                    false_zeros=pins["zeros"],
+                    measurement_basis=basis,
+                    version=version,
+                    fit=pins["fit"],
+                    for_closing=pins["for_closing"],
+                ),
+            )
+        )
+    return rows
 
 
 def _stored(plant: Plant, slots: Sequence[Slot], now: datetime) -> _Days:
@@ -240,8 +277,8 @@ def _stored(plant: Plant, slots: Sequence[Slot], now: datetime) -> _Days:
     estimates: dict[Slot, _Stored] = {}
     outdated: dict[date, _Stored] = {}
     newest: dict[date, Slot] = {}
-    for day, at, *pins in _estimates(rows.filter(target_date__in=days - shown_live)):
-        row = estimates[Slot(day, at)] = _Stored(*pins)
+    for day, at, row in _estimates(plant.pk, days - shown_live):
+        estimates[Slot(day, at)] = row
         # One from two mornings before cannot be made again at its own slot.
         if horizons(at, plant.region.timezone)[0] == day:
             newest[day] = Slot(day, at)

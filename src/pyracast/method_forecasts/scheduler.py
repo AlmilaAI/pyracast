@@ -1,5 +1,5 @@
 import logging
-from collections.abc import Callable, Collection
+from collections.abc import Callable, Collection, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from functools import partial, reduce
@@ -7,7 +7,7 @@ from operator import or_
 from typing import TypedDict
 
 from django.db import close_old_connections, transaction
-from django.db.models import Case, Count, Exists, OuterRef, Q, QuerySet, When
+from django.db.models import Case, Count, Exists, OuterRef, Q, QuerySet, Subquery, When
 from dramatiq import Actor
 
 from pyracast.accounts.fairness import band, select_fair_ids
@@ -77,6 +77,7 @@ from .slots import (
     claimable_slots,
     issuable,
     morning_to_open,
+    mornings_to_open,
     open_method_slots,
 )
 from .weather_history_reconcile import reconcile_weather_availability, sweep_expired_weather_claims
@@ -155,10 +156,44 @@ def _schedule_refreshes(now: datetime) -> None:
         )
 
 
+def _schedule_batch(enrolled: Sequence[PlantMethodFacts], now: datetime) -> None:
+    due = mornings_to_open(enrolled, now)
+    if not due:
+        return
+    reference = morning_of(now)
+    plant_ids = sorted(due)
+    available_at = window_checks(reference)[0]
+    with transaction.atomic():
+        stale = (
+            MethodSlotJob.objects.filter(
+                at_the_morning("slot_at"), plant_id__in=plant_ids, slot_at__lt=reference
+            )
+            .filter(Q(status__in=WAITING) | claimable(SlotStatus.RUNNING, now))
+            .order_by("pk")
+            .select_for_update()
+            .values("pk")
+        )
+        MethodSlotJob.objects.filter(pk__in=Subquery(stale)).update(
+            status=SlotStatus.STALE,
+            last_error="superseded",
+            finished_at=now,
+            lease_token=None,
+            lease_expires_at=None,
+            check_retry=None,
+        )
+        MethodSlotJob.objects.bulk_create(
+            [
+                MethodSlotJob(plant_id=pk, slot_at=reference, available_at=available_at)
+                for pk in plant_ids
+            ],
+            ignore_conflicts=True,
+        )
+
+
 def _schedule_enrolled(now: datetime) -> None:
     reference = morning_of(now)
     opened = MethodSlotJob.objects.filter(plant_id=OuterRef("plant_id"), slot_at=reference)
-    enrolled = (
+    enrolled = list(
         valid_site_facts_queryset(reference, withdrawal_as_of=now)
         .filter(active_plant("plant__"), ~Exists(opened))
         .exclude(plant_id__in=DEFERRED.active(now))
@@ -166,14 +201,20 @@ def _schedule_enrolled(now: datetime) -> None:
         .order_by("plant_id", "-revision")
         .distinct("plant_id")
     )
-    isolate(
-        list(enrolled),
-        partial(_schedule, now=now),
-        logger=logger,
-        event="method_plant_failed",
-        name=lambda facts: str(facts.plant_id),
-        back_off=lambda facts: DEFERRED.defer(facts.plant_id, now),
-    )
+    if enrolled:
+        try:
+            _schedule_batch(enrolled, now)
+        except Exception:
+            # One bad plant must not block the rest of the morning's slots.
+            close_old_connections()
+            isolate(
+                enrolled,
+                partial(_schedule, now=now),
+                logger=logger,
+                event="method_plant_failed",
+                name=lambda facts: str(facts.plant_id),
+                back_off=lambda facts: DEFERRED.defer(facts.plant_id, now),
+            )
     _schedule_refreshes(now)
 
 

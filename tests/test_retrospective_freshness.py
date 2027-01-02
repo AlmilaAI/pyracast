@@ -2,14 +2,32 @@ from datetime import UTC, date, datetime, timedelta
 from typing import Any
 
 import pytest
+from django.db import connection
 from django.db.models.query import QuerySet
+from django.test.utils import CaptureQueriesContext
+from django.utils import timezone
 
+from pyracast.accounts.authorization import Member as WorkspaceMember
 from pyracast.incidents.evidence import IncidentInterval
 from pyracast.local_time import local_day_bounds
 from pyracast.method_forecasts import retrospective_freshness
-from pyracast.method_forecasts.retrospective_freshness import Slot, SlotState, _source_state
+from pyracast.method_forecasts.retrospective_freshness import (
+    Slot,
+    SlotState,
+    _source_state,
+    classify_slots,
+)
 from pyracast.plants import present_version
-from pyracast.plants.models import MethodIssue, Plant
+from pyracast.plants.capacity import Values
+from pyracast.plants.models import MethodIssueOrigin, Plant
+from pyracast.plants.operations import create_plant
+from pyracast.plants.parameters import PlantParameters
+from pyracast.regions.models import Region, RegionStatus
+from pyracast.regions.review import set_review_status
+from tests.support.budgets import captured_statements
+from tests.support.domain import NOW as DOMAIN_NOW
+from tests.support.method_issues import capacity_of, enroll
+from tests.support.retrospective import held_issue, retrospective_plant
 
 DAY = date(2026, 10, 25)
 NEXT_DAY = date(2026, 10, 26)
@@ -17,30 +35,23 @@ SLOT = datetime(2026, 10, 24, 5, 40, tzinfo=UTC)
 NOW = datetime(2026, 11, 1, 10, 0, tzinfo=UTC)
 
 
-def _capture_stored_sql(monkeypatch: pytest.MonkeyPatch) -> list[str]:
-    compiled: list[str] = []
-
-    def fake_fetch(self: QuerySet[Any, Any]) -> None:
-        if self.model is MethodIssue:
-            compiled.append(str(self.query))
-        self._result_cache = []
-
-    monkeypatch.setattr(QuerySet, "_fetch_all", fake_fetch)
-    retrospective_freshness._stored(Plant(pk=7), (Slot(DAY, SLOT), Slot(NEXT_DAY, SLOT)), NOW)
-    return compiled
-
-
+@pytest.mark.django_db
 def test_stored_query_omits_stages_and_preserves_input_pins(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    queries = _capture_stored_sql(monkeypatch)
-    assert len(queries) == 5
-
-    estimates_sql = queries[3]
-    assert '"stages"' not in estimates_sql
-    assert '"inputs" ? meter_known_by' in estimates_sql
-    assert '"inputs" ->' in estimates_sql
-    assert all('"stages"' not in sql for sql in queries)
+    _, plant, _ = retrospective_plant(monkeypatch)
+    with CaptureQueriesContext(connection) as queries:
+        retrospective_freshness._stored(plant, (Slot(DAY, SLOT), Slot(NEXT_DAY, SLOT)), NOW)
+    sqls = [query["sql"] for query in queries]
+    estimates_queries = [sql for sql in sqls if "jsonb_path_query_first" in sql]
+    assert len(estimates_queries) == 1
+    estimates_sql = estimates_queries[0]
+    assert "stages" not in estimates_sql
+    assert estimates_sql.count("inputs") == 1
+    assert "? 'meter_known_by'" in estimates_sql
+    assert "? 'weather_until'" in estimates_sql
+    assert "?| ARRAY['incident_revision_ids', 'facts_sha256']" in estimates_sql
+    assert all('"stages"' not in sql for sql in sqls)
 
 
 def test_whole_plant_lookup_query_preserves_exact_key_presence_and_plant_scope() -> None:
@@ -152,3 +163,219 @@ def test_an_outdated_estimate_is_stale_whichever_version_made_it(
         fit=None,
     )
     assert _source_state(row, up_to_date=up_to_date) == expected
+
+
+@pytest.mark.django_db
+def test_estimates_unpacks_wide_inputs_once_and_preserves_missing_vs_explicit_null(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _, plant, facts = retrospective_plant(monkeypatch)
+    capacity = capacity_of(plant)
+    now = datetime(2026, 12, 1, 10, 0, tzinfo=UTC)
+    stamp = now.isoformat()
+    # Incompressible payload large enough to be stored out-of-line in PostgreSQL TOAST.
+    wide_weather_ids = list(range(100_000, 104_000))
+    base_day = date(2026, 11, 10)
+    cases: tuple[tuple[str, dict[str, object], SlotState, bool, bool, bool], ...] = (
+        (
+            "missing_meter_cutoff_uses_as_of",
+            {
+                "as_of": stamp,
+                "incident_revision_ids": [],
+                "facts_sha256": "a" * 64,
+                "weather_ids": wide_weather_ids,
+            },
+            SlotState.CURRENT,
+            True,
+            False,
+            False,
+        ),
+        (
+            "explicit_null_meter_cutoff_is_stale",
+            {
+                "as_of": stamp,
+                "meter_known_by": None,
+                "incident_revision_ids": [],
+                "facts_sha256": "a" * 64,
+                "weather_ids": wide_weather_ids,
+            },
+            SlotState.STALE,
+            True,
+            True,
+            False,
+        ),
+        (
+            "explicit_null_weather_until_marks_for_closing",
+            {
+                "as_of": stamp,
+                "meter_known_by": stamp,
+                "incident_revision_ids": [],
+                "facts_sha256": "a" * 64,
+                "weather_until": None,
+                "weather_ids": wide_weather_ids,
+            },
+            SlotState.CURRENT,
+            True,
+            True,
+            True,
+        ),
+        (
+            "explicit_null_incident_ids_counts_as_pinned_and_stale",
+            {
+                "as_of": stamp,
+                "meter_known_by": stamp,
+                "incident_revision_ids": None,
+                "weather_ids": wide_weather_ids,
+            },
+            SlotState.STALE,
+            True,
+            True,
+            False,
+        ),
+        (
+            "missing_pin_keys_stays_unpinned_and_current",
+            {
+                "as_of": stamp,
+                "meter_known_by": stamp,
+                "calculation": 123,
+                "weather_ids": wide_weather_ids,
+            },
+            SlotState.CURRENT,
+            False,
+            True,
+            False,
+        ),
+        (
+            "explicit_null_fit_is_none",
+            {
+                "as_of": stamp,
+                "meter_known_by": stamp,
+                "incident_revision_ids": [],
+                "facts_sha256": "a" * 64,
+                "calculation": {"fit": None},
+                "weather_ids": wide_weather_ids,
+            },
+            SlotState.CURRENT,
+            True,
+            True,
+            False,
+        ),
+    )
+
+    slots: list[Slot] = []
+    for index, (_label, inputs, *_expected) in enumerate(cases):
+        day = base_day + timedelta(days=index)
+        slot_at = datetime(day.year, day.month, day.day, 5, 40, tzinfo=UTC) - timedelta(days=1)
+        slots.append(Slot(day, slot_at))
+        held_issue(
+            facts,
+            day=day,
+            slot=slot_at,
+            origin=MethodIssueOrigin.RETROSPECTIVE,
+            issued_at=now,
+            inputs=inputs,
+        )
+
+    with CaptureQueriesContext(connection) as queries:
+        assessments = classify_slots(plant, facts, capacity, slots, now, archive=lambda *_: False)
+
+    assert [a.state for a in assessments] == [case[2] for case in cases]
+
+    days_state = retrospective_freshness._stored(plant, slots, now)
+    for slot, (_label, _inputs, _state, exp_pinned, exp_has_mc, exp_closing) in zip(
+        slots, cases, strict=True
+    ):
+        stored = days_state.sources[slot]
+        assert stored.pinned is exp_pinned
+        assert stored.has_meter_cutoff is exp_has_mc
+        assert stored.for_closing is exp_closing
+
+    inputs_queries = [q["sql"] for q in queries if "inputs" in q["sql"]]
+    assert len(inputs_queries) == 1
+    assert inputs_queries[0].count("inputs") == 1
+
+
+@pytest.mark.django_db(transaction=True, databases=["default", "auth_cache"])
+def test_classify_slots_statement_count_is_invariant_at_5_and_50_plants(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    system, target_plant, target_facts = retrospective_plant(monkeypatch)
+    capacity = capacity_of(target_plant)
+    now = datetime(2026, 12, 1, 10, 0, tzinfo=UTC)
+    stamp = now.isoformat()
+    base_day = date(2026, 11, 1)
+
+    target_slots: list[Slot] = []
+    for offset in range(5):
+        day = base_day + timedelta(days=offset)
+        slot_at = datetime(day.year, day.month, day.day, 5, 40, tzinfo=UTC) - timedelta(days=1)
+        target_slots.append(Slot(day, slot_at))
+        held_issue(
+            target_facts,
+            day=day,
+            slot=slot_at,
+            origin=MethodIssueOrigin.RETROSPECTIVE,
+            issued_at=now,
+            inputs={
+                "as_of": stamp,
+                "meter_known_by": stamp,
+                "incident_revision_ids": [],
+                "facts_sha256": "a" * 64,
+            },
+        )
+
+    def add_plants(count: int) -> None:
+        start_index = Region.objects.count()
+        for offset in range(count):
+            index = start_index + offset
+            region = Region.objects.create(
+                tenant=system.tenant,
+                name=f"Retro Site {index}",
+                latitude=38.0 + index / 100,
+                longitude=34.0,
+                timezone="Europe/Istanbul",
+            )
+            set_review_status(region, RegionStatus.APPROVED, now=DOMAIN_NOW - timedelta(days=100))
+            with monkeypatch.context() as clock:
+                clock.setattr(timezone, "now", lambda: DOMAIN_NOW - timedelta(days=100))
+                other_plant = create_plant(
+                    WorkspaceMember(system.member),
+                    system.tenant.pk,
+                    region.pk,
+                    PlantParameters(production_start=date(2025, 10, 23), name=f"Plant {index}"),
+                    Values(100, 130, date(2025, 10, 23)),
+                )
+            other_facts = enroll(system, other_plant, monkeypatch, with_feed=False)
+            day = base_day
+            slot_at = datetime(day.year, day.month, day.day, 5, 40, tzinfo=UTC) - timedelta(days=1)
+            held_issue(
+                other_facts,
+                day=day,
+                slot=slot_at,
+                origin=MethodIssueOrigin.RETROSPECTIVE,
+                issued_at=now,
+                inputs={
+                    "as_of": stamp,
+                    "meter_known_by": stamp,
+                    "incident_revision_ids": [],
+                    "facts_sha256": "a" * 64,
+                },
+            )
+
+    def measure() -> list[str]:
+        # Warm up first, then capture statements.
+        classify_slots(target_plant, target_facts, capacity, target_slots, now)
+        with captured_statements() as statements:
+            result = classify_slots(target_plant, target_facts, capacity, target_slots, now)
+        assert all(a.state == SlotState.CURRENT for a in result)
+        return statements
+
+    add_plants(4)
+    assert Plant.objects.count() == 5
+    at_5 = measure()
+
+    add_plants(45)
+    assert Plant.objects.count() == 50
+    at_50 = measure()
+
+    assert len(at_5) == len(at_50)
