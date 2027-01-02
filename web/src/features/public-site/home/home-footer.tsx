@@ -8,13 +8,13 @@ import {
     marketPages,
     publicPath,
 } from "@/lib/public-metadata";
-import { signUpPath } from "@/lib/sign-up-path";
 import { timestampAlignmentPath } from "@/lib/timestamp-alignment-metadata";
 import { trialPaths } from "@/lib/trial-metadata";
 import { Brand } from "@/ui/brand";
 import { ContactEmail } from "@/ui/contact-email";
 import { homeCopy } from "../home-copy";
 import { operatorDetails } from "../legal-copy";
+import { SignUpLink } from "./chosen-plant";
 import { SectionLinks, type HomeSections } from "./home-header";
 import styles from "./home.module.css";
 import { Icon } from "./icon";
@@ -42,13 +42,13 @@ export function HomeFooter({
                         <h2>{title}</h2>
                         <p>{terms}</p>
                         <div className={styles.start}>
-                            <a
+                            <SignUpLink
+                                language={language}
                                 className={styles.button}
-                                href={signUpPath(language)}
                             >
                                 {copy.home.plants.actions.signUp}
                                 <Icon name="arrow" />
-                            </a>
+                            </SignUpLink>
                             <a href={trialPaths[language]}>{compare}</a>
                         </div>
                     </div>

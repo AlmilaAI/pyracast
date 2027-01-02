@@ -44,6 +44,23 @@ test("the accuracy sentences count what the file holds", () => {
     expect([tr.plants, tr.closer]).toEqual([10, 8]);
 });
 
+test("recorded outages are named once the figures take them into account", () => {
+    const file = fixture();
+    file.recorded_outages = false;
+    const without = (["tr", "en"] as const).map(
+        (language) => accuracyClaims(file, language).method,
+    );
+    expect(without[0]).toMatch(/ Sonraki güncellemeler sayılmadı\.$/);
+    expect(without[1]).toMatch(/ Later updates were not counted\.$/);
+    file.recorded_outages = true;
+    expect(accuracyClaims(file, "tr").method).toBe(
+        `${without[0]} Kayıtlı kesintiler hesaba katıldı.`,
+    );
+    expect(accuracyClaims(file, "en").method).toBe(
+        `${without[1]} Recorded outages were taken into account.`,
+    );
+});
+
 test("a sentence the new figures no longer carry leaves the page", () => {
     const worse = fixture();
     for (const sums of [
@@ -125,8 +142,8 @@ test("the shortfall example is settled by the rules of its day", () => {
     expect(shortfallHeading(example, "en")).toEqual([
         "On 23 November 2026,",
         "1 MWh short.",
-        "₺5 at noon,",
-        "₺3,266 at 15:00.",
+        "5 TL at noon,",
+        "3,266 TL at 15:00.",
     ]);
     // 3 of 4 MWh is 0.68 MWh beyond the 8% tolerance, at 5% of the dearer price.
     expect(example.charges.planned).toBeCloseTo(0.68 * 0.05 * 3600, 2);

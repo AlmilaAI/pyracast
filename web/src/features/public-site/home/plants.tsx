@@ -1,14 +1,21 @@
 import type { Language } from "@/i18n/language";
 import { proofRequestPath } from "@/lib/proof-request-metadata";
-import { signUpPath } from "@/lib/sign-up-path";
 import { homeCopy } from "../home-copy";
+import { SignUpLink } from "./chosen-plant";
 import styles from "./home.module.css";
 import { Icon } from "./icon";
 
 export function Plants({ language }: { language: Language }) {
     const { title, head, rows, actions, request } =
         homeCopy[language].home.plants;
-    const targets = { signUp: signUpPath(language), contact: "#contact" };
+    const links = {
+        signUp: (
+            <SignUpLink language={language} unlisted>
+                {actions.signUp}
+            </SignUpLink>
+        ),
+        contact: <a href="#contact">{actions.contact}</a>,
+    };
     return (
         <section id="plants-info" className={styles.section}>
             <div className={styles.heading}>
@@ -29,24 +36,16 @@ export function Plants({ language }: { language: Language }) {
                     </tr>
                 </thead>
                 <tbody>
-                    {rows.map(({ name, need, charge, action }) => {
-                        const target = action as
-                            keyof typeof targets | undefined;
-                        return (
-                            <tr key={name}>
-                                <th scope="row">
-                                    {name}{" "}
-                                    {target && (
-                                        <a href={targets[target]}>
-                                            {actions[target]}
-                                        </a>
-                                    )}
-                                </th>
-                                <td>{need}</td>
-                                <td>{charge}</td>
-                            </tr>
-                        );
-                    })}
+                    {rows.map(({ name, need, charge, action }) => (
+                        <tr key={name}>
+                            <th scope="row">
+                                {name}{" "}
+                                {action && links[action as keyof typeof links]}
+                            </th>
+                            <td>{need}</td>
+                            <td>{charge}</td>
+                        </tr>
+                    ))}
                 </tbody>
             </table>
         </section>

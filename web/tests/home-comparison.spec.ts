@@ -1,6 +1,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import type { AccuracyFile, AccuracySums } from "../src/lib/kgup-accuracy-file";
 import { accessibilityViolations } from "./support/accessibility";
+import { cutTexts, lowTargets } from "./support/layout";
 import {
     makeTempReleaseRoot,
     turkishMethodArticles,
@@ -72,6 +73,13 @@ for (const name of files)
                     );
 
                     const section = page.locator("section#comparison");
+                    await expect(
+                        section.getByText(
+                            language === "tr"
+                                ? "Lisanslı güneş santrali işleten şirketler için"
+                                : "For companies operating licensed solar plants in Türkiye",
+                        ),
+                    ).toBeVisible();
                     const figures = (row: string) =>
                         section.locator(row).allInnerTexts();
                     const rows = section.locator("tbody tr");
@@ -129,6 +137,18 @@ for (const name of files)
                             `${language} ${width}`,
                         ).toEqual([]);
                     }
+
+                    await page.setViewportSize({ width: 390, height: 844 });
+                    expect(await lowTargets(page), language).toEqual([]);
+                    await page.evaluate(() => {
+                        document.documentElement.style.fontSize = "200%";
+                    });
+                    expect(await cutTexts(page), language).toEqual([]);
+                    const last = section.getByRole("columnheader").last();
+                    await last.scrollIntoViewIfNeeded();
+                    const { x, width } = (await last.boundingBox())!;
+                    expect(x).toBeGreaterThanOrEqual(0);
+                    expect(x + width).toBeLessThanOrEqual(390);
                 }
             },
             { PYRACAST_KGUP_ACCURACY: name },

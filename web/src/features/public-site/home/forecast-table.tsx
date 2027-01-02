@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import type { Language } from "@/i18n/language";
 import { formatDay } from "@/lib/format/time";
 import { saveFile } from "@/lib/save-file";
@@ -11,6 +11,7 @@ import { clockHour, mwhFormat, outageHours, outageSpan } from "./example-day";
 import styles from "./home.module.css";
 import { Bar, Icon } from "./icon";
 
+const copiedMs = 3000;
 const selectAll = (column: HTMLTextAreaElement | null) => column?.select();
 
 type HomeCopy = (typeof homeCopy)["tr"]["home"];
@@ -26,19 +27,30 @@ export function ForecastTable({
     sheet: HomeCopy["sheet"];
 }) {
     const { now, kwh, daylight, outage, setOutage } = useExample();
-    const [copied, setCopied] = useState<"done" | "manual" | null>(null);
+    const [taken, setTaken] = useState<{
+        values: string;
+        by: "button" | "hand";
+    } | null>(null);
     const [file, setFile] = useState<"busy" | "failed" | null>(null);
     const mwh = mwhFormat(language);
     const total = kwh.reduce((sum, value) => sum + value, 0);
     const most = Math.max(...kwh);
+    const atPeak = kwh.filter((value) => value === most).length;
     const values = kwh.map(mwh).join("\n");
+    // Other hours than those copied take the message back.
+    const copied = taken?.values === values ? taken.by : null;
+    useEffect(() => {
+        if (taken?.by !== "button") return;
+        const timer = setTimeout(() => setTaken(null), copiedMs);
+        return () => clearTimeout(timer);
+    }, [taken]);
 
     async function copyHours() {
         try {
             await navigator.clipboard.writeText(values);
-            setCopied("done");
+            setTaken({ values, by: "button" });
         } catch {
-            setCopied("manual");
+            setTaken({ values, by: "hand" });
         }
     }
     async function download() {
@@ -107,18 +119,21 @@ export function ForecastTable({
             <p className={styles.tableBasis}>{copy.basis}</p>
             <p className={styles.result} aria-live="polite">
                 {copy.total} <b>{mwh(total)} MWh</b> · {copy.peak}{" "}
-                <b>{clockHour(kwh.indexOf(most))}</b>{" "}
-                <span>({mwh(most)} MWh)</span>
+                {atPeak === 1 ? (
+                    <>
+                        <b>{clockHour(kwh.indexOf(most))}</b>{" "}
+                        <span>({mwh(most)} MWh)</span>
+                    </>
+                ) : (
+                    <b>{mwh(most)} MWh</b>
+                )}
             </p>
             <div className={styles.choices}>
                 <button
                     type="button"
                     className={styles.outage}
                     aria-pressed={outage}
-                    onClick={() => {
-                        setOutage(!outage);
-                        setCopied(null);
-                    }}
+                    onClick={() => setOutage(!outage)}
                 >
                     {copy.outage} {outageSpan}
                 </button>
@@ -146,15 +161,15 @@ export function ForecastTable({
                 >
                     <Icon name="copy" />
                     <span aria-live="polite">
-                        {copied === "done"
+                        {copied === "button"
                             ? copy.copied
-                            : copied === "manual"
+                            : copied === "hand"
                               ? copy.select
                               : copy.copy}
                     </span>
                 </button>
                 {file === "failed" && <p role="alert">{copy.failed}</p>}
-                {copied === "manual" && (
+                {copied === "hand" && (
                     <textarea
                         ref={selectAll}
                         readOnly

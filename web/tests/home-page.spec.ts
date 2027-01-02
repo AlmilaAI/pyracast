@@ -3,6 +3,7 @@ import plants from "../src/features/public-site/licensed-plants.json";
 import { matchPlants } from "../src/features/public-site/match-plant";
 import { signUpPath } from "../src/lib/chosen-plant";
 import { accessibilityViolations } from "./support/accessibility";
+import { cutTexts, lowTargets } from "./support/layout";
 import { expect, test } from "./support/test";
 import { downloadedRows } from "./support/workbook";
 
@@ -18,6 +19,7 @@ const words = {
         plant: "Santral adı veya EIC",
         start: "Ücretsiz deneyin",
         next: "Devam edin",
+        signUp: "Hesap açın",
         excel: "Excel indir",
         copy: "24 saati kopyala",
         copied: "24 saat kopyalandı",
@@ -31,6 +33,7 @@ const words = {
         plant: "Plant name or EIC code",
         start: "Start free trial",
         next: "Continue",
+        signUp: "Create account",
         excel: "Download Excel",
         copy: "Copy 24 hours",
         copied: "24 hours copied",
@@ -83,6 +86,26 @@ test("plant matches tolerate Turkish and ASCII letters and partial EIC codes", (
     expect(matchPlants(entries, "absent")).toEqual([]);
 });
 
+test("plant matches take any separator and the words of a plant in any order", () => {
+    const entries = [
+        { name: "Deniz-1 GES", eic: "40W000000011111A", province: "İzmir" },
+        { name: "Deniz-12 GES", eic: "40W000000011112B", province: "İzmir" },
+        { name: "G4-Ova-3 GES", eic: "40W000000022221C", province: "Niğde" },
+        { name: "G4-Ova-4 GES", eic: "40W000000022222D", province: "Niğde" },
+        { name: "Ova GES", eic: "40W000000033334E", province: "Konya" },
+    ];
+    const found = (text: string) =>
+        matchPlants(entries, text).map(({ name }) => name);
+    expect(found("deniz 1")).toEqual(["Deniz-1 GES", "Deniz-12 GES"]);
+    expect(found("Deniz 1 GES")).toEqual(["Deniz-1 GES"]);
+    expect(found("deniz12")).toEqual(["Deniz-12 GES"]);
+    expect(found("g4 ova 4")).toEqual(["G4-Ova-4 GES"]);
+    expect(found("konya ova")).toEqual(["Ova GES"]);
+    expect(found("40W 0000 0003 3334E")).toEqual(["Ova GES"]);
+    expect(found("Ova GES · Konya · 40W00000003333")).toEqual(["Ova GES"]);
+    expect(found("ova mersin")).toEqual([]);
+});
+
 for (const language of languages)
     test(`the finder carries a plant chosen by keyboard into sign-up in ${language}`, async ({
         page,
@@ -101,6 +124,11 @@ for (const language of languages)
         );
         await input.fill(plant.eic);
         await expect(options).toHaveCount(1);
+        await expect(
+            page.getByText(language === "tr" ? "1 santral" : "1 plant", {
+                exact: true,
+            }),
+        ).toBeAttached();
         await input.press("ArrowDown");
         await expect(options).toHaveAttribute("aria-selected", "true");
         await input.press("Enter");
@@ -159,6 +187,94 @@ test("a typed name takes the visitor to its plant first, an unknown one to sign-
             sessionStorage.getItem("pyracast.chosenPlant"),
         ),
     ).toBeNull();
+});
+
+for (const language of languages)
+    test(`every link to sign-up carries the plant chosen on this visit in ${language}`, async ({
+        page,
+    }) => {
+        const { plant: label, signUp } = words[language];
+        const plant = plants[0]!;
+        const carried = () =>
+            page.evaluate(() => sessionStorage.getItem("pyracast.chosenPlant"));
+        const footer = page
+            .getByRole("contentinfo")
+            .getByRole("link", { name: signUp });
+        const unlicensed = page
+            .locator("#plants-info")
+            .getByRole("link", { name: signUp });
+        await page.route("**/app/?signup=1*", (route) =>
+            route.fulfill({ body: "" }),
+        );
+        await open(page, language);
+        await page.getByRole("combobox", { name: label }).fill(plant.eic);
+        await page.getByRole("option").click();
+        await footer.click();
+        await expect(page).toHaveURL(signUpPath(language, plant.eic));
+        expect(await carried()).toBe(plant.eic);
+
+        // The tab still remembers the plant; neither link may bring it along unasked.
+        for (const link of [footer, unlicensed]) {
+            await page.evaluate(
+                ([eic]) => sessionStorage.setItem("pyracast.chosenPlant", eic!),
+                [plant.eic],
+            );
+            await open(page, language);
+            await link.click();
+            await expect(page).toHaveURL(signUpPath(language));
+            expect(await carried()).toBeNull();
+        }
+
+        await open(page, language);
+        await page.getByRole("combobox", { name: label }).fill(plant.eic);
+        await page.getByRole("option").click();
+        await unlicensed.click();
+        await expect(page).toHaveURL(signUpPath(language));
+        expect(await carried()).toBeNull();
+    });
+
+test("a name typed before the script arrives finds its plant", async ({
+    page,
+}) => {
+    const scripts = Promise.withResolvers<void>();
+    await page.route("**/_next/static/chunks/**/*.js*", async (route) => {
+        await scripts.promise;
+        await route.continue();
+    });
+    await page.goto("/tr/", { waitUntil: "commit" });
+    const input = page.getByRole("combobox", { name: words.tr.plant });
+    await input.pressSequentially("konya");
+    await expect(page.getByRole("option")).toHaveCount(0);
+    scripts.resolve();
+    await expect(page.getByRole("option")).toHaveCount(
+        matchPlants(plants, "konya").length,
+    );
+    await expect(input).toHaveValue("konya");
+});
+
+test("a press before the plant list is there waits for it", async ({
+    page,
+}) => {
+    const plant = plants[0]!;
+    const list = Promise.withResolvers<void>();
+    await page.route("**/app/?signup=1*", (route) =>
+        route.fulfill({ body: "" }),
+    );
+    await open(page, "tr");
+    await expect(page.locator("figure canvas")).toBeVisible();
+    await page.route("**/_next/static/chunks/**", async (route) => {
+        await list.promise;
+        await route.continue();
+    });
+    await page.getByRole("combobox", { name: words.tr.plant }).fill(plant.eic);
+    const start = page.getByRole("link", { name: words.tr.start }).first();
+    await start.click();
+    await expect(start).toHaveAttribute("aria-busy", "true");
+    list.resolve();
+    const next = page.getByRole("link", { name: words.tr.next });
+    await expect(next).toBeFocused();
+    await next.click();
+    await expect(page).toHaveURL(signUpPath("tr", plant.eic));
 });
 
 test("sign-up stays open when the plant list or the tab's storage fails", async ({
@@ -261,6 +377,24 @@ test.describe("touch", () => {
             .toBeGreaterThan(before + 50);
         await expect(clock).toHaveValue("960");
     });
+
+    for (const language of languages)
+        test(`a finger has 44px for the way back to this hour and for every link in ${language}`, async ({
+            page,
+        }) => {
+            await open(page, language);
+            const clock = clockOf(page, language);
+            const now = await box(button(page, words[language].now));
+            for (const inside of [2, now.height / 2, now.height - 2]) {
+                await clock.fill("600");
+                await page.touchscreen.tap(
+                    now.x + now.width / 2,
+                    now.y + inside,
+                );
+                await expect(clock).toHaveValue("900");
+            }
+            expect(await lowTargets(page)).toEqual([]);
+        });
 });
 
 test("the sun over the field can be dragged from morning to evening", async ({
@@ -337,6 +471,8 @@ test("an outage takes its two hours out of clock, table, copy and Excel", async 
     expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(
         after.join("\n"),
     );
+    await page.clock.runFor(3000);
+    await expect(button(page, words.tr.copy)).toBeVisible();
 
     const [file] = await Promise.all([
         page.waitForEvent("download"),
@@ -418,6 +554,21 @@ test("the example moves on at midnight in Türkiye and when a kept page returns"
     await expect(clockOf(page, "tr")).toHaveValue("740");
 });
 
+test("the table names the hour of the highest output only when it stands alone", async ({
+    page,
+}) => {
+    const peak = forecast(page).getByText(/^Toplam/);
+    await open(page, "tr");
+    await expect(peak).toHaveText(/En yüksek 10:00 \(6,934 MWh\)$/);
+    // In June the example stands at its 10 MW for hours.
+    await page.clock.setSystemTime("2027-06-20T09:00:00Z");
+    await page.evaluate(() => window.dispatchEvent(new Event("pageshow")));
+    await expect(
+        forecast(page).getByRole("cell", { name: "10,000", exact: true }),
+    ).not.toHaveCount(1);
+    await expect(peak).toHaveText(/En yüksek 10,000 MWh$/);
+});
+
 test("the browser takes over the server's hour without changing it", async ({
     page,
 }) => {
@@ -437,30 +588,22 @@ test("the browser takes over the server's hour without changing it", async ({
 });
 
 for (const language of languages)
-    test(`twice the text size keeps every link and figure on the screen in ${language}`, async ({
+    test(`larger text keeps every link and figure on the screen in ${language}`, async ({
         page,
     }) => {
-        await page.setViewportSize({ width: 640, height: 900 });
         await open(page, language);
-        await page.evaluate(() => {
-            document.documentElement.style.fontSize = "200%";
-        });
-        const cut = await page.evaluate(() =>
-            [
-                ...document.querySelectorAll(
-                    "header :is(a, summary), main :is(a, button, h2, p, dd, td), footer a",
-                ),
-            ]
-                .filter(
-                    (element) =>
-                        element.checkVisibility({
-                            contentVisibilityAuto: true,
-                        }) &&
-                        element.getBoundingClientRect().right > innerWidth + 1,
-                )
-                .map((element) => element.textContent),
-        );
-        expect(cut).toEqual([]);
+        for (const [width, size] of [
+            [1280, "150%"],
+            [390, "125%"],
+            [390, "200%"],
+            [640, "200%"],
+        ] as const) {
+            await page.setViewportSize({ width, height: 900 });
+            await page.evaluate((fontSize) => {
+                document.documentElement.style.fontSize = fontSize;
+            }, size);
+            expect(await cutTexts(page), `${width} ${size}`).toEqual([]);
+        }
         await page.locator("header summary").click();
         await expect(
             page.locator("header details").getByRole("link").last(),
@@ -548,6 +691,21 @@ for (const language of languages)
         );
         await context.close();
     });
+
+test("high contrast colours show where the clock stands", async ({ page }) => {
+    await page.emulateMedia({
+        forcedColors: "active",
+        reducedMotion: "reduce",
+    });
+    await open(page, "tr");
+    const clock = clockOf(page, "tr");
+    const track = clock.locator("..");
+    // At night no hour has a bar: only the knob moves.
+    await clock.fill("65");
+    const before = await track.screenshot();
+    await clock.fill("115");
+    expect((await track.screenshot()).equals(before)).toBe(false);
+});
 
 test("the field is at rest at once for a visitor who wants less motion", async ({
     page,

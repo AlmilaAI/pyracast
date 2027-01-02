@@ -37,8 +37,6 @@ export const brandProperties = {
     "--teal-841-a5": "#153b3c0d",
 } as const;
 
-export const imageShades = { "--amber-296": "#fec369" } as const;
-
 export const eu15Colours = {
     "--neg-ink": "#4b3f8f",
     "--neg-fill": "#eceaf6",

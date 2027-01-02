@@ -24,8 +24,7 @@ export function Cost({
         maximumFractionDigits: 2,
     });
     const price = new Intl.NumberFormat(language, { maximumFractionDigits: 2 });
-    const money = (value: number) =>
-        tr ? `${cents.format(value)} TL` : `₺${cents.format(value)}`;
+    const money = (value: number) => `${cents.format(value)} TL`;
     const share = (value: number) =>
         new Intl.NumberFormat(language, {
             style: "percent",

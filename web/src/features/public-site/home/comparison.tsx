@@ -100,6 +100,7 @@ export function Comparison({
     });
     return (
         <section id="comparison" className={styles.section}>
+            <p className={styles.audience}>{claims.audience}</p>
             <div className={styles.heading}>
                 <h2>{claims.heading}</h2>
                 <a className={styles.link} href={kgupAccuracyPath(language)}>
@@ -117,37 +118,44 @@ export function Comparison({
                             </b>
                         ))}
                     </p>
-                    <table>
-                        <thead>
-                            <tr>
-                                <th scope="col">{copy.plants}</th>
-                                <th scope="col">{copy.ofAcPower}</th>
-                                <th scope="col">{copy.ofOutput}</th>
-                            </tr>
-                        </thead>
-                        <tbody>
-                            {groups.map(
-                                ({ group, plants, ofAcPower, ofOutput }) => (
-                                    <tr key={group}>
-                                        <th scope="row">
-                                            {copy.groups[group]} · {plants}
-                                        </th>
-                                        {[ofAcPower, ofOutput].map(
-                                            (errors, index) => (
-                                                <td key={index}>
-                                                    <Pair
-                                                        copy={copy}
-                                                        percent={percent}
-                                                        errors={errors}
-                                                    />
-                                                </td>
-                                            ),
-                                        )}
-                                    </tr>
-                                ),
-                            )}
-                        </tbody>
-                    </table>
+                    <div className={styles.wide}>
+                        <table>
+                            <thead>
+                                <tr>
+                                    <th scope="col">{copy.plants}</th>
+                                    <th scope="col">{copy.ofAcPower}</th>
+                                    <th scope="col">{copy.ofOutput}</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                {groups.map(
+                                    ({
+                                        group,
+                                        plants,
+                                        ofAcPower,
+                                        ofOutput,
+                                    }) => (
+                                        <tr key={group}>
+                                            <th scope="row">
+                                                {copy.groups[group]} · {plants}
+                                            </th>
+                                            {[ofAcPower, ofOutput].map(
+                                                (errors, index) => (
+                                                    <td key={index}>
+                                                        <Pair
+                                                            copy={copy}
+                                                            percent={percent}
+                                                            errors={errors}
+                                                        />
+                                                    </td>
+                                                ),
+                                            )}
+                                        </tr>
+                                    ),
+                                )}
+                            </tbody>
+                        </table>
+                    </div>
                     {methodPath && (
                         <a className={styles.link} href={methodPath}>
                             {copy.method}

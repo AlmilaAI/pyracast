@@ -235,7 +235,10 @@ function Result({
                         recordedOutages && copy.recordedOutages,
                     ]}
                 />
-                <Meaning term={copy.plan} sentences={[copy.planMeaning]} />
+                <Meaning
+                    term={copy.plan}
+                    sentences={[copy.planMeaning, copy.planUpdates]}
+                />
             </dl>
             <a className={styles.action} href={proofRequestPath(language)}>
                 {copy.action}

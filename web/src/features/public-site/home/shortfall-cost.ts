@@ -95,7 +95,7 @@ export function shortfallHeading(
         ] as const;
     }
     const at = ({ hour, cost }: typeof dearest) =>
-        `₺${money.format(cost)} at ${hour === 12 ? "noon" : clock(hour)}`;
+        `${money.format(cost)} TL at ${hour === 12 ? "noon" : clock(hour)}`;
     return [
         `On ${date},`,
         "1 MWh short.",

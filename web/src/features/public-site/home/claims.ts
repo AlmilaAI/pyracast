@@ -47,6 +47,7 @@ function coverage(
  */
 export function accuracyClaims(file: AccuracyFile, language: Language) {
     const accuracy = accuracyFrom(file);
+    const copy = kgupAccuracyCopy(language);
     const tr = language === "tr";
     const { plantsCompared: plants, modelCloser: closer } = accuracy;
     const groups = (["all", "yekdem", "other"] as const).map((group) =>
@@ -89,11 +90,18 @@ export function accuracyClaims(file: AccuracyFile, language: Language) {
                 ? tr
                     ? `İlk KGÜP’e göre ${avoided}\u00a0GWh daha az hata`
                     : `${avoided}\u00a0GWh less error than the first KGÜP`
-                : kgupAccuracyCopy(language).resultHeading,
+                : copy.resultHeading,
         days: tr ? `${days} günlük karşılaştırma` : `${days}-day comparison`,
-        method: tr
-            ? `Bugünkü modelimizi, bir gün önceki hava tahminleri ve önceki günlerin üretimiyle, ${plants} santralde ilk KGÜP’le saat saat karşılaştırdık.`
-            : `We compared our current model with the first KGÜP hour by hour at ${plants} plants, using the previous day’s weather forecasts and the output of earlier days.`,
+        audience: copy.audience,
+        method: [
+            tr
+                ? `Bugünkü modelimizi, bir gün önceki hava tahminleri ve önceki günlerin üretimiyle, ${plants} santralde ilk KGÜP’le saat saat karşılaştırdık.`
+                : `We compared our current model with the first KGÜP hour by hour at ${plants} plants, using the previous day’s weather forecasts and the output of earlier days.`,
+            copy.planUpdates,
+            accuracy.recordedOutages && copy.recordedOutages,
+        ]
+            .filter(Boolean)
+            .join(" "),
         everyMonth: months.every(
             ({ ofAcPower }) => ofAcPower.model < ofAcPower.plan,
         )

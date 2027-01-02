@@ -6,11 +6,11 @@ import {
 } from "@/lib/public-metadata";
 import { eu15Path } from "@/lib/eu15-metadata";
 import { routes } from "@/lib/routes";
-import { signUpPath } from "@/lib/sign-up-path";
 import { Brand } from "@/ui/brand";
 import { homeCopy } from "../home-copy";
 import { LanguageLink } from "../language-link";
 import { MobileMenu } from "../site-frame";
+import { SignUpLink } from "./chosen-plant";
 import styles from "./home.module.css";
 
 /** Sections that are on the page only with their figures or rules. */
@@ -91,7 +91,9 @@ export function HomeHeader({
                         ) : (
                             <a href={eu15Path}>EU 15-min</a>
                         )}
-                        <a href={signUpPath(language)}>{copy.trial}</a>
+                        <SignUpLink language={language}>
+                            {copy.trial}
+                        </SignUpLink>
                     </MobileMenu>
                 </div>
             </div>

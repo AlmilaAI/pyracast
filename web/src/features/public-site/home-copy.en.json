@@ -30,6 +30,7 @@
             "start": "Start free trial",
             "next": "Continue",
             "none": "No match. You can add your plant when you sign up.",
+            "one": "plant",
             "count": "plants",
             "code": "EIC code"
         },
@@ -46,7 +47,7 @@
         "comparison": {
             "model": "Our current model",
             "plan": "First KGÜP",
-            "plants": "Licensed sites",
+            "plants": "Licensed plants",
             "ofAcPower": "Error / AC capacity",
             "ofOutput": "Error / output",
             "groups": {
@@ -121,7 +122,7 @@
             "link": "Calculate your cost",
             "dayAhead": "Day-ahead price (MCP)",
             "balancing": "Balancing price (SMP)",
-            "unit": "TRY/MWh",
+            "unit": "TL/MWh",
             "direction": "System direction",
             "directions": {
                 "deficit": "Short",
@@ -131,7 +132,7 @@
             "imbalance": "Imbalance",
             "table": "Net imbalance cost",
             "hour": "Hour",
-            "column": "Net cost of a 1 MWh shortfall (TRY)"
+            "column": "Net cost of a 1 MWh shortfall (TL)"
         },
         "plants": {
             "title": "Start with your plant",
@@ -155,7 +156,7 @@
                     "name": "Unlicensed",
                     "action": "signUp",
                     "need": "Plant details and hourly output (Excel or CSV). At least the last 7 days for a first forecast (ideally 3 weeks), 3 months to compare past days.",
-                    "charge": "Distribution grid? The supplier or aggregator pools deviations. Transmission grid? You file the plan."
+                    "charge": "Distribution grid? The supplier or aggregator pools deviations. Transmission grid? You file the plan and may bear deviations beyond the tolerance."
                 },
                 {
                     "name": "Portfolio",

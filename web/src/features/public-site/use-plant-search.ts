@@ -70,7 +70,7 @@ export function usePlantSearch(
         matches,
         visible,
         expanded,
-        active,
+        loading: directory.status === "loading",
         show,
         search,
         choose,

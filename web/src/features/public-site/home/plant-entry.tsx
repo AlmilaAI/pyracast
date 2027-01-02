@@ -1,14 +1,11 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
 import type { Language } from "@/i18n/language";
-import {
-    clearChosenPlant,
-    rememberChosenPlant,
-    signUpPath,
-} from "@/lib/sign-up-path";
+import { signUpPath } from "@/lib/sign-up-path";
 import type { Plant } from "../match-plant";
 import { usePlantSearch } from "../use-plant-search";
+import { carryPlant, useChosenPlant } from "./chosen-plant";
 import { Icon } from "./icon";
 import styles from "./home.module.css";
 
@@ -17,6 +14,7 @@ export type FinderCopy = {
     start: string;
     next: string;
     none: string;
+    one: string;
     count: string;
     code: string;
 };
@@ -32,15 +30,27 @@ export function PlantEntry({
     language: Language;
     copy: FinderCopy;
 }) {
-    const [chosen, setChosen] = useState<Plant | null>(null);
+    const [chosen, setChosen] = useChosenPlant();
+    const [held, setHeld] = useState(false);
     const field = useRef<HTMLInputElement>(null);
     const start = useRef<HTMLAnchorElement>(null);
     const finder = usePlantSearch("plant", false, (plant) => {
         setChosen(plant);
         start.current?.focus({ preventScroll: true });
     });
-    const { matches, query } = finder;
+    const { matches, query, loading } = finder;
     const listed = finder.visible && query.trim() !== "";
+    const takeTyped = useEffectEvent(() => {
+        const input = field.current!;
+        if (!input.value) return;
+        finder.search(input.value);
+        if (document.activeElement !== input) finder.close();
+    });
+    // A slow connection lets the visitor write before the script is there.
+    useEffect(() => takeTyped(), []);
+    useEffect(() => {
+        if (held && !loading) start.current!.click();
+    }, [held, loading]);
     return (
         <>
             <div className={`${styles.find} ${styles.scripted}`}>
@@ -60,6 +70,7 @@ export function PlantEntry({
                         onBlur={finder.close}
                         onChange={(event) => {
                             setChosen(null);
+                            setHeld(false);
                             finder.search(event.target.value);
                         }}
                     />
@@ -68,24 +79,26 @@ export function PlantEntry({
                     ref={start}
                     className={styles.button}
                     href={signUpPath(language, chosen?.eic)}
+                    aria-busy={held}
                     onClick={(event) => {
-                        if (chosen)
-                            return rememberChosenPlant(chosen.eic, chosen.name);
                         // A typed name needs a choice first, unless the list has nothing for it.
-                        if (query.trim() && matches.length > 0) {
+                        const open = !chosen && query.trim() !== "";
+                        setHeld(open && loading);
+                        if (open && (loading || matches.length > 0)) {
                             event.preventDefault();
                             if (matches.length === 1)
-                                return finder.choose(matches[0]!);
-                            field.current?.focus();
+                                finder.choose(matches[0]!);
+                            else if (!loading) field.current?.focus();
                             return;
                         }
-                        clearChosenPlant();
+                        carryPlant(chosen);
                     }}
                 >
                     {chosen ? copy.next : copy.start}
                 </a>
                 <p role="status" className={styles.sr}>
-                    {listed && `${matches.length} ${copy.count}`}
+                    {listed &&
+                        `${matches.length} ${matches.length === 1 ? copy.one : copy.count}`}
                 </p>
                 <div className={styles.matches} hidden={!listed}>
                     {listed && matches.length === 0 && <p>{copy.none}</p>}

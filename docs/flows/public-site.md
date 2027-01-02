@@ -5,12 +5,11 @@ the language link).
 
 ## Where
 
-- `web/src/features/public-site/site-frame.tsx` — skip link, motion and phone menu of every
-  page; `site-shell.tsx` — header and footer of all pages but the home page.
-- `web/src/features/public-site/home-page.tsx`, `home/` — home page with its own header and
-  footer; `home/field/solar-field.tsx` is the picture over the clock.
-- `web/src/features/public-site/use-plant-search.ts` — search of both plant finders
-  (`home/plant-entry.tsx`, `plant-finder.tsx` at the foot of guides and calculators).
+- `web/src/features/public-site/site-shell.tsx` — header and footer of all pages but the home
+  page.
+- `web/src/features/public-site/home-page.tsx` — home page, its parts in
+  `web/src/features/public-site/home/`.
+- `web/src/features/public-site/use-plant-search.ts` — search of both plant finders.
 - `web/src/proxy.ts` — canonical redirects, trailing slashes, language negotiation, CSP and
   withdrawn/missing content responses.
 - `web/src/lib/public-metadata.ts`, `web/src/app/sitemap.ts` — static public route metadata
@@ -33,17 +32,12 @@ the language link).
    `content/media/`, compiled by `npm --prefix web run content:build`) load `bundle.json`
    through the `current` symlink in `PYRACAST_CONTENT_DIR` and combine at runtime with
    [console rates](publishing.md#market-rates). Unknown paths send `X-Robots-Tag: noindex, nofollow`.
-3. Plant finders load `web/src/features/public-site/licensed-plants.json`
-   (public name, EIC, province) on focus. Sign-up passes EIC and name through
-   `web/src/lib/chosen-plant.ts` and `?plant=<eic>` to `web/src/features/auth/auth.tsx`; without
-   a script the home page sends a typed EIC in a form.
-4. On the home page `home/claims.ts` writes the sentences that hold figures from
-   `kgup-accuracy.json` and leaves out any the file no longer supports; without the file the
-   page has no comparison. `home/shortfall-cost.ts` settles the dearest sampled day by that
-   day's [settlement rules](../MARKET.md#what-an-error-costs); without them the section is absent.
-   `home/example-day.ts` holds tomorrow's example (sun, tracker, MWh) for clock, field, table,
-   copied hours and Excel; `home/example.tsx` renders the server's hour first and moves on at
-   midnight in Türkiye.
+3. Plant finders load `web/src/features/public-site/licensed-plants.json` on focus. Sign-up
+   passes EIC and name through `web/src/lib/chosen-plant.ts` and `?plant=<eic>` to
+   `web/src/features/auth/auth.tsx`; home page links carry the plant found there and forget an older one.
+4. `web/src/features/public-site/home/claims.ts` omits sentences `kgup-accuracy.json` no longer
+   supports. Without that file the home page has no comparison, without the sampled day's
+   [settlement rules](../MARKET.md#what-an-error-costs) no cost section.
 5. `.github/workflows/market-rules-watch.yml` runs `scripts/watch_market_rules.py`, the rule
    watcher, twice daily to scan Resmî Gazete indexes and Mükerrer editions, opening `market-rules` issues for
    matches and warning ahead of expiring `validUntil` rows or `balancing.quarterHour`.
@@ -51,16 +45,14 @@ the language link).
 ## Must hold
 
 - **NotFound preload hazard:** `web/src/app/not-found.tsx` MUST pass `includeMotion={false}` to
-  `SiteShell`: Next.js serializes `NotFound`
-  into every route's RSC payload and would otherwise emit an unused `/solar/motion.css` preload
-  on `/app/`.
+  `SiteShell`: Next.js serializes `NotFound` into every route and would preload an unused
+  `/solar/motion.css` on `/app/`.
 - **Language:** path decides page language; `web/src/proxy.ts` overwrites
   any client language header and redirects `/` to `/tr/` only on cookie or `Accept-Language`
   (never by country or IP location).
-- **Accuracy figures stay on the server:** browser parts of the home page get finished texts;
-  none imports `home-copy.ts` or `kgup-accuracy.json`.
-- **One seam for the field:** clock, hours, table, copy and Excel work without `home/field/`;
-  it gets plant counts and a minute and reports drags and its sky.
+- **Accuracy figures stay on the server:** browser parts of the home page import neither
+  `home-copy.ts` nor `kgup-accuracy.json`.
+- **One seam for the field:** the page works without `web/src/features/public-site/home/field/`.
 - **Source credits:** `web/src/features/public-site/data-sources.json` holds supplier texts
   verbatim; mails, files and app screens carry none.
 - **Origin parity:** update the site origin in `web/src/lib/public-metadata.ts` and

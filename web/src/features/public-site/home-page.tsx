@@ -8,6 +8,7 @@ import {
     turkishMethodologyPath,
 } from "@/lib/methodology-metadata";
 import { homeCopy, type PublicLanguage } from "./home-copy";
+import { ChosenPlantProvider } from "./home/chosen-plant";
 import { accuracyClaims } from "./home/claims";
 import { AccuracyProof, AccuracyScore, Comparison } from "./home/comparison";
 import { Cost } from "./home/cost";
@@ -42,92 +43,94 @@ export async function HomePage({ language }: { language: PublicLanguage }) {
               ? turkishMethodologyPath
               : null;
     return (
-        <SiteFrame
-            language={language}
-            page="home"
-            className={styles.page}
-            skipClassName={styles.skip}
-            header={
-                <HomeHeader
-                    language={language}
-                    sections={sections}
-                    methodPath={methodPath}
-                    nonce={nonce}
-                />
-            }
-            footer={
-                <HomeFooter
-                    language={language}
-                    sections={sections}
-                    methodPath={methodPath}
-                    kupstGuide={Boolean(
-                        bundle?.articles.some(
-                            ({ meta }) => meta.path === kupstPath,
-                        ),
-                    )}
-                />
-            }
-        >
-            <main id="main-content" tabIndex={-1}>
-                <ExampleProvider initial={momentAt(new Date())}>
-                    <Opening
+        <ChosenPlantProvider>
+            <SiteFrame
+                language={language}
+                page="home"
+                className={styles.page}
+                skipClassName={styles.skip}
+                header={
+                    <HomeHeader
                         language={language}
-                        copy={{ ...clock, outage: table.outage }}
-                        field={
-                            claims
-                                ? {
-                                      plants: claims.plants,
-                                      closer: claims.closer,
-                                      ...claims.field,
-                                  }
-                                : unnamedPlants
-                        }
-                        intro={
-                            <div className={styles.intro}>
-                                <h1>
-                                    {opening.title.map((line) => (
-                                        <span key={line}>{line} </span>
-                                    ))}
-                                </h1>
-                                <p>{opening.intro}</p>
-                                <div className={styles.finder}>
-                                    <PlantEntry
-                                        language={language}
-                                        copy={finder}
-                                    />
-                                    <a
-                                        className={styles.quiet}
-                                        href="#plants-info"
-                                    >
-                                        {opening.elsewhere}
-                                        <Icon name="arrow" />
-                                    </a>
-                                </div>
-                            </div>
-                        }
-                    >
-                        {claims && (
-                            <>
-                                <AccuracyScore claims={claims} />
-                                <AccuracyProof
-                                    language={language}
-                                    claims={claims}
-                                />
-                            </>
+                        sections={sections}
+                        methodPath={methodPath}
+                        nonce={nonce}
+                    />
+                }
+                footer={
+                    <HomeFooter
+                        language={language}
+                        sections={sections}
+                        methodPath={methodPath}
+                        kupstGuide={Boolean(
+                            bundle?.articles.some(
+                                ({ meta }) => meta.path === kupstPath,
+                            ),
                         )}
-                    </Opening>
-                    {claims && (
-                        <Comparison
+                    />
+                }
+            >
+                <main id="main-content" tabIndex={-1}>
+                    <ExampleProvider initial={momentAt(new Date())}>
+                        <Opening
                             language={language}
-                            claims={claims}
-                            methodPath={methodPath}
-                        />
-                    )}
-                    <Forecast language={language} />
-                </ExampleProvider>
-                {cost && <Cost language={language} example={cost} />}
-                <Plants language={language} />
-            </main>
-        </SiteFrame>
+                            copy={{ ...clock, outage: table.outage }}
+                            field={
+                                claims
+                                    ? {
+                                          plants: claims.plants,
+                                          closer: claims.closer,
+                                          ...claims.field,
+                                      }
+                                    : unnamedPlants
+                            }
+                            intro={
+                                <div className={styles.intro}>
+                                    <h1>
+                                        {opening.title.map((line) => (
+                                            <span key={line}>{line} </span>
+                                        ))}
+                                    </h1>
+                                    <p>{opening.intro}</p>
+                                    <div className={styles.finder}>
+                                        <PlantEntry
+                                            language={language}
+                                            copy={finder}
+                                        />
+                                        <a
+                                            className={styles.quiet}
+                                            href="#plants-info"
+                                        >
+                                            {opening.elsewhere}
+                                            <Icon name="arrow" />
+                                        </a>
+                                    </div>
+                                </div>
+                            }
+                        >
+                            {claims && (
+                                <>
+                                    <AccuracyScore claims={claims} />
+                                    <AccuracyProof
+                                        language={language}
+                                        claims={claims}
+                                    />
+                                </>
+                            )}
+                        </Opening>
+                        {claims && (
+                            <Comparison
+                                language={language}
+                                claims={claims}
+                                methodPath={methodPath}
+                            />
+                        )}
+                        <Forecast language={language} />
+                    </ExampleProvider>
+                    {cost && <Cost language={language} example={cost} />}
+                    <Plants language={language} />
+                </main>
+            </SiteFrame>
+        </ChosenPlantProvider>
     );
 }

@@ -30,6 +30,7 @@
             "start": "Ücretsiz deneyin",
             "next": "Devam edin",
             "none": "Eşleşme yok. Santralinizi kayıt sırasında ekleyebilirsiniz.",
+            "one": "santral",
             "count": "santral",
             "code": "EIC kodu"
         },
@@ -155,7 +156,7 @@
                     "name": "Lisanssız",
                     "action": "signUp",
                     "need": "Santral bilgileri ve saatlik üretim (Excel veya CSV). İlk tahmin için en az son 7 gün (önerimiz 3 hafta), geçmişi karşılaştırmak için en az 3 ay.",
-                    "charge": "Dağıtımda sapma, görevli tedarik şirketi veya toplayıcının portföyünde hesaplanır. İletimde planı siz bildirirsiniz."
+                    "charge": "Dağıtımda sapma, görevli tedarik şirketi veya toplayıcının portföyünde hesaplanır. İletimde planı siz bildirirsiniz, toleransı aşan sapma size yansıyabilir."
                 },
                 {
                     "name": "Portföy",

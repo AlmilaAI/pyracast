@@ -191,6 +191,25 @@
 .link {
     color: var(--accent);
 }
+/* A line of text keeps its place in the drawing and takes a finger on 44px. */
+.link,
+.quiet,
+.types th a,
+.start > a:last-child {
+    position: relative;
+}
+.link::after,
+.quiet::after,
+.types th a::after,
+.start > a:last-child::after {
+    content: "";
+    position: absolute;
+    inset: calc(-1 * var(--space-2-75)) 0;
+}
+/* The button above it stands closer than that. */
+.quiet::after {
+    inset-block: calc(-1 * var(--space-1)) calc(-1 * var(--space-4));
+}
 .button {
     display: flex;
     align-items: center;
@@ -204,6 +223,10 @@
     font-size: 1rem;
     text-decoration: none;
     white-space: nowrap;
+}
+.button[aria-busy="true"] {
+    opacity: 0.7;
+    cursor: progress;
 }
 .button:hover {
     background: var(--blue-586);
@@ -233,6 +256,8 @@
     z-index: 20;
 }
 .bar {
+    /* Enlarged text moves to a second line instead of off the screen. */
+    flex-wrap: wrap;
     min-height: 4.875rem;
     border-bottom: 1px solid var(--rule);
 }
@@ -276,7 +301,7 @@
 .header .login::after {
     content: "";
     position: absolute;
-    inset: calc(-1 * var(--space-1)) 0;
+    inset: calc(-1 * var(--space-1-25)) 0;
 }
 .page .menu {
     display: none;
@@ -324,7 +349,7 @@
 }
 .finder {
     position: relative;
-    z-index: 1;
+    z-index: 2;
 }
 .find {
     display: flex;
@@ -373,6 +398,7 @@
 .matches {
     position: absolute;
     top: 3.4375rem;
+    z-index: 1;
     left: 0;
     width: 100%;
     max-height: min(16rem, 45vh);
@@ -495,6 +521,8 @@
 }
 /* A tall target in a low row: its margins take back what the height adds. */
 .now {
+    position: relative;
+    z-index: 1;
     min-height: 2.75rem;
     margin-block: calc(-1 * var(--space-2));
     text-decoration: underline;
@@ -585,6 +613,14 @@
 }
 
 /* Comparison */
+.audience {
+    margin-bottom: var(--space-2-5);
+    color: var(--muted);
+    font-size: 0.9375rem;
+}
+.wide {
+    overflow-x: auto;
+}
 .section > .summary {
     max-width: 50em;
 }
@@ -670,7 +706,6 @@
 .sources span {
     display: inline-block;
     margin-right: var(--space-3);
-    white-space: nowrap;
 }
 .sources span:last-child {
     margin-right: 0;
@@ -715,7 +750,7 @@
     font-weight: 550;
 }
 .weather span {
-    white-space: nowrap;
+    display: inline-block;
 }
 .work h3 span,
 .prices h3 span {
@@ -965,6 +1000,7 @@
     line-height: 1.25;
     letter-spacing: -0.036em;
     text-decoration: none;
+    overflow-wrap: anywhere;
 }
 .resources {
     display: flex;
@@ -1105,10 +1141,6 @@
     }
 }
 @media (max-width: 980px) {
-    /* Enlarged text moves the menu to a second line instead of off the screen. */
-    .bar {
-        flex-wrap: wrap;
-    }
     .bar > nav {
         display: none;
     }
@@ -1124,8 +1156,9 @@
     .page .menu summary {
         display: grid;
         place-items: center;
-        width: 2.75rem;
-        min-height: 2.75rem;
+        width: 44px;
+        max-width: none;
+        min-height: 44px;
         margin: 0 calc(-1 * var(--space-2-5)) 0 0;
         padding: 0;
         color: inherit;
@@ -1272,7 +1305,8 @@
         flex-direction: column;
         align-items: flex-start;
     }
-    .foot nav {
+    .foot nav,
+    .foot > div {
         flex-wrap: wrap;
     }
     .types thead {
@@ -1345,13 +1379,17 @@
         width: 94%;
         margin: 0 auto var(--space-2);
     }
+    /* Rows that wrap, so that enlarged text stays on the screen. */
     .dial {
-        grid-template-columns: auto 1fr auto;
+        display: flex;
+        flex-wrap: wrap;
         gap: 0 var(--space-2-5);
         font-size: 0.875rem;
     }
     .track {
-        grid-area: 1/1 / auto/-1;
+        flex: none;
+        order: -1;
+        width: calc(100% - 2 * var(--space-1-5));
         height: 2.3125rem;
         margin-inline: var(--space-1-5);
     }
@@ -1360,10 +1398,11 @@
     }
     .reading {
         display: flex;
+        flex: 1;
         align-items: baseline;
         justify-content: center;
         gap: var(--space-1);
-        min-width: 0;
+        min-width: min-content;
         font-size: 0.875rem;
     }
     .reading b {
@@ -1375,7 +1414,13 @@
         margin: 0 0 0 var(--space-0-5);
         font-size: 0.75rem;
     }
+    /* Under the track the target grows downwards: above, a tap chooses an hour of the night. */
+    .now {
+        margin-block: 0 calc(-1 * var(--space-4));
+        padding-bottom: var(--space-4);
+    }
     .dialBasis {
+        width: 100%;
         margin-top: var(--space-0-25);
         font-size: 0.75rem;
         letter-spacing: -0.016em;
@@ -1389,11 +1434,13 @@
     }
     .caption {
         display: flex;
+        flex-wrap: wrap;
         gap: var(--space-3);
         padding: 0;
         border: 0;
     }
     .caption p {
+        flex: 1 1 9em;
         font-size: 0.875rem;
         line-height: 1.31;
     }
@@ -1417,7 +1464,7 @@
         font-size: 0.875rem;
     }
     .metric {
-        grid-template-columns: 9.45em 1fr 4.3em;
+        grid-template-columns: minmax(min-content, 9.45em) minmax(0, 1fr) 4.3em;
         gap: var(--space-2);
         margin-top: var(--space-0-75);
     }
@@ -1709,5 +1756,17 @@
     }
     .legend b::before {
         forced-color-adjust: none;
+    }
+    .track input {
+        background: linear-gradient(CanvasText, CanvasText) center/100% 1px
+            no-repeat;
+        forced-color-adjust: none;
+    }
+    .track input::-webkit-slider-thumb {
+        background: Highlight;
+        box-shadow: none;
+    }
+    .track input::-moz-range-thumb {
+        background: Highlight;
     }
 }
