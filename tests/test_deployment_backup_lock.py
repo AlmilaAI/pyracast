@@ -121,6 +121,8 @@ def test_hourly_backup_holds_the_release_lock_until_the_pointer_names_its_upload
     assert re.fullmatch(r"postgres/\d{4}/\d{2}/\d{2}/\d{8}T\d{6}Z-hourly-[0-9a-f]{32}\.dump", name)
     marker = json.loads(backup_host.last_backup.read_text())
     assert marker["object"] == name
+    assert "largest_tables" not in marker
+    assert isinstance(marker["dump_seconds"], float)
     ((event, severity, details),) = backup_host.events
     assert (event, severity) == ("pyracast_backup_succeeded", "INFO")
     assert details["object"] == name
@@ -192,7 +194,14 @@ def test_prerelease_backup_after_an_hourly_one_leaves_the_pointer_on_the_prerele
     assert hourly is not None
     assert prerelease is not None
     pointer = json.loads(backup_host.last_backup.read_text())
-    assert pointer.keys() == {"object", "kind", "size", "counts", "mark"}
+    assert pointer.keys() == {
+        "object",
+        "kind",
+        "size",
+        "dump_seconds",
+        "counts",
+        "mark",
+    }
     assert pointer["object"] == prerelease
     assert pointer["kind"] == "prerelease"
 
@@ -205,7 +214,10 @@ def test_the_pointer_names_the_dump_its_counts_and_an_uptime_mark_but_no_wall_cl
         backup_host.release, "private-backups", kind, backup_host.directory, 9
     )
 
-    assert json.loads(backup_host.last_backup.read_text()) == {
+    pointer = json.loads(backup_host.last_backup.read_text())
+    dump_seconds = pointer.pop("dump_seconds")
+    assert isinstance(dump_seconds, float)
+    assert pointer == {
         "object": name,
         "kind": kind,
         "size": 5,

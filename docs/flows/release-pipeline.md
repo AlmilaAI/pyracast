@@ -51,7 +51,7 @@ recovery lives in [DEPLOYMENT.md](../DEPLOYMENT.md#operations-and-recovery).
   bounds lock waits, rejects unknown ledger migrations even in `--plan`, and forbids
   `COMMIT`/`ROLLBACK` in atomic `RunSQL`. Non-atomic migrations must be idempotent (pinned by
   test). Extensions live in idempotent `deploy/bootstrap.sql`; model regeneration rules live
-  in [ARCHITECTURE.md](../ARCHITECTURE.md#database).
+  in [DATABASE.md](../DATABASE.md).
 - **Public probe & recovery:** with `PYRACAST_PUBLIC_ORIGIN` set, a failed probe fails
   `deploy` without a marker. The recovery timer restarts `current` only when no DB change or
   broker-image switch occurred.

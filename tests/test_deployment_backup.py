@@ -725,9 +725,9 @@ def test_a_pre_release_dump_whose_records_cannot_be_written_is_not_kept(
 ) -> None:
     write = backup.write_atomically
 
-    def dump(_release: Path, archive: Path) -> dict[str, int]:
+    def dump(_release: Path, archive: Path) -> tuple[dict[str, int], dict[str, int]]:
         archive.write_bytes(b"PGDMP")
-        return {"django_migrations": 40}
+        return {"django_migrations": 40}, {"django_migrations": 16384}
 
     def written(path: Path, content: str) -> None:
         if path.name == unwritable:
@@ -798,6 +798,8 @@ def test_the_dump_counts_every_table_in_the_snapshot_it_exports_to_pg_dump(
     lines = script.decode().splitlines()
     assert lines[0] == "BEGIN ISOLATION LEVEL REPEATABLE READ, READ ONLY;"
     assert lines[1] == "SELECT pg_export_snapshot() AS snapshot \\gset"
+    assert "pg_total_relation_size" not in script.decode()
+    assert "pyracast-sizes" not in script.decode()
     assert lines.index("\\setenv PYRACAST_SNAPSHOT :snapshot") < next(
         index for index, line in enumerate(lines) if line.startswith("\\! pg_dump ")
     )

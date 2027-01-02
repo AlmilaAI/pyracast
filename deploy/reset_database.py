@@ -98,6 +98,9 @@ BEGIN
                              'INSERT, UPDATE, DELETE, TRUNCATE') THEN
     RAISE EXCEPTION 'pyracast_app can write the migration ledger';
   END IF;
+  IF current_setting('track_io_timing') <> 'on' THEN
+    RAISE EXCEPTION 'track_io_timing is not on';
+  END IF;
 END $$;
 BEGIN;
 SET ROLE pyracast_owner;

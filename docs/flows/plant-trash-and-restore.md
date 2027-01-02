@@ -45,7 +45,7 @@ Workspaces, final deletions and their record: [console-deletion.md](console-dele
   within a week, a workspace's with its plants', and resends the purge warning
   ([backups](host-supervision-and-alerting.md#backups)).
 - **Purge atomicity and privacy:** a forgotten child table fails at commit on a deferred
-  foreign key ([ARCHITECTURE.md](../ARCHITECTURE.md#database)). Purge scrubs addresses and
+  foreign key ([DATABASE.md](../DATABASE.md)). Purge scrubs addresses and
   links from notices while preserving transmission outcomes; a live forecast sender defers
   deletion of its plant until it finishes or disconnects. Purge never waits on
   `purge_warning.py`, and mail already in flight keeps its lease for the original sender.

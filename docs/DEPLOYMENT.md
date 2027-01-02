@@ -110,7 +110,7 @@ Test alert: `sudo python3 /opt/pyracast/current/deploy/operations_events.py --te
 | `pyracast_backup_daily_copied` | First daily dump copied to `daily/` | None | None |
 | `pyracast_backup_daily_copy_failed` | Hourly dump succeeded, `daily/` copy failed | Bucket and IAM | Next hourly run retries same UTC day |
 | `pyracast_content_sync_unhealthy` | Content timer inactive or no guide check in 10 min (`reason`) | `journalctl -u pyracast-content.service` | `systemctl enable --now pyracast-content.timer` |
-| `pyracast_rehearsal_passed` | Restore rehearsal passed | None | None |
+| `pyracast_rehearsal_passed` | Restore rehearsal passed, with dump size, dump seconds, and live and restored top-ten table sizes | None | None |
 | `pyracast_rehearsal_failed` | Rehearsal failed in `step`; `pyracast_rehearsal_unhealthy` follows | `journalctl -u pyracast-rehearsal.service` | Fix step; `systemctl start pyracast-rehearsal.service` |
 | `pyracast_rehearsal_unhealthy` | Last rehearsal failed or stale | `/var/lib/pyracast/last-rehearsal.json` | Same as `pyracast_rehearsal_failed` |
 | `pyracast_secrets_failed` | Env-file staging failed (`category`, `secret`) | Release log, `journalctl -u pyracast.service`, reset log | Fix named secret; rerun |

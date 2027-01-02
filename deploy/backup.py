@@ -310,7 +310,9 @@ def store_backup(release: Path, bucket: str, kind: str, directory: Path) -> tupl
     archive = directory / name.rsplit("/", 1)[-1]
     partial = archive.with_suffix(".partial")
     try:
+        dump_started = time.monotonic()
         counts = dump_database(release, partial)
+        dump_seconds = round(time.monotonic() - dump_started, 1)
         partial.replace(archive)
         upload_backup(bucket, name, archive)
         if kind == "prerelease":
@@ -320,6 +322,7 @@ def store_backup(release: Path, bucket: str, kind: str, directory: Path) -> tupl
             "object": name,
             "kind": kind,
             "size": archive.stat().st_size,
+            "dump_seconds": dump_seconds,
             "counts": counts,
             "mark": host.clock_mark(),
         }

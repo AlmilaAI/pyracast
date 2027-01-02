@@ -4,7 +4,8 @@ Read the guide your change touches; each answers one question.
 
 | Need | Page |
 | --- | --- |
-| System-wide rules: tenancy, sessions, jobs, providers, database, API | [ARCHITECTURE.md](ARCHITECTURE.md) |
+| System-wide rules: tenancy, sessions, jobs, providers, API | [ARCHITECTURE.md](ARCHITECTURE.md) |
+| Database rules: schema, indexes, migrations, roles, retention, recovery | [DATABASE.md](DATABASE.md) |
 | Rules of one product or operations area | [flows/README.md](flows/README.md) |
 | Customer forecast method, weather to power | [FORECAST_METHOD.md](FORECAST_METHOD.md) |
 | Provider irradiance, meter units and limits | [IRRADIANCE.md](IRRADIANCE.md) |
