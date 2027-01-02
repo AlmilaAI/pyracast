@@ -352,7 +352,7 @@ def no_production(remedy: ProductionDataRemedy) -> ForecastReason:
             (no_production(ProductionDataRemedy.PRODUCTION_FILE),),
             "tr",
             "Geçmiş üretim dosyan\u0131z\u0131 yükleyin. "
-            "İlk tahmin için dosyada en az son 7 günün saatlik üretimi olsun (önerimiz 3 hafta). "
+            "Dosyada en az son 14 günün saatlik üretimi olsun (önerimiz 3 hafta). "
             "Üç ay ve daha uzun bir dosya geçmiş "
             "günlerinizi Karş\u0131laşt\u0131rma'da da gösterir.",
             "Üretim dosyas\u0131 yükle",
@@ -361,8 +361,8 @@ def no_production(remedy: ProductionDataRemedy) -> ForecastReason:
         (
             (no_production(ProductionDataRemedy.PRODUCTION_FILE),),
             "en",
-            "Upload your past production file. For a first forecast, include at least the last "
-            "7 days of hourly production (ideally 3 weeks). A file of three months or longer "
+            "Upload your past production file. Include at least the last "
+            "14 days of hourly production (ideally 3 weeks). A file of three months or longer "
             "also shows your past days in Comparison.",
             "Upload production file",
             "production/",
@@ -412,8 +412,8 @@ def no_production(remedy: ProductionDataRemedy) -> ForecastReason:
                 ),
             ),
             "en",
-            "Upload your past production file. For a first forecast, include at least the last "
-            "7 days of hourly production (ideally 3 weeks). A file of three months or longer "
+            "Upload your past production file. Include at least the last "
+            "14 days of hourly production (ideally 3 weeks). A file of three months or longer "
             "also shows your past days in Comparison.",
             "Upload production file",
             "production/",
@@ -467,6 +467,7 @@ def test_the_approval_mail_says_the_one_next_step(
         if language == "tr"
         else "The forecast email is switched on."
     )
+    assert text in unescape(str(message.alternatives[0][0]))
     assert message.body.endswith(f"\n\n{text}\n\n{label}: {link}")
     assert message.body.count("https://") == 1
     assert switched_on in message.body

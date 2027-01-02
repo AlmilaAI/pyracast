@@ -446,6 +446,23 @@ for (const name of [fixture, published].filter((name) => existsSync(name)))
                             ? `Modelimiz ${compared} santralin ${inPartOf(closer)} üretime ilk KGÜP'ten daha yakın.`
                             : `At ${closer} of ${compared} plants, our model is closer to output than the first KGÜP.`,
                     );
+                    if (file.days) {
+                        await page.setViewportSize({ width: 390, height: 844 });
+                        const list = page.locator(
+                            '[aria-labelledby="accuracy-daily"] details',
+                        );
+                        await list.locator("summary").click();
+                        await expect(
+                            list.locator("tbody td:first-of-type"),
+                        ).toHaveText(
+                            file.days.map((day) => String(day.plants)),
+                        );
+                        expect(
+                            await list.evaluate(
+                                (el) => el.scrollWidth - el.clientWidth,
+                            ),
+                        ).toBe(0);
+                    }
                     await page.setViewportSize({ width: 320, height: 640 });
                     expect(await wideTo(page), language).toBeLessThanOrEqual(0);
                     await page.setViewportSize({ width: 1280, height: 720 });
@@ -769,7 +786,7 @@ test("daily rows are optional, ordered, anonymous and reconcile with months and 
     expect(isAccuracyFile(file)).toBe(false);
 });
 
-test("the comparison works before a renewal supplies days", async ({
+test("the comparison still works with a file without days", async ({
     page,
 }) => {
     const file = readFile(fixture);
@@ -780,8 +797,10 @@ test("the comparison works before a renewal supplies days", async ({
             await expect(page.locator("#accuracy-daily")).toHaveText(
                 language === "tr" ? "59 GWh daha az hata" : "59 GWh less error",
             );
-            await expect(page.locator("#accuracy-daily + p")).toContainText(
-                language === "tr" ? "mutlak" : "absolute",
+            await expect(page.locator("#accuracy-daily + p")).toHaveText(
+                language === "tr"
+                    ? "Bugünkü modelimizin ve ilk KGÜP'ün gündüz saatlerindeki mutlak hatalarını her santral için saat saat topladık."
+                    : "We summed the absolute errors of our current model and the first KGÜP for each plant and daylight hour.",
             );
             await expect(page.locator("main input[type=range]")).toHaveCount(0);
             await expect(
@@ -923,7 +942,7 @@ test("without scripts all days remain in the plot and the table", async ({
                     table
                         .getByRole("row", { name: /^1 (Haz|Jun) 2099 / })
                         .locator("td"),
-                ).toHaveText(["68", "7", "5"]);
+                ).toHaveText(["10", "68", "7", "5"]);
                 expect(await wideTo(page)).toBeLessThanOrEqual(0);
                 expect(
                     await page

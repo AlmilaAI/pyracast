@@ -1,6 +1,6 @@
 "use client";
 
-import { memo, useState } from "react";
+import { memo, useMemo, useState } from "react";
 import type { Language } from "@/i18n/language";
 import { formatDay } from "@/lib/format/time";
 import type { AccuracyDay } from "@/lib/kgup-accuracy-file";
@@ -22,6 +22,7 @@ const labels = {
         more: "daha çok hata",
         days: "gün",
         plants: "santral",
+        plantCount: "Santral",
         choose: "Karşılaştırma günü",
         previous: "Önceki gün",
         next: "Sonraki gün",
@@ -40,6 +41,7 @@ const labels = {
         more: "more error",
         days: "days",
         plants: "plants",
+        plantCount: "Plants",
         choose: "Comparison day",
         previous: "Previous day",
         next: "Next day",
@@ -67,9 +69,20 @@ function errorGap(day: AccuracyDay, language: Language) {
 
 type ChartProps = Props & { label: string };
 
-const DayPlot = memo(function DayPlot({ days, language, label }: ChartProps) {
-    const copy = labels[language];
+function dayScale(days: AccuracyDay[]) {
     const leads = days.map((day) => avoidedWh(day) / 1e6);
+    const peakMwh = Math.max(1, ...leads.map(Math.abs));
+    const increment = 10 ** Math.floor(Math.log10(peakMwh));
+    return { leads, limit: Math.ceil(peakMwh / increment) * increment };
+}
+
+const DayPlot = memo(function DayPlot({
+    days,
+    language,
+    label,
+    scale: { leads, limit },
+}: ChartProps & { scale: ReturnType<typeof dayScale> }) {
+    const copy = labels[language];
     const above = leads.filter((value) => value > 0).length;
     const below = leads.filter((value) => value < 0).length;
     const ties = days.length - above - below;
@@ -80,9 +93,6 @@ const DayPlot = memo(function DayPlot({ days, language, label }: ChartProps) {
         timeZone: "UTC",
     });
     const months = Map.groupBy(days, (row) => row.day.slice(0, 7));
-    const peakMwh = Math.max(1, ...leads.map(Math.abs));
-    const increment = 10 ** Math.floor(Math.log10(peakMwh));
-    const limit = Math.ceil(peakMwh / increment) * increment;
     const bars = (side: number) =>
         leads
             .map((lead, index) => {
@@ -155,6 +165,7 @@ const DayTable = memo(function DayTable({ days, language }: Props) {
                 <thead>
                     <tr>
                         <th scope="col">{copy.date}</th>
+                        <th scope="col">{copy.plantCount}</th>
                         <th scope="col">{copy.output}</th>
                         <th scope="col">{copy.model}</th>
                         <th scope="col">{copy.plan}</th>
@@ -166,6 +177,7 @@ const DayTable = memo(function DayTable({ days, language }: Props) {
                             <th scope="row">
                                 {formatDay(language, row.day, "short")}
                             </th>
+                            <td>{row.plants}</td>
                             <td>{mwh(row.output_wh)}</td>
                             <td>{mwh(row.model_error_wh)}</td>
                             <td>{mwh(row.plan_error_wh)}</td>
@@ -190,6 +202,9 @@ export function AccuracyDays({ days, language, label }: ChartProps) {
     const selectAt = (share: number) =>
         select(Math.min(last, Math.max(0, Math.floor(share * days.length))));
     const scrub = useScrub(selectAt);
+    const scale = useMemo(() => dayScale(days), [days]);
+    const lead = scale.leads[index]!;
+    const barHeight = (50 * Math.abs(lead)) / scale.limit;
     const day = days[index]!;
     const date = formatDay(language, day.day, "long");
     const mwh = (wh: number) => wholeMwh(wh).toLocaleString(language);
@@ -200,7 +215,12 @@ export function AccuracyDays({ days, language, label }: ChartProps) {
     return (
         <div className={styles.days}>
             <div className={styles.field}>
-                <DayPlot days={days} language={language} label={label} />
+                <DayPlot
+                    days={days}
+                    language={language}
+                    label={label}
+                    scale={scale}
+                />
                 <div
                     className={styles.control}
                     {...scrub}
@@ -213,6 +233,8 @@ export function AccuracyDays({ days, language, label }: ChartProps) {
                     <span
                         className={styles.cursor}
                         style={{
+                            background: `linear-gradient(var(--ink) calc(50% - ${barHeight}% - 2px), transparent 0 50%, var(--ink) 0)`,
+                            scale: lead < 0 ? "1 -1" : undefined,
                             left: `${(100 * (index + 0.5)) / days.length}%`,
                         }}
                     />

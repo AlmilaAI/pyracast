@@ -9,6 +9,7 @@ from django.conf import settings
 from django.core.mail import EmailMultiAlternatives
 from django.template.loader import render_to_string
 from django.utils import timezone, translation
+from django.utils.text import format_lazy
 from django.utils.translation import gettext_lazy as _
 
 from pyracast.accounts.account_mail import mail_time
@@ -162,10 +163,13 @@ def _plant_subject(
 type StepText = tuple[StrPromise, StrPromise, Callable[[Region], str]]
 
 UPLOAD_PRODUCTION: StepText = (
-    _(
-        "Upload your past production file. For a first forecast, include at least the last 7 days "
-        "of hourly production (ideally 3 weeks). A file of three months or longer also shows "
-        "your past days in Comparison."
+    format_lazy(
+        _(
+            "Upload your past production file. Include at least the last {days} days of hourly "
+            "production (ideally 3 weeks). A file of three months or longer also shows your "
+            "past days in Comparison."
+        ),
+        days=SETTLED_RECORD_DAYS,
     ),
     _("Upload production file"),
     production_url,

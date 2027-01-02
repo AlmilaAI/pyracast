@@ -364,8 +364,8 @@ for (const language of ["en", "tr"] as const)
                 ? "Tahmin için 7 günlük üretim gerekiyor, şu an 3 gün var."
                 : "Production so far: 3 of the 7 days a forecast needs.";
             const longer = tr
-                ? "En az son 7 günün saatlik üretimini yükleyin (önerimiz 3 hafta)."
-                : "Upload hourly production for at least the last 7 days (ideally 3 weeks).";
+                ? "En az son 14 günün saatlik üretimini yükleyin (önerimiz 3 hafta)."
+                : "Upload hourly production for at least the last 14 days (ideally 3 weeks).";
             const short = {
                 code: "gathering_history",
                 actor: "workspace_admin",
@@ -398,8 +398,8 @@ for (const language of ["en", "tr"] as const)
                 [short],
                 `${counted} ${
                     tr
-                        ? "Çalışma alanı yöneticisinin en az son 7 günün saatlik üretimini yüklemesi gerekiyor (önerimiz 3 hafta)."
-                        : "The workspace administrator needs to upload hourly production for at least the last 7 days (ideally 3 weeks)."
+                        ? "Çalışma alanı yöneticisinin en az son 14 günün saatlik üretimini yüklemesi gerekiyor (önerimiz 3 hafta)."
+                        : "The workspace administrator needs to upload hourly production for at least the last 14 days (ideally 3 weeks)."
                 }`,
             );
             await expect(link).toHaveCount(0);

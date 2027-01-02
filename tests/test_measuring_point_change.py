@@ -181,7 +181,7 @@ def test_a_changed_meter_point_says_why_and_alarms_until_its_record_is_long_enou
     assert (delivery.status, delivery.forecast_kind) == ("sent", "unavailable")
     assert (
         "This email has no forecast for tomorrow. Upload your past production file. "
-        "For a first forecast, include at least the last 7 days of hourly production "
+        "Include at least the last 14 days of hourly production "
         "(ideally 3 weeks)."
     ) in body
     assert f"/plants/{served.plant.region_id}/production/" in body

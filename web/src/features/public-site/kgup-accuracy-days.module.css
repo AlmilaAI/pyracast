@@ -79,7 +79,7 @@
     position: absolute;
     top: 0;
     height: 100%;
-    border-left: 2px solid var(--ink);
+    width: 2px;
     transform: translateX(-50%);
 }
 .cursor::after {
@@ -87,8 +87,8 @@
     width: 12px;
     height: 12px;
     position: absolute;
-    top: 50%;
-    left: -1px;
+    top: calc(50% + 7px);
+    left: 50%;
     transform: translate(-50%, -50%);
     background: var(--orange-273);
     border: 2px solid var(--ink);
