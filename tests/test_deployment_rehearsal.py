@@ -22,6 +22,7 @@ POPEN = subprocess.Popen
 
 OBJECT = "postgres/2026/11/20/20261120T030000Z-hourly-0123456789abcdef.dump"
 COUNTS = {"django_migrations": 40, "plants_plant": 3}
+SIZES = {"plants_plant": 16384, "django_migrations": 8192}
 SECRETS = "mfa_authenticator: 1 primary, 1 fallback, 0 unreadable\n"
 BOOTSTRAP = "-- bootstrap fixture\nSELECT 1;\n"
 FLOOR = int(10**12 * backup.FREE_FLOOR_FRACTION)
@@ -76,6 +77,8 @@ class Docker:
             return self.leftovers["volume"]
         if reset_database.COUNT_SQL in command:
             return self.counts
+        if backup.LARGEST_TABLES_SQL in command:
+            return json.dumps(SIZES)
         if command[-1] == "check_secrets":
             return self.secrets
         return ""
@@ -150,10 +153,12 @@ class Rehearsed:
         self.now += seconds
 
     def point(self, **changes: object) -> None:
-        pointer = {
+        pointer: dict[str, object] = {
             "object": OBJECT,
             "kind": "hourly",
             "size": 1000,
+            "dump_seconds": 12.4,
+            "largest_tables": SIZES,
             "counts": COUNTS,
             "mark": {"boot_id": "boot-a", "uptime_seconds": 10.0},
         }
@@ -228,6 +233,9 @@ def test_the_rehearsal_restores_the_latest_backup_with_its_roles_and_records_the
     assert status == {
         "status": "passed",
         "object": OBJECT,
+        "dump_bytes": 1000,
+        "dump_seconds": 12.4,
+        "largest_tables": SIZES,
         "tables": 2,
         "rows": 43,
         "secrets": 2,
@@ -235,7 +243,16 @@ def test_the_rehearsal_restores_the_latest_backup_with_its_roles_and_records_the
     }
     ((event, severity, details),) = rehearsed.events
     assert (event, severity) == ("pyracast_rehearsal_passed", "INFO")
-    assert details.keys() == {"object", "recovery_seconds", "tables", "rows", "secrets"}
+    assert details.keys() == {
+        "object",
+        "recovery_seconds",
+        "dump_bytes",
+        "dump_seconds",
+        "largest_tables",
+        "tables",
+        "rows",
+        "secrets",
+    }
     ((name, state),) = docker.downloads
     assert name == OBJECT
     assert state != rehearsed.root / "reset"
@@ -454,6 +471,40 @@ def test_nothing_is_removed_when_no_rehearsal_left_anything(rehearsed: Rehearsed
     ]
 
 
+def test_a_pre_upgrade_backup_pointer_falls_back_to_restored_table_sizes(
+    rehearsed: Rehearsed,
+) -> None:
+    rehearsed.pointer.write_text(
+        json.dumps(
+            {
+                "object": OBJECT,
+                "kind": "hourly",
+                "size": 1000,
+                "counts": COUNTS,
+                "mark": {"boot_id": "boot-a", "uptime_seconds": 10.0},
+            }
+        )
+    )
+
+    assert rehearsed.run() == 0
+
+    ((event, severity, details),) = rehearsed.events
+    assert (event, severity) == ("pyracast_rehearsal_passed", "INFO")
+    assert details["dump_bytes"] == 1000
+    assert details["dump_seconds"] is None
+    assert details["largest_tables"] == SIZES
+    assert any(backup.LARGEST_TABLES_SQL in command for command in rehearsed.docker.commands)
+
+
+INVALID_TABLE_SIZES: tuple[object, ...] = (
+    [],
+    {"t": -1},
+    {"t": True},
+    {"t": "1"},
+    {f"t{i}": i for i in range(11)},
+)
+
+
 @pytest.mark.parametrize(
     "pointer",
     [
@@ -466,6 +517,30 @@ def test_nothing_is_removed_when_no_rehearsal_left_anything(rehearsed: Rehearsed
         *(
             json.dumps({"object": OBJECT, "kind": "hourly", "size": size, "counts": COUNTS})
             for size in (0, -(10**12), True, "1000", 1000.5, None)
+        ),
+        *(
+            json.dumps(
+                {
+                    "object": OBJECT,
+                    "kind": "hourly",
+                    "size": 1000,
+                    "dump_seconds": seconds,
+                    "counts": COUNTS,
+                }
+            )
+            for seconds in (-1, True, "1.0")
+        ),
+        *(
+            json.dumps(
+                {
+                    "object": OBJECT,
+                    "kind": "hourly",
+                    "size": 1000,
+                    "largest_tables": sizes,
+                    "counts": COUNTS,
+                }
+            )
+            for sizes in INVALID_TABLE_SIZES
         ),
     ],
 )

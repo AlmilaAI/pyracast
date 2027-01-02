@@ -9,6 +9,7 @@ Run `scripts/check.py` as `AGENTS.md` directs (`SKIPPED web` appears without `we
 
 - **Tenant access & approval**: authenticated calls as two tenants and an admin.
 - **Transactions, leases, quotas & idempotency**: real PostgreSQL with concurrent writers and restart/redelivery cases (mocks cannot prove DB guarantees).
+- **Database changes**: follow `docs/DATABASE.md` (migration class, plan evidence, locks, retention entry and independent review from another model family).
 - **Provider adapters**: captured/documented fixtures, timeouts and quota accounting; state separately whether authorized live requests ran.
 - **Customer responses**: `tests/test_customer_confidentiality.py`.
 - **Calculations**: check `docs/IRRADIANCE.md` and `docs/FORECAST_METHOD.md`; verify units, missingness, timezones and numerical invariants against independent references.
@@ -20,7 +21,7 @@ Search code, tests, docs, help text and templates for every touched name, and ru
 
 | Changed area | Contract test(s) |
 | --- | --- |
-| Migration / schema | `tests/test_migration_command.py`, `tests/test_schema_snapshot.py` |
+| Migration / schema / DB rules (`docs/DATABASE.md`) | `tests/test_migration_command.py`, `tests/test_ledgered_migrations.py`, `tests/test_schema_catalog.py`, `tests/test_schema_snapshot.py` |
 | New module / test file | `tests/test_import_contract.py`, `tests/test_suite_conventions.py` |
 | Account relation / text column | `tests/test_account_erasure.py`, `tests/test_vocabularies.py` |
 | Route / request field / API error | `tests/test_route_policy.py`, `tests/test_workspace_isolation.py`, `tests/test_error_raise_sites.py` |

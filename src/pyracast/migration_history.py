@@ -1,3 +1,15 @@
+import re
+from collections.abc import Iterable, Sequence
+from typing import Any, Literal
+
+from django.db import migrations, models
+from django.db.backends.base.base import BaseDatabaseWrapper
+from django.db.migrations.migration import Migration
+from django.db.migrations.operations.base import Operation
+from django.db.migrations.state import ProjectState
+
+type MigrationClass = Literal["additive", "closing"]
+
 HISTORY: tuple[tuple[str, str], ...] = (
     ("accounts", "0001_initial"),
     ("change_requests", "0001_initial"),
@@ -69,3 +81,134 @@ HISTORY: tuple[tuple[str, str], ...] = (
     ("links", "0001_initial"),
     ("accounts", "0006_user_activity"),
 )
+
+_QUOTED_LITERALS = re.compile(r"'(?:''|[^'])*'")
+_CREATE_TABLE = re.compile(r'^CREATE TABLE "([^"]+)" \(')
+_CREATE_INDEX = re.compile(r'^CREATE (?:UNIQUE )?INDEX "[^"]+" ON "([^"]+)" ')
+_ALTER_CREATED_TABLE = re.compile(
+    r'^ALTER TABLE "([^"]+)" (?:ADD CONSTRAINT |ADD COLUMN |ALTER COLUMN "[^"]+" DROP DEFAULT$)'
+)
+_ADD_NULLABLE_COLUMN = re.compile(
+    r'^ALTER TABLE "([^"]+)" ADD COLUMN "[^"]+" ([a-z][a-z0-9_ ,()\[\]]*) NULL$'
+)
+_DISALLOWED_COLUMN_TOKENS = re.compile(
+    r"\b(?:check|collate|constraint|default|generated|not|primary|references|unique)\b",
+    re.IGNORECASE,
+)
+
+
+def _new_tables(before: ProjectState, after: ProjectState) -> set[str]:
+    tables: set[str] = set()
+    for app, model_name in after.models.keys() - before.models.keys():
+        model = after.apps.get_model(app, model_name)
+        if model._meta.managed and not model._meta.proxy:
+            tables.add(model._meta.db_table)
+    return tables
+
+
+def _table_of(state: ProjectState, app_label: str, model_name: str) -> str:
+    return str(state.apps.get_model(app_label, model_name)._meta.db_table)
+
+
+def _additive_field(field: models.Field[Any, Any]) -> bool:
+    return (
+        field.null is True
+        and not isinstance(field, models.GeneratedField)
+        and field.default is models.NOT_PROVIDED
+        and field.db_default is models.NOT_PROVIDED
+        and not field.unique
+        and not field.primary_key
+        and not getattr(field, "db_index", False)
+        and not field.is_relation
+    )
+
+
+def _additive_operations(
+    operations: Iterable[Operation],
+    app_label: str,
+    before: ProjectState,
+    after: ProjectState,
+    created_tables: set[str],
+) -> bool:
+    for operation in operations:
+        if isinstance(operation, migrations.SeparateDatabaseAndState):
+            if not _additive_operations(
+                operation.database_operations, app_label, before, after, created_tables
+            ):
+                return False
+        elif isinstance(operation, migrations.CreateModel):
+            created_tables.update(_new_tables(before, after))
+        elif isinstance(operation, migrations.AddField):
+            if _table_of(before, app_label, operation.model_name) not in created_tables and (
+                not _additive_field(operation.field)
+            ):
+                return False
+        elif isinstance(operation, migrations.AddIndex | migrations.AddConstraint):
+            if _table_of(before, app_label, operation.model_name) not in created_tables:
+                return False
+        elif not isinstance(
+            operation, migrations.AlterModelOptions | migrations.AlterModelManagers
+        ):
+            return False
+    return True
+
+
+def _additive_statement(statement: str, created_tables: frozenset[str]) -> bool:
+    normalized = " ".join(statement.split()).removesuffix(";")
+    if ";" in _QUOTED_LITERALS.sub("''", normalized):
+        return False
+    for pattern in (_CREATE_TABLE, _CREATE_INDEX, _ALTER_CREATED_TABLE):
+        if match := pattern.match(normalized):
+            if match.group(1) in created_tables:
+                return True
+            break
+    if match := _ADD_NULLABLE_COLUMN.match(normalized):
+        return _DISALLOWED_COLUMN_TOKENS.search(match.group(2)) is None
+    return False
+
+
+def classify_migration(
+    migration: Migration,
+    before_state: ProjectState,
+    connection: BaseDatabaseWrapper,
+) -> MigrationClass:
+    """Sort a forward migration into `additive` (creates tables or adds plain nullable columns
+    without default rewriting) or `closing` (everything else), checking operations and SQL."""
+    if not migration.atomic:
+        return "closing"
+    created_tables: set[str] = set()
+    steps: list[tuple[Operation, ProjectState, ProjectState]] = []
+    state = before_state.clone()
+    for operation in migration.operations:
+        next_state = state.clone()
+        operation.state_forwards(migration.app_label, next_state)
+        if not _additive_operations(
+            (operation,), migration.app_label, state, next_state, created_tables
+        ):
+            return "closing"
+        steps.append((operation, state, next_state))
+        state = next_state
+    with connection.schema_editor(collect_sql=True, atomic=False) as editor:
+        for operation, step_before, step_after in steps:
+            operation.database_forwards(migration.app_label, editor, step_before, step_after)
+    created = frozenset(created_tables)
+    if all(_additive_statement(sql, created) for sql in editor.collected_sql):
+        return "additive"
+    return "closing"
+
+
+def classify_migrations(
+    plan: Sequence[tuple[Migration, bool]],
+    initial_state: ProjectState,
+    connection: BaseDatabaseWrapper,
+) -> dict[tuple[str, str], MigrationClass]:
+    """Classify each migration of a migration plan in execution order."""
+    if any(backwards for _, backwards in plan):
+        return {(migration.app_label, migration.name): "closing" for migration, _ in plan}
+    classes: dict[tuple[str, str], MigrationClass] = {}
+    state = initial_state.clone()
+    for migration, _ in plan:
+        key = (migration.app_label, migration.name)
+        classes[key] = classify_migration(migration, state, connection)
+        state = migration.mutate_state(state, preserve=True)
+    return classes

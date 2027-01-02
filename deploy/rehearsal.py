@@ -68,6 +68,36 @@ class Pointer:
     kind: str
     size: int
     counts: dict[str, int]
+    dump_seconds: float | None = None
+    largest_tables: dict[str, int] | None = None
+
+
+def optional_dump_seconds(data: dict[str, object]) -> float | None:
+    value = data.get("dump_seconds")
+    if value is None:
+        return None
+    if isinstance(value, bool) or not isinstance(value, int | float) or value < 0:
+        raise ValueError("The backup pointer names an invalid dump duration.")
+    return float(value)
+
+
+def optional_largest_tables(data: dict[str, object]) -> dict[str, int] | None:
+    value = data.get("largest_tables")
+    if value is None:
+        return None
+    if not isinstance(value, dict) or len(value) > 10:
+        raise ValueError("The backup pointer names invalid table sizes.")
+    sizes: dict[str, int] = {}
+    for table, size in value.items():
+        if (
+            not isinstance(table, str)
+            or isinstance(size, bool)
+            or not isinstance(size, int)
+            or size < 0
+        ):
+            raise ValueError("The backup pointer names an invalid table size.")
+        sizes[table] = size
+    return sizes
 
 
 def load_pointer() -> Pointer:
@@ -83,7 +113,14 @@ def load_pointer() -> Pointer:
     ):
         raise ValueError("The backup pointer names no archive to rehearse.")
     counts = {str(table): int(count) for table, count in data["counts"].items()}
-    return Pointer(object=name, kind=str(data["kind"]), size=size, counts=counts)
+    return Pointer(
+        object=name,
+        kind=str(data["kind"]),
+        size=size,
+        counts=counts,
+        dump_seconds=optional_dump_seconds(data),
+        largest_tables=optional_largest_tables(data),
+    )
 
 
 class Throwaway:
@@ -310,6 +347,14 @@ def rehearse(helper: reset_database.Host, directory: Path) -> dict[str, object]:
                 throwaway.psql("-At", "-c", reset_database.COUNT_SQL)
             )
             reset_database.require_equal_counts(pointer.counts, counts, "Dumped and restored")
+            largest_tables = pointer.largest_tables
+            if largest_tables is None:
+                largest_tables = {
+                    str(table): int(size)
+                    for table, size in json.loads(
+                        throwaway.psql("-At", "-c", backup.LARGEST_TABLES_SQL)
+                    ).items()
+                }
         recovery = round(time.monotonic() - started, 1)
         with stage("migrations"):
             check = "--check" if pointer.kind == "hourly" else "--plan"
@@ -321,6 +366,9 @@ def rehearse(helper: reset_database.Host, directory: Path) -> dict[str, object]:
     return {
         "object": pointer.object,
         "recovery_seconds": recovery,
+        "dump_bytes": pointer.size,
+        "dump_seconds": pointer.dump_seconds,
+        "largest_tables": largest_tables,
         "tables": len(counts),
         "rows": sum(counts.values()),
         "secrets": secrets,

@@ -75,13 +75,7 @@ Public periods share one feed identity without a workspace owner; checks, transm
 
 ## Database
 
-- Forward-only Django migrations own the schema (`0001_initial` per app); applied migrations never change. Migrations refusing existing rows open with `pyracast.db.Precondition` (`migrate --plan` limits: [release pipeline](flows/release-pipeline.md)).
-- Non-model constraints/triggers live in `src/pyracast/schema_objects.py` with full SQL in migrations. Direct SQL never creates business records.
-- Acquisitions are immutable snapshots; corrections append revisions; triggers freeze published forecast configuration and outage state.
-- UTC timestamps + location IANA zone; units in names; unknowns stay null. Read live rows via `active()` managers so trashed locations hide descendants.
-- Independent intervals: measurements (15/30/60 min), delivery (plant 15/60), forecast method (hourly), market periods (contract).
-- Model changes regenerate `src/pyracast/schema_catalog.json` (`scripts/write_schema_catalog.py`) and API types; new purged-row references need a step in `src/pyracast/trash.py`. Build concurrent indexes in separate non-atomic migrations (expand -> backfill -> switch -> contract; forward repair per [DEPLOYMENT.md](DEPLOYMENT.md#operations-and-recovery)).
-- Slowness diagnostics: `slow_statement` logs (>=1 s without values, `backend`, plan from 5 s), PostgreSQL `still waiting for` lock-wait logs and `pg_stat_statements`. Server error, lock-wait and temp-file logs omit SQL text (constraint/deadlock details can still name values).
+Schema rules, migration classes, locks, indexing, roles, retention and recovery targets live in [DATABASE.md](DATABASE.md).
 
 ## API contract
 

@@ -11,16 +11,24 @@ import django.core.management.commands.migrate as django_migrate
 import pytest
 from django.core.management import call_command
 from django.core.management.commands.migrate import Command as DjangoMigrateCommand
-from django.db import connection, models
+from django.db import connection, migrations, models
 from django.db.migrations import CreateModel, Migration
 from django.db.migrations.executor import MigrationExecutor
 from django.db.migrations.loader import MigrationLoader
 from django.db.migrations.operations.base import Operation
 from django.db.migrations.state import ProjectState
+from django.db.models.functions import Now
 
 from pyracast.accounts.management.commands import migrate as project_migrate
 from pyracast.accounts.models import Tenant
+from pyracast.db import Precondition
 from pyracast.hosted_weather.models import WeatherUsage
+from pyracast.migration_history import (
+    HISTORY,
+    _additive_statement,
+    classify_migration,
+    classify_migrations,
+)
 from pyracast.notifications.models import NotificationDelivery, ReminderSchedule
 from tests.support.delivery_health import NOW
 from tests.support.domain import make_system
@@ -263,3 +271,273 @@ def test_the_migrate_command_applies_with_the_ledgered_executor_only_while_it_ru
 
     assert executors == [project_migrate.LedgeredMigrationExecutor]
     assert vars(django_migrate)["MigrationExecutor"] is MigrationExecutor
+
+
+# Non-initial project migrations through accounts.0006_user_activity; new migrations are sorted
+# directly by classify_migrations without adding them here.
+BASELINE_CUTOFF = ("accounts", "0006_user_activity")
+BASELINE_ADDITIVE = frozenset(
+    {
+        ("accounts", "0002_terms_acceptance"),
+        ("accounts", "0003_workspace_trial_roles"),
+        ("accounts", "0004_portfolio_feed_token"),
+        ("incidents", "0002_partiallosscontradiction"),
+        ("market_rules", "0005_dollar_rates"),
+        ("metering", "0004_market_history_pause"),
+        ("metering", "0008_directory_conflict"),
+        ("method_forecasts", "0003_keptpast_finished_at"),
+        ("method_forecasts", "0005_settled_terms_month"),
+        ("orchestration", "0002_health_faults"),
+        ("outreach", "0003_workspace_call_record"),
+        ("outreach", "0004_proof_request"),
+        ("plants", "0003_plant_stop_judgement_dispatched_at"),
+        ("weather_centres", "0004_centrerunstate"),
+        ("weather_centres", "0008_countryrun"),
+    }
+)
+
+
+def _forward_plan(loader: MigrationLoader) -> list[tuple[Migration, bool]]:
+    seen: set[tuple[str, str]] = set()
+    ordered: list[tuple[Migration, bool]] = []
+    for leaf in sorted(loader.graph.leaf_nodes()):
+        for key in loader.graph.forwards_plan(leaf):
+            if key not in seen:
+                seen.add(key)
+                ordered.append((loader.disk_migrations[key], False))
+    return ordered
+
+
+def test_every_project_migration_is_sorted_into_additive_or_closing_without_manual_notes() -> None:
+    loader = MigrationLoader(None, ignore_no_migrations=True)
+    classes = classify_migrations(_forward_plan(loader), ProjectState(), connection)
+    non_initial = [key for key in HISTORY if not loader.disk_migrations[key].initial]
+    baseline = non_initial[: non_initial.index(BASELINE_CUTOFF) + 1]
+
+    assert {classes[key] for key in non_initial} <= {"additive", "closing"}
+    assert {key for key in baseline if classes[key] == "additive"} == BASELINE_ADDITIVE
+    assert classes[("accounts", "0006_user_activity")] == "closing"
+
+
+def _base_state() -> ProjectState:
+    state = ProjectState()
+    CreateModel(
+        "Parent",
+        [("id", models.BigAutoField(primary_key=True, serialize=False))],
+    ).state_forwards("probe", state)
+    return state
+
+
+def _migration(operations: list[Operation], *, atomic: bool = True) -> Migration:
+    class _ClassifiedMigration(Migration):
+        pass
+
+    _ClassifiedMigration.atomic = atomic
+    _ClassifiedMigration.operations = operations
+    return _ClassifiedMigration("0002_test", "probe")
+
+
+@pytest.mark.parametrize(
+    ("operations", "expected"),
+    [
+        pytest.param(
+            [
+                CreateModel(
+                    "Child",
+                    [
+                        ("id", models.BigAutoField(primary_key=True, serialize=False)),
+                        ("parent", models.ForeignKey("probe.Parent", on_delete=models.PROTECT)),
+                    ],
+                ),
+                migrations.AddField("Child", "label", models.CharField(max_length=20)),
+                migrations.AddIndex("Child", models.Index(fields=["label"], name="child_lbl_idx")),
+                migrations.AddConstraint(
+                    "Child",
+                    models.CheckConstraint(
+                        condition=~models.Q(label=""), name="child_lbl_nonempty_chk"
+                    ),
+                ),
+            ],
+            "additive",
+            id="create-table-with-fk-field-index-constraint",
+        ),
+        pytest.param(
+            [migrations.AddField("Parent", "note", models.DateTimeField(null=True))],
+            "additive",
+            id="nullable-column-no-default",
+        ),
+        pytest.param(
+            [
+                migrations.AlterModelOptions("Parent", {"ordering": ["id"]}),
+                migrations.AlterModelManagers("Parent", []),
+            ],
+            "additive",
+            id="metadata-only",
+        ),
+        pytest.param(
+            [
+                migrations.SeparateDatabaseAndState(
+                    database_operations=[
+                        migrations.AddField("Parent", "extra", models.TextField(null=True))
+                    ],
+                    state_operations=[
+                        migrations.AddField("Parent", "extra", models.TextField(null=True))
+                    ],
+                )
+            ],
+            "additive",
+            id="separate-db-and-state-additive",
+        ),
+        pytest.param(
+            [CreateModel("ParentProxy", [], options={"proxy": True}, bases=("probe.Parent",))],
+            "additive",
+            id="proxy-model-only",
+        ),
+        pytest.param(
+            [
+                CreateModel("ParentProxy", [], options={"proxy": True}, bases=("probe.Parent",)),
+                migrations.AddField("Parent", "required", models.IntegerField(default=0)),
+            ],
+            "closing",
+            id="proxy-cannot-mask-existing-table",
+        ),
+        pytest.param(
+            [migrations.AddField("Parent", "count", models.IntegerField(default=0))],
+            "closing",
+            id="not-null-default",
+        ),
+        pytest.param(
+            [migrations.AddField("Parent", "count", models.IntegerField(null=True, default=0))],
+            "closing",
+            id="nullable-python-default",
+        ),
+        pytest.param(
+            [migrations.AddField("Parent", "count", models.IntegerField(null=True, db_default=0))],
+            "closing",
+            id="nullable-constant-db-default",
+        ),
+        pytest.param(
+            [
+                migrations.AddField(
+                    "Parent", "at", models.DateTimeField(null=True, db_default=Now())
+                )
+            ],
+            "closing",
+            id="nullable-volatile-db-default",
+        ),
+        pytest.param(
+            [migrations.AddField("Parent", "count", models.PositiveIntegerField(null=True))],
+            "closing",
+            id="nullable-column-with-check-scan",
+        ),
+        pytest.param(
+            [
+                migrations.AddField(
+                    "Parent", "tag", models.CharField(max_length=10, null=True, db_index=True)
+                )
+            ],
+            "closing",
+            id="nullable-column-with-index",
+        ),
+        pytest.param(
+            [
+                migrations.AddField(
+                    "Parent", "tag", models.CharField(max_length=10, null=True, unique=True)
+                )
+            ],
+            "closing",
+            id="nullable-column-unique",
+        ),
+        pytest.param(
+            [
+                migrations.AddField(
+                    "Parent",
+                    "other",
+                    models.ForeignKey("probe.Parent", null=True, on_delete=models.PROTECT),
+                )
+            ],
+            "closing",
+            id="nullable-foreign-key-on-existing-table",
+        ),
+        pytest.param(
+            [
+                migrations.AddField(
+                    "Parent",
+                    "doubled",
+                    models.GeneratedField(
+                        expression=models.F("id") + models.Value(1),
+                        output_field=models.BigIntegerField(),
+                        db_persist=True,
+                    ),
+                )
+            ],
+            "closing",
+            id="stored-generated-column",
+        ),
+        pytest.param(
+            [migrations.AddIndex("Parent", models.Index(fields=["id"], name="parent_id_idx"))],
+            "closing",
+            id="index-on-existing-table",
+        ),
+        pytest.param(
+            [
+                migrations.AddConstraint(
+                    "Parent",
+                    models.CheckConstraint(condition=models.Q(id__gt=0), name="parent_id_pos_chk"),
+                )
+            ],
+            "closing",
+            id="constraint-on-existing-table",
+        ),
+        pytest.param(
+            [migrations.RunSQL("SELECT 1", migrations.RunSQL.noop)],
+            "closing",
+            id="run-sql",
+        ),
+        pytest.param(
+            [Precondition(lambda *_: None)],
+            "closing",
+            id="precondition",
+        ),
+        pytest.param(
+            [
+                migrations.SeparateDatabaseAndState(
+                    database_operations=[migrations.RunSQL("SELECT 1", migrations.RunSQL.noop)],
+                    state_operations=[],
+                )
+            ],
+            "closing",
+            id="separate-db-and-state-run-sql",
+        ),
+        pytest.param(
+            [migrations.DeleteModel("Parent")],
+            "closing",
+            id="delete-model",
+        ),
+    ],
+)
+def test_migration_classifier_sorts_operations_and_sql(
+    operations: list[Operation], expected: str
+) -> None:
+    assert classify_migration(_migration(operations), _base_state(), connection) == expected
+
+
+def test_migration_classifier_rejects_non_atomic_backwards_and_compound_sql() -> None:
+    nullable = _migration([migrations.AddField("Parent", "note", models.TextField(null=True))])
+    non_atomic = _migration(
+        [migrations.AddField("Parent", "note", models.TextField(null=True))], atomic=False
+    )
+
+    assert classify_migration(non_atomic, _base_state(), connection) == "closing"
+    assert classify_migrations([(nullable, True)], _base_state(), connection) == {
+        ("probe", "0002_test"): "closing"
+    }
+    assert not _additive_statement(
+        'ALTER TABLE "probe_parent" ADD COLUMN "x" text NULL; DROP TABLE "probe_parent";',
+        frozenset(),
+    )
+    assert not _additive_statement(
+        'ALTER TABLE "probe_parent" ADD COLUMN "x" integer DEFAULT 0 NULL;',
+        frozenset(),
+    )
+    assert not _additive_statement('DROP TABLE "probe_parent";', frozenset())
