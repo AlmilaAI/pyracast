@@ -25,7 +25,7 @@ function costed(rules: MarketRuleBook, day: string, price: MarketHour) {
         { ...price, soldMwh, producedMwh, inGroup: false },
         settlement,
     );
-    return hour.netLoss === null
+    return hour.netLoss === null || hour.open
         ? null
         : {
               ...price,
@@ -37,7 +37,7 @@ function costed(rules: MarketRuleBook, day: string, price: MarketHour) {
 
 /**
  * What one missing MWh cost in each hour of the sample's dearest day, under the rules of that
- * day. Days with an hour that cannot be settled do not count. Null without a day.
+ * day. Days with an hour that has no final amount do not count. Null without a day.
  */
 export function shortfallDay(rules: MarketRuleBook) {
     const { firstHour, lastHour } = marketSample.period;

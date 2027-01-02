@@ -32,7 +32,7 @@ export function Cost({
     const share = (value: number) =>
         new Intl.NumberFormat(language, {
             style: "percent",
-            maximumFractionDigits: 2,
+            maximumFractionDigits: 4,
         }).format(value);
     const [when, ...amounts] = shortfallHeading(example, language);
     const { firstHour, lastHour } = marketSample.period;

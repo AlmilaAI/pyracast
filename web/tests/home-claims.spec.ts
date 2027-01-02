@@ -1,5 +1,6 @@
 import { existsSync, readFileSync } from "node:fs";
 import { expect, test } from "@playwright/test";
+import type { Language } from "../src/i18n/language";
 import { accuracyClaims } from "../src/features/public-site/home/claims";
 import {
     shortfallDay,
@@ -8,21 +9,29 @@ import {
 } from "../src/features/public-site/home/shortfall-cost";
 import marketDays from "../src/features/public-site/instruments/market-days.json";
 import { readBundle } from "../src/lib/content/store";
-import type { AccuracyFile } from "../src/lib/kgup-accuracy-file";
-import type { MarketRule } from "../src/lib/market-rules";
+import {
+    isAccuracyFile,
+    type AccuracyFile,
+} from "../src/lib/kgup-accuracy-file";
+import { ruleOn, type MarketRule } from "../src/lib/market-rules";
 
 const readFile = (name: string) =>
     JSON.parse(readFileSync(name, "utf8")) as AccuracyFile;
 /** Invented figures: 10 plants, the model closer at 8. */
 const fixture = () => readFile("../tests/fixtures/kgup_accuracy.json");
 const published = "src/features/public-site/kgup-accuracy.json";
+/** Only of a file that the page would read. */
+function claimsOf(file: AccuracyFile, language: Language) {
+    expect(isAccuracyFile(file)).toBe(true);
+    return accuracyClaims(file, language);
+}
 const plain = (text: string | null) => text?.replaceAll("\u00a0", " ");
 
 test("the accuracy sentences count what the file holds", () => {
     const file = fixture();
     file.total.yekdem.plan_error_wh = 12_251_000_000;
-    const tr = accuracyClaims(file, "tr");
-    const en = accuracyClaims(file, "en");
+    const tr = claimsOf(file, "tr");
+    const en = claimsOf(file, "en");
     expect(tr.score).toMatch(/^10 lisanslı GES’in 8’inde bugünkü modelimiz/);
     expect(en.score).toMatch(/^At 8 of 10 licensed plants, our current model/);
     // 628.125 against 1,009.375 thousandths of AC power.
@@ -47,15 +56,15 @@ test("recorded outages are named once the figures take them into account", () =>
     const file = fixture();
     file.recorded_outages = false;
     const without = (["tr", "en"] as const).map(
-        (language) => accuracyClaims(file, language).method,
+        (language) => claimsOf(file, language).method,
     );
     expect(without[0]).toMatch(/ Sonraki güncellemeler sayılmadı\.$/);
     expect(without[1]).toMatch(/ Later updates were not counted\.$/);
     file.recorded_outages = true;
-    expect(accuracyClaims(file, "tr").method).toBe(
+    expect(claimsOf(file, "tr").method).toBe(
         `${without[0]} Kayıtlı kesintiler hesaba katıldı.`,
     );
-    expect(accuracyClaims(file, "en").method).toBe(
+    expect(claimsOf(file, "en").method).toBe(
         `${without[1]} Recorded outages were taken into account.`,
     );
 });
@@ -77,7 +86,7 @@ test("a sentence the new figures no longer carry leaves the page", () => {
         ];
     }
     for (const language of ["tr", "en"] as const) {
-        const { lower, everyMonth, heading } = accuracyClaims(worse, language);
+        const { lower, everyMonth, heading } = claimsOf(worse, language);
         expect(lower).toBeNull();
         expect(everyMonth).toBeNull();
         expect(heading).toBe(
@@ -88,34 +97,35 @@ test("a sentence the new figures no longer carry leaves the page", () => {
     }
     const oneMonth = fixture();
     oneMonth.months[1]!.yekdem.model_error_shares = 2;
-    expect(accuracyClaims(oneMonth, "tr").everyMonth).toBeNull();
-    expect(accuracyClaims(oneMonth, "tr").lower).toBe("%38 daha az");
+    expect(claimsOf(oneMonth, "tr").everyMonth).toBeNull();
+    expect(claimsOf(oneMonth, "tr").lower).toBe("%38 daha az");
 });
 
 test("months with fewer plants are named and the last plant leaves no silver panel", () => {
     const file = fixture();
-    file.months[0]!.other.plants = 3;
-    expect(accuracyClaims(file, "tr").coverage).toEqual(["Mayıs 8 santral"]);
-    expect(accuracyClaims(file, "en").coverage).toEqual(["May 8 plants"]);
-    expect(accuracyClaims(file, "en").field.label).toBe(
+    file.total.other.plants = 7;
+    file.months[1]!.other.plants = 7;
+    expect(claimsOf(file, "tr").coverage).toEqual(["Mayıs 10 santral"]);
+    expect(claimsOf(file, "en").coverage).toEqual(["May 10 plants"]);
+    expect(claimsOf(file, "en").field.label).toBe(
         "One panel per licensed plant. The first KGÜP was closer on silver.",
     );
     file.total.yekdem.model_closer = 5;
-    file.total.other.model_closer = 5;
-    expect(accuracyClaims(file, "en").field.label).toBe(
+    file.total.other.model_closer = 7;
+    expect(claimsOf(file, "en").field.label).toBe(
         "One panel per licensed plant.",
     );
 });
 
 test("a month the file lacks is neither named nor counted", () => {
     const file = fixture();
-    const sums = { ...file.months[0]!.yekdem };
+    const sums = file.months[0]!.yekdem;
     const month = (name: string, days: number) => ({
         month: name,
         first_day: `${name}-01`,
         last_day: `${name}-${days}`,
-        yekdem: { ...sums, plants: 4 },
-        other: { ...sums, plants: 5 },
+        yekdem: sums,
+        other: sums,
     });
     const all = [
         month("2099-03", 31),
@@ -124,28 +134,27 @@ test("a month the file lacks is neither named nor counted", () => {
         month("2099-06", 30),
     ];
     file.total.first_day = "2099-03-01";
+    file.total.other.plants = 6;
     file.months = all;
-    expect(accuracyClaims(file, "tr").coverage).toEqual([
-        "Mart–Haziran 9 santral",
-    ]);
-    expect(accuracyClaims(file, "en").days).toBe("122-day comparison");
+    expect(claimsOf(file, "tr").coverage).toEqual(["Mart–Haziran 10 santral"]);
+    expect(claimsOf(file, "en").days).toBe("122-day comparison");
     file.months = all.filter((entry) => entry.month !== "2099-05");
-    expect(accuracyClaims(file, "tr").coverage).toEqual([
-        "Mart–Nisan 9 santral",
-        "Haziran 9 santral",
+    expect(claimsOf(file, "tr").coverage).toEqual([
+        "Mart–Nisan 10 santral",
+        "Haziran 10 santral",
     ]);
-    expect(accuracyClaims(file, "en").coverage).toEqual([
-        "March–April 9 plants",
-        "June 9 plants",
+    expect(claimsOf(file, "en").coverage).toEqual([
+        "March–April 10 plants",
+        "June 10 plants",
     ]);
-    expect(accuracyClaims(file, "en").days).toBe("91-day comparison");
-    expect(accuracyClaims(file, "tr").days).toBe("91 günlük karşılaştırma");
+    expect(claimsOf(file, "en").days).toBe("91-day comparison");
+    expect(claimsOf(file, "tr").days).toBe("91 günlük karşılaştırma");
 });
 
 if (existsSync(published))
     test("the sentences about the published file follow its figures", () => {
         const file = readFile(published);
-        const claims = accuracyClaims(file, "tr");
+        const claims = claimsOf(file, "tr");
         const { yekdem, other } = file.total;
         const both = (key: keyof typeof yekdem) => yekdem[key] + other[key];
         expect(claims.plants).toBe(both("plants"));
@@ -226,6 +235,35 @@ test("a day with an hour that has no price rule is no example", () => {
         ).not.toContain(sign);
     }
     expect(without("deficit")?.day).not.toBe("2026-11-23");
+});
+
+test("a day with an hour whose amount the rules leave open is no example", () => {
+    const { rules } = readBundle().ruleData;
+    const later = {
+        ...rules,
+        "imbalance.k.deficit": [
+            {
+                ...ruleOn(rules, "imbalance.k.deficit", "2026-12-09")!,
+                validFrom: "2026-12-06",
+            },
+        ] as [MarketRule],
+    };
+    const dearest = (book: typeof rules) => {
+        const { day, hours } = shortfallDay(book)!;
+        const prices = marketDays.days[day as "2026-12-09"];
+        expect(hours).toHaveLength(prices.length);
+        return { day, highest: Math.max(...prices.map(([ptf]) => ptf!)) };
+    };
+    expect(dearest(later)).toEqual({ day: "2026-12-09", highest: 4500 });
+    // Until the formula is final nobody knows what a shortfall costs at the price ceiling.
+    const open = dearest({
+        ...later,
+        "imbalance.formula": rules["imbalance.formula"]!.map((rule) => ({
+            ...rule,
+            isFinal: false,
+        })) as [MarketRule],
+    });
+    expect(open.highest).toBeLessThan(4500);
 });
 
 test("the printed equation of the cost is true at any rate", () => {
