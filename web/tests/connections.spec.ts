@@ -135,7 +135,7 @@ test("a rejected save keeps all edits and offers cancellation", async ({
     const last = page.getByRole("combobox", { name: /Site 49/ });
     await last.selectOption("1");
     await page.getByRole("button", { name: /Seçimi onayla/ }).click();
-    await expect(page.getByText("Bilgiler alınamadı.")).toBeVisible();
+    await expect(page.getByText("Güncel durum alınamadı.")).toBeVisible();
     await expect(last).toHaveValue("1");
     await expect(page.getByRole("button", { name: "Vazgeç" })).toBeVisible();
 });
@@ -354,7 +354,7 @@ test("an accepted login needs a new code and an expired grant needs a date", asy
     await button(page, "Bağlantıyı kaldır").click();
     await button(page, "Vazgeç").click();
     await button(page, "Bağlantıyı kaldır").click();
-    await expect(page.getByText(/Alınmış veriler/)).toBeVisible();
+    await expect(page.getByText(/Alınan veriler/)).toBeVisible();
     await button(page, "Bağlantıyı kaldır").click();
     await expect(page).toHaveURL(new RegExp(path + "$"));
     expect(posts[0]).toMatchObject({ action: "replace" });
@@ -417,7 +417,7 @@ test("retry a failed read without resetting a match when a later poll fails", as
     const refresh = page.waitForResponse(api);
     await retry.click();
     expect((await refresh).ok()).toBe(true);
-    await expect(page.getByText("Bilgiler alınamadı.")).toHaveCount(0);
+    await expect(page.getByText("Güncel durum alınamadı.")).toHaveCount(0);
     await expect(select).toHaveValue("0");
 });
 
@@ -608,9 +608,13 @@ for (const status of [200, 400]) {
             poll.resolve();
             await (await response).finished();
             await expect(save).toBeDisabled();
-            await expect(page.getByText("Bilgiler alınamadı.")).toHaveCount(0);
+            await expect(page.getByText("Güncel durum alınamadı.")).toHaveCount(
+                0,
+            );
             write.resolve();
-            await expect(page.getByText("Bilgiler alınamadı.")).toBeVisible();
+            await expect(
+                page.getByText("Güncel durum alınamadı."),
+            ).toBeVisible();
         },
     );
 }
