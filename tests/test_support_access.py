@@ -499,6 +499,7 @@ FOREIGN_WRITES: dict[tuple[str, str], tuple[int, str | None]] = {
     (TENANT + "invitations/<int:invitation_id>/", "DELETE"): (400, "invitation_unavailable"),
     (TENANT + "invitations/<int:invitation_id>/resend/", "POST"): (400, "invitation_unavailable"),
     (TENANT + "members/<int:user_id>/", "DELETE"): (204, None),
+    (TENANT + "links/installer/", "POST"): INVALID,
     (TENANT + "links/", "POST"): INVALID,
     (TENANT + "feed-tokens/", "POST"): INVALID,
     (TENANT + "feed-tokens/<int:token_id>/", "DELETE"): (401, "not_authenticated"),

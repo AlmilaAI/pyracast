@@ -1134,6 +1134,11 @@ def test_csrf_refusal_on_every_other_api_route_is_the_coded_body(mode: str) -> N
         )
         json_body = response["Content-Type"] == "application/json"
         refusals[path] = (response.status_code, response.json() if json_body else None)
+    # This public capability ignores the session even when a signed-in browser sends cookies.
+    assert refusals.pop("/api/installer/") == (
+        404,
+        {"code": "not_found", "message": CASES["not_found"].tr},
+    )
     assert len(refusals) > 30
     expected = (403, {"code": "csrf_failed", "message": CASES["csrf_failed"].tr})
     assert {path: refusal for path, refusal in refusals.items() if refusal != expected} == {}
