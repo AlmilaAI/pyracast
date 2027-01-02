@@ -245,6 +245,7 @@ test("a day with an hour whose amount the rules leave open is no example", () =>
             {
                 ...ruleOn(rules, "imbalance.k.deficit", "2026-12-09")!,
                 validFrom: "2026-12-06",
+                validUntil: "2026-12-21",
             },
         ] as [MarketRule],
     };
@@ -264,6 +265,17 @@ test("a day with an hour whose amount the rules leave open is no example", () =>
         })) as [MarketRule],
     });
     expect(open.highest).toBeLessThan(4500);
+    // 1 January 2027 has 0 TL hours whose amount is open under the provisional 2027 rules.
+    const only2027 = {
+        ...rules,
+        "imbalance.formula": [
+            {
+                ...ruleOn(rules, "imbalance.formula", "2027-01-01")!,
+                validFrom: "2027-01-01",
+            },
+        ] as [MarketRule],
+    };
+    expect(shortfallDay(only2027)).toBeNull();
 });
 
 test("the printed equation of the cost is true at any rate", () => {

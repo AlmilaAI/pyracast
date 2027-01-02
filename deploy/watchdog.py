@@ -12,6 +12,7 @@ import uuid
 from collections.abc import Callable, Collection, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Literal, TypedDict, TypeGuard
 
@@ -19,7 +20,7 @@ if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from deploy import host, offsite, probe_origin_pull, restart_budget
-from deploy.backup import compose_command
+from deploy.backup import compose_command, write_atomically
 from deploy.operations_log import report
 
 SUPPORT_SERVICES = ("postgres", "rabbitmq")
@@ -61,6 +62,7 @@ MAIL_TRANSMITTING = "mail_transmitting"
 # sent.
 LASTING_DEFERRAL_SECONDS = 660
 LIVENESS_PROBE_SECONDS = 15
+DOCKER_EVENTS_SECONDS = 5
 STOPPED_UNIT_STATES = ("failed", "inactive")
 # An activating unit is starting or waits to try again, which systemd does without end: from this
 # many retries on, about six minutes, that is a fault to report.
@@ -665,8 +667,169 @@ def recover(run: Run, compose: list[str]) -> dict[str, object]:
     return {"state": "ok"}
 
 
+@dataclass(frozen=True)
+class ContainerObservation:
+    identifier: str
+    restart_count: int
+    started_at: str
+
+
+def parse_observation(entry: object) -> ContainerObservation | None:
+    if not isinstance(entry, dict):
+        return None
+    identifier = entry.get("id")
+    restart_count = entry.get("restart_count")
+    started_at = entry.get("started_at")
+    if (
+        isinstance(identifier, str)
+        and identifier
+        and is_count(restart_count)
+        and isinstance(started_at, str)
+    ):
+        return ContainerObservation(identifier, restart_count, started_at)
+    return None
+
+
+def load_container_restarts() -> tuple[dict[str, ContainerObservation], bool]:
+    try:
+        raw = json.loads(host.CONTAINER_RESTARTS.read_text())
+    except (OSError, ValueError):
+        return {}, False
+    if not isinstance(raw, dict):
+        return {}, False
+    parsed: dict[str, ContainerObservation] = {}
+    valid = True
+    for service, entry in raw.items():
+        observation = parse_observation(entry)
+        if isinstance(service, str) and observation is not None:
+            parsed[service] = observation
+        else:
+            valid = False
+    return parsed, valid
+
+
+def container_observation(container: dict[str, Any]) -> ContainerObservation:
+    return ContainerObservation(
+        str(container["Id"]),
+        int(container["RestartCount"]),
+        str(container["State"]["StartedAt"]),
+    )
+
+
+def parse_exit_events(output: str) -> tuple[bool | None, int | None]:
+    saw_oom = False
+    oom_killed: bool | None = None
+    exit_code: int | None = None
+    for line in output.splitlines():
+        try:
+            event = json.loads(line)
+        except ValueError:
+            continue
+        if not isinstance(event, dict):
+            continue
+        action = event.get("Action")
+        if action == "oom":
+            saw_oom = True
+        elif action == "die":
+            actor = event.get("Actor")
+            attributes = actor.get("Attributes") if isinstance(actor, dict) else None
+            raw_code = attributes.get("exitCode") if isinstance(attributes, dict) else None
+            try:
+                exit_code = int(raw_code) if raw_code is not None else None
+            except (TypeError, ValueError):
+                exit_code = None
+            oom_killed = saw_oom
+            saw_oom = False
+    return oom_killed, exit_code
+
+
+def exit_from_events(run: Run, container_id: str, since: str) -> tuple[bool | None, int | None]:
+    # Docker resets State.OOMKilled and State.ExitCode once a restarted container is running again;
+    # the daemon's event buffer still carries the die and oom events for the last death.
+    # Use microsecond RFC3339 for --until: relative durations like 0s truncate to whole seconds.
+    until = datetime.now(UTC).isoformat().replace("+00:00", "Z")
+    answer = run.probe(
+        [
+            "docker",
+            "events",
+            "--since",
+            since or "1",
+            "--until",
+            until,
+            "--filter",
+            f"container={container_id}",
+            "--filter",
+            "event=die",
+            "--filter",
+            "event=oom",
+            "--format",
+            "{{json .}}",
+        ],
+        DOCKER_EVENTS_SECONDS,
+    )
+    if answer is None or answer.returncode != 0:
+        return None, None
+    return parse_exit_events(answer.stdout)
+
+
+def last_exit_cause(
+    run: Run, container: dict[str, Any], previous_started_at: str
+) -> tuple[bool | None, int | None]:
+    state = container["State"]
+    oom = bool(state.get("OOMKilled"))
+    code = state.get("ExitCode")
+    exit_code = code if isinstance(code, int) and not isinstance(code, bool) else None
+    if state["Status"] != "running" or oom or exit_code:
+        return oom, exit_code
+    return exit_from_events(run, str(container["Id"]), previous_started_at)
+
+
+def serialize_observations(observations: Mapping[str, ContainerObservation]) -> str:
+    return json.dumps(
+        {
+            service: {
+                "id": seen.identifier,
+                "restart_count": seen.restart_count,
+                "started_at": seen.started_at,
+            }
+            for service, seen in sorted(observations.items())
+        }
+    )
+
+
+def check_container_restarts(run: Run, containers: dict[str, dict[str, Any]]) -> None:
+    previous, file_valid = load_container_restarts()
+    updated: dict[str, ContainerObservation] = {}
+    for service, container in sorted(containers.items()):
+        current = container_observation(container)
+        prior = previous.get(service)
+        if (
+            prior is not None
+            and prior.identifier == current.identifier
+            and current.restart_count > prior.restart_count
+        ):
+            oom_killed, exit_code = last_exit_cause(run, container, prior.started_at)
+            reported = report(
+                "pyracast_container_restarted",
+                "ERROR",
+                container=service,
+                restarts=current.restart_count - prior.restart_count,
+                restart_count=current.restart_count,
+                oom_killed=oom_killed,
+                exit_code=exit_code,
+            )
+            # Keep the prior count when the log write fails so the next run reports it.
+            updated[service] = current if reported else prior
+        else:
+            updated[service] = current
+    if not file_valid or updated != previous:
+        write_atomically(host.CONTAINER_RESTARTS, serialize_observations(updated))
+
+
 def check_runtime(run: Run, compose: list[str]) -> dict[str, object]:
-    states = inspect_services(run, compose)
+    containers = inspect_containers(run, compose)
+    run.step("container_restarts", check_container_restarts, run, containers)
+    states = states_of(containers)
     if states["postgres"] == "unhealthy":
         report_refusals({POSTGRES_NEVER_RESTARTED: {"postgres": "unhealthy"}})
     if heal_plan(states, broker_answers=False, spent={}).idle:

@@ -2861,6 +2861,13 @@
           "trial": null
         }
       ],
+      "/api/tenants/1/regions/1/plants/1/inverters/": [
+        404,
+        {
+          "code": "not_found",
+          "message": "The requested item was not found."
+        }
+      ],
       "/api/tenants/1/regions/1/plants/1/outage-candidates/": [
         200,
         {
@@ -7107,6 +7114,13 @@
         {
           "figure_stamp": null,
           "trial": null
+        }
+      ],
+      "/api/tenants/1/regions/1/plants/1/inverters/": [
+        404,
+        {
+          "code": "not_found",
+          "message": "The requested item was not found."
         }
       ],
       "/api/tenants/1/regions/1/plants/1/outage-candidates/": [

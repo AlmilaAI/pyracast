@@ -88,6 +88,7 @@ locals {
     content_sync      = { event = "pyracast_content_sync_unhealthy", description = "The content sync timer is inactive or has not completed a successful check within ten minutes." }
     rehearsal         = { event = "pyracast_rehearsal_unhealthy", description = "The restore rehearsal failed or none passed within eight days." }
     runtime           = { event = "pyracast_runtime_unhealthy", description = "A service stays unhealthy and the watchdog does not heal it: the heal failed, three heals within an hour were spent, or it is not restarted (heal and reason say which); or pyracast.service is stopped outside a release." }
+    container_restart = { event = "pyracast_container_restarted", description = "Docker restarted a container after it crashed or was killed for memory; the line gives restarts, restart_count, oom_killed and exit_code.", label = "container", label_title = "Container" }
     fault_began       = { event = "pyracast_fault_began", content = "$${log.extracted_label.advice}\n\nAyrıntılar: https://${var.domain}/admin/\nSüren bir arıza bitince ayrıca e-posta gelir.", rate_limit = "86400s", labels = "notice,faults,advice", subject = "Pyracast: $${log.extracted_label.faults}" }
     fault_ended       = { event = "pyracast_fault_ended", content = "Yapmanız gereken bir şey yok.", rate_limit = "86400s", labels = "notice,faults", subject = "Pyracast, sona erdi: $${log.extracted_label.faults}" }
     watchdog_step     = { event = "pyracast_watchdog_step_failed", description = "One watchdog check could not run; the line names the step." }

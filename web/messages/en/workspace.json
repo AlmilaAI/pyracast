@@ -104,7 +104,29 @@
         "delivered": "Email sent.",
         "uncertain": "Sending could not be confirmed.",
         "mailFailed": "Email could not be sent.",
-        "replacing": "This will cancel the previous link."
+        "replacing": "This will cancel the previous link.",
+        "inverterList": "Inverter list",
+        "beyondOutage": "Beyond the recorded outage ·",
+        "checkCount": "{count, plural, one {Check # inverter} other {Check # inverters}}",
+        "checkUnits": "Check which inverters the recorded outage covers.",
+        "idleCount": "{count, plural, one {# inverter not producing} other {# inverters not producing}} · 0 kW",
+        "missingCount": "{count, plural, one {No data from # inverter} other {No data from # inverters}}",
+        "prolonged": "If the outage will last, report it to update the forecast.",
+        "count": "{count, plural, one {# inverter} other {# inverters}}",
+        "others": "{count, plural, one {# other inverter} other {# other inverters}}",
+        "night": "Night",
+        "idle": "No output",
+        "since": "0 kW since {time}",
+        "affected": "Affected inverter capacity · {power}",
+        "deviceAddress": "Device address {address}",
+        "find": "Find inverter",
+        "noMatches": "No matching inverter",
+        "more": "Show more",
+        "reading": "Latest data",
+        "inverter": "Inverter",
+        "output": "Power",
+        "todayEnergy": "Today",
+        "loadingInverters": "Loading inverters…"
     },
     "PlantOnboarding": {
         "cancel": "Cancel",
@@ -528,7 +550,8 @@
         "offline": "This device is offline. Figures may be out of date.",
         "deletion": "Delete plant",
         "serverChanges": "Someone else changed these while you were editing:",
-        "editKept": "(your entry {value} is kept)"
+        "editKept": "(your entry {value} is kept)",
+        "inverters": "Inverters"
     },
     "RegionSettings": {
         "plantLocation": "Location",

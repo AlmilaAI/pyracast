@@ -433,6 +433,7 @@ def test_the_console_lists_the_changes_of_a_visit_oldest_first(
 
 
 VISIT_ACTIVITY = (
+    ("GET", "regions/plants/inverters", "Inverters", "İnverterler"),
     ("GET", "regions/plants/panel-care", "Panel care", "Panel bak\u0131m\u0131"),
     (
         "PUT",

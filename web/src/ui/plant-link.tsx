@@ -1,5 +1,6 @@
 import { useLocale, useTranslations } from "next-intl";
 import type { Site } from "@/lib/api";
+import { useOffline } from "@/lib/connection";
 import { formatClock, formatDay, plantDay } from "@/lib/format/time";
 import { routes } from "@/lib/routes";
 import { AppLink } from "./app-link";
@@ -9,26 +10,70 @@ import { useWorkspaceCapabilities } from "./workspace-access";
 type Link = NonNullable<Site["link"]>;
 const zone = "Europe/Istanbul";
 
+export function inverterProblem(link: Site["link"]) {
+    return !!(link?.idle || link?.missing || link?.unassigned);
+}
+
 export function hasDataProblem(site: Site) {
     return (
+        inverterProblem(site.link) ||
         site.link?.state === "denied" ||
         site.link?.state === "silent" ||
         site.link?.state === "lost"
     );
 }
 
-export function LinkLine({ link }: { link: Link }) {
+export function useDataTime(timezone = zone) {
     const t = useTranslations("Connections");
     const locale = useLocale();
-    const { state, last } = link;
-    const date = last && plantDay(zone, 0, new Date(last));
-    const clock = formatClock(last, zone);
-    const time =
-        !date || date === plantDay(zone)
+    const today = plantDay(timezone);
+    const yesterday = plantDay(timezone, -1);
+    return (last: string | null) => {
+        const date = last && plantDay(timezone, 0, new Date(last));
+        const clock = formatClock(last, timezone);
+        return !date || date === today
             ? clock
-            : date === plantDay(zone, -1)
+            : date === yesterday
               ? t("yesterday", { time: clock })
               : `${formatDay(locale, date, "short")} ${clock}`;
+    };
+}
+
+export function LinkLine({
+    link,
+    both = false,
+}: {
+    link: Link;
+    both?: boolean;
+}) {
+    const t = useTranslations("Connections");
+    const stamp = useDataTime();
+    const offline = useOffline();
+    const { state, last, idle, missing } = link;
+    const time = stamp(last);
+    if (inverterProblem(link) && !offline) {
+        const line = (
+            kind: "idleCount" | "missingCount" | "checkCount",
+            count: number,
+            at?: string | null,
+        ) => (
+            <span className="plant-row-problem">
+                <span aria-hidden="true">▲ </span>
+                {link.excess && t("beyondOutage") + " "}
+                {t(kind, { count })}
+                {at && ` · ${t("last", { time: stamp(at) })}`}
+            </span>
+        );
+        return (
+            <>
+                {!!link.unassigned && line("checkCount", link.unassigned)}
+                {!!missing && line("missingCount", missing, link.missing_last)}
+                {!!idle &&
+                    (!missing || both) &&
+                    line("idleCount", idle, link.idle_last)}
+            </>
+        );
+    }
     const marked = state === "silent" || state === "denied";
     return (
         <span className={marked ? "plant-row-problem" : "fine"}>
@@ -89,17 +134,61 @@ export function AccountWarnings({
 
 export function PlantDataNotice({
     region,
+    onOutages,
+    onInverters,
     tenant,
 }: {
     region: Site;
     tenant: number;
+    onOutages: boolean;
+    onInverters: boolean;
 }) {
-    const { manage, keep } = useWorkspaceCapabilities();
+    const { manage, write, keep } = useWorkspaceCapabilities();
     const t = useTranslations("Connections");
+    const offline = useOffline();
+    const workspace = useTranslations("PlantWorkspace");
     const link = region.link;
     const silent = link?.state === "silent";
     if (!link || !hasDataProblem(region) || (silent && region.open_question))
         return null;
+    if (inverterProblem(link)) {
+        if (offline) return null;
+        const report =
+            write && keep && region.plant?.current_configuration && !onOutages;
+        return (
+            <Notice warning>
+                <div className="button-group">
+                    <LinkLine link={link} both />
+                    {!onInverters && (
+                        <AppLink
+                            href={routes.plant(
+                                tenant,
+                                region.id,
+                                "production",
+                                { view: "inverters" },
+                            )}
+                        >
+                            {workspace("inverters")}
+                        </AppLink>
+                    )}
+                </div>
+                {report && (
+                    <div className="button-group">
+                        {t("prolonged")}
+                        <AppLink
+                            className="text-button inverter-report"
+                            href={
+                                routes.plant(tenant, region.id, "outages") +
+                                "#inverters"
+                            }
+                        >
+                            {t("outage")}
+                        </AppLink>
+                    </div>
+                )}
+            </Notice>
+        );
+    }
     return (
         <Notice warning>
             <div className="button-group">

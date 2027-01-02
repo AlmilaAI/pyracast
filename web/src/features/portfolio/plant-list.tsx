@@ -3,7 +3,7 @@ import type { Site } from "@/lib/api";
 import { useFormat } from "@/lib/format/use-format";
 import { questionLink } from "@/lib/outages";
 import { routes } from "@/lib/routes";
-import { LinkLine } from "@/ui/plant-link";
+import { inverterProblem, LinkLine } from "@/ui/plant-link";
 import { AppLink } from "@/ui/app-link";
 import { StatusTag, useLabel } from "@/ui/vocabulary";
 import { useCanManageWorkspace } from "@/ui/workspace-access";
@@ -129,12 +129,23 @@ export function PlantList({
     const t = useTranslations("Dashboard");
     const format = useFormat();
     const problemOf = useProblem();
-    const rows = sites.map((site) => ({ site, problem: problemOf(site) }));
+    const rows = sites.map((site) => {
+        const problem = problemOf(site);
+        const href =
+            inverterProblem(site.link) && !problem && !site.open_question
+                ? routes.plant(tenant, site.id, "production", {
+                      view: "inverters",
+                  })
+                : routes.plant(tenant, site.id);
+        return { site, problem, href };
+    });
     const needsAttention = ({ site, problem }: (typeof rows)[number]) =>
         problem !== null || site.status === "rejected";
     const remaining = rows.filter((row) => !needsAttention(row));
     const marked = ({ site }: (typeof rows)[number]) =>
-        site.link?.state === "silent" || site.link?.state === "denied";
+        inverterProblem(site.link) ||
+        site.link?.state === "silent" ||
+        site.link?.state === "denied";
     const links = useTranslations("Connections");
     const ordered = [
         ...rows.filter(needsAttention),
@@ -149,7 +160,7 @@ export function PlantList({
                 if (event.detail > 1) event.preventDefault();
             }}
         >
-            {ordered.map(({ site, problem }) => {
+            {ordered.map(({ site, problem, href }) => {
                 const current = site.plant?.capacity.rows.find(
                     (row) => row.state === "current",
                 );
@@ -182,10 +193,7 @@ export function PlantList({
                 }
                 return (
                     <li key={site.id} id={`tomorrow-${site.id}`} tabIndex={-1}>
-                        <AppLink
-                            className="plant-row"
-                            href={routes.plant(tenant, site.id)}
-                        >
+                        <AppLink className="plant-row" href={href}>
                             <span className="plant-row-name">
                                 <strong>{siteName(site)}</strong>{" "}
                                 {current && site.plant && (

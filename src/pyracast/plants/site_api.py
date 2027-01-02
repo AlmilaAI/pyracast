@@ -24,7 +24,7 @@ from pyracast.api.serializers import LocationInput, RegionInput
 from pyracast.background.failures import limited_read
 from pyracast.incidents.models import OutageEffect
 from pyracast.incidents.open_losses import OpenLossQuestionKind, SiteQuestion, site_questions
-from pyracast.links.overview import site_links
+from pyracast.links.site_readings import site_links
 from pyracast.metering.plant_codes import plant_code_state, propose_code, workspace_code_state
 from pyracast.method_forecasts.production_record import READ_LIMIT
 from pyracast.method_forecasts.readiness import (
@@ -112,10 +112,17 @@ class SiteQuestionOutput(serializers.Serializer[SiteQuestion]):
 
 
 class SiteLinkOutput(LinkOutput):
+    excess = serializers.BooleanField(required=False)
+    unassigned = serializers.IntegerField(required=False)
+    idle = serializers.IntegerField(required=False)
+    idle_last = serializers.DateTimeField(required=False, allow_null=True)
+    missing = serializers.IntegerField(required=False)
+    missing_last = serializers.DateTimeField(required=False, allow_null=True)
+
     def get_attribute(self, instance: object) -> Any:
         site = cast(Site, instance)
         if (
-            "links" not in self.context
+            self.context.get("links") is None
             or not site.plant
             or site.region.status != RegionStatus.APPROVED
         ):
@@ -217,11 +224,21 @@ class SitesView(GenericAPIView[Region]):
             event="site_readings_failed",
             tenant_id=tenant_id,
         ) or _without_readings(page)
+        links = None
+        if settings.PYRACAST_PLANT_LINKS:
+            links = limited_read(
+                lambda: site_links(tenant_id, [s.plant.pk for s in records if s.plant], now),
+                None,
+                limit=READ_LIMIT,
+                logger=logger,
+                event="site_links_failed",
+                tenant_id=tenant_id,
+            )
         rows = serializers.ListSerializer(
             records,
             child=SiteOutput(),
             context={
-                **({"links": site_links(tenant_id, now)} if settings.PYRACAST_PLANT_LINKS else {}),
+                "links": links,
                 "reminders": reminders,
                 "forecast_reasons": reasons,
                 "open_questions": open_questions,

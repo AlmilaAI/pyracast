@@ -125,6 +125,7 @@ class WorkspaceScreens:
             REGION + "reminders/": (paths["email"], paths["hidden_email"]),
             PLANT + "code/": (plant + "code/",),
             PLANT + "panel-care/": (plant + "panel-care/",),
+            PLANT + "inverters/": (plant + "inverters/",),
             PLANT + "days/": (plant + "days/",),
             PLANT + "export/": (plant + "export/",),
             PLANT + "filed-plan/": (plant + "filed-plan/?date=2026-11-09",),

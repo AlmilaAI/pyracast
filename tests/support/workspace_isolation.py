@@ -2049,6 +2049,7 @@ CASES: Mapping[tuple[str, str], IsolationCase] = {
         ),
     ),
     (PLANT + "production-source/", "GET"): read(PLANT_SLOTS),
+    (PLANT + "inverters/", "GET"): read(PLANT_SLOTS),
     (PLANT + "production/", "GET"): read(PLANT_SLOTS, build=query(lambda _pair, _values: PERIOD)),
     (PLANT + "production/changes/", "POST"): write(
         {

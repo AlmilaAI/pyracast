@@ -19,7 +19,7 @@ import {
 import { OwnPendingRequests } from "@/features/inbox/own-pending-requests";
 import { useShownPlant } from "@/features/saved/saved-figures";
 import { useWorkspace } from "@/features/workspace/workspace-shell";
-import { PlantDataNotice } from "@/ui/plant-link";
+import { inverterProblem, PlantDataNotice } from "@/ui/plant-link";
 import { ViewNav } from "@/ui/action";
 import { ExportPlant } from "@/ui/export-plant";
 import { useAnnounce } from "@/ui/live-region";
@@ -216,6 +216,7 @@ export function PlantWorkspace({
     const [comparisonDays, setComparisonDays] = useState<PlantDays>();
     const tomorrow = plantDay(timezone, 1);
     const forecastDate = date ?? tomorrow;
+    const linked = !!region.link;
     const productionView = plantView("production", address);
     const unlicensed = isUnlicensedPlant(currentPlant);
     const fileRequest = sufficientFileRequest(
@@ -231,7 +232,9 @@ export function PlantWorkspace({
     const shownDays: PlantDays | undefined =
         tab === "forecast"
             ? [forecastDate, forecastDate]
-            : tab !== "production" || neverApproved
+            : tab !== "production" ||
+                neverApproved ||
+                (linked && productionView === "inverters")
               ? undefined
               : productionView === "comparison" ||
                   (productionView === "error-cost" && errorCostAvailable)
@@ -352,7 +355,14 @@ export function PlantWorkspace({
                     </p>
                 )}
                 <PlantConnectionNotice />
-                <PlantDataNotice tenant={tenant.id} region={region} />
+                <PlantDataNotice
+                    tenant={tenant.id}
+                    region={region}
+                    onOutages={tab === "outages"}
+                    onInverters={
+                        tab === "production" && productionView === "inverters"
+                    }
+                />
                 <ReviewNotice
                     region={region}
                     scope={scope}
@@ -436,6 +446,7 @@ export function PlantWorkspace({
                             )
                         ) : tab === "outages" ? (
                             <Outages
+                                inverterProblem={inverterProblem(region.link)}
                                 configuration={configuration}
                                 capacity={currentPlant.capacity}
                                 scope={scope}
@@ -486,6 +497,7 @@ export function PlantWorkspace({
                             )
                         ) : (
                             <ProductionSection
+                                link={region.link}
                                 scope={scope}
                                 timezone={timezone}
                                 configurationId={configuration?.id}

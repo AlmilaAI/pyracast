@@ -296,6 +296,11 @@
                             "Adım bitince veya sekme kapanınca"
                         ],
                         [
+                            "Yarım kalan giriş, doğrulama veya şifre yenileme adımı",
+                            "pyracast.pendingAuth",
+                            "Adım bitince veya 30 dakika sonra"
+                        ],
+                        [
                             "Son çalışma alanı ve kapatılan uyarı",
                             "pyracast.workspace, pyracast.dismissedImport.*",
                             "Tarayıcı verisi silinene kadar"

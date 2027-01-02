@@ -5,8 +5,8 @@ from django.conf import settings
 from django.core.exceptions import ObjectDoesNotExist
 from django.core.mail import EmailMultiAlternatives
 from django.db import transaction
-from django.db.models import Exists, F, OuterRef, Q, QuerySet, Subquery
-from django.template.loader import render_to_string
+from django.db.models import DateTimeField, Exists, F, OuterRef, Q, QuerySet, Subquery, Value
+from django.db.models.functions import Cast
 from django.utils import timezone, translation
 from django.utils.crypto import salted_hmac
 from django.utils.translation import gettext as _
@@ -30,7 +30,8 @@ from pyracast.links.connections import change, credentials, expire_code, hosts, 
 from pyracast.links.contract import Row
 from pyracast.links.discovery import expire_stations, stations
 from pyracast.links.models import InstallerLink, SourceAccount, SourceGrant, State
-from pyracast.links.overview import summaries
+from pyracast.links.notices import connection_message, pending_notices, queue_notices
+from pyracast.links.overview import monitored, summaries
 from pyracast.plants.models import active_plant
 
 LIFETIME = timedelta(days=14)
@@ -109,7 +110,7 @@ def issuer(link: InstallerLink, account: SourceAccount) -> Membership:
 
 
 def _target(account: SourceAccount, site: int | None, now: datetime) -> SourceGrant | None:
-    grants = list(
+    grants = monitored(
         SourceGrant.objects.filter(
             active_plant("plant__"),
             account=account,
@@ -117,7 +118,8 @@ def _target(account: SourceAccount, site: int | None, now: datetime) -> SourceGr
             revoked_at=None,
         )
         .select_related("account", "plant__region")
-        .order_by("pk")
+        .order_by("pk"),
+        now,
     )
     states = summaries(grants, now)
     for grant in grants:
@@ -210,6 +212,8 @@ def share(
 
 
 def _state(row: SourceAccount, link: InstallerLink, now: datetime) -> Row:
+    if link.site_id and row.lost_at:
+        raise InstallerLink.DoesNotExist
     if row.revision != link.revision:
         if link.submitted_at and (
             row.phase == "active" or (row.phase == "choose" and row.revision == link.revision + 1)
@@ -351,9 +355,19 @@ def process_installer_links(now: datetime, limit: int) -> None:
             site_id=None,
         )
     )
-    batch = list(pending.order_by("expires_at")[:limit])
-    _expire_links([link for link in batch if link.expires_at <= now], now)
-    ids = [link.pk for link in batch if link.expires_at > now]
+    links = pending.order_by("expires_at").values_list("pk", "expires_at")[:limit]
+    accounts = (
+        pending_notices()
+        .values_list("account_id", Cast(Value(None), DateTimeField()))
+        .distinct()[:limit]
+    )
+    batch = list(links.union(accounts, all=True))
+    if warnings := [pk for pk, expires in batch if expires is None]:
+        queue_notices(warnings, now)
+    expired = [pk for pk, expires in batch if expires and expires <= now]
+    if expired:
+        _expire_links(list(InstallerLink.objects.filter(pk__in=expired, expires_at__lte=now)), now)
+    ids = [pk for pk, expires in batch if expires and expires > now]
     if ids:
         _notify_ready(ids, now)
 
@@ -426,18 +440,4 @@ def compose_installer_mail(
             else _("%(firm)s asks you to set up or check read-only access in FusionSolar.")
         ) % {"firm": member.tenant.name}
         label = _("Choose plants") if ready else _("Open request")
-        context = {
-            "subject": subject,
-            "text": text,
-            "action_url": url,
-            "action_label": label,
-            "expires": account_moment(expires),
-        }
-        message = EmailMultiAlternatives(
-            subject,
-            render_to_string("mail/connection.txt", context).strip(),
-            settings.DEFAULT_FROM_EMAIL,
-            [mail.recipient],
-        )
-        message.attach_alternative(render_to_string("mail/connection.html", context), "text/html")
-        return message
+        return connection_message(mail, subject, text, url, label, expires=account_moment(expires))

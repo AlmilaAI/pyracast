@@ -729,7 +729,7 @@ def test_a_member_of_another_workspace_cannot_tell_or_touch_its_objects(
 ) -> None:
     if route.endswith("/installer/"):
         settings.PYRACAST_PLANT_LINKS = True
-    if route.endswith(("/links/", "/links/installer/")):
+    if route.endswith(("/links/", "/links/installer/", "/inverters/")):
         from pyracast.links.connections import change as change_link
         from pyracast.links.runtime import collect
         from pyracast.links.simulator import Simulator
@@ -747,7 +747,7 @@ def test_a_member_of_another_workspace_cannot_tell_or_touch_its_objects(
         )
         transport = httpx.MockTransport(Simulator(setup=True, stuck=True))
         collect(pair.b.connection_id, transport=transport)
-        if route.endswith("/installer/"):
+        if route.endswith(("/installer/", "/inverters/")):
             change_link(
                 Member(pair.b.screens.admin),
                 pair.b.tenant_id,

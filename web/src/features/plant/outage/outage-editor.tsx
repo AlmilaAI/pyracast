@@ -15,6 +15,7 @@ import { thousandsDotText } from "@/ui/thousands-dot-warning";
 import { Notice } from "@/ui/ui";
 import type {
     FoundStop,
+    InverterReport,
     Outage,
     OutageChange,
     OutageRow,
@@ -31,6 +32,7 @@ import { useStatedStations } from "./station-choice";
 export function OutageEditor({
     outage,
     foundStop,
+    inverters,
     stale,
     outages,
     onShowRecord,
@@ -43,6 +45,7 @@ export function OutageEditor({
 }: OutageFormState & {
     outage?: Outage;
     foundStop?: FoundStop;
+    inverters?: InverterReport;
     stale: Stale | null;
     outages: readonly OutageRow[];
     onShowRecord: (id: number) => void;
@@ -141,6 +144,7 @@ export function OutageEditor({
                 }}
             >
                 <OutageFields
+                    inverters={inverters}
                     outage={outage}
                     candidate={
                         foundStop && {

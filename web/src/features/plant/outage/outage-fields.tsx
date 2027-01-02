@@ -22,7 +22,7 @@ import { ThousandsDotWarning } from "@/ui/thousands-dot-warning";
 import { Notice } from "@/ui/ui";
 import { useLabel } from "@/ui/vocabulary";
 import { capacityOn, type CapacityRow } from "../workspace/capacity-rows";
-import type { Outage, OutageRow, Period } from "./model";
+import type { InverterReport, Outage, OutageRow, Period } from "./model";
 import { runningStationRecords, runningStop } from "./open-records";
 import {
     currentPeriod,
@@ -261,7 +261,10 @@ type StartingPoint = {
     choice: EndChoice | undefined;
 };
 
-function startingPoint(outage: Outage | undefined): StartingPoint {
+function startingPoint(
+    outage: Outage | undefined,
+    inverters?: InverterReport,
+): StartingPoint {
     if (outage)
         return {
             ...outage,
@@ -271,7 +274,12 @@ function startingPoint(outage: Outage | undefined): StartingPoint {
     return {
         effect: "",
         kind: undefined,
-        periods: [{ starts_at: startOfCurrentMinute(), ends_at: null }],
+        periods: [
+            {
+                starts_at: inverters?.start ?? startOfCurrentMinute(),
+                ends_at: null,
+            },
+        ],
         choice: undefined,
     };
 }
@@ -460,6 +468,7 @@ function reasonOptions(effect: Effect | "") {
 }
 
 export function OutageFields({
+    inverters,
     outage,
     candidate,
     timezone,
@@ -472,6 +481,7 @@ export function OutageFields({
     ...panels
 }: PanelsEntry & {
     outage?: Outage;
+    inverters?: InverterReport;
     candidate?: {
         starts_at: string;
         ends_at: string | null;
@@ -493,7 +503,7 @@ export function OutageFields({
     // One change request holds one period.
     const requestsOne = !ceilings?.direct && !candidate;
     // The version a record was opened in stands; the evidence of a found stop may still be renewed.
-    const [opened] = useState(() => startingPoint(outage));
+    const [opened] = useState(() => startingPoint(outage, inverters));
     const facts = candidate ? [candidate] : opened.periods;
     const known = facts.map(({ starts_at, ends_at }) => ({
         starts_at: iso(starts_at),
@@ -591,7 +601,7 @@ export function OutageFields({
             </Select>
             <Remarks
                 title={outage?.title}
-                notes={outage?.notes}
+                notes={outage?.notes ?? inverters?.notes}
                 suggestedTitle={candidate?.title}
             />
         </>

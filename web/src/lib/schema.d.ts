@@ -900,6 +900,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/tenants/{tenant_id}/regions/{region_id}/plants/{plant_id}/inverters/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["tenants_regions_plants_inverters_retrieve"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/tenants/{tenant_id}/regions/{region_id}/plants/{plant_id}/outage-candidates/": {
         parameters: {
             query?: never;
@@ -3331,6 +3347,37 @@ export interface components {
          */
         InstallerOutputPhaseEnum:
             "guide" | "repair" | "checking" | "silent" | "inspected" | "done";
+        InverterOutput: {
+            id: number;
+            serial: string;
+            address: boolean;
+            station: string;
+            /** Format: date-time */
+            last: string | null;
+            idle: boolean;
+            missing: boolean;
+            /** Format: date-time */
+            since: string | null;
+            /** Format: double */
+            power_kw: number | null;
+            current: boolean;
+            /** Format: double */
+            day_kwh: number | null;
+        };
+        InvertersOutput: {
+            /** Format: date-time */
+            as_of: string;
+            daylight: boolean;
+            /** Format: date-time */
+            quarter: string | null;
+            observed: number;
+            unassigned: number;
+            /** Format: double */
+            power_kw: number | null;
+            /** Format: double */
+            idle_kw: number | null;
+            devices: components["schemas"]["InverterOutput"][];
+        };
         InvitationAcceptanceOutput: {
             tenant_id: number;
             role: components["schemas"]["WorkspaceRoleEnum"];
@@ -6073,6 +6120,14 @@ export interface components {
             last: string | null;
             /** Format: date */
             deadline: string | null;
+            excess?: boolean;
+            unassigned?: number;
+            idle?: number;
+            /** Format: date-time */
+            idle_last?: string | null;
+            missing?: number;
+            /** Format: date-time */
+            missing_last?: string | null;
         };
         SiteOutput: {
             readonly id: number;
@@ -11156,6 +11211,65 @@ export interface operations {
             };
             /** @description Too many requests; Retry-After gives the seconds to wait. */
             429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description API failure. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    tenants_regions_plants_inverters_retrieve: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                plant_id: number;
+                region_id: number;
+                tenant_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InvertersOutput"];
+                };
+            };
+            /** @description Sign-in is required. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Access was refused. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The addressed item or page does not exist. */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };

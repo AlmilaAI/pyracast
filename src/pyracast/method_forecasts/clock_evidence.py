@@ -1,5 +1,6 @@
+from bisect import bisect_left
 from collections import defaultdict
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Collection, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime
 from typing import Any, cast
@@ -166,25 +167,22 @@ def panels_alone(row: Row | None) -> bool:
     )
 
 
-def clock_mask(
-    paired: PairedReadings | None,
+def _observations(
+    paired: PairedReadings,
     rows: Sequence[Row],
     lat: float,
     lon: float,
     through: date,
-    cutoff: datetime,
     cache: Sun,
-) -> ClockMask | None:
+) -> tuple[dict[date, dict[date, clock.Observation]], dict[date, set[int]]]:
     if (
-        not paired
-        or not paired.identity
+        not paired.identity
         or not -90 <= lat <= 90
         or not -180 <= lon <= 180
         or not paired.hours.get(_RT)
         or not paired.hours.get(_SETTLEMENT)
     ):
-        return None
-    identity = paired.identity
+        return {}, {}
     vectors: dict[date, dict[str, list[float]]] = defaultdict(dict)
     sources: dict[date, set[int]] = defaultdict(set)
     for kind, hours in paired.hours.items():
@@ -209,6 +207,59 @@ def clock_mask(
             default=date.min,
         )
         periods[boundary][day] = clock.assess(kinds.get(_RT, []), kinds.get(_SETTLEMENT, []), light)
+    return periods, sources
+
+
+def _suspect_hours(paired: PairedReadings, suspect: Collection[date]) -> Hours:
+    return frozenset(
+        (stamp, pk)
+        for stamp, (_, pk) in paired.hours[_RT].items()
+        if stamp.astimezone(TIMEZONE).date() in suspect
+    )
+
+
+def clock_groups(
+    paired: PairedReadings, rows: Sequence[Row], lat: float, lon: float, dates: set[date]
+) -> Iterator[tuple[list[date], Hours]]:
+    """Cutoffs that can share a reading stream until a recovery reinstates an earlier day."""
+    ordered = sorted(dates)
+    through = ordered[-1]
+    periods, _ = _observations(paired, rows, lat, lon, through, {})
+    suspect: set[date] = set()
+    released: dict[date, date] = {}
+    for days in periods.values():
+        result = clock.decision(days, through, clock.PROVEN_OFFSETS)
+        suspect.update(result.suspect)
+        released.update(result.released)
+
+    # Split only if a requested cutoff saw the exclusion before its release.
+    breaks = {len(ordered)}
+    for day, recovery in released.items():
+        end = bisect_left(ordered, recovery)
+        if end and day <= ordered[end - 1]:
+            breaks.add(end)
+    start = 0
+    for end in sorted(breaks):
+        last = ordered[end - 1]
+        excluded = {d for d in suspect if d <= last}
+        excluded.update(d for d, recovery in released.items() if d <= last < recovery)
+        yield ordered[start:end], _suspect_hours(paired, excluded) if excluded else frozenset()
+        start = end
+
+
+def clock_mask(
+    paired: PairedReadings | None,
+    rows: Sequence[Row],
+    lat: float,
+    lon: float,
+    through: date,
+    cutoff: datetime,
+    cache: Sun,
+) -> ClockMask | None:
+    if not paired or not paired.identity:
+        return None
+    identity = paired.identity
+    periods, sources = _observations(paired, rows, lat, lon, through, cache)
     suspect: dict[date, int] = {}
     support: dict[str, object] = {}
     since = None
@@ -243,11 +294,7 @@ def clock_mask(
         since = None
     if not suspect:
         return None
-    intervals = frozenset(
-        (stamp, pk)
-        for stamp, (_, pk) in paired.hours[_RT].items()
-        if stamp.astimezone(TIMEZONE).date() in suspect
-    )
+    intervals = _suspect_hours(paired, suspect)
     pin = {
         "rule": clock.RULE,
         "cutoff": cutoff.isoformat(),
